@@ -14,5 +14,7 @@
   </Folder>
   <Folder Name="/External/">
     <Project Path="external/Cameo-script/src/Cameo.Runtime/Cameo.Runtime.csproj" />
+    <Project Path="external/Cameo-script/src/Cameo.Netlist/Cameo.Netlist.csproj" />
+    <Project Path="external/Cameo-script/src/Cameo.Cosim/Cameo.Cosim.csproj" />
   </Folder>
 </Solution>
