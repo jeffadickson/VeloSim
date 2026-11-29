@@ -6,7 +6,7 @@ namespace VeloSim;
 public sealed partial class RtlDesign
 {
     private static readonly FrozenSet<string> RustReservedIdentifiers = new HashSet<string>(
-        "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield new eval try_eval final_model finish time time_inc events_pending next_time_slot load_memory_hex load_memory_bin default open_vcd open_vcd_gz open_vcd_filtered open_vcd_gz_filtered dump_vcd close_vcd set_plusargs add_plusarg test_plusargs value_plusargs set_random_seed random_seed next_urandom next_urandom_range next_random force_signal release_signal is_forced save_checkpoint restore_checkpoint snapshot restore fork got_finish exit_code property_passes property_failures property_vacuous signals_info memories_info signal_by_name get_signal put_signal read_memory write_memory".Split(' '),
+        "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield new eval try_eval final_model finish time time_inc events_pending next_time_slot load_memory_hex load_memory_bin default open_vcd open_vcd_gz open_vcd_filtered open_vcd_gz_filtered dump_vcd close_vcd set_plusargs add_plusarg test_plusargs value_plusargs set_random_seed random_seed next_urandom next_urandom_range next_random force_signal release_signal is_forced save_checkpoint restore_checkpoint snapshot restore fork got_finish exit_code property_passes property_failures property_vacuous signals_info memories_info signal_by_name get_signal put_signal get_signal_w4 put_signal_w4 copy_signals copy_memory_slice read_memory write_memory".Split(' '),
         StringComparer.Ordinal).ToFrozenSet(StringComparer.Ordinal);
 
     internal IReadOnlyDictionary<string, string> RustPortNames()
@@ -1317,6 +1317,54 @@ public sealed partial class RtlDesign
         code.AppendLine("            _ => Err(\"memory word address out of range\"),");
         code.AppendLine("        }");
         code.AppendLine("    }");
+        code.AppendLine("    pub fn get_signal_w4(&self, id: usize) -> Result<W4, &'static str> {");
+        code.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState
+                ? $"            {i} => Ok(W4::lit(self.s{i})),"
+                : $"            {i} => Ok(self.s{i}),");
+        code.AppendLine("            _ => Err(\"invalid signal id\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn put_signal_w4(&mut self, id: usize, value: W4) -> Result<(), &'static str> {");
+        code.AppendLine("        if self.finished { return Err(\"model is finished\"); }");
+        code.AppendLine("        let sig = Self::VPI_SIGNALS.get(id).ok_or(\"invalid signal id\")?;");
+        code.AppendLine("        if sig.direction != vpi::VpiDirection::Input { return Err(\"only input ports may be deposited\"); }");
+        code.AppendLine("        if self.is_forced(id) { return Ok(()); }");
+        code.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            if (Signals[i].Direction != "input") continue;
+            string m = RsMaskHex(Signals[i].Width);
+            if (twoState)
+                code.AppendLine($"            {i} => {{ self.s{i} = (value.a & !value.b) & {m}; Ok(()) }}");
+            else
+                code.AppendLine($"            {i} => {{ self.s{i} = {(Signals[i].TwoState ? $"W4::lit((value.a & !value.b) & {m})" : $"W4::new(value.a & {m}, value.b & {m})")}; Ok(()) }}");
+        }
+        code.AppendLine("            _ => Err(\"only input ports may be deposited\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn copy_signals(&self, dest: &mut [W4]) {");
+        code.AppendLine($"        let n = dest.len().min({Signals.Count});");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState
+                ? $"        if {i} < n {{ dest[{i}] = W4::lit(self.s{i}); }}"
+                : $"        if {i} < n {{ dest[{i}] = self.s{i}; }}");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn copy_memory_slice(&self, mem_id: usize, start_addr: usize, dest: &mut [W4]) -> Result<usize, &'static str> {");
+        code.AppendLine("        match mem_id {");
+        for (int i = 0; i < Memories.Count; ++i)
+        {
+            if (Memories[i].Associative)
+                code.AppendLine($"            {i} => Err(\"slice copy is not supported for associative arrays\"),");
+            else
+                code.AppendLine(twoState
+                    ? $"            {i} => {{ let len = self.m{i}.len(); let lim = dest.len().min(len.saturating_sub(start_addr)); for j in 0..lim {{ dest[j] = W4::lit(self.m{i}[start_addr + j]); }} Ok(lim) }}"
+                    : $"            {i} => {{ let len = self.m{i}.len(); let lim = dest.len().min(len.saturating_sub(start_addr)); for j in 0..lim {{ dest[j] = self.m{i}[start_addr + j]; }} Ok(lim) }}");
+        }
+        code.AppendLine("            _ => Err(\"invalid memory id\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
         code.AppendLine("    pub fn load_memory_hex(&mut self, mem_id: usize, path: &str, start: usize, end: usize) -> std::io::Result<usize> { self.load_mem(mem_id, path, true, start, end) }");
         code.AppendLine("    pub fn load_memory_bin(&mut self, mem_id: usize, path: &str, start: usize, end: usize) -> std::io::Result<usize> { self.load_mem(mem_id, path, false, start, end) }");
         code.AppendLine("    fn load_mem(&mut self, mem_id: usize, path: &str, hex: bool, start: usize, end: usize) -> std::io::Result<usize> {");
@@ -1343,6 +1391,10 @@ public sealed partial class RtlDesign
         code.AppendLine("    fn memories(&self) -> &'static [vpi::VpiMemoryInfo] { Self::VPI_MEMORIES }");
         code.AppendLine("    fn get_signal(&self, id: usize) -> Result<W64, &'static str> { self.get_signal(id) }");
         code.AppendLine("    fn put_signal(&mut self, id: usize, value: W64) -> Result<(), &'static str> { self.put_signal(id, value) }");
+        code.AppendLine("    fn get_signal_w4(&self, id: usize) -> Result<W4, &'static str> { self.get_signal_w4(id) }");
+        code.AppendLine("    fn put_signal_w4(&mut self, id: usize, value: W4) -> Result<(), &'static str> { self.put_signal_w4(id, value) }");
+        code.AppendLine("    fn copy_signals(&self, dest: &mut [W4]) { self.copy_signals(dest); }");
+        code.AppendLine("    fn copy_memory_slice(&self, mem_id: usize, start_addr: usize, dest: &mut [W4]) -> Result<usize, &'static str> { self.copy_memory_slice(mem_id, start_addr, dest) }");
         code.AppendLine("    fn force_signal_vpi(&mut self, id: usize, value: W64) -> Result<(), &'static str> {");
         code.AppendLine("        if id >= Self::VPI_SIGNALS.len() { return Err(\"invalid signal id\"); }");
         code.AppendLine("        self.force_signal(id, value);");
@@ -2259,6 +2311,7 @@ pub mod w2 {
 
 /// Formally verified 16-byte IEEE 1800 aval/bval 4-state word (formal/dafny/FourStateW4Equivalence.dfy):
 /// 0=(0,0), 1=(1,0), Z=(0,1), X=(1,1) — fits in two 64-bit registers (rax/rdx).
+#[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct W4 {
     pub a: u64,

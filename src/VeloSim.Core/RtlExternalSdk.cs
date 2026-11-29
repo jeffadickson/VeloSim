@@ -3,7 +3,7 @@ namespace VeloSim;
 
 public static class RtlExternalSdk
 {
-    public static async Task<string> ExportAsync(string ir, string top, string directory, CancellationToken token = default, RtlStateMode stateMode = RtlStateMode.FourState, RtlTargetLanguage target = RtlTargetLanguage.Cpp, RtlDesignLimits? limits = null, bool enableCoverage = false, int threads = 1, bool enableVpi = false, int lanes = 1)
+    public static async Task<string> ExportAsync(string ir, string top, string directory, CancellationToken token = default, RtlStateMode stateMode = RtlStateMode.FourState, RtlTargetLanguage target = RtlTargetLanguage.Cpp, RtlDesignLimits? limits = null, bool enableCoverage = false, int threads = 1, bool enableVpi = false, int lanes = 1, bool enableCosim = false)
     {
         if (threads is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(threads), "Thread count must be 1..64.");
         if (lanes is not (1 or 4 or 8)) throw new ArgumentOutOfRangeException(nameof(lanes), "SIMD --lanes must be 1, 4, or 8.");
@@ -12,6 +12,7 @@ public static class RtlExternalSdk
             if (threads > 1) throw new ArgumentException("Lockstep SIMD --lanes > 1 cannot be combined with --threads > 1.");
             if (enableCoverage) throw new ArgumentException("Lockstep SIMD --lanes > 1 cannot be combined with --coverage.");
             if (enableVpi) throw new ArgumentException("Lockstep SIMD --lanes > 1 cannot be combined with --vpi.");
+            if (enableCosim) throw new ArgumentException("Lockstep SIMD --lanes > 1 cannot be combined with --cosim.");
         }
         var effectiveLimits = limits ?? RtlDesignLimits.Bounded;
         if (new FileInfo(ir).Length > effectiveLimits.MaxIrBytes) throw new ArgumentException($"RTL IR exceeds {effectiveLimits.MaxIrBytes / (1024 * 1024)} MiB.");
@@ -30,28 +31,44 @@ public static class RtlExternalSdk
             if (threads > 1) throw new ArgumentException("Multi-threaded --threads > 1 export is currently supported only on the cpp target.");
             return lanes > 1
                 ? await ExportCSharpSimdAsync(design, json, top, directory, stateMode, lanes, token).ConfigureAwait(false)
-                : await ExportCSharpAsync(design, json, top, directory, stateMode, enableVpi, token).ConfigureAwait(false);
+                : await ExportCSharpAsync(design, json, top, directory, stateMode, enableVpi, enableCosim, token).ConfigureAwait(false);
         }
         if (target == RtlTargetLanguage.Rust)
         {
             if (threads > 1) throw new ArgumentException("Multi-threaded --threads > 1 export is currently supported only on the cpp target.");
             return lanes > 1
                 ? await ExportRustSimdAsync(design, json, top, directory, stateMode, lanes, token).ConfigureAwait(false)
-                : await ExportRustAsync(design, json, top, directory, stateMode, enableVpi, token).ConfigureAwait(false);
+                : await ExportRustAsync(design, json, top, directory, stateMode, enableVpi, enableCosim, token).ConfigureAwait(false);
         }
         if (lanes > 1)
             return await ExportCppSimdAsync(design, json, top, directory, stateMode, lanes, token).ConfigureAwait(false);
 
         string header = design.EmitModelHeader(top, stateMode, enableCoverage, threads);
         string? runtime = null;
+        string? cosimDir = null;
         for (var parent = new DirectoryInfo(Environment.CurrentDirectory); parent is not null; parent = parent.Parent)
-            if (File.Exists(Path.Combine(parent.FullName, "native/rtl/external_model.h"))) { runtime = Path.Combine(parent.FullName, "native/rtl"); break; }
+        {
+            if (runtime is null && File.Exists(Path.Combine(parent.FullName, "native/rtl/external_model.h")))
+                runtime = Path.Combine(parent.FullName, "native/rtl");
+            if (cosimDir is null && File.Exists(Path.Combine(parent.FullName, "native/cosim/velosim_cosim.h")))
+                cosimDir = Path.Combine(parent.FullName, "native/cosim");
+            if (runtime is not null && (!enableCosim || cosimDir is not null)) break;
+        }
         if (runtime is null) throw new IOException("Run rtl-export from a VeloSim checkout containing native/rtl/external_model.h.");
+        if (enableCosim && cosimDir is null) throw new IOException("Run rtl-export --cosim from a VeloSim checkout containing native/cosim/velosim_cosim.h.");
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Combine(directory, "V" + top + ".h"), header, token).ConfigureAwait(false);
         foreach (string file in new[] { "runtime.h", "external_model.h", "gzip_stream.h", "vcd_trace.h", "checkpoint.h", "vpi_user.h", "svdpi.h", "vpi.cpp" }) File.Copy(Path.Combine(runtime, file), Path.Combine(directory, file));
         if (design.Timed) File.Copy(Path.Combine(runtime, "hdl_scheduler.h"), Path.Combine(directory, "hdl_scheduler.h"));
         if (threads > 1) File.Copy(Path.Combine(runtime, "thread_pool.h"), Path.Combine(directory, "thread_pool.h"));
+        if (enableCosim)
+        {
+            foreach (string cf in new[] { "velosim_cosim.h", "velosim_cosim_host.hpp", "velosim_cosim_shm.h", "velosim_cosim_isolated.hpp" })
+                File.Copy(Path.Combine(cosimDir!, cf), Path.Combine(directory, cf));
+            Directory.CreateDirectory(Path.Combine(directory, "models"));
+            foreach (string mf in new[] { "static_dram.hpp", "static_uart.hpp", "static_spi_flash.hpp", "static_axi4lite_slave.hpp" })
+                File.Copy(Path.Combine(cosimDir!, "models", mf), Path.Combine(directory, "models", mf));
+        }
         await File.WriteAllTextAsync(Path.Combine(directory, "design.rtl.json"), json, token).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(directory,"timing-diagnostics.txt"),
             "Conservative timed-process analysis; warnings do not prove races, and absence does not prove race freedom.\n"+string.Join('\n',design.TimingDiagnostics)+"\n",token).ConfigureAwait(false);
@@ -74,7 +91,7 @@ public static class RtlExternalSdk
             target_include_directories(velosim_vpi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
             if(DEFINED VELOSIM_HOST_SOURCE)
               add_executable(velosim_host ${VELOSIM_HOST_SOURCE})
-              target_link_libraries(velosim_host PRIVATE velosim_vpi)
+              target_link_libraries(velosim_host PRIVATE velosim_vpi ${CMAKE_DL_LIBS})
             endif()
             """;
         await File.WriteAllTextAsync(Path.Combine(directory, "CMakeLists.txt"), cmake, token).ConfigureAwait(false);
@@ -131,21 +148,22 @@ public static class RtlExternalSdk
         var inputPaths = new List<string> { "V" + top + ".h", "runtime.h", "external_model.h", "gzip_stream.h", "vcd_trace.h", "checkpoint.h", "vpi_user.h", "svdpi.h", "vpi.cpp", "design.rtl.json", "CMakeLists.txt", "README.md" };
         if (design.Timed) inputPaths.Add("hdl_scheduler.h");
         if (threads > 1) inputPaths.Add("thread_pool.h");
+        if (enableCosim) inputPaths.AddRange(["velosim_cosim.h", "velosim_cosim_host.hpp", "velosim_cosim_shm.h", "velosim_cosim_isolated.hpp", "models/static_dram.hpp", "models/static_uart.hpp", "models/static_spi_flash.hpp", "models/static_axi4lite_slave.hpp"]);
         inputPaths.Add("timing-diagnostics.txt");
         var inputs = inputPaths.Select(p => ArtifactMetadata.Fingerprint(Path.Combine(directory, p))).ToArray();
         string manifest = Path.Combine(directory, "external-model.json");
         var names = design.ExternalPortNames();
         bool twoState = stateMode == RtlStateMode.TwoState;
-        string semantics = (twoState ? "two-state; " : "") + (enableCoverage ? "coverage; " : "") + (threads > 1 ? $"threads={threads}; " : "") + (design.Timed ? "bounded explicit-time processes; active/inactive/NBA; serial; explicit eval" : design.CombinationalOnly ? "clockless acyclic settling; serial; explicit eval" : "bounded input-edge processes; serial; explicit eval");
+        string semantics = (twoState ? "two-state; " : "") + (enableCoverage ? "coverage; " : "") + (enableCosim ? "cosim; " : "") + (threads > 1 ? $"threads={threads}; " : "") + (design.Timed ? "bounded explicit-time processes; active/inactive/NBA; serial; explicit eval" : design.CombinationalOnly ? "clockless acyclic settling; serial; explicit eval" : "bounded input-edge processes; serial; explicit eval");
         var contract = new ExternalManifestContract("velosim.external.model.v2", 2, maxWordBits, top, "V" + top,
             semantics,
             design.Signals.Where(s => s.Direction != "internal").Select(s => new ExternalPortContract(s.Name, s.Width, s.Signed, twoState || s.TwoState, s.Direction, names[s.Name])).ToArray(),
-            inputs.Select(input => new ExternalInputContract(Path.GetFileName(input.Path), input.Sha256)).ToArray());
+            inputs.Select(input => new ExternalInputContract(Path.GetRelativePath(directory, input.Path).Replace('\\', '/'), input.Sha256)).ToArray());
         await File.WriteAllBytesAsync(manifest, JsonSerializer.SerializeToUtf8Bytes(contract, ManifestJsonContext.Default.ExternalManifestContract), token).ConfigureAwait(false);
         return manifest;
     }
 
-    private static async Task<string> ExportCSharpAsync(RtlDesign design, string json, string top, string directory, RtlStateMode stateMode, bool enableVpi, CancellationToken token)
+    private static async Task<string> ExportCSharpAsync(RtlDesign design, string json, string top, string directory, RtlStateMode stateMode, bool enableVpi, bool enableCosim, CancellationToken token)
     {
         string modelCs = design.EmitCSharpModel(top, stateMode);
         string runtimeCs = RtlDesign.EmitCSharpRuntime();
@@ -154,7 +172,10 @@ public static class RtlExternalSdk
         string csprojFile = "V" + top + ".csproj";
         await File.WriteAllTextAsync(Path.Combine(directory, modelFile), modelCs, token).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(directory, "VeloSimRuntime.cs"), runtimeCs, token).ConfigureAwait(false);
-        string excludeFfi = enableVpi ? "\n  <ItemGroup>\n    <Compile Remove=\"vpi_ffi/**\" />\n  </ItemGroup>" : "";
+        var compileRemovals = new List<string>();
+        if (enableVpi) compileRemovals.Add("    <Compile Remove=\"vpi_ffi/**\" />");
+        if (enableCosim) compileRemovals.Add("    <Compile Remove=\"cosim_ffi/**\" />");
+        string excludeFfi = compileRemovals.Count > 0 ? "\n  <ItemGroup>\n" + string.Join("\n", compileRemovals) + "\n  </ItemGroup>" : "";
         await File.WriteAllTextAsync(Path.Combine(directory, csprojFile), $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -184,6 +205,19 @@ public static class RtlExternalSdk
             await File.WriteAllTextAsync(Path.Combine(directory, "vpi_ffi", "velosim_vpi_trampoline.c"), RtlDesign.EmitCSharpVpiTrampolineC(), token).ConfigureAwait(false);
             inputPaths.AddRange(["vpi_user.h", $"vpi_ffi/{ffiProj}", "vpi_ffi/VpiFfiHost.cs", "vpi_ffi/velosim_vpi_trampoline.c"]);
         }
+        if (enableCosim)
+        {
+            string? cosimDir = null;
+            for (var parent = new DirectoryInfo(Environment.CurrentDirectory); parent is not null; parent = parent.Parent)
+                if (File.Exists(Path.Combine(parent.FullName, "native/cosim/velosim_cosim.h"))) { cosimDir = Path.Combine(parent.FullName, "native/cosim"); break; }
+            if (cosimDir is null) throw new IOException("Run rtl-export --target csharp --cosim from a VeloSim checkout containing native/cosim/velosim_cosim.h.");
+            File.Copy(Path.Combine(cosimDir, "velosim_cosim.h"), Path.Combine(directory, "velosim_cosim.h"));
+            Directory.CreateDirectory(Path.Combine(directory, "cosim_ffi"));
+            string cosimProj = $"V{top}.CosimFfi.csproj";
+            await File.WriteAllTextAsync(Path.Combine(directory, "cosim_ffi", cosimProj), RtlDesign.EmitCSharpCosimFfiCsproj(top), token).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(directory, "cosim_ffi", "CosimHost.cs"), RtlDesign.EmitCSharpCosimFfiHost(top), token).ConfigureAwait(false);
+            inputPaths.AddRange(["velosim_cosim.h", $"cosim_ffi/{cosimProj}", "cosim_ffi/CosimHost.cs"]);
+        }
         string vpiReadme = enableVpi
             ? $"""
 
@@ -193,22 +227,29 @@ public static class RtlExternalSdk
             """
             : $"""
 
-            ### Safe Managed C# VPI
-            Wrap `new V{top}()` in `VpiSession<V{top}>` for 100% safe signal/memory introspection and simulation callbacks. Re-export with `--vpi` to also generate the opt-in IEEE 1800 C-ABI VPI FFI host (`vpi_ffi/`).
+            ### Safe Managed C# VPI & Zero-VPI Internal Inspection
+            Wrap `new V{top}()` in `VpiSession<V{top}>` or `SimObserverHost<V{top}>` (zero VPI, zero `unsafe`) for signal/memory introspection, `CopySignals(Span<W4>)` bulk GUI inspection, and listeners. Re-export with `--vpi` or `--cosim` to also generate opt-in FFI hosts.
             """;
+        string cosimReadme = enableCosim
+            ? $"""
+
+            ### Native C++ Cosimulation (`cosim_ffi/`)
+            Reference `cosim_ffi/V{top}.CosimFfi.csproj` to attach `velosim_cosim.h` C++ mock models (e.g., `libvelosim_dram.so`) via `CosimSession<V{top}>` with static-slab guard canaries, tracked leak-checking allocation, flat `W4` pin transport, listeners, and atomic DUT+device snapshots while keeping `V{top}.csproj` 100% safe managed C#.
+            """
+            : "";
         await File.WriteAllTextAsync(Path.Combine(directory, "README.md"), $"""
             # VeloSim C# model SDK (V{top})
 
             Zero-dependency .NET 11 library targeting VeloSim's register-resident {(stateMode == RtlStateMode.TwoState ? "2-state (W2)" : "4-state (16-byte W4)")} engine.
             Reference `{csprojFile}` from your C# testbench or build with:
             dotnet build {csprojFile} -c Release
-            {vpiReadme}
+            {vpiReadme}{cosimReadme}
             """, token).ConfigureAwait(false);
         var inputs = inputPaths.Select(p => ArtifactMetadata.Fingerprint(Path.Combine(directory, p))).ToArray();
         string manifest = Path.Combine(directory, "external-model.json");
         var names = design.CSharpPortNames();
         bool twoState = stateMode == RtlStateMode.TwoState;
-        string semantics = $"csharp; {(twoState ? "two-state" : "four-state")}; {(enableVpi ? "vpi; " : "")}{(design.Timed ? "bounded explicit-time processes; active/inactive/NBA; serial; explicit eval" : design.CombinationalOnly ? "clockless acyclic settling; serial; explicit eval" : "bounded input-edge processes; serial; explicit eval")}";
+        string semantics = $"csharp; {(twoState ? "two-state" : "four-state")}; {(enableVpi ? "vpi; " : "")}{(enableCosim ? "cosim; " : "")}{(design.Timed ? "bounded explicit-time processes; active/inactive/NBA; serial; explicit eval" : design.CombinationalOnly ? "clockless acyclic settling; serial; explicit eval" : "bounded input-edge processes; serial; explicit eval")}";
         var contract = new ExternalManifestContract("velosim.external.model.v2", 2, 64, top, "V" + top, semantics,
             design.Signals.Where(s => s.Direction != "internal").Select(s => new ExternalPortContract(s.Name, s.Width, s.Signed, twoState || s.TwoState, s.Direction, names[s.Name])).ToArray(),
             inputs.Select(input => new ExternalInputContract(Path.GetRelativePath(directory, input.Path).Replace('\\', '/'), input.Sha256)).ToArray());
@@ -216,7 +257,7 @@ public static class RtlExternalSdk
         return manifest;
     }
 
-    private static async Task<string> ExportRustAsync(RtlDesign design, string json, string top, string directory, RtlStateMode stateMode, bool enableVpi, CancellationToken token)
+    private static async Task<string> ExportRustAsync(RtlDesign design, string json, string top, string directory, RtlStateMode stateMode, bool enableVpi, bool enableCosim, CancellationToken token)
     {
         string libRs = design.EmitRustModel(top, stateMode);
         string runtimeRs = RtlDesign.EmitRustRuntime();
@@ -224,7 +265,10 @@ public static class RtlExternalSdk
         await File.WriteAllTextAsync(Path.Combine(directory, "src", "lib.rs"), libRs, token).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(directory, "src", "runtime.rs"), runtimeRs, token).ConfigureAwait(false);
         string crateName = "velosim_" + top.ToLowerInvariant();
-        string workspaceSection = enableVpi ? "\n[workspace]\nmembers = [\"vpi_ffi\"]\n" : "";
+        var members = new List<string>();
+        if (enableVpi) members.Add("\"vpi_ffi\"");
+        if (enableCosim) members.Add("\"cosim_ffi\"");
+        string workspaceSection = members.Count > 0 ? $"\n[workspace]\nmembers = [{string.Join(", ", members)}]\n" : "";
         await File.WriteAllTextAsync(Path.Combine(directory, "Cargo.toml"), $"""
             [package]
             name = "{crateName}"
@@ -250,6 +294,18 @@ public static class RtlExternalSdk
             await File.WriteAllTextAsync(Path.Combine(directory, "vpi_ffi", "src", "lib.rs"), RtlDesign.EmitRustVpiFfi(top), token).ConfigureAwait(false);
             inputPaths.AddRange(["vpi_user.h", "vpi_ffi/Cargo.toml", "vpi_ffi/build.rs", "vpi_ffi/src/lib.rs"]);
         }
+        if (enableCosim)
+        {
+            string? cosimDir = null;
+            for (var parent = new DirectoryInfo(Environment.CurrentDirectory); parent is not null; parent = parent.Parent)
+                if (File.Exists(Path.Combine(parent.FullName, "native/cosim/velosim_cosim.h"))) { cosimDir = Path.Combine(parent.FullName, "native/cosim"); break; }
+            if (cosimDir is null) throw new IOException("Run rtl-export --target rust --cosim from a VeloSim checkout containing native/cosim/velosim_cosim.h.");
+            File.Copy(Path.Combine(cosimDir, "velosim_cosim.h"), Path.Combine(directory, "velosim_cosim.h"));
+            Directory.CreateDirectory(Path.Combine(directory, "cosim_ffi", "src"));
+            await File.WriteAllTextAsync(Path.Combine(directory, "cosim_ffi", "Cargo.toml"), RtlDesign.EmitRustCosimFfiCargoToml(crateName), token).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(directory, "cosim_ffi", "src", "lib.rs"), RtlDesign.EmitRustCosimFfi(top), token).ConfigureAwait(false);
+            inputPaths.AddRange(["velosim_cosim.h", "cosim_ffi/Cargo.toml", "cosim_ffi/src/lib.rs"]);
+        }
         string vpiReadme = enableVpi
             ? $"""
 
@@ -259,22 +315,29 @@ public static class RtlExternalSdk
             """
             : $"""
 
-            ### Safe Rust VPI
-            Wrap `V{top}::new()` in `{crateName}::vpi::VpiSession` for 100% safe (`#![forbid(unsafe_code)]`) signal/memory introspection and simulation callbacks. Re-export with `--vpi` to also generate the opt-in IEEE 1800 C-ABI VPI FFI crate (`vpi_ffi/`).
+            ### Safe Rust VPI & Zero-VPI Internal Inspection
+            Wrap `V{top}::new()` in `{crateName}::vpi::VpiSession` or call `copy_signals(&mut [W4])` for 100% safe (`#![forbid(unsafe_code)]`) signal/memory introspection. Re-export with `--vpi` or `--cosim` to also generate opt-in FFI crates.
             """;
+        string cosimReadme = enableCosim
+            ? $"""
+
+            ### Native C++ Cosimulation (`cosim_ffi/`)
+            Build the companion `{crateName}_cosim` crate (`cargo build --release --workspace`) to load `velosim_cosim.h` C++ mock models (e.g., `libvelosim_dram.so`) via `CosimSession` with static-slab guard canaries, tracked leak-checking allocation, flat `W4` pin transport, listeners, and atomic snapshots while keeping the core crate strictly `#![forbid(unsafe_code)]`.
+            """
+            : "";
         await File.WriteAllTextAsync(Path.Combine(directory, "README.md"), $"""
             # VeloSim Rust model SDK (V{top})
 
             Zero-dependency, `#![forbid(unsafe_code)]` Rust 2021 crate targeting VeloSim's register-resident {(stateMode == RtlStateMode.TwoState ? "2-state (W2)" : "4-state (W64)")} engine.
             Build with:
-            cargo build --release{(enableVpi ? " --workspace" : "")}
-            {vpiReadme}
+            cargo build --release{(members.Count > 0 ? " --workspace" : "")}
+            {vpiReadme}{cosimReadme}
             """, token).ConfigureAwait(false);
         var inputs = inputPaths.Select(p => ArtifactMetadata.Fingerprint(Path.Combine(directory, p))).ToArray();
         string manifest = Path.Combine(directory, "external-model.json");
         var names = design.RustPortNames();
         bool twoState = stateMode == RtlStateMode.TwoState;
-        string semantics = $"rust; {(twoState ? "two-state" : "four-state")}; {(enableVpi ? "vpi; " : "")}{(design.Timed ? "bounded explicit-time processes; active/inactive/NBA; serial; explicit eval" : design.CombinationalOnly ? "clockless acyclic settling; serial; explicit eval" : "bounded input-edge processes; serial; explicit eval")}";
+        string semantics = $"rust; {(twoState ? "two-state" : "four-state")}; {(enableVpi ? "vpi; " : "")}{(enableCosim ? "cosim; " : "")}{(design.Timed ? "bounded explicit-time processes; active/inactive/NBA; serial; explicit eval" : design.CombinationalOnly ? "clockless acyclic settling; serial; explicit eval" : "bounded input-edge processes; serial; explicit eval")}";
         var contract = new ExternalManifestContract("velosim.external.model.v2", 2, 64, top, "V" + top, semantics,
             design.Signals.Where(s => s.Direction != "internal").Select(s => new ExternalPortContract(s.Name, s.Width, s.Signed, twoState || s.TwoState, s.Direction, names[s.Name])).ToArray(),
             inputs.Select(input => new ExternalInputContract(Path.GetRelativePath(directory, input.Path).Replace('\\', '/'), input.Sha256)).ToArray());

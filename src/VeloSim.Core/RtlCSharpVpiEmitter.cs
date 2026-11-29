@@ -36,6 +36,8 @@ public readonly record struct VpiCbEvent(VpiCbReason Reason, int SignalId, ulong
 public interface IVpiModel
 {
     string ModelName { get; }
+    int SignalCount { get; }
+    int MemoryCount { get; }
     IReadOnlyList<VpiSignalInfo> Signals { get; }
     IReadOnlyList<VpiMemoryInfo> Memories { get; }
     IReadOnlyList<string> Plusargs { get; }
@@ -48,11 +50,93 @@ public interface IVpiModel
     int SignalByName(string name);
     W64 GetSignal(int id);
     void PutSignal(int id, W64 value);
+    W4 GetSignalW4(int id);
+    void PutSignalW4(int id, W4 value);
+    void CopySignals(Span<W4> destination);
+    void CopyMemorySlice(int memId, int startAddr, Span<W4> destination);
     void ForceSignal(int id, W64 value);
     void ReleaseSignal(int id);
     bool IsForced(int id);
     W64 ReadMemory(int memId, int addr);
     void WriteMemory(int memId, int addr, W64 value);
+}
+
+public readonly record struct SimSignalChange(int SignalId, string SignalName, ulong Time, W4 Value);
+
+/// <summary>100% safe, zero-VPI observer/listener interface for C# GUIs, SharpTestBench monitors, and telemetry hooks.</summary>
+public interface ISimListener<TModel> where TModel : IVpiModel
+{
+    void OnStart(TModel dut) { }
+    void OnEval(TModel dut, ulong time) { }
+    void OnEnd(TModel dut) { }
+}
+
+/// <summary>
+/// Lightweight, zero-VPI, safe managed listener &amp; internal-inspection host for C# GUIs and testbenches.
+/// Adds zero overhead to <c>V&lt;top&gt;.Eval()</c> when not attached.
+/// </summary>
+public sealed class SimObserverHost<TModel> where TModel : IVpiModel
+{
+    private readonly List<ISimListener<TModel>> _listeners = new();
+    private readonly List<Action<TModel>> _onStart = new();
+    private readonly List<Action<TModel, ulong>> _onEval = new();
+    private readonly List<Action<TModel>> _onEnd = new();
+    private readonly List<(int Id, string Name, W4 Prev, Action<SimSignalChange> Callback)> _watchers = new();
+    private bool _started;
+    private bool _ended;
+
+    public TModel Dut { get; }
+
+    public SimObserverHost(TModel dut) => Dut = dut;
+
+    public void AddListener(ISimListener<TModel> listener) => _listeners.Add(listener);
+    public void OnStart(Action<TModel> cb) => _onStart.Add(cb);
+    public void OnEval(Action<TModel, ulong> cb) => _onEval.Add(cb);
+    public void OnEnd(Action<TModel> cb) => _onEnd.Add(cb);
+
+    public void OnValueChange(string signalName, Action<SimSignalChange> cb)
+    {
+        int id = Dut.SignalByName(signalName);
+        if (id < 0) throw new ArgumentException($"Unknown signal '{signalName}'.", nameof(signalName));
+        _watchers.Add((id, Dut.Signals[id].Name, Dut.GetSignalW4(id), cb));
+    }
+
+    public void CopySignals(Span<W4> destination) => Dut.CopySignals(destination);
+    public void CopyMemorySlice(int memId, int startAddr, Span<W4> destination) => Dut.CopyMemorySlice(memId, startAddr, destination);
+    public void TimeInc(ulong delta) => Dut.TimeInc(delta);
+
+    public void Eval()
+    {
+        if (!_started)
+        {
+            _started = true;
+            for (int i = 0; i < _listeners.Count; ++i) _listeners[i].OnStart(Dut);
+            for (int i = 0; i < _onStart.Count; ++i) _onStart[i](Dut);
+        }
+        Dut.Eval();
+        ulong t = Dut.Time;
+        for (int i = 0; i < _watchers.Count; ++i)
+        {
+            var w = _watchers[i];
+            W4 cur = Dut.GetSignalW4(w.Id);
+            if (cur.A != w.Prev.A || cur.B != w.Prev.B)
+            {
+                _watchers[i] = (w.Id, w.Name, cur, w.Callback);
+                w.Callback(new SimSignalChange(w.Id, w.Name, t, cur));
+            }
+        }
+        for (int i = 0; i < _listeners.Count; ++i) _listeners[i].OnEval(Dut, t);
+        for (int i = 0; i < _onEval.Count; ++i) _onEval[i](Dut, t);
+    }
+
+    public void Final()
+    {
+        if (_ended) return;
+        _ended = true;
+        for (int i = 0; i < _listeners.Count; ++i) _listeners[i].OnEnd(Dut);
+        for (int i = 0; i < _onEnd.Count; ++i) _onEnd[i](Dut);
+        Dut.Final();
+    }
 }
 
 public static class VpiLookup

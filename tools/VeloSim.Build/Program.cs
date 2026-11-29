@@ -125,8 +125,11 @@ internal static class Build
     private static readonly string[] NativeCoverageRelatives =
     [
         "lib/libvelosim_ir.so", "lib/libvelosim_scheduler.so", "lib/libvelosim_vpi.so", "lib/libvelosim_external_plugin.so",
+        "lib/libvelosim_dram.so", "lib/libvelosim_uart.so", "lib/libvelosim_spi_flash.so", "lib/libvelosim_axi4lite.so",
+        "lib/libvelosim_cosim_isolated.so", "lib/libvelosim_faulty_cosim.so",
+        "bin/velosim_cosim_worker",
         "bin/velosim_native_tests", "bin/velosim_c_abi_tests", "bin/velosim_word_tests", "bin/velosim_json_tests",
-        "bin/velosim_rtl_tests", "bin/velosim_external_tests", "bin/velosim_queue_tests",
+        "bin/velosim_rtl_tests", "bin/velosim_external_tests", "bin/velosim_cosim_tests", "bin/velosim_queue_tests",
         "bin/velosim_associative_tests", "bin/velosim_container_event_tests", "bin/velosim_hdl_scheduler_tests"
     ];
     private static async Task SaveCoverageEvidence(string report, IReadOnlyDictionary<string, string> sources)

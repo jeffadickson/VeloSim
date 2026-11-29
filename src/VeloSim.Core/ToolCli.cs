@@ -40,9 +40,10 @@ public static class ToolCli
             var limits = options.Flag("--large-design") ? RtlDesignLimits.Large : RtlDesignLimits.Bounded;
             bool enableCoverage = options.Flag("--coverage");
             bool enableVpi = options.Flag("--vpi");
+            bool enableCosim = options.Flag("--cosim");
             int threads = options.Int("--threads", 1);
             int lanes = options.Int("--lanes", 1);
-            output.WriteLine(await RtlExternalSdk.ExportAsync(args[1], top, directory, cancellationToken, stateMode, target, limits, enableCoverage, threads, enableVpi, lanes).ConfigureAwait(false)); return 0;
+            output.WriteLine(await RtlExternalSdk.ExportAsync(args[1], top, directory, cancellationToken, stateMode, target, limits, enableCoverage, threads, enableVpi, lanes, enableCosim).ConfigureAwait(false)); return 0;
         }
         if (args.Length > 0 && args[0] is "lint" or "--lint-only")
             return await RunLintAsync(args, output, runner, cancellationToken).ConfigureAwait(false);

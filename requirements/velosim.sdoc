@@ -1826,3 +1826,52 @@ RELATIONS:
   VALUE: docs/uhdm_bridge.md
 - TYPE: File
   VALUE: .github/workflows/differential.yml
+
+[REQUIREMENT]
+UID: VS-RTL-COSIM-001
+STATUS: Implemented
+TITLE: Cross-target static-slab cosimulation ABI, reference C++ mock library, isolated worker-process runner, fault/leak guards, and zero-VPI bulk internal inspection
+STATEMENT: >>>
+VeloSim shall provide a flat-pin 16-byte W4 cross-target cosimulation device ABI (native/cosim/velosim_cosim.h) with caller-owned static-slab allocation, leading/trailing guard canaries, tracked leak-detecting allocation, optional POSIX signal fault trapping, an isolated OS worker-process runner (velosim_cosim_worker + libvelosim_cosim_isolated) surviving SIGSEGV crashes and infinite-loop watchdog timeouts over anonymous POSIX shared memory, atomic DUT+device snapshot/restore, and typed listeners across C++, Rust (--cosim opt-in cosim_ffi preserving #![forbid(unsafe_code)] on core), and C# (--cosim opt-in cosim_ffi preserving zero-unsafe on core). VeloSim shall ship a static-allocated C++20 reference mock model library (libvelosim_dram, libvelosim_uart, libvelosim_spi_flash, libvelosim_axi4lite) verified bit-for-bit across all three targets, plus zero-VPI bulk internal signal/memory inspection (CopySignals/CopyMemorySlice/SimObserverHost) for C# GUIs and SharpTestBench integration.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim.h
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_host.hpp
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_shm.h
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_isolated.hpp
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_worker.cpp
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_isolated_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_dram.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_dram_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_uart.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_uart_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_spi_flash.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_spi_flash_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_axi4lite_slave.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_axi4lite_slave_plugin.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpCosimEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustCosimEmitter.cs
+- TYPE: File
+  VALUE: tests/native/cosim_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCosimTests.cs
+- TYPE: File
+  VALUE: docs/cosim-architecture.md
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md

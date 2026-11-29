@@ -14,7 +14,7 @@ public enum RtlTargetLanguage
 public sealed partial class RtlDesign
 {
     private static readonly FrozenSet<string> CSharpReservedIdentifiers = new HashSet<string>(
-        "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while Eval Final Finish Time TimeInc EventsPending NextTimeSlot LoadMemoryHex LoadMemoryBin OpenVcd OpenVcdGz DumpVcd CloseVcd SetPlusargs AddPlusarg TestPlusargs ValuePlusargs Plusargs SetRandomSeed RandomSeed NextUrandom NextUrandomRange NextRandom ForceSignal ReleaseSignal IsForced Fatal GotFinish ExitCode PropertyPasses PropertyFailures PropertyVacuous SaveCheckpoint RestoreCheckpoint Snapshot Restore Fork ITimeTravelModel TimeTravelRecorder ModelName Signals Memories SignalByName GetSignal PutSignal ReadMemory WriteMemory W4 W4Ops MemLog4 W64 W64Ops W2Ops ContainerOps MemFileIO HdlSched HdlSchedState HdlFrame HdlStep HdlWrite HdlWatch HdlEdge HdlJoin VcdWriter PlusargStore SplitMix64Rng CheckpointIO IVpiModel VpiDirection VpiSignalInfo VpiMemoryInfo VpiCbReason VpiCbHandle VpiCbEvent VpiLookup VpiContext VpiSession".Split(' '),
+        "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while Eval Final Finish Time TimeInc EventsPending NextTimeSlot LoadMemoryHex LoadMemoryBin OpenVcd OpenVcdGz DumpVcd CloseVcd SetPlusargs AddPlusarg TestPlusargs ValuePlusargs Plusargs SetRandomSeed RandomSeed NextUrandom NextUrandomRange NextRandom ForceSignal ReleaseSignal IsForced Fatal GotFinish ExitCode PropertyPasses PropertyFailures PropertyVacuous SaveCheckpoint RestoreCheckpoint Snapshot Restore Fork ITimeTravelModel TimeTravelRecorder ModelName SignalCount MemoryCount Signals Memories SignalByName GetSignal PutSignal GetSignalW4 PutSignalW4 CopySignals CopyMemorySlice ReadMemory WriteMemory W4 W4Ops MemLog4 W64 W64Ops W2Ops ContainerOps MemFileIO HdlSched HdlSchedState HdlFrame HdlStep HdlWrite HdlWatch HdlEdge HdlJoin VcdWriter PlusargStore SplitMix64Rng CheckpointIO IVpiModel VpiDirection VpiSignalInfo VpiMemoryInfo VpiCbReason VpiCbHandle VpiCbEvent VpiLookup VpiContext VpiSession SimSignalChange ISimListener SimObserverHost".Split(' '),
         StringComparer.Ordinal).ToFrozenSet(StringComparer.Ordinal);
 
     internal bool CanUsePortable64(RtlStateMode stateMode)
@@ -1613,6 +1613,8 @@ public sealed partial class RtlDesign
         code.AppendJoin(", ", Memories.Select((m, idx) =>
             $"new VpiMemoryInfo({idx}, {CppStringLiteral(m.Name)}, {m.Depth}, {m.Width}, {(twoState || m.TwoState ? "true" : "false")})"));
         code.AppendLine("];");
+        code.AppendLine("    public int SignalCount => s_vpiSignals.Length;");
+        code.AppendLine("    public int MemoryCount => s_vpiMemories.Length;");
         code.AppendLine("    public IReadOnlyList<VpiSignalInfo> Signals => s_vpiSignals;");
         code.AppendLine("    public IReadOnlyList<VpiMemoryInfo> Memories => s_vpiMemories;");
         code.AppendLine("    public int SignalByName(string name) => VpiLookup.SignalByName(ModelName, s_vpiSignals, name);");
@@ -1620,6 +1622,13 @@ public sealed partial class RtlDesign
         code.AppendLine("    {");
         for (int i = 0; i < Signals.Count; ++i)
             code.AppendLine(twoState ? $"        {i} => new W64(_s{i}, 0UL, 0UL, {Signals[i].Width})," : $"        {i} => _s{i}.ToW64({Signals[i].Width}),");
+        code.AppendLine("        _ => throw new ArgumentOutOfRangeException(nameof(id), \"Invalid signal id.\")");
+        code.AppendLine("    };");
+        code.AppendLine("    [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("    public W4 GetSignalW4(int id) => id switch");
+        code.AppendLine("    {");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState ? $"        {i} => new W4(_s{i}, 0UL)," : $"        {i} => _s{i},");
         code.AppendLine("        _ => throw new ArgumentOutOfRangeException(nameof(id), \"Invalid signal id.\")");
         code.AppendLine("    };");
         code.AppendLine("    public void PutSignal(int id, W64 value)");
@@ -1640,6 +1649,57 @@ public sealed partial class RtlDesign
                 code.AppendLine($"            case {i}: _s{i} = {(Signals[i].TwoState ? $"new W4(value.V & ~(value.X | value.Z) & {m}, 0UL)" : $"W4.FromW64(in value, {m})")}; break;");
         }
         code.AppendLine("            default: throw new InvalidOperationException(\"Only input ports may be deposited.\");");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("    public void PutSignalW4(int id, W4 value)");
+        code.AppendLine("    {");
+        code.AppendLine("        if (_finished) throw new InvalidOperationException(\"Model is finished.\");");
+        code.AppendLine("        if ((uint)id >= (uint)s_vpiSignals.Length) throw new ArgumentOutOfRangeException(nameof(id), \"Invalid signal id.\");");
+        code.AppendLine("        if (s_vpiSignals[id].Direction != VpiDirection.Input) throw new InvalidOperationException(\"Only input ports may be deposited.\");");
+        code.AppendLine("        if (IsForced(id)) return;");
+        code.AppendLine("        switch (id)");
+        code.AppendLine("        {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            if (Signals[i].Direction != "input") continue;
+            string m = CsMaskHex(Signals[i].Width);
+            if (twoState)
+                code.AppendLine($"            case {i}: _s{i} = (value.A & ~value.B) & {m}; break;");
+            else
+                code.AppendLine($"            case {i}: _s{i} = {(Signals[i].TwoState ? $"new W4((value.A & ~value.B) & {m}, 0UL)" : $"new W4(value.A & {m}, value.B & {m})")}; break;");
+        }
+        code.AppendLine("            default: throw new InvalidOperationException(\"Only input ports may be deposited.\");");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    public void CopySignals(Span<W4> destination)");
+        code.AppendLine("    {");
+        code.AppendLine($"        int n = Math.Min(destination.Length, {Signals.Count});");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState
+                ? $"        if ({i} < n) destination[{i}] = new W4(_s{i}, 0UL);"
+                : $"        if ({i} < n) destination[{i}] = _s{i};");
+        code.AppendLine("    }");
+        code.AppendLine("    public void CopyMemorySlice(int memId, int startAddr, Span<W4> destination)");
+        code.AppendLine("    {");
+        code.AppendLine("        if (startAddr < 0) throw new ArgumentOutOfRangeException(nameof(startAddr));");
+        code.AppendLine("        switch (memId)");
+        code.AppendLine("        {");
+        for (int i = 0; i < Memories.Count; ++i)
+        {
+            var mem = Memories[i];
+            if (mem.Associative)
+                code.AppendLine($"            case {i}: throw new NotSupportedException(\"Slice copy is not supported for associative array '{mem.Name}'.\");");
+            else if (mem.Dynamic || mem.Queue)
+                code.AppendLine(twoState
+                    ? $"            case {i}: {{ int lim = Math.Min(destination.Length, Math.Max(0, _m{i}.Count - startAddr)); for (int j = 0; j < lim; ++j) destination[j] = new W4(_m{i}[startAddr + j], 0UL); break; }}"
+                    : $"            case {i}: {{ int lim = Math.Min(destination.Length, Math.Max(0, _m{i}.Count - startAddr)); for (int j = 0; j < lim; ++j) destination[j] = _m{i}[startAddr + j]; break; }}");
+            else
+                code.AppendLine(twoState
+                    ? $"            case {i}: {{ int lim = Math.Min(destination.Length, Math.Max(0, {mem.Depth} - startAddr)); for (int j = 0; j < lim; ++j) destination[j] = new W4(_m{i}[startAddr + j], 0UL); break; }}"
+                    : $"            case {i}: {{ int lim = Math.Min(destination.Length, Math.Max(0, {mem.Depth} - startAddr)); for (int j = 0; j < lim; ++j) destination[j] = _m{i}[startAddr + j]; break; }}");
+        }
+        code.AppendLine("            default: throw new ArgumentOutOfRangeException(nameof(memId), \"Invalid memory id.\");");
         code.AppendLine("        }");
         code.AppendLine("    }");
         code.AppendLine("    public W64 ReadMemory(int memId, int addr)");
@@ -1727,7 +1787,8 @@ using System.Runtime.InteropServices;
 
 namespace {{@namespace}};
 
-/// <summary>16-byte IEEE 1800 aval/bval 4-state word (0=(0,0), 1=(1,0), Z=(0,1), X=(1,1)) promoted into two 64-bit CPU registers by RyuJIT.</summary>
+/// <summary>16-byte IEEE 1800 aval/bval 4-state word (0=(0,0), 1=(1,0), Z=(0,1), X=(1,1)) promoted into two 64-bit CPU registers by RyuJIT and ABI-compatible with vs_cosim_w4.</summary>
+[StructLayout(LayoutKind.Sequential)]
 public readonly struct W4
 {
     public readonly ulong A;

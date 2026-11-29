@@ -82,6 +82,8 @@ Status legend:
 |---|---|---|---|---|
 | Native Safe VPI Session API (introspection, force/release, memory R/W, all 6 callback reasons) | Supported (`vpi.cpp`) | Supported (`VpiSession`) | Supported (`VpiSession<T>`) | `VS-RTL-VPI-MULTI-001` |
 | IEEE 1800 C-ABI VPI (`vpi_user.h` + `vlog_startup_routines` plugins via `--vpi`) | Supported (built-in) | Supported (`vpi_ffi/` opt-in) | Supported (`vpi_ffi/` opt-in) | `VS-RTL-VPI-MULTI-001` |
+| High-Speed Static-Slab Cosim Device ABI & Mock Library (`velosim_cosim.h`, DRAM/UART/SPI-Flash/AXI4-Lite, isolated worker process, guard canaries, leak check via `--cosim`) | Supported (`CosimSession` + `IsolatedDevice`) | Supported (`cosim_ffi/` opt-in + isolated worker) | Supported (`cosim_ffi/` opt-in + isolated worker) | `VS-RTL-COSIM-001` |
+| Zero-VPI Bulk Internal Inspection & Listeners (`CopySignals`/`CopyMemorySlice`, `SimObserverHost`) | Supported (`CosimSession`) | Supported (`#![forbid(unsafe_code)]`) | Supported (0 `unsafe`, GUI/SharpTestBench direct) | `VS-RTL-COSIM-001` |
 | IEEE 1800 Annex I DPI-C (`svdpi.h` imports) | Supported | Gap (Tracked) | Gap (Tracked) | `VS-RTL-PARITY-005` |
 | Multi-threaded combinational settle (`--threads > 1`) | Supported | Gap (Tracked) | Gap (Tracked) | `VS-RTL-PARITY-005` |
 | Lockstep N-lane SIMD multi-seed & fault-injection (`--lanes 4\|8`, `DivergedMask_*`) | Supported (`alignas(32/64)`) | Supported (`#![forbid(unsafe_code)]`) | Supported (`Vector256`/`Vector512`, 0 `unsafe`) | `VS-RTL-SIMD-LANES-001` |

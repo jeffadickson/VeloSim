@@ -9,7 +9,7 @@ public sealed partial class RtlDesign
     internal static string EmitRustSafeVpiRuntime() => """
 
 pub mod vpi {
-    use super::{w64, W64};
+    use super::{w64, W4, W64};
 
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     #[repr(i32)]
@@ -81,6 +81,10 @@ pub mod vpi {
 
         fn get_signal(&self, id: usize) -> Result<W64, &'static str>;
         fn put_signal(&mut self, id: usize, value: W64) -> Result<(), &'static str>;
+        fn get_signal_w4(&self, id: usize) -> Result<W4, &'static str>;
+        fn put_signal_w4(&mut self, id: usize, value: W4) -> Result<(), &'static str>;
+        fn copy_signals(&self, dest: &mut [W4]);
+        fn copy_memory_slice(&self, mem_id: usize, start_addr: usize, dest: &mut [W4]) -> Result<usize, &'static str>;
         fn force_signal_vpi(&mut self, id: usize, value: W64) -> Result<(), &'static str>;
         fn release_signal_vpi(&mut self, id: usize) -> Result<(), &'static str>;
         fn is_forced_vpi(&self, id: usize) -> bool;
