@@ -12,6 +12,8 @@ internal sealed class CliOptions
     private static readonly IReadOnlyDictionary<string, Spec> Specs = new Dictionary<string, Spec>(StringComparer.Ordinal)
     {
         ["rtl-export"] = new("top output-dir target threads lanes", "two-state large-design coverage vpi cosim", Unique: true),
+        ["rtl-mutate"] = new("top stimulus output-report target lanes threshold-high threshold-low threshold-break exclude", "two-state", Unique: true),
+        ["rtl-seu"] = new("top stimulus output-report target lanes fault-model mbu-width module exclude-module safety-signals functional-outputs samples seed min-cycle max-cycle min-dc max-sdc", "two-state exhaustive all-signals no-memories", Unique: true),
         ["lint"] = new("top slang ast-json output incdir define profile config baseline write-baseline init-config phase sdc group-by dump-fsm dump-cdc emit-cdc-sva rules cameo-max-steps init-rule emit-cameo-prelude", "Wall Werror Wno-fatal lint-only slang-only large-design json sarif list-rules no-config warn-unused-waivers stop-on-phase-error check-rules", Sources: true),
         ["slang-lower"] = new("top output slang ast-json", "", Sources: true, Unique: true),
         ["uhdm-inspect"] = new("output", "", Unique: true),

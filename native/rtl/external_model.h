@@ -148,6 +148,9 @@ public:
  void forceSignal(size_t id, W value);
  void releaseSignal(size_t id);
  bool isForced(size_t id) const;
+ void depositSignal(size_t id, W value);
+ void flipSignalBit(size_t id, int bit);
+ void flipMemoryBit(size_t mem_id, size_t addr, int bit);
  void enableToggleCoverage(bool enabled = true);
  std::vector<ToggleCoverage> toggleCoverage() const;
  size_t registerCovergroup(CovergroupSpec spec);

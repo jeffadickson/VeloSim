@@ -6,7 +6,7 @@ namespace VeloSim;
 public sealed partial class RtlDesign
 {
     private static readonly FrozenSet<string> RustReservedIdentifiers = new HashSet<string>(
-        "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield new eval try_eval final_model finish time time_inc events_pending next_time_slot load_memory_hex load_memory_bin default open_vcd open_vcd_gz open_vcd_filtered open_vcd_gz_filtered dump_vcd close_vcd set_plusargs add_plusarg test_plusargs value_plusargs set_random_seed random_seed next_urandom next_urandom_range next_random force_signal release_signal is_forced save_checkpoint restore_checkpoint snapshot restore fork got_finish exit_code property_passes property_failures property_vacuous signals_info memories_info signal_by_name get_signal put_signal get_signal_w4 put_signal_w4 copy_signals copy_memory_slice read_memory write_memory".Split(' '),
+        "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield new eval try_eval final_model finish time time_inc events_pending next_time_slot load_memory_hex load_memory_bin default open_vcd open_vcd_gz open_vcd_filtered open_vcd_gz_filtered dump_vcd close_vcd set_plusargs add_plusarg test_plusargs value_plusargs set_random_seed random_seed next_urandom next_urandom_range next_random force_signal release_signal is_forced deposit_signal deposit_signal_w4 flip_signal_bit flip_memory_bit save_checkpoint restore_checkpoint snapshot restore fork got_finish exit_code property_passes property_failures property_vacuous signals_info memories_info signal_by_name get_signal put_signal get_signal_w4 put_signal_w4 copy_signals copy_memory_slice read_memory write_memory".Split(' '),
         StringComparer.Ordinal).ToFrozenSet(StringComparer.Ordinal);
 
     internal IReadOnlyDictionary<string, string> RustPortNames()
@@ -1342,6 +1342,73 @@ public sealed partial class RtlDesign
                 code.AppendLine($"            {i} => {{ self.s{i} = {(Signals[i].TwoState ? $"W4::lit((value.a & !value.b) & {m})" : $"W4::new(value.a & {m}, value.b & {m})")}; Ok(()) }}");
         }
         code.AppendLine("            _ => Err(\"only input ports may be deposited\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn deposit_signal(&mut self, id: usize, value: W64) -> Result<(), &'static str> {");
+        code.AppendLine("        if self.finished { return Err(\"model is finished\"); }");
+        code.AppendLine("        if id >= Self::VPI_SIGNALS.len() { return Err(\"invalid signal id\"); }");
+        code.AppendLine("        if self.is_forced(id) { return Ok(()); }");
+        code.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            string m = RsMaskHex(Signals[i].Width);
+            if (twoState)
+                code.AppendLine($"            {i} => {{ self.s{i} = w2::resize(value.v & !(value.x | value.z), {Signals[i].Width});{markSlowRs} Ok(()) }}");
+            else
+                code.AppendLine($"            {i} => {{ self.s{i} = {(Signals[i].TwoState ? $"W4::lit(value.v & !(value.x | value.z) & {m})" : $"W4::from_w64(value, {m})")};{markSlowRs} Ok(()) }}");
+        }
+        code.AppendLine("            _ => Err(\"invalid signal id\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn deposit_signal_w4(&mut self, id: usize, value: W4) -> Result<(), &'static str> {");
+        code.AppendLine("        if self.finished { return Err(\"model is finished\"); }");
+        code.AppendLine("        if id >= Self::VPI_SIGNALS.len() { return Err(\"invalid signal id\"); }");
+        code.AppendLine("        if self.is_forced(id) { return Ok(()); }");
+        code.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            string m = RsMaskHex(Signals[i].Width);
+            if (twoState)
+                code.AppendLine($"            {i} => {{ self.s{i} = (value.a & !value.b) & {m};{markSlowRs} Ok(()) }}");
+            else
+                code.AppendLine($"            {i} => {{ self.s{i} = {(Signals[i].TwoState ? $"W4::lit((value.a & !value.b) & {m})" : $"W4::new(value.a & {m}, value.b & {m})")};{markSlowRs} Ok(()) }}");
+        }
+        code.AppendLine("            _ => Err(\"invalid signal id\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn flip_signal_bit(&mut self, id: usize, bit: u32) -> Result<(), &'static str> {");
+        code.AppendLine("        if self.finished { return Err(\"model is finished\"); }");
+        code.AppendLine("        let sig = Self::VPI_SIGNALS.get(id).ok_or(\"invalid signal id\")?;");
+        code.AppendLine("        if bit >= sig.width as u32 { return Err(\"bit index out of range\"); }");
+        code.AppendLine("        if self.is_forced(id) { return Ok(()); }");
+        code.AppendLine("        let bm = 1u64 << bit;");
+        code.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            if (twoState)
+                code.AppendLine($"            {i} => {{ self.s{i} ^= bm;{markSlowRs} Ok(()) }}");
+            else
+                code.AppendLine($"            {i} => {{ self.s{i}.a ^= !self.s{i}.b & bm;{markSlowRs} Ok(()) }}");
+        }
+        code.AppendLine("            _ => Err(\"invalid signal id\"),");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    pub fn flip_memory_bit(&mut self, mem_id: usize, addr: usize, bit: u32) -> Result<(), &'static str> {");
+        code.AppendLine("        if self.finished { return Err(\"model is finished\"); }");
+        code.AppendLine("        let mem = Self::VPI_MEMORIES.get(mem_id).ok_or(\"invalid memory id\")?;");
+        code.AppendLine("        if bit >= mem.width as u32 { return Err(\"bit index out of range\"); }");
+        code.AppendLine("        let bm = 1u64 << bit;");
+        code.AppendLine("        match mem_id {");
+        for (int i = 0; i < Memories.Count; ++i)
+        {
+            if (Memories[i].Associative)
+                code.AppendLine($"            {i} => Err(\"indexed bit flip is not supported for associative arrays\"),");
+            else if (twoState)
+                code.AppendLine($"            {i} => {{ let slot = self.m{i}.get_mut(addr).ok_or(\"memory word address out of range\")?; *slot ^= bm;{markSlowRs} Ok(()) }}");
+            else
+                code.AppendLine($"            {i} => {{ let slot = self.m{i}.get_mut(addr).ok_or(\"memory word address out of range\")?; slot.a ^= !slot.b & bm;{markSlowRs} Ok(()) }}");
+        }
+        code.AppendLine("            _ => Err(\"invalid memory id\"),");
         code.AppendLine("        }");
         code.AppendLine("    }");
         code.AppendLine("    pub fn copy_signals(&self, dest: &mut [W4]) {");

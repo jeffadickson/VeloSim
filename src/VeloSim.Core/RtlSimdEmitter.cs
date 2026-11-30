@@ -804,6 +804,100 @@ public sealed partial class RtlDesign
         }
 
         code.AppendLine();
+        code.AppendLine($"    public int SignalCount => {Signals.Count};");
+        code.AppendLine("    private static readonly (string Name, int Width)[] s_signals = [" + string.Join(", ", Signals.Select(s => $"({CppStringLiteral(s.SourcePath ?? s.Name)}, {s.Width})")) + "];");
+        code.AppendLine("    public string SignalName(int id) => s_signals[id].Name;");
+        code.AppendLine("    public int SignalWidth(int id) => s_signals[id].Width;");
+        code.AppendLine("    public int SignalByName(string name) { for (int i = 0; i < s_signals.Length; ++i) if (s_signals[i].Name == name) return i; return -1; }");
+        code.AppendLine($"    public ulong GetSignal(int lane, int id)");
+        code.AppendLine("    {");
+        code.AppendLine($"        if ((uint)lane >= {lanes}U) throw new ArgumentOutOfRangeException(nameof(lane));");
+        code.AppendLine("        return id switch");
+        code.AppendLine("        {");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState
+                ? $"            {i} => _s{i}.GetElement(lane),"
+                : $"            {i} => W4x{lanes}Ops.LaneToUInt64(_s{i}, lane),");
+        code.AppendLine("            _ => throw new ArgumentOutOfRangeException(nameof(id))");
+        code.AppendLine("        };");
+        code.AppendLine("    }");
+        string markCombDirty = combPureInternal ? " _combDirty = true;" : "";
+        code.AppendLine("    public void DepositSignal(int lane, int id, ulong value)");
+        code.AppendLine("    {");
+        code.AppendLine($"        if ((uint)lane >= {lanes}U) throw new ArgumentOutOfRangeException(nameof(lane));");
+        code.AppendLine("        switch (id)");
+        code.AppendLine("        {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            string sm = CsMaskHex(Signals[i].Width);
+            string masked = Signals[i].Width >= 64 ? "value" : $"value & {sm}";
+            if (twoState)
+                code.AppendLine($"            case {i}: _s{i} = _s{i}.WithElement(lane, {masked});{markCombDirty} break;");
+            else
+                code.AppendLine($"            case {i}: _s{i} = new W4x{lanes}(_s{i}.A.WithElement(lane, {masked}), _s{i}.B.WithElement(lane, 0UL));{markCombDirty} break;");
+        }
+        code.AppendLine("            default: throw new ArgumentOutOfRangeException(nameof(id));");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    public void FlipSignalBit(int lane, int id, int bit)");
+        code.AppendLine("    {");
+        code.AppendLine($"        if ((uint)lane >= {lanes}U) throw new ArgumentOutOfRangeException(nameof(lane));");
+        code.AppendLine("        if ((uint)id >= (uint)s_signals.Length) throw new ArgumentOutOfRangeException(nameof(id));");
+        code.AppendLine("        if ((uint)bit >= (uint)s_signals[id].Width) throw new ArgumentOutOfRangeException(nameof(bit));");
+        code.AppendLine("        ulong bm = 1UL << bit;");
+        code.AppendLine("        switch (id)");
+        code.AppendLine("        {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            if (twoState)
+                code.AppendLine($"            case {i}: _s{i} = _s{i}.WithElement(lane, _s{i}.GetElement(lane) ^ bm);{markCombDirty} break;");
+            else
+                code.AppendLine($"            case {i}: {{ ulong ca = _s{i}.A.GetElement(lane), cb = _s{i}.B.GetElement(lane); _s{i} = new W4x{lanes}(_s{i}.A.WithElement(lane, ca ^ (~cb & bm)), _s{i}.B);{markCombDirty} break; }}");
+        }
+        code.AppendLine("            default: throw new ArgumentOutOfRangeException(nameof(id));");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    public void FlipMemoryBit(int lane, int memId, int addr, int bit)");
+        code.AppendLine("    {");
+        code.AppendLine($"        if ((uint)lane >= {lanes}U) throw new ArgumentOutOfRangeException(nameof(lane));");
+        code.AppendLine("        ulong bm = 1UL << bit;");
+        code.AppendLine("        switch (memId)");
+        code.AppendLine("        {");
+        for (int i = 0; i < Memories.Count; ++i)
+        {
+            var mem = Memories[i];
+            if (twoState)
+                code.AppendLine($"            case {i}: if ((uint)addr >= {mem.Depth}U) throw new ArgumentOutOfRangeException(nameof(addr)); if ((uint)bit >= {mem.Width}U) throw new ArgumentOutOfRangeException(nameof(bit)); _m{i}[lane * {mem.Depth} + addr] ^= bm;{markCombDirty} break;");
+            else
+                code.AppendLine($"            case {i}: {{ if ((uint)addr >= {mem.Depth}U) throw new ArgumentOutOfRangeException(nameof(addr)); if ((uint)bit >= {mem.Width}U) throw new ArgumentOutOfRangeException(nameof(bit)); int pos = lane * {mem.Depth} + addr; W4 cur = _m{i}[pos]; _m{i}[pos] = new W4(cur.A ^ (~cur.B & bm), cur.B);{markCombDirty} break; }}");
+        }
+        code.AppendLine("            default: throw new ArgumentOutOfRangeException(nameof(memId));");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine("    public uint DivergedMaskSignal(int id, int goldenLane = 0)");
+        code.AppendLine("    {");
+        code.AppendLine($"        if ((uint)goldenLane >= {lanes}U) throw new ArgumentOutOfRangeException(nameof(goldenLane));");
+        code.AppendLine("        return id switch");
+        code.AppendLine("        {");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState
+                ? $"            {i} => (uint)(~{vs}.Equals(_s{i}, {vs}.Create(_s{i}.GetElement(goldenLane)))).ExtractMostSignificantBits(),"
+                : $"            {i} => (uint)(~({vs}.Equals(_s{i}.A, {vs}.Create(_s{i}.A.GetElement(goldenLane))) & {vs}.Equals(_s{i}.B, {vs}.Create(_s{i}.B.GetElement(goldenLane))))).ExtractMostSignificantBits(),");
+        code.AppendLine("            _ => throw new ArgumentOutOfRangeException(nameof(id))");
+        code.AppendLine("        };");
+        code.AppendLine("    }");
+        code.AppendLine("    public uint AnyStateDivergedMask(int goldenLane = 0)");
+        code.AppendLine("    {");
+        code.AppendLine($"        if ((uint)goldenLane >= {lanes}U) throw new ArgumentOutOfRangeException(nameof(goldenLane));");
+        code.AppendLine("        uint mask = 0U;");
+        for (int i = 0; i < Signals.Count; ++i)
+            code.AppendLine(twoState
+                ? $"        mask |= (uint)(~{vs}.Equals(_s{i}, {vs}.Create(_s{i}.GetElement(goldenLane)))).ExtractMostSignificantBits();"
+                : $"        mask |= (uint)(~({vs}.Equals(_s{i}.A, {vs}.Create(_s{i}.A.GetElement(goldenLane))) & {vs}.Equals(_s{i}.B, {vs}.Create(_s{i}.B.GetElement(goldenLane))))).ExtractMostSignificantBits();");
+        code.AppendLine("        return mask;");
+        code.AppendLine("    }");
+
+        code.AppendLine();
         code.AppendLine("    [MethodImpl(MethodImplOptions.AggressiveInlining)]");
         code.AppendLine("    private void Settle()");
         code.AppendLine("    {");

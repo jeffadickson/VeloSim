@@ -1875,3 +1875,51 @@ RELATIONS:
   VALUE: docs/cosim-architecture.md
 - TYPE: File
   VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-SEU-001
+STATUS: Implemented
+TITLE: Cross-target transient SEU (Single Event Upset) injection on scalar and lockstep N-lane SIMD models
+STATEMENT: >>>
+VeloSim shall support transient Single Event Upset (SEU) injection on any signal (including internal flip-flops) and unpacked memory word across all three exported targets (C++20, Rust 2021 #![forbid(unsafe_code)], and C# 15 / .NET 11 zero-unsafe) in both 4-state and 2-state modes. Scalar models shall expose depositSignal/DepositSignal/deposit_signal, flipSignalBit/FlipSignalBit/flip_signal_bit, and flipMemoryBit/FlipMemoryBit/flip_memory_bit respecting active force precedence, preserving 4-state X/Z bits on bit-flip, invalidating combinational settle caches, and failing closed on out-of-range indices. Lockstep N-lane SIMD models (--lanes 4|8) shall expose per-lane signal metadata, get/deposit/flipSignalBit/flipMemoryBit, per-signal DivergedMaskSignal, and full-state AnyStateDivergedMask so a golden lane 0 can be compared in O(1) against parallel SEU-injected lanes.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpVpiEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlPortableParityEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlSimdEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlSimdRustCppEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlSeuInjectionTests.cs
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-MUTATION-001
+STATUS: Implemented
+TITLE: Stryker.NET-modeled RTL mutation testing with single-compilation Mutant Schemata and lockstep SIMD parallel evaluation
+STATEMENT: >>>
+VeloSim shall provide a Stryker.NET-modeled RTL mutation testing engine (RtlMutationEngine and ToolCli rtl-mutate) operating on velosim.rtl.v1 designs across C++20, Rust, and C#. The engine shall discover categorized first-order RTL mutants (Arithmetic, Equality, Comparison, Logical, Bitwise, Unary, BooleanCondition, Constant, Statement), support mutator exclusions and path ignores, materialize standalone mutant IRs (ApplyMutant) and single-compilation Mutant Schemata IRs (BuildSchemataIr gated by a 32-bit 2-state vs_mutant_id selector), evaluate mutants in lockstep N-lane SIMD batches (--lanes 4|8) against golden lane 0 or via scalar/custom pluggable evaluators with per-mutant timeouts, emit Stryker Mutation Testing Elements JSON schema v1 reports and console summaries, and enforce High/Low/Break mutation score thresholds with non-zero CLI exit on Break failure.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlMutationTesting.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlMutationTestingTests.cs
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+

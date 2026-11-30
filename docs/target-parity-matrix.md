@@ -69,6 +69,8 @@ Status legend:
 | `$display` / `$write` formatting, `$finish`, `$fatal`, RTL `assert` | Supported | Supported | Supported | `VS-RTL-PARITY-001` |
 | Plusargs (`$test$plusargs`, `$value$plusargs`) & seeded RNG (`$urandom`, `$urandom_range`, `$random`) | Supported | Supported | Supported | `VS-RTL-PLUSARGS-RNG-001` |
 | Runtime `force` / `release` (procedural & host API) | Supported | Supported | Supported | `VS-RTL-FORCE-001` |
+| Transient SEU/MBU/SET & Stuck-At fault injection (`depositSignal`/`flipSignalBit`/`flipMemoryBit`, `rtl-seu` module-scoped FMEDA campaigns with Masked/Latent/Detected/SDC & DC% on scalar & `--lanes 4\|8` SIMD) | Supported (`Model` + SIMD) | Supported (`#![forbid(unsafe_code)]`) | Supported (0 `unsafe`, `IVpiModel` + SIMD) | `VS-RTL-SEU-001` |
+| Stryker.NET-modeled RTL mutation testing (`rtl-mutate`, single-compilation Mutant Schemata, `--lanes 4\|8` parallel SIMD mutant killing, thresholds & Stryker JSON v1 report) | Supported (Scalar & SIMD) | Supported (Scalar & SIMD) | Supported (Scalar & SIMD) | `VS-RTL-MUTATION-001` |
 | Bounded concurrent SVA (`assert`/`assume`/`cover`, `disable iff`, `##N`, `$past`/`$rose`/`$fell`/`$stable`) | Supported | Supported | Supported | `VS-RTL-SVA-001` |
 | Hierarchical 4-state VCD & RFC 1952 `.vcd.gz` with prefix filters | Supported | Supported | Supported | `VS-RTL-PARITY-001` |
 | Schema-hashed binary checkpoints (`saveCheckpoint` / `restoreCheckpoint`) | Supported | Supported | Supported | `VS-RTL-PARITY-001` |

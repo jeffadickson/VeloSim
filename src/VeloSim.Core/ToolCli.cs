@@ -45,6 +45,111 @@ public static class ToolCli
             int lanes = options.Int("--lanes", 1);
             output.WriteLine(await RtlExternalSdk.ExportAsync(args[1], top, directory, cancellationToken, stateMode, target, limits, enableCoverage, threads, enableVpi, lanes, enableCosim).ConfigureAwait(false)); return 0;
         }
+        if (args.Length > 0 && args[0] == "rtl-mutate")
+        {
+            if (args.Length < 6) throw new ArgumentException("Usage: rtl-mutate <design.rtl.json> --top <name> --stimulus <vectors.json> [--output-report <mutation-report.json>] [--target cpp|csharp|rust] [--lanes 1|4|8] [--two-state] [--threshold-high 80] [--threshold-low 60] [--threshold-break 0] [--exclude Arithmetic,Constant]");
+            var options = CliOptions.Parse(args, 2);
+            string? top = options.String("--top"), stimPath = options.String("--stimulus"), reportPath = options.String("--output-report"), targetText = options.String("--target"), excludeText = options.String("--exclude");
+            if (top is null || stimPath is null) throw new ArgumentException("Usage: rtl-mutate <design.rtl.json> --top <name> --stimulus <vectors.json> [--output-report <mutation-report.json>]");
+            var target = (targetText ?? "cpp").ToLowerInvariant() switch
+            {
+                "cpp" or "c++" => RtlTargetLanguage.Cpp,
+                "csharp" or "cs" or "c#" => RtlTargetLanguage.CSharp,
+                "rust" or "rs" => RtlTargetLanguage.Rust,
+                _ => throw new ArgumentException("Unsupported rtl-mutate --target (expected cpp, csharp, or rust): " + targetText)
+            };
+            var excluded = new HashSet<RtlMutatorKind>();
+            if (!string.IsNullOrWhiteSpace(excludeText))
+            {
+                foreach (string part in excludeText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!Enum.TryParse<RtlMutatorKind>(part, ignoreCase: true, out var mk))
+                        throw new ArgumentException("Unsupported mutator in --exclude: " + part);
+                    excluded.Add(mk);
+                }
+            }
+            var config = new RtlMutationConfig
+            {
+                Target = target,
+                StateMode = options.Flag("--two-state") ? RtlStateMode.TwoState : RtlStateMode.FourState,
+                SimdLanes = options.Int("--lanes", 8),
+                Thresholds = new RtlMutationThresholds(
+                    options.Int("--threshold-high", 80),
+                    options.Int("--threshold-low", 60),
+                    options.Int("--threshold-break", 0)),
+                ExcludedMutators = excluded
+            };
+            string irJson = await File.ReadAllTextAsync(args[1], cancellationToken).ConfigureAwait(false);
+            var stimulus = RtlMutationEngine.ParseStimulusJson(await File.ReadAllTextAsync(stimPath, cancellationToken).ConfigureAwait(false));
+            var report = await RtlMutationEngine.RunSchemataCampaignAsync(irJson, top, stimulus, config, cancellationToken).ConfigureAwait(false);
+            if (reportPath is not null)
+            {
+                string fullReport = Path.GetFullPath(reportPath);
+                if (Path.GetDirectoryName(fullReport) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+                await File.WriteAllTextAsync(fullReport, report.ToStrykerJson(), cancellationToken).ConfigureAwait(false);
+            }
+            output.WriteLine(report.FormatConsoleSummary());
+            return report.PassedBreakThreshold ? 0 : 1;
+        }
+        if (args.Length > 0 && args[0] == "rtl-seu")
+        {
+            if (args.Length < 6) throw new ArgumentException("Usage: rtl-seu <design.rtl.json> --top <name> --stimulus <vectors.json> [--output-report <fmeda.json>] [--fault-model seu|mbu|set|stuckat0|stuckat1] [--mbu-width 2] [--module m1,m2] [--exclude-module m3] [--safety-signals err_flag] [--samples 64] [--exhaustive] [--seed 123] [--lanes 1|4|8] [--target cpp|csharp|rust] [--min-dc 0] [--max-sdc 100]");
+            var options = CliOptions.Parse(args, 2);
+            string? top = options.String("--top"), stimPath = options.String("--stimulus"), reportPath = options.String("--output-report"), targetText = options.String("--target"), modelText = options.String("--fault-model");
+            if (top is null || stimPath is null) throw new ArgumentException("Usage: rtl-seu <design.rtl.json> --top <name> --stimulus <vectors.json> [--output-report <fmeda.json>]");
+            var target = (targetText ?? "cpp").ToLowerInvariant() switch
+            {
+                "cpp" or "c++" => RtlTargetLanguage.Cpp,
+                "csharp" or "cs" or "c#" => RtlTargetLanguage.CSharp,
+                "rust" or "rs" => RtlTargetLanguage.Rust,
+                _ => throw new ArgumentException("Unsupported rtl-seu --target (expected cpp, csharp, or rust): " + targetText)
+            };
+            var faultModel = (modelText ?? "seu").ToLowerInvariant() switch
+            {
+                "seu" => RtlFaultModel.Seu,
+                "mbu" => RtlFaultModel.Mbu,
+                "set" => RtlFaultModel.Set,
+                "stuckat0" or "sa0" => RtlFaultModel.StuckAt0,
+                "stuckat1" or "sa1" => RtlFaultModel.StuckAt1,
+                _ => throw new ArgumentException("Unsupported --fault-model (expected seu, mbu, set, stuckat0, or stuckat1): " + modelText)
+            };
+            static string[] SplitCsv(string? s) => string.IsNullOrWhiteSpace(s) ? [] : s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            ulong seed = options.String("--seed") is { } seedText ? ulong.Parse(seedText, System.Globalization.CultureInfo.InvariantCulture) : 0x5E0_CAFE_1234UL;
+            double minDc = options.String("--min-dc") is { } dcText ? double.Parse(dcText, System.Globalization.CultureInfo.InvariantCulture) : 0.0;
+            double maxSdc = options.String("--max-sdc") is { } sdcText ? double.Parse(sdcText, System.Globalization.CultureInfo.InvariantCulture) : 100.0;
+            var config = new RtlSeuCampaignConfig
+            {
+                FaultModel = faultModel,
+                MbuWidth = options.Int("--mbu-width", 2),
+                IncludeModules = SplitCsv(options.String("--module")),
+                ExcludeModules = SplitCsv(options.String("--exclude-module")),
+                SafetySignals = SplitCsv(options.String("--safety-signals")),
+                FunctionalOutputs = SplitCsv(options.String("--functional-outputs")),
+                SequentialOnly = !options.Flag("--all-signals"),
+                IncludeMemories = !options.Flag("--no-memories"),
+                Exhaustive = options.Flag("--exhaustive"),
+                Samples = options.Int("--samples", 64),
+                Seed = seed,
+                MinInjectCycle = options.Int("--min-cycle", 1),
+                MaxInjectCycle = options.Int("--max-cycle", -1),
+                SimdLanes = options.Int("--lanes", 8),
+                Target = target,
+                StateMode = options.Flag("--two-state") ? RtlStateMode.TwoState : RtlStateMode.FourState,
+                MinDiagnosticCoverage = minDc,
+                MaxSdcRate = maxSdc
+            };
+            string irJson = await File.ReadAllTextAsync(args[1], cancellationToken).ConfigureAwait(false);
+            var stimulus = RtlMutationEngine.ParseStimulusJson(await File.ReadAllTextAsync(stimPath, cancellationToken).ConfigureAwait(false));
+            var report = await RtlSeuCampaignEngine.RunCampaignAsync(irJson, top, stimulus, config, null, cancellationToken).ConfigureAwait(false);
+            if (reportPath is not null)
+            {
+                string fullReport = Path.GetFullPath(reportPath);
+                if (Path.GetDirectoryName(fullReport) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+                await File.WriteAllTextAsync(fullReport, report.ToFmedaJson(), cancellationToken).ConfigureAwait(false);
+            }
+            output.WriteLine(report.FormatConsoleSummary());
+            return report.PassedThresholds ? 0 : 1;
+        }
         if (args.Length > 0 && args[0] is "lint" or "--lint-only")
             return await RunLintAsync(args, output, runner, cancellationToken).ConfigureAwait(false);
         if (args.Length > 0 && args[0] == "slang-lower")

@@ -507,6 +507,47 @@ void Model::releaseSignal(size_t id){
  refreshFastFlags();
 }
 bool Model::isForced(size_t id) const{checkThread();return state->forced.count(id)!=0;}
+void Model::depositSignal(size_t id,W value){
+ checkThread();
+ if(state->finished||state->finishRequested||state->readOnly)throw std::runtime_error("model is finished or in read-only callback");
+ if(id>=state->signals.size())throw std::out_of_range("invalid signal id for depositSignal");
+ value=word(value.v,value.x,value.z,state->signals[id].width);
+ if(state->signals[id].two_state)value=two_state(value);
+ if(state->forced.count(id)){fast_dirty=true;return;}
+ if(state->dispatching){state->pending[id]=value;refreshFastFlags();}
+ else{syncToBase();s[id]=value;syncFromBase();}
+ fast_dirty=true;
+}
+void Model::flipSignalBit(size_t id,int bit){
+ checkThread();
+ if(state->finished||state->finishRequested||state->readOnly)throw std::runtime_error("model is finished or in read-only callback");
+ if(id>=state->signals.size())throw std::out_of_range("invalid signal id for flipSignalBit");
+ const int width=state->signals[id].width;
+ if(bit<0||bit>=width)throw std::out_of_range("bit index out of range for flipSignalBit");
+ if(state->forced.count(id)){fast_dirty=true;return;}
+ syncToBase();
+ W cur=s[id];
+ Bits bitMask=Bits(1)<<bit;
+ Bits knownMask=(~(cur.x|cur.z))&bitMask;
+ cur.v=cur.v^knownMask;
+ cur=word(cur.v,cur.x,cur.z,width);
+ if(state->signals[id].two_state)cur=two_state(cur);
+ if(state->dispatching){state->pending[id]=cur;refreshFastFlags();}
+ else{s[id]=cur;syncFromBase();}
+ fast_dirty=true;
+}
+void Model::flipMemoryBit(size_t mem_id,size_t addr,int bit){
+ checkThread();
+ if(state->finished||state->finishRequested||state->readOnly)throw std::runtime_error("model is finished or in read-only callback");
+ const int width=memoryWidth(mem_id);
+ if(width<=0)throw std::out_of_range("invalid memory id for flipMemoryBit");
+ if(bit<0||bit>=width)throw std::out_of_range("bit index out of range for flipMemoryBit");
+ W cur=readMemoryWord(mem_id,addr);
+ Bits bitMask=Bits(1)<<bit;
+ Bits knownMask=(~(cur.x|cur.z))&bitMask;
+ cur.v=cur.v^knownMask;
+ writeMemoryWord(mem_id,addr,word(cur.v,cur.x,cur.z,width));
+}
 void Model::enableToggleCoverage(bool enabled){
  checkThread();
  state->toggleCoverageEnabled=enabled;

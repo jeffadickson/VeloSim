@@ -583,6 +583,87 @@ public sealed partial class RtlDesign
         sb.AppendLine("        }");
         sb.AppendLine("    }");
         sb.AppendLine();
+        sb.AppendLine($"    pub const SIGNAL_COUNT: usize = {Signals.Count};");
+        sb.AppendLine("    const SIGNALS_META: &'static [(&'static str, u32)] = &[" + string.Join(", ", Signals.Select(s => $"({CppStringLiteral(s.SourcePath ?? s.Name)}, {s.Width}u32)")) + "];");
+        sb.AppendLine("    #[inline(always)] pub fn signal_count(&self) -> usize { Self::SIGNAL_COUNT }");
+        sb.AppendLine("    pub fn signal_name(&self, id: usize) -> Option<&'static str> { Self::SIGNALS_META.get(id).map(|m| m.0) }");
+        sb.AppendLine("    pub fn signal_width(&self, id: usize) -> Option<u32> { Self::SIGNALS_META.get(id).map(|m| m.1) }");
+        sb.AppendLine("    pub fn signal_by_name(&self, name: &str) -> Option<usize> { Self::SIGNALS_META.iter().position(|m| m.0 == name) }");
+        sb.AppendLine("    pub fn get_signal(&self, lane: usize, id: usize) -> Result<u64, &'static str> {");
+        sb.AppendLine("        if lane >= LANES { return Err(\"lane out of range\"); }");
+        sb.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+            sb.AppendLine(twoState
+                ? $"            {i} => Ok(self.s{i}.v[lane]),"
+                : $"            {i} => Ok(self.s{i}.a.v[lane] & !self.s{i}.b.v[lane]),");
+        sb.AppendLine("            _ => Err(\"invalid signal id\"),");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        string rsCombDirty = combPureInternal ? " self.comb_dirty = true;" : "";
+        sb.AppendLine("    pub fn deposit_signal(&mut self, lane: usize, id: usize, value: u64) -> Result<(), &'static str> {");
+        sb.AppendLine("        if lane >= LANES { return Err(\"lane out of range\"); }");
+        sb.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            string m = lang.MaskHex(Signals[i].Width);
+            if (twoState)
+                sb.AppendLine($"            {i} => {{ self.s{i}.v[lane] = value & {m};{rsCombDirty} Ok(()) }}");
+            else
+                sb.AppendLine($"            {i} => {{ self.s{i}.a.v[lane] = value & {m}; self.s{i}.b.v[lane] = 0u64;{rsCombDirty} Ok(()) }}");
+        }
+        sb.AppendLine("            _ => Err(\"invalid signal id\"),");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    pub fn flip_signal_bit(&mut self, lane: usize, id: usize, bit: u32) -> Result<(), &'static str> {");
+        sb.AppendLine("        if lane >= LANES { return Err(\"lane out of range\"); }");
+        sb.AppendLine("        let meta = Self::SIGNALS_META.get(id).ok_or(\"invalid signal id\")?;");
+        sb.AppendLine("        if bit >= meta.1 { return Err(\"bit index out of range\"); }");
+        sb.AppendLine("        let bm = 1u64 << bit;");
+        sb.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            if (twoState)
+                sb.AppendLine($"            {i} => {{ self.s{i}.v[lane] ^= bm;{rsCombDirty} Ok(()) }}");
+            else
+                sb.AppendLine($"            {i} => {{ self.s{i}.a.v[lane] ^= !self.s{i}.b.v[lane] & bm;{rsCombDirty} Ok(()) }}");
+        }
+        sb.AppendLine("            _ => Err(\"invalid signal id\"),");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    pub fn flip_memory_bit(&mut self, lane: usize, mem_id: usize, addr: usize, bit: u32) -> Result<(), &'static str> {");
+        sb.AppendLine("        if lane >= LANES { return Err(\"lane out of range\"); }");
+        sb.AppendLine("        let bm = 1u64 << bit;");
+        sb.AppendLine("        match mem_id {");
+        for (int i = 0; i < Memories.Count; ++i)
+        {
+            var mem = Memories[i];
+            if (twoState)
+                sb.AppendLine($"            {i} => {{ if addr >= {mem.Depth} {{ return Err(\"memory address out of range\"); }} if bit >= {mem.Width}u32 {{ return Err(\"bit index out of range\"); }} self.m{i}_a[lane * {mem.Depth} + addr] ^= bm;{rsCombDirty} Ok(()) }}");
+            else
+                sb.AppendLine($"            {i} => {{ if addr >= {mem.Depth} {{ return Err(\"memory address out of range\"); }} if bit >= {mem.Width}u32 {{ return Err(\"bit index out of range\"); }} let p = lane * {mem.Depth} + addr; self.m{i}_a[p] ^= !self.m{i}_b[p] & bm;{rsCombDirty} Ok(()) }}");
+        }
+        sb.AppendLine("            _ => Err(\"invalid memory id\"),");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    pub fn diverged_mask_signal(&self, id: usize, golden_lane: usize) -> Result<u32, &'static str> {");
+        sb.AppendLine("        if golden_lane >= LANES { return Err(\"golden lane out of range\"); }");
+        sb.AppendLine("        match id {");
+        for (int i = 0; i < Signals.Count; ++i)
+            sb.AppendLine(twoState
+                ? $"            {i} => Ok(w2s::diverged_mask(self.s{i}, golden_lane)),"
+                : $"            {i} => Ok(w4s::diverged_mask(self.s{i}, golden_lane)),");
+        sb.AppendLine("            _ => Err(\"invalid signal id\"),");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    pub fn any_state_diverged_mask(&self, golden_lane: usize) -> u32 {");
+        sb.AppendLine("        let mut mask = 0u32;");
+        for (int i = 0; i < Signals.Count; ++i)
+            sb.AppendLine(twoState
+                ? $"        mask |= w2s::diverged_mask(self.s{i}, golden_lane);"
+                : $"        mask |= w4s::diverged_mask(self.s{i}, golden_lane);");
+        sb.AppendLine("        mask");
+        sb.AppendLine("    }");
+        sb.AppendLine();
 
         sb.AppendLine("    #[inline(always)] fn settle(&mut self) {");
         foreach (var step in SettledSteps)
@@ -630,6 +711,8 @@ public sealed partial class RtlDesign
         sb.AppendLine("#include <array>");
         sb.AppendLine("#include <cstddef>");
         sb.AppendLine("#include <cstdint>");
+        sb.AppendLine("#include <cstring>");
+        sb.AppendLine("#include <stdexcept>");
         sb.AppendLine("#include <vector>");
         sb.AppendLine();
         sb.AppendLine($"class V{top} {{");
@@ -742,6 +825,98 @@ public sealed partial class RtlDesign
         }
         sb.AppendLine("            default: break;");
         sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine($"    static constexpr int signalCount() noexcept {{ return {Signals.Count}; }}");
+        sb.AppendLine("    const char* signalName(int id) const {");
+        sb.AppendLine("        static constexpr const char* kNames[] = {" + string.Join(", ", Signals.Select(s => CppStringLiteral(s.SourcePath ?? s.Name))) + "};");
+        sb.AppendLine($"        if (id < 0 || id >= {Signals.Count}) throw std::out_of_range(\"invalid signal id\");");
+        sb.AppendLine("        return kNames[id];");
+        sb.AppendLine("    }");
+        sb.AppendLine("    int signalWidth(int id) const {");
+        sb.AppendLine("        static constexpr int kWidths[] = {" + string.Join(", ", Signals.Select(s => s.Width.ToString())) + "};");
+        sb.AppendLine($"        if (id < 0 || id >= {Signals.Count}) throw std::out_of_range(\"invalid signal id\");");
+        sb.AppendLine("        return kWidths[id];");
+        sb.AppendLine("    }");
+        sb.AppendLine("    int signalByName(const char* name) const {");
+        sb.AppendLine("        if (!name) return -1;");
+        sb.AppendLine($"        for (int i = 0; i < {Signals.Count}; ++i) if (std::strcmp(signalName(i), name) == 0) return i;");
+        sb.AppendLine("        return -1;");
+        sb.AppendLine("    }");
+        sb.AppendLine("    uint64_t getSignal(int lane, int id) const {");
+        sb.AppendLine("        if (lane < 0 || lane >= kLanes) throw std::out_of_range(\"lane out of range\");");
+        sb.AppendLine("        switch (id) {");
+        for (int i = 0; i < Signals.Count; ++i)
+            sb.AppendLine(twoState
+                ? $"            case {i}: return s{i}_.v[lane];"
+                : $"            case {i}: return s{i}_.a.v[lane] & ~s{i}_.b.v[lane];");
+        sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        string cppCombDirty = combPureInternal ? " comb_dirty_ = true;" : "";
+        sb.AppendLine("    void depositSignal(int lane, int id, uint64_t value) {");
+        sb.AppendLine("        if (lane < 0 || lane >= kLanes) throw std::out_of_range(\"lane out of range\");");
+        sb.AppendLine("        switch (id) {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            string m = lang.MaskHex(Signals[i].Width);
+            if (twoState)
+                sb.AppendLine($"            case {i}: s{i}_.v[lane] = value & {m};{cppCombDirty} break;");
+            else
+                sb.AppendLine($"            case {i}: s{i}_.a.v[lane] = value & {m}; s{i}_.b.v[lane] = 0ULL;{cppCombDirty} break;");
+        }
+        sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    void flipSignalBit(int lane, int id, int bit) {");
+        sb.AppendLine("        if (lane < 0 || lane >= kLanes) throw std::out_of_range(\"lane out of range\");");
+        sb.AppendLine("        int w = signalWidth(id);");
+        sb.AppendLine("        if (bit < 0 || bit >= w) throw std::out_of_range(\"bit index out of range\");");
+        sb.AppendLine("        uint64_t bm = 1ULL << bit;");
+        sb.AppendLine("        switch (id) {");
+        for (int i = 0; i < Signals.Count; ++i)
+        {
+            if (twoState)
+                sb.AppendLine($"            case {i}: s{i}_.v[lane] ^= bm;{cppCombDirty} break;");
+            else
+                sb.AppendLine($"            case {i}: s{i}_.a.v[lane] ^= ~s{i}_.b.v[lane] & bm;{cppCombDirty} break;");
+        }
+        sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    void flipMemoryBit(int lane, int mem_id, size_t addr, int bit) {");
+        sb.AppendLine("        if (lane < 0 || lane >= kLanes) throw std::out_of_range(\"lane out of range\");");
+        sb.AppendLine("        uint64_t bm = 1ULL << bit;");
+        sb.AppendLine("        switch (mem_id) {");
+        for (int i = 0; i < Memories.Count; ++i)
+        {
+            var mem = Memories[i];
+            if (twoState)
+                sb.AppendLine($"            case {i}: if (addr >= {mem.Depth}) throw std::out_of_range(\"memory address out of range\"); if (bit < 0 || bit >= {mem.Width}) throw std::out_of_range(\"bit index out of range\"); m{i}_a_[static_cast<size_t>(lane) * {mem.Depth} + addr] ^= bm;{cppCombDirty} break;");
+            else
+                sb.AppendLine($"            case {i}: {{ if (addr >= {mem.Depth}) throw std::out_of_range(\"memory address out of range\"); if (bit < 0 || bit >= {mem.Width}) throw std::out_of_range(\"bit index out of range\"); size_t p = static_cast<size_t>(lane) * {mem.Depth} + addr; m{i}_a_[p] ^= ~m{i}_b_[p] & bm;{cppCombDirty} break; }}");
+        }
+        sb.AppendLine("            default: throw std::out_of_range(\"invalid memory id\");");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    uint32_t divergedMaskSignal(int id, int golden_lane = 0) const {");
+        sb.AppendLine("        if (golden_lane < 0 || golden_lane >= kLanes) throw std::out_of_range(\"golden lane out of range\");");
+        sb.AppendLine("        switch (id) {");
+        for (int i = 0; i < Signals.Count; ++i)
+            sb.AppendLine(twoState
+                ? $"            case {i}: return velosim_simd::w2s::diverged_mask(s{i}_, golden_lane);"
+                : $"            case {i}: return velosim_simd::w4s::diverged_mask(s{i}_, golden_lane);");
+        sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    uint32_t anyStateDivergedMask(int golden_lane = 0) const {");
+        sb.AppendLine("        if (golden_lane < 0 || golden_lane >= kLanes) throw std::out_of_range(\"golden lane out of range\");");
+        sb.AppendLine("        uint32_t mask = 0U;");
+        for (int i = 0; i < Signals.Count; ++i)
+            sb.AppendLine(twoState
+                ? $"        mask |= velosim_simd::w2s::diverged_mask(s{i}_, golden_lane);"
+                : $"        mask |= velosim_simd::w4s::diverged_mask(s{i}_, golden_lane);");
+        sb.AppendLine("        return mask;");
         sb.AppendLine("    }");
         sb.AppendLine();
 

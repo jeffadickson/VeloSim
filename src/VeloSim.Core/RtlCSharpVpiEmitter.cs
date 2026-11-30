@@ -57,6 +57,10 @@ public interface IVpiModel
     void ForceSignal(int id, W64 value);
     void ReleaseSignal(int id);
     bool IsForced(int id);
+    void DepositSignal(int id, W64 value);
+    void DepositSignalW4(int id, W4 value);
+    void FlipSignalBit(int id, int bit);
+    void FlipMemoryBit(int memId, int addr, int bit);
     W64 ReadMemory(int memId, int addr);
     void WriteMemory(int memId, int addr, W64 value);
 }
