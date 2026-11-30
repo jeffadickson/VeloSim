@@ -264,5 +264,64 @@ int main(int argc,char** argv){try{
   check(static_cast<uint64_t>(m.q)==4 && m.time()==40 && m.timeTravelDepth()==2);
   m.final();
  }
+ {
+  struct SeuNativeModel : vsrtl::Model {
+   vsrtl::Port clk; vsrtl::Port q;
+   SeuNativeModel() : Model("seu_native", {{"clk",1,vpiInput,false,true},{"q",8,vpiOutput,false,false},{"reg2",8,vpiNoDirection,false,true}}, 0), clk(*this,0), q(*this,1) {
+    s[0]=vsrtl::lit(0,1); s[1]=vsrtl::unknown(8); s[2]=vsrtl::lit(0x0A,8);
+    mem.push_back(std::vector<vsrtl::W>(4, vsrtl::lit(0x30, 8)));
+   }
+   void evaluate() override {}
+  };
+  SeuNativeModel sm;
+  // 4-state X preservation on flipSignalBit
+  sm.flipSignalBit(1, 0);
+  check((sm.get(1).x.limb[0] & 1ULL) == 1ULL);
+  // depositSignal on 4-state and 2-state internal registers
+  sm.depositSignal(1, vsrtl::lit(0x10, 8));
+  check(sm.get(1).v.limb[0] == 0x10);
+  sm.flipSignalBit(1, 3);
+  check(sm.get(1).v.limb[0] == 0x18);
+  sm.depositSignal(2, vsrtl::word(0x55, 0x0F, 0, 8)); // two_state normalizes X->0
+  check(sm.get(2).x.limb[0] == 0 && sm.get(2).v.limb[0] == 0x50);
+  sm.flipSignalBit(2, 0);
+  check(sm.get(2).v.limb[0] == 0x51);
+  // flipMemoryBit
+  sm.flipMemoryBit(0, 2, 1);
+  check(sm.readMemoryWord(0, 2).v.limb[0] == 0x32);
+  // Active force takes precedence
+  sm.forceSignal(1, vsrtl::lit(0xAA, 8));
+  sm.depositSignal(1, vsrtl::lit(0x00, 8));
+  sm.flipSignalBit(1, 0);
+  check(sm.get(1).v.limb[0] == 0xAA);
+  sm.releaseSignal(1);
+  // Fail-closed bounds checks
+  bool caught = false;
+  try { sm.depositSignal(99, vsrtl::lit(0, 8)); } catch (const std::out_of_range&) { caught = true; }
+  check(caught);
+  caught = false;
+  try { sm.flipSignalBit(99, 0); } catch (const std::out_of_range&) { caught = true; }
+  check(caught);
+  caught = false;
+  try { sm.flipSignalBit(1, 8); } catch (const std::out_of_range&) { caught = true; }
+  check(caught);
+  caught = false;
+  try { sm.flipMemoryBit(99, 0, 0); } catch (const std::out_of_range&) { caught = true; }
+  check(caught);
+  caught = false;
+  try { sm.flipMemoryBit(0, 0, 8); } catch (const std::out_of_range&) { caught = true; }
+  check(caught);
+  // Finished model rejects SEU calls
+  sm.final();
+  caught = false;
+  try { sm.depositSignal(1, vsrtl::lit(0, 8)); } catch (const std::runtime_error&) { caught = true; }
+  check(caught);
+  caught = false;
+  try { sm.flipSignalBit(1, 0); } catch (const std::runtime_error&) { caught = true; }
+  check(caught);
+  caught = false;
+  try { sm.flipMemoryBit(0, 0, 0); } catch (const std::runtime_error&) { caught = true; }
+  check(caught);
+ }
  std::cout<<"external interface tests pass\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
