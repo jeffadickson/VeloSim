@@ -32,21 +32,27 @@ typedef struct t_vpi_error_info { PLI_INT32 state, level; PLI_BYTE8 *message, *p
 typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8 **argv, *product, *version; } s_vpi_vlog_info, *p_vpi_vlog_info;
 #define vpiIterator 27
 #define vpiModule 32
+#define vpiNet 36
 #define vpiPort 44
 #define vpiReg 48
+#define vpiLeftRange 79
 #define vpiLowConn 80
+#define vpiRightRange 83
 #define vpiScope 84
 #define vpiCallback 107
 #define vpiType 1
 #define vpiName 2
 #define vpiFullName 3
 #define vpiSize 4
+#define vpiFile 5
 #define vpiTopModule 7
+#define vpiDefName 9
+#define vpiTimePrecision 12
+#define vpiDefFile 15
 #define vpiScalar 17
 #define vpiVector 18
-#define vpiSigned 65
-#define vpiDefName 9
 #define vpiDirection 20
+#define vpiSigned 65
 #define vpiInput 1
 #define vpiOutput 2
 #define vpiNoDirection 5
@@ -59,6 +65,9 @@ typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8 **argv, *product, *ve
 #define vpiVectorVal 9
 #define vpiSuppressVal 13
 #define vpiNoDelay 1
+#define vpiInertialDelay 2
+#define vpiForceFlag 5
+#define vpiReleaseFlag 6
 #define vpi0 0
 #define vpi1 1
 #define vpiZ 2
@@ -69,10 +78,14 @@ typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8 **argv, *product, *ve
 #define vpiError 3
 #define vpiFinish 67
 #define cbValueChange 1
+#define cbReadWriteSynch 6
 #define cbReadOnlySynch 7
+#define cbNextSimTime 8
+#define cbAfterDelay 9
 #define cbStartOfSimulation 11
 #define cbEndOfSimulation 12
 VS_VPI_API vpiHandle vpi_handle_by_name(PLI_BYTE8*, vpiHandle);
+VS_VPI_API vpiHandle vpi_handle_by_index(vpiHandle, PLI_INT32);
 VS_VPI_API vpiHandle vpi_handle(PLI_INT32, vpiHandle);
 VS_VPI_API vpiHandle vpi_iterate(PLI_INT32, vpiHandle);
 VS_VPI_API vpiHandle vpi_scan(vpiHandle);

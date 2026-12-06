@@ -24,7 +24,7 @@ public:
  void eval(); void final(); void timeInc(uint64_t delta);
  uint64_t time() const; bool gotFinish() const; bool evalNeeded() const; bool started() const;
  void requestEval();
- void finish(); void useVpi(); void loadVpi(const std::string& path);
+ void finish(); void useVpi(); void loadVpi(const std::string& path); void runVpi(uint64_t maxEvents = 10000000);
  const std::string& name() const; const std::vector<Signal>& signals() const;
  W get(size_t id) const; void put(size_t id, W value);
  std::weak_ptr<int> lifetime() const;

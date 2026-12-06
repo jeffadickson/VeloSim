@@ -16,7 +16,7 @@ struct Handle {
  Model* model{}; std::weak_ptr<int> life; int kind{}; size_t id{}; bool released=false, active=true;
  std::vector<size_t> items; size_t cursor=0; int itemKind=0;
  s_cb_data cb{}; s_vpi_time callbackTime{}; s_vpi_value callbackValue{};
- std::string stringValue; s_vpi_vecval vectorValue[4]{}; W previous{};
+ std::string stringValue; s_vpi_vecval vectorValue[4]{}; W previous{}; uint64_t fireTime=0;
 };
 thread_local std::unordered_map<vpiHandle,std::unique_ptr<Handle>> handles;
 thread_local Model* current=nullptr;
@@ -130,16 +130,68 @@ void Model::eval(){
  try{
  state->requested=false;
  auto list=callbacks(*this);
- if(!state->started){state->started=true;state->dispatching=true;for(auto h:list)if(h->cb.reason==cbStartOfSimulation){invoke(*h);h->active=false;}state->dispatching=false;}
+ if(!state->started){state->started=true;state->dispatching=true;for(auto h:list)if(h->active&&h->cb.reason==cbStartOfSimulation){invoke(*h);h->active=false;}state->dispatching=false;}
  if(state->finishRequested){state->evaluating=false;return;}
- list=callbacks(*this); // Include value callbacks registered by simulation-start callbacks.
- for(auto [id,w]:state->pending)s[id]=w;state->pending.clear();state->dirty=false;evaluate();
- // Snapshot changed values before any callback can queue a new drive.
- std::vector<Handle*> changed;for(auto h:list)if(h->active&&h->cb.reason==cbValueChange){auto w=get(signal(h->cb.obj).id);if(!exact(w,h->previous)){h->previous=w;changed.push_back(h);}}
- state->dispatching=true;for(auto h:changed)invoke(*h);
+ for(int delta=0;delta<64&&!state->finishRequested;++delta){
+  for(auto [id,w]:state->pending)s[id]=w;state->pending.clear();state->dirty=false;
+  list=callbacks(*this); // Fire input-driven value-change callbacks (e.g., posedge clk) before NBA eval.
+  std::vector<Handle*> preChanged;for(auto h:list)if(h->active&&h->cb.reason==cbValueChange){auto w=get(signal(h->cb.obj).id);if(!exact(w,h->previous)){h->previous=w;preChanged.push_back(h);}}
+  state->dispatching=true;
+  for(auto h:preChanged)invoke(*h);
+  state->dispatching=false;
+  if(state->finishRequested)break;
+  evaluate();
+  // Snapshot output/combinational changed values before any callback can queue a new drive.
+  list=callbacks(*this);
+  std::vector<Handle*> changed;for(auto h:list)if(h->active&&h->cb.reason==cbValueChange){auto w=get(signal(h->cb.obj).id);if(!exact(w,h->previous)){h->previous=w;changed.push_back(h);}}
+  state->dispatching=true;
+  for(auto h:changed)invoke(*h);
+  for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadWriteSynch){invoke(*h);h->active=false;}
+  state->dispatching=false;
+  if(state->pending.empty()&&!state->requested)break;
+  state->requested=false;
+ }
+ state->dispatching=true;
  state->readOnly=true;for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadOnlySynch){invoke(*h);h->active=false;}state->readOnly=false;state->dispatching=false;state->evaluating=false;
- state->dirty=!state->pending.empty()||state->requested;for(auto h:callbacks(*this))if(h->cb.reason==cbReadOnlySynch)state->dirty=true;
+ state->dirty=!state->pending.empty()||state->requested;for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadOnlySynch)state->dirty=true;
  }catch(...){state->readOnly=false;state->dispatching=false;state->evaluating=false;state->dirty=true;throw;}
+}
+void Model::runVpi(uint64_t maxEvents){
+ checkThread();useVpi();
+ if(!started())eval();
+ for(uint64_t ev=0;ev<maxEvents&&!gotFinish();++ev){
+  bool ranImmediate=false;
+  for(auto h:callbacks(*this)){
+   if(h->active&&(h->cb.reason==cbAfterDelay)&&h->fireTime<=time()){
+    {Activation active(*this);state->dispatching=true;invoke(*h);state->dispatching=false;}
+    h->active=false;
+    ranImmediate=true;
+   }
+  }
+  if(ranImmediate){
+   if(evalNeeded()&&!gotFinish())eval();
+   continue;
+  }
+  bool hasNext=false;uint64_t nextT=0;
+  for(auto h:callbacks(*this)){
+   if(!h->active)continue;
+   if(h->cb.reason==cbAfterDelay||h->cb.reason==cbNextSimTime){
+    uint64_t t=h->fireTime;
+    if(!hasNext||t<nextT){hasNext=true;nextT=t;}
+   }
+  }
+  if(!hasNext)break;
+  if(nextT>time())timeInc(nextT-time());
+  state->dispatching=true;
+  for(auto h:callbacks(*this)){
+   if(h->active&&(h->cb.reason==cbAfterDelay||h->cb.reason==cbNextSimTime)&&h->fireTime<=time()){
+    Activation active(*this);invoke(*h);
+    h->active=false;
+   }
+  }
+  state->dispatching=false;
+  if(!gotFinish()&&(evalNeeded()||!callbacks(*this).empty()))eval();
+ }
 }
 void Model::final(){checkThread();if(state->evaluating)throw std::runtime_error("reentrant final()");if(state->finished)return;Activation active(*this);state->finished=true;state->evaluating=true;state->readOnly=true;try{for(auto h:callbacks(*this))if(h->cb.reason==cbEndOfSimulation){invoke(*h);h->active=false;}state->evaluating=false;state->readOnly=false;}catch(...){state->evaluating=false;state->readOnly=false;throw;}}
 void Model::loadVpi(const std::string& path){
@@ -156,16 +208,17 @@ void Model::loadVpi(const std::string& path){
 }
 extern "C" {
 vpiHandle vpi_handle_by_name(PLI_BYTE8* name,vpiHandle scope){return api([&]()->vpiHandle{if(!name)throw std::runtime_error("null VPI name");Model* m=&selected();std::string n=name;if(scope){auto& h=handle(scope);if(h.kind!=vpiModule)throw std::runtime_error("module scope required");m=h.model;}std::string prefix=m->name()+".";if(n==m->name()||n=="TOP."+m->name())return make(*m,vpiModule);if(n.rfind("TOP.",0)==0)n.erase(0,4);if(n.rfind(prefix,0)==0)n.erase(0,prefix.size());else if(!scope)return nullptr;for(size_t i=0;i<m->signals().size();i++)if(n==m->signals()[i].name)return make(*m,vpiReg,i);return nullptr;},vpiHandle{});}
-vpiHandle vpi_handle(PLI_INT32 relation,vpiHandle object){return api([&]()->vpiHandle{auto& h=handle(object);if((relation==vpiScope||relation==vpiModule)&&(h.kind==vpiReg||h.kind==vpiPort))return make(*h.model,vpiModule);if(relation==vpiScope&&h.kind==vpiModule)return nullptr;if(relation!=vpiLowConn||h.kind!=vpiPort)throw std::runtime_error("unsupported VPI relation");return make(*h.model,vpiReg,h.id);},vpiHandle{});}
-vpiHandle vpi_iterate(PLI_INT32 kind,vpiHandle scope){return api([&]()->vpiHandle{Model* m=&selected();if(!scope){if(kind!=vpiModule)throw std::runtime_error("only top-module iteration allowed without scope");}else{auto& h=handle(scope);if(h.kind!=vpiModule||(kind!=vpiReg&&kind!=vpiPort))throw std::runtime_error("unsupported VPI iterator");m=h.model;}std::vector<size_t> items;if(kind==vpiModule)items.push_back(0);else for(size_t i=0;i<m->signals().size();i++)if(kind==vpiReg||m->signals()[i].direction!=vpiNoDirection)items.push_back(i);if(items.empty())return nullptr;auto key=make(*m,vpiIterator);auto& h=handle(key);h.items=std::move(items);h.itemKind=kind;return key;},vpiHandle{});}
+vpiHandle vpi_handle_by_index(vpiHandle object,PLI_INT32 index){(void)object;(void)index;return nullptr;}
+vpiHandle vpi_handle(PLI_INT32 relation,vpiHandle object){return api([&]()->vpiHandle{auto& h=handle(object);if((relation==vpiScope||relation==vpiModule)&&(h.kind==vpiReg||h.kind==vpiPort))return make(*h.model,vpiModule);if(relation==vpiScope&&h.kind==vpiModule)return nullptr;if((relation==vpiLeftRange||relation==vpiRightRange)&&(h.kind==vpiReg||h.kind==vpiPort))return nullptr;if(relation!=vpiLowConn||h.kind!=vpiPort)throw std::runtime_error("unsupported VPI relation");return make(*h.model,vpiReg,h.id);},vpiHandle{});}
+vpiHandle vpi_iterate(PLI_INT32 kind,vpiHandle scope){return api([&]()->vpiHandle{Model* m=&selected();if(!scope){if(kind!=vpiModule)return nullptr;}else{auto& h=handle(scope);if(h.kind!=vpiModule)return nullptr;if(kind!=vpiReg&&kind!=vpiPort)return nullptr;m=h.model;}std::vector<size_t> items;if(kind==vpiModule)items.push_back(0);else for(size_t i=0;i<m->signals().size();i++)if(kind==vpiReg||m->signals()[i].direction!=vpiNoDirection)items.push_back(i);if(items.empty())return nullptr;auto key=make(*m,vpiIterator);auto& h=handle(key);h.items=std::move(items);h.itemKind=kind;return key;},vpiHandle{});}
 vpiHandle vpi_scan(vpiHandle iterator){return api([&]()->vpiHandle{auto& h=handle(iterator);if(h.kind!=vpiIterator)throw std::runtime_error("iterator required");if(h.cursor==h.items.size()){h.released=true;return nullptr;}return make(*h.model,h.itemKind,h.items[h.cursor++]);},vpiHandle{});}
 PLI_INT32 vpi_free_object(vpiHandle object){return api([&](){auto& h=handle(object);h.released=true;h.active=false;return PLI_INT32(1);},PLI_INT32(0));}
 PLI_INT32 vpi_compare_objects(vpiHandle left,vpiHandle right){return api([&](){auto& a=handle(left);auto& b=handle(right);return PLI_INT32(a.model==b.model&&a.kind==b.kind&&((a.kind==vpiReg||a.kind==vpiPort||a.kind==vpiModule)?a.id==b.id:left==right));},PLI_INT32(0));}
-PLI_INT32 vpi_get(PLI_INT32 property,vpiHandle object){return api([&](){auto& h=handle(object);if(property==vpiType)return PLI_INT32(h.kind);if(property==vpiTopModule&&h.kind==vpiModule)return PLI_INT32(1);auto& x=signal(object);if(property==vpiScalar)return PLI_INT32(x.model->signals()[x.id].width==1);if(property==vpiVector)return PLI_INT32(x.model->signals()[x.id].width>1);if(property==vpiSigned)return PLI_INT32(x.model->signals()[x.id].is_signed);if(property==vpiSize)return PLI_INT32(x.model->signals()[x.id].width);if(property==vpiDirection)return PLI_INT32(x.model->signals()[x.id].direction);throw std::runtime_error("unsupported VPI property");},PLI_INT32(0));}
-PLI_BYTE8* vpi_get_str(PLI_INT32 property,vpiHandle object){return api([&]()->PLI_BYTE8*{auto& h=handle(object);if(h.kind!=vpiModule&&h.kind!=vpiReg&&h.kind!=vpiPort)throw std::runtime_error("named object required");std::string local=h.kind==vpiModule?h.model->name():h.model->signals()[h.id].name;if(property==vpiName)resultString=local;else if(property==vpiFullName)resultString=h.kind==vpiModule?local:h.model->name()+"."+local;else if(property==vpiDefName&&h.kind==vpiModule)resultString=local;else throw std::runtime_error("unsupported VPI string property");return resultString.data();},static_cast<PLI_BYTE8*>(nullptr));}
+PLI_INT32 vpi_get(PLI_INT32 property,vpiHandle object){return api([&](){if(property==vpiTimePrecision&&!object)return PLI_INT32(-12);auto& h=handle(object);if(property==vpiType)return PLI_INT32(h.kind);if(property==vpiTopModule&&h.kind==vpiModule)return PLI_INT32(1);auto& x=signal(object);if(property==vpiScalar)return PLI_INT32(x.model->signals()[x.id].width==1);if(property==vpiVector)return PLI_INT32(x.model->signals()[x.id].width>1);if(property==vpiSigned)return PLI_INT32(x.model->signals()[x.id].is_signed);if(property==vpiSize)return PLI_INT32(x.model->signals()[x.id].width);if(property==vpiDirection)return PLI_INT32(x.model->signals()[x.id].direction);throw std::runtime_error("unsupported VPI property");},PLI_INT32(0));}
+PLI_BYTE8* vpi_get_str(PLI_INT32 property,vpiHandle object){return api([&]()->PLI_BYTE8*{auto& h=handle(object);if(h.kind!=vpiModule&&h.kind!=vpiReg&&h.kind!=vpiPort)throw std::runtime_error("named object required");std::string local=h.kind==vpiModule?h.model->name():h.model->signals()[h.id].name;if(property==vpiName)resultString=local;else if(property==vpiFullName)resultString=h.kind==vpiModule?local:h.model->name()+"."+local;else if(property==vpiDefName&&h.kind==vpiModule)resultString=local;else if(property==vpiType)resultString=h.kind==vpiModule?"vpiModule":"vpiReg";else if(property==vpiFile||property==vpiDefFile)resultString="";else throw std::runtime_error("unsupported VPI string property");return resultString.data();},static_cast<PLI_BYTE8*>(nullptr));}
 void vpi_get_value(vpiHandle object,p_vpi_value value){action([&](){if(!value)throw std::runtime_error("null VPI value");auto& h=signal(object);encode(h.model->get(h.id),value,resultString,resultVector,h.model->signals()[h.id].is_signed);});}
 vpiHandle vpi_put_value(vpiHandle object,p_vpi_value value,p_vpi_time time,PLI_INT32 flags){return api([&]()->vpiHandle{
- if(!value||flags!=vpiNoDelay||(time&&(time->type!=vpiSimTime&&time->type!=vpiSuppressTime||time->high||time->low)))throw std::runtime_error("only immediate input deposits supported");auto& h=signal(object);int width=h.model->signals()[h.id].width;W w{};
+ if(!value||(flags!=vpiNoDelay&&flags!=vpiInertialDelay&&flags!=vpiForceFlag&&flags!=vpiReleaseFlag)||(time&&(time->type!=vpiSimTime&&time->type!=vpiSuppressTime||time->high||time->low)))throw std::runtime_error("only immediate input deposits supported");auto& h=signal(object);int width=h.model->signals()[h.id].width;W w{};
  if(value->format==vpiBinStrVal){if(!value->value.str)throw std::runtime_error("null binary string");std::string bits;for(int i=0;i<=128;i++){char c=value->value.str[i];if(!c)break;if(i==128)throw std::runtime_error("binary value exceeds128bits");bits+=c=='X'?'x':c=='Z'?'z':c;}if(bits.size()!=size_t(width))throw std::runtime_error("binary deposit must match declared width");w=vsrtl::parse(bits);}
  else if(value->format==vpiDecStrVal)w=decimalWord(value->value.str,width);
  else if(value->format==vpiOctStrVal)w=radixWord(value->value.str,width,3);
@@ -177,10 +230,15 @@ vpiHandle vpi_put_value(vpiHandle object,p_vpi_value value,p_vpi_time time,PLI_I
  },vpiHandle{});}
 void vpi_get_time(vpiHandle object,p_vpi_time time){action([&](){auto& m=object?*handle(object).model:selected();timeNow(m,time);});}
 vpiHandle vpi_register_cb(p_cb_data data){return api([&]()->vpiHandle{
- if(!data||!data->cb_rtn)throw std::runtime_error("callback routine required");auto& m=selected();if(m.gotFinish())throw std::runtime_error("finished model");if(data->reason!=cbValueChange&&data->reason!=cbReadOnlySynch&&data->reason!=cbStartOfSimulation&&data->reason!=cbEndOfSimulation)throw std::runtime_error("unsupported callback reason");if(data->time&&(data->time->type!=vpiSimTime&&data->time->type!=vpiSuppressTime||data->time->high||data->time->low))throw std::runtime_error("only zero-delay callbacks supported");if(data->value)valueFormat(data->value->format);
+ if(!data||!data->cb_rtn)throw std::runtime_error("callback routine required");auto& m=selected();if(m.gotFinish())throw std::runtime_error("finished model");if(data->reason!=cbValueChange&&data->reason!=cbReadWriteSynch&&data->reason!=cbReadOnlySynch&&data->reason!=cbNextSimTime&&data->reason!=cbAfterDelay&&data->reason!=cbStartOfSimulation&&data->reason!=cbEndOfSimulation)throw std::runtime_error("unsupported callback reason");
+ uint64_t fireTime=m.time();
+ if(data->reason==cbNextSimTime){fireTime=m.time()+1;}
+ else if(data->reason==cbAfterDelay){if(!data->time||data->time->type!=vpiSimTime)throw std::runtime_error("cbAfterDelay requires vpiSimTime");uint64_t d=(uint64_t(data->time->high)<<32)|uint64_t(data->time->low);fireTime=m.time()+d;}
+ else if(data->time&&(data->time->type!=vpiSimTime&&data->time->type!=vpiSuppressTime||data->time->high||data->time->low))throw std::runtime_error("only zero-delay callbacks supported");
+ if(data->value)valueFormat(data->value->format);
  vpiHandle object=nullptr;W previous{};if(data->reason==cbValueChange){auto& obj=signal(data->obj);if(obj.model!=&m)throw std::runtime_error("callback model mismatch");previous=m.get(obj.id);if(data->value&&data->value->format==vpiScalarVal&&previous.w!=1)throw std::runtime_error("scalar callback format requires width1");object=make(m,vpiReg,obj.id);}else if(data->obj)throw std::runtime_error("lifecycle callback object must be null");
  if(data->reason==cbStartOfSimulation&&m.started())throw std::runtime_error("start callbacks must be registered before first eval");
- size_t order=handles.size();auto key=make(m,vpiCallback,order);auto& h=handle(key);h.cb=*data;h.cb.obj=object;h.previous=previous;if(data->time){h.callbackTime=*data->time;h.cb.time=&h.callbackTime;}if(data->value){h.callbackValue=*data->value;h.cb.value=&h.callbackValue;}if(data->reason==cbReadOnlySynch)m.requestEval();return key;
+ size_t order=handles.size();auto key=make(m,vpiCallback,order);auto& h=handle(key);h.cb=*data;h.cb.obj=object;h.previous=previous;h.fireTime=fireTime;if(data->time){h.callbackTime=*data->time;h.cb.time=&h.callbackTime;}if(data->value){h.callbackValue=*data->value;h.cb.value=&h.callbackValue;}if(data->reason==cbReadOnlySynch||data->reason==cbReadWriteSynch)m.requestEval();return key;
  },vpiHandle{});}
 PLI_INT32 vpi_remove_cb(vpiHandle object){return api([&](){auto& h=handle(object);if(h.kind!=vpiCallback)throw std::runtime_error("callback handle required");h.active=false;return PLI_INT32(1);},PLI_INT32(0));}
 PLI_INT32 vpi_chk_error(p_vpi_error_info info){if(error.empty())return 0;if(info)*info={vpiRun,vpiError,error.data(),const_cast<char*>("VeloSim"),const_cast<char*>("VS_VPI"),nullptr,0};return vpiError;}
