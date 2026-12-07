@@ -1203,7 +1203,7 @@ public sealed partial class RtlDesign
             if (!twoState && !mem.TwoState && !IsContainerMem(mem))
             {
                 if (CsIsInlineMem(i))
-                    code.AppendLine($"        for (int j = 0; j < {mem.Depth}; ++j) _m{i}[j] = W4Ops.Unknown({CsMaskHex(mem.Width)});");
+                    code.AppendLine($"        ((Span<W4>)_m{i}).Fill(W4Ops.Unknown({CsMaskHex(mem.Width)}));");
                 else
                     code.AppendLine($"        Array.Fill(_m{i}, W4Ops.Unknown({CsMaskHex(mem.Width)}));");
             }
@@ -2233,10 +2233,10 @@ public static class W4Ops
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static W4 OneHot(W4 a, ulong m) => new W4(BitOperations.PopCount(a.A & ~a.B & m) == 1 ? 1UL : 0UL, 0UL);
+    public static W4 OneHot(W4 a, ulong m) => new W4(BitOperations.IsPow2(a.A & ~a.B & m) ? 1UL : 0UL, 0UL);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static W4 OneHot0(W4 a, ulong m) => new W4(BitOperations.PopCount(a.A & ~a.B & m) <= 1 ? 1UL : 0UL, 0UL);
+    public static W4 OneHot0(W4 a, ulong m) { ulong x = a.A & ~a.B & m; return new W4((x & (x - 1UL)) == 0UL ? 1UL : 0UL, 0UL); }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static W4 IsUnknown(W4 a, ulong m) => new W4((a.B & m) != 0UL ? 1UL : 0UL, 0UL);
@@ -2247,7 +2247,7 @@ public static class W4Ops
         if ((a.B & m) != 0UL) return default;
         ulong x = a.A & m;
         if (x <= 1UL) return default;
-        return new W4((ulong)(64 - BitOperations.LeadingZeroCount(x - 1UL)), 0UL);
+        return new W4((ulong)(BitOperations.Log2(x - 1UL) + 1), 0UL);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2300,9 +2300,11 @@ public static class W4Ops
 
 public sealed class MemLog4
 {
-    private readonly int[] _mem = new int[16];
-    private readonly int[] _idx = new int[16];
-    private readonly W4[] _val = new W4[16];
+    [InlineArray(16)] private struct IntBuf { private int _e0; }
+    [InlineArray(16)] private struct W4Buf { private W4 _e0; }
+    private IntBuf _mem;
+    private IntBuf _idx;
+    private W4Buf _val;
     private List<(int mem, int idx, W4 val)>? _overflow;
     private int _count;
 
@@ -3056,9 +3058,11 @@ public sealed class MemLog64
 
 public sealed class MemLog2
 {
-    private readonly int[] _mem = new int[16];
-    private readonly int[] _idx = new int[16];
-    private readonly ulong[] _val = new ulong[16];
+    [InlineArray(16)] private struct IntBuf { private int _e0; }
+    [InlineArray(16)] private struct ULongBuf { private ulong _e0; }
+    private IntBuf _mem;
+    private IntBuf _idx;
+    private ULongBuf _val;
     private List<(int mem, int idx, ulong val)>? _overflow;
     private int _count;
 
@@ -3091,6 +3095,148 @@ public sealed class MemLog2
     }
 
     public void Clear() { _count = 0; _overflow?.Clear(); }
+}
+
+/// <summary>Hardware-adaptive SIMD batch operations using <see cref="Vector{T}"/> for arbitrary-length spans where fixed Vector256/Vector512 width is not tied to lane count.</summary>
+public static class SimdBatchOps
+{
+    public static bool IsHardwareAccelerated => Vector.IsHardwareAccelerated;
+    public static int NativeUInt64Lanes => Vector<ulong>.Count;
+
+    public static void BitBinary2(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> dst, int op, ulong mask)
+    {
+        int n = dst.Length;
+        int i = 0;
+        int step = Vector<ulong>.Count;
+        if (Vector.IsHardwareAccelerated && n >= step)
+        {
+            var mv = new Vector<ulong>(mask);
+            for (; i + step <= n; i += step)
+            {
+                var va = new Vector<ulong>(a.Slice(i, step));
+                var vb = new Vector<ulong>(b.Slice(i, step));
+                var vr = (op == 0 ? (va & vb) : op == 1 ? (va | vb) : (va ^ vb)) & mv;
+                vr.CopyTo(dst.Slice(i, step));
+            }
+        }
+        for (; i < n; ++i)
+            dst[i] = (op == 0 ? (a[i] & b[i]) : op == 1 ? (a[i] | b[i]) : (a[i] ^ b[i])) & mask;
+    }
+
+    public static void AddSub2(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> dst, bool subtract, ulong mask)
+    {
+        int n = dst.Length;
+        int i = 0;
+        int step = Vector<ulong>.Count;
+        if (Vector.IsHardwareAccelerated && n >= step)
+        {
+            var mv = new Vector<ulong>(mask);
+            for (; i + step <= n; i += step)
+            {
+                var va = new Vector<ulong>(a.Slice(i, step));
+                var vb = new Vector<ulong>(b.Slice(i, step));
+                var vr = (subtract ? (va - vb) : (va + vb)) & mv;
+                vr.CopyTo(dst.Slice(i, step));
+            }
+        }
+        for (; i < n; ++i)
+            dst[i] = unchecked(subtract ? (a[i] - b[i]) : (a[i] + b[i])) & mask;
+    }
+
+    public static void BitBinary4(ReadOnlySpan<ulong> aa, ReadOnlySpan<ulong> ab, ReadOnlySpan<ulong> ba, ReadOnlySpan<ulong> bb, Span<ulong> ra, Span<ulong> rb, int op, ulong mask)
+    {
+        int n = ra.Length;
+        int i = 0;
+        int step = Vector<ulong>.Count;
+        if (Vector.IsHardwareAccelerated && n >= step)
+        {
+            var mv = new Vector<ulong>(mask);
+            for (; i + step <= n; i += step)
+            {
+                var vaa = new Vector<ulong>(aa.Slice(i, step));
+                var vab = new Vector<ulong>(ab.Slice(i, step));
+                var vba = new Vector<ulong>(ba.Slice(i, step));
+                var vbb = new Vector<ulong>(bb.Slice(i, step));
+                Vector<ulong> oa, ob;
+                if (op == 2)
+                {
+                    ob = (vab | vbb) & mv;
+                    oa = ((vaa ^ vba) | ob) & mv;
+                }
+                else if (op == 0)
+                {
+                    var o0 = (~(vaa | vab) | ~(vba | vbb)) & mv;
+                    var o1 = Vector.AndNot(vaa, vab) & Vector.AndNot(vba, vbb) & mv;
+                    ob = Vector.AndNot(mv, o0 | o1);
+                    oa = (o1 | ob) & mv;
+                }
+                else
+                {
+                    var o1 = (Vector.AndNot(vaa, vab) | Vector.AndNot(vba, vbb)) & mv;
+                    var o0 = ~(vaa | vab | vba | vbb) & mv;
+                    ob = Vector.AndNot(mv, o0 | o1);
+                    oa = (o1 | ob) & mv;
+                }
+                oa.CopyTo(ra.Slice(i, step));
+                ob.CopyTo(rb.Slice(i, step));
+            }
+        }
+        for (; i < n; ++i)
+        {
+            var r = W4Ops.BBin(new W4(aa[i], ab[i]), new W4(ba[i], bb[i]), mask, op);
+            ra[i] = r.A;
+            rb[i] = r.B;
+        }
+    }
+
+    public static void AddSub4(ReadOnlySpan<ulong> aa, ReadOnlySpan<ulong> ab, ReadOnlySpan<ulong> ba, ReadOnlySpan<ulong> bb, Span<ulong> ra, Span<ulong> rb, bool subtract, ulong mask)
+    {
+        int n = ra.Length;
+        int i = 0;
+        int step = Vector<ulong>.Count;
+        if (Vector.IsHardwareAccelerated && n >= step)
+        {
+            var mv = new Vector<ulong>(mask);
+            var zero = Vector<ulong>.Zero;
+            for (; i + step <= n; i += step)
+            {
+                var vaa = new Vector<ulong>(aa.Slice(i, step));
+                var vab = new Vector<ulong>(ab.Slice(i, step));
+                var vba = new Vector<ulong>(ba.Slice(i, step));
+                var vbb = new Vector<ulong>(bb.Slice(i, step));
+                var unk = ~Vector.Equals((vab | vbb) & mv, zero);
+                var sum = (subtract ? (vaa - vba) : (vaa + vba)) & mv;
+                Vector.ConditionalSelect(unk, mv, sum).CopyTo(ra.Slice(i, step));
+                (unk & mv).CopyTo(rb.Slice(i, step));
+            }
+        }
+        for (; i < n; ++i)
+        {
+            var r = W4Ops.Arith(new W4(aa[i], ab[i]), new W4(ba[i], bb[i]), mask, subtract);
+            ra[i] = r.A;
+            rb[i] = r.B;
+        }
+    }
+
+    public static bool HasAnyUnknown(ReadOnlySpan<ulong> bPlane, ulong mask)
+    {
+        int n = bPlane.Length;
+        int i = 0;
+        int step = Vector<ulong>.Count;
+        if (Vector.IsHardwareAccelerated && n >= step)
+        {
+            var mv = new Vector<ulong>(mask);
+            var zero = Vector<ulong>.Zero;
+            for (; i + step <= n; i += step)
+            {
+                if (!Vector.EqualsAll(new Vector<ulong>(bPlane.Slice(i, step)) & mv, zero))
+                    return true;
+            }
+        }
+        for (; i < n; ++i)
+            if ((bPlane[i] & mask) != 0UL) return true;
+        return false;
+    }
 }
 
 public sealed class VcdWriter : IDisposable
