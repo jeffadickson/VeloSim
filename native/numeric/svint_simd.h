@@ -4,9 +4,22 @@
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
+#include <version>
 
 // Experimental, opt-in SVInt adapter. Never exported with the model SDK.
 // Keep upstream SVInt unchanged so it remains a differential reference.
+#if __has_include(<simd>) && defined(__cpp_lib_simd)
+#include <simd>
+#define VELOSIM_SVINT_HAS_STD_SIMD 1
+#define VELOSIM_SVINT_HAS_EXP_SIMD 0
+#elif __has_include(<experimental/simd>)
+#include <experimental/simd>
+#define VELOSIM_SVINT_HAS_STD_SIMD 0
+#define VELOSIM_SVINT_HAS_EXP_SIMD 1
+#else
+#define VELOSIM_SVINT_HAS_STD_SIMD 0
+#define VELOSIM_SVINT_HAS_EXP_SIMD 0
+#endif
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #define VELOSIM_AVX128_TARGET __attribute__((target("avx"), noinline))
@@ -17,7 +30,7 @@
 
 namespace vsnumeric {
 enum class BitOperation { and_, or_, xor_ };
-enum class Backend { scalar, automatic, avx128 };
+enum class Backend { scalar, automatic, avx128, std_simd };
 
 /// CPU/OS-aware dispatch; the rest of the executable retains its baseline ISA.
 inline bool avx128Available() {
@@ -26,6 +39,10 @@ inline bool avx128Available() {
 #else
     return false;
 #endif
+}
+
+inline constexpr bool stdSimdAvailable() noexcept {
+    return (VELOSIM_SVINT_HAS_STD_SIMD || VELOSIM_SVINT_HAS_EXP_SIMD) != 0;
 }
 
 namespace detail {
@@ -45,6 +62,66 @@ inline void scalarWord(uint64_t av, uint64_t au, uint64_t bv, uint64_t bu,
         unknown = ~(one | zero);
     }
 }
+
+#if VELOSIM_SVINT_HAS_STD_SIMD
+inline size_t stdSimdWords(const uint64_t* av, const uint64_t* au,
+                           const uint64_t* bv, const uint64_t* bu,
+                           size_t words, BitOperation operation,
+                           uint64_t* values, uint64_t* unknowns) {
+    using V = std::simd::vec<uint64_t>;
+    constexpr size_t W = static_cast<size_t>(V::size());
+    size_t i = 0;
+    for (; i + W <= words; i += W) {
+        const V a = std::simd::unchecked_load<V>(av + i, static_cast<std::ptrdiff_t>(W));
+        const V b = std::simd::unchecked_load<V>(bv + i, static_cast<std::ptrdiff_t>(W));
+        const V ax = au ? std::simd::unchecked_load<V>(au + i, static_cast<std::ptrdiff_t>(W)) : V(0ULL);
+        const V bx = bu ? std::simd::unchecked_load<V>(bu + i, static_cast<std::ptrdiff_t>(W)) : V(0ULL);
+        V value{}, unknown{};
+        if (operation == BitOperation::xor_) {
+            unknown = ax | bx;
+            value = (a ^ b) & ~unknown;
+        } else {
+            const V aOne = a & ~ax, bOne = b & ~bx;
+            const V aZero = ~(a | ax), bZero = ~(b | bx);
+            value = operation == BitOperation::and_ ? (aOne & bOne) : (aOne | bOne);
+            const V zero = operation == BitOperation::and_ ? (aZero | bZero) : (aZero & bZero);
+            unknown = ~(value | zero);
+        }
+        std::simd::unchecked_store(value, values + i, static_cast<std::ptrdiff_t>(W));
+        std::simd::unchecked_store(unknown, unknowns + i, static_cast<std::ptrdiff_t>(W));
+    }
+    return i;
+}
+#elif VELOSIM_SVINT_HAS_EXP_SIMD
+inline size_t stdSimdWords(const uint64_t* av, const uint64_t* au,
+                           const uint64_t* bv, const uint64_t* bu,
+                           size_t words, BitOperation operation,
+                           uint64_t* values, uint64_t* unknowns) {
+    using V = std::experimental::native_simd<uint64_t>;
+    constexpr size_t W = static_cast<size_t>(V::size());
+    size_t i = 0;
+    for (; i + W <= words; i += W) {
+        const V a(av + i, std::experimental::element_aligned);
+        const V b(bv + i, std::experimental::element_aligned);
+        const V ax = au ? V(au + i, std::experimental::element_aligned) : V(0ULL);
+        const V bx = bu ? V(bu + i, std::experimental::element_aligned) : V(0ULL);
+        V value{}, unknown{};
+        if (operation == BitOperation::xor_) {
+            unknown = ax | bx;
+            value = (a ^ b) & ~unknown;
+        } else {
+            const V aOne = a & ~ax, bOne = b & ~bx;
+            const V aZero = ~(a | ax), bZero = ~(b | bx);
+            value = operation == BitOperation::and_ ? (aOne & bOne) : (aOne | bOne);
+            const V zero = operation == BitOperation::and_ ? (aZero | bZero) : (aZero & bZero);
+            unknown = ~(value | zero);
+        }
+        value.copy_to(values + i, std::experimental::element_aligned);
+        unknown.copy_to(unknowns + i, std::experimental::element_aligned);
+    }
+    return i;
+}
+#endif
 
 #if VELOSIM_HAS_AVX128
 // AVX VEX-encoded 128-bit integer operations on pairs of uint64_t words.
@@ -80,7 +157,7 @@ VELOSIM_AVX128_TARGET inline size_t pairedWords(const uint64_t* av, const uint64
 #endif
 }
 
-/// Compare compatible equal-width operands with explicit scalar or AVX dispatch.
+/// Compare compatible equal-width operands with explicit scalar, C++26 std::simd, or AVX dispatch.
 /// Mixed widths/sign flags are deliberately rejected instead of guessing coercion.
 /// Result construction copies public SVIntStorage; no mutation of library internals.
 inline slang::SVInt bitwise(const slang::SVInt& a, const slang::SVInt& b,
@@ -89,19 +166,30 @@ inline slang::SVInt bitwise(const slang::SVInt& a, const slang::SVInt& b,
         throw std::invalid_argument("SIMD prototype requires equal width and signedness");
     if (operation != BitOperation::and_ && operation != BitOperation::or_ && operation != BitOperation::xor_)
         throw std::invalid_argument("SIMD bitwise operation");
-    if (backend != Backend::scalar && backend != Backend::automatic && backend != Backend::avx128)
+    if (backend != Backend::scalar && backend != Backend::automatic &&
+        backend != Backend::avx128 && backend != Backend::std_simd)
         throw std::invalid_argument("SIMD backend");
     if (backend == Backend::avx128 && !avx128Available())
         throw std::runtime_error("AVX128 unavailable on CPU/OS or compiler target");
+    if (backend == Backend::std_simd && !stdSimdAvailable())
+        throw std::runtime_error("std::simd unavailable on compiler/stdlib target");
     const size_t words = (size_t(a.getBitWidth()) + 63) / 64;
     std::vector<uint64_t> output(words * 2);
     const auto av = a.getRawPtr(), bv = b.getRawPtr();
     const auto au = a.hasUnknown() ? av + words : nullptr;
     const auto bu = b.hasUnknown() ? bv + words : nullptr;
     size_t i = 0;
+#if VELOSIM_SVINT_HAS_STD_SIMD || VELOSIM_SVINT_HAS_EXP_SIMD
+    if (backend == Backend::std_simd || (backend == Backend::automatic && VELOSIM_SVINT_HAS_STD_SIMD))
+        i = detail::stdSimdWords(av, au, bv, bu, words, operation, output.data(), output.data() + words);
+#endif
 #if VELOSIM_HAS_AVX128
-    if (backend != Backend::scalar && avx128Available())
+    if (i == 0 && (backend == Backend::avx128 || backend == Backend::automatic) && avx128Available())
         i = detail::pairedWords(av, au, bv, bu, words, operation, output.data(), output.data() + words);
+#endif
+#if VELOSIM_SVINT_HAS_EXP_SIMD
+    if (i == 0 && backend == Backend::automatic)
+        i = detail::stdSimdWords(av, au, bv, bu, words, operation, output.data(), output.data() + words);
 #endif
     for (; i < words; ++i)
         detail::scalarWord(av[i], au ? au[i] : 0, bv[i], bu ? bu[i] : 0,
@@ -119,6 +207,8 @@ inline slang::SVInt bitwise(const slang::SVInt& a, const slang::SVInt& b,
 }
 }
 
+#undef VELOSIM_SVINT_HAS_STD_SIMD
+#undef VELOSIM_SVINT_HAS_EXP_SIMD
 #undef VELOSIM_HAS_AVX128
 #if defined(VELOSIM_AVX128_TARGET)
 #undef VELOSIM_AVX128_TARGET

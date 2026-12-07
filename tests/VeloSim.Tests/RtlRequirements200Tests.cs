@@ -98,7 +98,7 @@ public class RtlRequirements200Tests
         TestContext.Progress.WriteLine($"REQUIREMENT_EVIDENCE {id:000} {path}");
         try {
         var design=RtlDesign.Parse(json);File.WriteAllText(Path.Combine(path,"design.json"),json);File.WriteAllText(Path.Combine(path,"design.cpp"),design.EmitCpp());File.Copy(Path.Combine(root,"native/rtl/runtime.h"),Path.Combine(path,"runtime.h"),true);
-        File.WriteAllText(Path.Combine(path,"CMakeLists.txt"),"cmake_minimum_required(VERSION 3.20)\nproject(requirement LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(requirement design.cpp)\n");
+        File.WriteAllText(Path.Combine(path,"CMakeLists.txt"),$"cmake_minimum_required(VERSION 3.25)\nproject(requirement LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(requirement design.cpp)\n");
         var stimulus=new List<string>();var expected=new List<string>();string[] memory=Enumerable.Repeat(new string('x',width),4).ToArray();
         var random=new Random(20261024+id);
         for(int row=0;row<44;++row){

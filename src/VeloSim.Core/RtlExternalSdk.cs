@@ -3,6 +3,38 @@ namespace VeloSim;
 
 public static class RtlExternalSdk
 {
+    public const string CMakeCpp26StandardBlock = """
+        include(CheckCXXCompilerFlag)
+        if("cxx_std_26" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+          set(CMAKE_CXX_STANDARD 26)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+        else()
+          if(MSVC)
+            check_cxx_compiler_flag("/std:c++latest" VELOSIM_HAS_CXX26_FLAG)
+          else()
+            check_cxx_compiler_flag("-std=c++26" VELOSIM_HAS_CXX26_FLAG)
+          endif()
+          if(VELOSIM_HAS_CXX26_FLAG)
+            set(CMAKE_CXX_STANDARD 26)
+            set(CMAKE_CXX_STANDARD_REQUIRED OFF)
+            if(NOT CMAKE_CXX26_STANDARD_COMPILE_OPTION)
+              if(MSVC)
+                add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>)
+              else()
+                add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-std=c++26>)
+              endif()
+            endif()
+          elseif("cxx_std_23" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+            set(CMAKE_CXX_STANDARD 23)
+            set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          else()
+            set(CMAKE_CXX_STANDARD 20)
+            set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          endif()
+        endif()
+        set(CMAKE_CXX_EXTENSIONS OFF)
+        """;
+
     public static async Task<string> ExportAsync(string ir, string top, string directory, CancellationToken token = default, RtlStateMode stateMode = RtlStateMode.FourState, RtlTargetLanguage target = RtlTargetLanguage.Cpp, RtlDesignLimits? limits = null, bool enableCoverage = false, int threads = 1, bool enableVpi = false, int lanes = 1, bool enableCosim = false)
     {
         if (threads is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(threads), "Thread count must be 1..64.");
@@ -77,10 +109,9 @@ public static class RtlExternalSdk
             ? $"\ntarget_compile_definitions(velosim_vpi PUBLIC VSRTL_MAX_WORD_BITS={maxWordBits})\nset_target_properties(velosim_vpi PROPERTIES OUTPUT_NAME \"velosim_vpi_w{maxWordBits}\")"
             : "";
         string cmake = $$"""
-            cmake_minimum_required(VERSION 3.20)
+            cmake_minimum_required(VERSION 3.25)
             project(VeloSimExternal LANGUAGES C CXX)
-            set(CMAKE_CXX_STANDARD 20)
-            set(CMAKE_CXX_STANDARD_REQUIRED ON)
+            {{CMakeCpp26StandardBlock}}
             set(CMAKE_BUILD_RPATH_USE_ORIGIN TRUE)
             add_library(velosim_vpi SHARED vpi.cpp)
             target_compile_definitions(velosim_vpi PRIVATE VELOSIM_VPI_BUILD){{wideDef}}
@@ -98,7 +129,7 @@ public static class RtlExternalSdk
         await File.WriteAllTextAsync(Path.Combine(directory, "README.md"), """
             # VeloSim external model SDK
 
-            Build from any directory with CMake and Ninja (C/C++20):
+            Build from any directory with CMake and Ninja (C/C++26 with std::simd):
             cmake -S /path/to/sdk -B /path/to/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELOSIM_HOST_SOURCE=/absolute/path/to/host.cpp
             cmake --build /path/to/build --parallel 4
 
@@ -434,11 +465,10 @@ public static class RtlExternalSdk
         await File.WriteAllTextAsync(Path.Combine(directory, modelFile), header, token).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(directory, "simd_runtime.h"), runtime, token).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(directory, "design.rtl.json"), json, token).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(directory, "CMakeLists.txt"), """
-            cmake_minimum_required(VERSION 3.20)
+        await File.WriteAllTextAsync(Path.Combine(directory, "CMakeLists.txt"), $$"""
+            cmake_minimum_required(VERSION 3.25)
             project(VeloSimSimdExternal LANGUAGES CXX)
-            set(CMAKE_CXX_STANDARD 20)
-            set(CMAKE_CXX_STANDARD_REQUIRED ON)
+            {{CMakeCpp26StandardBlock}}
             add_library(velosim_simd INTERFACE)
             target_include_directories(velosim_simd INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
             if(DEFINED VELOSIM_HOST_SOURCE)
@@ -447,10 +477,10 @@ public static class RtlExternalSdk
             endif()
             """, token).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(directory, "README.md"), $"""
-            # VeloSim C++20 Lockstep SIMD SDK (V{top}, {lanes} lanes)
+            # VeloSim C++26 std::simd Lockstep SIMD SDK (V{top}, {lanes} lanes)
 
-            Header-only C++20 SDK running {lanes} independent instances in lockstep (`alignas({(lanes == 8 ? 64 : 32)})` `Lane`, {(stateMode == RtlStateMode.TwoState ? "2-state" : "4-state W4")}).
-            Include `{modelFile}` in your C++20 host and compile with `-O3`.
+            Header-only C++26 SDK running {lanes} independent instances in lockstep using `std::simd::vec<uint64_t, {lanes}>` (with automatic `std::experimental::simd` and aligned array fallbacks; {(stateMode == RtlStateMode.TwoState ? "2-state" : "4-state W4")}).
+            Include `{modelFile}` in your C++26 host and compile with `-std=c++26 -O3`.
             """, token).ConfigureAwait(false);
         string[] inputPaths = [modelFile, "simd_runtime.h", "design.rtl.json", "CMakeLists.txt", "README.md"];
         var inputs = inputPaths.Select(p => ArtifactMetadata.Fingerprint(Path.Combine(directory, p))).ToArray();

@@ -117,7 +117,7 @@ public sealed class FifoDifferential(IProcessRunner? runner = null)
         var design = RtlDesign.Parse(await File.ReadAllTextAsync(irPath, cancellationToken).ConfigureAwait(false)); ValidateInterface(design); int width = design.Signals[design.SignalId("din")].Width, depth = design.Memories[0].Depth;
         var drives = FifoStimulus.Generate(width, depth, seed, randomCycles); var nativeDir = Path.Combine(output, "native"); Directory.CreateDirectory(nativeDir);
         var runtime = FindRuntime(); File.Copy(runtime, Path.Combine(nativeDir, "runtime.h")); await File.WriteAllTextAsync(Path.Combine(nativeDir, "design.cpp"), design.EmitCpp(), cancellationToken).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(nativeDir, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(VeloSimRtl LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(velosim_rtl design.cpp)\n", cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(nativeDir, "CMakeLists.txt"), $"cmake_minimum_required(VERSION 3.25)\nproject(VeloSimRtl LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(velosim_rtl design.cpp)\n", cancellationToken).ConfigureAwait(false);
         var compiledInputs = new[] { "runtime.h", "design.cpp", "CMakeLists.txt" }.Select(name => ArtifactMetadata.Fingerprint(Path.Combine(nativeDir, name))).ToArray();
         var stimulus = Path.Combine(output, "stimulus.txt");
         string Value(FifoDrive drive, string name) => name switch { "rst_n" => drive.ResetN ? "1" : "0", "push" => drive.Push ? "1" : "0", "pop" => drive.Pop ? "1" : "0", "din" => FourStateCodec.FormatBinary(drive.Data), _ => throw new IrValidationException("Unsupported input.") };

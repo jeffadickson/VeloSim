@@ -6,12 +6,68 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
+#include <numeric>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <version>
+#if __has_include(<simd>) && defined(__cpp_lib_simd)
+#include <simd>
+#define VSRTL_HAS_STD_SIMD 1
+#define VSRTL_HAS_EXP_SIMD 0
+#elif __has_include(<experimental/simd>)
+#include <experimental/simd>
+#define VSRTL_HAS_STD_SIMD 0
+#define VSRTL_HAS_EXP_SIMD 1
+#else
+#define VSRTL_HAS_STD_SIMD 0
+#define VSRTL_HAS_EXP_SIMD 0
+#endif
+#if __has_include(<inplace_vector>) && defined(__cpp_lib_inplace_vector)
+#include <inplace_vector>
+#define VSRTL_HAS_INPLACE_VECTOR 1
+#else
+#define VSRTL_HAS_INPLACE_VECTOR 0
+#endif
+#if defined(__cpp_lib_saturation_arithmetic) && __cpp_lib_saturation_arithmetic >= 202311L
+#define VSRTL_HAS_SATURATION 1
+#else
+#define VSRTL_HAS_SATURATION 0
+#endif
+#if defined(__cpp_lib_unreachable) && __cpp_lib_unreachable >= 202202L
+#define VSRTL_UNREACHABLE() ::std::unreachable()
+#elif defined(__GNUC__) || defined(__clang__)
+#define VSRTL_UNREACHABLE() __builtin_unreachable()
+#elif defined(_MSC_VER)
+#define VSRTL_UNREACHABLE() __assume(false)
+#else
+#define VSRTL_UNREACHABLE() ((void)0)
+#endif
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(assume) >= 202207L
+#define VSRTL_ASSUME(expr) [[assume(expr)]]
+#else
+#define VSRTL_ASSUME(expr) ((void)0)
+#endif
+#else
+#define VSRTL_ASSUME(expr) ((void)0)
+#endif
+#if defined(__cpp_deleted_function) && __cpp_deleted_function >= 202403L
+#define VSRTL_DELETE(reason) = delete(reason)
+#else
+#define VSRTL_DELETE(reason) = delete
+#endif
+#if defined(__cpp_if_consteval) && __cpp_if_consteval >= 202106L
+#define VSRTL_IF_NOT_CONSTEVAL if !consteval
+#else
+#define VSRTL_IF_NOT_CONSTEVAL if (!std::is_constant_evaluated())
+#endif
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #include <immintrin.h>
 #define VSRTL_HAS_SSE2 1
@@ -29,6 +85,88 @@
 static_assert(VSRTL_MAX_WORD_BITS == 256 || VSRTL_MAX_WORD_BITS == 512, "VSRTL_MAX_WORD_BITS must be 256 or 512");
 
 namespace vsrtl {
+
+inline constexpr long kCppStandard = __cplusplus;
+
+template <class T>
+requires std::is_integral_v<T>
+inline constexpr T add_sat(T a, T b) noexcept {
+#if VSRTL_HAS_SATURATION
+ return std::add_sat(a, b);
+#else
+ if constexpr (std::is_unsigned_v<T>) {
+  return (b > std::numeric_limits<T>::max() - a) ? std::numeric_limits<T>::max() : static_cast<T>(a + b);
+ } else {
+  if (b > 0 && a > std::numeric_limits<T>::max() - b) return std::numeric_limits<T>::max();
+  if (b < 0 && a < std::numeric_limits<T>::min() - b) return std::numeric_limits<T>::min();
+  return static_cast<T>(a + b);
+ }
+#endif
+}
+
+template <class T>
+requires std::is_integral_v<T>
+inline constexpr T sub_sat(T a, T b) noexcept {
+#if VSRTL_HAS_SATURATION
+ return std::sub_sat(a, b);
+#else
+ if constexpr (std::is_unsigned_v<T>) {
+  return (a < b) ? T(0) : static_cast<T>(a - b);
+ } else {
+  if (b < 0 && a > std::numeric_limits<T>::max() + b) return std::numeric_limits<T>::max();
+  if (b > 0 && a < std::numeric_limits<T>::min() + b) return std::numeric_limits<T>::min();
+  return static_cast<T>(a - b);
+ }
+#endif
+}
+
+template <class Enum>
+requires std::is_enum_v<Enum>
+inline constexpr std::underlying_type_t<Enum> to_underlying(Enum e) noexcept {
+#if defined(__cpp_lib_to_underlying) && __cpp_lib_to_underlying >= 202102L
+ return std::to_underlying(e);
+#else
+ return static_cast<std::underlying_type_t<Enum>>(e);
+#endif
+}
+
+namespace detail {
+// C++26 std::inplace_vector<T, N> stack-resident inline buffer with zero-overhead fallback.
+template <class T, size_t N>
+class SmallBuffer {
+#if VSRTL_HAS_INPLACE_VECTOR
+ std::inplace_vector<T, N> storage_;
+public:
+ constexpr size_t size() const noexcept { return storage_.size(); }
+ constexpr bool empty() const noexcept { return storage_.empty(); }
+ static constexpr size_t capacity() noexcept { return N; }
+ constexpr bool try_push_back(const T& v) { return storage_.try_push_back(v) != nullptr; }
+ constexpr void clear() noexcept { storage_.clear(); }
+ constexpr const T& operator[](size_t i) const noexcept { return storage_[i]; }
+ constexpr T& operator[](size_t i) noexcept { return storage_[i]; }
+ constexpr const T* begin() const noexcept { return storage_.data(); }
+ constexpr const T* end() const noexcept { return storage_.data() + storage_.size(); }
+#else
+ T storage_[N]{};
+ size_t count_ = 0;
+public:
+ constexpr size_t size() const noexcept { return count_; }
+ constexpr bool empty() const noexcept { return count_ == 0; }
+ static constexpr size_t capacity() noexcept { return N; }
+ constexpr bool try_push_back(const T& v) noexcept(std::is_nothrow_copy_assignable_v<T>) {
+  if (count_ >= N) return false;
+  storage_[count_++] = v;
+  return true;
+ }
+ constexpr void clear() noexcept { count_ = 0; }
+ constexpr const T& operator[](size_t i) const noexcept { return storage_[i]; }
+ constexpr T& operator[](size_t i) noexcept { return storage_[i]; }
+ constexpr const T* begin() const noexcept { return storage_; }
+ constexpr const T* end() const noexcept { return storage_ + count_; }
+#endif
+};
+} // namespace detail
+
 // Fixed-capacity, little-endian limbs. All operators are unsigned modulo 2^capacity;
 // HDL width/sign conversion remains explicit in the word operations below.
 // Keeping storage bounded avoids heap allocation and ABI-dependent host integers.
@@ -49,7 +187,12 @@ struct Bits {
   for(int i=1;i<kLimbs;++i) limb[i]=fill;
  }
  constexpr explicit operator bool()const noexcept{
+#if VSRTL_HAS_STD_SIMD
+  auto v = std::simd::unchecked_load<std::simd::vec<uint64_t, kLimbs>>(limb);
+  return std::simd::any_of(v != std::simd::vec<uint64_t, kLimbs>(0ULL));
+#else
   uint64_t any=0; for(int i=0;i<kLimbs;++i) any|=limb[i]; return any!=0;
+#endif
  }
  template<class T> requires(std::is_integral_v<T>&&!std::is_same_v<T,bool>) constexpr explicit operator T()const noexcept{return T(limb[0]);}
  friend constexpr bool operator==(const Bits&,const Bits&)=default;
@@ -57,10 +200,49 @@ struct Bits {
  friend constexpr bool operator>(Bits a,Bits b) noexcept{return b<a;}
  friend constexpr bool operator<=(Bits a,Bits b) noexcept{return !(b<a);}
  friend constexpr bool operator>=(Bits a,Bits b) noexcept{return !(a<b);}
- friend constexpr Bits operator~(Bits a) noexcept{for(int i=0;i<kLimbs;++i)a.limb[i]=~a.limb[i];return a;}
- friend constexpr Bits operator&(Bits a,Bits b) noexcept{for(int i=0;i<kLimbs;++i)a.limb[i]&=b.limb[i];return a;}
- friend constexpr Bits operator|(Bits a,Bits b) noexcept{for(int i=0;i<kLimbs;++i)a.limb[i]|=b.limb[i];return a;}
- friend constexpr Bits operator^(Bits a,Bits b) noexcept{for(int i=0;i<kLimbs;++i)a.limb[i]^=b.limb[i];return a;}
+ friend constexpr Bits operator~(Bits a) noexcept{
+#if VSRTL_HAS_STD_SIMD
+  using V = std::simd::vec<uint64_t, kLimbs>;
+  auto v = ~std::simd::unchecked_load<V>(a.limb);
+  std::simd::unchecked_store(v, a.limb);
+  return a;
+#else
+  for(int i=0;i<kLimbs;++i)a.limb[i]=~a.limb[i];return a;
+#endif
+ }
+ friend constexpr Bits operator&(Bits a,Bits b) noexcept{
+#if VSRTL_HAS_STD_SIMD
+  using V = std::simd::vec<uint64_t, kLimbs>;
+  auto va = std::simd::unchecked_load<V>(a.limb);
+  auto vb = std::simd::unchecked_load<V>(b.limb);
+  std::simd::unchecked_store(va & vb, a.limb);
+  return a;
+#else
+  for(int i=0;i<kLimbs;++i)a.limb[i]&=b.limb[i];return a;
+#endif
+ }
+ friend constexpr Bits operator|(Bits a,Bits b) noexcept{
+#if VSRTL_HAS_STD_SIMD
+  using V = std::simd::vec<uint64_t, kLimbs>;
+  auto va = std::simd::unchecked_load<V>(a.limb);
+  auto vb = std::simd::unchecked_load<V>(b.limb);
+  std::simd::unchecked_store(va | vb, a.limb);
+  return a;
+#else
+  for(int i=0;i<kLimbs;++i)a.limb[i]|=b.limb[i];return a;
+#endif
+ }
+ friend constexpr Bits operator^(Bits a,Bits b) noexcept{
+#if VSRTL_HAS_STD_SIMD
+  using V = std::simd::vec<uint64_t, kLimbs>;
+  auto va = std::simd::unchecked_load<V>(a.limb);
+  auto vb = std::simd::unchecked_load<V>(b.limb);
+  std::simd::unchecked_store(va ^ vb, a.limb);
+  return a;
+#else
+  for(int i=0;i<kLimbs;++i)a.limb[i]^=b.limb[i];return a;
+#endif
+ }
  friend constexpr Bits operator+(Bits a,Bits b) noexcept{unsigned __int128 carry=0;for(int i=0;i<kLimbs;++i){carry+=static_cast<unsigned __int128>(a.limb[i])+b.limb[i];a.limb[i]=uint64_t(carry);carry>>=64;}return a;}
  friend constexpr Bits operator-(Bits a,Bits b) noexcept{return a+(~b)+Bits(1);}
  friend constexpr Bits operator<<(Bits a,uint64_t n) noexcept{Bits out;if(n>=capacity)return out;unsigned words=unsigned(n/64),shift=unsigned(n%64);for(unsigned i=words;i<unsigned(kLimbs);++i){out.limb[i]=a.limb[i-words]<<shift;if(shift&&i>words)out.limb[i]|=a.limb[i-words-1]>>(64-shift);}return out;}
@@ -161,6 +343,30 @@ inline W two_state(const W& value){
 }
 
 namespace simd {
+inline constexpr std::string_view backend_name() noexcept {
+#if VSRTL_HAS_STD_SIMD
+ return "std::simd (C++26)";
+#elif VSRTL_HAS_EXP_SIMD
+ return "std::experimental::simd";
+#elif VSRTL_HAS_AVX2_DISPATCH
+ return "avx2-dispatch";
+#else
+ return "scalar";
+#endif
+}
+
+inline constexpr size_t native_u64_lanes() noexcept {
+#if VSRTL_HAS_STD_SIMD
+ return static_cast<size_t>(std::simd::vec<uint64_t>::size());
+#elif VSRTL_HAS_EXP_SIMD
+ return static_cast<size_t>(std::experimental::native_simd<uint64_t>::size());
+#elif VSRTL_HAS_AVX2_DISPATCH
+ return 4;
+#else
+ return 1;
+#endif
+}
+
 inline bool avx2_available() noexcept {
 #if VSRTL_HAS_AVX2_DISPATCH
  static const bool supported = __builtin_cpu_supports("avx2");
@@ -169,6 +375,147 @@ inline bool avx2_available() noexcept {
  return false;
 #endif
 }
+
+#if VSRTL_HAS_STD_SIMD
+inline void bit_binary_u64_std_simd(const uint64_t* av, const uint64_t* ax,
+                                    const uint64_t* bv, const uint64_t* bx,
+                                    uint64_t* rv, uint64_t* rx, size_t n, int op, uint64_t m) noexcept {
+ using V = std::simd::vec<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m);
+ size_t i = 0;
+ for (; i + W <= n; i += W) {
+  const V au = std::simd::unchecked_load<V>(ax + i, static_cast<std::ptrdiff_t>(W)) & vm;
+  const V bu = std::simd::unchecked_load<V>(bx + i, static_cast<std::ptrdiff_t>(W)) & vm;
+  const V a = (std::simd::unchecked_load<V>(av + i, static_cast<std::ptrdiff_t>(W)) & vm) & ~au;
+  const V b = (std::simd::unchecked_load<V>(bv + i, static_cast<std::ptrdiff_t>(W)) & vm) & ~bu;
+  V ov{}, ou{};
+  if (op == 2) {
+   ou = au | bu;
+   ov = (a ^ b) & ~ou;
+  } else {
+   const V az = ~(a | au);
+   const V bz = ~(b | bu);
+   if (op == 0) {
+    ov = a & b;
+    ou = ~(az | bz | ov) & vm;
+   } else {
+    ov = a | b;
+    ou = ~(ov | (az & bz)) & vm;
+   }
+  }
+  std::simd::unchecked_store(ov, rv + i, static_cast<std::ptrdiff_t>(W));
+  std::simd::unchecked_store(ou, rx + i, static_cast<std::ptrdiff_t>(W));
+ }
+ for (; i < n; ++i) {
+  const uint64_t au = ax[i] & m, bu = bx[i] & m;
+  const uint64_t a = av[i] & ~au & m, b = bv[i] & ~bu & m;
+  if (op == 2) {
+   const uint64_t ou = au | bu;
+   rx[i] = ou; rv[i] = (a ^ b) & ~ou;
+  } else {
+   const uint64_t az = ~(a | au), bz = ~(b | bu);
+   if (op == 0) { const uint64_t ov = a & b; rv[i] = ov; rx[i] = ~(az | bz | ov) & m; }
+   else { const uint64_t ov = a | b; rv[i] = ov; rx[i] = ~(ov | (az & bz)) & m; }
+  }
+ }
+}
+
+inline void add_sub_u64_std_simd(const uint64_t* av, const uint64_t* au,
+                                 const uint64_t* bv, const uint64_t* bu,
+                                 uint64_t* rv, uint64_t* rx, size_t n, bool subtract, uint64_t m) noexcept {
+ using V = std::simd::vec<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m);
+ const V zero(0ULL);
+ size_t i = 0;
+ for (; i + W <= n; i += W) {
+  const V u = std::simd::unchecked_load<V>(au + i, static_cast<std::ptrdiff_t>(W)) |
+              std::simd::unchecked_load<V>(bu + i, static_cast<std::ptrdiff_t>(W));
+  const auto known = (u == zero);
+  const V va = std::simd::unchecked_load<V>(av + i, static_cast<std::ptrdiff_t>(W));
+  const V vb = std::simd::unchecked_load<V>(bv + i, static_cast<std::ptrdiff_t>(W));
+  const V sum = (subtract ? (va - vb) : (va + vb)) & vm;
+  std::simd::unchecked_store(std::simd::select(known, sum, zero), rv + i, static_cast<std::ptrdiff_t>(W));
+  std::simd::unchecked_store(std::simd::select(known, zero, vm), rx + i, static_cast<std::ptrdiff_t>(W));
+ }
+ for (; i < n; ++i) {
+  if (au[i] | bu[i]) { rv[i] = 0; rx[i] = m; }
+  else { rv[i] = (subtract ? av[i] - bv[i] : av[i] + bv[i]) & m; rx[i] = 0; }
+ }
+}
+#elif VSRTL_HAS_EXP_SIMD
+inline void bit_binary_u64_exp_simd(const uint64_t* av, const uint64_t* ax,
+                                    const uint64_t* bv, const uint64_t* bx,
+                                    uint64_t* rv, uint64_t* rx, size_t n, int op, uint64_t m) noexcept {
+ using V = std::experimental::native_simd<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m);
+ size_t i = 0;
+ for (; i + W <= n; i += W) {
+  const V au = V(ax + i, std::experimental::element_aligned) & vm;
+  const V bu = V(bx + i, std::experimental::element_aligned) & vm;
+  const V a = (V(av + i, std::experimental::element_aligned) & vm) & ~au;
+  const V b = (V(bv + i, std::experimental::element_aligned) & vm) & ~bu;
+  V ov{}, ou{};
+  if (op == 2) {
+   ou = au | bu;
+   ov = (a ^ b) & ~ou;
+  } else {
+   const V az = ~(a | au);
+   const V bz = ~(b | bu);
+   if (op == 0) {
+    ov = a & b;
+    ou = ~(az | bz | ov) & vm;
+   } else {
+    ov = a | b;
+    ou = ~(ov | (az & bz)) & vm;
+   }
+  }
+  ov.copy_to(rv + i, std::experimental::element_aligned);
+  ou.copy_to(rx + i, std::experimental::element_aligned);
+ }
+ for (; i < n; ++i) {
+  const uint64_t au = ax[i] & m, bu = bx[i] & m;
+  const uint64_t a = av[i] & ~au & m, b = bv[i] & ~bu & m;
+  if (op == 2) {
+   const uint64_t ou = au | bu;
+   rx[i] = ou; rv[i] = (a ^ b) & ~ou;
+  } else {
+   const uint64_t az = ~(a | au), bz = ~(b | bu);
+   if (op == 0) { const uint64_t ov = a & b; rv[i] = ov; rx[i] = ~(az | bz | ov) & m; }
+   else { const uint64_t ov = a | b; rv[i] = ov; rx[i] = ~(ov | (az & bz)) & m; }
+  }
+ }
+}
+
+inline void add_sub_u64_exp_simd(const uint64_t* av, const uint64_t* au,
+                                 const uint64_t* bv, const uint64_t* bu,
+                                 uint64_t* rv, uint64_t* rx, size_t n, bool subtract, uint64_t m) noexcept {
+ using V = std::experimental::native_simd<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m);
+ const V zero(0ULL);
+ size_t i = 0;
+ for (; i + W <= n; i += W) {
+  const V u = V(au + i, std::experimental::element_aligned) | V(bu + i, std::experimental::element_aligned);
+  const auto known = (u == zero);
+  const V va(av + i, std::experimental::element_aligned);
+  const V vb(bv + i, std::experimental::element_aligned);
+  const V sum = (subtract ? (va - vb) : (va + vb)) & vm;
+  V ov = zero, ox = vm;
+  std::experimental::where(known, ov) = sum;
+  std::experimental::where(known, ox) = zero;
+  ov.copy_to(rv + i, std::experimental::element_aligned);
+  ox.copy_to(rx + i, std::experimental::element_aligned);
+ }
+ for (; i < n; ++i) {
+  if (au[i] | bu[i]) { rv[i] = 0; rx[i] = m; }
+  else { rv[i] = (subtract ? av[i] - bv[i] : av[i] + bv[i]) & m; rx[i] = 0; }
+ }
+}
+#endif
+
 #if VSRTL_HAS_AVX2_DISPATCH
 __attribute__((target("avx2")))
 inline void bit_binary_u64_avx2(const uint64_t* av, const uint64_t* ax,
@@ -238,15 +585,27 @@ inline void add_sub_u64_avx2(const uint64_t* av, const uint64_t* au,
  }
 }
 #endif
+
 inline void bit_binary_u64_batch(const uint64_t* av, const uint64_t* ax,
                                  const uint64_t* bv, const uint64_t* bx,
                                  uint64_t* rv, uint64_t* rx, size_t n, int op, uint64_t m) noexcept {
+#if VSRTL_HAS_STD_SIMD
+ if constexpr (native_u64_lanes() >= 4) {
+  bit_binary_u64_std_simd(av, ax, bv, bx, rv, rx, n, op, m);
+  return;
+ }
+#endif
 #if VSRTL_HAS_AVX2_DISPATCH
  if (n >= 4 && avx2_available()) {
   bit_binary_u64_avx2(av, ax, bv, bx, rv, rx, n, op, m);
   return;
  }
 #endif
+#if VSRTL_HAS_STD_SIMD
+ bit_binary_u64_std_simd(av, ax, bv, bx, rv, rx, n, op, m);
+#elif VSRTL_HAS_EXP_SIMD
+ bit_binary_u64_exp_simd(av, ax, bv, bx, rv, rx, n, op, m);
+#else
  for (size_t i = 0; i < n; ++i) {
   const uint64_t au = ax[i] & m, bu = bx[i] & m;
   const uint64_t a = av[i] & ~au & m, b = bv[i] & ~bu & m;
@@ -259,19 +618,144 @@ inline void bit_binary_u64_batch(const uint64_t* av, const uint64_t* ax,
    else { const uint64_t ov = a | b; rv[i] = ov; rx[i] = ~(ov | (az & bz)) & m; }
   }
  }
+#endif
 }
+
 inline void add_sub_u64_batch(const uint64_t* av, const uint64_t* au,
                               const uint64_t* bv, const uint64_t* bu,
                               uint64_t* rv, uint64_t* rx, size_t n, bool subtract, uint64_t m) noexcept {
+#if VSRTL_HAS_STD_SIMD
+ if constexpr (native_u64_lanes() >= 4) {
+  add_sub_u64_std_simd(av, au, bv, bu, rv, rx, n, subtract, m);
+  return;
+ }
+#endif
 #if VSRTL_HAS_AVX2_DISPATCH
  if (n >= 4 && avx2_available()) {
   add_sub_u64_avx2(av, au, bv, bu, rv, rx, n, subtract, m);
   return;
  }
 #endif
+#if VSRTL_HAS_STD_SIMD
+ add_sub_u64_std_simd(av, au, bv, bu, rv, rx, n, subtract, m);
+#elif VSRTL_HAS_EXP_SIMD
+ add_sub_u64_exp_simd(av, au, bv, bu, rv, rx, n, subtract, m);
+#else
  for (size_t i = 0; i < n; ++i) {
   if (au[i] | bu[i]) { rv[i] = 0; rx[i] = m; }
   else { rv[i] = (subtract ? av[i] - bv[i] : av[i] + bv[i]) & m; rx[i] = 0; }
+ }
+#endif
+}
+
+// IEEE 1800 aval/bval (0=(0,0), 1=(1,0), Z=(0,1), X=(1,1)) portable C++26 std::simd batch kernels.
+inline void w4_bit_binary_batch(const uint64_t* aa, const uint64_t* ab,
+                                const uint64_t* ba, const uint64_t* bb,
+                                uint64_t* ra, uint64_t* rb, size_t n, int op, uint64_t m) noexcept {
+ size_t i = 0;
+#if VSRTL_HAS_STD_SIMD
+ using V = std::simd::vec<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m);
+ for (; i + W <= n; i += W) {
+  const V va = std::simd::unchecked_load<V>(aa + i, static_cast<std::ptrdiff_t>(W));
+  const V vb = std::simd::unchecked_load<V>(ab + i, static_cast<std::ptrdiff_t>(W));
+  const V wa = std::simd::unchecked_load<V>(ba + i, static_cast<std::ptrdiff_t>(W));
+  const V wb = std::simd::unchecked_load<V>(bb + i, static_cast<std::ptrdiff_t>(W));
+  V oa{}, ob{};
+  if (op == 2) {
+   ob = (vb | wb) & vm;
+   oa = ((va ^ wa) | ob) & vm;
+  } else if (op == 0) {
+   oa = (va | vb) & (wa | wb) & vm;
+   ob = oa & (vb | wb);
+  } else {
+   oa = (va | vb | wa | wb) & vm;
+   ob = (vb | wb) & (~va | vb) & (~wa | wb) & vm;
+  }
+  std::simd::unchecked_store(oa, ra + i, static_cast<std::ptrdiff_t>(W));
+  std::simd::unchecked_store(ob, rb + i, static_cast<std::ptrdiff_t>(W));
+ }
+#elif VSRTL_HAS_EXP_SIMD
+ using V = std::experimental::native_simd<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m);
+ for (; i + W <= n; i += W) {
+  const V va(aa + i, std::experimental::element_aligned);
+  const V vb(ab + i, std::experimental::element_aligned);
+  const V wa(ba + i, std::experimental::element_aligned);
+  const V wb(bb + i, std::experimental::element_aligned);
+  V oa{}, ob{};
+  if (op == 2) {
+   ob = (vb | wb) & vm;
+   oa = ((va ^ wa) | ob) & vm;
+  } else if (op == 0) {
+   oa = (va | vb) & (wa | wb) & vm;
+   ob = oa & (vb | wb);
+  } else {
+   oa = (va | vb | wa | wb) & vm;
+   ob = (vb | wb) & (~va | vb) & (~wa | wb) & vm;
+  }
+  oa.copy_to(ra + i, std::experimental::element_aligned);
+  ob.copy_to(rb + i, std::experimental::element_aligned);
+ }
+#endif
+ for (; i < n; ++i) {
+  if (op == 2) {
+   const uint64_t ob = (ab[i] | bb[i]) & m;
+   ra[i] = ((aa[i] ^ ba[i]) | ob) & m;
+   rb[i] = ob;
+  } else if (op == 0) {
+   const uint64_t oa = (aa[i] | ab[i]) & (ba[i] | bb[i]) & m;
+   ra[i] = oa;
+   rb[i] = oa & (ab[i] | bb[i]);
+  } else {
+   const uint64_t oa = (aa[i] | ab[i] | ba[i] | bb[i]) & m;
+   ra[i] = oa;
+   rb[i] = (ab[i] | bb[i]) & (~aa[i] | ab[i]) & (~ba[i] | bb[i]) & m;
+  }
+ }
+}
+
+inline void w4_add_sub_batch(const uint64_t* aa, const uint64_t* ab,
+                             const uint64_t* ba, const uint64_t* bb,
+                             uint64_t* ra, uint64_t* rb, size_t n, bool subtract, uint64_t m) noexcept {
+ size_t i = 0;
+#if VSRTL_HAS_STD_SIMD
+ using V = std::simd::vec<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m), zero(0ULL);
+ for (; i + W <= n; i += W) {
+  const V va = std::simd::unchecked_load<V>(aa + i, static_cast<std::ptrdiff_t>(W));
+  const V vb = std::simd::unchecked_load<V>(ab + i, static_cast<std::ptrdiff_t>(W));
+  const V wa = std::simd::unchecked_load<V>(ba + i, static_cast<std::ptrdiff_t>(W));
+  const V wb = std::simd::unchecked_load<V>(bb + i, static_cast<std::ptrdiff_t>(W));
+  const auto unk = (((vb | wb) & vm) != zero);
+  const V sum = (subtract ? (va - wa) : (va + wa)) & vm;
+  std::simd::unchecked_store(std::simd::select(unk, vm, sum), ra + i, static_cast<std::ptrdiff_t>(W));
+  std::simd::unchecked_store(std::simd::select(unk, vm, zero), rb + i, static_cast<std::ptrdiff_t>(W));
+ }
+#elif VSRTL_HAS_EXP_SIMD
+ using V = std::experimental::native_simd<uint64_t>;
+ constexpr size_t W = static_cast<size_t>(V::size());
+ const V vm(m), zero(0ULL);
+ for (; i + W <= n; i += W) {
+  const V va(aa + i, std::experimental::element_aligned);
+  const V vb(ab + i, std::experimental::element_aligned);
+  const V wa(ba + i, std::experimental::element_aligned);
+  const V wb(bb + i, std::experimental::element_aligned);
+  const auto unk = (((vb | wb) & vm) != zero);
+  V oa = (subtract ? (va - wa) : (va + wa)) & vm;
+  V ob = zero;
+  std::experimental::where(unk, oa) = vm;
+  std::experimental::where(unk, ob) = vm;
+  oa.copy_to(ra + i, std::experimental::element_aligned);
+  ob.copy_to(rb + i, std::experimental::element_aligned);
+ }
+#endif
+ for (; i < n; ++i) {
+  if ((ab[i] | bb[i]) & m) { ra[i] = m; rb[i] = m; }
+  else { ra[i] = (subtract ? (aa[i] - ba[i]) : (aa[i] + ba[i])) & m; rb[i] = 0ULL; }
  }
 }
 } // namespace simd
@@ -579,23 +1063,24 @@ inline void write(std::vector<W>& m,const W& index,const W& value,int w){if(!has
 struct MemWrite { uint16_t mem_id; uint32_t index; W value; };
 template <size_t InlineCap = 16>
 struct MemLog {
- MemWrite inline_buf[InlineCap];
+ detail::SmallBuffer<MemWrite, InlineCap> inline_buf;
  std::vector<MemWrite> overflow;
- size_t count = 0;
  inline void push(uint16_t mem_id, size_t mem_size, const W& index, const W& value, int w) {
   if (has_xz(index) || index.v >= mem_size) return;
   const MemWrite entry{mem_id, uint32_t(index.v.limb[0]), value.w == w ? value : resize(value, w)};
-  if (count < InlineCap) inline_buf[count++] = entry;
-  else overflow.push_back(entry);
+  if (!inline_buf.try_push_back(entry)) [[unlikely]] overflow.push_back(entry);
  }
  inline void commit(std::vector<std::vector<W>>& mem) noexcept {
-  for (size_t i = 0; i < count; ++i) {
-   const auto& e = inline_buf[i];
-   mem[e.mem_id][e.index] = e.value;
+  for (const auto& e : inline_buf) mem[e.mem_id][e.index] = e.value;
+  if (!overflow.empty()) [[unlikely]] {
+   for (const auto& e : overflow) mem[e.mem_id][e.index] = e.value;
+   overflow.clear();
   }
-  for (const auto& e : overflow) mem[e.mem_id][e.index] = e.value;
-  count = 0;
-  if (!overflow.empty()) overflow.clear();
+  inline_buf.clear();
+ }
+ inline void clear() noexcept {
+  inline_buf.clear();
+  overflow.clear();
  }
 };
 
@@ -1021,32 +1506,32 @@ inline W64 read_flat(const W64* m, size_t depth, W64 index, int w) noexcept {
 struct MemWrite64 { uint16_t mem_id; uint32_t index; W64 value; };
 template <size_t InlineCap = 16>
 struct MemLog64 {
- MemWrite64 inline_buf[InlineCap];
+ detail::SmallBuffer<MemWrite64, InlineCap> inline_buf;
  std::vector<MemWrite64> overflow;
- size_t count = 0;
  inline void push(uint16_t mem_id, size_t mem_size, W64 index, W64 value, int w) {
   if ((index.x | index.z) || index.v >= mem_size) return;
   const MemWrite64 entry{mem_id, uint32_t(index.v), resize(value, w)};
-  if (count < InlineCap) inline_buf[count++] = entry;
-  else overflow.push_back(entry);
+  if (!inline_buf.try_push_back(entry)) [[unlikely]] overflow.push_back(entry);
  }
  inline void commit(std::vector<std::vector<W>>& mem) noexcept {
-  for (size_t i = 0; i < count; ++i) {
-   const auto& e = inline_buf[i];
-   store(mem[e.mem_id][e.index], e.value);
+  for (const auto& e : inline_buf) store(mem[e.mem_id][e.index], e.value);
+  if (!overflow.empty()) [[unlikely]] {
+   for (const auto& e : overflow) store(mem[e.mem_id][e.index], e.value);
+   overflow.clear();
   }
-  for (const auto& e : overflow) store(mem[e.mem_id][e.index], e.value);
-  count = 0;
-  if (!overflow.empty()) overflow.clear();
+  inline_buf.clear();
  }
  inline void commit_flat(W64** mems) noexcept {
-  for (size_t i = 0; i < count; ++i) {
-   const auto& e = inline_buf[i];
-   mems[e.mem_id][e.index] = e.value;
+  for (const auto& e : inline_buf) mems[e.mem_id][e.index] = e.value;
+  if (!overflow.empty()) [[unlikely]] {
+   for (const auto& e : overflow) mems[e.mem_id][e.index] = e.value;
+   overflow.clear();
   }
-  for (const auto& e : overflow) mems[e.mem_id][e.index] = e.value;
-  count = 0;
-  if (!overflow.empty()) overflow.clear();
+  inline_buf.clear();
+ }
+ inline void clear() noexcept {
+  inline_buf.clear();
+  overflow.clear();
  }
 };
 } // namespace vsrtl::w64
@@ -1182,23 +1667,24 @@ inline uint64_t read_flat(const uint64_t* m, size_t depth, uint64_t index) noexc
 struct MemWrite2 { uint16_t mem_id; uint32_t index; uint64_t value; };
 template <size_t InlineCap = 16>
 struct MemLog2 {
- MemWrite2 inline_buf[InlineCap];
+ detail::SmallBuffer<MemWrite2, InlineCap> inline_buf;
  std::vector<MemWrite2> overflow;
- size_t count = 0;
  inline void push(uint16_t mem_id, size_t mem_size, uint64_t index, uint64_t value, int w) {
   if (index >= mem_size) return;
   const MemWrite2 entry{mem_id, uint32_t(index), value & mask64_unchecked(w)};
-  if (count < InlineCap) inline_buf[count++] = entry;
-  else overflow.push_back(entry);
+  if (!inline_buf.try_push_back(entry)) [[unlikely]] overflow.push_back(entry);
  }
  inline void commit(uint64_t* const* mem_ptrs) noexcept {
-  for (size_t i = 0; i < count; ++i) {
-   const auto& e = inline_buf[i];
-   mem_ptrs[e.mem_id][e.index] = e.value;
+  for (const auto& e : inline_buf) mem_ptrs[e.mem_id][e.index] = e.value;
+  if (!overflow.empty()) [[unlikely]] {
+   for (const auto& e : overflow) mem_ptrs[e.mem_id][e.index] = e.value;
+   overflow.clear();
   }
-  for (const auto& e : overflow) mem_ptrs[e.mem_id][e.index] = e.value;
-  count = 0;
-  if (!overflow.empty()) overflow.clear();
+  inline_buf.clear();
+ }
+ inline void clear() noexcept {
+  inline_buf.clear();
+  overflow.clear();
  }
 };
 inline void check_assert(uint64_t cond, const char* msg) {
@@ -1208,8 +1694,7 @@ inline constexpr uint64_t countones(uint64_t a, int w) noexcept {
  return uint64_t(std::popcount(a & mask64_unchecked(w)));
 }
 inline constexpr uint64_t onehot(uint64_t a, int w) noexcept {
- const uint64_t x = a & mask64_unchecked(w);
- return (x != 0ULL && (x & (x - 1ULL)) == 0ULL) ? 1ULL : 0ULL;
+ return std::has_single_bit(a & mask64_unchecked(w)) ? 1ULL : 0ULL;
 }
 inline constexpr uint64_t onehot0(uint64_t a, int w) noexcept {
  const uint64_t x = a & mask64_unchecked(w);
@@ -1218,7 +1703,7 @@ inline constexpr uint64_t onehot0(uint64_t a, int w) noexcept {
 inline constexpr uint64_t isunknown(uint64_t, int) noexcept { return 0ULL; }
 inline constexpr uint64_t clog2(uint64_t a, int w) noexcept {
  const uint64_t x = a & mask64_unchecked(w);
- return x <= 1ULL ? 0ULL : uint64_t(64 - std::countl_zero(x - 1ULL));
+ return x <= 1ULL ? 0ULL : uint64_t(std::bit_width(x - 1ULL));
 }
 inline constexpr uint64_t resolve_pair(uint64_t a, uint64_t b, int net_kind, int w) noexcept {
  const uint64_t m = mask64_unchecked(w);
@@ -1614,7 +2099,7 @@ inline constexpr W4 red(W4 a, uint64_t m, int op) noexcept {
   return W4{op == 3 ? 1ULL : 0ULL, 0ULL};
  }
  if (u != 0ULL) return W4{1ULL, 1ULL};
- const bool odd = (__builtin_popcountll(v) & 1) != 0;
+ const bool odd = (std::popcount(v) & 1) != 0;
  return W4{(odd ^ (op == 5)) ? 1ULL : 0ULL, 0ULL};
 }
 inline constexpr W4 product(W4 a, W4 b, uint64_t m, int op) noexcept {
@@ -1700,13 +2185,14 @@ inline W4 read_flat(const W4* m, size_t depth, W4 idx, uint64_t wm) noexcept {
  return m[size_t(idx.a)];
 }
 inline constexpr W4 countones(W4 a, uint64_t m) noexcept {
- return W4{uint64_t(__builtin_popcountll(a.a & ~a.b & m)), 0ULL};
+ return W4{uint64_t(std::popcount(a.a & ~a.b & m)), 0ULL};
 }
 inline constexpr W4 onehot(W4 a, uint64_t m) noexcept {
- return W4{__builtin_popcountll(a.a & ~a.b & m) == 1 ? 1ULL : 0ULL, 0ULL};
+ return W4{std::has_single_bit(a.a & ~a.b & m) ? 1ULL : 0ULL, 0ULL};
 }
 inline constexpr W4 onehot0(W4 a, uint64_t m) noexcept {
- return W4{__builtin_popcountll(a.a & ~a.b & m) <= 1 ? 1ULL : 0ULL, 0ULL};
+ const uint64_t x = a.a & ~a.b & m;
+ return W4{(x & (x - 1ULL)) == 0ULL ? 1ULL : 0ULL, 0ULL};
 }
 inline constexpr W4 isunknown(W4 a, uint64_t m) noexcept {
  return W4{(a.b & m) != 0ULL ? 1ULL : 0ULL, 0ULL};
@@ -1715,7 +2201,7 @@ inline constexpr W4 clog2(W4 a, uint64_t m) noexcept {
  if ((a.b & m) != 0ULL) return W4{0ULL, 0ULL};
  const uint64_t x = a.a & m;
  if (x <= 1ULL) return W4{0ULL, 0ULL};
- return W4{uint64_t(64 - __builtin_clzll(x - 1ULL)), 0ULL};
+ return W4{uint64_t(std::bit_width(x - 1ULL)), 0ULL};
 }
 inline constexpr W4 resolve_pair(W4 a, W4 b, int net_kind, uint64_t m) noexcept {
  const uint64_t va = a.a & ~a.b & m, za = ~a.a & a.b & m, a0 = ~a.a & ~a.b & m;
@@ -1762,22 +2248,24 @@ inline void check_assert(W4 cond, const char* msg) {
 template<size_t N = 16>
 struct MemLog4 {
  struct Entry { uint32_t mem; uint32_t idx; W4 val; };
- Entry buf[N];
- size_t count = 0;
+ detail::SmallBuffer<Entry, N> buf;
  std::vector<Entry> overflow;
  inline void push(uint32_t mem_id, size_t depth, W4 idx, W4 val, uint64_t m) {
   if (idx.b != 0ULL || idx.a >= depth) return;
   const Entry e{mem_id, uint32_t(idx.a), W4{val.a & m, val.b & m}};
-  if (count < N) [[likely]] buf[count++] = e;
-  else overflow.push_back(e);
+  if (!buf.try_push_back(e)) [[unlikely]] overflow.push_back(e);
  }
  inline void commit_flat(W4** mems) {
-  for (size_t i = 0; i < count; ++i) mems[buf[i].mem][buf[i].idx] = buf[i].val;
+  for (const auto& e : buf) mems[e.mem][e.idx] = e.val;
   if (!overflow.empty()) [[unlikely]] {
    for (const auto& e : overflow) mems[e.mem][e.idx] = e.val;
    overflow.clear();
   }
-  count = 0;
+  buf.clear();
+ }
+ inline void clear() noexcept {
+  buf.clear();
+  overflow.clear();
  }
 };
 } // namespace w4

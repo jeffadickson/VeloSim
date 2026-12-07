@@ -291,7 +291,8 @@ public sealed class SlangFrontendRv32iTests
                         return 0;
                     }
                     """);
-                var comp = await RunCommandAsync(cxx, ["-std=c++20", "-O2", "-I" + cppDir, hostCpp, Path.Combine(cppDir, "vpi.cpp"), "-ldl", "-o", exe], root);
+                var (selectedCxx, stdFlag) = await RtlSimdLanesTests.SelectCpp26CompilerAsync(cxx, root);
+                var comp = await RunCommandAsync(selectedCxx, [stdFlag, "-O2", "-I" + cppDir, hostCpp, Path.Combine(cppDir, "vpi.cpp"), "-ldl", "-o", exe], root);
                 Assert.That(comp.ExitCode, Is.Zero, comp.Output);
                 var cppRun = await RunCommandAsync(exe, [], root);
                 Assert.That(cppRun.ExitCode, Is.Zero, cppRun.Output);

@@ -23,7 +23,7 @@ public class FifoTests
         try
         {
             var design = RtlDesign.Parse(Carry); File.WriteAllText(Path.Combine(path, "design.cpp"), design.EmitCpp()); File.Copy(Path.Combine(Root(), "native/rtl/runtime.h"), Path.Combine(path, "runtime.h"));
-            File.WriteAllText(Path.Combine(path, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(carry LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(carry design.cpp)\n");
+            File.WriteAllText(Path.Combine(path, "CMakeLists.txt"), $"cmake_minimum_required(VERSION 3.25)\nproject(carry LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(carry design.cpp)\n");
             File.WriteAllText(Path.Combine(path, "input.txt"), "11111111 00000001 0000000100000000\n00000000 00000000 0000000000000001\n");
             var runner = new ProcessRunner(); var config = await runner.RunAsync("cmake", ["-S", path, "-B", Path.Combine(path, "build"), "-G", "Ninja"], path, TimeSpan.FromMinutes(1)); Assert.That(config.ExitCode, Is.Zero, config.StandardError);
             var build = await runner.RunAsync("cmake", ["--build", Path.Combine(path, "build"), "--parallel", "4"], path, TimeSpan.FromMinutes(1)); Assert.That(build.ExitCode, Is.Zero, build.StandardOutput + build.StandardError);

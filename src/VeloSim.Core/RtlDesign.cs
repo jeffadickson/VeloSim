@@ -1329,9 +1329,11 @@ public sealed partial class RtlDesign
         }
         if (canThrow)
         {
-            bodyCode.AppendLine($"\n}}catch(...){{s=std::move(saved_s);mem=std::move(saved_mem);{(needsAssoc?"assoc=std::move(saved_assoc);":"")}for(int i=0;i<{Signals.Count};++i)previous_events[i]=saved_events[i];{(!CombinationalOnly&&!EventDriven?"previous_clock=saved_clock;":"")}{(hasFixedMemWrites?"_vs_mlog.count=0;_vs_mlog.overflow.clear();":"")}throw;}}");
+            bodyCode.AppendLine($"\n}}catch(...){{s=std::move(saved_s);mem=std::move(saved_mem);{(needsAssoc?"assoc=std::move(saved_assoc);":"")}for(int i=0;i<{Signals.Count};++i)previous_events[i]=saved_events[i];{(!CombinationalOnly&&!EventDriven?"previous_clock=saved_clock;":"")}{(hasFixedMemWrites?"_vs_mlog.clear();":"")}throw;}}");
         }
         bodyCode.AppendLine("}\npublic:");
+        bodyCode.AppendLine("static constexpr long kCppStandard = vsrtl::kCppStandard;");
+        bodyCode.AppendLine("static constexpr std::string_view kSimdBackend = vsrtl::simd::backend_name();");
         EmitCoveragePointsOverride(bodyCode, coverage);
         foreach (var signal in Signals.Where(s => s.Direction != "internal")) bodyCode.AppendLine($"vsrtl::Port {names[signal.Name]};");
         bodyCode.Append($"{className}():vsrtl::Model(\"{top}\",{{");
@@ -1370,7 +1372,7 @@ public sealed partial class RtlDesign
     public string EmitCpp()
     {
         if (Timed) throw new IrValidationException("Timed processes currently require the external SDK explicit-time host; cycle-row stimulus is not a time specification.");
-        var code = new StringBuilder("#include \"runtime.h\"\n#include <iostream>\n#include <fstream>\n#include <sstream>\nusing namespace vsrtl;\nint main(int argc,char**argv){try{if(argc!=3)throw std::runtime_error(\"stimulus and workers required\");int workers=std::stoi(argv[2]);if(workers<1||workers>256)throw std::runtime_error(\"workers out of range\");\nstd::vector<W>s{\n");
+        var code = new StringBuilder("#include \"runtime.h\"\n#include <iostream>\n#include <fstream>\n#include <sstream>\nusing namespace vsrtl;\nint main(int argc,char**argv){try{if(argc!=3)throw std::runtime_error(\"stimulus and workers required\");int workers=std::stoi(argv[2]);if(workers<1||workers>256)throw std::runtime_error(\"workers out of range\");VSRTL_ASSUME(workers>=1&&workers<=256);\nstd::vector<W>s{\n");
         code.AppendJoin(',', Signals.Select(s => s.TwoState?$"word(0,0,0,{s.Width})":$"unknown({s.Width})")); code.AppendLine("};std::vector<std::vector<W>>mem{"); code.AppendJoin(',', Memories.Select(m => $"std::vector<W>({((m.Dynamic||m.Queue||m.Associative)?0:m.Depth)},{(m.TwoState?$"word(0,0,0,{m.Width})":$"unknown({m.Width})")})")); code.AppendLine($"}};std::vector<AssociativeStorage>assoc({Memories.Count});size_t execution_budget=20000;");EmitInitialization(code);code.AppendLine("auto settle=[&](){");
         EmitSettle(code); code.AppendLine("};");
         if(EventDriven){code.AppendLine($"std::vector<W> previous_events({Signals.Count},unknown(1));previous_events[{SignalId(Clock!)}]=word(0,0,0,1);");foreach(var signal in Signals.Where(s=>s.TwoState&&s.Width==1))code.AppendLine($"previous_events[{SignalId(signal.Name)}]=word(0,0,0,1);");code.AppendLine("auto evaluate=[&](){execution_budget=20000;");EventEvaluation(code);code.AppendLine("};");}

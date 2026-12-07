@@ -44,7 +44,7 @@ public class VerilatorQueueConformanceTests
             Assert.That(design.Memories.Single(),Is.EqualTo(new RtlMemory("m",8,1,TwoState:true,Queue:true)));
             File.WriteAllText(Path.Combine(path,"design.cpp"),design.EmitCpp());
             File.Copy(Path.Combine(root.FullName,"native/rtl/runtime.h"),Path.Combine(path,"runtime.h"));
-            File.WriteAllText(Path.Combine(path,"CMakeLists.txt"),"cmake_minimum_required(VERSION 3.20)\nproject(queue_native LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(queue_native design.cpp)\n");
+            File.WriteAllText(Path.Combine(path,"CMakeLists.txt"),$"cmake_minimum_required(VERSION 3.25)\nproject(queue_native LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(queue_native design.cpp)\n");
             // Input order follows the validated declaration inventory, not source spelling.
             var ports=design.Signals.Where(s=>s.Direction=="input"&&s.Name!="clk").ToArray();
             string stimulus=Path.Combine(path,"stimulus.txt");

@@ -684,7 +684,7 @@ public sealed partial class RtlDesign
     }
 
     // =========================================================================
-    // C++20 Lockstep SIMD Emitter (alignas(32/64) Lane, 4/8 lanes)
+    // C++26 std::simd Lockstep SIMD Emitter (4/8 lanes)
     // =========================================================================
 
     public string EmitCppSimdModelHeader(string top, int lanes, RtlStateMode stateMode = RtlStateMode.FourState)
@@ -713,6 +713,7 @@ public sealed partial class RtlDesign
         sb.AppendLine("#include <cstdint>");
         sb.AppendLine("#include <cstring>");
         sb.AppendLine("#include <stdexcept>");
+        sb.AppendLine("#include <string_view>");
         sb.AppendLine("#include <vector>");
         sb.AppendLine();
         sb.AppendLine($"class V{top} {{");
@@ -721,6 +722,7 @@ public sealed partial class RtlDesign
         sb.AppendLine("    using W4 = velosim_simd::W4;");
         sb.AppendLine("    using W4xN = velosim_simd::W4xN;");
         sb.AppendLine($"    static constexpr int kLanes = {lanes};");
+        sb.AppendLine("    static constexpr std::string_view kSimdBackend = velosim_simd::kSimdBackend;");
         sb.AppendLine();
         sb.AppendLine($"    V{top}() {{");
         for (int i = 0; i < Signals.Count; ++i)
@@ -763,7 +765,7 @@ public sealed partial class RtlDesign
             {
                 if (twoState)
                 {
-                    sb.AppendLine($"    inline void set_{pn}(int lane, uint64_t value) {{ s{id}_.v[lane] = value & {m}; }}");
+                    sb.AppendLine($"    inline void set_{pn}(int lane, uint64_t value) {{ s{id}_.set(lane, value & {m}); }}");
                     sb.AppendLine($"    inline void set_{pn}_all(uint64_t value) {{ s{id}_ = Lane::splat(value & {m}); }}");
                     sb.AppendLine($"    inline void set_{pn}_vec(Lane value) {{ s{id}_ = velosim_simd::w2s::mask(value, {m}); }}");
                 }
@@ -771,8 +773,8 @@ public sealed partial class RtlDesign
                 {
                     string norm = sig.TwoState ? $"W4::lit((value.a & ~value.b) & {m})" : $"W4::from_ab(value.a & {m}, value.b & {m})";
                     string normVec = sig.TwoState ? $"velosim_simd::w4s::two_state(value, {m})" : $"velosim_simd::w4s::resize(value, {m})";
-                    sb.AppendLine($"    inline void set_{pn}(int lane, W4 value) {{ W4 v = {norm}; s{id}_.a.v[lane] = v.a; s{id}_.b.v[lane] = v.b; }}");
-                    sb.AppendLine($"    inline void set_{pn}_u64(int lane, uint64_t value) {{ s{id}_.a.v[lane] = value & {m}; s{id}_.b.v[lane] = 0ULL; }}");
+                    sb.AppendLine($"    inline void set_{pn}(int lane, W4 value) {{ W4 v = {norm}; s{id}_.a.set(lane, v.a); s{id}_.b.set(lane, v.b); }}");
+                    sb.AppendLine($"    inline void set_{pn}_u64(int lane, uint64_t value) {{ s{id}_.a.set(lane, value & {m}); s{id}_.b.set(lane, 0ULL); }}");
                     sb.AppendLine($"    inline void set_{pn}_all(W4 value) {{ W4 v = {norm}; s{id}_ = W4xN::splat(v.a, v.b); }}");
                     sb.AppendLine($"    inline void set_{pn}_all_u64(uint64_t value) {{ s{id}_ = W4xN::lit(value & {m}); }}");
                     sb.AppendLine($"    inline void set_{pn}_vec(W4xN value) {{ s{id}_ = {normVec}; }}");
@@ -780,14 +782,14 @@ public sealed partial class RtlDesign
             }
             if (twoState)
             {
-                sb.AppendLine($"    inline uint64_t get_{pn}(int lane) const {{ return s{id}_.v[lane]; }}");
+                sb.AppendLine($"    inline uint64_t get_{pn}(int lane) const {{ return s{id}_.get(lane); }}");
                 sb.AppendLine($"    inline Lane get_{pn}_vec() const {{ return s{id}_; }}");
                 sb.AppendLine($"    inline uint32_t diverged_mask_{pn}(int golden_lane = 0) const {{ return velosim_simd::w2s::diverged_mask(s{id}_, golden_lane); }}");
             }
             else
             {
-                sb.AppendLine($"    inline W4 get_{pn}(int lane) const {{ return W4::from_ab(s{id}_.a.v[lane], s{id}_.b.v[lane]); }}");
-                sb.AppendLine($"    inline uint64_t get_{pn}_u64(int lane) const {{ return s{id}_.a.v[lane]; }}");
+                sb.AppendLine($"    inline W4 get_{pn}(int lane) const {{ return W4::from_ab(s{id}_.a.get(lane), s{id}_.b.get(lane)); }}");
+                sb.AppendLine($"    inline uint64_t get_{pn}_u64(int lane) const {{ return s{id}_.a.get(lane); }}");
                 sb.AppendLine($"    inline W4xN get_{pn}_vec() const {{ return s{id}_; }}");
                 sb.AppendLine($"    inline uint32_t diverged_mask_{pn}(int golden_lane = 0) const {{ return velosim_simd::w4s::diverged_mask(s{id}_, golden_lane); }}");
             }
@@ -943,27 +945,25 @@ public sealed partial class RtlDesign
             if (twoState)
             {
                 sb.AppendLine($"    inline Lane read_mem_{i}(Lane idx) const {{");
-                sb.AppendLine("        Lane out{};");
-                sb.AppendLine("        for (int l = 0; l < kLanes; ++l) {");
-                sb.AppendLine($"            size_t ix = static_cast<size_t>(idx.v[l]);");
-                sb.AppendLine($"            out.v[l] = ix < {mem.Depth} ? (m{i}_a_[static_cast<size_t>(l) * {mem.Depth} + ix] & {m}) : 0ULL;");
-                sb.AppendLine("        }");
-                sb.AppendLine("        return out;");
+                sb.AppendLine("        return Lane::from_gen([&](int l) -> uint64_t {");
+                sb.AppendLine($"            size_t ix = static_cast<size_t>(idx.get(l));");
+                sb.AppendLine($"            return ix < {mem.Depth} ? (m{i}_a_[static_cast<size_t>(l) * {mem.Depth} + ix] & {m}) : 0ULL;");
+                sb.AppendLine("        });");
                 sb.AppendLine("    }");
             }
             else
             {
                 string oob = mem.TwoState ? "0ULL" : m;
                 sb.AppendLine($"    inline W4xN read_mem_{i}(W4xN idx) const {{");
-                sb.AppendLine("        W4xN out{};");
+                sb.AppendLine("        alignas(velosim_simd::kAlign) uint64_t oa[kLanes]{}, ob[kLanes]{};");
                 sb.AppendLine("        for (int l = 0; l < kLanes; ++l) {");
-                sb.AppendLine($"            size_t ix = static_cast<size_t>(idx.a.v[l]);");
-                sb.AppendLine($"            if (idx.b.v[l] == 0ULL && ix < {mem.Depth}) {{");
+                sb.AppendLine($"            size_t ix = static_cast<size_t>(idx.a.get(l));");
+                sb.AppendLine($"            if (idx.b.get(l) == 0ULL && ix < {mem.Depth}) {{");
                 sb.AppendLine($"                size_t p = static_cast<size_t>(l) * {mem.Depth} + ix;");
-                sb.AppendLine($"                out.a.v[l] = m{i}_a_[p] & {m}; out.b.v[l] = m{i}_b_[p] & {m};");
-                sb.AppendLine($"            }} else {{ out.a.v[l] = {oob}; out.b.v[l] = {oob}; }}");
+                sb.AppendLine($"                oa[l] = m{i}_a_[p] & {m}; ob[l] = m{i}_b_[p] & {m};");
+                sb.AppendLine($"            }} else {{ oa[l] = {oob}; ob[l] = {oob}; }}");
                 sb.AppendLine("        }");
-                sb.AppendLine("        return out;");
+                sb.AppendLine("        return {Lane::load_aligned(oa), Lane::load_aligned(ob)};");
                 sb.AppendLine("    }");
             }
         }
@@ -1063,9 +1063,9 @@ public sealed partial class RtlDesign
                 {
                     int d = Memories[i].Depth;
                     if (lang.TwoState)
-                        sb.AppendLine($"                    case {i}: for (int l = 0; l < kLanes; ++l) {{ if (e.mask.v[l]) m{i}_a_[static_cast<size_t>(l) * {d} + static_cast<size_t>(e.idx.v[l])] = e.val.v[l]; }} break;");
+                        sb.AppendLine($"                    case {i}: for (int l = 0; l < kLanes; ++l) {{ if (e.mask.get(l)) m{i}_a_[static_cast<size_t>(l) * {d} + static_cast<size_t>(e.idx.get(l))] = e.val.get(l); }} break;");
                     else
-                        sb.AppendLine($"                    case {i}: for (int l = 0; l < kLanes; ++l) {{ if (e.mask.v[l]) {{ size_t p = static_cast<size_t>(l) * {d} + static_cast<size_t>(e.idx.v[l]); m{i}_a_[p] = e.val.a.v[l]; m{i}_b_[p] = e.val.b.v[l]; }} }} break;");
+                        sb.AppendLine($"                    case {i}: for (int l = 0; l < kLanes; ++l) {{ if (e.mask.get(l)) {{ size_t p = static_cast<size_t>(l) * {d} + static_cast<size_t>(e.idx.get(l)); m{i}_a_[p] = e.val.a.get(l); m{i}_b_[p] = e.val.b.get(l); }} }} break;");
                 }
                 sb.AppendLine("                    default: break;");
                 sb.AppendLine("                }");
@@ -1813,7 +1813,7 @@ impl SimdMemLog4 {
     }
 
     // =========================================================================
-    // C++20 Lockstep SIMD Runtime (simd_runtime.h)
+    // C++26 std::simd Lockstep SIMD Runtime (simd_runtime.h)
     // =========================================================================
 
     public static string EmitCppSimdRuntimeHeader(int lanes)
@@ -1823,82 +1823,411 @@ impl SimdMemLog4 {
         return $$"""
 #pragma once
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
+#include <utility>
 #include <vector>
+#include <version>
+
+#if __has_include(<simd>) && defined(__cpp_lib_simd)
+#include <simd>
+#define VELOSIM_SIMD_USE_STD_SIMD 1
+#define VELOSIM_SIMD_USE_EXP_SIMD 0
+#elif __has_include(<experimental/simd>)
+#include <experimental/simd>
+#define VELOSIM_SIMD_USE_STD_SIMD 0
+#define VELOSIM_SIMD_USE_EXP_SIMD 1
+#else
+#define VELOSIM_SIMD_USE_STD_SIMD 0
+#define VELOSIM_SIMD_USE_EXP_SIMD 0
+#endif
+
+#if __has_include(<inplace_vector>) && defined(__cpp_lib_inplace_vector)
+#include <inplace_vector>
+#define VELOSIM_SIMD_HAS_INPLACE_VECTOR 1
+#else
+#define VELOSIM_SIMD_HAS_INPLACE_VECTOR 0
+#endif
+
+#if VELOSIM_SIMD_USE_EXP_SIMD
+#define VELOSIM_SIMD_CONSTEXPR inline
+#else
+#define VELOSIM_SIMD_CONSTEXPR inline constexpr
+#endif
+
+#if defined(__cpp_lib_unreachable) && __cpp_lib_unreachable >= 202202L
+#define VELOSIM_SIMD_UNREACHABLE() ::std::unreachable()
+#elif defined(__GNUC__) || defined(__clang__)
+#define VELOSIM_SIMD_UNREACHABLE() __builtin_unreachable()
+#else
+#define VELOSIM_SIMD_UNREACHABLE() ((void)0)
+#endif
 
 namespace velosim_simd {
 
 inline constexpr int kLanes = {{lanes}};
+inline constexpr size_t kAlign = {{align}};
+inline constexpr long kCppStandard = __cplusplus;
+#if VELOSIM_SIMD_USE_STD_SIMD
+inline constexpr std::string_view kSimdBackend = "std::simd (C++26)";
+#elif VELOSIM_SIMD_USE_EXP_SIMD
+inline constexpr std::string_view kSimdBackend = "std::experimental::simd";
+#else
+inline constexpr std::string_view kSimdBackend = "scalar-array";
+#endif
 
 struct W4 {
     uint64_t a = 0;
     uint64_t b = 0;
-    static constexpr W4 zero() { return {0ULL, 0ULL}; }
-    static constexpr W4 lit(uint64_t v) { return {v, 0ULL}; }
-    static constexpr W4 from_ab(uint64_t a_, uint64_t b_) { return {a_, b_}; }
-    static constexpr W4 unknown(uint64_t m) { return {m, m}; }
-    constexpr bool operator==(const W4& o) const { return a == o.a && b == o.b; }
-    constexpr bool operator!=(const W4& o) const { return !(*this == o); }
+    static constexpr W4 zero() noexcept { return {0ULL, 0ULL}; }
+    static constexpr W4 lit(uint64_t v) noexcept { return {v, 0ULL}; }
+    static constexpr W4 from_ab(uint64_t a_, uint64_t b_) noexcept { return {a_, b_}; }
+    static constexpr W4 unknown(uint64_t m) noexcept { return {m, m}; }
+    constexpr bool operator==(const W4& o) const noexcept = default;
 };
 
-struct alignas({{align}}) Lane {
-    uint64_t v[kLanes]{};
-    static constexpr Lane zero() { return Lane{}; }
-    static constexpr Lane all() {
+#if VELOSIM_SIMD_USE_STD_SIMD
+using Vec = std::simd::vec<uint64_t, kLanes>;
+using Mask = std::simd::mask<uint64_t, kLanes>;
+inline constexpr Vec vselect(const Mask& m, const Vec& t, const Vec& f) noexcept { return std::simd::select(m, t, f); }
+inline constexpr Vec vmin(const Vec& a, const Vec& b) noexcept { return std::simd::min(a, b); }
+inline constexpr bool mask_any(const Mask& m) noexcept { return std::simd::any_of(m); }
+inline constexpr uint32_t mask_bits(const Mask& m) noexcept { return static_cast<uint32_t>(m.to_ullong()); }
+#elif VELOSIM_SIMD_USE_EXP_SIMD
+namespace stdx = std::experimental;
+using Vec = stdx::simd<uint64_t, stdx::simd_abi::deduce_t<uint64_t, kLanes>>;
+using Mask = typename Vec::mask_type;
+inline Vec vselect(const Mask& m, const Vec& t, const Vec& f) noexcept {
+    Vec r = f;
+    stdx::where(m, r) = t;
+    return r;
+}
+inline Vec vmin(const Vec& a, const Vec& b) noexcept { return stdx::min(a, b); }
+inline bool mask_any(const Mask& m) noexcept { return stdx::any_of(m); }
+inline uint32_t mask_bits(const Mask& m) noexcept {
+    uint32_t bits = 0;
+    for (int i = 0; i < kLanes; ++i) if (m[i]) bits |= (1U << i);
+    return bits;
+}
+#endif
+
+struct alignas(kAlign) Lane {
+#if VELOSIM_SIMD_USE_STD_SIMD || VELOSIM_SIMD_USE_EXP_SIMD
+    Vec vec{};
+    VELOSIM_SIMD_CONSTEXPR Lane() noexcept : vec(0ULL) {}
+    VELOSIM_SIMD_CONSTEXPR explicit Lane(Vec v_) noexcept : vec(v_) {}
+    static VELOSIM_SIMD_CONSTEXPR Lane zero() noexcept { return Lane(Vec(0ULL)); }
+    static VELOSIM_SIMD_CONSTEXPR Lane all() noexcept { return Lane(Vec(0xffffffffffffffffULL)); }
+    static VELOSIM_SIMD_CONSTEXPR Lane splat(uint64_t x) noexcept { return Lane(Vec(x)); }
+    template <class Gen>
+    static VELOSIM_SIMD_CONSTEXPR Lane from_gen(Gen&& gen) noexcept {
+        return Lane(Vec([&](auto idx) -> uint64_t { return gen(static_cast<int>(idx)); }));
+    }
+    static VELOSIM_SIMD_CONSTEXPR Lane load_aligned(const uint64_t* ptr) noexcept {
+#if VELOSIM_SIMD_USE_STD_SIMD
+        return Lane(std::simd::unchecked_load<Vec>(ptr, static_cast<std::ptrdiff_t>(kLanes), std::simd::flag_aligned));
+#else
+        return Lane(Vec(ptr, stdx::vector_aligned));
+#endif
+    }
+    VELOSIM_SIMD_CONSTEXPR void store_aligned(uint64_t* ptr) const noexcept {
+#if VELOSIM_SIMD_USE_STD_SIMD
+        std::simd::unchecked_store(vec, ptr, static_cast<std::ptrdiff_t>(kLanes), std::simd::flag_aligned);
+#else
+        vec.copy_to(ptr, stdx::vector_aligned);
+#endif
+    }
+    VELOSIM_SIMD_CONSTEXPR uint64_t get(int i) const noexcept { return vec[i]; }
+    VELOSIM_SIMD_CONSTEXPR uint64_t operator[](int i) const noexcept { return vec[i]; }
+    VELOSIM_SIMD_CONSTEXPR void set(int i, uint64_t x) noexcept {
+#if VELOSIM_SIMD_USE_STD_SIMD
+        vec = std::simd::select(std::simd::iota<Vec> == Vec(static_cast<uint64_t>(i)), Vec(x), vec);
+#else
+        vec[i] = x;
+#endif
+    }
+    static VELOSIM_SIMD_CONSTEXPR Lane band(Lane a, Lane b) noexcept { return Lane(a.vec & b.vec); }
+    static VELOSIM_SIMD_CONSTEXPR Lane bor(Lane a, Lane b) noexcept { return Lane(a.vec | b.vec); }
+    static VELOSIM_SIMD_CONSTEXPR Lane bnot(Lane a) noexcept { return Lane(~a.vec); }
+    static VELOSIM_SIMD_CONSTEXPR bool any(Lane a) noexcept { return mask_any(a.vec != Vec(0ULL)); }
+#else
+    std::array<uint64_t, kLanes> v{};
+    constexpr Lane() noexcept = default;
+    static constexpr Lane zero() noexcept { return Lane{}; }
+    static constexpr Lane all() noexcept {
         Lane r{};
         for (int i = 0; i < kLanes; ++i) r.v[i] = 0xffffffffffffffffULL;
         return r;
     }
-    static constexpr Lane splat(uint64_t x) {
+    static constexpr Lane splat(uint64_t x) noexcept {
         Lane r{};
         for (int i = 0; i < kLanes; ++i) r.v[i] = x;
         return r;
     }
-    static inline Lane band(Lane a, Lane b) {
+    template <class Gen>
+    static constexpr Lane from_gen(Gen&& gen) noexcept {
+        Lane r{};
+        for (int i = 0; i < kLanes; ++i) r.v[i] = gen(i);
+        return r;
+    }
+    static constexpr Lane load_aligned(const uint64_t* ptr) noexcept {
+        Lane r{};
+        for (int i = 0; i < kLanes; ++i) r.v[i] = ptr[i];
+        return r;
+    }
+    constexpr void store_aligned(uint64_t* ptr) const noexcept {
+        for (int i = 0; i < kLanes; ++i) ptr[i] = v[i];
+    }
+    constexpr uint64_t get(int i) const noexcept { return v[static_cast<size_t>(i)]; }
+    constexpr uint64_t operator[](int i) const noexcept { return v[static_cast<size_t>(i)]; }
+    constexpr void set(int i, uint64_t x) noexcept { v[static_cast<size_t>(i)] = x; }
+    static constexpr Lane band(Lane a, Lane b) noexcept {
         Lane r{};
         for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] & b.v[i];
         return r;
     }
-    static inline Lane bor(Lane a, Lane b) {
+    static constexpr Lane bor(Lane a, Lane b) noexcept {
         Lane r{};
         for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] | b.v[i];
         return r;
     }
-    static inline Lane bnot(Lane a) {
+    static constexpr Lane bnot(Lane a) noexcept {
         Lane r{};
         for (int i = 0; i < kLanes; ++i) r.v[i] = ~a.v[i];
         return r;
     }
-    static inline bool any(Lane a) {
+    static constexpr bool any(Lane a) noexcept {
         uint64_t acc = 0;
         for (int i = 0; i < kLanes; ++i) acc |= a.v[i];
         return acc != 0;
     }
+#endif
 };
 
 struct W4xN {
     Lane a{};
     Lane b{};
-    static constexpr W4xN zero() { return {Lane::zero(), Lane::zero()}; }
-    static constexpr W4xN lit(uint64_t v) { return {Lane::splat(v), Lane::zero()}; }
-    static constexpr W4xN splat(uint64_t a_, uint64_t b_) { return {Lane::splat(a_), Lane::splat(b_)}; }
+    static VELOSIM_SIMD_CONSTEXPR W4xN zero() noexcept { return {Lane::zero(), Lane::zero()}; }
+    static VELOSIM_SIMD_CONSTEXPR W4xN lit(uint64_t v) noexcept { return {Lane::splat(v), Lane::zero()}; }
+    static VELOSIM_SIMD_CONSTEXPR W4xN splat(uint64_t a_, uint64_t b_) noexcept { return {Lane::splat(a_), Lane::splat(b_)}; }
 };
 
-inline constexpr uint64_t mask_w(int w) { return w <= 0 ? 0ULL : (w >= 64 ? 0xffffffffffffffffULL : ((1ULL << w) - 1ULL)); }
-inline constexpr int64_t sext_u64(uint64_t v, int w) {
+inline constexpr uint64_t mask_w(int w) noexcept { return w <= 0 ? 0ULL : (w >= 64 ? 0xffffffffffffffffULL : ((1ULL << w) - 1ULL)); }
+inline constexpr int64_t sext_u64(uint64_t v, int w) noexcept {
     if (w <= 0) return 0;
     if (w >= 64) return static_cast<int64_t>(v);
     int sh = 64 - w;
     return static_cast<int64_t>(v << sh) >> sh;
 }
 
+#if VELOSIM_SIMD_USE_STD_SIMD || VELOSIM_SIMD_USE_EXP_SIMD
+VELOSIM_SIMD_CONSTEXPR Vec sext_uvec(const Vec& v, int w) noexcept {
+    if (w <= 0) return Vec(0ULL);
+    if (w >= 64) return v;
+    const Vec u = v & Vec(mask_w(w));
+    const Vec sign_bit(1ULL << (w - 1));
+    return (u ^ sign_bit) - sign_bit;
+}
+VELOSIM_SIMD_CONSTEXPR Vec ashr_vec(const Vec& v, const Vec& k, int w) noexcept {
+    const Vec s = sext_uvec(v, w);
+    const Vec sign_mask = Vec(0ULL) - (s >> 63);
+    return ((s ^ sign_mask) >> k) ^ sign_mask;
+}
+#endif
+
 namespace w2s {
-inline Lane mask(Lane a, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] & m; return r; }
-inline Lane sel(Lane m, Lane t, Lane f) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (t.v[i] & m.v[i]) | (f.v[i] & ~m.v[i]); return r; }
-inline Lane yes_mask(Lane a) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] != 0ULL ? 0xffffffffffffffffULL : 0ULL; return r; }
-inline Lane edge(Lane prev, Lane cur, bool posedge) {
+#if VELOSIM_SIMD_USE_STD_SIMD || VELOSIM_SIMD_USE_EXP_SIMD
+VELOSIM_SIMD_CONSTEXPR Lane mask(Lane a, uint64_t m) noexcept { return Lane(a.vec & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane sel(Lane m, Lane t, Lane f) noexcept { return Lane((t.vec & m.vec) | (f.vec & ~m.vec)); }
+VELOSIM_SIMD_CONSTEXPR Lane yes_mask(Lane a) noexcept { return Lane(vselect(a.vec != Vec(0ULL), Vec(~0ULL), Vec(0ULL))); }
+VELOSIM_SIMD_CONSTEXPR Lane edge(Lane prev, Lane cur, bool posedge) noexcept {
+    const Mask p0 = (prev.vec & Vec(1ULL)) == Vec(0ULL);
+    const Mask c0 = (cur.vec & Vec(1ULL)) == Vec(0ULL);
+    const Mask hit = posedge ? (p0 && !c0) : (!p0 && c0);
+    return Lane(vselect(hit, Vec(~0ULL), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR uint32_t diverged_mask(Lane a, int golden) noexcept {
+    return mask_bits(a.vec != Vec(a.get(golden)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane sresize(Lane a, int from_w, uint64_t from_m, uint64_t to_m) noexcept {
+    const Vec v = a.vec & Vec(from_m);
+    const uint64_t sign = (from_w > 0 && from_w < 64) ? (1ULL << (from_w - 1)) : 0ULL;
+    const uint64_t fill = to_m & ~from_m;
+    if (!sign || !fill) return Lane(v & Vec(to_m));
+    const Mask neg = (v & Vec(sign)) != Vec(0ULL);
+    return Lane(vselect(neg, (v | Vec(fill)) & Vec(to_m), v & Vec(to_m)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane bit_not(Lane a, uint64_t m) noexcept { return Lane((~a.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane neg(Lane a, uint64_t m) noexcept { return Lane((Vec(0ULL) - a.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane lnot(Lane a) noexcept { return Lane(vselect(a.vec == Vec(0ULL), Vec(1ULL), Vec(0ULL))); }
+VELOSIM_SIMD_CONSTEXPR Lane bit_and(Lane a, Lane b, uint64_t m) noexcept { return Lane((a.vec & b.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane bit_or(Lane a, Lane b, uint64_t m) noexcept { return Lane((a.vec | b.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane bit_xor(Lane a, Lane b, uint64_t m) noexcept { return Lane((a.vec ^ b.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane bit_xnor(Lane a, Lane b, uint64_t m) noexcept { return Lane((~(a.vec ^ b.vec)) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane land(Lane a, Lane b) noexcept { return Lane(vselect((a.vec != Vec(0ULL)) && (b.vec != Vec(0ULL)), Vec(1ULL), Vec(0ULL))); }
+VELOSIM_SIMD_CONSTEXPR Lane lor(Lane a, Lane b) noexcept { return Lane(vselect((a.vec != Vec(0ULL)) || (b.vec != Vec(0ULL)), Vec(1ULL), Vec(0ULL))); }
+VELOSIM_SIMD_CONSTEXPR Lane add(Lane a, Lane b, uint64_t m) noexcept { return Lane((a.vec + b.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane sub(Lane a, Lane b, uint64_t m) noexcept { return Lane((a.vec - b.vec) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane product(Lane a, Lane b, uint64_t m, int op) noexcept {
+    if (op == 0) return Lane(((a.vec & Vec(m)) * (b.vec & Vec(m))) & Vec(m));
+    return Lane::from_gen([&](int i) -> uint64_t {
+        uint64_t x = a.get(i) & m, y = b.get(i) & m;
+        return y ? ((op == 1 ? (x / y) : (x % y)) & m) : 0ULL;
+    });
+}
+VELOSIM_SIMD_CONSTEXPR Lane sproduct(Lane a, Lane b, int w, int op) noexcept {
+    uint64_t m = mask_w(w);
+    if (op == 0) return Lane((a.vec * b.vec) & Vec(m));
+    return Lane::from_gen([&](int i) -> uint64_t {
+        int64_t x = sext_u64(a.get(i), w), y = sext_u64(b.get(i), w);
+        if (y == 0) return 0ULL;
+        if (x == INT64_MIN && y == -1) return op == 1 ? (static_cast<uint64_t>(x) & m) : 0ULL;
+        return static_cast<uint64_t>(op == 1 ? (x / y) : (x % y)) & m;
+    });
+}
+VELOSIM_SIMD_CONSTEXPR Lane shl_c(Lane a, int k, uint64_t m) noexcept {
+    if (k >= 64) return Lane::zero();
+    return Lane((a.vec << k) & Vec(m));
+}
+VELOSIM_SIMD_CONSTEXPR Lane shr_c(Lane a, int k, uint64_t m) noexcept {
+    if (k >= 64) return Lane::zero();
+    return Lane(((a.vec & Vec(m)) >> k) & Vec(m));
+}
+VELOSIM_SIMD_CONSTEXPR Lane shl(Lane a, Lane b, uint64_t m) noexcept {
+    const Mask ok = b.vec < Vec(64ULL);
+    const Vec safe_b = vselect(ok, b.vec, Vec(0ULL));
+    return Lane(vselect(ok, (a.vec << safe_b) & Vec(m), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane shr(Lane a, Lane b, uint64_t m) noexcept {
+    const Mask ok = b.vec < Vec(64ULL);
+    const Vec safe_b = vselect(ok, b.vec, Vec(0ULL));
+    return Lane(vselect(ok, ((a.vec & Vec(m)) >> safe_b) & Vec(m), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane ashr(Lane a, Lane b, int w, uint64_t m) noexcept {
+    const Vec k = vmin(b.vec, Vec(63ULL));
+    return Lane(ashr_vec(a.vec, k, w) & Vec(m));
+}
+VELOSIM_SIMD_CONSTEXPR Lane eq(Lane a, Lane b, uint64_t m) noexcept {
+    return Lane(vselect((a.vec & Vec(m)) == (b.vec & Vec(m)), Vec(1ULL), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane case_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+VELOSIM_SIMD_CONSTEXPR Lane casez_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+VELOSIM_SIMD_CONSTEXPR Lane casex_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+VELOSIM_SIMD_CONSTEXPR Lane wild_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+VELOSIM_SIMD_CONSTEXPR Lane cmp(Lane a, Lane b, int op) noexcept {
+    const Mask hit = op == 0 ? (a.vec < b.vec) : op == 1 ? (a.vec <= b.vec) : op == 2 ? (a.vec > b.vec) : (a.vec >= b.vec);
+    return Lane(vselect(hit, Vec(1ULL), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane scmp(Lane a, Lane b, int w, int op) noexcept {
+    const Vec vm(mask_w(w)), flip(w > 0 ? (1ULL << (w - 1)) : 0ULL);
+    const Vec x = (a.vec & vm) ^ flip, y = (b.vec & vm) ^ flip;
+    const Mask hit = op == 0 ? (x < y) : op == 1 ? (x <= y) : op == 2 ? (x > y) : (x >= y);
+    return Lane(vselect(hit, Vec(1ULL), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane cond(Lane c, Lane a, Lane b, uint64_t m) noexcept {
+    return Lane(vselect(c.vec != Vec(0ULL), a.vec, b.vec) & Vec(m));
+}
+VELOSIM_SIMD_CONSTEXPR Lane concat(Lane a, Lane b, int bw, uint64_t bm) noexcept {
+    if (bw >= 64) return Lane(b.vec & Vec(bm));
+    return Lane((a.vec << bw) | (b.vec & Vec(bm)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane sel_part_fast(Lane a, int right, uint64_t m) noexcept { return Lane((a.vec >> right) & Vec(m)); }
+VELOSIM_SIMD_CONSTEXPR Lane sel_part(Lane a, int aw, int left, int right) noexcept {
+    if (right >= aw) return Lane::zero();
+    int n = left - right + 1;
+    uint64_t am = mask_w(std::min(aw - right, n));
+    return Lane((a.vec >> right) & Vec(am));
+}
+VELOSIM_SIMD_CONSTEXPR Lane sel_bit(Lane a, int aw, Lane idx) noexcept {
+    const Mask ok = idx.vec < Vec(static_cast<uint64_t>(aw));
+    const Vec safe_i = vselect(ok, idx.vec, Vec(0ULL));
+    return Lane(vselect(ok, (a.vec >> safe_i) & Vec(1ULL), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane sel_idx(Lane a, int aw, Lane b, int width, bool desc) noexcept {
+    return Lane::from_gen([&](int i) -> uint64_t {
+        int64_t lo = desc ? (static_cast<int64_t>(b.get(i)) - (width - 1)) : static_cast<int64_t>(b.get(i));
+        int64_t src_lo = std::max<int64_t>(0, lo), src_hi = std::min<int64_t>(aw, lo + width);
+        if (src_lo >= src_hi) return 0ULL;
+        int count = static_cast<int>(src_hi - src_lo), dst_lo = static_cast<int>(src_lo - lo);
+        return ((a.get(i) >> src_lo) & mask_w(count)) << dst_lo;
+    });
+}
+VELOSIM_SIMD_CONSTEXPR Lane dep_idx(Lane before, int bw, Lane b, int width, bool desc, Lane val) noexcept {
+    uint64_t wm = mask_w(width);
+    return Lane::from_gen([&](int i) -> uint64_t {
+        uint64_t cur = before.get(i);
+        int64_t lo = desc ? (static_cast<int64_t>(b.get(i)) - (width - 1)) : static_cast<int64_t>(b.get(i));
+        int64_t dst_lo = std::max<int64_t>(0, lo), dst_hi = std::min<int64_t>(bw, lo + width);
+        if (dst_lo < dst_hi) {
+            int count = static_cast<int>(dst_hi - dst_lo), src_lo = static_cast<int>(dst_lo - lo), d_lo = static_cast<int>(dst_lo);
+            uint64_t cm = mask_w(count), dm = cm << d_lo;
+            cur = (cur & ~dm) | ((((val.get(i) & wm) >> src_lo) & cm) << d_lo);
+        }
+        return cur;
+    });
+}
+VELOSIM_SIMD_CONSTEXPR Lane mem_idx(Lane idx, int lower) noexcept {
+    const Vec lo(static_cast<uint64_t>(lower));
+    return Lane(vselect(idx.vec < lo, Vec(0xffffffffffffffffULL), idx.vec - lo));
+}
+VELOSIM_SIMD_CONSTEXPR Lane red(Lane a, uint64_t m, int op) noexcept {
+    const Vec v = a.vec & Vec(m);
+    if (op == 0) return Lane(vselect(v == Vec(m), Vec(1ULL), Vec(0ULL)));
+    if (op == 1) return Lane(vselect(v == Vec(m), Vec(0ULL), Vec(1ULL)));
+    if (op == 2) return Lane(vselect(v != Vec(0ULL), Vec(1ULL), Vec(0ULL)));
+    if (op == 3) return Lane(vselect(v != Vec(0ULL), Vec(0ULL), Vec(1ULL)));
+#if VELOSIM_SIMD_USE_STD_SIMD
+    const Vec pc = static_cast<Vec>(std::simd::popcount(v)) & Vec(1ULL);
+    return Lane(op == 4 ? pc : (pc ^ Vec(1ULL)));
+#else
+    return Lane::from_gen([&](int i) -> uint64_t {
+        uint64_t p = static_cast<uint64_t>(std::popcount(v[i]) & 1);
+        return op == 4 ? p : (p ^ 1ULL);
+    });
+#endif
+}
+VELOSIM_SIMD_CONSTEXPR Lane countones(Lane a, uint64_t m) noexcept {
+    const Vec v = a.vec & Vec(m);
+#if VELOSIM_SIMD_USE_STD_SIMD
+    return Lane(static_cast<Vec>(std::simd::popcount(v)));
+#else
+    return Lane::from_gen([&](int i) -> uint64_t { return static_cast<uint64_t>(std::popcount(v[i])); });
+#endif
+}
+VELOSIM_SIMD_CONSTEXPR Lane onehot(Lane a, uint64_t m) noexcept {
+    const Vec v = a.vec & Vec(m);
+#if VELOSIM_SIMD_USE_STD_SIMD
+    return Lane(vselect(std::simd::has_single_bit(v), Vec(1ULL), Vec(0ULL)));
+#else
+    return Lane(vselect((v != Vec(0ULL)) && ((v & (v - Vec(1ULL))) == Vec(0ULL)), Vec(1ULL), Vec(0ULL)));
+#endif
+}
+VELOSIM_SIMD_CONSTEXPR Lane onehot0(Lane a, uint64_t m) noexcept {
+    const Vec v = a.vec & Vec(m);
+    return Lane(vselect((v & (v - Vec(1ULL))) == Vec(0ULL), Vec(1ULL), Vec(0ULL)));
+}
+VELOSIM_SIMD_CONSTEXPR Lane clog2(Lane a, uint64_t m) noexcept {
+    const Vec x = a.vec & Vec(m);
+#if VELOSIM_SIMD_USE_STD_SIMD
+    const Mask gt1 = x > Vec(1ULL);
+    const Vec xm1 = vselect(gt1, x - Vec(1ULL), Vec(1ULL));
+    return Lane(vselect(gt1, static_cast<Vec>(std::simd::bit_width(xm1)), Vec(0ULL)));
+#else
+    return Lane::from_gen([&](int i) -> uint64_t {
+        uint64_t xi = x[i];
+        return xi <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(xi - 1ULL));
+    });
+#endif
+}
+#else
+inline constexpr Lane mask(Lane a, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] & m; return r; }
+inline constexpr Lane sel(Lane m, Lane t, Lane f) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (t.v[i] & m.v[i]) | (f.v[i] & ~m.v[i]); return r; }
+inline constexpr Lane yes_mask(Lane a) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] != 0ULL ? 0xffffffffffffffffULL : 0ULL; return r; }
+inline constexpr Lane edge(Lane prev, Lane cur, bool posedge) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         bool hit = posedge ? ((prev.v[i] & 1ULL) == 0ULL && (cur.v[i] & 1ULL) != 0ULL)
@@ -1907,30 +2236,30 @@ inline Lane edge(Lane prev, Lane cur, bool posedge) {
     }
     return r;
 }
-inline uint32_t diverged_mask(Lane a, int golden) {
+inline constexpr uint32_t diverged_mask(Lane a, int golden) noexcept {
     uint64_t g = a.v[golden]; uint32_t m = 0;
     for (int i = 0; i < kLanes; ++i) if (a.v[i] != g) m |= (1U << i);
     return m;
 }
-inline Lane sresize(Lane a, int from_w, uint64_t from_m, uint64_t to_m) {
+inline constexpr Lane sresize(Lane a, int from_w, uint64_t from_m, uint64_t to_m) noexcept {
     Lane r{};
     uint64_t sign = (from_w > 0 && from_w < 64) ? (1ULL << (from_w - 1)) : 0ULL;
     uint64_t fill = to_m & ~from_m;
     for (int i = 0; i < kLanes; ++i) { uint64_t v = a.v[i] & from_m; r.v[i] = (sign && (v & sign)) ? ((v | fill) & to_m) : (v & to_m); }
     return r;
 }
-inline Lane bit_not(Lane a, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (~a.v[i]) & m; return r; }
-inline Lane neg(Lane a, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (0ULL - a.v[i]) & m; return r; }
-inline Lane lnot(Lane a) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] == 0ULL ? 1ULL : 0ULL; return r; }
-inline Lane bit_and(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] & b.v[i]) & m; return r; }
-inline Lane bit_or(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] | b.v[i]) & m; return r; }
-inline Lane bit_xor(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] ^ b.v[i]) & m; return r; }
-inline Lane bit_xnor(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (~(a.v[i] ^ b.v[i])) & m; return r; }
-inline Lane land(Lane a, Lane b) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] && b.v[i]) ? 1ULL : 0ULL; return r; }
-inline Lane lor(Lane a, Lane b) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] || b.v[i]) ? 1ULL : 0ULL; return r; }
-inline Lane add(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] + b.v[i]) & m; return r; }
-inline Lane sub(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] - b.v[i]) & m; return r; }
-inline Lane product(Lane a, Lane b, uint64_t m, int op) {
+inline constexpr Lane bit_not(Lane a, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (~a.v[i]) & m; return r; }
+inline constexpr Lane neg(Lane a, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (0ULL - a.v[i]) & m; return r; }
+inline constexpr Lane lnot(Lane a) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = a.v[i] == 0ULL ? 1ULL : 0ULL; return r; }
+inline constexpr Lane bit_and(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] & b.v[i]) & m; return r; }
+inline constexpr Lane bit_or(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] | b.v[i]) & m; return r; }
+inline constexpr Lane bit_xor(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] ^ b.v[i]) & m; return r; }
+inline constexpr Lane bit_xnor(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (~(a.v[i] ^ b.v[i])) & m; return r; }
+inline constexpr Lane land(Lane a, Lane b) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] && b.v[i]) ? 1ULL : 0ULL; return r; }
+inline constexpr Lane lor(Lane a, Lane b) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] || b.v[i]) ? 1ULL : 0ULL; return r; }
+inline constexpr Lane add(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] + b.v[i]) & m; return r; }
+inline constexpr Lane sub(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] - b.v[i]) & m; return r; }
+inline constexpr Lane product(Lane a, Lane b, uint64_t m, int op) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t x = a.v[i] & m, y = b.v[i] & m;
@@ -1938,7 +2267,7 @@ inline Lane product(Lane a, Lane b, uint64_t m, int op) {
     }
     return r;
 }
-inline Lane sproduct(Lane a, Lane b, int w, int op) {
+inline constexpr Lane sproduct(Lane a, Lane b, int w, int op) noexcept {
     uint64_t m = mask_w(w); Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         int64_t x = sext_u64(a.v[i], w), y = sext_u64(b.v[i], w);
@@ -1949,11 +2278,11 @@ inline Lane sproduct(Lane a, Lane b, int w, int op) {
     }
     return r;
 }
-inline Lane shl_c(Lane a, int k, uint64_t m) { Lane r{}; if (k < 64) for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] << k) & m; return r; }
-inline Lane shr_c(Lane a, int k, uint64_t m) { Lane r{}; if (k < 64) for (int i = 0; i < kLanes; ++i) r.v[i] = ((a.v[i] & m) >> k) & m; return r; }
-inline Lane shl(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = b.v[i] >= 64 ? 0ULL : ((a.v[i] << b.v[i]) & m); return r; }
-inline Lane shr(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = b.v[i] >= 64 ? 0ULL : (((a.v[i] & m) >> b.v[i]) & m); return r; }
-inline Lane ashr(Lane a, Lane b, int w, uint64_t m) {
+inline constexpr Lane shl_c(Lane a, int k, uint64_t m) noexcept { Lane r{}; if (k < 64) for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] << k) & m; return r; }
+inline constexpr Lane shr_c(Lane a, int k, uint64_t m) noexcept { Lane r{}; if (k < 64) for (int i = 0; i < kLanes; ++i) r.v[i] = ((a.v[i] & m) >> k) & m; return r; }
+inline constexpr Lane shl(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = b.v[i] >= 64 ? 0ULL : ((a.v[i] << b.v[i]) & m); return r; }
+inline constexpr Lane shr(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = b.v[i] >= 64 ? 0ULL : (((a.v[i] & m) >> b.v[i]) & m); return r; }
+inline constexpr Lane ashr(Lane a, Lane b, int w, uint64_t m) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         int64_t s = sext_u64(a.v[i], w);
@@ -1962,12 +2291,12 @@ inline Lane ashr(Lane a, Lane b, int w, uint64_t m) {
     }
     return r;
 }
-inline Lane eq(Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = ((a.v[i] & m) == (b.v[i] & m)) ? 1ULL : 0ULL; return r; }
-inline Lane case_eq(Lane a, Lane b, uint64_t m) { return eq(a, b, m); }
-inline Lane casez_eq(Lane a, Lane b, uint64_t m) { return eq(a, b, m); }
-inline Lane casex_eq(Lane a, Lane b, uint64_t m) { return eq(a, b, m); }
-inline Lane wild_eq(Lane a, Lane b, uint64_t m) { return eq(a, b, m); }
-inline Lane cmp(Lane a, Lane b, int op) {
+inline constexpr Lane eq(Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = ((a.v[i] & m) == (b.v[i] & m)) ? 1ULL : 0ULL; return r; }
+inline constexpr Lane case_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+inline constexpr Lane casez_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+inline constexpr Lane casex_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+inline constexpr Lane wild_eq(Lane a, Lane b, uint64_t m) noexcept { return eq(a, b, m); }
+inline constexpr Lane cmp(Lane a, Lane b, int op) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         bool hit = op == 0 ? (a.v[i] < b.v[i]) : op == 1 ? (a.v[i] <= b.v[i]) : op == 2 ? (a.v[i] > b.v[i]) : (a.v[i] >= b.v[i]);
@@ -1975,7 +2304,7 @@ inline Lane cmp(Lane a, Lane b, int op) {
     }
     return r;
 }
-inline Lane scmp(Lane a, Lane b, int w, int op) {
+inline constexpr Lane scmp(Lane a, Lane b, int w, int op) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         int64_t x = sext_u64(a.v[i], w), y = sext_u64(b.v[i], w);
@@ -1984,15 +2313,15 @@ inline Lane scmp(Lane a, Lane b, int w, int op) {
     }
     return r;
 }
-inline Lane cond(Lane c, Lane a, Lane b, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (c.v[i] ? a.v[i] : b.v[i]) & m; return r; }
-inline Lane concat(Lane a, Lane b, int bw, uint64_t bm) {
+inline constexpr Lane cond(Lane c, Lane a, Lane b, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (c.v[i] ? a.v[i] : b.v[i]) & m; return r; }
+inline constexpr Lane concat(Lane a, Lane b, int bw, uint64_t bm) noexcept {
     Lane r{};
     if (bw >= 64) { for (int i = 0; i < kLanes; ++i) r.v[i] = b.v[i] & bm; }
     else { for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] << bw) | (b.v[i] & bm); }
     return r;
 }
-inline Lane sel_part_fast(Lane a, int right, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] >> right) & m; return r; }
-inline Lane sel_part(Lane a, int aw, int left, int right) {
+inline constexpr Lane sel_part_fast(Lane a, int right, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] >> right) & m; return r; }
+inline constexpr Lane sel_part(Lane a, int aw, int left, int right) noexcept {
     if (right >= aw) return Lane::zero();
     int n = left - right + 1;
     uint64_t am = mask_w(std::min(aw - right, n));
@@ -2000,12 +2329,12 @@ inline Lane sel_part(Lane a, int aw, int left, int right) {
     for (int i = 0; i < kLanes; ++i) r.v[i] = (a.v[i] >> right) & am;
     return r;
 }
-inline Lane sel_bit(Lane a, int aw, Lane idx) {
+inline constexpr Lane sel_bit(Lane a, int aw, Lane idx) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) r.v[i] = idx.v[i] < static_cast<uint64_t>(aw) ? ((a.v[i] >> idx.v[i]) & 1ULL) : 0ULL;
     return r;
 }
-inline Lane sel_idx(Lane a, int aw, Lane b, int width, bool desc) {
+inline constexpr Lane sel_idx(Lane a, int aw, Lane b, int width, bool desc) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         int64_t lo = desc ? (static_cast<int64_t>(b.v[i]) - (width - 1)) : static_cast<int64_t>(b.v[i]);
@@ -2017,7 +2346,7 @@ inline Lane sel_idx(Lane a, int aw, Lane b, int width, bool desc) {
     }
     return r;
 }
-inline Lane dep_idx(Lane before, int bw, Lane b, int width, bool desc, Lane val) {
+inline constexpr Lane dep_idx(Lane before, int bw, Lane b, int width, bool desc, Lane val) noexcept {
     uint64_t wm = mask_w(width); Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t cur = before.v[i];
@@ -2032,12 +2361,12 @@ inline Lane dep_idx(Lane before, int bw, Lane b, int width, bool desc, Lane val)
     }
     return r;
 }
-inline Lane mem_idx(Lane idx, int lower) {
+inline constexpr Lane mem_idx(Lane idx, int lower) noexcept {
     uint64_t lo = static_cast<uint64_t>(lower); Lane r{};
     for (int i = 0; i < kLanes; ++i) r.v[i] = idx.v[i] < lo ? 0xffffffffffffffffULL : (idx.v[i] - lo);
     return r;
 }
-inline Lane red(Lane a, uint64_t m, int op) {
+inline constexpr Lane red(Lane a, uint64_t m, int op) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t v = a.v[i] & m;
@@ -2050,26 +2379,357 @@ inline Lane red(Lane a, uint64_t m, int op) {
     }
     return r;
 }
-inline Lane countones(Lane a, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = static_cast<uint64_t>(std::popcount(a.v[i] & m)); return r; }
-inline Lane onehot(Lane a, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = std::popcount(a.v[i] & m) == 1 ? 1ULL : 0ULL; return r; }
-inline Lane onehot0(Lane a, uint64_t m) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = std::popcount(a.v[i] & m) <= 1 ? 1ULL : 0ULL; return r; }
-inline Lane clog2(Lane a, uint64_t m) {
+inline constexpr Lane countones(Lane a, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = static_cast<uint64_t>(std::popcount(a.v[i] & m)); return r; }
+inline constexpr Lane onehot(Lane a, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = std::has_single_bit(a.v[i] & m) ? 1ULL : 0ULL; return r; }
+inline constexpr Lane onehot0(Lane a, uint64_t m) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) { uint64_t x = a.v[i] & m; r.v[i] = (x & (x - 1ULL)) == 0ULL ? 1ULL : 0ULL; } return r; }
+inline constexpr Lane clog2(Lane a, uint64_t m) noexcept {
     Lane r{};
-    for (int i = 0; i < kLanes; ++i) { uint64_t x = a.v[i] & m; r.v[i] = x <= 1ULL ? 0ULL : static_cast<uint64_t>(64 - std::countl_zero(x - 1ULL)); }
+    for (int i = 0; i < kLanes; ++i) { uint64_t x = a.v[i] & m; r.v[i] = x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
     return r;
 }
+#endif
 } // namespace w2s
 
 namespace w4s {
-inline W4xN resize(W4xN a, uint64_t m) { return {w2s::mask(a.a, m), w2s::mask(a.b, m)}; }
-inline W4xN two_state(W4xN a, uint64_t m) {
+#if VELOSIM_SIMD_USE_STD_SIMD || VELOSIM_SIMD_USE_EXP_SIMD
+VELOSIM_SIMD_CONSTEXPR W4xN resize(W4xN a, uint64_t m) noexcept { return {w2s::mask(a.a, m), w2s::mask(a.b, m)}; }
+VELOSIM_SIMD_CONSTEXPR W4xN two_state(W4xN a, uint64_t m) noexcept { return {Lane((a.a.vec & ~a.b.vec) & Vec(m)), Lane::zero()}; }
+VELOSIM_SIMD_CONSTEXPR W4xN sel(Lane m, W4xN t, W4xN f) noexcept { return {w2s::sel(m, t.a, f.a), w2s::sel(m, t.b, f.b)}; }
+VELOSIM_SIMD_CONSTEXPR Lane yes_mask(W4xN a) noexcept { return Lane(vselect((a.a.vec & ~a.b.vec) != Vec(0ULL), Vec(~0ULL), Vec(0ULL))); }
+VELOSIM_SIMD_CONSTEXPR Lane edge(W4xN prev, W4xN cur, bool posedge) noexcept {
+    const Vec one(1ULL), zero(0ULL);
+    const Mask p0 = ((prev.a.vec | prev.b.vec) & one) == zero;
+    const Mask p1 = ((prev.a.vec & ~prev.b.vec) & one) != zero;
+    const Mask c0 = ((cur.a.vec | cur.b.vec) & one) == zero;
+    const Mask c1 = ((cur.a.vec & ~cur.b.vec) & one) != zero;
+    const Mask hit = posedge ? ((p0 && !c0) || (!p1 && c1)) : ((p1 && !c1) || (!p0 && c0));
+    return Lane(vselect(hit, Vec(~0ULL), zero));
+}
+VELOSIM_SIMD_CONSTEXPR uint32_t diverged_mask(W4xN a, int golden) noexcept {
+    return mask_bits((a.a.vec != Vec(a.a.get(golden))) || (a.b.vec != Vec(a.b.get(golden))));
+}
+VELOSIM_SIMD_CONSTEXPR W4xN sresize(W4xN a, int from_w, uint64_t from_m, uint64_t to_m) noexcept {
+    return {w2s::sresize(a.a, from_w, from_m, to_m), w2s::sresize(a.b, from_w, from_m, to_m)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN bit_not(W4xN a, uint64_t m) noexcept {
+    const Vec vm(m);
+    const Vec u = a.b.vec & vm;
+    return {Lane(((~a.a.vec) | u) & vm), Lane(u)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN neg(W4xN a, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Mask is_unk = (a.b.vec & vm) != zero;
+    const Vec unk = vselect(is_unk, vm, zero);
+    return {Lane(((zero - a.a.vec) & vm) | unk), Lane(unk)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN lnot(W4xN a) noexcept {
+    const Vec zero(0ULL), one(1ULL);
+    const Vec is1 = vselect((a.a.vec & ~a.b.vec) != zero, one, zero);
+    const Vec not1 = is1 ^ one;
+    const Vec has_b = vselect(a.b.vec != zero, one, zero);
+    return {Lane(not1), Lane(has_b & not1)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN bit_and(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m);
+    const Vec u = (a.a.vec | a.b.vec) & (b.a.vec | b.b.vec) & (a.b.vec | b.b.vec) & vm;
+    return {Lane(((a.a.vec & b.a.vec) | u) & vm), Lane(u)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN bit_or(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m);
+    const Vec one = (a.a.vec & ~a.b.vec) | (b.a.vec & ~b.b.vec);
+    const Vec ab = a.b.vec | b.b.vec;
+    return {Lane((one | ab) & vm), Lane((ab & ~one) & vm)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN bit_xor(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m);
+    const Vec u = (a.b.vec | b.b.vec) & vm;
+    return {Lane(((a.a.vec ^ b.a.vec) | u) & vm), Lane(u)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN bit_xnor(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m);
+    const Vec u = (a.b.vec | b.b.vec) & vm;
+    return {Lane(((~(a.a.vec ^ b.a.vec)) | u) & vm), Lane(u)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN land(W4xN a, W4xN b) noexcept {
+    const Vec zero(0ULL), one(1ULL);
+    const Mask a1 = (a.a.vec & ~a.b.vec) != zero;
+    const Mask b1 = (b.a.vec & ~b.b.vec) != zero;
+    const Mask a0 = (a.a.vec | a.b.vec) == zero;
+    const Mask b0 = (b.a.vec | b.b.vec) == zero;
+    const Mask is0 = a0 || b0;
+    const Mask is1 = a1 && b1;
+    return {Lane(vselect(is0, zero, one)), Lane(vselect(is0 || is1, zero, one))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN lor(W4xN a, W4xN b) noexcept {
+    const Vec zero(0ULL), one(1ULL);
+    const Mask a1 = (a.a.vec & ~a.b.vec) != zero;
+    const Mask b1 = (b.a.vec & ~b.b.vec) != zero;
+    const Mask a0 = (a.a.vec | a.b.vec) == zero;
+    const Mask b0 = (b.a.vec | b.b.vec) == zero;
+    const Mask is1 = a1 || b1;
+    const Mask is0 = a0 && b0;
+    return {Lane(vselect(is0, zero, one)), Lane(vselect(is0 || is1, zero, one))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN add(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Vec unk = vselect(((a.b.vec | b.b.vec) & vm) != zero, vm, zero);
+    return {Lane(((a.a.vec + b.a.vec) & vm) | unk), Lane(unk)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN sub(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Vec unk = vselect(((a.b.vec | b.b.vec) & vm) != zero, vm, zero);
+    return {Lane(((a.a.vec - b.a.vec) & vm) | unk), Lane(unk)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN product(W4xN a, W4xN b, uint64_t m, int op) noexcept {
+    const Vec vm(m), zero(0ULL);
+    if (op == 0) {
+        const Vec unk = vselect(((a.b.vec | b.b.vec) & vm) != zero, vm, zero);
+        return {Lane(((a.a.vec * b.a.vec) & vm) | unk), Lane(unk)};
+    }
+    alignas(kAlign) uint64_t oa[kLanes]{}, ob[kLanes]{};
+    for (int i = 0; i < kLanes; ++i) {
+        uint64_t x = a.a.get(i) & m, y = b.a.get(i) & m;
+        if (((a.b.get(i) | b.b.get(i)) & m) || y == 0ULL) { oa[i] = m; ob[i] = m; }
+        else { oa[i] = (op == 1 ? (x / y) : (x % y)) & m; ob[i] = 0ULL; }
+    }
+    return {Lane::load_aligned(oa), Lane::load_aligned(ob)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN sproduct(W4xN a, W4xN b, int w, int op) noexcept {
+    uint64_t m = mask_w(w);
+    const Vec vm(m), zero(0ULL);
+    if (op == 0) {
+        const Vec unk = vselect(((a.b.vec | b.b.vec) & vm) != zero, vm, zero);
+        return {Lane(((a.a.vec * b.a.vec) & vm) | unk), Lane(unk)};
+    }
+    alignas(kAlign) uint64_t oa[kLanes]{}, ob[kLanes]{};
+    for (int i = 0; i < kLanes; ++i) {
+        int64_t x = sext_u64(a.a.get(i), w), y = sext_u64(b.a.get(i), w);
+        if (((a.b.get(i) | b.b.get(i)) & m) || y == 0) { oa[i] = m; ob[i] = m; }
+        else if (x == INT64_MIN && y == -1) { oa[i] = op == 1 ? (static_cast<uint64_t>(x) & m) : 0ULL; ob[i] = 0ULL; }
+        else { oa[i] = static_cast<uint64_t>(op == 1 ? (x / y) : (x % y)) & m; ob[i] = 0ULL; }
+    }
+    return {Lane::load_aligned(oa), Lane::load_aligned(ob)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN shl_c(W4xN a, int k, uint64_t m) noexcept { return {w2s::shl_c(a.a, k, m), w2s::shl_c(a.b, k, m)}; }
+VELOSIM_SIMD_CONSTEXPR W4xN shr_c(W4xN a, int k, uint64_t m) noexcept { return {w2s::shr_c(a.a, k, m), w2s::shr_c(a.b, k, m)}; }
+VELOSIM_SIMD_CONSTEXPR W4xN shl(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Mask b_unk = b.b.vec != zero;
+    const Mask ok = (!b_unk) && (b.a.vec < Vec(64ULL));
+    const Vec safe_b = vselect(ok, b.a.vec, zero);
+    return {
+        Lane(vselect(b_unk, vm, vselect(ok, (a.a.vec << safe_b) & vm, zero))),
+        Lane(vselect(b_unk, vm, vselect(ok, (a.b.vec << safe_b) & vm, zero)))
+    };
+}
+VELOSIM_SIMD_CONSTEXPR W4xN shr(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Mask b_unk = b.b.vec != zero;
+    const Mask ok = (!b_unk) && (b.a.vec < Vec(64ULL));
+    const Vec safe_b = vselect(ok, b.a.vec, zero);
+    return {
+        Lane(vselect(b_unk, vm, vselect(ok, ((a.a.vec & vm) >> safe_b) & vm, zero))),
+        Lane(vselect(b_unk, vm, vselect(ok, ((a.b.vec & vm) >> safe_b) & vm, zero)))
+    };
+}
+VELOSIM_SIMD_CONSTEXPR W4xN ashr(W4xN a, W4xN b, int w, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Mask b_unk = b.b.vec != zero;
+    const Vec k = vmin(b.a.vec, Vec(63ULL));
+    const Vec ra = ashr_vec(a.a.vec, k, w) & vm;
+    const Vec rb = ashr_vec(a.b.vec, k, w) & vm;
+    return {Lane(vselect(b_unk, vm, ra)), Lane(vselect(b_unk, vm, rb))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN eq(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL), one(1ULL);
+    const Vec u = (a.b.vec | b.b.vec) & vm;
+    const Mask neq = (((a.a.vec ^ b.a.vec) & ~u) & vm) != zero;
+    const Mask has_u = u != zero;
+    return {Lane(vselect(neq, zero, one)), Lane(vselect((!neq) && has_u, one, zero))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN case_eq(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL), one(1ULL);
+    const Mask eqm = (((a.a.vec ^ b.a.vec) & vm) == zero) && (((a.b.vec ^ b.b.vec) & vm) == zero);
+    return {Lane(vselect(eqm, one, zero)), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN casez_eq(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL), one(1ULL);
+    const Vec dc = (((~a.a.vec) & a.b.vec) | ((~b.a.vec) & b.b.vec)) & vm;
+    const Vec cm = vm & ~dc;
+    const Mask eqm = (((a.a.vec ^ b.a.vec) & cm) == zero) && (((a.b.vec ^ b.b.vec) & cm) == zero);
+    return {Lane(vselect(eqm, one, zero)), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN casex_eq(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL), one(1ULL);
+    const Vec cm = vm & ~(a.b.vec | b.b.vec);
+    return {Lane(vselect(((a.a.vec ^ b.a.vec) & cm) == zero, one, zero)), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN wild_eq(W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL), one(1ULL);
+    const Vec care = vm & ~b.b.vec;
+    const Vec au = a.b.vec & care;
+    const Mask neq = (((a.a.vec ^ b.a.vec) & care) & ~au) != zero;
+    const Mask has_au = au != zero;
+    return {Lane(vselect(neq, zero, one)), Lane(vselect((!neq) && has_au, one, zero))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN cmp(W4xN a, W4xN b, int op) noexcept {
+    const Vec zero(0ULL), one(1ULL);
+    const Mask unk = (a.b.vec | b.b.vec) != zero;
+    const Mask hit = op == 0 ? (a.a.vec < b.a.vec) : op == 1 ? (a.a.vec <= b.a.vec) : op == 2 ? (a.a.vec > b.a.vec) : (a.a.vec >= b.a.vec);
+    return {Lane(vselect(hit || unk, one, zero)), Lane(vselect(unk, one, zero))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN scmp(W4xN a, W4xN b, int w, int op) noexcept {
+    const Vec vm(mask_w(w)), flip(w > 0 ? (1ULL << (w - 1)) : 0ULL), zero(0ULL), one(1ULL);
+    const Mask unk = (a.b.vec | b.b.vec) != zero;
+    const Vec x = (a.a.vec & vm) ^ flip, y = (b.a.vec & vm) ^ flip;
+    const Mask hit = op == 0 ? (x < y) : op == 1 ? (x <= y) : op == 2 ? (x > y) : (x >= y);
+    return {Lane(vselect(hit || unk, one, zero)), Lane(vselect(unk, one, zero))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN cond(W4xN c, W4xN a, W4xN b, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL), all(~0ULL);
+    const Vec is1 = vselect((c.a.vec & ~c.b.vec) != zero, all, zero);
+    const Vec is0 = vselect((c.a.vec | c.b.vec) == zero, all, zero);
+    const Vec is_u = ~(is1 | is0);
+    const Vec aa = a.a.vec & vm, ab = a.b.vec & vm;
+    const Vec ba = b.a.vec & vm, bb = b.b.vec & vm;
+    const Vec diff = ((aa ^ ba) | (ab ^ bb)) & vm;
+    return {
+        Lane((is1 & aa) | (is0 & ba) | (is_u & (aa | diff))),
+        Lane((is1 & ab) | (is0 & bb) | (is_u & (ab | diff)))
+    };
+}
+VELOSIM_SIMD_CONSTEXPR W4xN concat(W4xN a, W4xN b, int bw, uint64_t bm) noexcept { return {w2s::concat(a.a, b.a, bw, bm), w2s::concat(a.b, b.b, bw, bm)}; }
+VELOSIM_SIMD_CONSTEXPR W4xN sel_part_fast(W4xN a, int right, uint64_t m) noexcept { return {w2s::sel_part_fast(a.a, right, m), w2s::sel_part_fast(a.b, right, m)}; }
+VELOSIM_SIMD_CONSTEXPR W4xN sel_part(W4xN a, int aw, int left, int right) noexcept {
+    int n = left - right + 1; uint64_t m = mask_w(n);
+    if (right >= aw) return W4xN::splat(m, m);
+    uint64_t am = mask_w(std::min(aw - right, n)), oob = m & ~am;
+    return {Lane(((a.a.vec >> right) & Vec(am)) | Vec(oob)), Lane(((a.b.vec >> right) & Vec(am)) | Vec(oob))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN sel_bit(W4xN a, int aw, W4xN idx) noexcept {
+    const Vec zero(0ULL), one(1ULL);
+    const Mask oob = (idx.b.vec != zero) || (idx.a.vec >= Vec(static_cast<uint64_t>(aw)));
+    const Vec safe_i = vselect(oob, zero, idx.a.vec);
+    return {
+        Lane(vselect(oob, one, (a.a.vec >> safe_i) & one)),
+        Lane(vselect(oob, one, (a.b.vec >> safe_i) & one))
+    };
+}
+VELOSIM_SIMD_CONSTEXPR W4xN sel_idx(W4xN a, int aw, W4xN b, int width, bool desc) noexcept {
+    uint64_t wm = mask_w(width);
+    alignas(kAlign) uint64_t oa[kLanes]{}, ob[kLanes]{};
+    for (int i = 0; i < kLanes; ++i) {
+        if (b.b.get(i)) { oa[i] = wm; ob[i] = wm; continue; }
+        int64_t lo = desc ? (static_cast<int64_t>(b.a.get(i)) - (width - 1)) : static_cast<int64_t>(b.a.get(i));
+        int64_t src_lo = std::max<int64_t>(0, lo), src_hi = std::min<int64_t>(aw, lo + width);
+        if (src_lo >= src_hi) { oa[i] = wm; ob[i] = wm; continue; }
+        int count = static_cast<int>(src_hi - src_lo), dst_lo = static_cast<int>(src_lo - lo), s_lo = static_cast<int>(src_lo);
+        uint64_t cm = mask_w(count), oob = wm & ~(cm << dst_lo);
+        oa[i] = (((a.a.get(i) >> s_lo) & cm) << dst_lo) | oob;
+        ob[i] = (((a.b.get(i) >> s_lo) & cm) << dst_lo) | oob;
+    }
+    return {Lane::load_aligned(oa), Lane::load_aligned(ob)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN dep_idx(W4xN before, int bw, W4xN b, int width, bool desc, W4xN val) noexcept {
+    uint64_t wm = mask_w(width);
+    alignas(kAlign) uint64_t oa[kLanes]{}, ob[kLanes]{};
+    for (int i = 0; i < kLanes; ++i) {
+        oa[i] = before.a.get(i); ob[i] = before.b.get(i);
+        if (b.b.get(i)) continue;
+        int64_t lo = desc ? (static_cast<int64_t>(b.a.get(i)) - (width - 1)) : static_cast<int64_t>(b.a.get(i));
+        int64_t dst_lo = std::max<int64_t>(0, lo), dst_hi = std::min<int64_t>(bw, lo + width);
+        if (dst_lo >= dst_hi) continue;
+        int count = static_cast<int>(dst_hi - dst_lo), src_lo = static_cast<int>(dst_lo - lo), d_lo = static_cast<int>(dst_lo);
+        uint64_t cm = mask_w(count), dm = cm << d_lo;
+        oa[i] = (oa[i] & ~dm) | ((((val.a.get(i) & wm) >> src_lo) & cm) << d_lo);
+        ob[i] = (ob[i] & ~dm) | ((((val.b.get(i) & wm) >> src_lo) & cm) << d_lo);
+    }
+    return {Lane::load_aligned(oa), Lane::load_aligned(ob)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN mem_idx(W4xN idx, int lower) noexcept {
+    const Vec lo(static_cast<uint64_t>(lower)), zero(0ULL), one(1ULL);
+    const Mask bad = (idx.b.vec != zero) || (idx.a.vec < lo);
+    return {Lane(vselect(bad, one, idx.a.vec - lo)), Lane(vselect(bad, one, zero))};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN red(W4xN a, uint64_t m, int op) noexcept {
+    const Vec vm(m), zero(0ULL), one(1ULL);
+    const Vec u = a.b.vec & vm;
+    const Vec v = a.a.vec & ~u & vm;
+    const Mask has_u = u != zero;
+    if (op == 0 || op == 1) {
+        const Mask has_0 = (~(v | u) & vm) != zero;
+        const Vec z_res = Vec(op == 1 ? 1ULL : 0ULL);
+        const Vec o_res = Vec(op == 0 ? 1ULL : 0ULL);
+        return {
+            Lane(vselect(has_0, z_res, vselect(has_u, one, o_res))),
+            Lane(vselect((!has_0) && has_u, one, zero))
+        };
+    }
+    if (op == 2 || op == 3) {
+        const Mask has_1 = v != zero;
+        const Vec o_res = Vec(op == 2 ? 1ULL : 0ULL);
+        const Vec z_res = Vec(op == 3 ? 1ULL : 0ULL);
+        return {
+            Lane(vselect(has_1, o_res, vselect(has_u, one, z_res))),
+            Lane(vselect((!has_1) && has_u, one, zero))
+        };
+    }
+#if VELOSIM_SIMD_USE_STD_SIMD
+    const Vec pc = (static_cast<Vec>(std::simd::popcount(v)) & one) ^ Vec(op == 5 ? 1ULL : 0ULL);
+    return {Lane(vselect(has_u, one, pc)), Lane(vselect(has_u, one, zero))};
+#else
+    const Vec pc = Lane::from_gen([&](int i) -> uint64_t {
+        return static_cast<uint64_t>(((std::popcount(v[i]) & 1) != 0) ^ (op == 5) ? 1ULL : 0ULL);
+    }).vec;
+    return {Lane(vselect(has_u, one, pc)), Lane(vselect(has_u, one, zero))};
+#endif
+}
+VELOSIM_SIMD_CONSTEXPR W4xN countones(W4xN a, uint64_t m) noexcept {
+    return {w2s::countones(Lane(a.a.vec & ~a.b.vec), m), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN onehot(W4xN a, uint64_t m) noexcept {
+    return {w2s::onehot(Lane(a.a.vec & ~a.b.vec), m), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN onehot0(W4xN a, uint64_t m) noexcept {
+    return {w2s::onehot0(Lane(a.a.vec & ~a.b.vec), m), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN isunknown(W4xN a, uint64_t m) noexcept {
+    return {Lane(vselect((a.b.vec & Vec(m)) != Vec(0ULL), Vec(1ULL), Vec(0ULL))), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN clog2(W4xN a, uint64_t m) noexcept {
+    const Vec vm(m), zero(0ULL);
+    const Mask unk = (a.b.vec & vm) != zero;
+    const Vec res = w2s::clog2(a.a, m).vec;
+    return {Lane(vselect(unk, zero, res)), Lane::zero()};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN resolve_pair(W4xN a, W4xN b, int nk, uint64_t m) noexcept {
+    const Vec vm(m);
+    const Vec va = a.a.vec & ~a.b.vec & vm, za = ~a.a.vec & a.b.vec & vm, a0 = ~a.a.vec & ~a.b.vec & vm;
+    const Vec vb = b.a.vec & ~b.b.vec & vm, zb = ~b.a.vec & b.b.vec & vm, b0 = ~b.a.vec & ~b.b.vec & vm;
+    const Vec z_out = za & zb;
+    Vec v_out(0ULL), o0(0ULL);
+    if (nk == 1) { o0 = (a0 | b0) & vm; v_out = (~o0) & ((va & (vb | zb)) | (za & vb)) & vm; }
+    else if (nk == 2) { v_out = (va | vb) & vm; o0 = (~v_out) & ((a0 & (b0 | zb)) | (za & b0)) & vm; }
+    else { v_out = ((va & (vb | zb)) | (za & vb)) & vm; o0 = ((a0 & (b0 | zb)) | (za & b0)) & vm; }
+    const Vec x_out = ~(z_out | v_out | o0) & vm;
+    return {Lane((v_out | x_out) & vm), Lane((x_out | z_out) & vm)};
+}
+VELOSIM_SIMD_CONSTEXPR W4xN resolve_finalize(W4xN acc, int nk, uint64_t m) noexcept {
+    const Vec vm(m);
+    if (nk == 3) return {Lane(acc.a.vec & vm), Lane((acc.a.vec & acc.b.vec) & vm)};
+    if (nk == 4) return {Lane((acc.a.vec | acc.b.vec) & vm), Lane((acc.a.vec & acc.b.vec) & vm)};
+    return acc;
+}
+#else
+inline constexpr W4xN resize(W4xN a, uint64_t m) noexcept { return {w2s::mask(a.a, m), w2s::mask(a.b, m)}; }
+inline constexpr W4xN two_state(W4xN a, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) r.a.v[i] = (a.a.v[i] & ~a.b.v[i]) & m;
     return r;
 }
-inline W4xN sel(Lane m, W4xN t, W4xN f) { return {w2s::sel(m, t.a, f.a), w2s::sel(m, t.b, f.b)}; }
-inline Lane yes_mask(W4xN a) { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.a.v[i] & ~a.b.v[i]) ? 0xffffffffffffffffULL : 0ULL; return r; }
-inline Lane edge(W4xN prev, W4xN cur, bool posedge) {
+inline constexpr W4xN sel(Lane m, W4xN t, W4xN f) noexcept { return {w2s::sel(m, t.a, f.a), w2s::sel(m, t.b, f.b)}; }
+inline constexpr Lane yes_mask(W4xN a) noexcept { Lane r{}; for (int i = 0; i < kLanes; ++i) r.v[i] = (a.a.v[i] & ~a.b.v[i]) ? 0xffffffffffffffffULL : 0ULL; return r; }
+inline constexpr Lane edge(W4xN prev, W4xN cur, bool posedge) noexcept {
     Lane r{};
     for (int i = 0; i < kLanes; ++i) {
         bool p0 = ((prev.a.v[i] | prev.b.v[i]) & 1ULL) == 0ULL;
@@ -2081,12 +2741,12 @@ inline Lane edge(W4xN prev, W4xN cur, bool posedge) {
     }
     return r;
 }
-inline uint32_t diverged_mask(W4xN a, int golden) {
+inline constexpr uint32_t diverged_mask(W4xN a, int golden) noexcept {
     uint64_t ga = a.a.v[golden], gb = a.b.v[golden]; uint32_t m = 0;
     for (int i = 0; i < kLanes; ++i) if (a.a.v[i] != ga || a.b.v[i] != gb) m |= (1U << i);
     return m;
 }
-inline W4xN sresize(W4xN a, int from_w, uint64_t from_m, uint64_t to_m) {
+inline constexpr W4xN sresize(W4xN a, int from_w, uint64_t from_m, uint64_t to_m) noexcept {
     W4xN r{};
     uint64_t sign = (from_w > 0 && from_w < 64) ? (1ULL << (from_w - 1)) : 0ULL;
     uint64_t fill = to_m & ~from_m;
@@ -2097,8 +2757,8 @@ inline W4xN sresize(W4xN a, int from_w, uint64_t from_m, uint64_t to_m) {
     }
     return r;
 }
-inline W4xN bit_not(W4xN a, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t u = a.b.v[i] & m; r.a.v[i] = ((~a.a.v[i]) | u) & m; r.b.v[i] = u; } return r; }
-inline W4xN neg(W4xN a, uint64_t m) {
+inline constexpr W4xN bit_not(W4xN a, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t u = a.b.v[i] & m; r.a.v[i] = ((~a.a.v[i]) | u) & m; r.b.v[i] = u; } return r; }
+inline constexpr W4xN neg(W4xN a, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t unk = (a.b.v[i] & m) ? m : 0ULL;
@@ -2107,7 +2767,7 @@ inline W4xN neg(W4xN a, uint64_t m) {
     }
     return r;
 }
-inline W4xN lnot(W4xN a) {
+inline constexpr W4xN lnot(W4xN a) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t is1 = (a.a.v[i] & ~a.b.v[i]) ? 1ULL : 0ULL;
@@ -2117,7 +2777,7 @@ inline W4xN lnot(W4xN a) {
     }
     return r;
 }
-inline W4xN bit_and(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN bit_and(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t u = (a.a.v[i] | a.b.v[i]) & (b.a.v[i] | b.b.v[i]) & (a.b.v[i] | b.b.v[i]) & m;
@@ -2126,7 +2786,7 @@ inline W4xN bit_and(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN bit_or(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN bit_or(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t one = (a.a.v[i] & ~a.b.v[i]) | (b.a.v[i] & ~b.b.v[i]);
@@ -2136,9 +2796,9 @@ inline W4xN bit_or(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN bit_xor(W4xN a, W4xN b, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t u = (a.b.v[i] | b.b.v[i]) & m; r.a.v[i] = ((a.a.v[i] ^ b.a.v[i]) | u) & m; r.b.v[i] = u; } return r; }
-inline W4xN bit_xnor(W4xN a, W4xN b, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t u = (a.b.v[i] | b.b.v[i]) & m; r.a.v[i] = ((~(a.a.v[i] ^ b.a.v[i])) | u) & m; r.b.v[i] = u; } return r; }
-inline W4xN land(W4xN a, W4xN b) {
+inline constexpr W4xN bit_xor(W4xN a, W4xN b, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t u = (a.b.v[i] | b.b.v[i]) & m; r.a.v[i] = ((a.a.v[i] ^ b.a.v[i]) | u) & m; r.b.v[i] = u; } return r; }
+inline constexpr W4xN bit_xnor(W4xN a, W4xN b, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t u = (a.b.v[i] | b.b.v[i]) & m; r.a.v[i] = ((~(a.a.v[i] ^ b.a.v[i])) | u) & m; r.b.v[i] = u; } return r; }
+inline constexpr W4xN land(W4xN a, W4xN b) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t a1 = (a.a.v[i] & ~a.b.v[i]) ? 1ULL : 0ULL;
@@ -2152,7 +2812,7 @@ inline W4xN land(W4xN a, W4xN b) {
     }
     return r;
 }
-inline W4xN lor(W4xN a, W4xN b) {
+inline constexpr W4xN lor(W4xN a, W4xN b) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t a1 = (a.a.v[i] & ~a.b.v[i]) ? 1ULL : 0ULL;
@@ -2166,7 +2826,7 @@ inline W4xN lor(W4xN a, W4xN b) {
     }
     return r;
 }
-inline W4xN add(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN add(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t unk = ((a.b.v[i] | b.b.v[i]) & m) ? m : 0ULL;
@@ -2175,7 +2835,7 @@ inline W4xN add(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN sub(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN sub(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t unk = ((a.b.v[i] | b.b.v[i]) & m) ? m : 0ULL;
@@ -2184,7 +2844,7 @@ inline W4xN sub(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN product(W4xN a, W4xN b, uint64_t m, int op) {
+inline constexpr W4xN product(W4xN a, W4xN b, uint64_t m, int op) noexcept {
     W4xN r{};
     if (op == 0) {
         for (int i = 0; i < kLanes; ++i) {
@@ -2201,7 +2861,7 @@ inline W4xN product(W4xN a, W4xN b, uint64_t m, int op) {
     }
     return r;
 }
-inline W4xN sproduct(W4xN a, W4xN b, int w, int op) {
+inline constexpr W4xN sproduct(W4xN a, W4xN b, int w, int op) noexcept {
     uint64_t m = mask_w(w); W4xN r{};
     if (op == 0) {
         for (int i = 0; i < kLanes; ++i) {
@@ -2219,9 +2879,9 @@ inline W4xN sproduct(W4xN a, W4xN b, int w, int op) {
     }
     return r;
 }
-inline W4xN shl_c(W4xN a, int k, uint64_t m) { return {w2s::shl_c(a.a, k, m), w2s::shl_c(a.b, k, m)}; }
-inline W4xN shr_c(W4xN a, int k, uint64_t m) { return {w2s::shr_c(a.a, k, m), w2s::shr_c(a.b, k, m)}; }
-inline W4xN shl(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN shl_c(W4xN a, int k, uint64_t m) noexcept { return {w2s::shl_c(a.a, k, m), w2s::shl_c(a.b, k, m)}; }
+inline constexpr W4xN shr_c(W4xN a, int k, uint64_t m) noexcept { return {w2s::shr_c(a.a, k, m), w2s::shr_c(a.b, k, m)}; }
+inline constexpr W4xN shl(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (b.b.v[i]) { r.a.v[i] = m; r.b.v[i] = m; }
@@ -2230,7 +2890,7 @@ inline W4xN shl(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN shr(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN shr(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (b.b.v[i]) { r.a.v[i] = m; r.b.v[i] = m; }
@@ -2239,7 +2899,7 @@ inline W4xN shr(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN ashr(W4xN a, W4xN b, int w, uint64_t m) {
+inline constexpr W4xN ashr(W4xN a, W4xN b, int w, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (b.b.v[i]) { r.a.v[i] = m; r.b.v[i] = m; }
@@ -2251,7 +2911,7 @@ inline W4xN ashr(W4xN a, W4xN b, int w, uint64_t m) {
     }
     return r;
 }
-inline W4xN eq(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN eq(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t u = (a.b.v[i] | b.b.v[i]) & m;
@@ -2262,12 +2922,12 @@ inline W4xN eq(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN case_eq(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN case_eq(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) r.a.v[i] = (((a.a.v[i] ^ b.a.v[i]) & m) == 0 && ((a.b.v[i] ^ b.b.v[i]) & m) == 0) ? 1ULL : 0ULL;
     return r;
 }
-inline W4xN casez_eq(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN casez_eq(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t dc = (((~a.a.v[i]) & a.b.v[i]) | ((~b.a.v[i]) & b.b.v[i])) & m, cm = m & ~dc;
@@ -2275,12 +2935,12 @@ inline W4xN casez_eq(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN casex_eq(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN casex_eq(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) { uint64_t cm = m & ~(a.b.v[i] | b.b.v[i]); r.a.v[i] = (((a.a.v[i] ^ b.a.v[i]) & cm) == 0) ? 1ULL : 0ULL; }
     return r;
 }
-inline W4xN wild_eq(W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN wild_eq(W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t care = m & ~b.b.v[i], au = a.b.v[i] & care;
@@ -2291,7 +2951,7 @@ inline W4xN wild_eq(W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN cmp(W4xN a, W4xN b, int op) {
+inline constexpr W4xN cmp(W4xN a, W4xN b, int op) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t unk = (a.b.v[i] | b.b.v[i]) ? 1ULL : 0ULL;
@@ -2301,7 +2961,7 @@ inline W4xN cmp(W4xN a, W4xN b, int op) {
     }
     return r;
 }
-inline W4xN scmp(W4xN a, W4xN b, int w, int op) {
+inline constexpr W4xN scmp(W4xN a, W4xN b, int w, int op) noexcept {
     uint64_t m = mask_w(w);
     uint64_t flip = w > 0 ? (1ULL << (w - 1)) : 0ULL;
     W4xN r{};
@@ -2314,7 +2974,7 @@ inline W4xN scmp(W4xN a, W4xN b, int w, int op) {
     }
     return r;
 }
-inline W4xN cond(W4xN c, W4xN a, W4xN b, uint64_t m) {
+inline constexpr W4xN cond(W4xN c, W4xN a, W4xN b, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t is1 = (c.a.v[i] & ~c.b.v[i]) ? ~0ULL : 0ULL;
@@ -2328,9 +2988,9 @@ inline W4xN cond(W4xN c, W4xN a, W4xN b, uint64_t m) {
     }
     return r;
 }
-inline W4xN concat(W4xN a, W4xN b, int bw, uint64_t bm) { return {w2s::concat(a.a, b.a, bw, bm), w2s::concat(a.b, b.b, bw, bm)}; }
-inline W4xN sel_part_fast(W4xN a, int right, uint64_t m) { return {w2s::sel_part_fast(a.a, right, m), w2s::sel_part_fast(a.b, right, m)}; }
-inline W4xN sel_part(W4xN a, int aw, int left, int right) {
+inline constexpr W4xN concat(W4xN a, W4xN b, int bw, uint64_t bm) noexcept { return {w2s::concat(a.a, b.a, bw, bm), w2s::concat(a.b, b.b, bw, bm)}; }
+inline constexpr W4xN sel_part_fast(W4xN a, int right, uint64_t m) noexcept { return {w2s::sel_part_fast(a.a, right, m), w2s::sel_part_fast(a.b, right, m)}; }
+inline constexpr W4xN sel_part(W4xN a, int aw, int left, int right) noexcept {
     int n = left - right + 1; uint64_t m = mask_w(n);
     if (right >= aw) return W4xN::splat(m, m);
     uint64_t am = mask_w(std::min(aw - right, n)), oob = m & ~am;
@@ -2338,7 +2998,7 @@ inline W4xN sel_part(W4xN a, int aw, int left, int right) {
     for (int i = 0; i < kLanes; ++i) { r.a.v[i] = ((a.a.v[i] >> right) & am) | oob; r.b.v[i] = ((a.b.v[i] >> right) & am) | oob; }
     return r;
 }
-inline W4xN sel_bit(W4xN a, int aw, W4xN idx) {
+inline constexpr W4xN sel_bit(W4xN a, int aw, W4xN idx) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (idx.b.v[i] || idx.a.v[i] >= static_cast<uint64_t>(aw)) { r.a.v[i] = 1; r.b.v[i] = 1; }
@@ -2346,7 +3006,7 @@ inline W4xN sel_bit(W4xN a, int aw, W4xN idx) {
     }
     return r;
 }
-inline W4xN sel_idx(W4xN a, int aw, W4xN b, int width, bool desc) {
+inline constexpr W4xN sel_idx(W4xN a, int aw, W4xN b, int width, bool desc) noexcept {
     uint64_t wm = mask_w(width); W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (b.b.v[i]) { r.a.v[i] = wm; r.b.v[i] = wm; continue; }
@@ -2360,7 +3020,7 @@ inline W4xN sel_idx(W4xN a, int aw, W4xN b, int width, bool desc) {
     }
     return r;
 }
-inline W4xN dep_idx(W4xN before, int bw, W4xN b, int width, bool desc, W4xN val) {
+inline constexpr W4xN dep_idx(W4xN before, int bw, W4xN b, int width, bool desc, W4xN val) noexcept {
     uint64_t wm = mask_w(width); W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         r.a.v[i] = before.a.v[i]; r.b.v[i] = before.b.v[i];
@@ -2375,14 +3035,14 @@ inline W4xN dep_idx(W4xN before, int bw, W4xN b, int width, bool desc, W4xN val)
     }
     return r;
 }
-inline W4xN mem_idx(W4xN idx, int lower) {
+inline constexpr W4xN mem_idx(W4xN idx, int lower) noexcept {
     uint64_t lo = static_cast<uint64_t>(lower); W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (idx.b.v[i] || idx.a.v[i] < lo) { r.a.v[i] = 1; r.b.v[i] = 1; } else { r.a.v[i] = idx.a.v[i] - lo; r.b.v[i] = 0; }
     }
     return r;
 }
-inline W4xN red(W4xN a, uint64_t m, int op) {
+inline constexpr W4xN red(W4xN a, uint64_t m, int op) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t u = a.b.v[i] & m, v = a.a.v[i] & ~u & m;
@@ -2399,19 +3059,19 @@ inline W4xN red(W4xN a, uint64_t m, int op) {
     }
     return r;
 }
-inline W4xN countones(W4xN a, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = static_cast<uint64_t>(std::popcount(a.a.v[i] & ~a.b.v[i] & m)); return r; }
-inline W4xN onehot(W4xN a, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = std::popcount(a.a.v[i] & ~a.b.v[i] & m) == 1 ? 1ULL : 0ULL; return r; }
-inline W4xN onehot0(W4xN a, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = std::popcount(a.a.v[i] & ~a.b.v[i] & m) <= 1 ? 1ULL : 0ULL; return r; }
-inline W4xN isunknown(W4xN a, uint64_t m) { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = (a.b.v[i] & m) ? 1ULL : 0ULL; return r; }
-inline W4xN clog2(W4xN a, uint64_t m) {
+inline constexpr W4xN countones(W4xN a, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = static_cast<uint64_t>(std::popcount(a.a.v[i] & ~a.b.v[i] & m)); return r; }
+inline constexpr W4xN onehot(W4xN a, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = std::has_single_bit(a.a.v[i] & ~a.b.v[i] & m) ? 1ULL : 0ULL; return r; }
+inline constexpr W4xN onehot0(W4xN a, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) { uint64_t x = a.a.v[i] & ~a.b.v[i] & m; r.a.v[i] = (x & (x - 1ULL)) == 0ULL ? 1ULL : 0ULL; } return r; }
+inline constexpr W4xN isunknown(W4xN a, uint64_t m) noexcept { W4xN r{}; for (int i = 0; i < kLanes; ++i) r.a.v[i] = (a.b.v[i] & m) ? 1ULL : 0ULL; return r; }
+inline constexpr W4xN clog2(W4xN a, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         if (a.b.v[i] & m) r.a.v[i] = 0ULL;
-        else { uint64_t x = a.a.v[i] & m; r.a.v[i] = x <= 1ULL ? 0ULL : static_cast<uint64_t>(64 - std::countl_zero(x - 1ULL)); }
+        else { uint64_t x = a.a.v[i] & m; r.a.v[i] = x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
     }
     return r;
 }
-inline W4xN resolve_pair(W4xN a, W4xN b, int nk, uint64_t m) {
+inline constexpr W4xN resolve_pair(W4xN a, W4xN b, int nk, uint64_t m) noexcept {
     W4xN r{};
     for (int i = 0; i < kLanes; ++i) {
         uint64_t va = a.a.v[i] & ~a.b.v[i] & m, za = ~a.a.v[i] & a.b.v[i] & m, a0 = ~a.a.v[i] & ~a.b.v[i] & m;
@@ -2425,43 +3085,94 @@ inline W4xN resolve_pair(W4xN a, W4xN b, int nk, uint64_t m) {
     }
     return r;
 }
-inline W4xN resolve_finalize(W4xN acc, int nk, uint64_t m) {
+inline constexpr W4xN resolve_finalize(W4xN acc, int nk, uint64_t m) noexcept {
     if (nk == 3) { W4xN r{}; for (int i = 0; i < kLanes; ++i) { r.a.v[i] = acc.a.v[i] & m; r.b.v[i] = (acc.a.v[i] & acc.b.v[i]) & m; } return r; }
     if (nk == 4) { W4xN r{}; for (int i = 0; i < kLanes; ++i) { r.a.v[i] = (acc.a.v[i] | acc.b.v[i]) & m; r.b.v[i] = (acc.a.v[i] & acc.b.v[i]) & m; } return r; }
     return acc;
 }
+#endif
 } // namespace w4s
+
+template <class Entry, size_t InlineCap = 16>
+struct SimdMemLogStorage {
+#if VELOSIM_SIMD_HAS_INPLACE_VECTOR
+    std::inplace_vector<Entry, InlineCap> inline_entries;
+#else
+    Entry inline_entries[InlineCap]{};
+    size_t inline_count = 0;
+#endif
+    std::vector<Entry> overflow;
+    inline size_t size() const noexcept {
+#if VELOSIM_SIMD_HAS_INPLACE_VECTOR
+        return inline_entries.size() + overflow.size();
+#else
+        return inline_count + overflow.size();
+#endif
+    }
+    inline const Entry& at(size_t i) const noexcept {
+#if VELOSIM_SIMD_HAS_INPLACE_VECTOR
+        return i < inline_entries.size() ? inline_entries[i] : overflow[i - inline_entries.size()];
+#else
+        return i < inline_count ? inline_entries[i] : overflow[i - inline_count];
+#endif
+    }
+    inline void push_entry(const Entry& e) {
+#if VELOSIM_SIMD_HAS_INPLACE_VECTOR
+        if (inline_entries.try_push_back(e) == nullptr) [[unlikely]] overflow.push_back(e);
+#else
+        if (inline_count < InlineCap) [[likely]] inline_entries[inline_count++] = e;
+        else overflow.push_back(e);
+#endif
+    }
+    inline void clear() noexcept {
+#if VELOSIM_SIMD_HAS_INPLACE_VECTOR
+        inline_entries.clear();
+#else
+        inline_count = 0;
+#endif
+        if (!overflow.empty()) [[unlikely]] overflow.clear();
+    }
+};
 
 struct SimdMemLog2 {
     struct Entry { int mem; Lane mask; Lane idx; Lane val; };
-    std::vector<Entry> entries;
-    SimdMemLog2() { entries.reserve(8); }
-    inline size_t size() const { return entries.size(); }
-    inline const Entry& at(size_t i) const { return entries[i]; }
+    SimdMemLogStorage<Entry> storage;
+    inline size_t size() const noexcept { return storage.size(); }
+    inline const Entry& at(size_t i) const noexcept { return storage.at(i); }
     inline void push(int mem_id, size_t depth, Lane active, Lane idx, Lane val) {
+#if VELOSIM_SIMD_USE_STD_SIMD || VELOSIM_SIMD_USE_EXP_SIMD
+        const Mask ok_m = (active.vec != Vec(0ULL)) && (idx.vec < Vec(static_cast<uint64_t>(depth)));
+        if (mask_any(ok_m)) storage.push_entry({mem_id, Lane(vselect(ok_m, Vec(~0ULL), Vec(0ULL))), idx, val});
+#else
         Lane ok{}; uint64_t any = 0;
         for (int i = 0; i < kLanes; ++i) {
-            if (active.v[i] && static_cast<size_t>(idx.v[i]) < depth) { ok.v[i] = 0xffffffffffffffffULL; any = 1; }
+            if (active.get(i) && static_cast<size_t>(idx.get(i)) < depth) { ok.set(i, 0xffffffffffffffffULL); any = 1; }
         }
-        if (any) entries.push_back({mem_id, ok, idx, val});
+        if (any) storage.push_entry({mem_id, ok, idx, val});
+#endif
     }
-    inline void clear() { entries.clear(); }
+    inline void clear() noexcept { storage.clear(); }
 };
 
 struct SimdMemLog4 {
     struct Entry { int mem; Lane mask; Lane idx; W4xN val; };
-    std::vector<Entry> entries;
-    SimdMemLog4() { entries.reserve(8); }
-    inline size_t size() const { return entries.size(); }
-    inline const Entry& at(size_t i) const { return entries[i]; }
+    SimdMemLogStorage<Entry> storage;
+    inline size_t size() const noexcept { return storage.size(); }
+    inline const Entry& at(size_t i) const noexcept { return storage.at(i); }
     inline void push(int mem_id, size_t depth, Lane active, W4xN idx, W4xN val) {
+#if VELOSIM_SIMD_USE_STD_SIMD || VELOSIM_SIMD_USE_EXP_SIMD
+        const Vec zero(0ULL);
+        const Mask ok_m = (active.vec != zero) && (idx.b.vec == zero) && (idx.a.vec < Vec(static_cast<uint64_t>(depth)));
+        if (mask_any(ok_m)) storage.push_entry({mem_id, Lane(vselect(ok_m, Vec(~0ULL), zero)), idx.a, val});
+#else
         Lane ok{}; uint64_t any = 0;
         for (int i = 0; i < kLanes; ++i) {
-            if (active.v[i] && idx.b.v[i] == 0ULL && static_cast<size_t>(idx.a.v[i]) < depth) { ok.v[i] = 0xffffffffffffffffULL; any = 1; }
+            if (active.get(i) && idx.b.get(i) == 0ULL && static_cast<size_t>(idx.a.get(i)) < depth) { ok.set(i, 0xffffffffffffffffULL); any = 1; }
         }
-        if (any) entries.push_back({mem_id, ok, idx.a, val});
+        if (any) storage.push_entry({mem_id, ok, idx.a, val});
+#endif
     }
-    inline void clear() { entries.clear(); }
+    inline void clear() noexcept { storage.clear(); }
 };
 
 } // namespace velosim_simd

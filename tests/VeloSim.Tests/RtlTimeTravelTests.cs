@@ -301,7 +301,8 @@ public sealed class RtlTimeTravelTests
                 }
                 """);
 
-            var compile = await RunCommandAsync(cxx, ["-std=c++20", "-O3", "-I" + sdkDir, hostCpp, Path.Combine(sdkDir, "vpi.cpp"), "-ldl", "-o", exePath], root);
+            var (selectedCxx, stdFlag) = await RtlSimdLanesTests.SelectCpp26CompilerAsync(cxx, root);
+            var compile = await RunCommandAsync(selectedCxx, [stdFlag, "-O3", "-I" + sdkDir, hostCpp, Path.Combine(sdkDir, "vpi.cpp"), "-ldl", "-o", exePath], root);
             Assert.That(compile.ExitCode, Is.Zero, compile.Output);
             var run = await RunCommandAsync(exePath, [], root);
             Assert.That(run.ExitCode, Is.Zero, run.Output);

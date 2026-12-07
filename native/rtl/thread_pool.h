@@ -5,10 +5,25 @@
 #include <cstddef>
 #include <exception>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <vector>
+#include <version>
 
 namespace vsrtl {
+
+#if defined(__cpp_lib_hardware_interference_size) && __cpp_lib_hardware_interference_size >= 201703L
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winterference-size"
+#endif
+inline constexpr size_t kCacheLineSize = std::hardware_destructive_interference_size;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+#else
+inline constexpr size_t kCacheLineSize = 64;
+#endif
 
 // Deterministic barrier-synchronized worker pool for levelized combinational DAG evaluation.
 // Uses zero-allocation function-pointer dispatch, cache-line padded atomics (no false sharing),
@@ -17,7 +32,7 @@ namespace vsrtl {
 class ThreadPool {
  using RangeInvoker = void(*)(const void* ctx, size_t begin, size_t end);
 
- std::vector<std::thread> workers_;
+ std::vector<std::jthread> workers_;
  std::mutex mtx_;
  std::condition_variable cv_work_;
  std::condition_variable cv_done_;
@@ -27,8 +42,8 @@ class ThreadPool {
  size_t active_participants_ = 1;
  size_t generation_ = 0;
  bool stopping_ = false;
- alignas(64) std::atomic<size_t> remaining_{0};
- alignas(64) std::mutex err_mtx_;
+ alignas(kCacheLineSize) std::atomic<size_t> remaining_{0};
+ alignas(kCacheLineSize) std::mutex err_mtx_;
  std::exception_ptr first_error_;
 
  void run_slice(size_t worker_id, size_t participants, size_t count, RangeInvoker invoker, const void* ctx) noexcept {
@@ -85,13 +100,16 @@ public:
    stopping_ = true;
   }
   cv_work_.notify_all();
-  for (auto& t : workers_) {
-   if (t.joinable()) t.join();
-  }
+  workers_.clear();
  }
 
+#if defined(__cpp_deleted_function) && __cpp_deleted_function >= 202403L
+ ThreadPool(const ThreadPool&) = delete("ThreadPool owns worker threads and is not copyable");
+ ThreadPool& operator=(const ThreadPool&) = delete("ThreadPool owns worker threads and is not copy-assignable");
+#else
  ThreadPool(const ThreadPool&) = delete;
  ThreadPool& operator=(const ThreadPool&) = delete;
+#endif
 
  size_t thread_count() const noexcept { return workers_.size() + 1; }
 

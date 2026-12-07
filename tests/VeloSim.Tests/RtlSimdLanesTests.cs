@@ -242,11 +242,16 @@ public sealed class RtlSimdLanesTests
         Assert.That(cs, Does.Not.Contain("unsafe "));
         Assert.That(csRt, Does.Not.Contain("unsafe "));
         Assert.That(cs, Does.Contain($"public const int Lanes = {lanes};"));
+        Assert.That(cs, Does.Contain("public static string SimdBackend => SimdRuntimeInfo.BackendName;"));
+        Assert.That(csRt, Does.Contain("public static class SimdRuntimeInfo"));
+        Assert.That(csRt, Does.Contain("Avx2.ShiftLeftLogicalVariable"));
         Assert.That(rs, Does.Contain("#![forbid(unsafe_code)]"));
         Assert.That(rsRt, Does.Contain("#![forbid(unsafe_code)]"));
         Assert.That(rs, Does.Contain($"pub const LANES: usize = {lanes};"));
         Assert.That(cpp, Does.Contain($"static constexpr int kLanes = {lanes};"));
+        Assert.That(cpp, Does.Contain("static constexpr std::string_view kSimdBackend = velosim_simd::kSimdBackend;"));
         Assert.That(cppRt, Does.Contain($"inline constexpr int kLanes = {lanes};"));
+        Assert.That(cppRt, Does.Contain("std::simd::vec<uint64_t, kLanes>"));
     }
 
     [TestCase(4, false)]
@@ -614,13 +619,28 @@ public sealed class RtlSimdLanesTests
                 }
                 """);
 
-            var compile = await RunCommandAsync(cxx, ["-std=c++20", "-O3", "-I" + sdkDir, hostCpp, "-o", exePath], root);
+            var (selectedCxx, stdFlag) = await SelectCpp26CompilerAsync(cxx, root);
+            var compile = await RunCommandAsync(selectedCxx, [stdFlag, "-O3", "-I" + sdkDir, hostCpp, "-o", exePath], root);
             Assert.That(compile.ExitCode, Is.Zero, compile.Output);
             var run = await RunCommandAsync(exePath, [], root);
             Assert.That(run.ExitCode, Is.Zero, run.Output);
             Assert.That(run.Output, Does.Contain("OK"));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    internal static async Task<(string Compiler, string StdFlag)> SelectCpp26CompilerAsync(string fallbackCxx, string cwd)
+    {
+        string probeFile = Path.Combine(cwd, "_cpp26_probe.cpp");
+        await File.WriteAllTextAsync(probeFile, "int velosim_cpp26_probe = 0;\n");
+        foreach (string cand in new[] { "clang++", fallbackCxx, "g++" })
+        {
+            if (!await ToolExistsAsync(cand)) continue;
+            var probe = await RunCommandAsync(cand, ["-std=c++26", "-fsyntax-only", probeFile], cwd);
+            if (probe.ExitCode == 0) return (cand, "-std=c++26");
+        }
+        var probe23 = await RunCommandAsync(fallbackCxx, ["-std=c++23", "-fsyntax-only", probeFile], cwd);
+        return (fallbackCxx, probe23.ExitCode == 0 ? "-std=c++23" : "-std=c++20");
     }
 
     private static async Task<(int ExitCode, string Output)> RunCommandAsync(string file, string[] args, string cwd)

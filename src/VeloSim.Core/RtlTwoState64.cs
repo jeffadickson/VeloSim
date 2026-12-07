@@ -475,7 +475,7 @@ public sealed partial class RtlDesign
             if (!CombinationalOnly) bodyCode.Append("std::memcpy(_vs_prev,saved_prev,sizeof(_vs_prev));");
             for (int i = 0; i < Memories.Count; ++i)
                 bodyCode.Append($"std::memcpy(_vs_m{i},saved_m{i},sizeof(_vs_m{i}));");
-            if (hasFixedMemWrites) bodyCode.Append("_vs_mlog.count=0;_vs_mlog.overflow.clear();");
+            if (hasFixedMemWrites) bodyCode.Append("_vs_mlog.clear();");
             bodyCode.AppendLine("throw;}");
         }
         if (combPureInternal)
@@ -519,6 +519,8 @@ public sealed partial class RtlDesign
             bodyCode.AppendLine("default: throw std::out_of_range(\"memory word address out of range\"); }}");
         }
         bodyCode.AppendLine("public:");
+        bodyCode.AppendLine("static constexpr long kCppStandard = vsrtl::kCppStandard;");
+        bodyCode.AppendLine("static constexpr std::string_view kSimdBackend = vsrtl::simd::backend_name();");
         EmitCoveragePointsOverride(bodyCode, coverage);
         // Non-virtual inline fast-path lets GCC/Clang inline evaluate() directly into host loops.
         bodyCode.AppendLine("inline void eval(){");

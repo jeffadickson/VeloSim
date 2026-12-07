@@ -1,6 +1,6 @@
 # Multi-Target Feature & Example Parity Matrix (C++, Rust, C#)
 
-This document is the canonical cross-target tracking ledger for VeloSim's three exported simulation backends: **C++20**, **Rust 2021 (`#![forbid(unsafe_code)]`)**, and **C# 15 / .NET 11 (zero `unsafe` blocks)**. Every RTL feature and every `examples/*.sv` design is tracked across all three targets and linked to StrictDoc requirements in [`requirements/velosim.sdoc`](../requirements/velosim.sdoc).
+This document is the canonical cross-target tracking ledger for VeloSim's three exported simulation backends: **C++26 (`std::simd`)**, **Rust 2021 (`#![forbid(unsafe_code)]`)**, and **C# 15 / .NET 11 (zero `unsafe` blocks)**. Every RTL feature and every `examples/*.sv` design is tracked across all three targets and linked to StrictDoc requirements in [`requirements/velosim.sdoc`](../requirements/velosim.sdoc).
 
 > **Policy (`VS-RTL-PARITY-001`):** Every new RTL or runtime capability must record its status across **C++**, **Rust**, and **C#** in this matrix. Features not yet implemented on Rust or C# must fail closed at export time via [`CanUsePortable64`](../src/VeloSim.Core/RtlCSharpEmitter.cs) or [`RtlExternalSdk.ExportAsync`](../src/VeloSim.Core/RtlExternalSdk.cs).
 
@@ -10,8 +10,8 @@ This document is the canonical cross-target tracking ledger for VeloSim's three 
 
 | Dimension | C++ (`--target cpp`) | Rust (`--target rust`) | C# (`--target csharp`) |
 |---|---|---|---|
-| **Language / Toolchain** | C++20 (`g++`/`clang++`, CMake/Ninja) | Rust 2021 (`cargo`, zero external crates) | C# 15 / .NET 11 (`dotnet`, zero NuGet deps) |
-| **Core Safety Guarantee** | Native C++20 (`vsrtl::Model` + `vpi.cpp`) | `#![forbid(unsafe_code)]` on core model crate | Zero `unsafe` blocks; zero warnings (`-warnaserror`) |
+| **Language / Toolchain** | C++26 (`clang++`/`g++`, CMake 3.25+/Ninja, `std::simd`) | Rust 2021 (`cargo`, zero external crates) | C# 15 / .NET 11 (`dotnet`, zero NuGet deps) |
+| **Core Safety Guarantee** | Native C++26 (`vsrtl::Model` + `vpi.cpp`) | `#![forbid(unsafe_code)]` on core model crate | Zero `unsafe` blocks; zero warnings (`-warnaserror`) |
 | **Narrow 4-State Storage (`<= 64`-bit)** | 16-byte `vsrtl::w4::W4(a, b)` inline arrays | 16-byte `W4(a, b)` fixed inline arrays | 16-byte `W4(a, b)` + `[InlineArray(N)]` (`<= 4096`) |
 | **2-State Storage (`--two-state`)** | `uint64_t` (`vsrtl::w2`) | `u64` (`w2`) | `ulong` (`W2Ops`) |
 | **Wide Storage (`> 64`-bit)** | 256-bit default / 512-bit (`--large-design`) `vsrtl::W` | Gap (`VS-RTL-PARITY-005`) | Gap (`VS-RTL-PARITY-005`) |
@@ -88,7 +88,7 @@ Status legend:
 | Zero-VPI Bulk Internal Inspection & Listeners (`CopySignals`/`CopyMemorySlice`, `SimObserverHost`) | Supported (`CosimSession`) | Supported (`#![forbid(unsafe_code)]`) | Supported (0 `unsafe`, GUI/SharpTestBench direct) | `VS-RTL-COSIM-001` |
 | IEEE 1800 Annex I DPI-C (`svdpi.h` imports) | Supported | Gap (Tracked) | Gap (Tracked) | `VS-RTL-PARITY-005` |
 | Multi-threaded combinational settle (`--threads > 1`) | Supported | Gap (Tracked) | Gap (Tracked) | `VS-RTL-PARITY-005` |
-| Lockstep N-lane SIMD multi-seed & fault-injection (`--lanes 4\|8`, `DivergedMask_*`) | Supported (`alignas(32/64)`) | Supported (`#![forbid(unsafe_code)]`) | Supported (`Vector256`/`Vector512`, 0 `unsafe`) | `VS-RTL-SIMD-LANES-001` |
+| Lockstep N-lane SIMD multi-seed & fault-injection (`--lanes 4\|8`, `DivergedMask_*`) | Supported (C++26 `std::simd::vec`) | Supported (`#![forbid(unsafe_code)]`) | Supported (`Vector256`/`Vector512`, 0 `unsafe`) | `VS-RTL-SIMD-LANES-001` |
 | Client-side Browser RTL-in-WASM (`apps/SchematicLab/Web`, zero server round-trip) | — | — | Supported (Blazor WebAssembly, RV32I live core) | `VS-RTL-WASM-BROWSER-001` |
 
 ---

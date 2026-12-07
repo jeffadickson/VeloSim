@@ -556,7 +556,7 @@ public sealed partial class RtlDesign
             bodyCode.Append("\n}catch(...){std::memcpy(_vs_s,saved_s,sizeof(_vs_s));std::memcpy(_vs_prev,saved_prev,sizeof(_vs_prev));");
             for (int i = 0; i < Memories.Count; ++i)
                 bodyCode.Append($"std::memcpy(_vs_m{i},saved_m{i},sizeof(_vs_m{i}));");
-            if (hasFixedMemWrites) bodyCode.Append("_vs_mlog.count=0;_vs_mlog.overflow.clear();");
+            if (hasFixedMemWrites) bodyCode.Append("_vs_mlog.clear();");
             bodyCode.AppendLine("throw;}");
         }
         if (combPureInternal)
@@ -602,6 +602,8 @@ public sealed partial class RtlDesign
             bodyCode.AppendLine("default: throw std::out_of_range(\"memory word address out of range\"); }}");
         }
         bodyCode.AppendLine("public:");
+        bodyCode.AppendLine("static constexpr long kCppStandard = vsrtl::kCppStandard;");
+        bodyCode.AppendLine("static constexpr std::string_view kSimdBackend = vsrtl::simd::backend_name();");
         EmitCoveragePointsOverride(bodyCode, coverage);
         // Non-virtual inline fast-path lets the C++ compiler inline evaluate() directly into host loops.
         bodyCode.AppendLine("inline void eval(){");
@@ -637,7 +639,7 @@ public sealed partial class RtlDesign
         for (int i = 0; i < Memories.Count; ++i)
         {
             string initWord = Memories[i].TwoState ? "vsrtl::w4::lit(0ULL)" : $"vsrtl::w4::unknown({CppMaskHex(Memories[i].Width)})";
-            bodyCode.AppendLine($"for(int j=0;j<{Memories[i].Depth};++j)_vs_m{i}[j]={initWord};");
+            bodyCode.AppendLine($"std::fill_n(_vs_m{i},{Memories[i].Depth},{initWord});");
         }
         if (hasFixedMemWrites)
         {
