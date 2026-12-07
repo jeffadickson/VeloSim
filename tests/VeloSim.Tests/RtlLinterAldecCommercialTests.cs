@@ -633,14 +633,14 @@ public sealed class RtlLinterAldecCommercialTests
             Assert.That(await File.ReadAllTextAsync(cdcOut), Does.Contain("clk_b"));
             Assert.That(await File.ReadAllTextAsync(svaOut), Does.Contain("module bridge_chk;"));
 
-            // Also verify --list-rules --json exposes all 45 rules with phase and standards
+            // Also verify --list-rules --json exposes all 49 rules with phase and standards
             using var rulesOut = new StringWriter();
             using var rulesErr = new StringWriter();
             int listRc = await ToolCli.RunAsync(["lint", "--list-rules", "--json"], rulesOut, rulesErr);
             Assert.That(listRc, Is.EqualTo(0));
             using var rulesDoc = JsonDocument.Parse(rulesOut.ToString());
             var rulesArr = rulesDoc.RootElement.GetProperty("rules");
-            Assert.That(rulesArr.GetArrayLength(), Is.EqualTo(45));
+            Assert.That(rulesArr.GetArrayLength(), Is.EqualTo(49));
             Assert.That(rulesArr.EnumerateArray().Any(r => r.GetProperty("code").GetString() == "CDCUNSYNC" && r.GetProperty("phase").GetString() == "cdc"), Is.True);
             Assert.That(rulesArr.EnumerateArray().Any(r => r.GetProperty("code").GetString() == "FSMDEADLOCK" && r.GetProperty("phase").GetString() == "fsm"), Is.True);
         }

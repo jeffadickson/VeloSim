@@ -183,7 +183,7 @@ public sealed partial class SlangLinter(IProcessRunner? runner = null)
             throw new ArgumentException("At least one SystemVerilog source file is required.", nameof(sourceFiles));
 
         string slang = SlangAstLowerer.ResolveSlangExecutable(slangExecutable);
-        bool tryIrLower = !opts.SlangOnly && !string.IsNullOrWhiteSpace(top);
+        bool tryIrLower = !opts.SlangOnly;
         string workDir = Path.Combine(Path.GetTempPath(), "velosim-lint-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
 

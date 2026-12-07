@@ -153,7 +153,8 @@ public sealed record LintRuleParameters(
     bool AllowLiteralWidthExpand = false,
     int? MaxSignalWidth = null,
     int? MaxMemoryDepth = null,
-    LintNamingConfig? Naming = null)
+    LintNamingConfig? Naming = null,
+    int MinSyncStages = 2)
 {
     public static LintRuleParameters Default { get; } = new();
 
@@ -165,6 +166,8 @@ public sealed record LintRuleParameters(
             throw new ArgumentException("params.max_signal_width must be between 1 and 4096.");
         if (MaxMemoryDepth is <= 0 or > 16_777_216)
             throw new ArgumentException("params.max_memory_depth must be between 1 and 16777216.");
+        if (MinSyncStages is < 1 or > 8)
+            throw new ArgumentException("params.min_sync_stages must be between 1 and 8.");
         Naming?.Validate();
     }
 }
@@ -232,7 +235,8 @@ public static class LintProfiles
     {
         "LATCH", "UNOPTFLAT", "MULTIDRIVEN", "BLKANDNBLK", "CLKCOMB", "ASSIGNIN",
         "DIVZERO", "INFLOOP", "WIDTHTRUNC", "BLKSEQ", "CASEX", "CASEWITHX",
-        "CASEINCOMPLETE", "SYNCASYNCNET", "RESETCONSIST", "CDCUNSYNC", "RDCUNSYNC"
+        "CASEINCOMPLETE", "SYNCASYNCNET", "RESETCONSIST", "CDCUNSYNC", "CDCRECONV",
+        "CDCMULTICLK", "RDCUNSYNC"
     };
 
     private static readonly HashSet<string> FourStateErrorRules = new(StringComparer.OrdinalIgnoreCase)
@@ -247,7 +251,8 @@ public static class LintProfiles
         "INFLOOP", "DIVZERO", "SHIFTOVF", "UNDRIVEN", "WIDTHTRUNC", "BLKSEQ",
         "CASEINCOMPLETE", "CASEOVERLAP", "CASEX", "CASEWITHX", "SELRANGE",
         "SYNCASYNCNET", "RESETCONSIST", "FSMUNREACH", "FSMDEADLOCK", "FSMNORESET",
-        "FSMRECOVERY", "CDCUNSYNC", "RDCUNSYNC", "DFTCLKCTRL", "DFTRSTCTRL"
+        "FSMRECOVERY", "CDCUNSYNC", "CDCRECONV", "CDCFANOUT", "CDCMULTICLK",
+        "RDCUNSYNC", "DFTCLKCTRL", "DFTRSTCTRL"
     };
 
     // Aldec ALINT-PRO / Questa STARC ASIC design guideline compliance pack
@@ -256,7 +261,7 @@ public static class LintProfiles
         "LATCH", "UNOPTFLAT", "MULTIDRIVEN", "BLKANDNBLK", "CLKCOMB", "ASSIGNIN",
         "INFLOOP", "DIVZERO", "WIDTHTRUNC", "BLKSEQ", "CASEINCOMPLETE", "CASEOVERLAP",
         "CASEX", "CASEWITHX", "SYNCASYNCNET", "RESETCONSIST", "FSMUNREACH",
-        "FSMDEADLOCK", "FSMRECOVERY", "CDCUNSYNC", "DFTCLKCTRL"
+        "FSMDEADLOCK", "FSMRECOVERY", "CDCUNSYNC", "CDCRECONV", "CDCMULTICLK", "DFTCLKCTRL"
     };
 
     // Questa / Ascent ISO-26262 automotive functional-safety compliance pack
@@ -266,7 +271,8 @@ public static class LintProfiles
         "INFLOOP", "DIVZERO", "SHIFTOVF", "UNDRIVEN", "WIDTHTRUNC", "BLKSEQ",
         "CASEINCOMPLETE", "CASEOVERLAP", "CASEX", "CASEWITHX", "SELRANGE",
         "FOURSTATE", "RACEWW", "RACERW", "SYNCASYNCNET", "RESETCONSIST",
-        "FSMUNREACH", "FSMDEADLOCK", "FSMNORESET", "FSMRECOVERY", "CDCUNSYNC", "RDCUNSYNC"
+        "FSMUNREACH", "FSMDEADLOCK", "FSMNORESET", "FSMRECOVERY", "CDCUNSYNC",
+        "CDCRECONV", "CDCFANOUT", "CDCMULTICLK", "RDCUNSYNC"
     };
 
     // Real Intent Ascent Lint / OpenTitan lowRISC Verilog Coding Style compliance pack
@@ -274,7 +280,8 @@ public static class LintProfiles
     {
         "LATCH", "UNOPTFLAT", "MULTIDRIVEN", "BLKANDNBLK", "CLKCOMB", "ASSIGNIN",
         "INFLOOP", "DIVZERO", "WIDTHTRUNC", "BLKSEQ", "CASEINCOMPLETE", "CASEOVERLAP",
-        "CASEX", "CASEWITHX", "SIGNCOMPARE", "FSMRECOVERY", "CDCUNSYNC", "RDCUNSYNC"
+        "CASEX", "CASEWITHX", "SIGNCOMPARE", "FSMRECOVERY", "CDCUNSYNC",
+        "CDCRECONV", "CDCMULTICLK", "RDCUNSYNC"
     };
 
     public static LintProfile Parse(string text) => text.Trim().ToLowerInvariant() switch
@@ -411,7 +418,8 @@ public sealed record LintConfig(
                 AllowLiteralWidthExpand: pr.AllowLiteralWidthExpand ?? false,
                 MaxSignalWidth: pr.MaxSignalWidth,
                 MaxMemoryDepth: pr.MaxMemoryDepth,
-                Naming: naming);
+                Naming: naming,
+                MinSyncStages: pr.MinSyncStages ?? LintRuleParameters.Default.MinSyncStages);
             parameters.Validate();
         }
 

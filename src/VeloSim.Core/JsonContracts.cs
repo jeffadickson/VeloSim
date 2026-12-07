@@ -30,7 +30,7 @@ internal sealed record CdcDumpContract(string Schema, ClockDomainContract[] Cloc
 internal sealed record LintReportContract(string Schema, string Status, string Profile, bool Wall, bool WarningsAsErrors, int ErrorCount, int WarningCount, int InfoCount, int WaivedCount, int BaselinedCount, LintQualityContract Quality, string? StoppedAtPhase, LintDiagnosticContract[] Diagnostics, FsmSummaryContract[]? Fsms = null, CdcCrossingContract[]? CdcCrossings = null);
 
 internal sealed record LintNamingConfigContract(string? SignalPattern, string? InputPattern, string? OutputPattern, string? InternalPattern, string? MemoryPattern, string? ClockPattern, string? ResetPattern);
-internal sealed record LintRuleParamsContract(int? MaxIfDepth, string[]? UnusedIgnorePatterns, bool? AllowLiteralWidthExpand, int? MaxSignalWidth, int? MaxMemoryDepth, LintNamingConfigContract? Naming);
+internal sealed record LintRuleParamsContract(int? MaxIfDepth, string[]? UnusedIgnorePatterns, bool? AllowLiteralWidthExpand, int? MaxSignalWidth, int? MaxMemoryDepth, LintNamingConfigContract? Naming, int? MinSyncStages = null);
 internal sealed record LintWaiverContract(string? Id, string Code, string? File, string? Signal, string? Context, string? Message, string? Reason, string? Owner, string? Expires);
 internal sealed record LintConfigContract(string? Schema, string? Profile, bool? WarningsAsErrors, bool? WarnUnusedWaivers, string? SlangWaiverFile, string? SdcFile, string[]? Phases, bool? StopOnPhaseError, Dictionary<string, string>? Rules, Dictionary<string, string>? Annotations, LintRuleParamsContract? Params, LintWaiverContract[]? Waivers, string[]? RuleScripts = null, long? CameoMaxSteps = null, Dictionary<string, string>? CameoParams = null);
 

@@ -324,7 +324,7 @@ public sealed class CameoLintRulesTests
                 Assert.That(outW.ToString(), Does.Contain("error:"));
             }
 
-            // 3. --list-rules --rules <pack> --json exposes 45 built-in + 1 Cameo = 46 rules
+            // 3. --list-rules --rules <pack> --json exposes 49 built-in + 1 Cameo = 50 rules
             using (var outW = new StringWriter())
             using (var errW = new StringWriter())
             {
@@ -332,7 +332,7 @@ public sealed class CameoLintRulesTests
                 Assert.That(rc, Is.EqualTo(0));
                 using var doc = JsonDocument.Parse(outW.ToString());
                 var arr = doc.RootElement.GetProperty("rules");
-                Assert.That(arr.GetArrayLength(), Is.EqualTo(46));
+                Assert.That(arr.GetArrayLength(), Is.EqualTo(50));
                 Assert.That(arr.EnumerateArray().Any(r => r.GetProperty("code").GetString() == "TEAM_NO_WIDE_SIG"), Is.True);
             }
 

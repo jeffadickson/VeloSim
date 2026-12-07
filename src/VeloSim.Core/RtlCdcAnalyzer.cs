@@ -55,6 +55,15 @@ public sealed record CdcAnalysisResult(
                 sb.AppendLine($"  a_{propName}: assert property ({propName})");
                 sb.AppendLine($"    else $error(\"[VELOSIM-CDC] Crossing stability violation: {c.SourceSignal} ({c.SourceDomain}) -> {c.DestinationSignal} ({c.DestinationDomain})\");");
             }
+            else if (c.Kind == "CDC_EDGE")
+            {
+                var (edgeKw, clkSig) = ParseClockEdgeDomain(c.DestinationDomain);
+                sb.AppendLine($"  property {propName};");
+                sb.AppendLine($"    @({edgeKw} {clkSig}) $changed({c.SourceSignal}) |-> !$isunknown({c.DestinationSignal});");
+                sb.AppendLine("  endproperty");
+                sb.AppendLine($"  a_{propName}: assert property ({propName})");
+                sb.AppendLine($"    else $error(\"[VELOSIM-CDC-EDGE] Mixed-edge half-cycle violation: {c.SourceSignal} ({c.SourceDomain}) -> {c.DestinationSignal} ({c.DestinationDomain})\");");
+            }
             else
             {
                 sb.AppendLine($"  property {propName};");
@@ -69,6 +78,20 @@ public sealed record CdcAnalysisResult(
         return sb.ToString();
     }
 
+    private static (string Edge, string Clock) ParseClockEdgeDomain(string domain)
+    {
+        int lp = domain.IndexOf('(');
+        int rp = domain.LastIndexOf(')');
+        if (lp > 0 && rp > lp + 1)
+        {
+            string clk = domain[..lp];
+            string edge = domain[(lp + 1)..rp];
+            if (edge is "posedge" or "negedge")
+                return (edge, clk);
+        }
+        return ("posedge", domain);
+    }
+
     private static string SanitizeId(string name)
     {
         var sb = new StringBuilder(name.Length);
@@ -79,37 +102,95 @@ public sealed record CdcAnalysisResult(
 }
 
 /// <summary>
-/// Pure C# clock/reset auto-detector, structural CDC/RDC analyzer, 2-FF synchronizer recognizer,
-/// DFT clock/reset controllability checker, and SDC constraint auditor (inspired by Aldec ALINT-PRO
-/// <c>ALDEC_CDC</c>, Questa CDC/Lint, and VC SpyGlass).
+/// Pure C# clock/reset auto-detector, structural CDC/RDC analyzer, 2-FF and shift-register synchronizer recognizer,
+/// reconvergence/fanout/multi-clock/mixed-edge detector, DFT clock/reset controllability checker, and SDC constraint
+/// auditor (inspired by Aldec ALINT-PRO <c>ALDEC_CDC</c>, Questa CDC/Lint, and VC SpyGlass).
 /// </summary>
 public static class RtlCdcAnalyzer
 {
     private const int MaxDepth = 64;
 
+    private sealed record ShiftRegMatch(string SourceSignal, int Stages, int FinalStageBit);
+
     private sealed record SeqTransfer(
         string Destination,
+        int? TargetBitIndex,
         string ClockDomain,
+        string ClockEdge,
         string? ResetDomain,
         string? DirectSourceRef,
+        int? DirectSourceBitIndex,
+        ShiftRegMatch? ShiftRegister,
+        HashSet<string> DataReads,
+        HashSet<string> ControlReads,
         HashSet<string> AllSourceReads,
-        string Context);
+        string Context,
+        JsonElement ValueExpr);
+
+    private sealed record SyncOrigin(string LaunchSignal, string SourceDomain, string SyncKey, string DestDomain);
+
+    private sealed class ExternalBitReads
+    {
+        public HashSet<string> WholeWordReads { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, HashSet<int>> BitReads { get; } = new(StringComparer.Ordinal);
+
+        public void AddWholeWord(string sig) => WholeWordReads.Add(sig);
+
+        public void AddBit(string sig, int bit)
+        {
+            if (!BitReads.TryGetValue(sig, out var set))
+            {
+                set = [];
+                BitReads[sig] = set;
+            }
+            set.Add(bit);
+        }
+
+        public bool HasUnsafeTap(string sig, int allowedFinalBit)
+        {
+            if (WholeWordReads.Contains(sig)) return true;
+            if (BitReads.TryGetValue(sig, out var bits))
+            {
+                foreach (int b in bits)
+                    if (b != allowedFinalBit) return true;
+            }
+            return false;
+        }
+    }
 
     public static CdcAnalysisResult Analyze(
         JsonElement root,
         IReadOnlyDictionary<string, (int Width, string Direction)> signals,
         SdcConstraints? sdc,
         bool hasExplicitSdc,
-        string? sourceFile)
+        string? sourceFile,
+        int minSyncStages = 2)
     {
         if (root.ValueKind != JsonValueKind.Object)
             return CdcAnalysisResult.Empty;
+
+        minSyncStages = Math.Clamp(minSyncStages, 1, 8);
 
         var diagnostics = new List<LintDiagnostic>();
         var detectedClocks = new HashSet<string>(StringComparer.Ordinal);
         var detectedResets = new HashSet<string>(StringComparer.Ordinal);
         var asyncResets = new HashSet<string>(StringComparer.Ordinal);
         var transfers = new List<SeqTransfer>();
+
+        // Extract memory widths/depths so cross-domain RAM/FIFO accesses report accurate bit width
+        var memories = new Dictionary<string, (int Width, int Depth)>(StringComparer.Ordinal);
+        if (root.TryGetProperty("memories", out var memsEl) && memsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var mem in memsEl.EnumerateArray())
+            {
+                if (mem.ValueKind != JsonValueKind.Object) continue;
+                string? mName = TryString(mem, "name");
+                if (string.IsNullOrEmpty(mName)) continue;
+                int mWidth = mem.TryGetProperty("width", out var mw) && mw.TryGetInt32(out int wv) && wv > 0 ? wv : 1;
+                int mDepth = mem.TryGetProperty("depth", out var md) && md.TryGetInt32(out int dv) && dv > 0 ? dv : 1;
+                memories[mName] = (mWidth, mDepth);
+            }
+        }
 
         string? rootClock = root.TryGetProperty("clock", out var rcEl) && rcEl.ValueKind == JsonValueKind.String ? rcEl.GetString() : null;
         if (!string.IsNullOrEmpty(rootClock))
@@ -121,21 +202,29 @@ public static class RtlCdcAnalyzer
             foreach (var (proc, ctx) in EnumerateProcesses(bodyEl))
             {
                 string? procClock = rootClock;
+                string procEdge = "posedge";
                 string? procReset = null;
 
                 if (TryString(proc, "kind") == "process" && proc.TryGetProperty("events", out var evs) && evs.ValueKind == JsonValueKind.Array)
                 {
-                    var evList = new List<string>();
+                    var evList = new List<(string Signal, string Edge)>();
                     foreach (var ev in evs.EnumerateArray())
-                        if (TryString(ev, "signal") is { Length: > 0 } es) evList.Add(es);
+                    {
+                        if (TryString(ev, "signal") is { Length: > 0 } es)
+                        {
+                            string edge = TryString(ev, "edge") is "negedge" ? "negedge" : "posedge";
+                            evList.Add((es, edge));
+                        }
+                    }
                     if (evList.Count > 0)
                     {
-                        procClock = evList[0];
+                        procClock = evList[0].Signal;
+                        procEdge = evList[0].Edge;
                         detectedClocks.Add(procClock);
                     }
                     for (int i = 1; i < evList.Count; i++)
                     {
-                        procReset = evList[i];
+                        procReset = evList[i].Signal;
                         detectedResets.Add(procReset);
                         asyncResets.Add(procReset);
                     }
@@ -151,7 +240,8 @@ public static class RtlCdcAnalyzer
                     if (procReset is not null) detectedResets.Add(procReset);
                 }
 
-                CollectSequentialTransfers(stmtBody, procClock, procReset, ctx, transfers, 0);
+                var emptyControl = new HashSet<string>(StringComparer.Ordinal);
+                CollectSequentialTransfers(stmtBody, procClock, procEdge, procReset, ctx, emptyControl, signals, transfers, 0);
             }
         }
 
@@ -220,8 +310,10 @@ public static class RtlCdcAnalyzer
             }
         }
 
-        // 4. Build owning clock & reset domain maps for sequential flops
+        // 4. Build owning clock, edge, and reset domain maps for sequential flops/memories
         var flopClock = new Dictionary<string, string>(StringComparer.Ordinal);
+        var flopClocks = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var flopClockEdges = new Dictionary<string, HashSet<(string Clock, string Edge)>>(StringComparer.Ordinal);
         var flopReset = new Dictionary<string, string>(StringComparer.Ordinal);
         var domainSignals = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
 
@@ -231,6 +323,20 @@ public static class RtlCdcAnalyzer
         foreach (var tr in transfers)
         {
             flopClock.TryAdd(tr.Destination, tr.ClockDomain);
+            if (!flopClocks.TryGetValue(tr.Destination, out var clkSet))
+            {
+                clkSet = new HashSet<string>(StringComparer.Ordinal);
+                flopClocks[tr.Destination] = clkSet;
+            }
+            clkSet.Add(tr.ClockDomain);
+
+            if (!flopClockEdges.TryGetValue(tr.Destination, out var edgeSet))
+            {
+                edgeSet = [];
+                flopClockEdges[tr.Destination] = edgeSet;
+            }
+            edgeSet.Add((tr.ClockDomain, tr.ClockEdge));
+
             if (tr.ResetDomain is not null) flopReset.TryAdd(tr.Destination, tr.ResetDomain);
             if (!domainSignals.TryGetValue(tr.ClockDomain, out var set))
             {
@@ -240,9 +346,60 @@ public static class RtlCdcAnalyzer
             set.Add(tr.Destination);
         }
 
+        // 4b. Multi-clock domain driver check (CDCMULTICLK)
+        foreach (var (dst, clkSet) in flopClocks.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (clkSet.Count < 2) continue;
+            var sortedClks = clkSet.Order(StringComparer.Ordinal).ToArray();
+            bool hasAsyncPair = false;
+            for (int i = 0; i < sortedClks.Length && !hasAsyncPair; i++)
+            {
+                for (int j = i + 1; j < sortedClks.Length; j++)
+                {
+                    if (!effectiveSdc.AreClocksSynchronous(sortedClks[i], sortedClks[j]))
+                    {
+                        hasAsyncPair = true;
+                        break;
+                    }
+                }
+            }
+            if (hasAsyncPair)
+            {
+                string kindWord = memories.ContainsKey(dst) ? "Memory" : "Register";
+                diagnostics.Add(new LintDiagnostic(
+                    "CDCMULTICLK",
+                    LintSeverity.Warning,
+                    $"{kindWord} '{dst}' is driven sequentially from multiple asynchronous clock domains ({string.Join(", ", sortedClks)}); keep each state element in a single clock domain.",
+                    "cdc",
+                    new LintLocation(sourceFile, null, null, dst, "cdc")));
+            }
+        }
+
         // 5. Propagate domains through combinational/continuous cones via worklist (comb_sig -> source flops)
         var combDependencies = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        CollectCombinationalDependencies(root, combDependencies);
+        var externalReads = new ExternalBitReads();
+        CollectCombinationalDependencies(root, combDependencies, externalReads);
+
+        // Also record external bit/word reads from sequential transfers (excluding self-shift synchronizer reads)
+        foreach (var tr in transfers)
+        {
+            bool isSelfBitShift = tr.TargetBitIndex is int dstBit &&
+                                  tr.DirectSourceRef == tr.Destination &&
+                                  tr.DirectSourceBitIndex is int srcBit &&
+                                  Math.Abs(dstBit - srcBit) == 1 &&
+                                  !HasNonResetControl(tr, detectedClocks, detectedResets);
+            if (tr.ShiftRegister is not null && !HasNonResetControl(tr, detectedClocks, detectedResets))
+            {
+                // Skip self-shift reads of tr.Destination, but record all other reads in ValueExpr
+                CollectExternalBitReads(tr.ValueExpr, externalReads, skipSignal: tr.Destination, 0);
+            }
+            else if (!isSelfBitShift)
+            {
+                CollectExternalBitReads(tr.ValueExpr, externalReads, skipSignal: null, 0);
+            }
+            foreach (string cr in tr.ControlReads)
+                externalReads.AddWholeWord(cr);
+        }
 
         var signalSourceFlops = new Dictionary<string, HashSet<string>>(flopClock.Count + combDependencies.Count, StringComparer.Ordinal);
         var reverseComb = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -302,8 +459,9 @@ public static class RtlCdcAnalyzer
             }
         }
 
-        // 6. Track consumers of each flop (for 2-FF synchronizer chain recognition)
+        // 6. Track consumers of each flop (for N-FF synchronizer chain recognition) and bit-indexed transfers
         var flopConsumers = new Dictionary<string, List<SeqTransfer>>(StringComparer.Ordinal);
+        var bitIndexedTransfers = new Dictionary<(string Signal, string Clock), Dictionary<int, List<SeqTransfer>>>();
         foreach (var tr in transfers)
         {
             foreach (string r in tr.AllSourceReads)
@@ -315,14 +473,33 @@ public static class RtlCdcAnalyzer
                 }
                 list.Add(tr);
             }
+
+            if (tr.TargetBitIndex is int tb)
+            {
+                var key = (tr.Destination, tr.ClockDomain);
+                if (!bitIndexedTransfers.TryGetValue(key, out var byBit))
+                {
+                    byBit = [];
+                    bitIndexedTransfers[key] = byBit;
+                }
+                if (!byBit.TryGetValue(tb, out var bitList))
+                {
+                    bitList = [];
+                    byBit[tb] = bitList;
+                }
+                bitList.Add(tr);
+            }
         }
 
-        // 7. Detect CDC and RDC crossings
+        // 7. Detect CDC, Mixed-Edge CDC, and RDC crossings
         var crossings = new List<CdcCrossingInfo>();
         var seenCrossing = new HashSet<(string Kind, string Launch, string SrcDom, string Dst, string DstDom)>();
+        var syncOriginsBySignal = new Dictionary<string, HashSet<SyncOrigin>>(StringComparer.Ordinal);
 
         foreach (var tr in transfers)
         {
+            bool hasNonResetControl = HasNonResetControl(tr, detectedClocks, detectedResets);
+
             foreach (string readSig in tr.AllSourceReads)
             {
                 // Ignore self-reads and clock/reset control reads
@@ -332,40 +509,145 @@ public static class RtlCdcAnalyzer
                 if (!signalSourceFlops.TryGetValue(readSig, out var launchFlops))
                     continue;
 
-                bool isDirectFlopRead = tr.DirectSourceRef == readSig && flopClock.ContainsKey(readSig);
+                bool isControlOnlyRead = tr.ControlReads.Contains(readSig) && !tr.DataReads.Contains(readSig);
+                bool isDirectFlopRead = !hasNonResetControl &&
+                                        !isControlOnlyRead &&
+                                        tr.TargetBitIndex is null &&
+                                        tr.DirectSourceRef == readSig &&
+                                        tr.DirectSourceBitIndex is null &&
+                                        flopClock.ContainsKey(readSig);
 
                 foreach (string launch in launchFlops)
                 {
                     if (launch == tr.Destination) continue;
-                    string launchClk = flopClock[launch];
-                    int width = signals.TryGetValue(launch, out var sInfo) ? sInfo.Width : 1;
+                    int width = signals.TryGetValue(launch, out var sInfo)
+                        ? sInfo.Width
+                        : memories.TryGetValue(launch, out var mInfo) ? mInfo.Width : 1;
+                    bool isMemoryCrossing = memories.ContainsKey(launch) || memories.ContainsKey(tr.Destination);
 
-                    // CDC check: launch clock != capture clock
-                    if (!effectiveSdc.AreClocksSynchronous(launchClk, tr.ClockDomain))
+                    // Check against all clock/edge pairs driving 'launch'
+                    foreach (var (launchClk, launchEdge) in flopClockEdges[launch].OrderBy(e => e.Clock, StringComparer.Ordinal).ThenBy(e => e.Edge, StringComparer.Ordinal))
                     {
-                        if (!seenCrossing.Add(("CDC", launch, launchClk, tr.Destination, tr.ClockDomain))) continue;
-
-                        bool isFalsePath = effectiveSdc.IsFalsePath(launch, launchClk, tr.Destination, tr.ClockDomain);
-                        int syncStages = isDirectFlopRead && width == 1
-                            ? CountSynchronizerStages(tr.Destination, tr.ClockDomain, flopConsumers, combReadSignals, signals)
-                            : 0;
-                        bool synchronized = syncStages >= 2;
-
-                        crossings.Add(new CdcCrossingInfo(
-                            "CDC", launch, launchClk, tr.Destination, tr.ClockDomain, width, synchronized, syncStages, isFalsePath, tr.Context));
-
-                        if (!synchronized && !isFalsePath)
+                        // 7a. Asynchronous CDC check: launch clock != capture clock (and not SDC-synchronous)
+                        if (!effectiveSdc.AreClocksSynchronous(launchClk, tr.ClockDomain))
                         {
-                            string detail = width > 1
-                                ? $"Unsynchronized {width}-bit multi-bit bus CDC crossing from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); multi-bit buses require Gray coding, handshake, or async FIFO."
-                                : !isDirectFlopRead
-                                    ? $"Combinational logic detected on CDC path from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); register before crossing and add a 2-FF synchronizer."
-                                    : $"Unsynchronized CDC crossing from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); add a 2-FF synchronizer or SDC false-path.";
-                            diagnostics.Add(new LintDiagnostic("CDCUNSYNC", LintSeverity.Warning, detail, "cdc", new LintLocation(sourceFile, null, null, tr.Destination, tr.Context)));
+                            if (!seenCrossing.Add(("CDC", launch, launchClk, tr.Destination, tr.ClockDomain))) continue;
+
+                            bool isFalsePath = effectiveSdc.IsFalsePath(launch, launchClk, tr.Destination, tr.ClockDomain);
+                            int syncStages = 0;
+                            string? syncTerminalFlop = null;
+                            bool unsafeShiftTap = false;
+
+                            if (!isMemoryCrossing && width == 1 && !hasNonResetControl && !isControlOnlyRead)
+                            {
+                                if (isDirectFlopRead)
+                                {
+                                    (syncStages, syncTerminalFlop) = CountSynchronizerStages(
+                                        tr.Destination, tr.ClockDomain, flopConsumers, combReadSignals, signals, detectedClocks, detectedResets);
+                                }
+                                else if (tr.ShiftRegister is { } sr && sr.SourceSignal == readSig && readSig == launch)
+                                {
+                                    if (externalReads.HasUnsafeTap(tr.Destination, sr.FinalStageBit))
+                                    {
+                                        syncStages = 1;
+                                        unsafeShiftTap = true;
+                                    }
+                                    else
+                                    {
+                                        syncStages = sr.Stages;
+                                        syncTerminalFlop = tr.Destination;
+                                    }
+                                }
+                                else if (tr.TargetBitIndex is int startBit &&
+                                         tr.DirectSourceRef == readSig &&
+                                         tr.DirectSourceBitIndex is null &&
+                                         readSig == launch &&
+                                         signals.TryGetValue(tr.Destination, out var dstBitInfo) &&
+                                         dstBitInfo.Width >= 2 &&
+                                         dstBitInfo.Direction != "output")
+                                {
+                                    (syncStages, int finalBit, unsafeShiftTap) = CountBitIndexedSynchronizerStages(
+                                        tr.Destination, tr.ClockDomain, startBit, dstBitInfo.Width,
+                                        bitIndexedTransfers, externalReads, detectedClocks, detectedResets);
+                                    if (syncStages >= 2 && !unsafeShiftTap)
+                                        syncTerminalFlop = tr.Destination;
+                                }
+                            }
+
+                            bool synchronized = syncStages >= minSyncStages;
+
+                            crossings.Add(new CdcCrossingInfo(
+                                "CDC", launch, launchClk, tr.Destination, tr.ClockDomain, width, synchronized, syncStages, isFalsePath, tr.Context));
+
+                            if (synchronized && !isFalsePath && syncTerminalFlop is not null)
+                            {
+                                if (!syncOriginsBySignal.TryGetValue(syncTerminalFlop, out var origins))
+                                {
+                                    origins = [];
+                                    syncOriginsBySignal[syncTerminalFlop] = origins;
+                                }
+                                origins.Add(new SyncOrigin(launch, launchClk, syncTerminalFlop, tr.ClockDomain));
+                            }
+
+                            if (!synchronized && !isFalsePath)
+                            {
+                                string detail;
+                                if (isControlOnlyRead)
+                                {
+                                    detail = $"Control-path CDC crossing: signal '{launch}' (clock '{launchClk}') gates/indexes sequential update of '{tr.Destination}' (clock '{tr.ClockDomain}') without synchronization; synchronize control signals before crossing clock domains.";
+                                }
+                                else if (isMemoryCrossing)
+                                {
+                                    detail = $"Unsynchronized {width}-bit cross-domain memory access from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); synchronize FIFO pointers (Gray code) or declare an SDC false-path.";
+                                }
+                                else if (unsafeShiftTap)
+                                {
+                                    detail = $"Metastable intermediate stage of shift-register synchronizer '{tr.Destination}' (from '{launch}', clock '{launchClk}' -> '{tr.ClockDomain}') is read externally; read only the final synchronizer stage bit.";
+                                }
+                                else if (syncStages >= 2 && syncStages < minSyncStages)
+                                {
+                                    detail = $"Insufficient synchronizer depth ({syncStages} stage(s), minimum required is {minSyncStages}) on CDC crossing from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}').";
+                                }
+                                else if (width > 1)
+                                {
+                                    detail = $"Unsynchronized {width}-bit multi-bit bus CDC crossing from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); multi-bit buses require Gray coding, handshake, or async FIFO.";
+                                }
+                                else if (!isDirectFlopRead)
+                                {
+                                    detail = $"Combinational logic detected on CDC path from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); register before crossing and add a {minSyncStages}-FF synchronizer.";
+                                }
+                                else
+                                {
+                                    detail = $"Unsynchronized CDC crossing from '{launch}' (clock '{launchClk}') to '{tr.Destination}' (clock '{tr.ClockDomain}'); add a {minSyncStages}-FF synchronizer or SDC false-path.";
+                                }
+                                diagnostics.Add(new LintDiagnostic("CDCUNSYNC", LintSeverity.Warning, detail, "cdc", new LintLocation(sourceFile, null, null, tr.Destination, tr.Context)));
+                            }
+                        }
+                        // 7b. Mixed-edge same-clock crossing (CDCMIXEDGE): posedge <-> negedge half-cycle path
+                        else if (launchClk.Equals(tr.ClockDomain, StringComparison.Ordinal) &&
+                                 !launchEdge.Equals(tr.ClockEdge, StringComparison.Ordinal))
+                        {
+                            string srcDom = $"{launchClk}({launchEdge})";
+                            string dstDom = $"{tr.ClockDomain}({tr.ClockEdge})";
+                            if (!seenCrossing.Add(("CDC_EDGE", launch, srcDom, tr.Destination, dstDom))) continue;
+
+                            bool isFalsePath = effectiveSdc.IsFalsePath(launch, launchClk, tr.Destination, tr.ClockDomain);
+                            crossings.Add(new CdcCrossingInfo(
+                                "CDC_EDGE", launch, srcDom, tr.Destination, dstDom, width, Synchronized: false, SynchronizerStages: 0, isFalsePath, tr.Context));
+
+                            if (!isFalsePath)
+                            {
+                                diagnostics.Add(new LintDiagnostic(
+                                    "CDCMIXEDGE",
+                                    LintSeverity.Warning,
+                                    $"Mixed-edge half-cycle crossing on clock '{launchClk}' from '{launch}' ({launchEdge}) to '{tr.Destination}' ({tr.ClockEdge}); verify half-cycle timing budget or use a single clock edge.",
+                                    "cdc",
+                                    new LintLocation(sourceFile, null, null, tr.Destination, tr.Context)));
+                            }
                         }
                     }
 
-                    // RDC check: launch reset domain != capture reset domain (when both have explicit distinct resets)
+                    // 7c. RDC check: launch reset domain != capture reset domain (when both have explicit distinct resets)
                     if (flopReset.TryGetValue(launch, out string? launchRst) &&
                         tr.ResetDomain is { Length: > 0 } capRst &&
                         !launchRst.Equals(capRst, StringComparison.Ordinal))
@@ -390,6 +672,126 @@ public static class RtlCdcAnalyzer
             }
         }
 
+        // 8. CDC Fanout / Divergence detection (CDCFANOUT): single async source fanning out to >=2 capture flops in same dest clock
+        foreach (var group in crossings
+            .Where(c => c.Kind == "CDC" && !c.FalsePath)
+            .GroupBy(c => (c.SourceSignal, c.SourceDomain, c.DestinationDomain))
+            .OrderBy(g => g.Key.SourceSignal, StringComparer.Ordinal)
+            .ThenBy(g => g.Key.SourceDomain, StringComparer.Ordinal)
+            .ThenBy(g => g.Key.DestinationDomain, StringComparer.Ordinal))
+        {
+            var dests = group.Select(c => c.DestinationSignal).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (dests.Length >= 2)
+            {
+                diagnostics.Add(new LintDiagnostic(
+                    "CDCFANOUT",
+                    LintSeverity.Warning,
+                    $"CDC fanout/divergence: signal '{group.Key.SourceSignal}' (clock '{group.Key.SourceDomain}') feeds {dests.Length} independent capture registers in clock '{group.Key.DestinationDomain}' ({string.Join(", ", dests)}); synchronize once and fan out the synchronized signal.",
+                    "cdc",
+                    new LintLocation(sourceFile, null, null, group.Key.SourceSignal, "cdc")));
+            }
+        }
+
+        // 9. CDC Reconvergence detection (CDCRECONV): >=2 independently synchronized signals from the same source clock reconverging in dest domain
+        if (syncOriginsBySignal.Count >= 2)
+        {
+            var syncWorklist = new Queue<string>();
+            var inSyncWork = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string sf in syncOriginsBySignal.Keys)
+            {
+                if (reverseComb.TryGetValue(sf, out var deps))
+                {
+                    foreach (string d in deps)
+                        if (inSyncWork.Add(d)) syncWorklist.Enqueue(d);
+                }
+            }
+
+            int syncBudget = Math.Max(64, combDependencies.Count * 32);
+            while (syncWorklist.Count > 0 && syncBudget-- > 0)
+            {
+                string dst = syncWorklist.Dequeue();
+                inSyncWork.Remove(dst);
+                if (!combDependencies.TryGetValue(dst, out var reads)) continue;
+                if (!syncOriginsBySignal.TryGetValue(dst, out var dstSet))
+                {
+                    dstSet = [];
+                    syncOriginsBySignal[dst] = dstSet;
+                }
+                bool changed = false;
+                foreach (string r in reads)
+                {
+                    if (syncOriginsBySignal.TryGetValue(r, out var rSet))
+                    {
+                        foreach (var origin in rSet)
+                            if (dstSet.Add(origin)) changed = true;
+                    }
+                }
+                if (changed && reverseComb.TryGetValue(dst, out var deps))
+                {
+                    foreach (string d in deps)
+                        if (inSyncWork.Add(d)) syncWorklist.Enqueue(d);
+                }
+            }
+
+            var seenReconv = new HashSet<(string Dest, string SrcDomain, string DstDomain)>();
+
+            // Check sequential convergence points in destination clock domains
+            foreach (var tr in transfers)
+            {
+                var reached = new List<SyncOrigin>();
+                foreach (string readSig in tr.AllSourceReads)
+                {
+                    if (readSig == tr.Destination || detectedClocks.Contains(readSig) || detectedResets.Contains(readSig))
+                        continue;
+                    if (syncOriginsBySignal.TryGetValue(readSig, out var origins))
+                    {
+                        foreach (var o in origins)
+                            if (o.DestDomain == tr.ClockDomain)
+                                reached.Add(o);
+                    }
+                }
+
+                foreach (var bySrcDom in reached.GroupBy(o => o.SourceDomain, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    var distinctSyncs = bySrcDom.Select(o => o.SyncKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                    if (distinctSyncs.Length >= 2 && seenReconv.Add((tr.Destination, bySrcDom.Key, tr.ClockDomain)))
+                    {
+                        var srcSigs = bySrcDom.Select(o => o.LaunchSignal).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                        diagnostics.Add(new LintDiagnostic(
+                            "CDCRECONV",
+                            LintSeverity.Warning,
+                            $"CDC reconvergence at '{tr.Destination}' (clock '{tr.ClockDomain}'): {distinctSyncs.Length} independently synchronized signals from clock '{bySrcDom.Key}' ({string.Join(", ", srcSigs)} via {string.Join(", ", distinctSyncs)}) reconverge; synchronizer ±1-cycle skew can cause transient data incoherency.",
+                            "cdc",
+                            new LintLocation(sourceFile, null, null, tr.Destination, tr.Context)));
+                    }
+                }
+            }
+
+            // Check combinational primary output convergence points
+            foreach (var (sig, info) in signals.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                if (info.Direction != "output" || flopClock.ContainsKey(sig)) continue;
+                if (!syncOriginsBySignal.TryGetValue(sig, out var origins)) continue;
+                foreach (var byDomain in origins
+                    .GroupBy(o => (o.SourceDomain, o.DestDomain))
+                    .OrderBy(g => g.Key.SourceDomain, StringComparer.Ordinal)
+                    .ThenBy(g => g.Key.DestDomain, StringComparer.Ordinal))
+                {
+                    var distinctSyncs = byDomain.Select(o => o.SyncKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                    if (distinctSyncs.Length >= 2 && seenReconv.Add((sig, byDomain.Key.SourceDomain, byDomain.Key.DestDomain)))
+                    {
+                        var srcSigs = byDomain.Select(o => o.LaunchSignal).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                        diagnostics.Add(new LintDiagnostic(
+                            "CDCRECONV",
+                            LintSeverity.Warning,
+                            $"CDC reconvergence at combinational output '{sig}': {distinctSyncs.Length} independently synchronized signals from clock '{byDomain.Key.SourceDomain}' to '{byDomain.Key.DestDomain}' ({string.Join(", ", srcSigs)} via {string.Join(", ", distinctSyncs)}) reconverge; synchronizer ±1-cycle skew can cause glitches/incoherency.",
+                            "cdc",
+                            new LintLocation(sourceFile, null, null, sig, "continuous")));
+                    }
+                }
+            }
+        }
+
         var domainInfos = detectedClocks.Order(StringComparer.Ordinal)
             .Select(clk => new ClockDomainInfo(
                 clk,
@@ -405,31 +807,109 @@ public static class RtlCdcAnalyzer
             diagnostics.AsReadOnly());
     }
 
-    private static int CountSynchronizerStages(
+    private static bool HasNonResetControl(SeqTransfer tr, HashSet<string> clocks, HashSet<string> resets)
+    {
+        foreach (string cr in tr.ControlReads)
+        {
+            if (!resets.Contains(cr) && !clocks.Contains(cr))
+                return true;
+        }
+        return false;
+    }
+
+    private static (int Stages, string TerminalFlop) CountSynchronizerStages(
         string stage1Flop,
         string destClock,
         Dictionary<string, List<SeqTransfer>> flopConsumers,
         HashSet<string> combReadSignals,
-        IReadOnlyDictionary<string, (int Width, string Direction)> signals)
+        IReadOnlyDictionary<string, (int Width, string Direction)> signals,
+        HashSet<string> clocks,
+        HashSet<string> resets)
     {
         // Stage 1 must be an internal flop (not directly exposed as output or read by combinational logic)
-        if (combReadSignals.Contains(stage1Flop)) return 1;
-        if (signals.TryGetValue(stage1Flop, out var s1Info) && s1Info.Direction == "output") return 1;
+        if (combReadSignals.Contains(stage1Flop)) return (1, stage1Flop);
+        if (signals.TryGetValue(stage1Flop, out var s1Info) && s1Info.Direction == "output") return (1, stage1Flop);
 
         int stages = 1;
         string cur = stage1Flop;
+        var visited = new HashSet<string>(StringComparer.Ordinal) { cur };
+
         for (int depth = 0; depth < 8; depth++)
         {
+            // Intermediate stages must not leak to combinational logic or module outputs before the next FF stage
+            if (depth > 0)
+            {
+                if (combReadSignals.Contains(cur)) break;
+                if (signals.TryGetValue(cur, out var cInfo) && cInfo.Direction == "output") break;
+            }
+
             if (!flopConsumers.TryGetValue(cur, out var consumers) || consumers.Count != 1)
                 break;
             var next = consumers[0];
-            if (next.ClockDomain != destClock || next.DirectSourceRef != cur)
+            if (next.ClockDomain != destClock ||
+                next.TargetBitIndex is not null ||
+                next.DirectSourceRef != cur ||
+                next.DirectSourceBitIndex is not null ||
+                HasNonResetControl(next, clocks, resets) ||
+                !visited.Add(next.Destination))
                 break;
+
             stages++;
             cur = next.Destination;
-            if (stages >= 2) break;
         }
-        return stages;
+        return (stages, cur);
+    }
+
+    private static (int Stages, int FinalBit, bool UnsafeTap) CountBitIndexedSynchronizerStages(
+        string sig,
+        string destClock,
+        int startBit,
+        int width,
+        Dictionary<(string Signal, string Clock), Dictionary<int, List<SeqTransfer>>> bitIndexedTransfers,
+        ExternalBitReads externalReads,
+        HashSet<string> clocks,
+        HashSet<string> resets)
+    {
+        if (!bitIndexedTransfers.TryGetValue((sig, destClock), out var byBit))
+            return (1, startBit, false);
+
+        int step = startBit == 0 ? 1 : startBit == width - 1 ? -1 : 0;
+        if (step == 0) return (1, startBit, false);
+
+        int stages = 1;
+        int curBit = startBit;
+        while (true)
+        {
+            int nextBit = curBit + step;
+            if (nextBit < 0 || nextBit >= width) break;
+            if (!byBit.TryGetValue(nextBit, out var bitTransfers)) break;
+
+            // Find a clean direct shift transfer sig[nextBit] <= sig[curBit] (ignoring constant reset transfers)
+            SeqTransfer? shiftTr = null;
+            bool invalid = false;
+            foreach (var bt in bitTransfers)
+            {
+                if (bt.DataReads.Count == 0) continue; // reset constant assignment
+                if (bt.DirectSourceRef == sig && bt.DirectSourceBitIndex == curBit && !HasNonResetControl(bt, clocks, resets))
+                {
+                    if (shiftTr is not null) { invalid = true; break; }
+                    shiftTr = bt;
+                }
+                else
+                {
+                    invalid = true;
+                    break;
+                }
+            }
+            if (invalid || shiftTr is null) break;
+            stages++;
+            curBit = nextBit;
+        }
+
+        if (stages < 2) return (1, curBit, false);
+        if (externalReads.HasUnsafeTap(sig, curBit))
+            return (1, curBit, true);
+        return (stages, curBit, false);
     }
 
     private static IEnumerable<(JsonElement Proc, string Context)> EnumerateProcesses(JsonElement bodyEl)
@@ -481,8 +961,11 @@ public static class RtlCdcAnalyzer
     private static void CollectSequentialTransfers(
         JsonElement stmt,
         string clockDomain,
+        string clockEdge,
         string? resetDomain,
         string context,
+        HashSet<string> enclosingControlReads,
+        IReadOnlyDictionary<string, (int Width, string Direction)> signals,
         List<SeqTransfer> transfers,
         int depth)
     {
@@ -493,37 +976,212 @@ public static class RtlCdcAnalyzer
             case "block":
                 if (stmt.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
                     foreach (var it in items.EnumerateArray())
-                        CollectSequentialTransfers(it, clockDomain, resetDomain, context, transfers, depth + 1);
+                        CollectSequentialTransfers(it, clockDomain, clockEdge, resetDomain, context, enclosingControlReads, signals, transfers, depth + 1);
                 break;
             case "nba":
             case "blocking":
                 if (stmt.TryGetProperty("target", out var tgt) && stmt.TryGetProperty("value", out var val))
                 {
-                    var reads = new HashSet<string>(StringComparer.Ordinal);
-                    CollectExprRefs(val, reads, 0);
-                    string? directRef = TryString(val, "kind") == "ref" ? TryString(val, "name") : null;
+                    var dataReads = new HashSet<string>(StringComparer.Ordinal);
+                    CollectExprRefs(val, dataReads, 0);
+
+                    var ctrlReads = new HashSet<string>(enclosingControlReads, StringComparer.Ordinal);
+                    CollectTargetIndexRefs(tgt, ctrlReads, 0);
+
+                    var allReads = new HashSet<string>(dataReads, StringComparer.Ordinal);
+                    allReads.UnionWith(ctrlReads);
+
+                    string? directRef = null;
+                    int? directSrcBit = null;
+                    if (TryString(val, "kind") == "ref")
+                    {
+                        directRef = TryString(val, "name");
+                    }
+                    else if (TryBitSelectConst(val, out string? bsName, out int bsIdx))
+                    {
+                        directRef = bsName;
+                        directSrcBit = bsIdx;
+                    }
+
+                    int? targetBitIdx = TryBitSelectConst(tgt, out _, out int tb) ? tb : null;
+
                     foreach (string dst in TargetOwners(tgt))
-                        transfers.Add(new SeqTransfer(dst, clockDomain, resetDomain, directRef, reads, context));
+                    {
+                        ShiftRegMatch? srMatch = targetBitIdx is null && TryString(tgt, "kind") == "ref"
+                            ? TryMatchShiftRegisterConcat(dst, val, signals)
+                            : null;
+                        transfers.Add(new SeqTransfer(
+                            dst, targetBitIdx, clockDomain, clockEdge, resetDomain,
+                            directRef, directSrcBit, srMatch, dataReads, ctrlReads, allReads, context, val));
+                    }
                 }
                 break;
             case "if":
-                if (stmt.TryGetProperty("then", out var t)) CollectSequentialTransfers(t, clockDomain, resetDomain, context, transfers, depth + 1);
-                if (stmt.TryGetProperty("else", out var e)) CollectSequentialTransfers(e, clockDomain, resetDomain, context, transfers, depth + 1);
+            {
+                var childControl = new HashSet<string>(enclosingControlReads, StringComparer.Ordinal);
+                if (stmt.TryGetProperty("condition", out var cond))
+                    CollectExprRefs(cond, childControl, 0);
+                if (stmt.TryGetProperty("then", out var t))
+                    CollectSequentialTransfers(t, clockDomain, clockEdge, resetDomain, context, childControl, signals, transfers, depth + 1);
+                if (stmt.TryGetProperty("else", out var e))
+                    CollectSequentialTransfers(e, clockDomain, clockEdge, resetDomain, context, childControl, signals, transfers, depth + 1);
                 break;
+            }
             case "case":
+            {
+                var caseControl = new HashSet<string>(enclosingControlReads, StringComparer.Ordinal);
+                if (stmt.TryGetProperty("value", out var cv)) CollectExprRefs(cv, caseControl, 0);
+                if (stmt.TryGetProperty("condition", out var cc)) CollectExprRefs(cc, caseControl, 0);
                 if (stmt.TryGetProperty("items", out var ci) && ci.ValueKind == JsonValueKind.Array)
+                {
                     foreach (var it in ci.EnumerateArray())
+                    {
+                        var itemControl = new HashSet<string>(caseControl, StringComparer.Ordinal);
+                        if (it.TryGetProperty("match", out var m)) CollectExprRefs(m, itemControl, 0);
+                        if (it.TryGetProperty("matches", out var ms) && ms.ValueKind == JsonValueKind.Array)
+                            foreach (var me in ms.EnumerateArray()) CollectExprRefs(me, itemControl, 0);
                         if (it.TryGetProperty("body", out var b))
-                            CollectSequentialTransfers(b, clockDomain, resetDomain, context, transfers, depth + 1);
+                            CollectSequentialTransfers(b, clockDomain, clockEdge, resetDomain, context, itemControl, signals, transfers, depth + 1);
+                    }
+                }
                 break;
+            }
             case "while":
             case "do":
             case "repeat":
             case "runtime_repeat":
             case "for":
+            {
+                var loopControl = new HashSet<string>(enclosingControlReads, StringComparer.Ordinal);
+                if (stmt.TryGetProperty("condition", out var lc)) CollectExprRefs(lc, loopControl, 0);
+                if (stmt.TryGetProperty("count", out var cnt)) CollectExprRefs(cnt, loopControl, 0);
                 if (stmt.TryGetProperty("body", out var lb))
-                    CollectSequentialTransfers(lb, clockDomain, resetDomain, context, transfers, depth + 1);
+                    CollectSequentialTransfers(lb, clockDomain, clockEdge, resetDomain, context, loopControl, signals, transfers, depth + 1);
                 break;
+            }
+        }
+    }
+
+    private static ShiftRegMatch? TryMatchShiftRegisterConcat(
+        string dst,
+        JsonElement val,
+        IReadOnlyDictionary<string, (int Width, string Direction)> signals)
+    {
+        if (TryString(val, "kind") != "concat") return null;
+        if (!signals.TryGetValue(dst, out var dstInfo) || dstInfo.Width < 2 || dstInfo.Direction == "output")
+            return null;
+
+        int w = dstInfo.Width;
+        var elems = new List<JsonElement>();
+        FlattenConcat(val, elems, 0);
+        if (elems.Count < 2) return null;
+
+        // Pattern 1 (LSB-in): { dst[W-2:0], src } or { dst[W-2], ..., dst[0], src }
+        if (TryString(elems[^1], "kind") == "ref" && TryString(elems[^1], "name") is { Length: > 0 } lsbSrc && lsbSrc != dst)
+        {
+            if (CoversDescendingBits(elems, 0, elems.Count - 1, dst, w - 2, 0))
+                return new ShiftRegMatch(lsbSrc, w, w - 1);
+        }
+
+        // Pattern 2 (MSB-in): { src, dst[W-1:1] } or { src, dst[W-1], ..., dst[1] }
+        if (TryString(elems[0], "kind") == "ref" && TryString(elems[0], "name") is { Length: > 0 } msbSrc && msbSrc != dst)
+        {
+            if (CoversDescendingBits(elems, 1, elems.Count, dst, w - 1, 1))
+                return new ShiftRegMatch(msbSrc, w, 0);
+        }
+
+        return null;
+    }
+
+    private static void FlattenConcat(JsonElement expr, List<JsonElement> output, int depth)
+    {
+        if (depth > MaxDepth || expr.ValueKind != JsonValueKind.Object) return;
+        if (TryString(expr, "kind") == "concat" && expr.TryGetProperty("args", out var args) && args.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in args.EnumerateArray())
+                FlattenConcat(a, output, depth + 1);
+        }
+        else
+        {
+            output.Add(expr);
+        }
+    }
+
+    private static bool CoversDescendingBits(List<JsonElement> elems, int start, int endExclusive, string sig, int expectedHigh, int expectedLow)
+    {
+        int cur = expectedHigh;
+        for (int i = start; i < endExclusive; i++)
+        {
+            var e = elems[i];
+            if (TryBitSelectConst(e, out string? bsSig, out int bit) && bsSig == sig)
+            {
+                if (bit != cur) return false;
+                cur--;
+            }
+            else if (TryString(e, "kind") == "partselect" &&
+                     e.TryGetProperty("value", out var pv) && TryString(pv, "kind") == "ref" && TryString(pv, "name") == sig &&
+                     e.TryGetProperty("left", out var lEl) && lEl.TryGetInt32(out int left) &&
+                     e.TryGetProperty("right", out var rEl) && rEl.TryGetInt32(out int right) &&
+                     left >= right)
+            {
+                if (left != cur) return false;
+                cur = right - 1;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return cur == expectedLow - 1;
+    }
+
+    private static bool TryBitSelectConst(JsonElement expr, out string? sigName, out int bitIndex)
+    {
+        sigName = null;
+        bitIndex = -1;
+        if (expr.ValueKind != JsonValueKind.Object || TryString(expr, "kind") != "bitselect")
+            return false;
+        if (!expr.TryGetProperty("value", out var v) || TryString(v, "kind") != "ref")
+            return false;
+        string? name = TryString(v, "name");
+        if (string.IsNullOrEmpty(name)) return false;
+        if (!expr.TryGetProperty("index", out var idx) || !TryConstInt(idx, out int b) || b < 0)
+            return false;
+        sigName = name;
+        bitIndex = b;
+        return true;
+    }
+
+    private static bool TryConstInt(JsonElement expr, out int value)
+    {
+        value = 0;
+        if (expr.ValueKind != JsonValueKind.Object || TryString(expr, "kind") != "const")
+            return false;
+        string? bits = TryString(expr, "bits");
+        if (string.IsNullOrEmpty(bits) || bits.Length > 30) return false;
+        int acc = 0;
+        foreach (char c in bits)
+        {
+            if (c != '0' && c != '1') return false;
+            acc = (acc << 1) | (c - '0');
+        }
+        value = acc;
+        return true;
+    }
+
+    private static void CollectTargetIndexRefs(JsonElement target, HashSet<string> refs, int depth)
+    {
+        if (depth > MaxDepth || target.ValueKind != JsonValueKind.Object) return;
+        string? kind = TryString(target, "kind");
+        if (kind == "concat" && target.TryGetProperty("args", out var args) && args.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ch in args.EnumerateArray())
+                CollectTargetIndexRefs(ch, refs, depth + 1);
+        }
+        else if (kind is "index" or "bitselect" or "indexedselect")
+        {
+            if (target.TryGetProperty("index", out var idx)) CollectExprRefs(idx, refs, 0);
+            if (target.TryGetProperty("base", out var bs)) CollectExprRefs(bs, refs, 0);
         }
     }
 
@@ -549,7 +1207,10 @@ public static class RtlCdcAnalyzer
             if (stmt.TryGetProperty(f, out var ch)) CollectTimedEventClocks(ch, context, clocks, asyncResets, depth + 1);
     }
 
-    private static void CollectCombinationalDependencies(JsonElement root, Dictionary<string, HashSet<string>> deps)
+    private static void CollectCombinationalDependencies(
+        JsonElement root,
+        Dictionary<string, HashSet<string>> deps,
+        ExternalBitReads externalReads)
     {
         if (root.TryGetProperty("continuous", out var contEl) && contEl.ValueKind == JsonValueKind.Array)
         {
@@ -560,6 +1221,8 @@ public static class RtlCdcAnalyzer
                     !assign.TryGetProperty("value", out var val)) continue;
                 var reads = new HashSet<string>(StringComparer.Ordinal);
                 CollectExprRefs(val, reads, 0);
+                CollectTargetIndexRefs(tgt, reads, 0);
+                CollectExternalBitReads(val, externalReads, skipSignal: null, 0);
                 foreach (string w in TargetOwners(tgt))
                 {
                     if (!deps.TryGetValue(w, out var set)) { set = new HashSet<string>(StringComparer.Ordinal); deps[w] = set; }
@@ -573,7 +1236,7 @@ public static class RtlCdcAnalyzer
             {
                 var reads = new HashSet<string>(StringComparer.Ordinal);
                 var writes = new HashSet<string>(StringComparer.Ordinal);
-                CollectStmtDeps(block, reads, writes, 0);
+                CollectStmtDeps(block, reads, writes, externalReads, 0);
                 foreach (string w in writes)
                 {
                     if (!deps.TryGetValue(w, out var set)) { set = new HashSet<string>(StringComparer.Ordinal); deps[w] = set; }
@@ -583,24 +1246,101 @@ public static class RtlCdcAnalyzer
         }
     }
 
-    private static void CollectStmtDeps(JsonElement stmt, HashSet<string> reads, HashSet<string> writes, int depth)
+    private static void CollectStmtDeps(
+        JsonElement stmt,
+        HashSet<string> reads,
+        HashSet<string> writes,
+        ExternalBitReads externalReads,
+        int depth)
     {
         if (depth > MaxDepth || stmt.ValueKind != JsonValueKind.Object) return;
         string? kind = TryString(stmt, "kind");
-        if (stmt.TryGetProperty("condition", out var c)) CollectExprRefs(c, reads, 0);
-        if (stmt.TryGetProperty("value", out var v)) CollectExprRefs(v, reads, 0);
+        if (stmt.TryGetProperty("condition", out var c))
+        {
+            CollectExprRefs(c, reads, 0);
+            CollectExternalBitReads(c, externalReads, skipSignal: null, 0);
+        }
+        if (stmt.TryGetProperty("value", out var v))
+        {
+            CollectExprRefs(v, reads, 0);
+            CollectExternalBitReads(v, externalReads, skipSignal: null, 0);
+        }
         if (kind is "blocking" or "nba" && stmt.TryGetProperty("target", out var t))
+        {
+            CollectTargetIndexRefs(t, reads, 0);
             foreach (string w in TargetOwners(t)) writes.Add(w);
+        }
         if (stmt.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
         {
             foreach (var it in items.EnumerateArray())
             {
-                if (kind == "case" && it.TryGetProperty("body", out var cb)) CollectStmtDeps(cb, reads, writes, depth + 1);
-                else CollectStmtDeps(it, reads, writes, depth + 1);
+                if (kind == "case" && it.TryGetProperty("body", out var cb)) CollectStmtDeps(cb, reads, writes, externalReads, depth + 1);
+                else CollectStmtDeps(it, reads, writes, externalReads, depth + 1);
             }
         }
         foreach (string f in new[] { "body", "then", "else" })
-            if (stmt.TryGetProperty(f, out var ch)) CollectStmtDeps(ch, reads, writes, depth + 1);
+            if (stmt.TryGetProperty(f, out var ch)) CollectStmtDeps(ch, reads, writes, externalReads, depth + 1);
+    }
+
+    private static void CollectExternalBitReads(JsonElement expr, ExternalBitReads reads, string? skipSignal, int depth)
+    {
+        if (depth > MaxDepth || expr.ValueKind != JsonValueKind.Object) return;
+        string? kind = TryString(expr, "kind");
+
+        if (TryBitSelectConst(expr, out string? bsSig, out int bit))
+        {
+            if (bsSig is not null && bsSig != skipSignal)
+                reads.AddBit(bsSig, bit);
+            return;
+        }
+        if (kind == "partselect" &&
+            expr.TryGetProperty("value", out var pv) && TryString(pv, "kind") == "ref" &&
+            TryString(pv, "name") is { Length: > 0 } psSig &&
+            expr.TryGetProperty("left", out var lEl) && lEl.TryGetInt32(out int left) &&
+            expr.TryGetProperty("right", out var rEl) && rEl.TryGetInt32(out int right) &&
+            left >= right)
+        {
+            if (psSig != skipSignal)
+            {
+                if (left - right < 64)
+                    for (int b = right; b <= left; b++) reads.AddBit(psSig, b);
+                else
+                    reads.AddWholeWord(psSig);
+            }
+            return;
+        }
+        if (kind is "ref" or "size")
+        {
+            if (TryString(expr, "name") is { Length: > 0 } n && n != skipSignal)
+                reads.AddWholeWord(n);
+            return;
+        }
+        if (kind is "past" or "rose" or "fell" or "stable")
+        {
+            if (TryString(expr, "signal") is { Length: > 0 } s && s != skipSignal)
+                reads.AddWholeWord(s);
+            return;
+        }
+        if (kind is "index" or "exists")
+        {
+            if (TryString(expr, "name") is { Length: > 0 } m && m != skipSignal)
+                reads.AddWholeWord(m);
+            if (expr.TryGetProperty("index", out var idx))
+                CollectExternalBitReads(idx, reads, skipSignal, depth + 1);
+            return;
+        }
+        if (kind is "bitselect" or "partselect" or "indexedselect" or "convert")
+        {
+            if (expr.TryGetProperty("value", out var v)) CollectExternalBitReads(v, reads, skipSignal, depth + 1);
+            if (expr.TryGetProperty("index", out var i)) CollectExternalBitReads(i, reads, skipSignal, depth + 1);
+            if (expr.TryGetProperty("base", out var b)) CollectExternalBitReads(b, reads, skipSignal, depth + 1);
+            return;
+        }
+        if (expr.TryGetProperty("args", out var args) && args.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in args.EnumerateArray())
+                CollectExternalBitReads(a, reads, skipSignal, depth + 1);
+        }
     }
 
     private static IEnumerable<string> TargetOwners(JsonElement target)

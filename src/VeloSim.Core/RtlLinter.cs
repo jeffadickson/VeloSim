@@ -215,6 +215,22 @@ public static class LintRuleCatalog
             "Signal crosses asynchronous clock domains without a recognized 2-FF synchronizer or SDC false-path.",
             "Add a 2-FF synchronizer (1-bit), Gray-coded async FIFO (multi-bit), or explicit SDC false-path.",
             LintPhase.ClockResetCdc, ["DO-254", "STARC-1.4.3.1", "RMM-5.5.2", "ISO-26262", "LOWRISC"]),
+        new("CDCRECONV", true, LintSeverity.Warning, "CDC",
+            "Two or more independently synchronized CDC signals from the same source clock domain reconverge in the destination domain.",
+            "Transfer correlated signals together via a Gray-coded bus, mux-enable handshake, or asynchronous FIFO.",
+            LintPhase.ClockResetCdc, ["DO-254", "STARC-1.4.3.2", "RMM-5.5.2", "ISO-26262", "LOWRISC"]),
+        new("CDCFANOUT", true, LintSeverity.Warning, "CDC",
+            "Single asynchronous source signal fans out to multiple capture flops or synchronizers in the same destination clock domain.",
+            "Synchronize the signal once in the destination clock domain and fan out the synchronized output.",
+            LintPhase.ClockResetCdc, ["DO-254", "STARC-1.4.3.2", "ISO-26262", "LOWRISC"]),
+        new("CDCMULTICLK", true, LintSeverity.Warning, "CDC",
+            "Register or memory is driven sequentially from multiple asynchronous clock domains.",
+            "Keep each register in a single clock domain and bridge cross-domain updates through an explicit synchronizer or async FIFO.",
+            LintPhase.ClockResetCdc, ["DO-254", "STARC-1.4.1.1", "RMM-5.5.2", "ISO-26262", "LOWRISC"]),
+        new("CDCMIXEDGE", false, LintSeverity.Warning, "CDC",
+            "Signal transfers between opposite edges (posedge <-> negedge) of the same clock, creating a half-cycle timing path.",
+            "Use a single consistent clock edge across registers or isolate intentional DDR/half-cycle paths with an SDC constraint.",
+            LintPhase.ClockResetCdc, ["DO-254", "STARC-1.4.2.1", "RMM-5.5.2", "ISO-26262"]),
         new("RDCUNSYNC", true, LintSeverity.Warning, "CDC",
             "Signal crosses distinct reset domains without synchronization or SDC false-path.",
             "Sequence reset assertion/deassertion or isolate reset domains with a synchronizer.",
@@ -302,7 +318,7 @@ public static class LintRuleCatalog
         ["ARITH"] = ["SHIFTOVF", "DIVZERO"],
         ["SEQ"] = ["BLKSEQ", "SYNCASYNCNET", "RESETCONSIST"],
         ["FSM"] = ["FSMUNREACH", "FSMDEADLOCK", "FSMNORESET", "FSMRECOVERY"],
-        ["CDC"] = ["CDCUNSYNC", "RDCUNSYNC"],
+        ["CDC"] = ["CDCUNSYNC", "CDCRECONV", "CDCFANOUT", "CDCMULTICLK", "CDCMIXEDGE", "RDCUNSYNC"],
         ["DFT"] = ["DFTCLKCTRL", "DFTRSTCTRL"],
         ["SDC"] = ["SDCUCONSTR", "SDCOVERCONSTR"],
         ["STYLE"] = ["SELFASSIGN", "CMPCONST", "IFDEPTH", "NAMING"],
@@ -774,7 +790,7 @@ public static class RtlLinter
             void RunCdcPass()
             {
                 if (!runCdc) return;
-                cdc = RtlCdcAnalyzer.Analyze(root, signalMeta!, sdc, hasExplicitSdc, sourceFile);
+                cdc = RtlCdcAnalyzer.Analyze(root, signalMeta!, sdc, hasExplicitSdc, sourceFile, opts.EffectiveParameters.MinSyncStages);
             }
 
             void RunBackstopParse()
