@@ -117,6 +117,40 @@ public class PipelineTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+    [Test] public async Task ParallelModeReportsDetailedDiagnosticsForFailuresAndDivergence()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            Task<string> Fail(FakeRunner r, string name) => Task.FromResult(Assert.ThrowsAsync<InvalidOperationException>(async () => await new DesignPipeline(r).CompileAsync(["counter.sv"], "counter", Path.Combine(root, name), "surelog-test", "normalize-test", frontend: FrontendMode.Parallel, vfe: "vfe-test"))!.Message);
+            var narrowed = Normalized.Replace("\"count\",\"width\":8", "\"count\",\"width\":4");
+            var div = await Fail(FrontendRunner(narrowed), "div");
+            Assert.That(div, Does.Contain("divergence").And.Contain("normalized.json").And.Contain("normalized.vfe.json").And.Contain("line").And.Contain("offset").And.Contain("Surelog:").And.Contain("\"width\":8").And.Contain("VFE:").And.Contain("\"width\":4"));
+            FakeRunner Elab(bool surelogFails, bool vfeFails) => new((exe, args, cwd) =>
+            {
+                if (exe == "surelog-test") { if (surelogFails) return new(2, "", "surelog boom"); File.WriteAllText(Path.Combine(cwd, "surelog.uhdm"), "binary"); }
+                else if (exe == "vfe-test") { if (vfeFails) return new(3, "", "vfe boom"); File.WriteAllText(args[args.ToList().IndexOf("--uhdm") + 1], "binary"); }
+                else File.WriteAllText(args[1], Normalized);
+                return new(0, "", "");
+            });
+            var vfeOnly = await Fail(Elab(false, true), "e1");
+            Assert.That(vfeOnly, Does.Contain("VFE elaboration failed while Surelog succeeded").And.Contain("vfe boom"));
+            var surelogOnly = await Fail(Elab(true, false), "e2");
+            Assert.That(surelogOnly, Does.Contain("Surelog elaboration failed while VFE succeeded").And.Contain("surelog boom"));
+            var both = await Fail(Elab(true, true), "e3");
+            Assert.That(both, Does.Contain("both frontends failed elaboration").And.Contain("surelog boom").And.Contain("vfe boom"));
+            var norm = await Fail(new((exe, args, cwd) =>
+            {
+                if (exe == "surelog-test") File.WriteAllText(Path.Combine(cwd, "surelog.uhdm"), "binary");
+                else if (exe == "vfe-test") File.WriteAllText(args[args.ToList().IndexOf("--uhdm") + 1], "binary");
+                else if (args[0].EndsWith("vfe.uhdm", StringComparison.Ordinal)) return new(7, "", "bad uhdm");
+                else File.WriteAllText(args[1], Normalized);
+                return new(0, "", "");
+            }), "n1");
+            Assert.That(norm, Does.Contain("VFE UHDM normalizer failed").And.Contain("exit 7").And.Contain("vfe.uhdm").And.Contain("bad uhdm"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
     [Test] public async Task CompileCliSelectsFrontendAndRejectsUnknownFrontend()
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

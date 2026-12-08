@@ -34,40 +34,75 @@ public sealed class DesignPipeline(IProcessRunner? runner = null)
             case FrontendMode.Surelog:
             {
                 var elaboration = await new SurelogFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "surelog"), top, surelog, workers, timeout: timeout, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var design = await NormalizeAndLowerAsync(elaboration.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllTextAsync(ir, design.ToJson(), cancellationToken).ConfigureAwait(false);
+                var json = await NormalizeAsync(elaboration.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, "Surelog", cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(ir, NormalizedUhdm.Lower(json).ToJson(), cancellationToken).ConfigureAwait(false);
                 return ir;
             }
             case FrontendMode.Vfe:
             {
                 var elaboration = await new VfeFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "vfe"), top, vfe, timeout: timeout, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var design = await NormalizeAndLowerAsync(elaboration.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllTextAsync(ir, design.ToJson(), cancellationToken).ConfigureAwait(false);
+                var json = await NormalizeAsync(elaboration.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, "VFE", cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(ir, NormalizedUhdm.Lower(json).ToJson(), cancellationToken).ConfigureAwait(false);
                 return ir;
             }
             default:
             {
-                // Shadow mode: run both frontends concurrently, require identical normalized UHDM and lowered IR.
-                var surelogTask = new SurelogFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "surelog"), top, surelog, workers, timeout: timeout, cancellationToken: cancellationToken);
-                var vfeTask = new VfeFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "vfe"), top, vfe, timeout: timeout, cancellationToken: cancellationToken);
-                await Task.WhenAll(surelogTask, vfeTask).ConfigureAwait(false);
+                // Shadow mode: run both frontends concurrently, require identical normalized UHDM and lowered IR, with detailed diagnostics.
+                var surelogRun = TryAsync(new SurelogFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "surelog"), top, surelog, workers, timeout: timeout, cancellationToken: cancellationToken));
+                var vfeRun = TryAsync(new VfeFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "vfe"), top, vfe, timeout: timeout, cancellationToken: cancellationToken));
+                var (surelogElab, surelogElabError) = await surelogRun.ConfigureAwait(false);
+                var (vfeElab, vfeElabError) = await vfeRun.ConfigureAwait(false);
+                if (surelogElabError is not null && vfeElabError is not null) throw new InvalidOperationException($"Parallel comparison failed: both frontends failed elaboration.\n  Surelog: {surelogElabError.Message}\n  VFE: {vfeElabError.Message}");
+                if (vfeElabError is not null) throw new InvalidOperationException($"Parallel comparison failed: VFE elaboration failed while Surelog succeeded ({surelogElab!.UhdmPath}).\n  VFE error: {vfeElabError.Message}");
+                if (surelogElabError is not null) throw new InvalidOperationException($"Parallel comparison failed: Surelog elaboration failed while VFE succeeded ({vfeElab!.UhdmPath}).\n  Surelog error: {surelogElabError.Message}");
                 var vfeNormalized = Path.Combine(directory, "normalized.vfe.json");
-                var design = await NormalizeAndLowerAsync(surelogTask.Result.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, cancellationToken).ConfigureAwait(false);
-                var vfeDesign = await NormalizeAndLowerAsync(vfeTask.Result.UhdmPath, vfeNormalized, top, normalizerPath, directory, normalizeTimeout, cancellationToken).ConfigureAwait(false);
-                var a = await File.ReadAllTextAsync(normalized, cancellationToken).ConfigureAwait(false);
-                var b = await File.ReadAllTextAsync(vfeNormalized, cancellationToken).ConfigureAwait(false);
-                if (!string.Equals(a, b, StringComparison.Ordinal)) throw new InvalidOperationException($"Frontend divergence: Surelog and VFE normalized UHDM differ ({normalized} vs {vfeNormalized}).");
-                if (!string.Equals(design.ToJson(), vfeDesign.ToJson(), StringComparison.Ordinal)) throw new InvalidOperationException("Frontend divergence: Surelog and VFE lowered IR differ.");
-                await File.WriteAllTextAsync(ir, design.ToJson(), cancellationToken).ConfigureAwait(false);
+                var surelogNormTask = TryAsync(NormalizeAsync(surelogElab!.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, "Surelog", cancellationToken));
+                var vfeNormTask = TryAsync(NormalizeAsync(vfeElab!.UhdmPath, vfeNormalized, top, normalizerPath, directory, normalizeTimeout, "VFE", cancellationToken));
+                var (a, surelogNormError) = await surelogNormTask.ConfigureAwait(false);
+                var (b, vfeNormError) = await vfeNormTask.ConfigureAwait(false);
+                if (surelogNormError is not null && vfeNormError is not null) throw new InvalidOperationException($"Parallel comparison failed: both frontends failed UHDM normalization.\n  Surelog: {surelogNormError.Message}\n  VFE: {vfeNormError.Message}");
+                if (vfeNormError is not null) throw new InvalidOperationException($"Parallel comparison failed: VFE UHDM normalization failed while Surelog succeeded ({normalized}).\n  VFE error: {vfeNormError.Message}");
+                if (surelogNormError is not null) throw new InvalidOperationException($"Parallel comparison failed: Surelog UHDM normalization failed while VFE succeeded ({vfeNormalized}).\n  Surelog error: {surelogNormError.Message}");
+                if (!string.Equals(a, b, StringComparison.Ordinal)) throw new InvalidOperationException(DescribeDifference("normalized UHDM", normalized, a!, vfeNormalized, b!));
+                var design = NormalizedUhdm.Lower(a!);
+                var surelogIr = design.ToJson();
+                var vfeIr = NormalizedUhdm.Lower(b!).ToJson();
+                if (!string.Equals(surelogIr, vfeIr, StringComparison.Ordinal))
+                {
+                    var vfeIrPath = Path.Combine(directory, "design.vfe.ir.json");
+                    await File.WriteAllTextAsync(vfeIrPath, vfeIr, cancellationToken).ConfigureAwait(false);
+                    await File.WriteAllTextAsync(Path.Combine(directory, "design.surelog.ir.json"), surelogIr, cancellationToken).ConfigureAwait(false);
+                    throw new InvalidOperationException(DescribeDifference("lowered IR", Path.Combine(directory, "design.surelog.ir.json"), surelogIr, vfeIrPath, vfeIr));
+                }
+                await File.WriteAllTextAsync(ir, surelogIr, cancellationToken).ConfigureAwait(false);
                 return ir;
             }
         }
     }
 
-    private async Task<IrDesign> NormalizeAndLowerAsync(string uhdmPath, string normalizedPath, string top, string normalizer, string directory, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task<(T? Value, Exception? Error)> TryAsync<T>(Task<T> task)
+    {
+        try { return (await task.ConfigureAwait(false), null); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return (default, ex); }
+    }
+
+    private async Task<string> NormalizeAsync(string uhdmPath, string normalizedPath, string top, string normalizer, string directory, TimeSpan timeout, string label, CancellationToken cancellationToken)
     {
         var result = await runner.RunAsync(normalizer, [uhdmPath, normalizedPath, top], directory, timeout, cancellationToken).ConfigureAwait(false);
-        if (result.ExitCode != 0) throw new InvalidOperationException($"UHDM normalizer failed ({result.ExitCode}): {result.StandardError}\n{result.StandardOutput}");
-        return NormalizedUhdm.Lower(await File.ReadAllTextAsync(normalizedPath, cancellationToken).ConfigureAwait(false));
+        if (result.ExitCode != 0) throw new InvalidOperationException($"{label} UHDM normalizer failed (exit {result.ExitCode}) on {uhdmPath}: {result.StandardError}\n{result.StandardOutput}");
+        return await File.ReadAllTextAsync(normalizedPath, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static string DescribeDifference(string stage, string surelogPath, string surelogText, string vfePath, string vfeText)
+    {
+        int limit = Math.Min(surelogText.Length, vfeText.Length), index = 0, line = 1, col = 1;
+        while (index < limit && surelogText[index] == vfeText[index]) { if (surelogText[index] == '\n') { line++; col = 1; } else col++; index++; }
+        return $"Frontend divergence in {stage}: Surelog ({surelogText.Length} chars, {surelogPath}) vs VFE ({vfeText.Length} chars, {vfePath}) first differ at line {line}, col {col} (offset {index}).\n  Surelog: {Snippet(surelogText, index)}\n  VFE:     {Snippet(vfeText, index)}";
+    }
+
+    private static string Snippet(string text, int index)
+    {
+        int start = Math.Max(0, index - 24), end = Math.Min(text.Length, index + 60);
+        return text[start..end].Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
     }
 }
