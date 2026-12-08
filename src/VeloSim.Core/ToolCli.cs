@@ -282,19 +282,20 @@ public static class ToolCli
         {
             try
             {
-                string? top = null, directory = null, surelog = null, normalizer = null; uint seed = 42; int cycles = 100, workers = 1, jobs = 1;
+                string? top = null, directory = null, surelog = null, normalizer = null, frontendName = null, vfe = null; uint seed = 42; int cycles = 100, workers = 1, jobs = 1;
                 string[] engines = ["velosim", "icarus", "verilator"]; var sources = new List<string>();
                 for (int i = 1; i < args.Length; i++)
                 {
                     if (args[i] == "--") { sources.AddRange(args.Skip(i + 1)); break; }
                     if (!args[i].StartsWith("--", StringComparison.Ordinal)) { sources.Add(args[i]); continue; }
                     var option = args[i];
-                    if (option is not ("--top" or "--output-dir" or "--surelog" or "--normalizer" or "--seed" or "--cycles" or "--threads" or "--build-jobs" or "--engines") || ++i == args.Length) throw new ArgumentException("Unknown or incomplete differential option: " + option);
+                    if (option is not ("--top" or "--output-dir" or "--surelog" or "--normalizer" or "--seed" or "--cycles" or "--threads" or "--build-jobs" or "--engines" or "--frontend" or "--vfe") || ++i == args.Length) throw new ArgumentException("Unknown or incomplete differential option: " + option);
                     switch (option)
                     {
                         case "--top": top = args[i]; break; case "--output-dir": directory = args[i]; break;
                         case "--surelog": surelog = args[i]; break; case "--normalizer": normalizer = args[i]; break;
                         case "--engines": engines = args[i].Split(','); break;
+                        case "--frontend": frontendName = args[i]; break; case "--vfe": vfe = args[i]; break;
                         case "--seed": if (!uint.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out seed)) throw new ArgumentException("Invalid seed."); break;
                         default:
                             if (!int.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out var n)) throw new ArgumentException("Invalid integer for " + option);
@@ -303,7 +304,7 @@ public static class ToolCli
                     }
                 }
                 if (top is null || directory is null) throw new ArgumentException("Differential requires --top and --output-dir.");
-                var report = await new CounterDifferential(runner).RunAsync(sources, top, directory, seed, cycles, workers, jobs, engines, surelog, normalizer, cancellationToken).ConfigureAwait(false);
+                var report = await new CounterDifferential(runner).RunAsync(sources, top, directory, seed, cycles, workers, jobs, engines, surelog, normalizer, cancellationToken, frontend: DesignPipeline.ParseFrontendMode(frontendName), vfe: vfe).ConfigureAwait(false);
                 output.WriteLine(report.Status + " " + Path.Combine(Path.GetFullPath(directory), "report.json"));
                 return report.Status == "pass" ? 0 : 1;
             }
@@ -336,25 +337,27 @@ public static class ToolCli
         if (args.Length == 0 || args[0] != "compile") return Run(args, output, error);
         try
         {
-            string? top = null, directory = null, surelog = null, normalizer = null; int workers = 1;
+            string? top = null, directory = null, surelog = null, normalizer = null, frontendName = null, vfe = null; int workers = 1;
             var sources = new List<string>();
             for (int i = 1; i < args.Length; i++)
             {
                 if (args[i] == "--") { sources.AddRange(args.Skip(i + 1)); break; }
                 if (!args[i].StartsWith("--", StringComparison.Ordinal)) { sources.Add(args[i]); continue; }
                 var option = args[i];
-                if (option is not ("--top" or "--output-dir" or "--surelog" or "--normalizer" or "--threads") || ++i == args.Length) throw new ArgumentException("Unknown or incomplete compile option: " + option);
+                if (option is not ("--top" or "--output-dir" or "--surelog" or "--normalizer" or "--threads" or "--frontend" or "--vfe") || ++i == args.Length) throw new ArgumentException("Unknown or incomplete compile option: " + option);
                 switch (option)
                 {
                     case "--top": top = args[i]; break;
                     case "--output-dir": directory = args[i]; break;
                     case "--surelog": surelog = args[i]; break;
                     case "--normalizer": normalizer = args[i]; break;
+                    case "--frontend": frontendName = args[i]; break;
+                    case "--vfe": vfe = args[i]; break;
                     case "--threads": if (!int.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out workers)) throw new ArgumentException("Invalid thread count."); break;
                 }
             }
             if (top is null || directory is null) throw new ArgumentException("Compile requires --top and --output-dir.");
-            output.WriteLine(await new DesignPipeline(runner).CompileAsync(sources, top, directory, surelog, normalizer, workers, cancellationToken: cancellationToken).ConfigureAwait(false));
+            output.WriteLine(await new DesignPipeline(runner).CompileAsync(sources, top, directory, surelog, normalizer, workers, cancellationToken: cancellationToken, frontend: DesignPipeline.ParseFrontendMode(frontendName), vfe: vfe).ConfigureAwait(false));
             return 0;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)

@@ -57,7 +57,7 @@ public sealed record CounterDifferentialReport(uint Seed, int Cycles, int Worker
 }
 public sealed class CounterDifferential(IProcessRunner? runner = null)
 {
-    public async Task<CounterDifferentialReport> RunAsync(IReadOnlyList<string> sources, string top, string outputDirectory, uint seed = 42, int cycles = 100, int workers = 1, int buildJobs = 1, IReadOnlyList<string>? engines = null, string? surelog = null, string? normalizer = null, CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? toolchainPaths = null)
+    public async Task<CounterDifferentialReport> RunAsync(IReadOnlyList<string> sources, string top, string outputDirectory, uint seed = 42, int cycles = 100, int workers = 1, int buildJobs = 1, IReadOnlyList<string>? engines = null, string? surelog = null, string? normalizer = null, CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? toolchainPaths = null, FrontendMode? frontend = null, string? vfe = null)
     {
         engines ??= ["velosim", "icarus", "verilator"];
         cancellationToken.ThrowIfCancellationRequested();
@@ -78,7 +78,7 @@ public sealed class CounterDifferential(IProcessRunner? runner = null)
         IrDesign? design = null; int? width = null; FileFingerprint? irArtifact = null; string stage = "frontend_compilation";
         try
         {
-            var ir = await new DesignPipeline(recording).CompileAsync(sources, top, Path.Combine(directory, "velosim"), effectiveSurelog, effectiveNormalizer, workers, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var ir = await new DesignPipeline(recording).CompileAsync(sources, top, Path.Combine(directory, "velosim"), effectiveSurelog, effectiveNormalizer, workers, cancellationToken: cancellationToken, frontend: frontend, vfe: vfe).ConfigureAwait(false);
             design = IrDesign.Parse(await File.ReadAllTextAsync(ir, cancellationToken).ConfigureAwait(false)); stage = "counter_contract";
             width = CounterDesignContract.Inspect(design).Width; irArtifact = ArtifactMetadata.Fingerprint(ir);
             await File.WriteAllTextAsync(tb, CounterTestbench.Generate(top, width.Value, resets), cancellationToken).ConfigureAwait(false);
