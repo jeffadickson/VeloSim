@@ -276,6 +276,9 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
 // ---------------------------------------------------------------------------------------------------------------
 inline uint64_t sv_popcnt(uint64_t x) { uint64_t c = 0; while (x) { x &= x - 1; ++c; } return c; }
 inline uint64_t sv_clog2(uint64_t x) { uint64_t r = 0; if (x > 1) { --x; while (x) { x >>= 1; ++r; } } return r; }
+inline uint64_t sv_rand() { static uint64_t s = 0x9e3779b97f4a7c15ULL; s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
+inline uint64_t sv_rtoi(uint64_t bits) { double d = 0.0; std::memcpy(&d, &bits, 8); return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL; }
+inline uint64_t sv_itor(int64_t v) { double d = static_cast<double>(v); uint64_t bits = 0; std::memcpy(&bits, &d, 8); return bits; }
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {
