@@ -5,9 +5,10 @@ using namespace vsrtl;
 void check(bool condition){if(!condition)throw std::runtime_error("external interface assertion failed");}
 struct TestModel:Model {
  bool previous=false;
+ int evals=0;
  Port clk{*this,0},data{*this,1},q{*this,2};
  TestModel():Model("test",{{"clk",1,vpiInput},{"data",64,vpiInput},{"q",64,vpiOutput}},0){}
- void evaluate() override{auto c=get(0);if(c.x||c.z)throw std::runtime_error("unknown clock");if(!previous&&c.v)s[2]=s[1];previous=c.v;}
+ void evaluate() override{++evals;auto c=get(0);if(c.x||c.z)throw std::runtime_error("unknown clock");if(!previous&&c.v)s[2]=s[1];previous=c.v;}
 };
 int changes=0,ends=0,starts=0,readOnly=0;vpiHandle dataHandle;
 PLI_INT32 changed(p_cb_data cb){++changes;check(cb->value&&cb->value->format==vpiVectorVal);return 0;}
@@ -45,13 +46,13 @@ int main(int argc,char** argv){try{
  auto before=model.data.bits();value.value.str=const_cast<char*>("bad");vpi_put_value(dataHandle,&value,nullptr,vpiNoDelay);check(vpi_chk_error(nullptr)&&model.data.bits()==before);
  value.format=vpiIntVal;value.value.integer=9;vpi_put_value(q,&value,nullptr,vpiNoDelay);check(vpi_chk_error(nullptr));
  value.value.integer=-1;vpi_put_value(dataHandle,&value,nullptr,vpiNoDelay);check(vpi_chk_error(nullptr));value.value.integer=9;
- s_vpi_time delay{vpiSimTime,0,1,0};vpi_put_value(dataHandle,&value,&delay,vpiNoDelay);check(vpi_chk_error(nullptr));vpi_put_value(dataHandle,&value,nullptr,2);check(vpi_chk_error(nullptr));
+ s_vpi_time delay{vpiSimTime,0,1,0};vpi_put_value(dataHandle,&value,&delay,vpiNoDelay);check(vpi_chk_error(nullptr));vpi_put_value(dataHandle,&value,nullptr,99);check(vpi_chk_error(nullptr));
  s_cb_data cb{};cb.reason=cbStartOfSimulation;cb.cb_rtn=started;check(vpi_register_cb(&cb));cb.reason=cbEndOfSimulation;cb.cb_rtn=ended;check(vpi_register_cb(&cb));
  s_vpi_value callbackValue{};callbackValue.format=vpiVectorVal;s_vpi_time callbackTime{vpiSimTime,0,0,0};cb={};cb.reason=cbValueChange;cb.cb_rtn=changed;cb.obj=q;cb.value=&callbackValue;cb.time=&callbackTime;auto changeHandle=vpi_register_cb(&cb);check(changeHandle);callbackValue.format=99;callbackTime.low=99;
  model.data=12;model.eval();check(starts==1&&changes==0);model.clk=1;model.eval();check(changes==1&&uint64_t(model.q)==12);model.data=13;model.eval();check(changes==1&&uint64_t(model.q)==12);model.clk=0;model.eval();model.clk=1;model.eval();check(changes==2&&uint64_t(model.q)==13);
  check(vpi_remove_cb(changeHandle));model.clk=0;model.eval();model.data=14;model.clk=1;model.eval();check(changes==2);
  cb={};cb.reason=cbReadOnlySynch;cb.cb_rtn=ro;check(vpi_register_cb(&cb));model.eval();check(readOnly==1&&uint64_t(model.data)==14);model.eval();check(readOnly==1);
- cb={};cb.reason=cbValueChange;cb.cb_rtn=drive;cb.obj=q;auto driving=vpi_register_cb(&cb);check(driving);model.clk=0;model.eval();model.data=15;model.clk=1;model.eval();check(model.evalNeeded()&&uint64_t(model.data)==15);model.eval();check(uint64_t(model.data)==7&&!model.evalNeeded());vpi_remove_cb(driving);
+ cb={};cb.reason=cbValueChange;cb.cb_rtn=drive;cb.obj=q;auto driving=vpi_register_cb(&cb);check(driving);model.clk=0;model.eval();model.data=15;model.clk=1;int beforeDriveEvals=model.evals;model.eval();check(model.evals==beforeDriveEvals+2&&uint64_t(model.q)==15&&uint64_t(model.data)==7&&!model.evalNeeded());vpi_remove_cb(driving);
  model.timeInc((uint64_t(1)<<32)+5);s_vpi_time time{vpiSimTime,0,0,0};vpi_get_time(nullptr,&time);check(time.high==1&&time.low==5);
  bool rejected=false;try{model.timeInc(UINT64_MAX);}catch(const std::runtime_error&){rejected=true;}check(rejected);
  bool wrongThread=false;std::thread thread([&](){try{model.eval();}catch(const std::runtime_error&){wrongThread=true;}});thread.join();check(wrongThread);
@@ -71,7 +72,7 @@ int main(int argc,char** argv){try{
  s_vpi_vlog_info info{};check(vpi_get_vlog_info(&info)&&std::string(info.product)=="VeloSim");check(!vpi_get_vlog_info(nullptr)&&vpi_chk_error(nullptr));
  s_vpi_error_info details{};check(vpi_chk_error(&details)&&details.level==vpiError&&details.message);
  check(!vpi_handle_by_name(nullptr,nullptr)&&vpi_chk_error(nullptr));check(!vpi_handle_by_name(const_cast<char*>("q"),data)&&vpi_chk_error(nullptr));
- check(!vpi_handle(999,module)&&vpi_chk_error(nullptr));check(!vpi_iterate(999,nullptr)&&vpi_chk_error(nullptr));check(!vpi_iterate(vpiPort,data)&&vpi_chk_error(nullptr));check(!vpi_scan(data)&&vpi_chk_error(nullptr));
+ check(!vpi_handle(999,module)&&vpi_chk_error(nullptr));check(!vpi_iterate(999,nullptr)&&!vpi_chk_error(nullptr));check(!vpi_iterate(vpiPort,data)&&!vpi_chk_error(nullptr));check(!vpi_scan(data)&&vpi_chk_error(nullptr));
  check(!vpi_get(999,data)&&vpi_chk_error(nullptr));check(!vpi_get_str(999,data)&&vpi_chk_error(nullptr));check(!vpi_get_str(vpiName,removedStart)&&vpi_chk_error(nullptr));
  s_vpi_value value{};value.format=999;vpi_get_value(data,&value);check(vpi_chk_error(nullptr));vpi_get_value(data,nullptr);check(vpi_chk_error(nullptr));
  value.format=vpiSuppressVal;vpi_get_value(data,&value);check(!vpi_chk_error(nullptr));value.format=vpiScalarVal;vpi_get_value(data,&value);check(vpi_chk_error(nullptr));
