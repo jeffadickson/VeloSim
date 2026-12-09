@@ -100,7 +100,7 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
@@ -355,7 +355,7 @@ struct Prop {
 };
 }  // namespace sva
 
-enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_ITER, HK_CB };
+enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
 
 struct H {
     int kind = HK_SIG;
@@ -742,6 +742,12 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) 
         return sc < 0 ? nullptr : reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(sc)].get());
     }
     if (relation == vpiLeftRange || relation == vpiRightRange) {
+        if (h->kind == HK_DIM) {
+            const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)];
+            if (h->b < 0 || static_cast<size_t>(h->b) >= s.packed_ranges.size()) return nullptr;
+            const auto& pr = s.packed_ranges[static_cast<size_t>(h->b)];
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? pr.first : pr.second));
+        }
         if (h->kind == HK_SIG) {
             const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)];
             if (!s.has_range && s.width <= 1) return nullptr;
@@ -750,6 +756,11 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) 
         if (h->kind == HK_ARR) {
             const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
             return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, a.left != INT64_MIN ? (relation == vpiLeftRange ? a.left : a.right) : (relation == vpiLeftRange ? a.lo + a.depth - 1 : a.lo)));
+        }
+        if (h->kind == HK_WORD) {
+            const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
+            if (a.ew <= 1) return nullptr;
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? static_cast<int64_t>(a.ew) - 1 : 0));
         }
         return nullptr;
     }
@@ -776,8 +787,17 @@ inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
         }
         if (h && h->kind == HK_SIG && kind == vpiRange) {
             const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
-            if (!sd.has_range && sd.width <= 1) return nullptr;
-            items.push_back(h);  // the signal handle answers vpiLeftRange / vpiRightRange
+            if (sd.packed_ranges.size() > 1) {
+                for (size_t d = 0; d < sd.packed_ranges.size(); ++d) items.push_back(rt.make(HK_DIM, h->a, static_cast<int64_t>(d)));
+            } else {
+                if (!sd.has_range && sd.width <= 1) return nullptr;
+                items.push_back(h);  // the signal handle answers vpiLeftRange / vpiRightRange
+            }
+            H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+            return reinterpret_cast<vpiHandle>(it);
+        }
+        if (h && h->kind == HK_ARR && kind == vpiRange) {
+            items.push_back(h);
             H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
             return reinterpret_cast<vpiHandle>(it);
         }
