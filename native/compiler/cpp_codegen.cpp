@@ -1594,16 +1594,32 @@ protected:
             if (mname == "reverse") return "(std::reverse(" + ac + ".begin(), " + ac + ".end()), 0ULL)";
             if (mname == "sort") return "(std::sort(" + ac + ".begin(), " + ac + ".end()), 0ULL)";
             if (mname == "rsort") return "(std::sort(" + ac + ".begin(), " + ac + ".end(), std::greater<>{}), 0ULL)";
+            if (mname == "shuffle") return "(std::shuffle(" + ac + ".begin(), " + ac + ".end(), vsim_rt::sv_rng()), 0ULL)";
+            if (mname == "unique") return "(vsim_seq_unique(" + ac + "), 0ULL)";
             if (mname == "sum") return "vsim_seq_sum(" + ac + ")";
+            if (mname == "product") return "vsim_seq_product(" + ac + ")";
             if (mname == "min") return "vsim_seq_min(" + ac + ")";
             if (mname == "max") return "vsim_seq_max(" + ac + ")";
+            if (mname == "or") return "vsim_seq_or(" + ac + ")";
+            if (mname == "and") return "vsim_seq_and(" + ac + ")";
+            if (mname == "xor") return "vsim_seq_xor(" + ac + ")";
         }
-        // 3. String methods
+        // 3. String methods (<charconv> / <algorithm> backed)
         if (pfx && pfx->object_type() == OT::RefObj) {
             Ref r = resolve_ref(pfx);
             if (r.sig && r.sig->vkind == 2) {
-                if (mname == "len") return "vsim_str_len(" + rd(r.sig) + ")";
-                if (mname == "getc" && !args.empty()) return "vsim_str_getc(" + rd(r.sig) + ", " + as_i64(args[0]) + ")";
+                std::string sr = rd(r.sig);
+                if (mname == "len") return "vsim_str_len(" + sr + ")";
+                if (mname == "getc" && !args.empty()) return "vsim_str_getc(" + sr + ", " + as_i64(args[0]) + ")";
+                if (mname == "atoi") return "static_cast<uint64_t>(vsim_rt::sv_str_atoi(" + sr + "))";
+                if (mname == "atohex") return "static_cast<uint64_t>(vsim_rt::sv_str_atohex(" + sr + "))";
+                if (mname == "atobin") return "static_cast<uint64_t>(vsim_rt::sv_str_atobin(" + sr + "))";
+                if (mname == "atooct") return "static_cast<uint64_t>(vsim_rt::sv_str_atooct(" + sr + "))";
+                if (mname == "toupper") return "vsim_rt::sv_str_toupper(" + sr + ")";
+                if (mname == "tolower") return "vsim_rt::sv_str_tolower(" + sr + ")";
+                if (mname == "substr" && args.size() >= 2) return "vsim_rt::sv_str_substr(" + sr + ", " + as_i64(args[0]) + ", " + as_i64(args[1]) + ")";
+                if (mname == "compare" && !args.empty()) return "static_cast<uint64_t>(vsim_rt::sv_str_compare(" + sr + ", " + gen(args[0], 64, false) + "))";
+                if (mname == "icompare" && !args.empty()) return "static_cast<uint64_t>(vsim_rt::sv_str_icompare(" + sr + ", " + gen(args[0], 64, false) + "))";
             }
         }
         return "0ULL";
@@ -1699,8 +1715,11 @@ protected:
                 if (nm == "$left" || nm == "$right" || nm == "$low" || nm == "$high" || nm == "$size" || nm == "$dimensions" || nm == "$unpacked_dimensions" || nm == "$increment") return {32, true};
                 if (nm == "$sampled" && !args.empty()) return self(args[0]);
                 if (nm == "$realtobits" || nm == "$bitstoreal" || nm == "$sformatf" || nm == "$psprintf" || nm == "$typename") return {64, false};
-                if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$fopen" || nm == "$feof" || nm == "$countbits" || nm == "$sscanf") return {32, false};
-                if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt") return {64, true};
+                if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$fopen" || nm == "$feof" || nm == "$countbits" || nm == "$sscanf" ||
+                    nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t") return {32, true};
+                if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
+                    nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
+                    nm == "$sinh" || nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh" || nm == "$hypot") return {64, true};
                 if (nm == "$past" && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
                 err("unsupported system function '" + nm + "'");
                 return {1, false};
@@ -2159,9 +2178,24 @@ protected:
                         if (args.size() >= 2) {
                             SW a1 = self(args[1]);
                             std::string lo = "static_cast<uint64_t>(" + gen(args[1], std::max<uint32_t>(a1.w, 1), false) + ")";
-                            return "(" + lo + " + (vsim_rt::sv_rand() % ((" + hi + " >= " + lo + " ? (" + hi + " - " + lo + ") : 0ULL) + 1ULL)))";
+                            return "vsim_rt::sv_urandom_range(" + hi + ", " + lo + ")";
                         }
-                        return "(vsim_rt::sv_rand() % (" + hi + " + 1ULL))";
+                        return "vsim_rt::sv_urandom_range(" + hi + ", 0ULL)";
+                    }
+                    if ((fnm == "$dist_uniform" || fnm == "$dist_normal" || fnm == "$dist_poisson" || fnm == "$dist_exponential" || fnm == "$dist_chi_square" || fnm == "$dist_t") && args.size() >= 2) {
+                        if (fnm == "$dist_uniform" && args.size() >= 3)
+                            return "static_cast<uint64_t>(vsim_rt::sv_dist_uniform(" + as_i64(args[1]) + ", " + as_i64(args[2]) + "))";
+                        if (fnm == "$dist_normal" && args.size() >= 3)
+                            return "static_cast<uint64_t>(vsim_rt::sv_dist_normal(static_cast<double>(" + as_i64(args[1]) + "), static_cast<double>(" + as_i64(args[2]) + ")))";
+                        if (fnm == "$dist_poisson")
+                            return "static_cast<uint64_t>(vsim_rt::sv_dist_poisson(static_cast<double>(" + as_i64(args[1]) + ")))";
+                        if (fnm == "$dist_exponential")
+                            return "static_cast<uint64_t>(vsim_rt::sv_dist_exponential(static_cast<double>(" + as_i64(args[1]) + ")))";
+                        if (fnm == "$dist_chi_square")
+                            return "static_cast<uint64_t>(vsim_rt::sv_dist_chi_square(static_cast<double>(" + as_i64(args[1]) + ")))";
+                        if (fnm == "$dist_t")
+                            return "static_cast<uint64_t>(vsim_rt::sv_dist_t(static_cast<double>(" + as_i64(args[1]) + ")))";
+                        return "0ULL";
                     }
                     if (fnm == "$rtoi" && !args.empty()) {
                         SW a = self(args[0]);
@@ -2194,11 +2228,45 @@ protected:
                         if (r.arr) return (r.arr->left >= r.arr->right) ? "1ULL" : lit(static_cast<uint64_t>(-1LL));
                         return "1ULL";
                     }
-                    if ((fnm == "$ceil" || fnm == "$floor" || fnm == "$sqrt") && !args.empty()) {
+                    if ((fnm == "$ceil" || fnm == "$floor" || fnm == "$sqrt" || fnm == "$ln" || fnm == "$log10" || fnm == "$exp" ||
+                         fnm == "$sin" || fnm == "$cos" || fnm == "$tan" || fnm == "$asin" || fnm == "$acos" || fnm == "$atan" ||
+                         fnm == "$sinh" || fnm == "$cosh" || fnm == "$tanh" || fnm == "$asinh" || fnm == "$acosh" || fnm == "$atanh") && !args.empty()) {
                         SW a = self(args[0]);
                         std::string x = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "))";
-                        std::string fn = (fnm == "$ceil") ? "std::ceil" : (fnm == "$floor") ? "std::floor" : "std::sqrt";
+                        std::string fn = (fnm == "$ln") ? "std::log" : ("std::" + fnm.substr(1));
                         return "std::bit_cast<uint64_t>(" + fn + "(" + x + "))";
+                    }
+                    if ((fnm == "$pow" || fnm == "$atan2" || fnm == "$hypot") && args.size() >= 2) {
+                        SW a0 = self(args[0]), a1 = self(args[1]);
+                        std::string x = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a0.w, 1), a0.s) + "))";
+                        std::string y = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[1], std::max<uint32_t>(a1.w, 1), a1.s) + "))";
+                        return "std::bit_cast<uint64_t>(std::" + fnm.substr(1) + "(" + x + ", " + y + "))";
+                    }
+                    if ((fnm == "$sformatf" || fnm == "$psprintf") && compat()) {
+                        std::string list;
+                        for (size_t i = 0; i < args.size(); ++i) {
+                            if (i) list += ", ";
+                            Node* a = args[i];
+                            if (a->object_type() == OT::Constant) {
+                                std::string v = a->get_field_string("VpiValue");
+                                if (v.rfind("STRING:", 0) == 0) {
+                                    std::string esc;
+                                    for (char ch : v.substr(7)) {
+                                        if (ch == '\\' || ch == '"') { esc += '\\'; esc += ch; }
+                                        else if (ch == '\n') esc += "\\n";
+                                        else esc += ch;
+                                    }
+                                    list += "vsim_rt::FmtArg::str(\"" + esc + "\")";
+                                    continue;
+                                }
+                            }
+                            SW swa = self(a);
+                            uint32_t W = std::max<uint32_t>(swa.w, 1);
+                            std::string e = gen(a, W, swa.s);
+                            list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(" + (W > 64 ? ("(" + e + ").low64()") : e) + "), " + std::to_string(std::min<uint32_t>(W, 64)) + ", " + (swa.s ? "true" : "false") + ")";
+                        }
+                        const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                        return "vsim_rt::sv_sformatf_u64({" + list + "}, " + ctx_t + ")";
                     }
                     if (fnm == "$sformatf" || fnm == "$psprintf" || fnm == "$typename" || fnm == "$fopen" || fnm == "$feof" || fnm == "$sscanf") {
                         return "0ULL";
@@ -3722,7 +3790,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
-        if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <memory>\n";
+        if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <memory>\n#include <numeric>\n";
         if (mt) o += "#include <atomic>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
         if (compat()) o += "#include \"velosim_verilated.hpp\"\n\n";
@@ -3765,12 +3833,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); c.pop_front(); return v; }\n";
             o += "  template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) { auto it = m.find(k); return it != m.end() ? it->second : typename M::mapped_type{}; }\n";
             o += "  template <class T> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::vector<T>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, src.size()); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_sum(const C& c) { uint64_t s = 0; for (const auto& x : c) s += static_cast<uint64_t>(x); return s; }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_min(const C& c) { if (c.empty()) return 0; auto m = c.front(); for (const auto& x : c) if (x < m) m = x; return static_cast<uint64_t>(m); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_max(const C& c) { if (c.empty()) return 0; auto m = c.front(); for (const auto& x : c) if (x > m) m = x; return static_cast<uint64_t>(m); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_or(const C& c) { uint64_t r = 0; for (const auto& x : c) r |= static_cast<uint64_t>(x); return r; }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_and(const C& c) { if (c.empty()) return 0; uint64_t r = ~0ULL; for (const auto& x : c) r &= static_cast<uint64_t>(x); return r; }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_xor(const C& c) { uint64_t r = 0; for (const auto& x : c) r ^= static_cast<uint64_t>(x); return r; }\n";
+            o += "  template <class C> static inline void vsim_seq_unique(C& c) { std::sort(c.begin(), c.end()); c.erase(std::unique(c.begin(), c.end()), c.end()); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_sum(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a + static_cast<uint64_t>(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_product(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), 1ULL, [](uint64_t a, const auto& x) { return a * static_cast<uint64_t>(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_min(const C& c) { return c.empty() ? 0ULL : static_cast<uint64_t>(*std::min_element(c.begin(), c.end())); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_max(const C& c) { return c.empty() ? 0ULL : static_cast<uint64_t>(*std::max_element(c.begin(), c.end())); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_or(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a | static_cast<uint64_t>(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_and(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), ~0ULL, [](uint64_t a, const auto& x) { return a & static_cast<uint64_t>(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_xor(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a ^ static_cast<uint64_t>(x); }); }\n";
             o += "  static inline uint64_t vsim_str_len(uint64_t v) { uint64_t n = 0; for (int i = 0; i < 8; ++i) if ((v >> (i * 8)) & 0xffu) ++n; return n; }\n";
             o += "  static inline uint64_t vsim_str_getc(uint64_t v, int64_t idx) { uint64_t len = vsim_str_len(v); if (idx < 0 || static_cast<uint64_t>(idx) >= len) return 0; return (v >> ((len - 1 - static_cast<uint64_t>(idx)) * 8)) & 0xffu; }\n";
         }
@@ -3790,7 +3860,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 o += "  struct " + c->cpp + (c->base ? (" : public " + c->base->cpp) : (" : public std::enable_shared_from_this<" + c->cpp + ">")) + " {\n";
                 o += "    virtual ~" + c->cpp + "() = default;\n";
                 if (!c->base && !c->method_map.count("randomize")) o += "    virtual uint64_t m_randomize() { return 1ULL; }\n";
-                if (!c->base && !c->method_map.count("srandom")) o += "    virtual void m_srandom(uint64_t = 0) {}\n";
+                if (!c->base && !c->method_map.count("srandom")) o += "    virtual void m_srandom(uint64_t _sd = 0) { " + (compat() ? std::string("vsim_rt::sv_srandom(_sd);") : std::string("(void)_sd;")) + " }\n";
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
                 if (!c->base && !c->method_map.count("get_randstate")) o += "    virtual uint64_t m_get_randstate() { return 0ULL; }\n";

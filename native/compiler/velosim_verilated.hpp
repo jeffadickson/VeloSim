@@ -5,6 +5,9 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -12,11 +15,15 @@
 #include <cctype>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <initializer_list>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
+#include <random>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -393,11 +400,137 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-inline uint64_t sv_popcnt(uint64_t x) { uint64_t c = 0; while (x) { x &= x - 1; ++c; } return c; }
-inline uint64_t sv_clog2(uint64_t x) { uint64_t r = 0; if (x > 1) { --x; while (x) { x >>= 1; ++r; } } return r; }
-inline uint64_t sv_rand() { static uint64_t s = 0x9e3779b97f4a7c15ULL; s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
-inline uint64_t sv_rtoi(uint64_t bits) { double d = 0.0; std::memcpy(&d, &bits, 8); return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL; }
-inline uint64_t sv_itor(int64_t v) { double d = static_cast<double>(v); uint64_t bits = 0; std::memcpy(&bits, &d, 8); return bits; }
+inline uint64_t sv_popcnt(uint64_t x) { return static_cast<uint64_t>(std::popcount(x)); }
+inline uint64_t sv_clog2(uint64_t x) { return x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
+inline std::mt19937_64& sv_rng() { static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL); return rng; }
+inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
+inline uint64_t sv_rand() { return sv_rng()(); }
+inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
+    if (lo > hi) std::swap(lo, hi);
+    return std::uniform_int_distribution<uint64_t>(lo, hi)(sv_rng());
+}
+inline int64_t sv_dist_uniform(int64_t lo, int64_t hi) {
+    if (lo > hi) std::swap(lo, hi);
+    return std::uniform_int_distribution<int64_t>(lo, hi)(sv_rng());
+}
+inline int64_t sv_dist_normal(double mean, double stddev) {
+    return static_cast<int64_t>(std::llround(std::normal_distribution<double>(mean, stddev > 0.0 ? stddev : 1.0)(sv_rng())));
+}
+inline int64_t sv_dist_poisson(double mean) {
+    return static_cast<int64_t>(std::poisson_distribution<int64_t>(mean > 0.0 ? mean : 1.0)(sv_rng()));
+}
+inline int64_t sv_dist_exponential(double mean) {
+    return static_cast<int64_t>(std::llround(std::exponential_distribution<double>(mean > 0.0 ? 1.0 / mean : 1.0)(sv_rng())));
+}
+inline int64_t sv_dist_chi_square(double dof) {
+    return static_cast<int64_t>(std::llround(std::chi_squared_distribution<double>(dof > 0.0 ? dof : 1.0)(sv_rng())));
+}
+inline int64_t sv_dist_t(double dof) {
+    return static_cast<int64_t>(std::llround(std::student_t_distribution<double>(dof > 0.0 ? dof : 1.0)(sv_rng())));
+}
+inline uint64_t sv_rtoi(uint64_t bits) {
+    const double d = std::bit_cast<double>(bits);
+    return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL;
+}
+inline uint64_t sv_itor(int64_t v) { return std::bit_cast<uint64_t>(static_cast<double>(v)); }
+
+// Fast <charconv>-backed SV packed-string / std::string conversion helpers
+inline std::string sv_u64_to_str(uint64_t v) {
+    std::string s;
+    for (int i = 7; i >= 0; --i) {
+        const char ch = static_cast<char>((v >> (i * 8)) & 0xffu);
+        if (ch) s.push_back(ch);
+    }
+    return s;
+}
+inline uint64_t sv_str_to_u64(std::string_view s) {
+    uint64_t v = 0;
+    const size_t start = s.size() > 8 ? s.size() - 8 : 0;
+    for (size_t i = start; i < s.size(); ++i) v = (v << 8) | static_cast<uint8_t>(s[i]);
+    return v;
+}
+inline int64_t sv_str_parse_int(std::string_view s, int base) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    std::string clean;
+    clean.reserve(s.size());
+    for (char c : s) if (c != '_') clean.push_back(c);
+    int64_t val = 0;
+    std::from_chars(clean.data(), clean.data() + clean.size(), val, base);
+    return val;
+}
+inline int64_t sv_str_atoi(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 10); }
+inline int64_t sv_str_atohex(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 16); }
+inline int64_t sv_str_atobin(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 2); }
+inline int64_t sv_str_atooct(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 8); }
+inline uint64_t sv_str_toupper(uint64_t v) {
+    std::string s = sv_u64_to_str(v);
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return sv_str_to_u64(s);
+}
+inline uint64_t sv_str_tolower(uint64_t v) {
+    std::string s = sv_u64_to_str(v);
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return sv_str_to_u64(s);
+}
+inline uint64_t sv_str_substr(uint64_t v, int64_t i, int64_t j) {
+    std::string s = sv_u64_to_str(v);
+    if (i < 0 || j < i || static_cast<size_t>(j) >= s.size()) return 0ULL;
+    return sv_str_to_u64(std::string_view(s).substr(static_cast<size_t>(i), static_cast<size_t>(j - i + 1)));
+}
+inline int64_t sv_str_compare(uint64_t a, uint64_t b) {
+    const int c = sv_u64_to_str(a).compare(sv_u64_to_str(b));
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+inline int64_t sv_str_icompare(uint64_t a, uint64_t b) {
+    const int c = sv_u64_to_str(sv_str_tolower(a)).compare(sv_u64_to_str(sv_str_tolower(b)));
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t now = 0) {
+    std::vector<FmtArg> args(list);
+    std::string out;
+    size_t i = 0;
+    if (!args.empty() && args[0].k == FmtArg::S) {
+        const std::string f = fmt_unescape(args[0].s);
+        i = 1;
+        for (size_t c = 0; c < f.size(); ++c) {
+            if (f[c] != '%') { out += f[c]; continue; }
+            if (c + 1 < f.size() && f[c + 1] == '%') { out += '%'; ++c; continue; }
+            bool zpad = false; int minw = -1;
+            if (c + 1 < f.size() && f[c + 1] == '0') { zpad = true; ++c; minw = 0; }
+            while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) {
+                minw = (minw < 0 ? 0 : minw) * 10 + (f[++c] - '0');
+            }
+            if (c + 1 >= f.size()) break;
+            const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
+            if (sp == 't') { out += std::format("{}", now); continue; }
+            if (sp == 'm') { out += "top"; continue; }
+            if (i >= args.size()) continue;
+            const FmtArg& a = args[i++];
+            if (sp == 's') {
+                if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                else out += sv_u64_to_str(a.u);
+            } else if (sp == 'c') {
+                out += static_cast<char>(a.u & 0xffu);
+            } else if (sp == 'd' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
+                out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad, minw);
+            } else if (sp == 'f' || sp == 'g' || sp == 'e') {
+                const double dv = std::bit_cast<double>(a.u);
+                out += (sp == 'f') ? std::format("{:f}", dv) : (sp == 'e') ? std::format("{:e}", dv) : std::format("{:g}", dv);
+            } else {
+                out += std::format("{}", a.u);
+            }
+        }
+    }
+    while (i < args.size()) {
+        const FmtArg& a = args[i++];
+        if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        else out += fmt_digits(a, 'd', false, 0);
+    }
+    return out;
+}
+inline uint64_t sv_sformatf_u64(std::initializer_list<FmtArg> list, uint64_t now = 0) {
+    return sv_str_to_u64(sv_format_str(list, now));
+}
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {
@@ -763,6 +896,18 @@ inline bool put_value(const View& v, p_vpi_value val) {
                 const bool ux = (s[0] == 'x' || s[0] == 'X');
                 for (uint32_t i = 0; i < v.width; ++i) setbit(i, ux ? 1 : 0, 1);
                 break;
+            }
+            if (v.width <= 64) {
+                const size_t slen = std::strlen(s);
+                if (s[0] == '-') {
+                    int64_t iv = 0;
+                    auto [ptr, ec] = std::from_chars(s, s + slen, iv, 10);
+                    if (ec == std::errc{} && ptr == s + slen) { a[0] = static_cast<uint64_t>(iv); break; }
+                } else {
+                    uint64_t uv = 0;
+                    auto [ptr, ec] = std::from_chars(s, s + slen, uv, 10);
+                    if (ec == std::errc{} && ptr == s + slen) { a[0] = uv; break; }
+                }
             }
             bool neg = false; if (*s == '-') { neg = true; ++s; }
             for (; *s; ++s) {
