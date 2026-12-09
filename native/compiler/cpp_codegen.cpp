@@ -3717,8 +3717,7 @@ protected:
         std::string rtype = f->is_task ? std::string("void")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
                           : (f->ret_str ? std::string("std::string") : ty(f->rw)));
-        std::string vkw = (f->owner_cls && !f->is_ctor) ? (f->is_static ? "static " : "virtual ") : "";
-        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
+        std::string vkw = (f->owner_cls && !f->is_ctor) ? (f->is_static ? "static " : "virtual ") : "";        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
