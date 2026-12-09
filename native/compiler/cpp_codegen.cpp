@@ -1045,6 +1045,12 @@ protected:
         return std::min(l, r) - static_cast<int64_t>(b.sig->right_range);
     }
 
+    // Access path for an unpacked array: top-level arrays are members of the model, so class methods reach them via _g_top.
+    std::string acc_arr(const Arr* a) const {
+        if (cur_cls_ && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
+        return a->cpp;
+    }
+
     Ref resolve_ref(Node* r) { return resolve_actual(r->get_field_ref("Actual_group"), r->name(), r); }
     Ref base_of(Node* sel) { return resolve_actual(sel->get_field_ref("Actual_group"), sel->name(), sel); }
 
@@ -1571,9 +1577,9 @@ protected:
                 Ref b = base_of(n);
                 if (b.arr && b.arr->elem_cls) {
                     Node* idx = ref1(n, "VpiIndex");
-                    if (b.arr->akind == 0) return "vsim_ard_w(" + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
-                    if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + b.arr->cpp + ", " + as_i64(idx) + ")";
-                    return "vsim_map_rd(" + b.arr->cpp + ", " + as_i64(idx) + ")";
+                    if (b.arr->akind == 0) return "vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                    if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + as_i64(idx) + ")";
+                    return "vsim_map_rd(" + acc_arr(b.arr) + ", " + as_i64(idx) + ")";
                 }
                 return "nullptr";
             }
@@ -1652,7 +1658,7 @@ protected:
         if (!n) return "";
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
-            if (r.arr) return r.arr->cpp;
+            if (r.arr) return acc_arr(r.arr);
         }
         if (n->object_type() == OT::HierPath) {
             ClsAccess ca = resolve_cls_hier(n);
@@ -1913,6 +1919,7 @@ protected:
             case OT::FuncCall: {
                 if (n->name() == "new" || n->name() == "__copy_new__" || n->name() == "__new_array__" || n->name() == "__empty_queue__")
                     return {64, false};
+                if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize")) return {32, true};
                 Fn* f = resolve_fn(n);
                 if (!f) return {1, false};
                 return {f->rw, f->rsgn};
@@ -2223,9 +2230,9 @@ protected:
             Node* idx = ref1(n, "VpiIndex");
             if (b.arr && b.arr->elem_is_str) {
                 std::string k = b.arr->assoc_str_key ? gen_str_expr(idx) : as_i64(idx);
-                if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + b.arr->cpp + ", " + k + ")";
-                if (b.arr->akind == 3) return "vsim_map_rd(" + b.arr->cpp + ", " + k + ")";
-                return "vsim_ard_w(" + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")";
+                if (b.arr->akind == 3) return "vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")";
+                return "vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
             }
         }
         if (n->object_type() == OT::HierPath) {
@@ -2463,16 +2470,16 @@ protected:
                     if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
                     std::string k = b.arr->assoc_str_key ? gen_str_expr(idx) : as_i64(idx);
                     if (b.arr->elem_is_str) {
-                        std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + b.arr->cpp + ", " + k + ")")
-                                       : (b.arr->akind == 3) ? ("vsim_map_rd(" + b.arr->cpp + ", " + k + ")")
-                                       : ("vsim_ard_w(" + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")");
+                        std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
+                                       : (b.arr->akind == 3) ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")")
+                                       : ("vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")");
                         return compat() ? ("vsim_rt::sv_str_to_u64(" + sr + ")") : "0ULL";
                     }
                     if (b.arr->akind == 1 || b.arr->akind == 2)
-                        return "static_cast<uint64_t>(vsim_seq_rd(" + b.arr->cpp + ", " + k + "))";
+                        return "static_cast<uint64_t>(vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + "))";
                     if (b.arr->akind == 3)
-                        return "static_cast<uint64_t>(vsim_map_rd(" + b.arr->cpp + ", " + k + "))";
-                    return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                        return "static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))";
+                    return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 SW bw;
                 std::string base = gen_base_value(b, n, bw);
@@ -2516,6 +2523,9 @@ protected:
                 return gen_method_call_expr(n);
             }
             case OT::FuncCall: {
+                // Bare `randomize()` inside a class: the class's own (default) m_randomize()
+                if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize"))
+                    return "static_cast<uint64_t>(m_randomize())";
                 Fn* f = resolve_fn(n);
                 if (!f) return zeroc(sw.w);
                 gen_fn(f);
@@ -3411,9 +3421,9 @@ protected:
                     uint32_t W = std::max(b.arr->ew, rs.w);
                     val = "static_cast<" + arr_elem_cpp_type(b.arr) + ">(" + fit(gen(rhs, W, rs.s), W, false, b.arr->ew) + ")";
                 }
-                if (b.arr->akind == 3) o += I + b.arr->cpp + "[" + ix + "] = " + val + ";\n";
-                else if (b.arr->akind == 0) o += I + "{ const int64_t _i = " + ix + " - " + std::to_string(b.arr->lo) + "; if (_i >= 0 && _i < " + std::to_string(b.arr->depth) + ") " + b.arr->cpp + "[static_cast<size_t>(_i)] = " + val + "; }\n";
-                else o += I + "vsim_seq_wr(" + b.arr->cpp + ", " + ix + ", " + val + ");\n";
+                if (b.arr->akind == 3) o += I + acc_arr(b.arr) + "[" + ix + "] = " + val + ";\n";
+                else if (b.arr->akind == 0) o += I + "{ const int64_t _i = " + ix + " - " + std::to_string(b.arr->lo) + "; if (_i >= 0 && _i < " + std::to_string(b.arr->depth) + ") " + acc_arr(b.arr) + "[static_cast<size_t>(_i)] = " + val + "; }\n";
+                else o += I + "vsim_seq_wr(" + acc_arr(b.arr) + ", " + ix + ", " + val + ");\n";
                 cur_scope_ = save;
                 return;
             }
