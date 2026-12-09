@@ -54,6 +54,7 @@ struct Sig {
     std::vector<std::pair<int32_t, int32_t>> packed_ranges;
     int vkind = 0; // 1 = real (IEEE double bits), 2 = string (packed ASCII), 3 = class handle
     Cls* cls = nullptr; // non-null when vkind == 3
+    std::vector<std::pair<uint64_t, std::string>> enum_vals; // populated for EnumVar
     bool is_2state = false; // declared bit/int/byte-like (never X/Z)
 };
 
@@ -636,6 +637,13 @@ protected:
             s->vkind = 3;
             s->cls = resolve_class_of_var(v);
             any_oop_ = true;
+        } else if (v->object_type() == OT::EnumVar) {
+            if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
+                for (Node* ec : lst(ets, "Enum_consts")) {
+                    ConstVal cv = parse_const(ec);
+                    s->enum_vals.emplace_back(cv.ok ? cv.v() : 0ULL, ec->name());
+                }
+            }
         }
         if (extract_range(v, s->left_range, s->right_range, &s->packed_ranges)) {
             s->has_range = true;
@@ -722,7 +730,7 @@ protected:
         int pi = 0;
         for (Node* io : lst(f, "Io_decls")) {
             int64_t dir = io->get_field_int("VpiDirection");
-            int dcode = (dir == V::VpiOutput) ? 2 : (dir == V::VpiInout) ? 3 : 1;
+            int dcode = (dir == V::VpiOutput) ? 2 : (dir == V::VpiInout || dir == V::VpiRef) ? 3 : 1;
             int64_t w = io->get_field_int("VpiSize");
             Sig* s = new_sig(io, "a" + std::to_string(pi++), static_cast<uint32_t>(std::clamp<int64_t>(w <= 0 ? 1 : w, 1, kMaxWidth)),
                              io->get_field_bool("VpiSigned"), true);
@@ -1378,6 +1386,27 @@ protected:
                     out.expr = "vsim_str_len(" + rd(r.sig) + ")";
                     return out;
                 }
+                if (r.sig && !r.sig->enum_vals.empty() &&
+                    (fn == "num" || fn == "first" || fn == "last" || fn == "next" || fn == "prev" || fn == "name")) {
+                    const auto& ev = r.sig->enum_vals;
+                    out.ok = true; out.is_container_query = true;
+                    out.query_w = (fn == "name") ? 64 : (fn == "num" ? 32 : r.sig->w);
+                    if (fn == "num") out.expr = std::to_string(ev.size()) + "ULL";
+                    else if (fn == "first") out.expr = lit(ev.front().first);
+                    else if (fn == "last") out.expr = lit(ev.back().first);
+                    else if (fn == "name" && compat()) {
+                        std::string code = "[&]() -> uint64_t { switch (" + rd(r.sig) + ") { ";
+                        for (const auto& [val, nm] : ev) code += "case " + lit(val) + ": return vsim_rt::sv_str_to_u64(\"" + cstr(nm) + "\"); ";
+                        code += "default: return 0ULL; } }()";
+                        out.expr = std::move(code);
+                    } else {
+                        std::string code = "[&]() -> uint64_t { static constexpr uint64_t _ev[] = {";
+                        for (size_t k = 0; k < ev.size(); ++k) { if (k) code += ", "; code += lit(ev[k].first); }
+                        code += "}; const uint64_t _cur = " + rd(r.sig) + "; for (size_t _i = 0; _i < " + std::to_string(ev.size()) + "; ++_i) if (_ev[_i] == _cur) { int64_t _j = (static_cast<int64_t>(_i) " + (fn == "next" ? "+ 1" : "- 1") + ") % " + std::to_string(ev.size()) + "; if (_j < 0) _j += " + std::to_string(ev.size()) + "; return _ev[_j]; } return _ev[0]; }()";
+                        out.expr = std::move(code);
+                    }
+                    return out;
+                }
             }
         }
         Cls* c = infer_cls(elems[0]);
@@ -1620,6 +1649,25 @@ protected:
                 if (mname == "substr" && args.size() >= 2) return "vsim_rt::sv_str_substr(" + sr + ", " + as_i64(args[0]) + ", " + as_i64(args[1]) + ")";
                 if (mname == "compare" && !args.empty()) return "static_cast<uint64_t>(vsim_rt::sv_str_compare(" + sr + ", " + gen(args[0], 64, false) + "))";
                 if (mname == "icompare" && !args.empty()) return "static_cast<uint64_t>(vsim_rt::sv_str_icompare(" + sr + ", " + gen(args[0], 64, false) + "))";
+            }
+            if (r.sig && !r.sig->enum_vals.empty()) {
+                const auto& ev = r.sig->enum_vals;
+                if (mname == "num") return std::to_string(ev.size()) + "ULL";
+                if (mname == "first") return lit(ev.front().first);
+                if (mname == "last") return lit(ev.back().first);
+                if (mname == "next" || mname == "prev") {
+                    std::string step = args.empty() ? "1LL" : as_i64(args[0]);
+                    std::string out = "[&]() -> uint64_t { static constexpr uint64_t _ev[] = {";
+                    for (size_t k = 0; k < ev.size(); ++k) { if (k) out += ", "; out += lit(ev[k].first); }
+                    out += "}; const uint64_t _cur = " + rd(r.sig) + "; for (size_t _i = 0; _i < " + std::to_string(ev.size()) + "; ++_i) if (_ev[_i] == _cur) { int64_t _j = (static_cast<int64_t>(_i) " + (mname == "next" ? "+ (" : "- (") + step + ")) % " + std::to_string(ev.size()) + "; if (_j < 0) _j += " + std::to_string(ev.size()) + "; return _ev[_j]; } return _ev[0]; }()";
+                    return out;
+                }
+                if (mname == "name" && compat()) {
+                    std::string out = "[&]() -> uint64_t { switch (" + rd(r.sig) + ") { ";
+                    for (const auto& [val, nm] : ev) out += "case " + lit(val) + ": return vsim_rt::sv_str_to_u64(\"" + cstr(nm) + "\"); ";
+                    out += "default: return 0ULL; } }()";
+                    return out;
+                }
             }
         }
         return "0ULL";
@@ -2089,8 +2137,18 @@ protected:
                                     lam += pt + " " + tv + " = " + zeroc(f->params[i]->w) + "; ";
                                 }
                                 if (i < args.size()) {
-                                    LV lv = parse_lv(args[i]);
-                                    emit_store(lv, fit(tv, f->params[i]->w, f->params[i]->sgn, lv.w), false, false, post, 0);
+                                    if (args[i]->object_type() == OT::HierPath) {
+                                        ClsAccess ca = resolve_cls_hier(args[i]);
+                                        if (ca.ok && ca.field_sig) {
+                                            post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + fit(tv, f->params[i]->w, f->params[i]->sgn, ca.field_sig->w) + "); ";
+                                            goto done_wb_fn;
+                                        }
+                                    }
+                                    {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, fit(tv, f->params[i]->w, f->params[i]->sgn, lv.w), false, false, post, 0);
+                                    }
+                                    done_wb_fn:;
                                 }
                             }
                             call += tv;
