@@ -44,6 +44,7 @@ struct Sig {
     bool nba = false;
     bool local = false;
     bool top_port = false;
+    bool static_prop = false; // SV `static` class property -> C++ `static inline` member
     Node* node = nullptr;
     Node* init = nullptr;
     std::string sv_name; // HDL name (for VPI / tracing)
@@ -61,6 +62,7 @@ struct Sig {
 struct Arr {
     int id = 0;
     std::string cpp;
+    bool static_prop = false; // SV `static` class property array
     uint32_t ew = 1;
     bool esgn = false;
     int64_t lo = 0;
@@ -503,6 +505,8 @@ protected:
                     if (auto it = arr_by_node_.find(v); it != arr_by_node_.end()) {
                         Arr* a = it->second;
                         a->cpp = "f_" + sanitize(vn);
+                        a->static_prop = !v->get_field_bool("VpiAutomatic");
+                        if (a->static_prop) a->cpp = cp->cpp + "::" + a->cpp;
                         cp->arr_fields.push_back(a);
                         cp->arr_field_map[vn] = a;
                     }
@@ -514,6 +518,8 @@ protected:
                 Sig* s = new_sig(v, "f_" + sanitize(vn), static_cast<uint32_t>(sz), is_signed_var(v), true);
                 s->init = ref1(v, "Expr");
                 s->sv_name = vn;
+                s->static_prop = !v->get_field_bool("VpiAutomatic");
+                if (s->static_prop) s->cpp = cp->cpp + "::" + s->cpp; // qualified: usable from nested classes / other methods
                 s->is_2state = is_2state_var(v);
                 if (v->object_type() == OT::RealVar) s->vkind = 1;
                 else if (v->object_type() == OT::StringVar) s->vkind = 2;
@@ -3718,7 +3724,8 @@ protected:
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(f->params[i], false);
             if (dir != 1) c += pt + "& " + f->params[i]->cpp;
-            else c += ((f->params[i]->w > 64 || f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
+            // Wide inputs are passed by value: SV functions may assign to their input formals.
+            else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
         }
         c += ") {\n";
         if (!f->is_task) c += "    " + rtype + " _ret{};\n";
@@ -4205,6 +4212,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n";
         o += "}\n";
         if (any_wide_) emit_wide_runtime(o);
+        const size_t wide_insert_pos = o.size();
         o += "\n";
         o += "struct " + cls + " {\n";
         o += "  static inline " + cls + "* _g_top = nullptr;\n";
@@ -4272,15 +4280,19 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (!c->base && !c->method_map.count("get_randstate")) o += "    virtual uint64_t m_get_randstate() { return 0ULL; }\n";
                 if (!c->base && !c->method_map.count("set_randstate")) o += "    virtual void m_set_randstate(uint64_t = 0) {}\n";
                 for (Sig* f : c->fields) {
-                    if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + f->cpp + ";\n";
-                    else if (f->vkind == 2) o += "    std::string " + f->cpp + ";\n";
-                    else o += "    " + stype(f->w) + " " + f->cpp + (f->w > 64 ? "{};\n" : " = 0;\n");
+                    const std::string sk = f->static_prop ? "static inline " : "";
+                    const std::string nm = f->static_prop ? f->cpp.substr(f->cpp.rfind("::") + 2) : f->cpp;
+                    if (f->vkind == 3 && f->cls) o += "    " + sk + "std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
+                    else if (f->vkind == 2) o += "    " + sk + "std::string " + nm + ";\n";
+                    else o += "    " + sk + stype(f->w) + " " + nm + (f->w > 64 ? "{};\n" : " = 0;\n");
                 }
                 for (Arr* af : c->arr_fields) {
-                    if (af->akind == 1) o += "    std::vector<" + arr_elem_cpp_type(af) + "> " + af->cpp + ";\n";
-                    else if (af->akind == 2) o += "    std::deque<" + arr_elem_cpp_type(af) + "> " + af->cpp + ";\n";
-                    else if (af->akind == 3) o += "    std::map<" + std::string(af->assoc_str_key ? "std::string" : "int64_t") + ", " + arr_elem_cpp_type(af) + "> " + af->cpp + ";\n";
-                    else o += "    std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + af->cpp + "{};\n";
+                    const std::string sk = af->static_prop ? "static inline " : "";
+                    const std::string nm = af->static_prop ? af->cpp.substr(af->cpp.rfind("::") + 2) : af->cpp;
+                    if (af->akind == 1) o += "    " + sk + "std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 2) o += "    " + sk + "std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 3) o += "    " + sk + "std::map<" + std::string(af->assoc_str_key ? "std::string" : "int64_t") + ", " + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else o += "    " + sk + "std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
                 }
                 for (Fn* m : c->methods) {
                     if (m->generated) o += m->code;
@@ -4319,7 +4331,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "  " + (s->vkind == 2 ? std::string("std::string ") + s->shadow + ";\n" : (stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n")));
         }
         for (auto& a : arrs_) {
-            if (a->cpp.rfind("f_", 0) == 0) continue; // class member array, declared inside its struct
+            if (a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // class member array, declared inside its struct
             if (a->akind == 1) {
                 o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
@@ -4493,6 +4505,12 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n  }\n";
         }
         o += "  void final() {}\n};\n";
+        // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
+        if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {
+            std::string rt;
+            emit_wide_runtime(rt);
+            o.insert(wide_insert_pos, rt);
+        }
         return o;
     }
 
