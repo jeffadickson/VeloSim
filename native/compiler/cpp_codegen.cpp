@@ -3469,7 +3469,11 @@ protected:
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 const std::string r = tmp(), n = tmp();
-                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + to64(gen(c, sc.w, false), sc.w) + "; " + r + " < " + n + "; ++" + r + ") {\n";
+                // IEEE 1800 §12.7.3: a negative (signed) repeat count executes zero times.
+                const std::string cnt = (sc.s && sc.w <= 64)
+                    ? "static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(c) + "))"
+                    : to64(gen(c, sc.w, false), sc.w);
+                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + cnt + "; " + r + " < " + n + "; ++" + r + ") {\n";
                 loop_labels_.push_back("");
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
                 loop_labels_.pop_back();
