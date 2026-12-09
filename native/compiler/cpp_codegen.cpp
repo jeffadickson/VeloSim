@@ -4342,10 +4342,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class T> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::vector<T>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, src.size()); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
             o += "  template <class T, size_t N> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::array<T, N>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, N); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
             o += "  template <class C> static inline void vsim_seq_unique(C& c) { std::sort(c.begin(), c.end()); c.erase(std::unique(c.begin(), c.end()), c.end()); }\n";
+            o += "  template <class X> static inline uint64_t vsim_seq_val(const X& x) { if constexpr (requires { x.second; }) return static_cast<uint64_t>(x.second); else return static_cast<uint64_t>(x); }\n\n";
             o += "  template <class C> static inline uint64_t vsim_seq_sum(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a + static_cast<uint64_t>(x); }); }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_product(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), 1ULL, [](uint64_t a, const auto& x) { return a * static_cast<uint64_t>(x); }); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_min(const C& c) { return c.empty() ? 0ULL : static_cast<uint64_t>(*std::min_element(c.begin(), c.end())); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_max(const C& c) { return c.empty() ? 0ULL : static_cast<uint64_t>(*std::max_element(c.begin(), c.end())); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_min(const C& c) { if (c.empty()) return 0ULL; uint64_t m = vsim_seq_val(*c.begin()); for (const auto& x : c) m = std::min(m, vsim_seq_val(x)); return m; }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_max(const C& c) { if (c.empty()) return 0ULL; uint64_t m = vsim_seq_val(*c.begin()); for (const auto& x : c) m = std::max(m, vsim_seq_val(x)); return m; }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_or(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a | static_cast<uint64_t>(x); }); }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_and(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), ~0ULL, [](uint64_t a, const auto& x) { return a & static_cast<uint64_t>(x); }); }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_xor(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a ^ static_cast<uint64_t>(x); }); }\n";
@@ -4495,7 +4496,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  " + cls + "() {\n    _g_top = this;\n";
         }
         for (auto& a : arrs_)
-            if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", 0);\n";
+            if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
         o += "    init_var_values();\n";
         for (auto& it : items_)
             if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
