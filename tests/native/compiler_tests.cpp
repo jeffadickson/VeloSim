@@ -27,7 +27,7 @@ int failures = 0;
         }                                                                      \
     } while (0)
 
-velosim::compiler::EmitResult emit_text(const std::string& text, const std::string& top) {
+velosim::compiler::EmitResult emit_text(const std::string& text, const std::string& top, velosim::compiler::EmitOptions opts = {}) {
     auto sm = std::make_shared<SourceManager>();
     auto buf = sm->assign_text_with_name("test.sv", text);
     SyntaxTree tree = SyntaxTree::from_buffer(buf, sm, ParseOptions::with_language_version(vfe::parsing::LanguageVersion::V1800_2017));
@@ -39,7 +39,7 @@ velosim::compiler::EmitResult emit_text(const std::string& text, const std::stri
         r.errors = elab.errors;
         return r;
     }
-    return velosim::compiler::emit_cpp26_model(elab.database);
+    return velosim::compiler::emit_cpp26_model(elab.database, opts);
 }
 
 bool contains(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
@@ -87,9 +87,70 @@ void hierarchy() {
     CHECK(r.stats.bindings >= 4, "port bindings created");
 }
 
-void rejects_wide() {
-    auto r = emit_text("module w(input logic [127:0] a, output logic [127:0] y); assign y = a; endmodule\n", "w");
-    CHECK(!r.ok(), "wide signals are rejected with an error");
+void wide_signals_and_structs() {
+    auto r = emit_text("package p;\n"
+                       "  typedef struct packed { logic [31:0] data; logic [38:0] rep; logic c; logic u; } r_t;\n"
+                       "  function automatic r_t mk(input logic [31:0] d);\n"
+                       "    r_t r; r = '0; r.data = d; r.rep = {7'd0, d}; r.c = ^d; mk = r;\n"
+                       "  endfunction\nendpackage\n"
+                       "module w(input logic clk, input logic [127:0] a, output logic [127:0] y, output logic [31:0] z);\n"
+                       "  p::r_t t; logic [511:0] big;\n"
+                       "  always_comb begin t = p::mk(a[31:0]); z = t.data; end\n"
+                       "  always_ff @(posedge clk) begin big <= {4{a}}; y <= big[255:128] ^ a; end\nendmodule\n", "w");
+    for (const auto& e : r.errors) std::cerr << "  wide: " << e << "\n";
+    CHECK(r.ok(), "wide signals, packed structs and package functions emit");
+    CHECK(r.stats.wide_signals >= 3, "wide signals counted");
+    CHECK(contains(r.header_source, "vsim_rt::Wide<"), "Wide runtime used");
+    CHECK(contains(r.header_source, "__AVX2__"), "AVX2 fast path present");
+}
+
+void partitioned_multithreading() {
+    velosim::compiler::EmitOptions o;
+    o.threads = 4;
+    auto r = emit_text("module tile(input logic clk, input logic [7:0] d, output logic [7:0] q);\n"
+                       "  always_ff @(posedge clk) q <= q + d;\nendmodule\n"
+                       "module top(input logic clk, input logic [7:0] d, output logic [7:0] y);\n"
+                       "  logic [7:0] q0, q1, q2, q3;\n"
+                       "  tile t0(.clk(clk), .d(d), .q(q0)); tile t1(.clk(clk), .d(d ^ 8'd1), .q(q1));\n"
+                       "  tile t2(.clk(clk), .d(d ^ 8'd2), .q(q2)); tile t3(.clk(clk), .d(d ^ 8'd3), .q(q3));\n"
+                       "  assign y = q0 ^ q1 ^ q2 ^ q3;\nendmodule\n", "top", o);
+    CHECK(r.ok(), "4-tile design emits");
+    CHECK(r.stats.partitions == 4, "four independent partitions found");
+    CHECK(r.stats.worker_threads == 4, "four worker threads");
+    CHECK(contains(r.header_source, "std::thread"), "worker pool emitted");
+    auto r1 = emit_text("module tile(input logic clk, output logic q); always_ff @(posedge clk) q <= ~q; endmodule\n"
+                        "module top(input logic clk, output logic y); tile a(.clk(clk), .q(y)); endmodule\n", "top", o);
+    CHECK(r1.ok() && r1.stats.worker_threads == 1 && !contains(r1.header_source, "std::thread"), "single partition emits no threading code");
+}
+
+void riscue_soc_if_present() {
+    const char* roots[] = {"J:/dev/", "/mnt/j/dev/"};
+    for (const char* root : roots) {
+        const std::string base = root;
+        const char* rel[] = {"RISCue/rtl/ft_pkg.sv", "RISCue/rtl/riscue_pipeline_pkg.sv", "RISCue/rtl/riscue_rvc.sv", "RISCue/rtl/riscue_muldiv.sv",
+                             "RISCue/rtl/riscue_jump_target.sv", "RISCue/rtl/riscue_execute.sv", "RISCue/rtl/rv32_execute.sv",
+                             "RISCue/rtl/rv32im_ft_core.sv", "RISCue/rtl/riscue_pipeline_core.sv", "RISCue/rtl/riscue_axi_master_bridge.sv",
+                             "RISCue/rtl/riscue_axi_core.sv", "RISCue/rtl/ft_ecc_ram.sv", "RISCue/rtl/riscue_axi_ecc_ram.sv",
+                             "SharpTestBench/examples/DspFir/dsp_fir.sv", "PNG/png_axi.v",
+                             "veloformal/velosim-frontend/benchmarks/riscue_fir_png_soc/riscue_fir_png_soc.sv"};
+        std::string all;
+        bool ok = true;
+        for (const char* r : rel) {
+            std::ifstream f(base + r);
+            if (!f) { ok = false; break; }
+            std::stringstream ss;
+            ss << f.rdbuf();
+            all += ss.str() + "\n";
+        }
+        if (!ok) continue;
+        auto res = emit_text(all, "riscue_fir_png_soc");
+        for (const auto& e : res.errors) std::cerr << "  soc: " << e << "\n";
+        CHECK(res.ok(), "riscue_fir_png_soc emits with zero errors");
+        CHECK(res.stats.wide_signals > 20, "riscue wide state");
+        CHECK(!res.stats.comb_cyclic, "riscue comb graph is acyclic after statement splitting");
+        return;
+    }
+    std::cout << "skip: RISCue sources not present\n";
 }
 
 void png_axi_if_present() {
@@ -120,7 +181,9 @@ int main() {
     signed_fir();
     functions_arrays();
     hierarchy();
-    rejects_wide();
+    wide_signals_and_structs();
+    partitioned_multithreading();
+    riscue_soc_if_present();
     png_axi_if_present();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

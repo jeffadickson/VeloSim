@@ -1,4 +1,6 @@
 // Direct C++26 RTL compiler back end: elaborated UHDM (in memory) -> fast 2-state C++ model header.
+// Signals up to 64 bits use native integers; wider signals use AVX2-accelerated vsim_rt::Wide<N>.
+// Independent logic cones are partitioned automatically and can be evaluated by a lock-free worker pool.
 #include "cpp_codegen.hpp"
 
 #include <algorithm>
@@ -6,8 +8,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <queue>
 #include <set>
 #include <string>
@@ -27,15 +31,17 @@ using Node = UhdmNode;
 using OT = UhdmObjectType;
 using V = UhdmVpi;
 
-constexpr uint32_t kMaxWidth = 64;
+constexpr uint32_t kMaxWidth = 65536;
 
 struct Sig {
     int id = 0;
-    std::string cpp;
+    std::string cpp;    // access path (rewritten to R<k>.name for NBA-struct members)
+    std::string shadow; // NBA shadow access path
     uint32_t w = 1;
     bool sgn = false;
     bool nba = false;
     bool local = false;
+    bool top_port = false;
     Node* node = nullptr;
     Node* init = nullptr;
 };
@@ -86,21 +92,22 @@ struct SW {
 
 struct ConstVal {
     bool ok = false;
-    uint64_t v = 0;
+    std::vector<uint64_t> words; // little-endian limbs, masked to w bits
     uint32_t w = 32;
     bool sgn = false;
     bool fill = false; // unbased unsized ('0 / '1)
+    uint64_t v() const { return words.empty() ? 0 : words[0]; }
 };
 
 struct LV {
     Sig* sig = nullptr;
     Arr* arr = nullptr;
-    std::string idx; // int64 code (arrays)
+    std::string idx;
     bool slice = false;
-    std::string lo; // int64 code
+    std::string lo;
     uint32_t w = 1;
     bool concat = false;
-    std::vector<LV> parts; // MSB first
+    std::vector<LV> parts;
 };
 
 enum class IK { Cont, Bind, Comb, Seq, Initial };
@@ -112,11 +119,25 @@ struct Item {
     Node* body = nullptr;
     Node* lscope = nullptr;
     Node* rscope = nullptr;
-    std::vector<std::pair<bool, Node*>> edges; // (is_posedge, expr)
+    std::vector<std::pair<bool, Node*>> edges;
     std::string code;
     RW rw;
     bool is_static = false;
-    std::vector<std::pair<int, bool>> edge_use; // (edge id, is_posedge)
+    int part = 0; // partition index, -1 = epilogue
+    int grp = -1;  // statements split from one always_comb share a group
+    int gidx = 0;
+    std::vector<std::pair<int, bool>> edge_use;
+};
+
+struct PartInfo {
+    std::vector<std::string> edge_code;
+    std::unordered_map<std::string, int> edge_ids;
+    std::vector<int> comb; // item indices in evaluation order
+    std::vector<int> seq;
+    std::vector<Sig*> nba_sigs;
+    std::vector<Arr*> nba_arrs;
+    std::vector<Sig*> pins; // top inputs read by this partition's comb logic
+    size_t cost = 0;
 };
 
 std::string lit(uint64_t v) {
@@ -131,8 +152,11 @@ std::string stype(uint32_t w) {
     if (w <= 8) return "uint8_t";
     if (w <= 16) return "uint16_t";
     if (w <= 32) return "uint32_t";
-    return "uint64_t";
+    if (w <= 64) return "uint64_t";
+    return "vsim_rt::Wide<" + std::to_string(w) + ">";
 }
+
+std::string ty(uint32_t w) { return w <= 64 ? "uint64_t" : "vsim_rt::Wide<" + std::to_string(w) + ">"; }
 
 std::string sanitize(std::string s) {
     for (char& c : s) {
@@ -145,10 +169,48 @@ std::string sanitize(std::string s) {
 std::span<Node* const> lst(const Node* n, std::string_view f) { return n ? n->get_field_list(f) : std::span<Node* const>{}; }
 Node* ref1(const Node* n, std::string_view f) { return n ? n->get_field_ref(f) : nullptr; }
 
-bool ts_signed(const Node* n) {
-    Node* ts = ref1(n, "Typespec");
+Node* unwrap_ts(Node* ts) {
     for (int i = 0; i < 8 && ts && ts->object_type() == OT::RefTypespec; ++i) ts = ts->get_field_ref("Actual_typespec");
+    return ts;
+}
+
+bool ts_signed(const Node* n) {
+    Node* ts = unwrap_ts(ref1(n, "Typespec"));
     return ts && ts->get_field_bool("VpiSigned");
+}
+
+// ---- constant helpers over little-endian limb vectors ----
+void limbs_shl_or(std::vector<uint64_t>& v, unsigned bits, unsigned digit) {
+    uint64_t carry = digit;
+    for (auto& x : v) {
+        uint64_t nx = (x << bits) | carry;
+        carry = bits >= 64 ? 0 : (x >> (64 - bits));
+        x = nx;
+    }
+    if (carry) v.push_back(carry);
+}
+
+void limbs_mul_add(std::vector<uint64_t>& v, unsigned mul, unsigned add) {
+    uint64_t carry = add;
+    for (auto& x : v) {
+        const uint64_t xl = x & 0xffffffffULL, xh = x >> 32;
+        const uint64_t pl = xl * mul;
+        const uint64_t ph = xh * mul;
+        const uint64_t lo = pl + (ph << 32);
+        uint64_t hi = (ph >> 32) + (lo < pl ? 1 : 0);
+        const uint64_t nlo = lo + carry;
+        if (nlo < lo) ++hi;
+        x = nlo;
+        carry = hi;
+    }
+    if (carry) v.push_back(carry);
+}
+
+void limbs_mask(std::vector<uint64_t>& v, uint32_t w) {
+    size_t n = (w + 63u) / 64u;
+    if (n == 0) n = 1;
+    v.resize(n, 0);
+    if (w % 64u) v[n - 1] &= maskv(w % 64u);
 }
 
 class Gen {
@@ -172,6 +234,7 @@ private:
     std::unordered_map<const Node*, Sig*> sig_by_node_;
     std::unordered_map<const Node*, Arr*> arr_by_node_;
     std::unordered_map<const Node*, Fn*> fn_by_node_;
+    std::unordered_map<std::string, Fn*> pkg_fns_;
     std::unordered_map<const Node*, std::unordered_map<std::string, Ref>> scope_names_;
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<Node*> init_exprs_;
@@ -182,11 +245,17 @@ private:
     Fn* cur_fn_ = nullptr;
     RW* cur_rw_ = nullptr;
     bool track_ = false;
+    int cur_part_ = 0;
+    std::string chg_ = "_chg";
     std::vector<std::string> loop_labels_;
-    std::vector<std::string> edge_code_;
-    std::unordered_map<std::string, int> edge_ids_;
+    std::vector<PartInfo> parts_;
+    std::vector<int> epi_; // epilogue item indices in order
     std::vector<int> order_;
     bool cyclic_ = false;
+    bool any_wide_ = false;
+    std::unordered_set<int> cyc_left_;
+    int next_grp_ = 0;
+    std::string init_code_;
 
     void err(const std::string& m) {
         if (errset_.insert(m).second) res_.errors.push_back(m);
@@ -197,10 +266,12 @@ private:
         auto s = std::make_unique<Sig>();
         s->id = next_id_++;
         s->cpp = std::move(cpp);
+        s->shadow = "n_" + s->cpp;
         s->w = w;
         s->sgn = sgn;
         s->local = local;
         s->node = n;
+        if (w > 64) any_wide_ = true;
         Sig* p = s.get();
         sigs_.push_back(std::move(s));
         if (n) sig_by_node_[n] = p;
@@ -242,12 +313,12 @@ private:
             auto a = std::make_unique<Arr>();
             a->id = next_id_++;
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
-            int64_t lv = static_cast<int64_t>(l.v), rv = static_cast<int64_t>(r.v);
+            int64_t lv = static_cast<int64_t>(l.v()), rv = static_cast<int64_t>(r.v());
             a->lo = std::min(lv, rv);
             a->depth = std::max(lv, rv) - a->lo + 1;
             int64_t ew = elems[0]->get_field_int("VpiSize");
-            a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew, 1, kMaxWidth));
-            if (ew > static_cast<int64_t>(kMaxWidth)) err("array element wider than 64 bits: '" + name + "'");
+            a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew, 1, 64));
+            if (ew > 64) err("array element wider than 64 bits: '" + name + "'");
             a->esgn = is_signed_var(elems[0]);
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
@@ -260,7 +331,7 @@ private:
         int64_t sz = v->get_field_int("VpiSize");
         if (sz <= 0) sz = 1;
         if (sz > static_cast<int64_t>(kMaxWidth)) {
-            err("signal '" + name + "' is " + std::to_string(sz) + " bits wide (max 64 supported)");
+            err("signal '" + name + "' is too wide");
             sz = kMaxWidth;
         }
         std::string cpp = local ? ("lv" + std::to_string(next_name_++) + "_" + sanitize(name))
@@ -274,7 +345,6 @@ private:
         if (!local && s->init) init_exprs_.push_back(v);
     }
 
-    // Registers variables declared in nested blocks / for-loops of a statement tree.
     void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn) {
         if (!st) return;
         switch (st->object_type()) {
@@ -310,7 +380,7 @@ private:
         }
     }
 
-    void register_fn(Node* f, Node* scope) {
+    void register_fn(Node* f, Node* scope, bool is_pkg) {
         if (!f || fn_by_node_.count(f) || f->object_type() != OT::Function) {
             if (f && f->object_type() == OT::Task) err("tasks are not supported: '" + f->name() + "'");
             return;
@@ -323,12 +393,14 @@ private:
         int64_t rw = f->get_field_int("VpiSize");
         fp->rw = static_cast<uint32_t>(std::clamp<int64_t>(rw <= 0 ? 1 : rw, 1, kMaxWidth));
         fp->rsgn = f->get_field_bool("VpiSigned");
+        if (fp->rw > 64) any_wide_ = true;
         Fn* p = fp.get();
         fns_.push_back(std::move(fp));
         fn_by_node_[f] = p;
         Ref rf;
         rf.fn = p;
         scope_names_[scope][name] = rf;
+        if (is_pkg) pkg_fns_[name] = p;
         if (Node* rv = ref1(f, "Return")) {
             p->ret = new_sig(rv, "_ret", p->rw, p->rsgn, true);
             Ref r2;
@@ -362,7 +434,7 @@ private:
         for (Node* n : lst(scope, "Nets")) register_var(n, scope, false, nullptr);
         for (Node* pa : lst(scope, "Param_assigns"))
             if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
-        for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope);
+        for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope, false);
         for (Node* ca : lst(scope, "Cont_assigns")) {
             auto it = std::make_unique<Item>();
             it->k = IK::Cont;
@@ -476,31 +548,48 @@ private:
         collect_block_vars(it->body, scope, false, nullptr);
         if (it->k == IK::Seq) res_.stats.seq_procs++;
         else res_.stats.comb_procs++;
+        // Split a combinational block into per-statement items (sequential order is kept by group edges)
+        // so statement-level dataflow, not block-level dataflow, decides evaluation order.
+        if (it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
+            auto stmts = lst(it->body, "Stmts");
+            if (stmts.size() > 1) {
+                const int g = next_grp_++;
+                int gi = 0;
+                for (Node* st1 : stmts) {
+                    auto sub = std::make_unique<Item>();
+                    sub->k = IK::Comb;
+                    sub->body = st1;
+                    sub->lscope = sub->rscope = it->lscope;
+                    sub->grp = g;
+                    sub->gidx = gi++;
+                    items_.push_back(std::move(sub));
+                }
+                return;
+            }
+        }
         items_.push_back(std::move(it));
     }
 
     // ---------------- name resolution ----------------
     Ref lookup_name(const std::string& name, const Node* from) {
-        for (const Node* p = from; p; p = p->parent) {
+        auto probe = [&](const Node* p) -> Ref {
             auto it = scope_names_.find(p);
             if (it != scope_names_.end()) {
                 auto jt = it->second.find(name);
                 if (jt != it->second.end()) return jt->second;
             }
-        }
-        if (cur_fn_) {
-            auto it = scope_names_.find(cur_fn_->node);
-            if (it != scope_names_.end()) {
-                auto jt = it->second.find(name);
-                if (jt != it->second.end()) return jt->second;
-            }
-        }
-        for (const Node* p = cur_scope_; p; p = p->parent) {
-            auto it = scope_names_.find(p);
-            if (it != scope_names_.end()) {
-                auto jt = it->second.find(name);
-                if (jt != it->second.end()) return jt->second;
-            }
+            return {};
+        };
+        for (const Node* p = from; p; p = p->parent)
+            if (Ref r = probe(p); r.found()) return r;
+        if (cur_fn_)
+            if (Ref r = probe(cur_fn_->node); r.found()) return r;
+        for (const Node* p = cur_scope_; p; p = p->parent)
+            if (Ref r = probe(p); r.found()) return r;
+        if (auto it = pkg_fns_.find(name); it != pkg_fns_.end()) {
+            Ref r;
+            r.fn = it->second;
+            return r;
         }
         return {};
     }
@@ -523,10 +612,8 @@ private:
                 return r;
             }
             switch (actual->object_type()) {
-                case OT::RefObj: {
-                    Ref r = resolve_actual(actual->get_field_ref("Actual_group"), actual->name(), actual);
-                    return r;
-                }
+                case OT::RefObj:
+                    return resolve_actual(actual->get_field_ref("Actual_group"), actual->name(), actual);
                 case OT::Parameter:
                 case OT::TypeParameter: {
                     Ref r;
@@ -536,7 +623,10 @@ private:
                 case OT::BitSelect:
                 case OT::PartSelect:
                 case OT::IndexedPartSelect:
-                case OT::Operation: {
+                case OT::Operation:
+                case OT::HierPath:
+                case OT::FuncCall:
+                case OT::SysFuncCall: {
                     Ref r;
                     r.expr = actual;
                     return r;
@@ -550,7 +640,6 @@ private:
     }
 
     Ref resolve_ref(Node* r) { return resolve_actual(r->get_field_ref("Actual_group"), r->name(), r); }
-
     Ref base_of(Node* sel) { return resolve_actual(sel->get_field_ref("Actual_group"), sel->name(), sel); }
 
     // ---------------- constants ----------------
@@ -565,33 +654,36 @@ private:
         std::string rest = val.substr(colon + 1);
         int64_t size = c->get_field_int("VpiSize");
         cv.sgn = c->get_field_int("VpiConstType") == V::VpiIntConst || ts_signed(c);
-        auto digits = [&](int base, int bits) -> bool {
-            uint64_t acc = 0;
+        std::vector<uint64_t> words{0};
+        bool neg = false;
+        auto radix = [&](unsigned bits, unsigned base) {
             for (char ch : rest) {
                 if (ch == '_') continue;
                 unsigned d = 0;
                 if (ch >= '0' && ch <= '9') d = static_cast<unsigned>(ch - '0');
                 else if (ch >= 'a' && ch <= 'f') d = static_cast<unsigned>(ch - 'a' + 10);
                 else if (ch >= 'A' && ch <= 'F') d = static_cast<unsigned>(ch - 'A' + 10);
-                if (d >= static_cast<unsigned>(base)) d = 0; // x / z -> 0 in 2-state
-                if (acc > (~uint64_t{0} - d) / static_cast<unsigned>(base)) return false;
-                acc = acc * static_cast<unsigned>(base) + d;
+                if (d >= base) d = 0; // x / z -> 0 in 2-state
+                limbs_shl_or(words, bits, d);
             }
-            (void)bits;
-            cv.v = acc;
-            return true;
         };
-        if (pre == "INT") {
-            cv.v = static_cast<uint64_t>(std::strtoll(rest.c_str(), nullptr, 10));
-            cv.sgn = true;
-        } else if (pre == "UINT" || pre == "DEC") {
-            cv.v = std::strtoull(rest.c_str(), nullptr, 10);
+        if (pre == "INT" || pre == "UINT" || pre == "DEC") {
+            std::string digits = rest;
+            if (!digits.empty() && digits[0] == '-') {
+                neg = true;
+                digits.erase(0, 1);
+            }
+            for (char ch : digits) {
+                if (ch == '_') continue;
+                if (ch >= '0' && ch <= '9') limbs_mul_add(words, 10, static_cast<unsigned>(ch - '0'));
+            }
+            if (pre == "INT") cv.sgn = true;
         } else if (pre == "HEX") {
-            if (!digits(16, 4)) return cv;
+            radix(4, 16);
         } else if (pre == "BIN") {
-            if (!digits(2, 1)) return cv;
+            radix(1, 2);
         } else if (pre == "OCT") {
-            if (!digits(8, 3)) return cv;
+            radix(3, 8);
         } else {
             return cv;
         }
@@ -599,19 +691,164 @@ private:
             cv.fill = true;
             cv.w = 1;
         } else if (size > 0) {
-            if (size > static_cast<int64_t>(kMaxWidth)) {
-                if (cv.v != 0) return cv;
-                size = 1;
-            }
-            cv.w = static_cast<uint32_t>(size);
+            cv.w = static_cast<uint32_t>(std::min<int64_t>(size, kMaxWidth));
         } else if (size == 0 && c->object_type() == OT::Constant && (pre == "HEX" || pre == "BIN")) {
             cv.w = 0;
         } else {
             cv.w = 32;
         }
-        cv.v &= maskv(cv.w);
+        if (neg) {
+            // two's complement within the constant's width (sign-extended up to a limb boundary)
+            size_t n = std::max<size_t>((cv.w + 63u) / 64u, 1);
+            words.resize(n, 0);
+            uint64_t carry = 1;
+            for (auto& x : words) {
+                uint64_t nx = ~x + carry;
+                carry = (carry && nx == 0) ? 1 : 0;
+                x = nx;
+            }
+        }
+        limbs_mask(words, cv.w);
+        cv.words = std::move(words);
         cv.ok = true;
         return cv;
+    }
+
+    // Emits a constant of `w` own bits, extended to W bits (sign-extend iff S), as a C++ expression of type ty(W).
+    std::string const_expr(const ConstVal& cv, uint32_t W, bool S) {
+        if (cv.fill) {
+            bool one = cv.v() & 1;
+            if (!one) return zeroc(W);
+            return W <= 64 ? lit(maskv(W)) : ty(W) + "::ones()";
+        }
+        std::vector<uint64_t> ext = cv.words;
+        size_t n = (W + 63u) / 64u;
+        bool top = cv.w > 0 && ((cv.words[(cv.w - 1) / 64] >> ((cv.w - 1) % 64)) & 1);
+        if (cv.w < W && S && top) {
+            ext.resize(n, 0);
+            size_t wi = cv.w / 64;
+            unsigned off = cv.w % 64;
+            if (off) {
+                ext[wi] |= ~uint64_t{0} << off;
+                ++wi;
+            }
+            for (; wi < n; ++wi) ext[wi] = ~uint64_t{0};
+        }
+        limbs_mask(ext, W);
+        if (W <= 64) return lit(ext[0]);
+        std::string s = ty(W) + "::fromw(";
+        for (size_t i = 0; i < n; ++i) {
+            if (i) s += ", ";
+            s += lit(ext[i]);
+        }
+        return s + ")";
+    }
+
+    static std::string zeroc(uint32_t W) { return W <= 64 ? "0ULL" : ty(W) + "::zero()"; }
+
+    // ---------------- typespec helpers (packed structs / unions) ----------------
+    int64_t ts_width(Node* ts, int depth = 0) {
+        ts = unwrap_ts(ts);
+        if (!ts || depth > 12) return 1;
+        switch (ts->object_type()) {
+            case OT::ByteTypespec: return 8;
+            case OT::ShortIntTypespec: return 16;
+            case OT::IntTypespec:
+            case OT::IntegerTypespec: return 32;
+            case OT::LongIntTypespec:
+            case OT::TimeTypespec: return 64;
+            case OT::EnumTypespec: {
+                if (Node* b = ts->get_field_ref("Base_typespec")) return ts_width(b, depth + 1);
+                return 32;
+            }
+            case OT::StructTypespec: {
+                int64_t total = 0;
+                for (Node* m : lst(ts, "Members")) total += ts_width(m->get_field_ref("Typespec"), depth + 1);
+                return std::max<int64_t>(1, total);
+            }
+            case OT::UnionTypespec: {
+                int64_t best = 1;
+                for (Node* m : lst(ts, "Members")) best = std::max(best, ts_width(m->get_field_ref("Typespec"), depth + 1));
+                return best;
+            }
+            case OT::ArrayTypespec:
+            case OT::PackedArrayTypespec: {
+                int64_t ew = ts_width(ts->get_field_ref("Elem_typespec"), depth + 1);
+                for (Node* r : lst(ts, "Ranges")) {
+                    ConstVal l = parse_const(ref1(r, "Left_expr")), rr = parse_const(ref1(r, "Right_expr"));
+                    if (l.ok && rr.ok) ew *= std::abs(static_cast<int64_t>(l.v()) - static_cast<int64_t>(rr.v())) + 1;
+                }
+                return std::max<int64_t>(1, ew);
+            }
+            default: {
+                auto ranges = lst(ts, "Ranges");
+                if (ranges.empty()) return 1;
+                int64_t total = 1;
+                for (Node* r : ranges) {
+                    ConstVal l = parse_const(ref1(r, "Left_expr")), rr = parse_const(ref1(r, "Right_expr"));
+                    if (l.ok && rr.ok) total *= std::abs(static_cast<int64_t>(l.v()) - static_cast<int64_t>(rr.v())) + 1;
+                }
+                return std::max<int64_t>(1, total);
+            }
+        }
+    }
+
+    struct Slice {
+        bool ok = false;
+        Sig* sig = nullptr;
+        uint32_t lo = 0;
+        uint32_t w = 1;
+        bool sgn = false;
+    };
+
+    // Resolves `base.member.member...` of packed structs/unions to a bit slice of the root signal.
+    Slice resolve_hier(Node* hp) {
+        Slice s;
+        auto elems = lst(hp, "Path_elems");
+        if (elems.empty()) return s;
+        Ref root = resolve_ref(elems[0]);
+        if (!root.sig) {
+            err("unsupported hierarchical reference '" + hp->name() + "'");
+            return s;
+        }
+        s.sig = root.sig;
+        s.w = root.sig->w;
+        Node* ts = unwrap_ts(ref1(root.sig->node, "Typespec"));
+        for (size_t i = 1; i < elems.size(); ++i) {
+            const std::string field = elems[i]->name();
+            if (!ts || (ts->object_type() != OT::StructTypespec && ts->object_type() != OT::UnionTypespec)) {
+                err("member access '" + field + "' on a non-struct/union type");
+                return s;
+            }
+            const bool is_union = ts->object_type() == OT::UnionTypespec;
+            std::vector<std::pair<Node*, uint32_t>> infos;
+            uint32_t total = 0;
+            for (Node* m : lst(ts, "Members")) {
+                uint32_t mw = static_cast<uint32_t>(std::clamp<int64_t>(ts_width(m->get_field_ref("Typespec")), 1, kMaxWidth));
+                infos.emplace_back(m, mw);
+                total += mw;
+            }
+            bool found = false;
+            uint32_t hi = total;
+            for (auto& [m, mw] : infos) {
+                uint32_t lo = hi - mw;
+                if (m->name() == field) {
+                    s.lo += is_union ? 0 : lo;
+                    s.w = mw;
+                    ts = unwrap_ts(m->get_field_ref("Typespec"));
+                    s.sgn = ts && ts->get_field_bool("VpiSigned");
+                    found = true;
+                    break;
+                }
+                hi = lo;
+            }
+            if (!found) {
+                err("unknown struct member '" + field + "'");
+                return s;
+            }
+        }
+        s.ok = true;
+        return s;
     }
 
     // ---------------- self-determined width/sign ----------------
@@ -620,9 +857,10 @@ private:
         if (auto it = self_memo_.find(n); it != self_memo_.end()) return it->second;
         SW r = self_impl(n);
         if (r.w > kMaxWidth) {
-            err("expression wider than 64 bits (" + std::to_string(r.w) + ") is not supported");
+            err("expression wider than 65536 bits is not supported");
             r.w = kMaxWidth;
         }
+        if (r.w > 64) any_wide_ = true;
         self_memo_[n] = r;
         return r;
     }
@@ -648,6 +886,10 @@ private:
                 err("unresolved reference '" + n->name() + "'");
                 return {1, false};
             }
+            case OT::HierPath: {
+                Slice s = resolve_hier(n);
+                return {s.w, s.sgn};
+            }
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 if (b.arr) return {b.arr->ew, b.arr->esgn};
@@ -660,7 +902,7 @@ private:
                     err("non-constant part-select bounds");
                     return {1, false};
                 }
-                int64_t a = static_cast<int64_t>(l.v), b = static_cast<int64_t>(r.v);
+                int64_t a = static_cast<int64_t>(l.v()), b = static_cast<int64_t>(r.v());
                 return {static_cast<uint32_t>(std::max(a, b) - std::min(a, b) + 1), false};
             }
             case OT::IndexedPartSelect: {
@@ -669,7 +911,7 @@ private:
                     err("non-constant indexed part-select width");
                     return {1, false};
                 }
-                return {static_cast<uint32_t>(w.v), false};
+                return {static_cast<uint32_t>(w.v()), false};
             }
             case OT::FuncCall: {
                 Fn* f = resolve_fn(n);
@@ -745,9 +987,9 @@ private:
                 return {std::max(a.w, b.w), a.s && b.s};
             }
             case V::VpiConcatOp: {
-                uint32_t tot = 0;
+                uint64_t tot = 0;
                 for (Node* o : ops) tot += self_concat_w(o);
-                return {tot == 0 ? 1u : tot, false};
+                return {tot == 0 ? 1u : static_cast<uint32_t>(std::min<uint64_t>(tot, kMaxWidth + 1)), false};
             }
             case V::VpiMultiConcatOp: {
                 ConstVal c = parse_const(op(0));
@@ -756,8 +998,8 @@ private:
                     return {1, false};
                 }
                 uint32_t bw = self_concat_w(op(1));
-                uint64_t tot = c.v * bw;
-                return {tot == 0 ? 1u : static_cast<uint32_t>(std::min<uint64_t>(tot, 4096)), false};
+                uint64_t tot = c.v() * bw;
+                return {tot == 0 ? 1u : static_cast<uint32_t>(std::min<uint64_t>(tot, kMaxWidth + 1)), false};
             }
             case V::VpiCastOp: {
                 int64_t sz = n->get_field_int("VpiSize");
@@ -785,24 +1027,37 @@ private:
         return "(" + c + " & " + lit(maskv(W)) + ")";
     }
 
+    static std::string nz(const std::string& c, uint32_t w) { return w <= 64 ? "(" + c + " != 0)" : "(" + c + ").any()"; }
+
+    static std::string to64(const std::string& c, uint32_t w) { return w <= 64 ? c : "(" + c + ").low64()"; }
+
+    // Converts a value of type ty(w) into ty(W): zero- or sign-extending (sign iff S) or truncating.
     static std::string fit(const std::string& c, uint32_t w, bool S, uint32_t W) {
-        if (w == W) return c;
-        if (w > W) return and_mask(c, W);
-        if (S) {
-            std::string sx = "static_cast<uint64_t>(vsim_sext(" + c + ", " + std::to_string(w) + "))";
-            return W >= 64 ? sx : "(" + sx + " & " + lit(maskv(W)) + ")";
+        if (w <= 64 && W <= 64) {
+            if (w == W) return c;
+            if (w > W) return and_mask(c, W);
+            if (S) {
+                std::string sx = "static_cast<uint64_t>(vsim_sext(" + c + ", " + std::to_string(w) + "))";
+                return W >= 64 ? sx : "(" + sx + " & " + lit(maskv(W)) + ")";
+            }
+            return c;
         }
-        return c;
+        if (w <= 64) return ty(W) + (S ? "::from_sext(" + c + ", " + std::to_string(w) + ")" : "::from_u64(" + c + ")");
+        if (W <= 64) return and_mask("(" + c + ").low64()", W);
+        if (w == W) return c;
+        return "(" + c + ").resize<" + std::to_string(W) + ">(" + (S ? "true" : "false") + ")";
     }
 
     std::string rd(Sig* s) {
         if (!s->local && cur_rw_) cur_rw_->reads.insert(s->id);
+        if (s->w > 64) return s->cpp;
         return "static_cast<uint64_t>(" + s->cpp + ")";
     }
 
     std::string as_i64(Node* n) {
         SW s = self(n);
         std::string c = gen(n, s.w, s.s);
+        if (s.w > 64) return "static_cast<int64_t>((" + c + ").low64())";
         if (s.s) return "vsim_sext(" + c + ", " + std::to_string(s.w) + ")";
         return "static_cast<int64_t>(" + c + ")";
     }
@@ -817,28 +1072,33 @@ private:
         return r.fn;
     }
 
-    // Value of the expression evaluated in a W-bit context with signedness S (zero-extended, < 2^W).
+    // Value of the expression evaluated in a W-bit context with signedness S; type is ty(W).
     std::string gen(Node* n, uint32_t W, bool S) {
-        if (!n) return "0ULL";
+        if (!n) return zeroc(W == 0 ? 1 : W);
         if (W == 0) W = 1;
         if (W > kMaxWidth) W = kMaxWidth;
+        if (n->object_type() == OT::Constant) {
+            ConstVal cv = parse_const(n);
+            if (cv.ok && cv.fill) return const_expr(cv, W, false);
+        }
         if (n->object_type() == OT::Operation) {
             auto ops = lst(n, "Operands");
             int64_t t = n->get_field_int("VpiOpType");
             auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
+            const bool wide = W > 64;
             switch (t) {
                 case V::VpiPlusOp:
                     return gen(op(0), W, S);
                 case V::VpiMinusOp:
-                    return and_mask("(0ULL - " + gen(op(0), W, S) + ")", W);
+                    return wide ? "(-" + gen(op(0), W, S) + ")" : and_mask("(0ULL - " + gen(op(0), W, S) + ")", W);
                 case V::VpiBitNegOp:
-                    return and_mask("(~" + gen(op(0), W, S) + ")", W);
+                    return wide ? "(~" + gen(op(0), W, S) + ")" : and_mask("(~" + gen(op(0), W, S) + ")", W);
                 case V::VpiAddOp:
-                    return and_mask("(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")", W);
                 case V::VpiSubOp:
-                    return and_mask("(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")", W);
                 case V::VpiMultOp:
-                    return and_mask("(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")", W);
                 case V::VpiBitAndOp:
                     return "(" + gen(op(0), W, S) + " & " + gen(op(1), W, S) + ")";
                 case V::VpiBitOrOp:
@@ -846,11 +1106,13 @@ private:
                 case V::VpiBitXorOp:
                     return "(" + gen(op(0), W, S) + " ^ " + gen(op(1), W, S) + ")";
                 case V::VpiBitXNorOp:
-                    return and_mask("(~(" + gen(op(0), W, S) + " ^ " + gen(op(1), W, S) + "))", W);
+                    return wide ? "(~(" + gen(op(0), W, S) + " ^ " + gen(op(1), W, S) + "))"
+                                : and_mask("(~(" + gen(op(0), W, S) + " ^ " + gen(op(1), W, S) + "))", W);
                 case V::VpiDivOp:
                 case V::VpiModOp: {
                     const bool div = t == V::VpiDivOp;
                     std::string a = gen(op(0), W, S), b = gen(op(1), W, S);
+                    if (wide) return "(" + a + ")." + (S ? "s" : "u") + (div ? "div(" : "mod(") + b + ")";
                     if (S) {
                         return and_mask(std::string("static_cast<uint64_t>(vsim_s") + (div ? "div(" : "mod(") + "vsim_sext(" + a + ", " +
                                             std::to_string(W) + "), vsim_sext(" + b + ", " + std::to_string(W) + ")))",
@@ -861,33 +1123,35 @@ private:
                 case V::VpiLShiftOp:
                 case V::VpiArithLShiftOp: {
                     SW sb = self(op(1));
-                    return and_mask("vsim_shl(" + gen(op(0), W, S) + ", " + gen(op(1), sb.w, false) + ")", W);
+                    std::string sh = to64(gen(op(1), sb.w, false), sb.w);
+                    if (wide) return "(" + gen(op(0), W, S) + ").shl(" + sh + ")";
+                    return and_mask("vsim_shl(" + gen(op(0), W, S) + ", " + sh + ")", W);
                 }
                 case V::VpiRShiftOp: {
                     SW sb = self(op(1));
-                    return "vsim_shr(" + gen(op(0), W, S) + ", " + gen(op(1), sb.w, false) + ")";
+                    std::string sh = to64(gen(op(1), sb.w, false), sb.w);
+                    if (wide) return "(" + gen(op(0), W, S) + ").shr(" + sh + ")";
+                    return "vsim_shr(" + gen(op(0), W, S) + ", " + sh + ")";
                 }
                 case V::VpiArithRShiftOp: {
                     SW sb = self(op(1));
+                    std::string sh = to64(gen(op(1), sb.w, false), sb.w);
+                    if (wide) return S ? "(" + gen(op(0), W, S) + ").sar(" + sh + ")" : "(" + gen(op(0), W, S) + ").shr(" + sh + ")";
                     if (S) {
-                        return and_mask("static_cast<uint64_t>(vsim_sar(vsim_sext(" + gen(op(0), W, S) + ", " + std::to_string(W) + "), " +
-                                            gen(op(1), sb.w, false) + "))",
-                                        W);
+                        return and_mask("static_cast<uint64_t>(vsim_sar(vsim_sext(" + gen(op(0), W, S) + ", " + std::to_string(W) + "), " + sh + "))", W);
                     }
-                    return "vsim_shr(" + gen(op(0), W, S) + ", " + gen(op(1), sb.w, false) + ")";
+                    return "vsim_shr(" + gen(op(0), W, S) + ", " + sh + ")";
                 }
                 case V::VpiConditionOp: {
                     SW sc = self(op(0));
-                    return "((" + gen(op(0), sc.w, false) + " != 0) ? " + gen(op(1), W, S) + " : " + gen(op(2), W, S) + ")";
+                    return "(" + nz(gen(op(0), sc.w, false), sc.w) + " ? " + gen(op(1), W, S) + " : " + gen(op(2), W, S) + ")";
                 }
                 default:
                     break;
             }
         }
-        // Self-determined result: compute at own width, then extend/truncate to W.
         SW sw = self(n);
         std::string c = gen_self(n, sw);
-        (void)S;
         return fit(c, sw.w, S && sw.s, W);
     }
 
@@ -895,17 +1159,22 @@ private:
         switch (n->object_type()) {
             case OT::Constant: {
                 ConstVal cv = parse_const(n);
-                if (!cv.ok) return "0ULL";
-                return lit(cv.v & maskv(sw.w));
+                if (!cv.ok) return zeroc(sw.w);
+                return const_expr(cv, sw.w, false);
             }
             case OT::RefObj: {
                 Ref r = resolve_ref(n);
                 if (r.sig) return rd(r.sig);
                 if (r.param) {
                     ConstVal cv = parse_const(r.param);
-                    if (cv.ok) return lit(cv.v & maskv(sw.w));
+                    if (cv.ok) return const_expr(cv, sw.w, false);
                 }
-                return "0ULL";
+                return zeroc(sw.w);
+            }
+            case OT::HierPath: {
+                Slice s = resolve_hier(n);
+                if (!s.ok) return zeroc(sw.w);
+                return slice_read(rd(s.sig), s.sig->w, std::to_string(s.lo), s.w);
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
@@ -914,28 +1183,36 @@ private:
                     if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
                     return "vsim_ard(" + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
                 }
-                std::string base = gen_base_value(b, n);
+                SW bw;
+                std::string base = gen_base_value(b, n, bw);
+                if (bw.w > 64) return "(" + base + ").bit(" + as_i64(idx) + ")";
+                if (idx && idx->object_type() == OT::Constant) {
+                    ConstVal ci = parse_const(idx);
+                    if (ci.ok && !ci.fill) return ci.v() < 64 ? "((" + base + " >> " + std::to_string(ci.v()) + ") & 1ULL)" : std::string("0ULL");
+                }
                 return "vsim_bit(" + base + ", " + as_i64(idx) + ")";
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
-                int64_t lo = static_cast<int64_t>(std::min(l.v, r.v));
-                std::string base = gen_base_value(b, n);
-                return and_mask("(" + base + " >> " + std::to_string(lo) + ")", sw.w);
+                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
+                SW bw;
+                std::string base = gen_base_value(b, n, bw);
+                return slice_read(base, bw.w, std::to_string(lo), sw.w);
             }
             case OT::IndexedPartSelect: {
                 Ref b = base_of(n);
-                std::string base = gen_base_value(b, n);
+                SW bw;
+                std::string base = gen_base_value(b, n, bw);
                 int64_t type = n->get_field_int("VpiIndexedPartSelectType");
                 std::string bx = as_i64(ref1(n, "Base_expr"));
                 std::string lo = type == V::VpiNegIndexed ? "(" + bx + " - " + std::to_string(sw.w - 1) + ")" : bx;
-                return and_mask("vsim_shr(" + base + ", static_cast<uint64_t>(" + lo + "))", sw.w);
+                return slice_read(base, bw.w, lo, sw.w);
             }
             case OT::FuncCall: {
                 Fn* f = resolve_fn(n);
-                if (!f) return "0ULL";
+                if (!f) return zeroc(sw.w);
                 gen_fn(f);
                 if (cur_rw_) {
                     cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
@@ -946,13 +1223,12 @@ private:
                 for (size_t i = 0; i < f->params.size(); ++i) {
                     if (i) call += ", ";
                     if (i >= args.size()) {
-                        call += "0ULL";
+                        call += zeroc(f->params[i]->w);
                         continue;
                     }
                     SW a = self(args[i]);
                     uint32_t W = std::max(a.w, f->params[i]->w);
-                    std::string v = gen(args[i], W, a.s);
-                    call += and_mask(v, f->params[i]->w);
+                    call += fit(gen(args[i], W, a.s), W, false, f->params[i]->w);
                 }
                 return call + ")";
             }
@@ -964,22 +1240,71 @@ private:
             case OT::Operation:
                 return gen_op_self(n, sw);
             default:
-                return "0ULL";
+                return zeroc(sw.w);
         }
     }
 
-    std::string gen_base_value(const Ref& b, Node* sel) {
-        if (b.sig) return rd(b.sig);
+    // Reads `width` bits starting at bit `lo` (C++ int64 expression) of a value of `base_w` bits; result type ty(width).
+    static std::string slice_read(const std::string& base, uint32_t base_w, const std::string& lo, uint32_t width) {
+        if (base_w > 64) {
+            if (width <= 64) return "(" + base + ").extract_u64(" + lo + ", " + std::to_string(width) + ")";
+            return "(" + base + ").extract<" + std::to_string(width) + ">(" + lo + ")";
+        }
+        return and_mask("vsim_shr(" + base + ", static_cast<uint64_t>(" + lo + "))", width);
+    }
+
+    std::string gen_base_value(const Ref& b, Node* sel, SW& bw) {
+        if (b.sig) {
+            bw = {b.sig->w, b.sig->sgn};
+            return rd(b.sig);
+        }
         if (b.expr) {
-            SW s = self(b.expr);
-            return gen(b.expr, s.w, false);
+            bw = self(b.expr);
+            return gen(b.expr, bw.w, false);
         }
         if (b.param) {
             ConstVal cv = parse_const(b.param);
-            if (cv.ok) return lit(cv.v);
+            if (cv.ok) {
+                bw = {std::max<uint32_t>(cv.w, 1), cv.sgn};
+                return const_expr(cv, bw.w, false);
+            }
         }
         err("unresolved select base '" + sel->name() + "'");
+        bw = {1, false};
         return "0ULL";
+    }
+
+    // `^{c[2],c[4],...}` over constant bit-selects of one narrow signal -> mask + popcount (no per-bit shifting).
+    std::string reduce_concat_fast(int64_t t, Node* cat) {
+        if (!cat || cat->object_type() != OT::Operation || cat->get_field_int("VpiOpType") != V::VpiConcatOp) return {};
+        Sig* sig = nullptr;
+        uint64_t mask = 0;
+        size_t count = 0;
+        for (Node* part : lst(cat, "Operands")) {
+            if (!part || part->object_type() != OT::BitSelect) return {};
+            Ref b = base_of(part);
+            Node* idx = ref1(part, "VpiIndex");
+            if (!b.sig || b.sig->w > 64 || !idx || idx->object_type() != OT::Constant) return {};
+            if (sig && sig != b.sig) return {};
+            sig = b.sig;
+            ConstVal ci = parse_const(idx);
+            if (!ci.ok || ci.fill || ci.v() >= sig->w) return {};
+            const uint64_t bit = uint64_t{1} << ci.v();
+            if (mask & bit) return {}; // duplicates change XOR semantics
+            mask |= bit;
+            ++count;
+        }
+        if (!sig || count == 0) return {};
+        const std::string x = "(" + rd(sig) + " & " + lit(mask) + ")";
+        switch (t) {
+            case V::VpiUnaryXorOp: return "static_cast<uint64_t>(vsim_par(" + x + "))";
+            case V::VpiUnaryXNorOp: return "static_cast<uint64_t>(vsim_par(" + x + ") ^ 1)";
+            case V::VpiUnaryOrOp: return "static_cast<uint64_t>(" + x + " != 0)";
+            case V::VpiUnaryNorOp: return "static_cast<uint64_t>(" + x + " == 0)";
+            case V::VpiUnaryAndOp: return "static_cast<uint64_t>(" + x + " == " + lit(mask) + ")";
+            case V::VpiUnaryNandOp: return "static_cast<uint64_t>(" + x + " != " + lit(mask) + ")";
+            default: return {};
+        }
     }
 
     std::string gen_op_self(Node* n, SW sw) {
@@ -989,7 +1314,7 @@ private:
         switch (t) {
             case V::VpiNotOp: {
                 SW a = self(op(0));
-                return "static_cast<uint64_t>(" + gen(op(0), a.w, false) + " == 0)";
+                return "static_cast<uint64_t>(!" + nz(gen(op(0), a.w, false), a.w) + ")";
             }
             case V::VpiUnaryAndOp:
             case V::VpiUnaryNandOp:
@@ -999,13 +1324,18 @@ private:
             case V::VpiUnaryXNorOp: {
                 SW a = self(op(0));
                 std::string x = gen(op(0), a.w, false);
+                if (std::string fast = reduce_concat_fast(t, op(0)); !fast.empty()) return fast;
+                const bool wide = a.w > 64;
+                std::string all = wide ? "(" + x + ").all()" : "(" + x + " == " + lit(maskv(a.w)) + ")";
+                std::string any = nz(x, a.w);
+                std::string par = wide ? "(" + x + ").parity()" : "vsim_par(" + x + ")";
                 switch (t) {
-                    case V::VpiUnaryAndOp: return "static_cast<uint64_t>(" + x + " == " + lit(maskv(a.w)) + ")";
-                    case V::VpiUnaryNandOp: return "static_cast<uint64_t>(" + x + " != " + lit(maskv(a.w)) + ")";
-                    case V::VpiUnaryOrOp: return "static_cast<uint64_t>(" + x + " != 0)";
-                    case V::VpiUnaryNorOp: return "static_cast<uint64_t>(" + x + " == 0)";
-                    case V::VpiUnaryXorOp: return "static_cast<uint64_t>(vsim_par(" + x + "))";
-                    default: return "static_cast<uint64_t>(vsim_par(" + x + ") ^ 1)";
+                    case V::VpiUnaryAndOp: return "static_cast<uint64_t>(" + all + ")";
+                    case V::VpiUnaryNandOp: return "static_cast<uint64_t>(!" + all + ")";
+                    case V::VpiUnaryOrOp: return "static_cast<uint64_t>(" + any + ")";
+                    case V::VpiUnaryNorOp: return "static_cast<uint64_t>(!" + any + ")";
+                    case V::VpiUnaryXorOp: return "static_cast<uint64_t>(" + par + ")";
+                    default: return "static_cast<uint64_t>(" + par + " ^ 1)";
                 }
             }
             case V::VpiEqOp:
@@ -1022,6 +1352,13 @@ private:
                 uint32_t Wc = std::max(a.w, b.w);
                 bool Sc = a.s && b.s;
                 std::string x = gen(op(0), Wc, Sc), y = gen(op(1), Wc, Sc);
+                const bool rel = t == V::VpiGtOp || t == V::VpiGeOp || t == V::VpiLtOp || t == V::VpiLeOp;
+                const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp || t == V::VpiWildNeqOp;
+                if (Wc > 64) {
+                    if (!rel) return std::string("static_cast<uint64_t>(") + (neq ? "!(" : "(") + x + " == " + y + "))";
+                    const char* f = t == V::VpiGtOp ? "gt" : t == V::VpiGeOp ? "ge" : t == V::VpiLtOp ? "lt" : "le";
+                    return std::string("static_cast<uint64_t>((") + x + ")." + (Sc ? "s" : "u") + f + "(" + y + "))";
+                }
                 const char* cmp = "==";
                 switch (t) {
                     case V::VpiEqOp: case V::VpiCaseEqOp: case V::VpiWildEqOp: cmp = "=="; break;
@@ -1031,7 +1368,7 @@ private:
                     case V::VpiLtOp: cmp = "<"; break;
                     default: cmp = "<="; break;
                 }
-                if (Sc && (t == V::VpiGtOp || t == V::VpiGeOp || t == V::VpiLtOp || t == V::VpiLeOp)) {
+                if (Sc && rel) {
                     return std::string("static_cast<uint64_t>(vsim_sext(") + x + ", " + std::to_string(Wc) + ") " + cmp + " vsim_sext(" + y + ", " +
                            std::to_string(Wc) + "))";
                 }
@@ -1040,30 +1377,48 @@ private:
             case V::VpiLogAndOp:
             case V::VpiLogOrOp: {
                 SW a = self(op(0)), b = self(op(1));
-                return "static_cast<uint64_t>((" + gen(op(0), a.w, false) + " != 0) " + (t == V::VpiLogAndOp ? "&&" : "||") + " (" +
-                       gen(op(1), b.w, false) + " != 0))";
+                return "static_cast<uint64_t>(" + nz(gen(op(0), a.w, false), a.w) + (t == V::VpiLogAndOp ? " && " : " || ") +
+                       nz(gen(op(1), b.w, false), b.w) + ")";
             }
             case V::VpiConcatOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;
+                uint64_t total = 0;
                 for (Node* o : ops) {
                     uint32_t w = self_concat_w(o);
                     if (w == 0) continue;
                     parts.emplace_back(gen(o, w, false), w);
+                    total += w;
                 }
-                std::string code;
+                if (total == 0) return "0ULL";
+                if (total <= 64) {
+                    std::string code;
+                    uint32_t shift = 0;
+                    for (size_t i = parts.size(); i-- > 0;) {
+                        std::string term = shift ? "(" + parts[i].first + " << " + std::to_string(shift) + ")" : parts[i].first;
+                        code = code.empty() ? term : code + " | " + term;
+                        shift += parts[i].second;
+                    }
+                    return "(" + code + ")";
+                }
+                std::string code = ty(static_cast<uint32_t>(total)) + "::zero()";
                 uint32_t shift = 0;
                 for (size_t i = parts.size(); i-- > 0;) {
-                    std::string term = shift ? "(" + parts[i].first + " << " + std::to_string(shift) + ")" : parts[i].first;
-                    code = code.empty() ? term : code + " | " + term;
+                    code += parts[i].second <= 64
+                                ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
+                                : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
                     shift += parts[i].second;
                 }
-                return code.empty() ? "0ULL" : "(" + code + ")";
+                return code;
             }
             case V::VpiMultiConcatOp: {
                 ConstVal c = parse_const(op(0));
                 uint32_t bw = self_concat_w(op(1));
-                if (!c.ok || bw == 0) return "0ULL";
-                return "vsim_rep(" + gen(op(1), bw, false) + ", " + std::to_string(bw) + ", " + std::to_string(c.v) + ")";
+                if (!c.ok || bw == 0) return zeroc(sw.w);
+                std::string body = gen(op(1), bw, false);
+                uint64_t total = c.v() * bw;
+                if (total <= 64) return "vsim_rep(" + body + ", " + std::to_string(bw) + ", " + std::to_string(c.v()) + ")";
+                if (bw <= 64) return "vsim_rt::rep_u64<" + std::to_string(total) + ">(" + body + ", " + std::to_string(bw) + ", " + std::to_string(c.v()) + ")";
+                return "vsim_rt::rep_wide<" + std::to_string(total) + ">(" + body + ", " + std::to_string(c.v()) + ")";
             }
             case V::VpiCastOp: {
                 SW a = self(op(0));
@@ -1072,8 +1427,7 @@ private:
                 return gen(op(0), a.w, a.s);
             }
             default:
-                (void)sw;
-                return "0ULL";
+                return zeroc(sw.w);
         }
     }
 
@@ -1107,6 +1461,15 @@ private:
                 err("unresolved assignment target '" + n->name() + "'");
                 return lv;
             }
+            case OT::HierPath: {
+                Slice s = resolve_hier(n);
+                if (!s.ok) return lv;
+                lv.sig = s.sig;
+                lv.slice = true;
+                lv.lo = std::to_string(s.lo);
+                lv.w = s.w;
+                return lv;
+            }
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
@@ -1123,8 +1486,8 @@ private:
                 Ref b = base_of(n);
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
-                int64_t lo = static_cast<int64_t>(std::min(l.v, r.v));
-                int64_t hi = static_cast<int64_t>(std::max(l.v, r.v));
+                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
+                int64_t hi = static_cast<int64_t>(std::max(l.v(), r.v()));
                 return compose(lv_of_base(b, n), std::to_string(lo), static_cast<uint32_t>(hi - lo + 1));
             }
             case OT::IndexedPartSelect: {
@@ -1132,8 +1495,8 @@ private:
                 ConstVal w = parse_const(ref1(n, "Width_expr"));
                 std::string bx = as_i64(ref1(n, "Base_expr"));
                 std::string lo = n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed
-                                     ? "(" + bx + " - " + std::to_string(w.v - 1) + ")" : bx;
-                return compose(lv_of_base(b, n), lo, static_cast<uint32_t>(w.v));
+                                     ? "(" + bx + " - " + std::to_string(w.v() - 1) + ")" : bx;
+                return compose(lv_of_base(b, n), lo, static_cast<uint32_t>(w.v()));
             }
             default: {
                 Ref r = resolve_actual(n, std::string(), n);
@@ -1168,23 +1531,22 @@ private:
     }
 
     std::string tmp() { return "_t" + std::to_string(next_tmp_++); }
-
     static std::string ind_s(int n) { return std::string(static_cast<size_t>(n) * 2, ' '); }
-
     void note_write(int id) {
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
 
-    // Stores `val` (already masked to lv.w) into the target.
+    // Stores `val` (type ty(lv.w), already masked to lv.w) into the target.
     void emit_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.concat) {
             const std::string cv = tmp();
-            o += I + "{ const uint64_t " + cv + " = " + val + ";\n";
+            o += I + "{ const auto " + cv + " = " + val + ";\n";
             uint32_t off = 0;
             for (size_t i = lv.parts.size(); i-- > 0;) {
                 const LV& p = lv.parts[i];
-                std::string v = and_mask(off ? "(" + cv + " >> " + std::to_string(off) + ")" : cv, p.w);
+                std::string v = lv.w > 64 ? slice_read(cv, lv.w, std::to_string(off), p.w)
+                                          : and_mask(off ? "(" + cv + " >> " + std::to_string(off) + ")" : cv, p.w);
                 emit_store(p, v, nba, comb, o, in + 1);
                 off += p.w;
             }
@@ -1196,16 +1558,22 @@ private:
             if (!s->local) note_write(s->id);
             if (nba && !s->local) s->nba = true;
             const bool shadow = nba && !s->local;
-            const std::string tgt = shadow ? "n_" + s->cpp : s->cpp;
-            const std::string T = stype(s->w);
+            const std::string tgt = shadow ? s->shadow : s->cpp;
+            const bool swide = s->w > 64;
+            const std::string T = s->local ? ty(s->w) : stype(s->w);
             std::string nv;
             std::string pre;
+            std::string wl;
             if (!lv.slice) {
-                nv = "static_cast<" + T + ">(" + val + ")";
+                nv = swide ? val : "static_cast<" + T + ">(" + val + ")";
+            } else if (swide) {
+                const std::string l = tmp();
+                pre = I + "const int64_t " + l + " = " + lv.lo + ";\n";
+                wl = l;
+                nv = lv.w <= 64 ? tgt + ".put_u64(" + l + ", " + std::to_string(lv.w) + ", " + val + ")" : tgt + ".put_wide(" + l + ", " + val + ")";
             } else {
                 const std::string l = tmp(), m = tmp();
-                pre = I + "const int64_t " + l + " = " + lv.lo + ";\n" + I + "if (" + l + " >= 0 && " + l + " < " + std::to_string(s->w) +
-                      ") {\n";
+                pre = I + "const int64_t " + l + " = " + lv.lo + ";\n" + I + "if (" + l + " >= 0 && " + l + " < " + std::to_string(s->w) + ") {\n";
                 pre += I + "  const uint64_t " + m + " = (" + lit(maskv(lv.w)) + " << " + l + ") & " + lit(maskv(s->w)) + ";\n";
                 nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + tgt + ") & ~" + m + ") | ((" + val + " << " + l + ") & " + m + "))";
             }
@@ -1213,13 +1581,16 @@ private:
             std::string body;
             if (tr) {
                 const std::string nt = tmp();
-                body = "const " + T + " " + nt + " = " + nv + "; if (" + tgt + " != " + nt + ") { " + tgt + " = " + nt + "; _chg = true; }";
+                body = "const auto " + nt + " = " + nv + "; if (!(" + tgt + " == " + nt + ")) { " + tgt + " = " + nt + "; " + chg_ + " = true; }";
             } else {
-                body = tgt + " = " + nv + ";";
+                if (swide && lv.slice) body = tgt + (lv.w <= 64 ? ".set_u64(" + wl + ", " + std::to_string(lv.w) + ", " + val + ");" : ".set_wide(" + wl + ", " + val + ");");
+                else body = tgt + " = " + nv + ";";
             }
-            if (!s->local && s->nba && !nba && !comb) body += " n_" + s->cpp + " = " + s->cpp + ";";
-            if (lv.slice) {
+            if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
+            if (lv.slice && !swide) {
                 o += pre + I + "  " + body + "\n" + I + "}\n";
+            } else if (lv.slice) {
+                o += pre + I + body + "\n";
             } else {
                 o += I + body + "\n";
             }
@@ -1249,7 +1620,7 @@ private:
                 const std::string nt = tmp();
                 o += I + "    const " + T + " " + nt + " = static_cast<" + T + ">((static_cast<uint64_t>(" + a->cpp + "[" + i + "]) & ~" + mt +
                      ") | " + vt + ");\n";
-                o += I + "    if (" + a->cpp + "[" + i + "] != " + nt + ") { " + a->cpp + "[" + i + "] = " + nt + "; _chg = true; }\n";
+                o += I + "    if (" + a->cpp + "[" + i + "] != " + nt + ") { " + a->cpp + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
             } else {
                 o += I + "    " + a->cpp + "[" + i + "] = static_cast<" + T + ">((static_cast<uint64_t>(" + a->cpp + "[" + i + "]) & ~" + mt + ") | " +
                      vt + ");\n";
@@ -1268,7 +1639,7 @@ private:
         SW rs = self(rhs);
         uint32_t W = std::max(lv.w, rs.w);
         std::string v = gen(rhs, W, rs.s);
-        if (W > lv.w) v = and_mask(v, lv.w);
+        if (W > lv.w) v = fit(v, W, false, lv.w);
         cur_scope_ = lscope;
         emit_store(lv, v, !blocking, comb, o, in);
         cur_scope_ = save;
@@ -1291,7 +1662,7 @@ private:
             case OT::IfElse: {
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
-                o += I + "if (" + gen(c, sc.w, false) + " != 0) {\n";
+                o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
                 o += I + "}";
                 if (Node* e = ref1(s, "VpiElseStmt")) {
@@ -1318,7 +1689,7 @@ private:
                         Sg = Sg && se.s;
                     }
                 const std::string cv = tmp();
-                o += I + "{ const uint64_t " + cv + " = " + gen(c, W, Sg) + ";\n";
+                o += I + "{ const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
                 bool first = true;
                 Node* def = nullptr;
                 bool has_def = false;
@@ -1332,7 +1703,7 @@ private:
                     std::string cond;
                     for (Node* e : es) {
                         if (!cond.empty()) cond += " || ";
-                        cond += cv + " == " + gen(e, W, Sg);
+                        cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
                     }
                     o += I + "  " + (first ? "" : "else ") + "if (" + cond + ") {\n";
                     gen_stmt(ref1(ci, "Stmt"), o, in + 2, comb);
@@ -1340,11 +1711,7 @@ private:
                     first = false;
                 }
                 if (has_def) {
-                    if (first) {
-                        o += I + "  {\n";
-                    } else {
-                        o += I + "  else {\n";
-                    }
+                    o += I + (first ? "  {\n" : "  else {\n");
                     gen_stmt(def, o, in + 2, comb);
                     o += I + "  }\n";
                 }
@@ -1359,7 +1726,7 @@ private:
                 o += I + "  for (;;) {\n";
                 if (c) {
                     SW sc = self(c);
-                    o += I + "    if (!(" + gen(c, sc.w, false) + " != 0)) break;\n";
+                    o += I + "    if (!" + nz(gen(c, sc.w, false), sc.w) + ") break;\n";
                 }
                 loop_labels_.push_back(label);
                 o += I + "    {\n";
@@ -1374,7 +1741,7 @@ private:
             case OT::WhileStmt: {
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
-                o += I + "while (" + gen(c, sc.w, false) + " != 0) {\n";
+                o += I + "while (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
                 loop_labels_.push_back("");
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
                 loop_labels_.pop_back();
@@ -1388,14 +1755,14 @@ private:
                 loop_labels_.push_back("");
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
                 loop_labels_.pop_back();
-                o += I + "} while (" + gen(c, sc.w, false) + " != 0);\n";
+                o += I + "} while (" + nz(gen(c, sc.w, false), sc.w) + ");\n";
                 return;
             }
             case OT::Repeat: {
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 const std::string r = tmp(), n = tmp();
-                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + gen(c, sc.w, false) + "; " + r + " < " + n + "; ++" + r + ") {\n";
+                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + to64(gen(c, sc.w, false), sc.w) + "; " + r + " < " + n + "; ++" + r + ") {\n";
                 loop_labels_.push_back("");
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
                 loop_labels_.pop_back();
@@ -1417,9 +1784,9 @@ private:
                 if (Node* v = ref1(s, "VpiCondition")) {
                     SW sv = self(v);
                     uint32_t W = std::max(sv.w, cur_fn_->rw);
-                    o += I + "return " + and_mask(gen(v, W, sv.s), cur_fn_->rw) + ";\n";
+                    o += I + "return " + fit(gen(v, W, sv.s), W, false, cur_fn_->rw) + ";\n";
                 } else {
-                    o += I + "return _ret & " + lit(maskv(cur_fn_->rw)) + ";\n";
+                    o += I + "return _ret;\n";
                 }
                 return;
             }
@@ -1453,15 +1820,15 @@ private:
         cur_scope_ = f->node;
         std::string body;
         gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
-        std::string c = "  uint64_t " + f->cpp + "(";
+        std::string c = "  " + ty(f->rw) + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
-            c += "uint64_t " + f->params[i]->cpp;
+            c += (f->params[i]->w > 64 ? "const " + ty(f->params[i]->w) + "& " : ty(f->params[i]->w) + " ") + f->params[i]->cpp;
         }
-        c += ") {\n    uint64_t _ret = 0;\n";
-        for (Sig* l : f->locals) c += "    uint64_t " + l->cpp + " = 0;\n";
+        c += ") {\n    " + ty(f->rw) + " _ret{};\n";
+        for (Sig* l : f->locals) c += "    " + ty(l->w) + " " + l->cpp + "{};\n";
         c += body;
-        c += "    return _ret & " + lit(maskv(f->rw)) + ";\n  }\n";
+        c += "    return _ret;\n  }\n";
         f->code = std::move(c);
         f->generated = true;
         f->in_progress = false;
@@ -1478,12 +1845,13 @@ private:
         SW s = self(expr);
         std::string c = gen(expr, s.w, false);
         cur_scope_ = save;
-        std::string e = "static_cast<uint8_t>(" + c + " & 1u)";
-        auto it = edge_ids_.find(e);
-        if (it != edge_ids_.end()) return it->second;
-        int id = static_cast<int>(edge_code_.size());
-        edge_code_.push_back(e);
-        edge_ids_[e] = id;
+        std::string e = "static_cast<uint8_t>(" + to64(c, s.w) + " & 1u)";
+        PartInfo& p = parts_[static_cast<size_t>(cur_part_)];
+        auto it = p.edge_ids.find(e);
+        if (it != p.edge_ids.end()) return it->second;
+        int id = static_cast<int>(p.edge_code.size());
+        p.edge_code.push_back(e);
+        p.edge_ids[e] = id;
         return id;
     }
 
@@ -1494,6 +1862,8 @@ private:
         cur_rw_ = &it.rw;
         cur_scope_ = it.lscope;
         cur_fn_ = nullptr;
+        cur_part_ = it.part < 0 ? 0 : it.part;
+        chg_ = "_chg" + std::to_string(cur_part_);
         loop_labels_.clear();
         switch (it.k) {
             case IK::Cont:
@@ -1517,17 +1887,26 @@ private:
     }
 
     void gen_all() {
-        edge_code_.clear();
-        edge_ids_.clear();
+        for (auto& p : parts_) {
+            p.edge_code.clear();
+            p.edge_ids.clear();
+        }
         for (auto& it : items_) gen_item(*it);
     }
 
-    void order_items() {
+    void topo_order() {
         std::vector<int> comb;
+        std::unordered_map<int, int> wcount;
+        for (auto& itp : items_)
+            if (itp->k != IK::Initial)
+                for (int w : itp->rw.writes) wcount[w]++;
         for (size_t i = 0; i < items_.size(); ++i) {
             Item& it = *items_[i];
             if (it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb) {
-                it.is_static = it.rw.reads.empty();
+                bool sole = true;
+                for (int w : it.rw.writes)
+                    if (wcount[w] > 1) sole = false;
+                it.is_static = it.rw.reads.empty() && sole;
                 if (it.is_static) res_.stats.static_items++;
                 else comb.push_back(static_cast<int>(i));
             }
@@ -1544,8 +1923,35 @@ private:
                 if (it == writers.end()) continue;
                 for (int i : it->second) {
                     if (i == j) continue;
+                    {
+                        // inside one split always_comb, a later statement never feeds an earlier one
+                        const Item& wi = *items_[static_cast<size_t>(i)];
+                        const Item& rj = *items_[static_cast<size_t>(j)];
+                        if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) continue;
+                    }
                     if (succ[i].insert(j).second) indeg[j]++;
                 }
+            }
+        }
+        {
+            // keep original statement order for conflicting statements of one block (RAW/WAR/WAW)
+            std::map<int, std::vector<int>> groups;
+            for (int i : comb)
+                if (items_[static_cast<size_t>(i)]->grp >= 0) groups[items_[static_cast<size_t>(i)]->grp].push_back(i);
+            for (auto& [g, v] : groups) {
+                (void)g;
+                for (size_t a = 0; a < v.size(); ++a)
+                    for (size_t b = a + 1; b < v.size(); ++b) {
+                        const RW& x = items_[static_cast<size_t>(v[a])]->rw;
+                        const RW& y = items_[static_cast<size_t>(v[b])]->rw;
+                        bool conflict = false;
+                        for (int w : x.writes)
+                            if (y.reads.count(w) || y.writes.count(w)) { conflict = true; break; }
+                        if (!conflict)
+                            for (int r : x.reads)
+                                if (y.writes.count(r)) { conflict = true; break; }
+                        if (conflict && succ[v[a]].insert(v[b]).second) indeg[v[b]]++;
+                    }
             }
         }
         std::priority_queue<int, std::vector<int>, std::greater<int>> ready;
@@ -1565,18 +1971,325 @@ private:
             if (!done.count(i)) {
                 order_.push_back(i);
                 cyclic_ = true;
+                cyc_left_.insert(i);
+            }
+    }
+
+    // ---- automatic partitioning of independent logic cones ----
+    struct DSU {
+        std::vector<int> p;
+        explicit DSU(size_t n) : p(n) { std::iota(p.begin(), p.end(), 0); }
+        int find(int x) { return p[static_cast<size_t>(x)] == x ? x : p[static_cast<size_t>(x)] = find(p[static_cast<size_t>(x)]); }
+        void unite(int a, int b) { p[static_cast<size_t>(find(a))] = find(b); }
+    };
+
+    // Returns the partition count; fills Item::part (and epi_ / parts_). Falls back to one partition.
+    void partition_items() {
+        const size_t N = items_.size();
+        std::vector<int> active; // non-static comb + seq
+        for (size_t i = 0; i < N; ++i) {
+            Item& it = *items_[i];
+            it.part = 0;
+            if (it.k == IK::Seq || ((it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb) && !it.is_static)) active.push_back(static_cast<int>(i));
+        }
+        auto single = [&]() {
+            parts_.assign(1, PartInfo{});
+            epi_.clear();
+            for (size_t i = 0; i < N; ++i) items_[i]->part = 0;
+            res_.stats.partitions = 1;
+        };
+        if (opts_.threads <= 1 || active.empty()) {
+            single();
+            return;
+        }
+        // Greatest-fixpoint epilogue: comb items whose results nobody in the partitioned region needs.
+        std::vector<char> epi(N, 0);
+        for (int i : active) {
+            IK k = items_[static_cast<size_t>(i)]->k;
+            if (k != IK::Seq && !cyc_left_.count(i)) epi[static_cast<size_t>(i)] = 1;
+        }
+        std::unordered_map<int, std::vector<int>> readers, writers;
+        for (int i : active) {
+            for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers[r].push_back(i);
+            for (int w : items_[static_cast<size_t>(i)]->rw.writes) writers[w].push_back(i);
+        }
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (int i : active) {
+                if (!epi[static_cast<size_t>(i)]) continue;
+                bool bad = false;
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) {
+                    for (int r : readers[w])
+                        if (r != i && !epi[static_cast<size_t>(r)]) bad = true;
+                    for (int o : writers[w])
+                        if (o != i && !epi[static_cast<size_t>(o)]) bad = true;
+                    if (bad) break;
+                }
+                if (bad) {
+                    epi[static_cast<size_t>(i)] = 0;
+                    changed = true;
+                }
+            }
+        }
+        DSU dsu(N);
+        std::unordered_map<int, int> first_toucher;
+        for (int i : active) {
+            if (epi[static_cast<size_t>(i)]) continue;
+            Item& it = *items_[static_cast<size_t>(i)];
+            auto touch = [&](int r) {
+                auto f = first_toucher.find(r);
+                if (f == first_toucher.end()) first_toucher[r] = i;
+                else dsu.unite(f->second, i);
+            };
+            // Only resources written by some partitioned item create sharing; read-only inputs do not.
+            for (int w : it.rw.writes) touch(w);
+            for (int r : it.rw.reads) {
+                auto wr = writers.find(r);
+                bool written = false;
+                if (wr != writers.end())
+                    for (int o : wr->second)
+                        if (!epi[static_cast<size_t>(o)]) written = true;
+                if (written) touch(r);
+            }
+        }
+        std::map<int, int> comp_to_part;
+        for (int i : active) {
+            if (epi[static_cast<size_t>(i)]) continue;
+            int root = dsu.find(i);
+            if (!comp_to_part.count(root)) {
+                int idx = static_cast<int>(comp_to_part.size());
+                comp_to_part[root] = idx;
+            }
+        }
+        if (comp_to_part.size() < 2) {
+            single();
+            return;
+        }
+        parts_.assign(comp_to_part.size(), PartInfo{});
+        epi_.clear();
+        for (int i : active) {
+            Item& it = *items_[static_cast<size_t>(i)];
+            if (epi[static_cast<size_t>(i)]) {
+                it.part = -1;
+            } else {
+                it.part = comp_to_part[dsu.find(i)];
+                parts_[static_cast<size_t>(it.part)].cost += it.code.size();
+            }
+        }
+        // statics and initial blocks stay on partition 0 for naming purposes
+        for (int i : order_) {
+            Item& it = *items_[static_cast<size_t>(i)];
+            if (it.part < 0) epi_.push_back(i);
+        }
+        res_.stats.partitions = parts_.size();
+    }
+
+    void finalize_parts() {
+        const size_t P = parts_.size();
+        for (auto& p : parts_) {
+            p.comb.clear();
+            p.seq.clear();
+        }
+        for (int i : order_) {
+            Item& it = *items_[static_cast<size_t>(i)];
+            if (it.part >= 0) parts_[static_cast<size_t>(it.part)].comb.push_back(i);
+        }
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (items_[i]->k == IK::Seq) parts_[static_cast<size_t>(items_[i]->part)].seq.push_back(static_cast<int>(i));
+        (void)P;
+        // Partition of every NBA resource = partition of the item that writes it.
+        std::unordered_map<int, int> res_part;
+        for (auto& it : items_)
+            if (it->part >= 0 || P == 1)
+                for (int w : it->rw.writes) res_part.emplace(w, std::max(it->part, 0));
+        for (auto& s : sigs_) {
+            if (s->local || !s->nba) continue;
+            auto f = res_part.find(s->id);
+            parts_[static_cast<size_t>(f == res_part.end() ? 0 : f->second)].nba_sigs.push_back(s.get());
+        }
+        for (auto& a : arrs_) {
+            if (!a->nba) continue;
+            auto f = res_part.find(a->id);
+            parts_[static_cast<size_t>(f == res_part.end() ? 0 : f->second)].nba_arrs.push_back(a.get());
+        }
+        // Top-level inputs (never driven internally) that this partition's comb logic reads: comb is re-run only when they change.
+        {
+            std::unordered_set<int> written;
+            for (auto& it : items_)
+                for (int w : it->rw.writes) written.insert(w);
+            std::unordered_map<int, Sig*> by_id;
+            for (auto& s : sigs_)
+                if (s->top_port) by_id[s->id] = s.get();
+            for (auto& p : parts_) {
+                std::set<int> seen;
+                for (int i : p.comb)
+                    for (int r : items_[static_cast<size_t>(i)]->rw.reads) {
+                        auto f = by_id.find(r);
+                        if (f == by_id.end() || written.count(r) || !seen.insert(r).second) continue;
+                        p.pins.push_back(f->second);
+                    }
+            }
+        }
+        // Group NBA flip-flops of each partition into contiguous aligned blocks R<k> / N<k>.
+        for (size_t k = 0; k < parts_.size(); ++k)
+            for (Sig* s : parts_[k].nba_sigs) {
+                if (s->top_port) continue;
+                const std::string base = s->cpp;
+                s->cpp = "R" + std::to_string(k) + "." + base;
+                s->shadow = "N" + std::to_string(k) + "." + base;
             }
     }
 
     // ---------------- assembly ----------------
+    static void emit_wide_runtime(std::string& o) {
+        o += R"RT(
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+namespace vsim_rt {
+static inline uint64_t mul64(uint64_t a, uint64_t b, uint64_t& hi) {
+#if defined(_MSC_VER)
+  return _umul128(a, b, &hi);
+#else
+  unsigned __int128 p = static_cast<unsigned __int128>(a) * b; hi = static_cast<uint64_t>(p >> 64); return static_cast<uint64_t>(p);
+#endif
+}
+static inline int64_t sext64(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }
+template <unsigned Bits> struct Wide {
+  static_assert(Bits > 64, "Wide is for values wider than 64 bits");
+  static constexpr unsigned Words = (Bits + 63u) / 64u;
+  static constexpr unsigned VW = ((Words + 3u) / 4u) * 4u;
+  static constexpr uint64_t Top = (Bits % 64u == 0u) ? ~0ULL : ((1ULL << (Bits % 64u)) - 1ULL);
+  alignas(32) uint64_t w[VW] = {};
+  void norm() { w[Words - 1] &= Top; }
+  static Wide zero() { return Wide(); }
+  static Wide ones() { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
+  static Wide from_u64(uint64_t v) { Wide r; r.w[0] = v; return r; }
+  static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
+  template <class... A> static Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
+  uint64_t low64() const { return w[0]; }
+  bool top_bit() const { return (w[(Bits - 1) >> 6] >> ((Bits - 1) & 63)) & 1ULL; }
+  uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }
+  template <unsigned B2> Wide<B2> resize(bool sign) const {
+    if constexpr (B2 == Bits) { return *this; } else {
+      Wide<B2> r; constexpr unsigned n = (Words < Wide<B2>::Words) ? Words : Wide<B2>::Words;
+      for (unsigned i = 0; i < n; ++i) r.w[i] = w[i];
+      if constexpr (B2 > Bits) {
+        if (sign && top_bit()) { unsigned wi = Bits >> 6; const unsigned off = Bits & 63u; if (off) { r.w[wi] |= ~0ULL << off; ++wi; } for (; wi < Wide<B2>::Words; ++wi) r.w[wi] = ~0ULL; }
+      }
+      r.norm(); return r;
+    }
+  }
+  friend Wide operator&(const Wide& a, const Wide& b) { Wide r;
+#if defined(__AVX2__)
+    for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_and_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+#else
+    for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i];
+#endif
+    return r; }
+  friend Wide operator|(const Wide& a, const Wide& b) { Wide r;
+#if defined(__AVX2__)
+    for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_or_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+#else
+    for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i];
+#endif
+    return r; }
+  friend Wide operator^(const Wide& a, const Wide& b) { Wide r;
+#if defined(__AVX2__)
+    for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+#else
+    for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] ^ b.w[i];
+#endif
+    return r; }
+  friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }
+  friend bool operator==(const Wide& a, const Wide& b) {
+#if defined(__AVX2__)
+    __m256i acc = _mm256_setzero_si256();
+    for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+    return _mm256_testz_si256(acc, acc) != 0;
+#else
+    uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0;
+#endif
+  }
+  bool any() const {
+#if defined(__AVX2__)
+    __m256i acc = _mm256_setzero_si256();
+    for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + i)));
+    return _mm256_testz_si256(acc, acc) == 0;
+#else
+    uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0;
+#endif
+  }
+  bool all() const { return *this == ones(); }
+  unsigned parity() const { uint64_t x = 0; for (unsigned i = 0; i < Words; ++i) x ^= w[i]; return static_cast<unsigned>(std::popcount(x) & 1); }
+)RT";
+        o += R"RT(
+  friend Wide operator+(const Wide& a, const Wide& b) { Wide r; uint64_t c = 0; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = a.w[i], s = x + b.w[i]; const uint64_t c1 = s < x; const uint64_t t = s + c; const uint64_t c2 = t < s; r.w[i] = t; c = c1 | c2; } r.norm(); return r; }
+  friend Wide operator-(const Wide& a, const Wide& b) { Wide r; uint64_t br = 0; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = a.w[i], y = b.w[i]; const uint64_t d = x - y; const uint64_t b1 = x < y; const uint64_t t = d - br; const uint64_t b2 = d < br; r.w[i] = t; br = b1 | b2; } r.norm(); return r; }
+  friend Wide operator-(const Wide& a) { return Wide() - a; }
+  friend Wide operator*(const Wide& a, const Wide& b) {
+    Wide r;
+    for (unsigned i = 0; i < Words; ++i) { uint64_t carry = 0;
+      for (unsigned j = 0; i + j < Words; ++j) { uint64_t hi; const uint64_t lo = mul64(a.w[i], b.w[j], hi);
+        const uint64_t t = r.w[i + j] + lo; const uint64_t c1 = t < lo; const uint64_t t2 = t + carry; const uint64_t c2 = t2 < t; r.w[i + j] = t2; carry = hi + c1 + c2; } }
+    r.norm(); return r; }
+  Wide shl(uint64_t s) const { if (s >= Bits) return Wide(); Wide r; const unsigned ws = static_cast<unsigned>(s >> 6), bs = static_cast<unsigned>(s & 63);
+    for (unsigned i = ws; i < Words; ++i) { uint64_t v = w[i - ws] << bs; if (bs && i > ws) v |= w[i - ws - 1] >> (64 - bs); r.w[i] = v; } r.norm(); return r; }
+  Wide shr(uint64_t s) const { if (s >= Bits) return Wide(); Wide r; const unsigned ws = static_cast<unsigned>(s >> 6), bs = static_cast<unsigned>(s & 63);
+    for (unsigned i = 0; i + ws < Words; ++i) { uint64_t v = w[i + ws] >> bs; if (bs && i + ws + 1 < Words) v |= w[i + ws + 1] << (64 - bs); r.w[i] = v; } return r; }
+  Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }
+  bool ult(const Wide& b) const { for (unsigned i = Words; i-- > 0;) if (w[i] != b.w[i]) return w[i] < b.w[i]; return false; }
+  bool ule(const Wide& b) const { return !b.ult(*this); }
+  bool ugt(const Wide& b) const { return b.ult(*this); }
+  bool uge(const Wide& b) const { return !ult(b); }
+  bool slt(const Wide& b) const { const bool sa = top_bit(), sb = b.top_bit(); if (sa != sb) return sa; return ult(b); }
+  bool sle(const Wide& b) const { return !b.slt(*this); }
+  bool sgt(const Wide& b) const { return b.slt(*this); }
+  bool sge(const Wide& b) const { return !slt(b); }
+  Wide udiv(const Wide& b) const { if (!b.any()) return Wide(); Wide q, r; for (unsigned i = Bits; i-- > 0;) { r = r.shl(1); r.w[0] |= bit(i); if (!r.ult(b)) { r = r - b; q.w[i >> 6] |= 1ULL << (i & 63); } } return q; }
+  Wide umod(const Wide& b) const { if (!b.any()) return Wide(); Wide r; for (unsigned i = Bits; i-- > 0;) { r = r.shl(1); r.w[0] |= bit(i); if (!r.ult(b)) r = r - b; } return r; }
+  Wide sdiv(const Wide& b) const { if (!b.any()) return Wide(); const bool na = top_bit(), nb = b.top_bit(); const Wide q = (na ? -*this : *this).udiv(nb ? -b : b); return (na != nb) ? -q : q; }
+  Wide smod(const Wide& b) const { if (!b.any()) return Wide(); const bool na = top_bit(), nb = b.top_bit(); const Wide r = (na ? -*this : *this).umod(nb ? -b : b); return na ? -r : r; }
+  uint64_t get64(int64_t pos) const { if (pos < 0 || pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<unsigned>(pos & 63); uint64_t v = w[wi] >> off; if (off && wi + 1 < Words) v |= w[wi + 1] << (64 - off); return v; }
+  uint64_t extract_u64(int64_t lo, unsigned width) const { const uint64_t v = get64(lo); return width >= 64 ? v : (v & ((1ULL << width) - 1ULL)); }
+  template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r; for (unsigned k = 0; k < Wide<OB>::Words; ++k) r.w[k] = get64(lo + 64 * static_cast<int64_t>(k)); r.norm(); return r; }
+  Wide put_bits(int64_t lo, unsigned width, uint64_t v) const { Wide r = *this; if (lo < 0 || lo >= static_cast<int64_t>(Bits)) return r;
+    const unsigned wi = static_cast<unsigned>(lo >> 6), off = static_cast<unsigned>(lo & 63); const uint64_t m = width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL); v &= m;
+    r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);
+    if (off && wi + 1 < Words) { const uint64_t hm = m >> (64 - off); r.w[wi + 1] = (r.w[wi + 1] & ~hm) | (v >> (64 - off)); }
+    r.norm(); return r; }
+  void set_bits(int64_t lo, unsigned width, uint64_t v) { if (lo < 0 || lo >= static_cast<int64_t>(Bits)) return;
+    const unsigned wi = static_cast<unsigned>(lo >> 6), off = static_cast<unsigned>(lo & 63); const uint64_t m = width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL); v &= m;
+    w[wi] = (w[wi] & ~(m << off)) | (v << off);
+    if (off && wi + 1 < Words) { const uint64_t hm = m >> (64 - off); w[wi + 1] = (w[wi + 1] & ~hm) | (v >> (64 - off)); }
+    norm(); }
+  void set_u64(int64_t lo, unsigned width, uint64_t v) { set_bits(lo, width, v); }
+  template <unsigned B> void set_wide(int64_t lo, const Wide<B>& v) { for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); set_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } }
+  Wide put_u64(int64_t lo, unsigned width, uint64_t v) const { return put_bits(lo, width, v); }
+  template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r = r.put_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } return r; }
+};
+template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r = r.put_bits(static_cast<int64_t>(i * w), w, v); return r; }
+template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r = r.put_wide(static_cast<int64_t>(i * B), v); return r; }
+}
+)RT";
+    }
+
     std::string assemble(const std::string& cls) {
+        const bool mt = parts_.size() >= 2;
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
-        o += "#include <array>\n#include <bit>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n\n";
+        o += "#include <array>\n#include <bit>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
+        if (mt) o += "#include <atomic>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
+        o += "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
         o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n";
-        o += "}\n\n";
+        o += "}\n";
+        if (any_wide_) emit_wide_runtime(o);
+        o += "\n";
         o += "struct " + cls + " {\n";
         o += "  using Nba = vsim_rt::Nba;\n";
         o += "  static inline int64_t vsim_sext(uint64_t v, unsigned w) { return vsim_rt::vsim_sext_c(v, w); }\n";
@@ -1592,97 +2305,174 @@ private:
         o += "  static inline uint64_t vsim_rep(uint64_t b, unsigned w, uint64_t n) { uint64_t r = 0; for (uint64_t i = 0; i < n; ++i) r |= (i * w < 64u) ? (b << (i * w)) : 0ULL; return r; }\n";
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
         o += "  template <class T> static inline uint64_t vsim_ard(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? static_cast<uint64_t>(a[k]) : 0ULL; }\n\n";
-        // ports
         o += "  // ---- ports ----\n";
         for (Sig* p : top_ports_) o += "  " + stype(p->w) + " " + p->cpp + " = 0;\n";
         o += "  // ---- internal state ----\n";
+        std::unordered_set<const Sig*> in_struct;
+        for (auto& pi : parts_)
+            for (Sig* s : pi.nba_sigs)
+                if (!s->top_port) in_struct.insert(s);
         for (auto& s : sigs_) {
-            if (s->local) continue;
-            if (std::find(top_ports_.begin(), top_ports_.end(), s.get()) != top_ports_.end()) continue;
-            o += "  " + stype(s->w) + " " + s->cpp + " = 0;\n";
+            if (s->local || in_struct.count(s.get()) || s->top_port) continue;
+            o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
-        for (auto& s : sigs_)
-            if (!s->local && s->nba) o += "  " + stype(s->w) + " n_" + s->cpp + " = 0;\n";
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            bool any = false;
+            for (Sig* s : parts_[k].nba_sigs) any = any || !s->top_port;
+            if (any) {
+                o += "  struct NbaRegs" + std::to_string(k) + " {\n";
+                for (Sig* s : parts_[k].nba_sigs) {
+                    if (s->top_port) continue;
+                    const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
+                    o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+                }
+                o += "  };\n  alignas(32) NbaRegs" + std::to_string(k) + " R" + std::to_string(k) + "{}, N" + std::to_string(k) + "{};\n";
+            }
+            for (Sig* s : parts_[k].nba_sigs)
+                if (s->top_port) o += "  " + stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n");
+        }
         for (auto& a : arrs_) {
             if (a->depth <= 65536) o += "  std::array<" + stype(a->ew) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";
             else o += "  std::vector<" + stype(a->ew) + "> " + a->cpp + ";\n";
             if (a->nba) o += "  std::vector<Nba> q_" + a->cpp + ";\n";
         }
-        for (size_t i = 0; i < edge_code_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 0;\n";
-        o += "  bool _chg = false;\n  bool _finished = false;\n\n";
-        // functions
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
+            o += "  bool _chg" + std::to_string(k) + " = false;\n";
+            o += "  bool _dirty" + std::to_string(k) + " = true;\n";
+            for (Sig* s : parts_[k].pins) o += "  " + stype(s->w) + " _pin" + std::to_string(k) + "_" + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
+            o += "  bool pin_changed" + std::to_string(k) + "() {\n    bool c = _dirty" + std::to_string(k) + ";\n    _dirty" + std::to_string(k) + " = false;\n";
+            for (Sig* s : parts_[k].pins) {
+                const std::string pn = "_pin" + std::to_string(k) + "_" + s->cpp;
+                o += "    if (!(" + pn + " == " + s->cpp + ")) { " + pn + " = " + s->cpp + "; c = true; }\n";
+            }
+            o += "    return c;\n  }\n";
+        }
+        o += "  bool _finished = false;\n\n";
         for (auto& f : fns_)
             if (f->generated) o += f->code;
-        // seq blocks
         int sid = 0;
-        for (auto& it : items_)
-            if (it->k == IK::Seq) {
-                o += "  void seq" + std::to_string(sid++) + "() {\n" + it->code + "  }\n";
+        std::unordered_map<int, int> seq_id;
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (items_[i]->k == IK::Seq) {
+                seq_id[static_cast<int>(i)] = sid;
+                o += "  void seq" + std::to_string(sid++) + "() {\n" + items_[i]->code + "  }\n";
             }
-        // init
         o += "  void init_static() {\n";
         for (auto& it : items_)
             if (it->is_static) o += it->code;
         o += "  }\n";
-        o += "  void eval_comb() {\n";
-        if (cyclic_) o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg = false;\n";
-        for (int i : order_) o += items_[static_cast<size_t>(i)]->code;
-        if (cyclic_) o += "    if (!_chg) break;\n    }\n";
-        o += "  }\n";
-        // constructor
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            const std::string K = std::to_string(k);
+            o += "  void eval_comb" + K + "() {\n";
+            if (cyclic_) o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
+            for (int i : parts_[k].comb) o += items_[static_cast<size_t>(i)]->code;
+            if (cyclic_) o += "    if (!_chg" + K + ") break;\n    }\n";
+            o += "  }\n";
+        }
+        if (mt) {
+            o += "  void eval_epi() {\n";
+            for (int i : epi_) o += items_[static_cast<size_t>(i)]->code;
+            o += "  }\n";
+        }
         o += "  " + cls + "() {\n";
         for (auto& a : arrs_)
             if (a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", 0);\n";
         o += "    init_var_values();\n";
         for (auto& it : items_)
             if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
-        o += "    init_static();\n    eval_comb();\n";
-        for (size_t i = 0; i < edge_code_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code_[i] + ";\n";
+        o += "    init_static();\n";
+        for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+        if (mt) o += "    eval_epi();\n";
+        for (size_t k = 0; k < parts_.size(); ++k)
+            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
+                o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+        if (mt) o += "    start_workers();\n";
         o += "  }\n";
-        o += "  void init_var_values() {\n";
-        o += init_code_;
-        o += "  }\n";
-        // eval
-        o += "  void snap() {\n";
-        for (auto& s : sigs_)
-            if (!s->local && s->nba) o += "    n_" + s->cpp + " = " + s->cpp + ";\n";
-        for (auto& a : arrs_)
-            if (a->nba) o += "    q_" + a->cpp + ".clear();\n";
-        o += "  }\n  void commit() {\n";
-        for (auto& s : sigs_)
-            if (!s->local && s->nba) o += "    " + s->cpp + " = n_" + s->cpp + ";\n";
-        for (auto& a : arrs_)
-            if (a->nba)
-                o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" +
-                     a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
-        o += "  }\n";
-        o += "  void eval() {\n    eval_comb();\n";
-        if (!edge_code_.empty()) {
-            o += "    for (int _i = 0; _i < 8; ++_i) {\n";
-            for (size_t i = 0; i < edge_code_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code_[i] + ";\n";
-            int k = 0;
-            std::string any;
-            for (auto& it : items_) {
-                if (it->k != IK::Seq) continue;
-                std::string t;
-                for (auto& [id, pos] : it->edge_use) {
-                    if (!t.empty()) t += " || ";
-                    t += pos ? "(c" + std::to_string(id) + " && !prev_e" + std::to_string(id) + ")" : "(!c" + std::to_string(id) + " && prev_e" + std::to_string(id) + ")";
+        o += "  void init_var_values() {\n" + init_code_ + "  }\n";
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            const std::string K = std::to_string(k);
+            const PartInfo& P = parts_[k];
+            o += "  void snap" + K + "() {\n";
+            bool st = false;
+            for (Sig* s : P.nba_sigs) st = st || !s->top_port;
+            if (st) o += "    N" + K + " = R" + K + ";\n";
+            for (Sig* s : P.nba_sigs)
+                if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
+            for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
+            o += "  }\n  void commit" + K + "() {\n";
+            if (st) o += "    R" + K + " = N" + K + ";\n";
+            for (Sig* s : P.nba_sigs)
+                if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
+            for (Arr* a : P.nba_arrs)
+                o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp +
+                     "[w.idx]) & ~w.mask) | w.val);\n";
+            o += "  }\n";
+            o += "  void eval_p" + K + "() {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
+            if (!P.edge_code.empty()) {
+                o += "    for (int _i = 0; _i < 8; ++_i) {\n";
+                for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
+                int j = 0;
+                std::string any;
+                std::vector<std::pair<int, int>> run; // (local trigger idx, seq id)
+                for (int ii : P.seq) {
+                    const Item& it = *items_[static_cast<size_t>(ii)];
+                    std::string t;
+                    for (auto& [id, pos] : it.edge_use) {
+                        if (!t.empty()) t += " || ";
+                        t += pos ? "(c" + std::to_string(id) + " && !prev_e" + K + "_" + std::to_string(id) + ")"
+                                 : "(!c" + std::to_string(id) + " && prev_e" + K + "_" + std::to_string(id) + ")";
+                    }
+                    o += "      const bool t" + std::to_string(j) + " = " + (t.empty() ? "false" : t) + ";\n";
+                    any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
+                    run.emplace_back(j, seq_id[ii]);
+                    ++j;
                 }
-                o += "      const bool t" + std::to_string(k) + " = " + (t.empty() ? "false" : t) + ";\n";
-                any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(k);
-                ++k;
+                for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
+                o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap" + K + "();\n";
+                for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
+                o += "      commit" + K + "();\n      eval_comb" + K + "();\n    }\n";
             }
-            for (size_t i = 0; i < edge_code_.size(); ++i) o += "      prev_e" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
-            o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap();\n";
-            for (int j = 0; j < k; ++j) o += "      if (t" + std::to_string(j) + ") seq" + std::to_string(j) + "();\n";
-            o += "      commit();\n      eval_comb();\n    }\n";
+            o += "  }\n";
         }
-        o += "  }\n  void final() {}\n};\n";
+        if (!mt) {
+            o += "  void eval() { eval_p0(); }\n";
+        } else {
+            const size_t T = std::min<size_t>(opts_.threads, parts_.size());
+            res_.stats.worker_threads = T;
+            // Longest-processing-time assignment of partitions to buckets.
+            std::vector<size_t> idx(parts_.size());
+            std::iota(idx.begin(), idx.end(), 0);
+            std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return parts_[a].cost > parts_[b].cost; });
+            std::vector<std::vector<size_t>> bucket(T);
+            std::vector<size_t> load(T, 0);
+            for (size_t p : idx) {
+                size_t b = static_cast<size_t>(std::min_element(load.begin(), load.end()) - load.begin());
+                bucket[b].push_back(p);
+                load[b] += parts_[p].cost + 1;
+            }
+            o += "  alignas(64) std::atomic<uint64_t> _gen{0};\n  alignas(64) std::atomic<uint32_t> _done{0};\n  std::atomic<bool> _stop{false};\n  std::vector<std::thread> _thr;\n";
+            o += "  static inline void relax() {\n#if defined(__x86_64__) || defined(_M_X64)\n    _mm_pause();\n#else\n    std::this_thread::yield();\n#endif\n  }\n";
+            o += "  void run_bucket(unsigned b) {\n    switch (b) {\n";
+            for (size_t b = 0; b < T; ++b) {
+                o += "      case " + std::to_string(b) + ":";
+                for (size_t p : bucket[b]) o += " eval_p" + std::to_string(p) + "();";
+                o += " break;\n";
+            }
+            o += "      default: break;\n    }\n  }\n";
+            o += "  void worker(unsigned b) {\n    uint64_t seen = 0;\n    for (;;) {\n      unsigned spins = 0; uint64_t g;\n";
+            o += "      while ((g = _gen.load(std::memory_order_acquire)) == seen) {\n        if (_stop.load(std::memory_order_relaxed)) return;\n";
+            o += "        if (++spins < 4096u) relax(); else std::this_thread::yield();\n      }\n";
+            o += "      seen = g;\n      if (_stop.load(std::memory_order_relaxed)) return;\n      run_bucket(b);\n      _done.fetch_add(1, std::memory_order_release);\n    }\n  }\n";
+            o += "  void start_workers() { for (unsigned b = 1; b < " + std::to_string(T) + "; ++b) _thr.emplace_back([this, b] { worker(b); }); }\n";
+            o += "  ~" + cls + "() { _stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
+            o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
+            o += "  void eval() {\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
+            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n  }\n";
+        }
+        o += "  void final() {}\n};\n";
         return o;
     }
-
-    std::string init_code_;
 
     void gen_init_values() {
         std::string o;
@@ -1695,8 +2485,8 @@ private:
             SW sw = self(s->init);
             uint32_t W = std::max(s->w, sw.w);
             std::string val = gen(s->init, W, sw.s);
-            if (W > s->w) val = and_mask(val, s->w);
-            o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">(" + val + ");\n";
+            if (W > s->w) val = fit(val, W, false, s->w);
+            o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
         }
         init_code_ = o;
     }
@@ -1723,8 +2513,15 @@ EmitResult Gen::run() {
     }
     res_.class_name = cls;
 
+    // Package functions and parameters (imported into modules via wildcard / scoped references).
+    for (Node* pkg : lst(designs[0], "AllPackages")) {
+        for (Node* pa : lst(pkg, "Param_assigns"))
+            if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
+        for (Node* f : lst(pkg, "Task_funcs")) register_fn(f, pkg, true);
+    }
+    for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
+
     walk_scope(top, nullptr);
-    // Top-level ports: expose with their Verilog names for Verilator-compatible testbenches.
     for (Node* port : lst(top, "Ports")) {
         Node* low = ref1(port, "Low_conn");
         Ref r = low ? resolve_actual(low, port->name(), top) : lookup_name(port->name(), top);
@@ -1733,21 +2530,29 @@ EmitResult Gen::run() {
             continue;
         }
         r.sig->cpp = sanitize(port->name());
+        r.sig->shadow = "n_" + r.sig->cpp;
+        r.sig->top_port = true;
         top_ports_.push_back(r.sig);
         res_.stats.ports++;
     }
-    res_.stats.signals = 0;
     for (auto& s : sigs_)
-        if (!s->local) res_.stats.signals++;
+        if (!s->local) {
+            res_.stats.signals++;
+            if (s->w > 64) res_.stats.wide_signals++;
+        }
     res_.stats.arrays = arrs_.size();
 
-    // Pass A: discover NBA targets and read/write sets; derive evaluation order.
+    // Pass A: discover NBA targets and read/write sets; derive evaluation order and partitions.
+    parts_.assign(1, PartInfo{});
     gen_all();
-    order_items();
+    topo_order();
     res_.stats.comb_cyclic = cyclic_;
-    // Final pass: emit code (with change tracking only when the comb graph is cyclic).
+    partition_items();
     track_ = cyclic_;
+    finalize_parts(); // renames NBA members into R<k>/N<k> blocks
+    // Final pass: emit code with the final names and partition-local edge tables.
     gen_all();
+    // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
     if (res_.ok()) res_.header_source = assemble(cls);
     return std::move(res_);

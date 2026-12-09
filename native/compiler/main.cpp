@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -47,6 +49,7 @@ void usage() {
                  "  --single-unit         Compile all inputs as one compilation unit\n"
                  "  --std <ver>           1364-2005 | 1800-2017 | 1800-2023\n"
                  "  --no-skip-identical   Accepted for CLI parity (velosim_cc never caches)\n"
+                 "  --threads <N>         Worker threads for independent partitions (default 1)\n"
                  "  --print-stats         Print timing and design statistics\n";
 }
 
@@ -57,6 +60,7 @@ int main(int argc, char** argv) {
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_file, class_name;
     bool single_unit = false, stats = false;
+    uint32_t threads = 1;
     LanguageVersion lang = LanguageVersion::V1800_2017;
     auto need = [&](int& i, const char* opt) -> const char* {
         if (++i >= argc) {
@@ -91,6 +95,8 @@ int main(int argc, char** argv) {
         else if (a == "--single-unit") single_unit = true;
         else if (a == "--no-skip-identical" || a == "--skip-identical") {}
         else if (a == "--print-stats") stats = true;
+        else if (a == "--threads") threads = static_cast<uint32_t>(std::max(1, std::atoi(need(i, "--threads"))));
+        else if (a.starts_with("--threads=")) threads = static_cast<uint32_t>(std::max(1, std::atoi(std::string(a.substr(10)).c_str())));
         else if (a == "--std") {
             auto v = LexerFacts::parse_language_version(need(i, "--std"));
             if (!v) { std::cerr << "error: unsupported --std\n"; return 2; }
@@ -125,11 +131,25 @@ int main(int argc, char** argv) {
         errors = errors || t.diagnostics().has_errors();
         trees.push_back(std::move(t));
     } else {
-        for (const auto& f : files) {
-            auto sm = std::make_shared<SourceManager>();
-            for (const auto& d : incs) sm->add_user_directory(d);
-            auto t = SyntaxTree::from_file(f, sm, options);
-            if (!t) { std::cerr << "error: " << f << ": could not read file\n"; return 1; }
+        // Parse independent files in parallel; keep deterministic file order.
+        struct Parsed { std::optional<SyntaxTree> tree; };
+        std::vector<std::future<Parsed>> jobs;
+        const size_t maxjobs = std::max<size_t>(1, std::thread::hardware_concurrency());
+        std::vector<Parsed> done(files.size());
+        for (size_t base = 0; base < files.size(); base += maxjobs) {
+            jobs.clear();
+            for (size_t k = base; k < std::min(files.size(), base + maxjobs); ++k) {
+                jobs.push_back(std::async(std::launch::async, [&, k]() {
+                    auto sm = std::make_shared<SourceManager>();
+                    for (const auto& d : incs) sm->add_user_directory(d);
+                    return Parsed{SyntaxTree::from_file(files[k], sm, options)};
+                }));
+            }
+            for (size_t k = 0; k < jobs.size(); ++k) done[base + k] = jobs[k].get();
+        }
+        for (size_t k = 0; k < files.size(); ++k) {
+            auto& t = done[k].tree;
+            if (!t) { std::cerr << "error: " << files[k] << ": could not read file\n"; return 1; }
             if (!t->diagnostics().empty()) std::cerr << t->format_diagnostics();
             errors = errors || t->diagnostics().has_errors();
             trees.push_back(std::move(*t));
@@ -150,6 +170,7 @@ int main(int argc, char** argv) {
 
     velosim::compiler::EmitOptions eopt;
     eopt.class_name = class_name.empty() && !top.empty() ? "V" + top : class_name;
+    eopt.threads = threads;
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
     for (const auto& e : r.errors) std::cerr << "codegen error: " << e << "\n";
     if (!r.ok()) return 1;
@@ -170,7 +191,8 @@ int main(int argc, char** argv) {
                   << "  class=" << r.class_name << " modules=" << s.modules << " ports=" << s.ports << " signals=" << s.signals
                   << " arrays=" << s.arrays << " functions=" << s.functions << " cont_assigns=" << s.cont_assigns
                   << " comb_procs=" << s.comb_procs << " seq_procs=" << s.seq_procs << " bindings=" << s.bindings
-                  << " static_items=" << s.static_items << " comb_cyclic=" << (s.comb_cyclic ? "yes" : "no") << "\n";
+                  << " static_items=" << s.static_items << " wide_signals=" << s.wide_signals << " partitions=" << s.partitions
+                  << " worker_threads=" << s.worker_threads << " comb_cyclic=" << (s.comb_cyclic ? "yes" : "no") << "\n";
     }
     std::cout << path.string() << "\n";
     return 0;

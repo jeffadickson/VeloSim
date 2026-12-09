@@ -12,6 +12,8 @@ namespace velosim::compiler {
 struct EmitOptions {
     /// C++ class name of the generated model. Defaults to "V" + top module name.
     std::string class_name;
+    /// Worker threads for automatic independent-partition evaluation (1 = single-threaded).
+    uint32_t threads = 1;
 };
 
 struct EmitStats {
@@ -26,6 +28,9 @@ struct EmitStats {
     size_t bindings = 0;
     size_t static_items = 0;
     bool comb_cyclic = false;
+    size_t wide_signals = 0;
+    size_t partitions = 1;
+    size_t worker_threads = 1;
 };
 
 struct EmitResult {
