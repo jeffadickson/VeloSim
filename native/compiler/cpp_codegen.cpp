@@ -47,6 +47,9 @@ struct Sig {
     std::string sv_name; // HDL name (for VPI / tracing)
     int scope_idx = 0;
     int dir = 0; // 0 internal, 1 input, 2 output, 3 inout
+    int32_t left_range = 0, right_range = 0;
+    bool has_range = false;
+    bool is_2state = false; // declared bit/int/byte-like (never X/Z)
 };
 
 struct Arr {
@@ -317,6 +320,33 @@ private:
         }
     }
 
+    // Declared packed range bounds (e.g. [15:8], [3:10], [-2:5]) for VPI / tracing.
+    bool extract_range(Node* v, int32_t& lout, int32_t& rout) {
+        auto rs = lst(v, "Ranges");
+        if (rs.empty()) {
+            Node* ts = unwrap_ts(ref1(v, "Typespec"));
+            if (ts) rs = lst(ts, "Ranges");
+        }
+        if (rs.empty()) return false;
+        ConstVal l = parse_const(ref1(rs[0], "Left_expr")), r = parse_const(ref1(rs[0], "Right_expr"));
+        if (!l.ok || !r.ok) return false;
+        auto conv = [](const ConstVal& c) {
+            int64_t x = static_cast<int64_t>(c.v());
+            if (c.sgn && c.w > 0 && c.w < 64 && ((x >> (c.w - 1)) & 1)) x |= ~((int64_t{1} << c.w) - 1);
+            return static_cast<int32_t>(x);
+        };
+        lout = conv(l);
+        rout = conv(r);
+        return true;
+    }
+
+    static bool is_2state_var(Node* n) {
+        switch (n->object_type()) {
+            case OT::BitVar: case OT::IntVar: case OT::ShortIntVar: case OT::LongIntVar: case OT::ByteVar: return true;
+            default: return false;
+        }
+    }
+
     void register_var(Node* v, Node* scope, bool local, Fn* fn) {
         if (!v || sig_by_node_.count(v) || arr_by_node_.count(v)) return;
         const std::string name = v->name();
@@ -366,6 +396,9 @@ private:
         s->init = ref1(v, "Expr");
         s->sv_name = name;
         s->scope_idx = std::max(cur_scope_idx_, 0);
+        s->is_2state = is_2state_var(v);
+        if (extract_range(v, s->left_range, s->right_range)) s->has_range = true;
+        else if (s->w > 1) { s->left_range = static_cast<int32_t>(s->w) - 1; s->right_range = 0; s->has_range = true; }
         Ref rf;
         rf.sig = s;
         scope_names_[scope][name] = rf;
@@ -2541,7 +2574,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         for (auto& s : sigs_) {
             if (s->local || s->sv_name.empty()) continue;
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + "), " +
-                 std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ");\n";
+                 std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
+                 std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ");\n";
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty()) continue;

@@ -55,6 +55,15 @@ typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8** argv; PLI_BYTE8 *pr
 #define vpiLeftRange 79
 #define vpiLowConn 80
 #define vpiRightRange 83
+#define vpiRange 83
+#define vpiGenScope 134
+#define vpiPackage 600
+#define vpiRegArray 116
+#define vpiNetArray 114
+#define vpiIntegerVar 25
+#define vpiRealVar 47
+#define vpiStringVar 616
+#define vpiAutomatic 50
 #define vpiScope 84
 #define vpiIterator 27
 #define vpiMemory 29
@@ -175,7 +184,7 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; bool sgn = false; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; };
@@ -275,9 +284,10 @@ struct Runtime {
         if (parent < 0) scope_names.emplace("TOP", id);
         return id;
     }
-    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn) {
+    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false) {
         SigDesc s; s.name = name; s.scope = scope; s.ptr = ptr; s.width = width; s.dir = dir; s.sgn = sgn;
-        s.left = static_cast<int32_t>(width) - 1; s.right = 0;
+        if (left == INT32_MIN) { s.left = static_cast<int32_t>(width) - 1; s.right = 0; s.has_range = width > 1; }
+        else { s.left = left; s.right = right; s.has_range = has_range; }
         s.full = scopes[static_cast<size_t>(scope)].full + "." + s.name;
         sigs.push_back(s);
         auto h = std::make_unique<H>(); h->kind = HK_SIG; h->a = static_cast<int32_t>(sigs.size() - 1);
@@ -515,7 +525,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) 
     if (relation == vpiLeftRange || relation == vpiRightRange) {
         if (h->kind == HK_SIG) {
             const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)];
-            if (s.width <= 1) return nullptr;
+            if (!s.has_range && s.width <= 1) return nullptr;
             return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? s.left : s.right));
         }
         if (h->kind == HK_ARR) {
@@ -923,8 +933,8 @@ private:
         for (size_t i = 0; i < rt_->sigs.size(); ++i) {
             const auto& g = rt_->sigs[i];
             if (g.scope != sc) continue;
-            if (g.width == 1) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(i).c_str(), g.name.c_str());
-            else std::fprintf(f_, "$var wire %u %s %s [%u:0] $end\n", g.width, ident(i).c_str(), g.name.c_str(), g.width - 1);
+            if (g.width == 1 && !g.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(i).c_str(), g.name.c_str());
+            else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", g.width, ident(i).c_str(), g.name.c_str(), g.left, g.right);
         }
         for (size_t k = 0; k < rt_->scopes.size(); ++k) if (rt_->scopes[k].parent == sc) scope(static_cast<int32_t>(k));
         std::fprintf(f_, "$upscope $end\n");

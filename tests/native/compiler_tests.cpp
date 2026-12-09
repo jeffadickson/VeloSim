@@ -200,6 +200,11 @@ void verilator_compat_and_vpi() {
     // The default (non-compat) output must stay free of the runtime so bare headers stay minimal.
     auto plain = emit_text("module c(input logic clk, output logic q); always_ff @(posedge clk) q <= ~q; endmodule\n", "c");
     CHECK(plain.ok() && !contains(plain.header_source, "velosim_verilated.hpp") && !contains(plain.header_source, "_register_vpi"), "plain output has no runtime dependency");
+    auto rg = emit_text("module rg(input logic clk, input logic [15:8] a, input logic [3:10] b, output logic [15:8] y);\n"
+                        "  always_ff @(posedge clk) y <= a;\nendmodule\n", "rg", o);
+    CHECK(rg.ok(), "declared-range design emits");
+    CHECK(contains(rg.header_source, "\"a\", static_cast<void*>(&a), 8, 1, false, 15, 8, true"), "range [15:8] registered");
+    CHECK(contains(rg.header_source, "\"b\", static_cast<void*>(&b), 8, 1, false, 3, 10, true"), "range [3:10] registered");
 }
 } // namespace
 
