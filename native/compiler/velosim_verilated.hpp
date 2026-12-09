@@ -226,7 +226,7 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; std::string* str_ptr = nullptr; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
@@ -302,9 +302,10 @@ inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width
 // $display / $write formatting (IEEE 1800 subset: %d %u %x %h %b %o %c %s %t %m %%, widths, bare arguments)
 // ---------------------------------------------------------------------------------------------------------------
 struct FmtArg {
-    enum Kind { S, U, W } k = U;
-    const char* s = nullptr; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
+    enum Kind { S, R, U, W } k = U;
+    const char* s = nullptr; std::string r; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
     static FmtArg str(const char* x) { FmtArg a; a.k = S; a.s = x; return a; }
+    static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
     static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
     static FmtArg wide(const uint64_t* p, uint32_t w, bool sg) { FmtArg a; a.k = W; a.p = p; a.w = w; a.sg = sg; return a; }
 };
@@ -362,6 +363,7 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
     size_t i = 0;
     auto bare = [&](const FmtArg& a) {
         if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        else if (a.k == FmtArg::R) out += a.r;
         else out += fmt_digits(a, radix, radix != 'd', 0);
     };
     if (!args.empty() && args[0].k == FmtArg::S) {
@@ -382,14 +384,20 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
             if (sp == 'h') sp = 'x';
             switch (sp) {
                 case 'd': case 'u': case 'x': case 'b': case 'o':
-                    if (a.k == FmtArg::S) out += fmt_unescape(a.s); else out += fmt_digits(a, sp, minw, width);
+                    if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
                     break;
                 case 't': { FmtArg t = FmtArg::u64(a.k == FmtArg::S ? now : a.u, 64, false); out += fmt_digits(t, 'd', true, 0); break; }
-                case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.u & 0xff); break;
+                case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xff)); break;
                 case 's':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                    else if (a.k == FmtArg::R) out += a.r;
                     else { const uint32_t nb = (a.w + 7) / 8; for (uint32_t bI = nb; bI-- > 0;) { uint64_t word = a.k == FmtArg::U ? a.u : a.p[bI / 8]; char ch = static_cast<char>((word >> ((bI % 8) * 8)) & 0xff); if (ch) out += ch; } }
                     break;
+                case 'f': case 'g': case 'e': {
+                    const double dv = std::bit_cast<double>(a.u);
+                    out += (sp == 'f') ? std::format("{:f}", dv) : (sp == 'e') ? std::format("{:e}", dv) : std::format("{:g}", dv);
+                    break;
+                }
                 default: out += "%"; out += f[c]; break;
             }
         }
@@ -462,29 +470,60 @@ inline int64_t sv_str_atoi(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v
 inline int64_t sv_str_atohex(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 16); }
 inline int64_t sv_str_atobin(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 2); }
 inline int64_t sv_str_atooct(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 8); }
-inline uint64_t sv_str_toupper(uint64_t v) {
-    std::string s = sv_u64_to_str(v);
+inline int64_t sv_str_atoi(std::string_view s) { return sv_str_parse_int(s, 10); }
+inline int64_t sv_str_atohex(std::string_view s) { return sv_str_parse_int(s, 16); }
+inline int64_t sv_str_atobin(std::string_view s) { return sv_str_parse_int(s, 2); }
+inline int64_t sv_str_atooct(std::string_view s) { return sv_str_parse_int(s, 8); }
+inline uint64_t sv_str_atoreal(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    std::string clean;
+    for (char c : s) if (c != '_') clean.push_back(c);
+    double val = 0.0;
+    std::from_chars(clean.data(), clean.data() + clean.size(), val);
+    return std::bit_cast<uint64_t>(val);
+}
+inline std::string sv_str_toupper_s(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    return sv_str_to_u64(s);
+    return s;
 }
-inline uint64_t sv_str_tolower(uint64_t v) {
-    std::string s = sv_u64_to_str(v);
+inline std::string sv_str_tolower_s(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return sv_str_to_u64(s);
+    return s;
 }
-inline uint64_t sv_str_substr(uint64_t v, int64_t i, int64_t j) {
-    std::string s = sv_u64_to_str(v);
-    if (i < 0 || j < i || static_cast<size_t>(j) >= s.size()) return 0ULL;
-    return sv_str_to_u64(std::string_view(s).substr(static_cast<size_t>(i), static_cast<size_t>(j - i + 1)));
+inline std::string sv_str_substr_s(std::string_view s, int64_t i, int64_t j) {
+    if (i < 0 || j < i || static_cast<size_t>(j) >= s.size()) return {};
+    return std::string(s.substr(static_cast<size_t>(i), static_cast<size_t>(j - i + 1)));
 }
-inline int64_t sv_str_compare(uint64_t a, uint64_t b) {
-    const int c = sv_u64_to_str(a).compare(sv_u64_to_str(b));
+inline uint64_t sv_str_getc_s(std::string_view s, int64_t i) {
+    if (i < 0 || static_cast<size_t>(i) >= s.size()) return 0ULL;
+    return static_cast<uint8_t>(s[static_cast<size_t>(i)]);
+}
+inline void sv_str_putc_s(std::string& s, int64_t i, uint64_t c) {
+    if (i >= 0 && static_cast<size_t>(i) < s.size() && (c & 0xffu) != 0) s[static_cast<size_t>(i)] = static_cast<char>(c & 0xffu);
+}
+inline void sv_str_itoa_s(std::string& s, int64_t v) { s = std::format("{}", v); }
+inline void sv_str_hextoa_s(std::string& s, uint64_t v) { s = std::format("{:x}", v); }
+inline void sv_str_octtoa_s(std::string& s, uint64_t v) { s = std::format("{:o}", v); }
+inline void sv_str_bintoa_s(std::string& s, uint64_t v) { s = std::format("{:b}", v); }
+inline void sv_str_realtoa_s(std::string& s, uint64_t bits) { s = std::format("{:g}", std::bit_cast<double>(bits)); }
+inline std::string sv_str_rep_s(std::string_view s, uint64_t n) {
+    std::string out; out.reserve(s.size() * static_cast<size_t>(n));
+    for (uint64_t i = 0; i < n; ++i) out.append(s);
+    return out;
+}
+inline int64_t sv_str_compare(std::string_view a, std::string_view b) {
+    const int c = a.compare(b);
     return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
-inline int64_t sv_str_icompare(uint64_t a, uint64_t b) {
-    const int c = sv_u64_to_str(sv_str_tolower(a)).compare(sv_u64_to_str(sv_str_tolower(b)));
+inline int64_t sv_str_icompare(std::string_view a, std::string_view b) {
+    const int c = sv_str_tolower_s(std::string(a)).compare(sv_str_tolower_s(std::string(b)));
     return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
+inline uint64_t sv_str_toupper(uint64_t v) { return sv_str_to_u64(sv_str_toupper_s(sv_u64_to_str(v))); }
+inline uint64_t sv_str_tolower(uint64_t v) { return sv_str_to_u64(sv_str_tolower_s(sv_u64_to_str(v))); }
+inline uint64_t sv_str_substr(uint64_t v, int64_t i, int64_t j) { return sv_str_to_u64(sv_str_substr_s(sv_u64_to_str(v), i, j)); }
+inline int64_t sv_str_compare(uint64_t a, uint64_t b) { return sv_str_compare(sv_u64_to_str(a), sv_u64_to_str(b)); }
+inline int64_t sv_str_icompare(uint64_t a, uint64_t b) { return sv_str_icompare(sv_u64_to_str(a), sv_u64_to_str(b)); }
 inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t now = 0) {
     std::vector<FmtArg> args(list);
     std::string out;
@@ -508,9 +547,10 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             const FmtArg& a = args[i++];
             if (sp == 's') {
                 if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                else if (a.k == FmtArg::R) out += a.r;
                 else out += sv_u64_to_str(a.u);
             } else if (sp == 'c') {
-                out += static_cast<char>(a.u & 0xffu);
+                out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xffu));
             } else if (sp == 'd' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
                 out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad, minw);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
@@ -524,6 +564,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
     while (i < args.size()) {
         const FmtArg& a = args[i++];
         if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        else if (a.k == FmtArg::R) out += a.r;
         else out += fmt_digits(a, 'd', false, 0);
     }
     return out;
@@ -619,7 +660,7 @@ struct H {
     std::vector<H*> items; size_t cursor = 0;
     // callback
     s_cb_data cb{}; s_vpi_time cbt{}; s_vpi_value cbv{}; bool active = true; uint64_t fire = 0;
-    std::vector<uint64_t> snap; uint32_t seq = 0; vpiHandle obj_user = nullptr;
+    std::vector<uint64_t> snap; std::string snap_str; uint32_t seq = 0; vpiHandle obj_user = nullptr;
     TimerHeap::handle_type heap_h{}; bool in_heap = false;
 };
 
@@ -1165,7 +1206,15 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
     if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
     if (h->kind != HK_SIG && h->kind != HK_WORD) { set_err("signal handle required"); return; }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) { uint64_t bits = v_read64(rt.view(h)); double d; std::memcpy(&d, &bits, 8); value->value.real = d; return; }
-    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2 && rt.sigs[static_cast<size_t>(h->a)].has_str && value->format == vpiStringVal) { rt.sbuf = rt.sigs[static_cast<size_t>(h->a)].str_val; value->value.str = rt.sbuf.data(); return; }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2) {
+        const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+        const std::string& cur = sd.str_ptr ? *sd.str_ptr : (sd.has_str ? sd.str_val : sv_u64_to_str(v_read64(rt.view(h))));
+        if (value->format == vpiStringVal) { rt.sbuf = cur; value->value.str = rt.sbuf.data(); return; }
+        uint64_t u = sv_str_to_u64(cur);
+        View tv{&u, 64, false, nullptr, false};
+        get_value(tv, value);
+        return;
+    }
     get_value(rt.view(h), value);
 }
 
@@ -1181,6 +1230,22 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         uint64_t bits = 0; std::memcpy(&bits, &value->value.real, 8);
         if (flags == vpiInertialDelay) { Runtime::Pend pd; pd.a.assign(2, 0); pd.b.assign(2, 0); pd.a[0] = bits; pd.v = v; rt.pending.push_back(std::move(pd)); return nullptr; }
         v_write(v, &bits); return nullptr;
+    }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2 && rt.sigs[static_cast<size_t>(h->a)].str_ptr) {
+        SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+        if (flags == vpiReleaseFlag) { sd.forced = false; return nullptr; }
+        if (sd.is_param) { set_err("cannot write a parameter"); return nullptr; }
+        std::string ns = (value->format == vpiStringVal && value->value.str) ? std::string(value->value.str) : std::string();
+        if (flags == vpiInertialDelay) {
+            Runtime::Pend pd; pd.sig_idx = h->a; pd.str_val = std::move(ns); pd.has_str = true;
+            rt.pending.push_back(std::move(pd));
+            return nullptr;
+        }
+        if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
+        if (flags == vpiNoDelay && sd.forced) return nullptr;
+        if (flags == vpiForceFlag) { sd.forced = true; sd.str_val = ns; sd.has_str = true; }
+        *sd.str_ptr = std::move(ns);
+        return nullptr;
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
     if (flags == vpiReleaseFlag) {
@@ -1261,7 +1326,13 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
             return reinterpret_cast<vpiHandle>(h);
         }
     }
-    if (data->reason == cbValueChange) { View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn); }
+    if (data->reason == cbValueChange) {
+        if (obj->kind == HK_SIG && rt.sigs[static_cast<size_t>(obj->a)].kind == 2 && rt.sigs[static_cast<size_t>(obj->a)].str_ptr) {
+            h->snap_str = *rt.sigs[static_cast<size_t>(obj->a)].str_ptr;
+        } else {
+            View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn);
+        }
+    }
     rt.cbs.push_back(h);
     return reinterpret_cast<vpiHandle>(h);
 }
@@ -1460,7 +1531,13 @@ struct VerilatedVpi {
         std::vector<uint64_t> cur;
         for (H* h : watch) {
             if (!rt.dyn.count(h) || !h->active) continue;
-            View v = rt.view(reinterpret_cast<H*>(h->cb.obj));
+            H* obj = reinterpret_cast<H*>(h->cb.obj);
+            if (obj && obj->kind == HK_SIG && rt.sigs[static_cast<size_t>(obj->a)].kind == 2 && rt.sigs[static_cast<size_t>(obj->a)].str_ptr) {
+                const std::string& cs = *rt.sigs[static_cast<size_t>(obj->a)].str_ptr;
+                if (cs != h->snap_str) { h->snap_str = cs; invoke_cb(h); any = true; }
+                continue;
+            }
+            View v = rt.view(obj);
             const uint32_t sn = nwords(v.width);
             cur.assign(2u * sn, 0);
             v_read_ab(v, cur.data(), cur.data() + sn);
@@ -1487,7 +1564,10 @@ struct VerilatedVpi {
             if (p.sig_idx >= 0 && static_cast<size_t>(p.sig_idx) < rt.sigs.size()) {
                 SigDesc& sd = rt.sigs[static_cast<size_t>(p.sig_idx)];
                 if (sd.forced) continue;
-                if (p.has_str) { sd.str_val = p.str_val; sd.has_str = true; }
+                if (p.has_str) {
+                    if (sd.str_ptr) { *sd.str_ptr = p.str_val; continue; }
+                    sd.str_val = p.str_val; sd.has_str = true;
+                }
             }
             v_write_ab(p.v, p.a.data(), p.b.data());
         }
