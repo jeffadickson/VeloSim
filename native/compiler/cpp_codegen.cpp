@@ -3147,6 +3147,20 @@ protected:
             cur_scope_ = save;
             return;
         }
+        // 1b. String character store (`s[i] = "x"`, IEEE 1800 §6.16): out-of-range or NUL stores are ignored.
+        if (lhs && lhs->object_type() == OT::BitSelect && blocking) {
+            Ref sb = base_of(lhs);
+            if (sb.sig && sb.sig->vkind == 2 && !sb.arr) {
+                std::string sref = sb.sig->local ? sb.sig->cpp : ((cur_cls_ ? "_g_top->" : "") + sb.sig->cpp);
+                cur_scope_ = rscope;
+                SW rs = self(rhs);
+                std::string idx = as_i64(ref1(lhs, "VpiIndex"));
+                std::string ch = "static_cast<char>(" + gen(rhs, std::max<uint32_t>(rs.w, 8), false) + ")";
+                o += I + "{ const int64_t _ci = " + idx + "; const char _cc = " + ch + "; if (_cc != 0 && _ci >= 0 && static_cast<size_t>(_ci) < " + sref + ".size()) " + sref + "[static_cast<size_t>(_ci)] = _cc; }\n";
+                cur_scope_ = save;
+                return;
+            }
+        }
         // 2. Class member field assignment (`c.x = v`, `this.x = v`)
         if (lhs && lhs->object_type() == OT::HierPath) {
             ClsAccess ca = resolve_cls_hier(lhs);
