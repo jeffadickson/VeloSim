@@ -543,6 +543,8 @@ protected:
                     fp->is_virtual = f->get_field_bool("VpiVirtual");
                     fp->is_static = !f->get_field_bool("VpiAutomatic") && (f->name() != "new");
                     fp->is_ctor = (f->name() == "new");
+                    // IEEE 1800 §18.6.2: pre_randomize/post_randomize are void; the base class declares them void.
+                    if (f->name() == "pre_randomize" || f->name() == "post_randomize") fp->is_task = true;
                     if (fp->is_ctor) {
                         fp->is_task = true;
                         fp->cpp = "__sv_new";
@@ -2543,6 +2545,7 @@ protected:
                             if (Cls* dc = infer_cls(args[0])) {
                                 std::string dst = gen_cls_expr(args[0], dc);
                                 std::string src = gen_cls_expr(args[1]);
+                                if (src == "nullptr") return "[&]() -> uint64_t { " + dst + " = nullptr; return 1ULL; }()";
                                 return "[&]() -> uint64_t { auto _s = (" + src + "); if (!_s) { " + dst + " = nullptr; return 1ULL; } auto _c = std::dynamic_pointer_cast<" + dc->cpp + ">(_s); if (_c) { " + dst + " = _c; return 1ULL; } return 0ULL; }()";
                             }
                             std::string st;
