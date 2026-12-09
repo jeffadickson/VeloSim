@@ -8,7 +8,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
+#include <deque>
+#include <initializer_list>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -91,10 +94,12 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; bool sgn = false; uint32_t b_offset = 0; };
 
-struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; };
+struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
+// Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
+inline bool g_dirty = true;
 
 inline uint32_t nwords(uint32_t w) { return (w + 63u) >> 6; }
 inline uint64_t mask64(uint32_t w) { return w >= 64u ? ~0ULL : ((1ULL << w) - 1ULL); }
@@ -115,6 +120,7 @@ inline uint64_t v_read64(const View& v) {
     uint64_t x; std::memcpy(&x, v.ptr, 8); return x;
 }
 inline void v_write(const View& v, const uint64_t* in) {
+    if (v.dirty_w) g_dirty = true;
     if (v.b_ptr) {
         const uint32_t n = nwords(v.width); uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
         const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
@@ -150,6 +156,7 @@ struct Planes {
     explicit Planes(uint32_t n) { if (n <= 8) { a = sa; b = sb; } else { ha.assign(n, 0); hb.assign(n, 0); a = ha.data(); b = hb.data(); } }
 };
 inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
+    if (v.dirty_w) g_dirty = true;
     const uint32_t n = nwords(v.width);
     if (!v.b_ptr) { Planes t(n); for (uint32_t i = 0; i < n; ++i) t.a[i] = a[i] & ~b[i]; v_write(v, t.a); return; }
     const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
@@ -157,7 +164,108 @@ inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
     for (uint32_t i = 0; i < n; ++i) { pa[i] = a[i]; pb[i] = b[i]; }
     pa[n - 1] &= tm; pb[n - 1] &= tm;
 }
-inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; return v; }
+inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; v.dirty_w = s.dirty_w; return v; }
+
+// ---------------------------------------------------------------------------------------------------------------
+// $display / $write formatting (IEEE 1800 subset: %d %u %x %h %b %o %c %s %t %m %%, widths, bare arguments)
+// ---------------------------------------------------------------------------------------------------------------
+struct FmtArg {
+    enum Kind { S, U, W } k = U;
+    const char* s = nullptr; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
+    static FmtArg str(const char* x) { FmtArg a; a.k = S; a.s = x; return a; }
+    static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
+    static FmtArg wide(const uint64_t* p, uint32_t w, bool sg) { FmtArg a; a.k = W; a.p = p; a.w = w; a.sg = sg; return a; }
+};
+inline std::string fmt_unescape(const char* s) {
+    std::string o;
+    for (; *s; ++s) {
+        if (*s == '\\' && s[1]) {
+            ++s;
+            switch (*s) { case 'n': o += '\n'; break; case 't': o += '\t'; break; case '\\': o += '\\'; break; case '"': o += '"'; break; case 'r': o += '\r'; break; default: o += '\\'; o += *s; }
+        } else o += *s;
+    }
+    return o;
+}
+inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) {
+    const uint32_t w = a.w ? a.w : 1;
+    std::vector<uint64_t> v((w + 63) / 64, 0);
+    if (a.k == FmtArg::U) v[0] = a.u; else for (size_t i = 0; i < v.size(); ++i) v[i] = a.p[i];
+    if (w % 64) v.back() &= (1ULL << (w % 64)) - 1ULL;
+    std::string r;
+    if (spec == 'd' || spec == 'u') {
+        bool neg = false;
+        if (spec == 'd' && a.sg && ((v[(w - 1) / 64] >> ((w - 1) % 64)) & 1ULL)) {
+            neg = true; uint64_t carry = 1;
+            for (auto& x : v) { uint64_t nx = ~x + carry; carry = (carry && nx == 0) ? 1 : 0; x = nx; }
+            if (w % 64) v.back() &= (1ULL << (w % 64)) - 1ULL;
+        }
+        std::vector<uint64_t> t = v;
+        for (;;) {
+            bool zero = true; unsigned __int128 rem = 0;
+            for (size_t i = t.size(); i-- > 0;) { unsigned __int128 cur = (rem << 64) | t[i]; t[i] = static_cast<uint64_t>(cur / 10); rem = cur % 10; if (t[i]) zero = false; }
+            r.insert(r.begin(), static_cast<char>('0' + static_cast<int>(rem)));
+            if (zero) break;
+        }
+        if (neg) r.insert(r.begin(), '-');
+        size_t maxd = static_cast<size_t>(w * 0.30103) + 1 + (spec == 'd' && a.sg ? 1 : 0);
+        size_t tgt = minw ? 0 : (width > 0 ? static_cast<size_t>(width) : maxd);
+        if (r.size() < tgt) r.insert(0, tgt - r.size(), ' ');
+        return r;
+    }
+    const int bits = spec == 'b' ? 1 : spec == 'o' ? 3 : 4;
+    const char* dig = "0123456789abcdef";
+    size_t nd = (w + bits - 1) / bits;
+    for (size_t d = 0; d < nd; ++d) {
+        uint32_t lo = static_cast<uint32_t>(d * bits); unsigned x = 0;
+        for (int b = 0; b < bits; ++b) { uint32_t bi = lo + b; if (bi < w && ((v[bi / 64] >> (bi % 64)) & 1ULL)) x |= 1u << b; }
+        r.insert(r.begin(), dig[x]);
+    }
+    if (minw) { size_t i = 0; while (i + 1 < r.size() && r[i] == '0') ++i; r.erase(0, i); }
+    else if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
+    return r;
+}
+inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0) {
+    std::vector<FmtArg> args(list);
+    std::string out;
+    size_t i = 0;
+    auto bare = [&](const FmtArg& a) {
+        if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        else out += fmt_digits(a, radix, radix != 'd', 0);
+    };
+    if (!args.empty() && args[0].k == FmtArg::S) {
+        const std::string f = fmt_unescape(args[0].s);
+        i = 1;
+        for (size_t c = 0; c < f.size(); ++c) {
+            if (f[c] != '%') { out += f[c]; continue; }
+            ++c; if (c >= f.size()) break;
+            if (f[c] == '%') { out += '%'; continue; }
+            bool minw = false; int width = 0;
+            if (f[c] == '0') { minw = true; ++c; }
+            while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
+            if (c >= f.size()) break;
+            char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
+            if (sp == 'm') { out += "TOP"; continue; }
+            if (i >= args.size()) { continue; }
+            const FmtArg& a = args[i++];
+            if (sp == 'h') sp = 'x';
+            switch (sp) {
+                case 'd': case 'u': case 'x': case 'b': case 'o':
+                    if (a.k == FmtArg::S) out += fmt_unescape(a.s); else out += fmt_digits(a, sp, minw, width);
+                    break;
+                case 't': { FmtArg t = FmtArg::u64(a.k == FmtArg::S ? now : a.u, 64, false); out += fmt_digits(t, 'd', true, 0); break; }
+                case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.u & 0xff); break;
+                case 's':
+                    if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                    else { const uint32_t nb = (a.w + 7) / 8; for (uint32_t bI = nb; bI-- > 0;) { uint64_t word = a.k == FmtArg::U ? a.u : a.p[bI / 8]; char ch = static_cast<char>((word >> ((bI % 8) * 8)) & 0xff); if (ch) out += ch; } }
+                    break;
+                default: out += "%"; out += f[c]; break;
+            }
+        }
+    }
+    for (; i < args.size(); ++i) { if (i > 0 && !out.empty() && args[i].k != FmtArg::S) out += ' '; bare(args[i]); }
+    if (nl) out += '\n';
+    std::fwrite(out.data(), 1, out.size(), stdout);
+}
 
 enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_ITER, HK_CB };
 
@@ -228,8 +336,8 @@ struct Runtime {
         if (parent < 0) scope_names.emplace("TOP", id);
         return id;
     }
-    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false, void* b_ptr = nullptr) {
-        SigDesc s; s.name = name; s.scope = scope; s.ptr = ptr; s.width = width; s.dir = dir; s.sgn = sgn; s.b_ptr = b_ptr;
+    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false, void* b_ptr = nullptr, bool dirty_w = false) {
+        SigDesc s; s.name = name; s.scope = scope; s.ptr = ptr; s.width = width; s.dir = dir; s.sgn = sgn; s.b_ptr = b_ptr; s.dirty_w = dirty_w;
         if (left == INT32_MIN) { s.left = static_cast<int32_t>(width) - 1; s.right = 0; s.has_range = width > 1; }
         else { s.left = left; s.right = right; s.has_range = has_range; }
         s.full = scopes[static_cast<size_t>(scope)].full + "." + s.name;
@@ -240,6 +348,14 @@ struct Runtime {
         const int32_t id = static_cast<int32_t>(sigs.size() - 1);
         sig_names.emplace(s.full, id); sig_names.emplace("TOP." + s.full, id);
         if (scope == 0) { sig_names.emplace("TOP." + s.name, id); sig_names.emplace(s.name, id); }
+    }
+    // Elaborated module parameters are exposed as read-only vpiParameter objects backed by runtime-owned storage.
+    std::deque<std::vector<uint64_t>> pstore;
+    void add_param(int32_t scope, const char* name, uint64_t value, uint32_t width, bool sgn) {
+        pstore.emplace_back(std::max<uint32_t>(1u, nwords(width)), 0ULL);
+        pstore.back()[0] = value;
+        add_sig(scope, name, pstore.back().data(), width, 0, sgn);
+        sigs.back().is_param = true;
     }
     void add_arr(int32_t scope, const char* name, void* base, uint32_t ew, uint32_t stride, int64_t lo, int64_t depth, bool sgn, uint32_t b_offset = 0) {
         ArrDesc a; a.name = name; a.scope = scope; a.base = base; a.ew = ew; a.stride = stride; a.lo = lo; a.depth = depth; a.sgn = sgn; a.b_offset = b_offset;
@@ -555,7 +671,9 @@ inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
         const int32_t sc = h->a;
         if (kind == vpiModule || kind == vpiInstance) { for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].parent == sc) items.push_back(rt.scope_h[i].get()); }
         else if (kind == vpiReg || kind == vpiNet || kind == vpiPort) {
-            for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && (kind != vpiPort || rt.sigs[i].dir != 0)) items.push_back(rt.sig_h[i].get());
+            for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && !rt.sigs[i].is_param && (kind != vpiPort || rt.sigs[i].dir != 0)) items.push_back(rt.sig_h[i].get());
+        } else if (kind == vpiParameter) {
+            for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && rt.sigs[i].is_param) items.push_back(rt.sig_h[i].get());
         } else if (kind == vpiMemory) { for (size_t i = 0; i < rt.arrs.size(); ++i) if (rt.arrs[i].scope == sc) items.push_back(rt.arr_h[i].get()); }
         else return nullptr;
     }
@@ -597,8 +715,8 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
     if (!h) { set_err("invalid handle"); return 0; }
     switch (prop) {
         case vpiType:
-            switch (h->kind) { case HK_SCOPE: return vpiModule; case HK_SIG: return vpiReg; case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
-        case vpiConstType: return h->kind == HK_RANGE ? vpiIntConst : 0;
+            switch (h->kind) { case HK_SCOPE: return vpiModule; case HK_SIG: return rt.sigs[static_cast<size_t>(h->a)].is_param ? vpiParameter : vpiReg; case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
+        case vpiConstType: if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) return vpiDecConst; return h->kind == HK_RANGE ? vpiIntConst : 0;
         case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0;
         case vpiSize:
             if (h->kind == HK_SIG) return static_cast<PLI_INT32>(rt.sigs[static_cast<size_t>(h->a)].width);
@@ -654,6 +772,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     H* h = rt.find(object);
     if (!h || (h->kind != HK_SIG && h->kind != HK_WORD)) { set_err("signal handle required"); return nullptr; }
     View v = rt.view(h);
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
     if (flags == vpiReleaseFlag) return nullptr;
     if (flags == vpiInertialDelay) {
         // Parse into scratch planes so errors surface now; the words are committed by VerilatedVpi::doInertialPuts().

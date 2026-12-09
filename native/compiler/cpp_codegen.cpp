@@ -266,6 +266,8 @@ protected:
     int next_grp_ = 0;
     std::string init_code_;
     struct ScopeMeta { std::string name, def; int parent = -1; };
+    struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; };
+    std::vector<ParamMeta> param_meta_;
     std::vector<ScopeMeta> scope_meta_;
     int cur_scope_idx_ = -1;
 
@@ -505,6 +507,12 @@ protected:
         for (Node* n : lst(scope, "Nets")) register_var(n, scope, false, nullptr);
         for (Node* pa : lst(scope, "Param_assigns"))
             if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
+        for (Node* pa : lst(scope, "Param_assigns")) {
+            Node* l = ref1(pa, "Lhs");
+            if (!l || l->name().empty()) continue;
+            ConstVal cv = parse_const(l);
+            if (cv.ok && !cv.fill && cv.w >= 1 && cv.w <= 64) param_meta_.push_back({cur_scope_idx_, tail_name(l->name()), cv.v(), cv.w, cv.sgn});
+        }
         for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope, false);
         for (Node* ca : lst(scope, "Cont_assigns")) {
             auto it = std::make_unique<Item>();
@@ -1009,6 +1017,7 @@ protected:
                     SW a = self(args[0]);
                     return {a.w, nm == "$signed"};
                 }
+                if (nm == "$time" || nm == "$stime" || nm == "$realtime") return {64, false};
                 err("unsupported system function '" + nm + "'");
                 return {1, false};
             }
@@ -1318,6 +1327,11 @@ protected:
             }
             case OT::SysFuncCall: {
                 auto args = lst(n, "Tf_call_args");
+                {
+                    const std::string fnm = n->name();
+                    if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") return compat() ? std::string("(_ctx ? _ctx->time() : 0ULL)") : std::string("0ULL");
+                    if (args.empty()) return zeroc(sw.w);
+                }
                 SW a = self(args[0]);
                 return gen(args[0], a.w, a.s);
             }
@@ -1879,7 +1893,21 @@ protected:
                 return;
             case OT::SysTaskCall: {
                 std::string nm = s->name();
-                if (nm == "$finish" || nm == "$stop" || nm == "$fatal") o += I + "_finished = true;\n";
+                auto args = lst(s, "Tf_call_args");
+                const std::string fin = compat() ? I + "if (_ctx) _ctx->gotFinish(true);\n" : std::string();
+                if (nm == "$finish") { o += I + "_finished = true;\n" + fin; return; }
+                if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
+                    size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
+                    if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
+                    o += I + "_aborted = true;\n";
+                    if (nm != "$error") o += I + "_finished = true;\n" + fin;
+                    return;
+                }
+                static const std::unordered_map<std::string, std::pair<bool, char>> kPrint = {
+                    {"$display", {true, 'd'}}, {"$displayb", {true, 'b'}}, {"$displayo", {true, 'o'}}, {"$displayh", {true, 'h'}},
+                    {"$write", {false, 'd'}}, {"$writeb", {false, 'b'}}, {"$writeo", {false, 'o'}}, {"$writeh", {false, 'h'}},
+                    {"$strobe", {true, 'd'}}, {"$info", {true, 'd'}}, {"$warning", {true, 'd'}}};
+                if (auto pk = kPrint.find(nm); pk != kPrint.end() && compat()) o += gen_print(args, 0, pk->second.first, pk->second.second, I);
                 return;
             }
             case OT::DelayControl:
@@ -1889,6 +1917,43 @@ protected:
                 err(std::string("unsupported statement ") + std::string(s->class_name()));
                 return;
         }
+    }
+
+    // Emits a vsim_rt::sv_print call for $display/$write-style system tasks (string constants + expressions).
+    std::string gen_print(std::span<Node* const> args, size_t first, bool nl, char radix, const std::string& I) {
+        auto clit = [](const std::string& sv) {
+            std::string r;
+            for (char c : sv) {
+                if (c == '\\' || c == '"') { r += '\\'; r += c; }
+                else if (c == '\n') r += "\\n";
+                else if (c == '\t') r += "\\t";
+                else if (c == '\r') r += "\\r";
+                else r += c;
+            }
+            return r;
+        };
+        std::string pre, list;
+        int k = 0;
+        for (size_t i = first; i < args.size(); ++i) {
+            Node* a = args[i];
+            if (!list.empty()) list += ", ";
+            if (a->object_type() == OT::Constant) {
+                std::string v = a->get_field_string("VpiValue");
+                if (v.rfind("STRING:", 0) == 0) { list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\")"; continue; }
+            }
+            SW sw = self(a);
+            const uint32_t W = std::max<uint32_t>(sw.w, 1);
+            std::string e = gen(a, W, sw.s);
+            const std::string sg = sw.s ? "true" : "false";
+            if (W > 64) {
+                const std::string t = "_pa" + std::to_string(k++);
+                pre += I + "  const auto " + t + " = " + e + ";\n";
+                list += "vsim_rt::FmtArg::wide(" + t + ".w, " + std::to_string(W) + ", " + sg + ")";
+            } else {
+                list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(" + e + "), " + std::to_string(W) + ", " + sg + ")";
+            }
+        }
+        return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n" + I + "}\n";
     }
 
     void gen_fn(Fn* f) {
@@ -2203,7 +2268,8 @@ protected:
                 for (int w : it->rw.writes) written.insert(w);
             std::unordered_map<int, Sig*> by_id;
             for (auto& s : sigs_)
-                if (s->top_port) by_id[s->id] = s.get();
+                // With VPI/trace enabled, any never-written (externally driven) non-local signal behaves as an input.
+                if (s->top_port || (vpi() && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
             for (auto& p : parts_) {
                 std::set<int> seen;
                 for (int i : p.comb)
@@ -2433,7 +2499,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             }
             o += "    return c;\n  }\n";
         }
-        o += "  bool _finished = false;\n\n";
+        o += "  bool _finished = false;\n  bool _aborted = false;\n\n";
         if (compat()) o += compat_members();
         for (auto& f : fns_)
             if (f->generated) o += f->code;
@@ -2528,8 +2594,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             }
             o += "  }\n";
         }
+        if (vpi()) {
+            o += "  void _vpi_sync() {\n    if (vsim_rt::g_dirty) {\n      vsim_rt::g_dirty = false;\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
+            o += "    }\n  }\n";
+        }
+        const std::string vsync = vpi() ? "_vpi_sync(); " : "";
         if (!mt) {
-            o += "  void eval() { eval_p0(); }\n";
+            o += "  void eval() { " + vsync + "eval_p0(); }\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
             res_.stats.worker_threads = T;
@@ -2560,7 +2632,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  void start_workers() { for (unsigned b = 1; b < " + std::to_string(T) + "; ++b) _thr.emplace_back([this, b] { worker(b); }); }\n";
             o += "  ~" + cls + "() { " + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
-            o += "  void eval() {\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
+            o += "  void eval() {\n    " + vsync + "\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n  }\n";
         }
         o += "  void final() {}\n};\n";
@@ -2588,7 +2660,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (s->local || s->sv_name.empty()) continue;
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + "), " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
-                 std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ");\n";
+                 std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty()) continue;
@@ -2596,6 +2668,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n";
         }
+        for (const ParamMeta& pm : param_meta_)
+            o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
         o += "  }\n";
         return o;
     }

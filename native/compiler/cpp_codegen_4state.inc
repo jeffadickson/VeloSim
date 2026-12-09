@@ -613,7 +613,11 @@ private:
                 return;
             case OT::SysTaskCall: {
                 std::string nm = s->name();
-                if (nm == "$finish" || nm == "$stop" || nm == "$fatal") o += I + "_finished = true;\n";
+                if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
+                    o += I + "_finished = true;\n";
+                    if (nm != "$finish") o += I + "_aborted = true;\n";
+                    if (compat4()) o += I + "if (_ctx) _ctx->gotFinish(true);\n";
+                }
                 return;
             }
             case OT::DelayControl:
@@ -749,6 +753,8 @@ private:
                  std::to_string(a->ew) + ", sizeof(" + LT(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " + BL(a->esgn) +
                  ", sizeof(uint64_t) * " + LT(a->ew) + "::N);\n";
         }
+        for (const ParamMeta& pm : param_meta_)
+            o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
         o += "  }\n";
         return o;
     }
@@ -775,7 +781,7 @@ private:
         }
         for (const Arr* a : comb_arrs_) o += "  std::vector<" + LT(a->ew) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
-        o += "  bool _finished = false;\n\n";
+        o += "  bool _finished = false;\n  bool _aborted = false;\n\n";
         if (compat4()) o += compat_members4();
         for (auto& [f, code] : fn_code4_) o += code;
         int sid = 0;
