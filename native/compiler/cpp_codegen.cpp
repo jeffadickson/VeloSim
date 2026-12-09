@@ -104,6 +104,7 @@ struct ConstVal {
     uint32_t w = 32;
     bool sgn = false;
     bool fill = false; // unbased unsized ('0 / '1)
+    std::vector<uint64_t> a4, b4; // four-state planes (X=(1,1), Z=(0,1)); used only by --4state
     uint64_t v() const { return words.empty() ? 0 : words[0]; }
 };
 
@@ -226,7 +227,7 @@ public:
     Gen(const UhdmDatabase& db, const EmitOptions& opts) : db_(db), opts_(opts) {}
     EmitResult run();
 
-private:
+protected:
     const UhdmDatabase& db_;
     EmitOptions opts_;
     EmitResult res_;
@@ -726,16 +727,23 @@ private:
         int64_t size = c->get_field_int("VpiSize");
         cv.sgn = c->get_field_int("VpiConstType") == V::VpiIntConst || ts_signed(c);
         std::vector<uint64_t> words{0};
+        std::vector<uint64_t> a4{0}, b4{0};
         bool neg = false;
         auto radix = [&](unsigned bits, unsigned base) {
+            const unsigned dmask = (1u << bits) - 1u;
             for (char ch : rest) {
                 if (ch == '_') continue;
-                unsigned d = 0;
+                unsigned d = 0, da = 0, db = 0;
                 if (ch >= '0' && ch <= '9') d = static_cast<unsigned>(ch - '0');
                 else if (ch >= 'a' && ch <= 'f') d = static_cast<unsigned>(ch - 'a' + 10);
                 else if (ch >= 'A' && ch <= 'F') d = static_cast<unsigned>(ch - 'A' + 10);
+                if (ch == 'x' || ch == 'X') { da = dmask; db = dmask; }
+                else if (ch == 'z' || ch == 'Z' || ch == '?') { da = 0; db = dmask; }
                 if (d >= base) d = 0; // x / z -> 0 in 2-state
+                if (!(db) ) da = d;
                 limbs_shl_or(words, bits, d);
+                limbs_shl_or(a4, bits, da);
+                limbs_shl_or(b4, bits, db);
             }
         };
         if (pre == "INT" || pre == "UINT" || pre == "DEC") {
@@ -781,6 +789,11 @@ private:
         }
         limbs_mask(words, cv.w);
         cv.words = std::move(words);
+        if (pre == "INT" || pre == "UINT" || pre == "DEC") { a4 = cv.words; b4.assign(a4.size(), 0); }
+        limbs_mask(a4, cv.w);
+        limbs_mask(b4, cv.w);
+        cv.a4 = std::move(a4);
+        cv.b4 = std::move(b4);
         cv.ok = true;
         return cv;
     }
@@ -2677,9 +2690,15 @@ EmitResult Gen::run() {
     return std::move(res_);
 }
 
+#include "cpp_codegen_4state.inc"
+
 } // namespace
 
 EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
+    if (opts.four_state) {
+        Gen4 g4(db, opts);
+        return g4.run4();
+    }
     Gen g(db, opts);
     return g.run();
 }

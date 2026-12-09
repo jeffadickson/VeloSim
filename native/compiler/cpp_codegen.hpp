@@ -20,6 +20,8 @@ struct EmitOptions {
     bool emit_vpi = false;
     /// Support VerilatedVcdC tracing (implies registration with the runtime).
     bool emit_trace = false;
+    /// IEEE 1800 four-state (0/1/X/Z) simulation (slower than the default two-state model).
+    bool four_state = false;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
 };

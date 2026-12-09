@@ -205,6 +205,17 @@ void verilator_compat_and_vpi() {
     CHECK(rg.ok(), "declared-range design emits");
     CHECK(contains(rg.header_source, "\"a\", static_cast<void*>(&a), 8, 1, false, 15, 8, true"), "range [15:8] registered");
     CHECK(contains(rg.header_source, "\"b\", static_cast<void*>(&b), 8, 1, false, 3, 10, true"), "range [3:10] registered");
+    // Four-state mode: Lv<W> storage, X initial values, IEEE edge/compare helpers, and plane pointers for VPI.
+    velosim::compiler::EmitOptions f4 = o;
+    f4.four_state = true;
+    auto fs = emit_text("module f4(input logic clk, input logic [199:0] w, input bit [3:0] k, output logic [199:0] y, output logic eq);\n"
+                        "  logic [7:0] u;\n  assign eq = (w === y);\n  always_ff @(posedge clk) y <= w;\nendmodule\n", "f4", f4);
+    CHECK(fs.ok(), "four-state design emits");
+    CHECK(contains(fs.header_source, "vsim_rt::Lv<200> y = vsim_rt::Lv<200>::allx();"), "logic ports start X");
+    CHECK(contains(fs.header_source, "vsim_rt::Lv<4> k = vsim_rt::Lv<4>::zero();"), "bit ports start 0");
+    CHECK(contains(fs.header_source, "vsim_rt::lv_ceq(") && contains(fs.header_source, "vsim_rt::lv_posedge("), "=== and posedge use IEEE helpers");
+    CHECK(contains(fs.header_source, "static_cast<void*>(&y.b[0])"), "VPI registration passes the unknown plane");
+    CHECK(contains(fs.header_source, "#include \"velosim_lv.hpp\""), "four-state runtime header included");
 }
 } // namespace
 

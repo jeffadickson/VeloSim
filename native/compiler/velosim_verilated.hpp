@@ -184,16 +184,17 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; };
-struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; bool sgn = false; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; };
+struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; bool sgn = false; uint32_t b_offset = 0; };
 
-struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; };
+struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; };
 
 inline uint32_t nwords(uint32_t w) { return (w + 63u) >> 6; }
 inline uint64_t mask64(uint32_t w) { return w >= 64u ? ~0ULL : ((1ULL << w) - 1ULL); }
 inline uint32_t stride_of(uint32_t w) { return w <= 8 ? 1u : w <= 16 ? 2u : w <= 32 ? 4u : w <= 64 ? 8u : nwords(w) * 8u; }
 
 inline void v_read(const View& v, uint64_t* out) {
+    if (v.b_ptr) { const uint32_t n = nwords(v.width); const uint64_t* pa = static_cast<const uint64_t*>(v.ptr); const uint64_t* pb = static_cast<const uint64_t*>(v.b_ptr); for (uint32_t i = 0; i < n; ++i) out[i] = pa[i] & ~pb[i]; return; }
     if (v.width <= 8) out[0] = *static_cast<const uint8_t*>(v.ptr);
     else if (v.width <= 16) { uint16_t x; std::memcpy(&x, v.ptr, 2); out[0] = x; }
     else if (v.width <= 32) { uint32_t x; std::memcpy(&x, v.ptr, 4); out[0] = x; }
@@ -201,11 +202,19 @@ inline void v_read(const View& v, uint64_t* out) {
     else std::memcpy(out, v.ptr, nwords(v.width) * 8u);
 }
 inline uint64_t v_read64(const View& v) {
+    if (v.b_ptr) return *static_cast<const uint64_t*>(v.ptr) & ~*static_cast<const uint64_t*>(v.b_ptr);
     if (v.width <= 8) return *static_cast<const uint8_t*>(v.ptr);
     uint64_t t[1]; if (v.width <= 64) { v_read(v, t); return t[0]; }
     uint64_t x; std::memcpy(&x, v.ptr, 8); return x;
 }
 inline void v_write(const View& v, const uint64_t* in) {
+    if (v.b_ptr) {
+        const uint32_t n = nwords(v.width); uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
+        const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
+        for (uint32_t i = 0; i < n; ++i) { pa[i] = in[i]; pb[i] = 0; }
+        pa[n - 1] &= tm;
+        return;
+    }
     if (v.width <= 64) {
         const uint64_t x = in[0] & mask64(v.width);
         if (v.width <= 8) *static_cast<uint8_t*>(v.ptr) = static_cast<uint8_t>(x);
@@ -219,6 +228,22 @@ inline void v_write(const View& v, const uint64_t* in) {
         d[n - 1] = in[n - 1] & ((v.width % 64u) ? mask64(v.width % 64u) : ~0ULL);
     }
 }
+
+// Four-state access: a = value/X plane, b = unknown/Z plane (0=(0,0) 1=(1,0) Z=(0,1) X=(1,1)). Two-state signals read b = 0.
+inline void v_read_ab(const View& v, uint64_t* a, uint64_t* b) {
+    const uint32_t n = nwords(v.width);
+    if (!v.b_ptr) { v_read(v, a); for (uint32_t i = 0; i < n; ++i) b[i] = 0; return; }
+    std::memcpy(a, v.ptr, n * 8u); std::memcpy(b, v.b_ptr, n * 8u);
+}
+inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
+    const uint32_t n = nwords(v.width);
+    if (!v.b_ptr) { std::vector<uint64_t> t(n); for (uint32_t i = 0; i < n; ++i) t[i] = a[i] & ~b[i]; v_write(v, t.data()); return; }
+    const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
+    uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
+    for (uint32_t i = 0; i < n; ++i) { pa[i] = a[i]; pb[i] = b[i]; }
+    pa[n - 1] &= tm; pb[n - 1] &= tm;
+}
+inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; return v; }
 
 enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_ITER, HK_CB };
 
@@ -251,7 +276,8 @@ struct Runtime {
     std::unordered_map<H*, std::unique_ptr<H>> dyn;
     std::unordered_set<const H*> canon;
     std::vector<H*> cbs;
-    std::vector<std::pair<View, std::vector<uint64_t>>> pending;
+    struct Pend { View v; std::vector<uint64_t> a, b; };
+    std::vector<Pend> pending;
     std::string err, sbuf;
     std::vector<s_vpi_vecval> vbuf;
     uint32_t cb_seq = 0;
@@ -284,8 +310,8 @@ struct Runtime {
         if (parent < 0) scope_names.emplace("TOP", id);
         return id;
     }
-    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false) {
-        SigDesc s; s.name = name; s.scope = scope; s.ptr = ptr; s.width = width; s.dir = dir; s.sgn = sgn;
+    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false, void* b_ptr = nullptr) {
+        SigDesc s; s.name = name; s.scope = scope; s.ptr = ptr; s.width = width; s.dir = dir; s.sgn = sgn; s.b_ptr = b_ptr;
         if (left == INT32_MIN) { s.left = static_cast<int32_t>(width) - 1; s.right = 0; s.has_range = width > 1; }
         else { s.left = left; s.right = right; s.has_range = has_range; }
         s.full = scopes[static_cast<size_t>(scope)].full + "." + s.name;
@@ -297,8 +323,8 @@ struct Runtime {
         sig_names.emplace(s.full, id); sig_names.emplace("TOP." + s.full, id);
         if (scope == 0) { sig_names.emplace("TOP." + s.name, id); sig_names.emplace(s.name, id); }
     }
-    void add_arr(int32_t scope, const char* name, void* base, uint32_t ew, uint32_t stride, int64_t lo, int64_t depth, bool sgn) {
-        ArrDesc a; a.name = name; a.scope = scope; a.base = base; a.ew = ew; a.stride = stride; a.lo = lo; a.depth = depth; a.sgn = sgn;
+    void add_arr(int32_t scope, const char* name, void* base, uint32_t ew, uint32_t stride, int64_t lo, int64_t depth, bool sgn, uint32_t b_offset = 0) {
+        ArrDesc a; a.name = name; a.scope = scope; a.base = base; a.ew = ew; a.stride = stride; a.lo = lo; a.depth = depth; a.sgn = sgn; a.b_offset = b_offset;
         a.full = scopes[static_cast<size_t>(scope)].full + "." + a.name;
         arrs.push_back(a);
         auto h = std::make_unique<H>(); h->kind = HK_ARR; h->a = static_cast<int32_t>(arrs.size() - 1);
@@ -321,8 +347,8 @@ struct Runtime {
     }
     View view(H* h) {
         View v;
-        if (h->kind == HK_SIG) { const SigDesc& s = sigs[static_cast<size_t>(h->a)]; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; }
-        else if (h->kind == HK_WORD) { const ArrDesc& a = arrs[static_cast<size_t>(h->a)]; v.ptr = static_cast<char*>(a.base) + static_cast<size_t>(h->b) * a.stride; v.width = a.ew; v.sgn = a.sgn; }
+        if (h->kind == HK_SIG) { const SigDesc& s = sigs[static_cast<size_t>(h->a)]; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; }
+        else if (h->kind == HK_WORD) { const ArrDesc& a = arrs[static_cast<size_t>(h->a)]; v.ptr = static_cast<char*>(a.base) + static_cast<size_t>(h->b) * a.stride; v.width = a.ew; v.sgn = a.sgn; if (a.b_offset) v.b_ptr = static_cast<char*>(v.ptr) + a.b_offset; }
         return v;
     }
     uint64_t now() const { return ctx ? ctx->time() : 0; }
@@ -331,16 +357,25 @@ struct Runtime {
 inline void set_err(const char* m) { Runtime::instance().err = m; }
 
 // ---- value formatting ----
-inline std::string fmt_radix(const uint64_t* w, uint32_t width, int bitsPer) {
+inline unsigned bit_of(const uint64_t* w, uint32_t i) { return static_cast<unsigned>((w[i >> 6] >> (i & 63)) & 1ULL); }
+inline char ab_char(unsigned a, unsigned b) { return b ? (a ? 'x' : 'z') : (a ? '1' : '0'); }
+
+inline std::string fmt_radix(const uint64_t* a, const uint64_t* b, uint32_t width, int bitsPer) {
     std::string out;
     const int digits = static_cast<int>((width + bitsPer - 1) / bitsPer);
     for (int d = digits - 1; d >= 0; --d) {
-        unsigned v = 0;
-        for (int b = 0; b < bitsPer; ++b) {
-            const uint32_t pos = static_cast<uint32_t>(d * bitsPer + b);
-            if (pos < width) v |= static_cast<unsigned>((w[pos >> 6] >> (pos & 63)) & 1ULL) << b;
+        unsigned v = 0; int total = 0, nx = 0, nz = 0;
+        for (int bit = 0; bit < bitsPer; ++bit) {
+            const uint32_t pos = static_cast<uint32_t>(d * bitsPer + bit);
+            if (pos >= width) continue;
+            ++total;
+            const unsigned ba = bit_of(a, pos), bb = bit_of(b, pos);
+            if (bb) { if (ba) ++nx; else ++nz; } else v |= ba << bit;
         }
-        out += "0123456789abcdef"[v];
+        const int nu = nx + nz;
+        if (nu == 0) out += "0123456789abcdef"[v];
+        else if (nu == total) out += nz == 0 ? 'x' : nx == 0 ? 'z' : 'X';
+        else out += nx ? 'X' : 'Z';
     }
     return out;
 }
@@ -370,30 +405,40 @@ inline std::string fmt_dec(const std::vector<uint64_t>& in, uint32_t width, bool
     }
     return neg ? "-" + s : s;
 }
+
 inline void get_value(const View& v, p_vpi_value val) {
     Runtime& rt = Runtime::instance();
     const uint32_t n = nwords(v.width);
-    std::vector<uint64_t> w(n);
-    v_read(v, w.data());
+    std::vector<uint64_t> a(n), b(n);
+    v_read_ab(v, a.data(), b.data());
     switch (val->format) {
         case vpiBinStrVal: {
             rt.sbuf.assign(v.width, '0');
-            for (uint32_t i = 0; i < v.width; ++i) if ((w[i >> 6] >> (i & 63)) & 1ULL) rt.sbuf[v.width - 1 - i] = '1';
+            for (uint32_t i = 0; i < v.width; ++i) rt.sbuf[v.width - 1 - i] = ab_char(bit_of(a.data(), i), bit_of(b.data(), i));
             val->value.str = rt.sbuf.data(); break;
         }
-        case vpiOctStrVal: rt.sbuf = fmt_radix(w.data(), v.width, 3); val->value.str = rt.sbuf.data(); break;
-        case vpiHexStrVal: rt.sbuf = fmt_radix(w.data(), v.width, 4); val->value.str = rt.sbuf.data(); break;
-        case vpiDecStrVal: rt.sbuf = fmt_dec(w, v.width, v.sgn); val->value.str = rt.sbuf.data(); break;
+        case vpiOctStrVal: rt.sbuf = fmt_radix(a.data(), b.data(), v.width, 3); val->value.str = rt.sbuf.data(); break;
+        case vpiHexStrVal: rt.sbuf = fmt_radix(a.data(), b.data(), v.width, 4); val->value.str = rt.sbuf.data(); break;
+        case vpiDecStrVal: {
+            uint32_t nx = 0, nz = 0;
+            for (uint32_t i = 0; i < v.width; ++i) if (bit_of(b.data(), i)) { if (bit_of(a.data(), i)) ++nx; else ++nz; }
+            if (nx + nz) rt.sbuf = (nx + nz == v.width) ? (nz == 0 ? "x" : nx == 0 ? "z" : "X") : (nx ? "X" : "Z");
+            else rt.sbuf = fmt_dec(a, v.width, v.sgn);
+            val->value.str = rt.sbuf.data(); break;
+        }
         case vpiIntVal: {
-            uint32_t x = static_cast<uint32_t>(w[0]);
-            if (v.sgn && v.width < 32 && ((w[0] >> (v.width - 1)) & 1ULL)) x |= ~0u << v.width;
+            uint32_t x = static_cast<uint32_t>(a[0] & ~b[0]);
+            if (v.sgn && v.width < 32 && (((a[0] & ~b[0]) >> (v.width - 1)) & 1ULL)) x |= ~0u << v.width;
             val->value.integer = static_cast<PLI_INT32>(x); break;
         }
-        case vpiScalarVal: val->value.scalar = static_cast<PLI_INT32>(w[0] & 1ULL) ? vpi1 : vpi0; break;
+        case vpiScalarVal: val->value.scalar = (b[0] & 1ULL) ? ((a[0] & 1ULL) ? vpiX : vpiZ) : ((a[0] & 1ULL) ? vpi1 : vpi0); break;
         case vpiVectorVal: {
             const uint32_t nv = (v.width + 31u) / 32u;
             rt.vbuf.assign(nv, s_vpi_vecval{0, 0});
-            for (uint32_t i = 0; i < nv; ++i) rt.vbuf[i].aval = static_cast<PLI_INT32>(static_cast<uint32_t>(w[i >> 1] >> ((i & 1u) * 32u)));
+            for (uint32_t i = 0; i < nv; ++i) {
+                rt.vbuf[i].aval = static_cast<PLI_INT32>(static_cast<uint32_t>(a[i >> 1] >> ((i & 1u) * 32u)));
+                rt.vbuf[i].bval = static_cast<PLI_INT32>(static_cast<uint32_t>(b[i >> 1] >> ((i & 1u) * 32u)));
+            }
             val->value.vector = rt.vbuf.data(); break;
         }
         case vpiSuppressVal: break;
@@ -405,61 +450,85 @@ inline int digit_of(char c) { if (c >= '0' && c <= '9') return c - '0'; if (c >=
 
 inline bool put_value(const View& v, p_vpi_value val) {
     const uint32_t n = nwords(v.width);
-    std::vector<uint64_t> w(std::max<uint32_t>(n, 1u), 0);
-    auto setbit = [&](uint32_t pos) { if (pos < v.width) w[pos >> 6] |= 1ULL << (pos & 63); };
+    std::vector<uint64_t> a(std::max<uint32_t>(n, 1u), 0), b(std::max<uint32_t>(n, 1u), 0);
+    auto setbit = [&](uint32_t pos, unsigned av, unsigned bv) {
+        if (pos >= v.width) return;
+        if (av) a[pos >> 6] |= 1ULL << (pos & 63);
+        if (bv) b[pos >> 6] |= 1ULL << (pos & 63);
+    };
     switch (val->format) {
         case vpiBinStrVal: {
             const char* s = val->value.str; if (!s) { set_err("null binary string"); return false; }
             const size_t len = std::strlen(s);
-            for (size_t i = 0; i < len; ++i) { const char c = s[len - 1 - i]; if (c == '1') setbit(static_cast<uint32_t>(i)); else if (c != '0' && c != 'x' && c != 'X' && c != 'z' && c != 'Z' && c != '_') { set_err("invalid binary digit"); return false; } }
+            for (size_t i = 0; i < len; ++i) {
+                const char c = s[len - 1 - i]; const uint32_t pos = static_cast<uint32_t>(i);
+                if (c == '1') setbit(pos, 1, 0);
+                else if (c == 'x' || c == 'X') setbit(pos, 1, 1);
+                else if (c == 'z' || c == 'Z') setbit(pos, 0, 1);
+                else if (c != '0') { set_err("invalid binary digit"); return false; }
+            }
             break;
         }
         case vpiOctStrVal: case vpiHexStrVal: {
             const int bp = val->format == vpiOctStrVal ? 3 : 4; const char* s = val->value.str; if (!s) { set_err("null radix string"); return false; }
             const size_t len = std::strlen(s);
             for (size_t i = 0; i < len; ++i) {
-                const char c = s[len - 1 - i]; const int d = (c == 'x' || c == 'X' || c == 'z' || c == 'Z') ? 0 : digit_of(c);
+                const char c = s[len - 1 - i];
+                const bool ux = (c == 'x' || c == 'X'), uz = (c == 'z' || c == 'Z');
+                const int d = (ux || uz) ? 0 : digit_of(c);
                 if (d < 0 || d >= (1 << bp)) { set_err("invalid radix digit"); return false; }
-                for (int b = 0; b < bp; ++b) if ((d >> b) & 1) setbit(static_cast<uint32_t>(i * static_cast<size_t>(bp) + static_cast<size_t>(b)));
+                for (int bit = 0; bit < bp; ++bit) {
+                    const uint32_t pos = static_cast<uint32_t>(i * static_cast<size_t>(bp) + static_cast<size_t>(bit));
+                    if (ux) setbit(pos, 1, 1); else if (uz) setbit(pos, 0, 1); else if ((d >> bit) & 1) setbit(pos, 1, 0);
+                }
             }
             break;
         }
         case vpiDecStrVal: {
             const char* s = val->value.str; if (!s || !*s) { set_err("empty decimal string"); return false; }
+            if (s[1] == '\0' && (s[0] == 'x' || s[0] == 'X' || s[0] == 'z' || s[0] == 'Z')) {
+                const bool ux = (s[0] == 'x' || s[0] == 'X');
+                for (uint32_t i = 0; i < v.width; ++i) setbit(i, ux ? 1 : 0, 1);
+                break;
+            }
             bool neg = false; if (*s == '-') { neg = true; ++s; }
             for (; *s; ++s) {
                 if (*s < '0' || *s > '9') { set_err("invalid decimal digit"); return false; }
                 uint64_t carry = static_cast<uint64_t>(*s - '0');
-                for (uint32_t i = 0; i < w.size(); ++i) {
-                    const uint64_t lo = (w[i] & 0xFFFFFFFFULL) * 10u + carry;
-                    const uint64_t hi = (w[i] >> 32) * 10u + (lo >> 32);
-                    w[i] = (hi << 32) | (lo & 0xFFFFFFFFULL); carry = hi >> 32;
+                for (uint32_t i = 0; i < a.size(); ++i) {
+                    const uint64_t lo = (a[i] & 0xFFFFFFFFULL) * 10u + carry;
+                    const uint64_t hi = (a[i] >> 32) * 10u + (lo >> 32);
+                    a[i] = (hi << 32) | (lo & 0xFFFFFFFFULL); carry = hi >> 32;
                 }
             }
-            if (neg) { uint64_t carry = 1; for (uint32_t i = 0; i < w.size(); ++i) { w[i] = ~w[i] + carry; carry = (carry && w[i] == 0) ? 1 : 0; } }
+            if (neg) { uint64_t carry = 1; for (uint32_t i = 0; i < a.size(); ++i) { a[i] = ~a[i] + carry; carry = (carry && a[i] == 0) ? 1 : 0; } }
             break;
         }
         case vpiIntVal: {
             const int64_t x = val->value.integer;
-            w[0] = static_cast<uint64_t>(x);
-            if (x < 0) for (uint32_t i = 1; i < w.size(); ++i) w[i] = ~0ULL;
+            a[0] = static_cast<uint64_t>(x);
+            if (x < 0) for (uint32_t i = 1; i < a.size(); ++i) a[i] = ~0ULL;
             break;
         }
-        case vpiScalarVal: { const int s = val->value.scalar; if (s == vpi1) w[0] = 1; break; }
+        case vpiScalarVal: {
+            const int s = val->value.scalar;
+            if (s == vpi1) setbit(0, 1, 0); else if (s == vpiX) setbit(0, 1, 1); else if (s == vpiZ) setbit(0, 0, 1);
+            break;
+        }
         case vpiVectorVal: {
             if (!val->value.vector) { set_err("null vector"); return false; }
             for (uint32_t i = 0; i < (v.width + 31u) / 32u; ++i) {
-                const uint64_t a = static_cast<uint32_t>(val->value.vector[i].aval), b = static_cast<uint32_t>(val->value.vector[i].bval);
-                w[i >> 1] |= (a & ~b & 0xFFFFFFFFULL) << ((i & 1u) * 32u);
+                const uint64_t av = static_cast<uint32_t>(val->value.vector[i].aval), bv = static_cast<uint32_t>(val->value.vector[i].bval);
+                a[i >> 1] |= av << ((i & 1u) * 32u);
+                b[i >> 1] |= bv << ((i & 1u) * 32u);
             }
             break;
         }
         default: set_err("unsupported VPI deposit format"); return false;
     }
-    v_write(v, w.data());
+    v_write_ab(v, a.data(), b.data());
     return true;
 }
-
 inline void fill_cb_value(H* h) {
     Runtime& rt = Runtime::instance();
     if (h->cb.time) { h->cbt.type = vpiSimTime; const uint64_t t = rt.now(); h->cbt.high = static_cast<PLI_UINT32>(t >> 32); h->cbt.low = static_cast<PLI_UINT32>(t); h->cbt.real = static_cast<double>(t); }
@@ -652,13 +721,13 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     View v = rt.view(h);
     if (flags == vpiReleaseFlag) return nullptr;
     if (flags == vpiInertialDelay) {
-        // Parse into scratch limb storage so errors surface now; the words are committed by VerilatedVpi::doInertialPuts().
-        std::vector<uint64_t> scratch(nwords(v.width) + 1, 0);
-        View sv; sv.ptr = scratch.data(); sv.width = v.width; sv.sgn = v.sgn;
+        // Parse into scratch planes so errors surface now; the words are committed by VerilatedVpi::doInertialPuts().
+        const uint32_t n = nwords(v.width);
+        Runtime::Pend pd; pd.a.assign(n + 1, 0); pd.b.assign(n + 1, 0);
+        View sv; sv.ptr = pd.a.data(); sv.b_ptr = pd.b.data(); sv.width = v.width; sv.sgn = v.sgn;
         if (!put_value(sv, value)) return nullptr;
-        std::vector<uint64_t> words(nwords(v.width), 0);
-        v_read(sv, words.data());
-        rt.pending.emplace_back(v, std::move(words));
+        pd.v = v;
+        rt.pending.push_back(std::move(pd));
         return nullptr;
     }
     if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
@@ -697,7 +766,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
         if (!data->time) { set_err("cbAfterDelay requires a delay"); rt.dyn.erase(h); return nullptr; }
         h->fire = rt.now() + ((static_cast<uint64_t>(data->time->high) << 32) | data->time->low);
     }
-    if (data->reason == cbValueChange) { View v = rt.view(obj); h->snap.assign(nwords(v.width), 0); v_read(v, h->snap.data()); }
+    if (data->reason == cbValueChange) { View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn); }
     rt.cbs.push_back(h);
     return reinterpret_cast<vpiHandle>(h);
 }
@@ -763,20 +832,20 @@ inline VS_VPI_EXPORT uint64_t velosim_fast_read_u64(uint32_t id) {
     auto& rt = vsim_rt::Runtime::instance();
     if (id >= rt.sigs.size()) return 0;
     const auto& s = rt.sigs[id];
-    return vsim_rt::v_read64(vsim_rt::View{s.ptr, s.width, s.sgn});
+    return vsim_rt::v_read64(vsim_rt::view_of(s));
 }
 inline VS_VPI_EXPORT int32_t velosim_fast_write_u64(uint32_t id, uint64_t val) {
     auto& rt = vsim_rt::Runtime::instance();
     if (id >= rt.sigs.size()) return -1;
     const auto& s = rt.sigs[id];
     std::vector<uint64_t> w(vsim_rt::nwords(s.width), 0); w[0] = val;
-    vsim_rt::v_write(vsim_rt::View{s.ptr, s.width, s.sgn}, w.data());
+    vsim_rt::v_write(vsim_rt::view_of(s), w.data());
     return 0;
 }
 inline VS_VPI_EXPORT int32_t velosim_fast_read_batch_u32(const uint32_t* ids, uint32_t* vals, uint32_t count) {
     auto& rt = vsim_rt::Runtime::instance();
     for (uint32_t i = 0; i < count; ++i) if (ids[i] >= rt.sigs.size()) return -1;
-    for (uint32_t i = 0; i < count; ++i) { const auto& s = rt.sigs[ids[i]]; vals[i] = static_cast<uint32_t>(vsim_rt::v_read64(vsim_rt::View{s.ptr, s.width, s.sgn})); }
+    for (uint32_t i = 0; i < count; ++i) { const auto& s = rt.sigs[ids[i]]; vals[i] = static_cast<uint32_t>(vsim_rt::v_read64(vsim_rt::view_of(s))); }
     return 0;
 }
 inline VS_VPI_EXPORT int32_t velosim_fast_write_batch_u32(const uint32_t* ids, const uint32_t* vals, uint32_t count) {
@@ -784,8 +853,8 @@ inline VS_VPI_EXPORT int32_t velosim_fast_write_batch_u32(const uint32_t* ids, c
     for (uint32_t i = 0; i < count; ++i) if (ids[i] >= rt.sigs.size()) return -1;
     for (uint32_t i = 0; i < count; ++i) {
         const auto& s = rt.sigs[ids[i]];
-        if (s.width <= 32) { uint64_t w = vals[i]; vsim_rt::v_write(vsim_rt::View{s.ptr, s.width, s.sgn}, &w); }
-        else { std::vector<uint64_t> w(vsim_rt::nwords(s.width), 0); w[0] = vals[i]; vsim_rt::v_write(vsim_rt::View{s.ptr, s.width, s.sgn}, w.data()); }
+        if (s.width <= 32) { uint64_t w = vals[i]; vsim_rt::v_write(vsim_rt::view_of(s), &w); }
+        else { std::vector<uint64_t> w(vsim_rt::nwords(s.width), 0); w[0] = vals[i]; vsim_rt::v_write(vsim_rt::view_of(s), w.data()); }
     }
     return 0;
 }
@@ -795,10 +864,13 @@ inline VS_VPI_EXPORT int32_t velosim_fast_read_planes(uint32_t id, uint8_t* buf,
     const auto& s = rt.sigs[id];
     const uint32_t n = (s.width + 7u) / 8u;
     if (len != 3u * n) return 1;
-    std::vector<uint64_t> w(vsim_rt::nwords(s.width));
-    vsim_rt::v_read(vsim_rt::View{s.ptr, s.width, s.sgn}, w.data());
-    for (uint32_t i = 0; i < n; ++i) buf[i] = static_cast<uint8_t>(w[i >> 3] >> ((i & 7u) * 8u));
-    std::memset(buf + n, 0, 2u * n);
+    const uint32_t nw = vsim_rt::nwords(s.width);
+    std::vector<uint64_t> a(nw), b(nw);
+    vsim_rt::v_read_ab(vsim_rt::view_of(s), a.data(), b.data());
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint8_t av = static_cast<uint8_t>(a[i >> 3] >> ((i & 7u) * 8u)), bv = static_cast<uint8_t>(b[i >> 3] >> ((i & 7u) * 8u));
+        buf[i] = static_cast<uint8_t>(av & ~bv); buf[n + i] = bv; buf[2u * n + i] = static_cast<uint8_t>(bv & ~av);
+    }
     return 0;
 }
 inline VS_VPI_EXPORT int32_t velosim_fast_write_planes(uint32_t id, const uint8_t* buf, uint32_t len) {
@@ -807,21 +879,31 @@ inline VS_VPI_EXPORT int32_t velosim_fast_write_planes(uint32_t id, const uint8_
     const auto& s = rt.sigs[id];
     const uint32_t n = (s.width + 7u) / 8u;
     if (len != 3u * n) return 1;
-    for (uint32_t i = 0; i < 2u * n; ++i) if (buf[n + i]) return 3;
-    std::vector<uint64_t> w(vsim_rt::nwords(s.width), 0);
-    for (uint32_t i = 0; i < n; ++i) w[i >> 3] |= static_cast<uint64_t>(buf[i]) << ((i & 7u) * 8u);
-    vsim_rt::v_write(vsim_rt::View{s.ptr, s.width, s.sgn}, w.data());
+    const uint32_t nw = vsim_rt::nwords(s.width);
+    std::vector<uint64_t> a(nw, 0), b(nw, 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint8_t val = buf[i], unk = buf[n + i], z = buf[2u * n + i];
+        if (!s.b_ptr) { if (unk || z) return 3; }
+        else if ((val & unk) || (z & static_cast<uint8_t>(~unk))) return 1;
+        a[i >> 3] |= static_cast<uint64_t>(static_cast<uint8_t>(val | (unk & static_cast<uint8_t>(~z)))) << ((i & 7u) * 8u);
+        b[i >> 3] |= static_cast<uint64_t>(unk) << ((i & 7u) * 8u);
+    }
+    vsim_rt::v_write_ab(vsim_rt::view_of(s), a.data(), b.data());
     return 0;
 }
 inline VS_VPI_EXPORT void velosim_fast_eval(void) { auto& rt = vsim_rt::Runtime::instance(); if (rt.eval_fn) rt.eval_fn(); }
 inline VS_VPI_EXPORT int32_t velosim_fast_step_cycles(uint32_t clk_id, uint64_t cycles) {
     auto& rt = vsim_rt::Runtime::instance();
     if (clk_id >= rt.sigs.size() || !rt.eval_fn || rt.sigs[clk_id].width != 1) return -1;
+    if (rt.sigs[clk_id].b_ptr) {
+        const vsim_rt::View v = vsim_rt::view_of(rt.sigs[clk_id]);
+        for (uint64_t i = 0; i < cycles; ++i) { const uint64_t lo = 0, hi = 1; vsim_rt::v_write(v, &lo); rt.eval_fn(); vsim_rt::v_write(v, &hi); rt.eval_fn(); }
+        return 0;
+    }
     uint8_t* clk = static_cast<uint8_t*>(rt.sigs[clk_id].ptr);
     for (uint64_t i = 0; i < cycles; ++i) { *clk = 0; rt.eval_fn(); *clk = 1; rt.eval_fn(); }
     return 0;
 }
-
 } // extern "C"
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -854,8 +936,9 @@ struct VerilatedVpi {
         for (H* h : watch) {
             if (!rt.dyn.count(h) || !h->active) continue;
             View v = rt.view(reinterpret_cast<H*>(h->cb.obj));
-            cur.assign(nwords(v.width), 0);
-            v_read(v, cur.data());
+            const uint32_t sn = nwords(v.width);
+            cur.assign(2u * sn, 0);
+            v_read_ab(v, cur.data(), cur.data() + sn);
             if (cur != h->snap) { h->snap = cur; invoke_cb(h); any = true; }
         }
         return any;
@@ -869,7 +952,7 @@ struct VerilatedVpi {
     static void doInertialPuts() {
         using namespace vsim_rt; Runtime& rt = Runtime::instance();
         auto q = std::move(rt.pending); rt.pending.clear();
-        for (auto& [v, w] : q) v_write(v, w.data());
+        for (auto& p : q) v_write_ab(p.v, p.a.data(), p.b.data());
     }
 private:
     static void sweep() {
@@ -904,8 +987,9 @@ public:
         std::vector<uint64_t> cur;
         for (size_t i = 0; i < rt_->sigs.size(); ++i) {
             const auto& s = rt_->sigs[i];
-            cur.assign(vsim_rt::nwords(s.width), 0);
-            vsim_rt::v_read(vsim_rt::View{s.ptr, s.width, s.sgn}, cur.data());
+            const uint32_t n = vsim_rt::nwords(s.width);
+            cur.assign(2u * n, 0);
+            vsim_rt::v_read_ab(vsim_rt::view_of(s), cur.data(), cur.data() + n);
             if (!first_ && cur == prev_[i]) continue;
             prev_[i] = cur;
             emit(i, cur, s.width);
@@ -915,14 +999,16 @@ public:
     void close() { if (f_) { std::fclose(f_); f_ = nullptr; } header_ = false; first_ = true; }
 private:
     static std::string ident(size_t i) { std::string s; do { s += static_cast<char>(33 + i % 94); i /= 94; } while (i); return s; }
-    void emit(size_t i, const std::vector<uint64_t>& w, uint32_t width) {
-        if (width == 1) { std::fprintf(f_, "%c%s\n", (w[0] & 1ULL) ? '1' : '0', ident(i).c_str()); return; }
+    void emit(size_t i, const std::vector<uint64_t>& ab, uint32_t width) {
+        const uint32_t n = vsim_rt::nwords(width);
+        const uint64_t* a = ab.data(); const uint64_t* b = ab.data() + n;
+        if (width == 1) { std::fprintf(f_, "%c%s\n", vsim_rt::ab_char(vsim_rt::bit_of(a, 0), vsim_rt::bit_of(b, 0)), ident(i).c_str()); return; }
         std::string bits;
         bool started = false;
-        for (uint32_t b = width; b-- > 0;) {
-            const bool one = (w[b >> 6] >> (b & 63)) & 1ULL;
-            if (one) started = true;
-            if (started) bits += one ? '1' : '0';
+        for (uint32_t k = width; k-- > 0;) {
+            const char c = vsim_rt::ab_char(vsim_rt::bit_of(a, k), vsim_rt::bit_of(b, k));
+            if (c != '0') started = true;
+            if (started) bits += c;
         }
         if (bits.empty()) bits = "0";
         std::fprintf(f_, "b%s %s\n", bits.c_str(), ident(i).c_str());
@@ -950,5 +1036,4 @@ private:
     vsim_rt::Runtime* rt_ = nullptr;
     bool header_ = false, first_ = true;
     std::vector<std::vector<uint64_t>> prev_;
-};
-using VerilatedFstC = VerilatedVcdC;
+};using VerilatedFstC = VerilatedVcdC;

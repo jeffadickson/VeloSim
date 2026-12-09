@@ -1,0 +1,851 @@
+// cpp_codegen_4state.inc - IEEE 1800 four-state (0/1/X/Z) back end for velosim_cc (--4state).
+// Included inside the anonymous namespace of cpp_codegen.cpp after class Gen: it reuses Gen's UHDM walk, name
+// resolution, constant parsing and width/sign analysis, and replaces expression/statement/assembly emission with
+// vsim_rt::Lv<W> (velosim_lv.hpp) operations. The two-state fast path is not touched by this file.
+class Gen4 : public Gen {
+public:
+    Gen4(const UhdmDatabase& db, const EmitOptions& opts) : Gen(db, opts) {}
+
+    EmitResult run4() {
+        auto designs = db_.designs();
+        Node* top = nullptr;
+        if (!designs.empty()) {
+            auto tops = designs[0]->get_field_list("TopModules");
+            if (!tops.empty()) top = tops[0];
+        }
+        if (!top) {
+            err("no top module in the elaborated design");
+            return std::move(res_);
+        }
+        std::string cls = opts_.class_name;
+        if (cls.empty()) {
+            std::string nm = top->def_name();
+            if (nm.empty()) nm = top->name();
+            auto at = nm.rfind('@');
+            if (at != std::string::npos) nm = nm.substr(at + 1);
+            cls = "V" + sanitize(nm);
+        }
+        res_.class_name = cls;
+        for (Node* pkg : lst(designs[0], "AllPackages")) {
+            for (Node* pa : lst(pkg, "Param_assigns"))
+                if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
+            for (Node* f : lst(pkg, "Task_funcs")) register_fn(f, pkg, true);
+        }
+        for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
+        walk_scope(top, nullptr);
+        for (Node* port : lst(top, "Ports")) {
+            Node* low = ref1(port, "Low_conn");
+            Ref r = low ? resolve_actual(low, port->name(), top) : lookup_name(port->name(), top);
+            if (!r.sig) {
+                err("top-level port '" + port->name() + "' has no resolvable signal (unpacked/aggregate ports are not supported)");
+                continue;
+            }
+            r.sig->cpp = sanitize(port->name());
+            r.sig->shadow = "n_" + r.sig->cpp;
+            r.sig->sv_name = port->name();
+            r.sig->scope_idx = 0;
+            const int64_t pd = port->get_field_int("VpiDirection");
+            r.sig->dir = pd == V::VpiInput ? 1 : pd == V::VpiOutput ? 2 : 3;
+            r.sig->top_port = true;
+            top_ports_.push_back(r.sig);
+            res_.stats.ports++;
+        }
+        for (auto& s : sigs_)
+            if (!s->local) {
+                res_.stats.signals++;
+                if (s->w > 64) res_.stats.wide_signals++;
+            }
+        res_.stats.arrays = arrs_.size();
+        // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
+        gen_all4();
+        gen_all4();
+        gen_init4();
+        if (res_.ok()) res_.header_source = assemble4(cls);
+        return std::move(res_);
+    }
+
+private:
+    struct LV4 {
+        Sig* sig = nullptr;
+        Arr* arr = nullptr;
+        std::string idx;       // Idx expression selecting an array element
+        bool slice = false;
+        std::string lo;        // Idx expression of the slice base
+        uint32_t w = 1;
+        bool concat = false;
+        std::vector<LV4> parts;
+    };
+
+    std::vector<std::string> edge_code4_;
+    std::unordered_map<std::string, int> edge_ids4_;
+    std::set<const Sig*> comb_sigs_;
+    std::set<const Arr*> comb_arrs_;
+    std::set<const Fn*> fn_started4_;
+    std::vector<std::pair<const Fn*, std::string>> fn_code4_;
+    std::string init_code4_;
+
+    // ---------------- helpers ----------------
+    static std::string LT(uint32_t w) { return "vsim_rt::Lv<" + std::to_string(w == 0 ? 1 : w) + ">"; }
+    static std::string BL(bool b) { return b ? "true" : "false"; }
+    static std::string fit4(const std::string& c, uint32_t w, bool S, uint32_t W) {
+        if (w == W) return c;
+        return "(" + c + ").template ext<" + std::to_string(W) + ">(" + BL(S) + ")";
+    }
+    std::string initv(const Sig* s) const { return LT(s->w) + (s->is_2state ? "::zero()" : "::allx()"); }
+
+    std::string const_expr4(const ConstVal& cv, uint32_t W, bool S) {
+        if (cv.fill) {
+            const unsigned av = cv.a4.empty() ? 0u : static_cast<unsigned>(cv.a4[0] & 1u);
+            const unsigned bv = cv.b4.empty() ? 0u : static_cast<unsigned>(cv.b4[0] & 1u);
+            return LT(W) + "::fillbit(" + std::to_string(av) + ", " + std::to_string(bv) + ")";
+        }
+        std::vector<uint64_t> A = cv.a4, B = cv.b4;
+        const size_t n = (W + 63u) / 64u;
+        if (A.empty()) A.assign(1, 0);
+        if (B.empty()) B.assign(1, 0);
+        A.resize(std::max(A.size(), n), 0);
+        B.resize(std::max(B.size(), n), 0);
+        if (cv.w > 0 && cv.w < W) {
+            const unsigned ta = static_cast<unsigned>((A[(cv.w - 1) / 64] >> ((cv.w - 1) % 64)) & 1u);
+            const unsigned tb = static_cast<unsigned>((B[(cv.w - 1) / 64] >> ((cv.w - 1) % 64)) & 1u);
+            unsigned fa = 0, fb = 0;
+            if (tb) { fa = ta; fb = 1; }          // an unknown leftmost bit extends as unknown regardless of sign
+            else if (S && ta) fa = 1;             // signed known value sign-extends
+            if (fa || fb)
+                for (uint32_t i = cv.w; i < W; ++i) {
+                    if (fa) A[i / 64] |= uint64_t{1} << (i % 64);
+                    if (fb) B[i / 64] |= uint64_t{1} << (i % 64);
+                }
+        } else if (cv.w == 0) {
+            std::fill(A.begin(), A.end(), 0);
+            std::fill(B.begin(), B.end(), 0);
+        }
+        A.resize(n);
+        B.resize(n);
+        limbs_mask(A, W);
+        limbs_mask(B, W);
+        std::string s = LT(W) + "::from({";
+        for (size_t i = 0; i < n; ++i) s += (i ? ", " : "") + lit(A[i]);
+        s += "}, {";
+        for (size_t i = 0; i < n; ++i) s += (i ? ", " : "") + lit(B[i]);
+        return s + "})";
+    }
+
+    std::string idx4(Node* n) {
+        SW s = self(n);
+        return "vsim_rt::lv_idx(" + gen4(n, s.w, s.s) + ", " + BL(s.s) + ")";
+    }
+
+    // ---------------- expressions ----------------
+    std::string gen4(Node* n, uint32_t W, bool S) {
+        if (!n) return LT(W == 0 ? 1 : W) + "::zero()";
+        if (W == 0) W = 1;
+        if (W > kMaxWidth) W = kMaxWidth;
+        if (n->object_type() == OT::Constant) {
+            ConstVal cv = parse_const(n);
+            if (cv.ok && cv.fill) return const_expr4(cv, W, false);
+        }
+        if (n->object_type() == OT::Operation) {
+            auto ops = lst(n, "Operands");
+            int64_t t = n->get_field_int("VpiOpType");
+            auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
+            auto bin = [&](const char* f) { return std::string("vsim_rt::") + f + "(" + gen4(op(0), W, S) + ", " + gen4(op(1), W, S) + ")"; };
+            switch (t) {
+                case V::VpiPlusOp: return gen4(op(0), W, S);
+                case V::VpiMinusOp: return "vsim_rt::lv_neg(" + gen4(op(0), W, S) + ")";
+                case V::VpiBitNegOp: return "vsim_rt::lv_not(" + gen4(op(0), W, S) + ")";
+                case V::VpiAddOp: return bin("lv_add");
+                case V::VpiSubOp: return bin("lv_sub");
+                case V::VpiMultOp: return bin("lv_mul");
+                case V::VpiBitAndOp: return bin("lv_and");
+                case V::VpiBitOrOp: return bin("lv_or");
+                case V::VpiBitXorOp: return bin("lv_xor");
+                case V::VpiBitXNorOp: return bin("lv_xnor");
+                case V::VpiDivOp: return bin(S ? "lv_sdiv" : "lv_udiv");
+                case V::VpiModOp: return bin(S ? "lv_smod" : "lv_umod");
+                case V::VpiLShiftOp:
+                case V::VpiArithLShiftOp:
+                case V::VpiRShiftOp:
+                case V::VpiArithRShiftOp: {
+                    SW sb = self(op(1));
+                    const char* f = (t == V::VpiLShiftOp || t == V::VpiArithLShiftOp) ? "lv_shl" : (t == V::VpiRShiftOp || !S) ? "lv_shr" : "lv_sar";
+                    return std::string("vsim_rt::") + f + "(" + gen4(op(0), W, S) + ", " + gen4(op(1), sb.w, false) + ")";
+                }
+                case V::VpiConditionOp: {
+                    SW sc = self(op(0));
+                    return "vsim_rt::lv_cond(" + gen4(op(0), sc.w, false) + ", " + gen4(op(1), W, S) + ", " + gen4(op(2), W, S) + ")";
+                }
+                default: break;
+            }
+        }
+        SW sw = self(n);
+        if (sw.w == 0) sw.w = 1;
+        return fit4(gen_self4(n, sw), sw.w, S && sw.s, W);
+    }
+
+    std::string slice_read4(const std::string& base, uint32_t w, const std::string& idx) {
+        return "(" + base + ").template slice_idx<" + std::to_string(w) + ">(" + idx + ")";
+    }
+
+    std::string base_value4(const Ref& b, Node* sel, SW& bw) {
+        if (b.sig) { bw = {b.sig->w, b.sig->sgn}; return b.sig->cpp; }
+        if (b.expr) { bw = self(b.expr); return gen4(b.expr, bw.w, false); }
+        if (b.param) {
+            ConstVal cv = parse_const(b.param);
+            if (cv.ok) { bw = {std::max<uint32_t>(cv.w, 1), cv.sgn}; return const_expr4(cv, bw.w, false); }
+        }
+        err("unresolved select base '" + sel->name() + "'");
+        bw = {1, false};
+        return LT(1) + "::allx()";
+    }
+
+    std::string gen_self4(Node* n, SW sw) {
+        switch (n->object_type()) {
+            case OT::Constant: {
+                ConstVal cv = parse_const(n);
+                if (!cv.ok) return LT(sw.w) + "::allx()";
+                return const_expr4(cv, sw.w, false);
+            }
+            case OT::RefObj: {
+                Ref r = resolve_ref(n);
+                if (r.sig) return r.sig->cpp;
+                if (r.param) {
+                    ConstVal cv = parse_const(r.param);
+                    if (cv.ok) return const_expr4(cv, sw.w, false);
+                }
+                return LT(sw.w) + "::allx()";
+            }
+            case OT::HierPath: {
+                Slice s = resolve_hier(n);
+                if (!s.ok) return LT(sw.w) + "::allx()";
+                return slice_read4(s.sig->cpp, s.w, "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")");
+            }
+            case OT::BitSelect: {
+                Ref b = base_of(n);
+                Node* idx = ref1(n, "VpiIndex");
+                if (b.arr) return "vsim_rt::lv_ard(" + b.arr->cpp + ", " + idx4(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                SW bw;
+                std::string base = base_value4(b, n, bw);
+                return "vsim_rt::lv_bitsel(" + base + ", " + idx4(idx) + ")";
+            }
+            case OT::PartSelect: {
+                Ref b = base_of(n);
+                ConstVal l = parse_const(ref1(n, "Left_range"));
+                ConstVal r = parse_const(ref1(n, "Right_range"));
+                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
+                SW bw;
+                std::string base = base_value4(b, n, bw);
+                return slice_read4(base, sw.w, "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")");
+            }
+            case OT::IndexedPartSelect: {
+                Ref b = base_of(n);
+                SW bw;
+                std::string base = base_value4(b, n, bw);
+                int64_t type = n->get_field_int("VpiIndexedPartSelectType");
+                std::string bx = idx4(ref1(n, "Base_expr"));
+                std::string lo = type == V::VpiNegIndexed ? "vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(-static_cast<int64_t>(sw.w - 1)) + ")" : bx;
+                return slice_read4(base, sw.w, lo);
+            }
+            case OT::FuncCall: {
+                Fn* f = resolve_fn(n);
+                if (!f) return LT(sw.w) + "::allx()";
+                gen_fn4(f);
+                auto args = lst(n, "Tf_call_args");
+                std::string call = f->cpp + "(";
+                for (size_t i = 0; i < f->params.size(); ++i) {
+                    if (i) call += ", ";
+                    if (i >= args.size()) { call += LT(f->params[i]->w) + "::allx()"; continue; }
+                    SW a = self(args[i]);
+                    uint32_t W = std::max(a.w, f->params[i]->w);
+                    call += fit4(gen4(args[i], W, a.s), W, false, f->params[i]->w);
+                }
+                return call + ")";
+            }
+            case OT::SysFuncCall: {
+                auto args = lst(n, "Tf_call_args");
+                if (args.empty()) return LT(sw.w) + "::allx()";
+                SW a = self(args[0]);
+                return gen4(args[0], a.w, a.s);
+            }
+            case OT::Operation:
+                return gen_op_self4(n, sw);
+            default:
+                return LT(sw.w) + "::allx()";
+        }
+    }
+
+    std::string gen_op_self4(Node* n, SW sw) {
+        auto ops = lst(n, "Operands");
+        int64_t t = n->get_field_int("VpiOpType");
+        auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
+        switch (t) {
+            case V::VpiNotOp: {
+                SW a = self(op(0));
+                return "vsim_rt::lv_lnot(" + gen4(op(0), a.w, false) + ")";
+            }
+            case V::VpiUnaryAndOp: case V::VpiUnaryNandOp: case V::VpiUnaryOrOp:
+            case V::VpiUnaryNorOp: case V::VpiUnaryXorOp: case V::VpiUnaryXNorOp: {
+                SW a = self(op(0));
+                const char* f = t == V::VpiUnaryAndOp ? "lv_red_and" : t == V::VpiUnaryNandOp ? "lv_red_nand" : t == V::VpiUnaryOrOp ? "lv_red_or"
+                              : t == V::VpiUnaryNorOp ? "lv_red_nor" : t == V::VpiUnaryXorOp ? "lv_red_xor" : "lv_red_xnor";
+                return std::string("vsim_rt::") + f + "(" + gen4(op(0), a.w, false) + ")";
+            }
+            case V::VpiEqOp: case V::VpiNeqOp: case V::VpiCaseEqOp: case V::VpiCaseNeqOp: case V::VpiWildEqOp: case V::VpiWildNeqOp:
+            case V::VpiGtOp: case V::VpiGeOp: case V::VpiLtOp: case V::VpiLeOp: {
+                SW a = self(op(0)), b = self(op(1));
+                const uint32_t Wc = std::max(a.w, b.w);
+                const bool Sc = a.s && b.s;
+                std::string x = gen4(op(0), Wc, Sc), y = gen4(op(1), Wc, Sc);
+                switch (t) {
+                    case V::VpiEqOp: return "vsim_rt::lv_eq(" + x + ", " + y + ")";
+                    case V::VpiNeqOp: return "vsim_rt::lv_ne(" + x + ", " + y + ")";
+                    case V::VpiCaseEqOp: return "vsim_rt::lv_ceq(" + x + ", " + y + ")";
+                    case V::VpiCaseNeqOp: return "vsim_rt::lv_cne(" + x + ", " + y + ")";
+                    case V::VpiWildEqOp: return "vsim_rt::lv_weq(" + x + ", " + y + ")";
+                    case V::VpiWildNeqOp: return "vsim_rt::lv_wne(" + x + ", " + y + ")";
+                    case V::VpiLtOp: return "vsim_rt::lv_rel(" + x + ", " + y + ", " + BL(Sc) + ", 0)";
+                    case V::VpiLeOp: return "vsim_rt::lv_rel(" + x + ", " + y + ", " + BL(Sc) + ", 1)";
+                    case V::VpiGtOp: return "vsim_rt::lv_rel(" + x + ", " + y + ", " + BL(Sc) + ", 2)";
+                    default: return "vsim_rt::lv_rel(" + x + ", " + y + ", " + BL(Sc) + ", 3)";
+                }
+            }
+            case V::VpiLogAndOp: case V::VpiLogOrOp: {
+                SW a = self(op(0)), b = self(op(1));
+                return std::string("vsim_rt::") + (t == V::VpiLogAndOp ? "lv_land(" : "lv_lor(") + gen4(op(0), a.w, false) + ", " + gen4(op(1), b.w, false) + ")";
+            }
+            case V::VpiConcatOp: {
+                std::vector<std::pair<std::string, uint32_t>> parts;
+                uint64_t total = 0;
+                for (Node* o : ops) {
+                    uint32_t w = self_concat_w(o);
+                    if (w == 0) continue;
+                    parts.emplace_back(gen4(o, w, false), w);
+                    total += w;
+                }
+                if (total == 0) return LT(1) + "::zero()";
+                std::string code = LT(static_cast<uint32_t>(total)) + "::zero()";
+                uint32_t shift = 0;
+                for (size_t i = parts.size(); i-- > 0;) {
+                    code += ".put(" + std::to_string(shift) + ", " + parts[i].first + ")";
+                    shift += parts[i].second;
+                }
+                return code;
+            }
+            case V::VpiMultiConcatOp: {
+                ConstVal c = parse_const(op(0));
+                uint32_t bw = self_concat_w(op(1));
+                if (!c.ok || bw == 0) return LT(sw.w) + "::allx()";
+                const uint64_t total = c.v() * bw;
+                return "vsim_rt::lv_rep<" + std::to_string(total == 0 ? 1 : total) + ">(" + gen4(op(1), bw, false) + ", " + std::to_string(c.v()) + "ULL)";
+            }
+            case V::VpiCastOp: {
+                SW a = self(op(0));
+                int64_t sz = n->get_field_int("VpiSize");
+                if (sz > 0) return fit4(gen4(op(0), a.w, a.s), a.w, a.s, static_cast<uint32_t>(sz));
+                return gen4(op(0), a.w, a.s);
+            }
+            default:
+                return LT(sw.w) + "::allx()";
+        }
+    }
+
+    // ---------------- lvalues ----------------
+    LV4 lv_of_base4(const Ref& b, Node* sel) {
+        LV4 lv;
+        if (b.sig) { lv.sig = b.sig; lv.w = b.sig->w; return lv; }
+        if (b.expr) return parse_lv4(b.expr);
+        err("unresolved select base '" + sel->name() + "' in assignment target");
+        return lv;
+    }
+    static LV4 compose4(LV4 sub, const std::string& lo, uint32_t w) {
+        sub.lo = sub.slice ? "vsim_rt::lv_idx_plus(" + sub.lo + ", " + lo + ")" : lo;
+        sub.slice = true;
+        sub.w = w;
+        return sub;
+    }
+    LV4 parse_lv4(Node* n) {
+        LV4 lv;
+        if (!n) { err("missing assignment target"); return lv; }
+        switch (n->object_type()) {
+            case OT::Operation: {
+                if (n->get_field_int("VpiOpType") != V::VpiConcatOp) break;
+                lv.concat = true;
+                uint32_t tot = 0;
+                for (Node* o : lst(n, "Operands")) {
+                    LV4 p = parse_lv4(o);
+                    tot += p.w;
+                    lv.parts.push_back(std::move(p));
+                }
+                lv.w = std::min<uint32_t>(tot, kMaxWidth);
+                return lv;
+            }
+            case OT::RefObj: {
+                Ref r = resolve_ref(n);
+                if (r.sig) { lv.sig = r.sig; lv.w = r.sig->w; return lv; }
+                err("unresolved assignment target '" + n->name() + "'");
+                return lv;
+            }
+            case OT::HierPath: {
+                Slice s = resolve_hier(n);
+                if (!s.ok) return lv;
+                lv.sig = s.sig; lv.slice = true; lv.lo = "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")"; lv.w = s.w;
+                return lv;
+            }
+            case OT::BitSelect: {
+                Ref b = base_of(n);
+                Node* idx = ref1(n, "VpiIndex");
+                if (b.arr) { lv.arr = b.arr; lv.idx = idx4(idx); lv.w = b.arr->ew; return lv; }
+                return compose4(lv_of_base4(b, n), idx4(idx), 1);
+            }
+            case OT::PartSelect: {
+                Ref b = base_of(n);
+                ConstVal l = parse_const(ref1(n, "Left_range"));
+                ConstVal r = parse_const(ref1(n, "Right_range"));
+                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
+                int64_t hi = static_cast<int64_t>(std::max(l.v(), r.v()));
+                return compose4(lv_of_base4(b, n), "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")", static_cast<uint32_t>(hi - lo + 1));
+            }
+            case OT::IndexedPartSelect: {
+                Ref b = base_of(n);
+                ConstVal w = parse_const(ref1(n, "Width_expr"));
+                std::string bx = idx4(ref1(n, "Base_expr"));
+                std::string lo = n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed
+                                     ? "vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(-static_cast<int64_t>(w.v() - 1)) + ")" : bx;
+                return compose4(lv_of_base4(b, n), lo, static_cast<uint32_t>(w.v()));
+            }
+            default: {
+                Ref r = resolve_actual(n, std::string(), n);
+                if (r.sig) { lv.sig = r.sig; lv.w = r.sig->w; return lv; }
+            }
+        }
+        err(std::string("unsupported assignment target ") + std::string(n->class_name()));
+        return lv;
+    }
+
+    // Stores `val` (type Lv<lv.w>) into the target.
+    void emit_store4(const LV4& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in);
+        if (lv.concat) {
+            const std::string cv = tmp();
+            o += I + "{ const auto " + cv + " = " + val + ";\n";
+            uint32_t off = 0;
+            for (size_t i = lv.parts.size(); i-- > 0;) {
+                const LV4& p = lv.parts[i];
+                emit_store4(p, "(" + cv + ").template slice<" + std::to_string(p.w) + ">(" + std::to_string(off) + ")", nba, comb, o, in + 1);
+                off += p.w;
+            }
+            o += I + "}\n";
+            return;
+        }
+        if (lv.sig) {
+            Sig* s = lv.sig;
+            if (comb && !s->local) comb_sigs_.insert(s);
+            if (nba && !s->local) s->nba = true;
+            const bool shadow = nba && !s->local;
+            const std::string tgt = shadow ? s->shadow : s->cpp;
+            std::string body = lv.slice ? tgt + " = " + tgt + ".put_idx(" + lv.lo + ", " + val + ");" : tgt + " = " + val + ";";
+            if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
+            o += I + body + "\n";
+            return;
+        }
+        if (lv.arr) {
+            Arr* a = lv.arr;
+            if (comb) comb_arrs_.insert(a);
+            if (nba) a->nba = true;
+            const std::string i = tmp(), k = tmp(), nv = tmp();
+            o += I + "{ const vsim_rt::Idx " + i + " = " + lv.idx + "; const int64_t " + k + " = " + i + ".v - (" + std::to_string(a->lo) + "LL);\n";
+            o += I + "  if (!" + i + ".x && " + k + " >= 0 && " + k + " < " + std::to_string(a->depth) + ") {\n";
+            const std::string elem = a->cpp + "[static_cast<size_t>(" + k + ")]";
+            if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + ".put_idx(" + lv.lo + ", " + val + ");\n";
+            else o += I + "    const " + LT(a->ew) + " " + nv + " = " + val + ";\n";
+            if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + k + "), " + nv + "});\n";
+            else o += I + "    " + elem + " = " + nv + ";\n";
+            o += I + "  }\n" + I + "}\n";
+        }
+    }
+
+    void gen_assign4(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        Node* save = cur_scope_;
+        cur_scope_ = lscope;
+        LV4 lv = parse_lv4(lhs);
+        cur_scope_ = rscope;
+        SW rs = self(rhs);
+        uint32_t W = std::max(lv.w, rs.w);
+        std::string v = gen4(rhs, W, rs.s);
+        if (W > lv.w) v = fit4(v, W, false, lv.w);
+        cur_scope_ = lscope;
+        emit_store4(lv, v, !blocking, comb, o, in);
+        cur_scope_ = save;
+    }
+
+    // ---------------- statements ----------------
+    std::string truth4(Node* c) {
+        SW sc = self(c);
+        return "vsim_rt::lv_truth(" + gen4(c, sc.w, false) + ")";
+    }
+
+    void gen_stmt4(Node* s, std::string& o, int in, bool comb) {
+        if (!s) return;
+        const std::string I = ind_s(in);
+        switch (s->object_type()) {
+            case OT::NullStmt: return;
+            case OT::Begin:
+            case OT::NamedBegin:
+                o += I + "{\n";
+                for (Node* c : lst(s, "Stmts")) gen_stmt4(c, o, in + 1, comb);
+                o += I + "}\n";
+                return;
+            case OT::IfStmt:
+            case OT::IfElse: {
+                o += I + "if (" + truth4(ref1(s, "VpiCondition")) + ") {\n";
+                gen_stmt4(ref1(s, "VpiStmt"), o, in + 1, comb);
+                o += I + "}";
+                if (Node* e = ref1(s, "VpiElseStmt")) {
+                    o += " else {\n";
+                    gen_stmt4(e, o, in + 1, comb);
+                    o += I + "}";
+                }
+                o += "\n";
+                return;
+            }
+            case OT::CaseStmt: {
+                const int64_t ct = s->get_field_int("VpiCaseType");
+                const int kind = ct == V::VpiCaseExact ? 0 : ct == V::VpiCaseZ ? 1 : ct == V::VpiCaseX ? 2 : -1;
+                if (kind < 0) { err("unsupported case statement kind (inside / pattern)"); return; }
+                Node* c = ref1(s, "VpiCondition");
+                SW sc = self(c);
+                uint32_t W = sc.w;
+                bool Sg = sc.s;
+                for (Node* ci : lst(s, "Case_items"))
+                    for (Node* e : lst(ci, "VpiExprs")) {
+                        SW se = self(e);
+                        W = std::max(W, se.w);
+                        Sg = Sg && se.s;
+                    }
+                const std::string cv = tmp();
+                o += I + "{ const auto " + cv + " = " + gen4(c, W, Sg) + ";\n";
+                bool first = true;
+                Node* def = nullptr;
+                bool has_def = false;
+                for (Node* ci : lst(s, "Case_items")) {
+                    auto es = lst(ci, "VpiExprs");
+                    if (es.empty()) { def = ref1(ci, "Stmt"); has_def = true; continue; }
+                    std::string cond;
+                    for (Node* e : es) {
+                        if (!cond.empty()) cond += " || ";
+                        cond += "vsim_rt::lv_case_match(" + cv + ", " + gen4(e, W, Sg) + ", " + std::to_string(kind) + ")";
+                    }
+                    o += I + "  " + (first ? "" : "else ") + "if (" + cond + ") {\n";
+                    gen_stmt4(ref1(ci, "Stmt"), o, in + 2, comb);
+                    o += I + "  }\n";
+                    first = false;
+                }
+                if (has_def) {
+                    o += I + (first ? "  {\n" : "  else {\n");
+                    gen_stmt4(def, o, in + 2, comb);
+                    o += I + "  }\n";
+                }
+                o += I + "}\n";
+                return;
+            }
+            case OT::ForStmt: {
+                const std::string label = "_cont" + std::to_string(next_tmp_++);
+                o += I + "{\n";
+                for (Node* i0 : lst(s, "VpiForInitStmts")) gen_stmt4(i0, o, in + 1, comb);
+                Node* c = ref1(s, "VpiCondition");
+                o += I + "  for (;;) {\n";
+                if (c) o += I + "    if (!" + truth4(c) + ") break;\n";
+                loop_labels_.push_back(label);
+                o += I + "    {\n";
+                gen_stmt4(ref1(s, "VpiStmt"), o, in + 3, comb);
+                o += I + "    }\n";
+                loop_labels_.pop_back();
+                o += I + "    " + label + ":;\n";
+                for (Node* i1 : lst(s, "VpiForIncStmts")) gen_stmt4(i1, o, in + 2, comb);
+                o += I + "  }\n" + I + "}\n";
+                return;
+            }
+            case OT::WhileStmt: {
+                o += I + "while (" + truth4(ref1(s, "VpiCondition")) + ") {\n";
+                loop_labels_.push_back("");
+                gen_stmt4(ref1(s, "VpiStmt"), o, in + 1, comb);
+                loop_labels_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::DoWhile: {
+                o += I + "do {\n";
+                loop_labels_.push_back("");
+                gen_stmt4(ref1(s, "VpiStmt"), o, in + 1, comb);
+                loop_labels_.pop_back();
+                o += I + "} while (" + truth4(ref1(s, "VpiCondition")) + ");\n";
+                return;
+            }
+            case OT::Repeat: {
+                Node* c = ref1(s, "VpiCondition");
+                const std::string n = tmp(), r = tmp();
+                o += I + "{ const vsim_rt::Idx " + n + " = " + idx4(c) + ";\n";
+                o += I + "  for (int64_t " + r + " = 0; !" + n + ".x && " + r + " < " + n + ".v; ++" + r + ") {\n";
+                loop_labels_.push_back("");
+                gen_stmt4(ref1(s, "VpiStmt"), o, in + 2, comb);
+                loop_labels_.pop_back();
+                o += I + "  }\n" + I + "}\n";
+                return;
+            }
+            case OT::BreakStmt: o += I + "break;\n"; return;
+            case OT::ContinueStmt:
+                if (!loop_labels_.empty() && !loop_labels_.back().empty()) o += I + "goto " + loop_labels_.back() + ";\n";
+                else o += I + "continue;\n";
+                return;
+            case OT::ReturnStmt: {
+                if (!cur_fn_) { err("return outside of a function"); return; }
+                if (Node* v = ref1(s, "VpiCondition")) {
+                    SW sv = self(v);
+                    uint32_t W = std::max(sv.w, cur_fn_->rw);
+                    o += I + "return " + fit4(gen4(v, W, sv.s), W, false, cur_fn_->rw) + ";\n";
+                } else {
+                    o += I + "return _ret;\n";
+                }
+                return;
+            }
+            case OT::Assignment:
+                gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
+                return;
+            case OT::SysTaskCall: {
+                std::string nm = s->name();
+                if (nm == "$finish" || nm == "$stop" || nm == "$fatal") o += I + "_finished = true;\n";
+                return;
+            }
+            case OT::DelayControl:
+                gen_stmt4(ref1(s, "Stmt"), o, in, comb);
+                return;
+            default:
+                err(std::string("unsupported statement ") + std::string(s->class_name()));
+                return;
+        }
+    }
+
+    void gen_fn4(Fn* f) {
+        if (fn_started4_.count(f)) return;
+        fn_started4_.insert(f);
+        Fn* save_fn = cur_fn_;
+        Node* save_scope = cur_scope_;
+        auto save_labels = std::move(loop_labels_);
+        loop_labels_.clear();
+        cur_fn_ = f;
+        cur_scope_ = f->node;
+        std::string body;
+        gen_stmt4(ref1(f->node, "Stmt"), body, 2, false);
+        std::string c = "  " + LT(f->rw) + " " + f->cpp + "(";
+        for (size_t i = 0; i < f->params.size(); ++i) {
+            if (i) c += ", ";
+            c += "const " + LT(f->params[i]->w) + "& " + f->params[i]->cpp;
+        }
+        c += ") {\n    " + LT(f->rw) + " _ret = " + LT(f->rw) + "::allx();\n";
+        for (Sig* l : f->locals) c += "    " + LT(l->w) + " " + l->cpp + " = " + initv(l) + ";\n";
+        c += body;
+        c += "    return _ret;\n  }\n";
+        fn_code4_.emplace_back(f, std::move(c));
+        cur_fn_ = save_fn;
+        cur_scope_ = save_scope;
+        loop_labels_ = std::move(save_labels);
+    }
+
+    // ---------------- items ----------------
+    int edge_id4(Node* expr, Node* scope) {
+        Node* save = cur_scope_;
+        cur_scope_ = scope;
+        SW s = self(expr);
+        std::string c = "vsim_rt::lv_edge(" + gen4(expr, s.w, false) + ")";
+        cur_scope_ = save;
+        auto it = edge_ids4_.find(c);
+        if (it != edge_ids4_.end()) return it->second;
+        const int id = static_cast<int>(edge_code4_.size());
+        edge_code4_.push_back(c);
+        edge_ids4_[c] = id;
+        return id;
+    }
+
+    void gen_item4(Item& it) {
+        it.code.clear();
+        it.edge_use.clear();
+        cur_rw_ = nullptr;
+        cur_scope_ = it.lscope;
+        cur_fn_ = nullptr;
+        loop_labels_.clear();
+        switch (it.k) {
+            case IK::Cont:
+            case IK::Bind:
+                gen_assign4(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                break;
+            case IK::Comb:
+                it.code += "    {\n";
+                gen_stmt4(it.body, it.code, 3, true);
+                it.code += "    }\n";
+                break;
+            case IK::Seq:
+                for (auto& e : it.edges) it.edge_use.emplace_back(edge_id4(e.second, it.lscope), e.first);
+                gen_stmt4(it.body, it.code, 2, false);
+                break;
+            case IK::Initial:
+                gen_stmt4(it.body, it.code, 2, false);
+                break;
+        }
+    }
+
+    void gen_all4() {
+        edge_code4_.clear();
+        edge_ids4_.clear();
+        fn_started4_.clear();
+        fn_code4_.clear();
+        for (auto& it : items_) gen_item4(*it);
+    }
+
+    void gen_init4() {
+        std::string o;
+        cur_rw_ = nullptr;
+        cur_fn_ = nullptr;
+        for (Node* v : init_exprs_) {
+            auto it = sig_by_node_.find(v);
+            if (it == sig_by_node_.end()) continue;
+            Sig* s = it->second;
+            cur_scope_ = v->parent;
+            SW sw = self(s->init);
+            uint32_t W = std::max(s->w, sw.w);
+            std::string val = gen4(s->init, W, sw.s);
+            if (W > s->w) val = fit4(val, W, false, s->w);
+            o += "    " + s->cpp + " = " + val + ";\n";
+        }
+        init_code4_ = o;
+    }
+
+    // ---------------- assembly ----------------
+    bool vpi4() const { return opts_.emit_vpi || opts_.emit_trace; }
+    bool compat4() const { return opts_.verilator_compat || vpi4(); }
+
+    std::string compat_members4() {
+        std::string o;
+        o += "  // ---- Verilator-compatible model API ----\n";
+        o += "  VerilatedContext* _ctx = nullptr;\n";
+        o += "  VerilatedContext* contextp() const { return _ctx; }\n";
+        o += "  bool eventsPending() const { return false; }\n";
+        o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        o += "  void eval_step() { eval(); }\n";
+        if (!vpi4()) return o;
+        o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
+        o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
+        o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
+        for (const ScopeMeta& sm : scope_meta_)
+            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + ");\n";
+        for (auto& s : sigs_) {
+            if (s->local || s->sv_name.empty()) continue;
+            o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + ".a[0]), " +
+                 std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
+                 std::to_string(s->right_range) + ", " + BL(s->has_range) + ", static_cast<void*>(&" + s->cpp + ".b[0]));\n";
+        }
+        for (auto& a : arrs_) {
+            if (a->sv_name.empty()) continue;
+            o += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(&" + a->cpp + "[0].a[0]), " +
+                 std::to_string(a->ew) + ", sizeof(" + LT(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " + BL(a->esgn) +
+                 ", sizeof(uint64_t) * " + LT(a->ew) + "::N);\n";
+        }
+        o += "  }\n";
+        return o;
+    }
+
+    std::string assemble4(const std::string& cls) {
+        std::string o;
+        o += "// Generated by velosim_cc --4state (IEEE 1800 four-state model). Do not edit.\n#pragma once\n";
+        o += "#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n#include \"velosim_lv.hpp\"\n";
+        if (compat4()) o += "#include \"velosim_verilated.hpp\"\n";
+        o += "\nstruct " + cls + " {\n";
+        o += "  // ---- ports ----\n";
+        for (Sig* p : top_ports_) o += "  " + LT(p->w) + " " + p->cpp + " = " + initv(p) + ";\n";
+        o += "  // ---- internal state ----\n";
+        for (auto& s : sigs_) {
+            if (s->local || s->top_port) continue;
+            o += "  " + LT(s->w) + " " + s->cpp + " = " + initv(s.get()) + ";\n";
+        }
+        for (auto& s : sigs_)
+            if (!s->local && s->nba) o += "  " + LT(s->w) + " " + s->shadow + " = " + initv(s.get()) + ";\n";
+        for (const Sig* s : comb_sigs_) o += "  " + LT(s->w) + " p_" + s->cpp + " = " + initv(s) + ";\n";
+        for (auto& a : arrs_) {
+            o += "  std::vector<" + LT(a->ew) + "> " + a->cpp + ";\n";
+            if (a->nba) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + LT(a->ew) + " v; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
+        }
+        for (const Arr* a : comb_arrs_) o += "  std::vector<" + LT(a->ew) + "> p_" + a->cpp + ";\n";
+        for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
+        o += "  bool _finished = false;\n\n";
+        if (compat4()) o += compat_members4();
+        for (auto& [f, code] : fn_code4_) o += code;
+        int sid = 0;
+        std::unordered_map<size_t, int> seq_id;
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (items_[i]->k == IK::Seq) {
+                seq_id[i] = sid;
+                o += "  void seq" + std::to_string(sid++) + "() {\n" + items_[i]->code + "  }\n";
+            }
+        o += "  void settle() {\n    for (int _it = 0; _it < 100; ++_it) {\n";
+        for (auto& it : items_)
+            if (it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) o += it->code;
+        o += "      bool _c = false;\n";
+        for (const Sig* s : comb_sigs_) o += "      if (!" + s->cpp + ".same(p_" + s->cpp + ")) { p_" + s->cpp + " = " + s->cpp + "; _c = true; }\n";
+        for (const Arr* a : comb_arrs_) {
+            o += "      if (p_" + a->cpp + ".size() != " + a->cpp + ".size()) { p_" + a->cpp + " = " + a->cpp + "; _c = true; }\n";
+            o += "      else for (size_t _k = 0; _k < " + a->cpp + ".size(); ++_k) if (!" + a->cpp + "[_k].same(p_" + a->cpp + "[_k])) { p_" + a->cpp + " = " + a->cpp + "; _c = true; break; }\n";
+        }
+        o += "      if (!_c) break;\n    }\n  }\n";
+        o += "  void snap() {\n";
+        for (auto& s : sigs_) if (!s->local && s->nba) o += "    " + s->shadow + " = " + s->cpp + ";\n";
+        for (auto& a : arrs_) if (a->nba) o += "    q_" + a->cpp + ".clear();\n";
+        o += "  }\n  void commit() {\n";
+        for (auto& s : sigs_) if (!s->local && s->nba) o += "    " + s->cpp + " = " + s->shadow + ";\n";
+        for (auto& a : arrs_) if (a->nba) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.v;\n";
+        o += "  }\n";
+        if (compat4()) {
+            o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n";
+        } else {
+            o += "  " + cls + "() {\n";
+        }
+        for (auto& a : arrs_) {
+            const bool two = false;
+            (void)two;
+            o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + "::allx());\n";
+        }
+        o += "    init_var_values();\n";
+        for (auto& it : items_)
+            if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
+        o += "    settle();\n";
+        for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
+        for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
+        if (vpi4()) o += "    _register_vpi();\n";
+        o += "  }\n";
+        if (vpi4()) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
+        o += "  void init_var_values() {\n" + init_code4_ + "  }\n";
+        o += "  void eval() {\n    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
+        for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
+        int j = 0;
+        std::string any;
+        std::vector<std::pair<int, int>> run;
+        for (size_t ii = 0; ii < items_.size(); ++ii) {
+            const Item& it = *items_[ii];
+            if (it.k != IK::Seq) continue;
+            std::string t;
+            for (auto& [id, pos] : it.edge_use) {
+                if (!t.empty()) t += " || ";
+                t += std::string(pos ? "vsim_rt::lv_posedge" : "vsim_rt::lv_negedge") + "(prev_e" + std::to_string(id) + ", c" + std::to_string(id) + ")";
+            }
+            o += "      const bool t" + std::to_string(j) + " = " + (t.empty() ? "false" : t) + ";\n";
+            any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
+            run.emplace_back(j, seq_id[ii]);
+            ++j;
+        }
+        for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      prev_e" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
+        o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap();\n";
+        for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
+        o += "      commit();\n      settle();\n    }\n  }\n";
+        o += "  void final() {}\n};\n";
+        return o;
+    }
+};

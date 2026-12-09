@@ -35,6 +35,9 @@ namespace {
 const unsigned char kRuntimeHpp[] = {
 #include "velosim_verilated_data.inc"
     0x00};
+const unsigned char kLvHpp[] = {
+#include "velosim_lv_data.inc"
+    0x00};
 
 namespace fs = std::filesystem;
 
@@ -60,6 +63,7 @@ void usage() {
                  "  --class-name <n> | --prefix <n>   Model class name (default V<top>)\n"
                  "  --cc --exe --build        Verilator-style flow: write V<top>.h, then compile the given C++ sources\n"
                  "  --vpi --public --trace --trace-fst --verilator-compat\n"
+                 "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
                  "  Verilator warning/timing/x-assign options are accepted and ignored.\n";
@@ -202,7 +206,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> hdl_files, cpp_files, incs, defs, undefs;
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
-    bool single_unit = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
+    bool single_unit = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     uint32_t threads = 1;
     int opt_level = 2;
     LanguageVersion lang = LanguageVersion::V1800_2017;
@@ -267,6 +271,7 @@ int main(int argc, char** argv) {
         else if (a == "--trace" || a == "--trace-vcd") trace = true;
         else if (a == "--trace-fst") trace = true;
         else if (a == "--verilator-compat") vcompat_flag = true;
+        else if (a == "--4state" || a == "--four-state") four_state = true;
         else if (a == "-CFLAGS" || a == "--CFLAGS") cflags += " " + need(i, a.c_str());
         else if (a == "-LDFLAGS" || a == "--LDFLAGS") ldflags += " " + need(i, a.c_str());
         else if (a == "-LDLIBS" || a == "--LDLIBS") ldflags += " " + need(i, a.c_str());
@@ -294,7 +299,7 @@ int main(int argc, char** argv) {
         usage();
         return 2;
     }
-    const bool compat = cc || exe || build || vpi || trace || vcompat_flag || !mdir.empty();
+    const bool compat = cc || exe || build || vpi || trace || vcompat_flag || four_state || !mdir.empty();
     if (!mdir.empty()) out_dir = mdir;
     std::string header_out, exe_out;
     if (!out_opt.empty()) {
@@ -368,6 +373,7 @@ int main(int argc, char** argv) {
     eopt.threads = threads;
     eopt.verilator_compat = compat;
     eopt.emit_vpi = vpi;
+    eopt.four_state = four_state;
     eopt.emit_trace = trace;
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
@@ -387,6 +393,7 @@ int main(int argc, char** argv) {
             write_text(dir / (cls + ".h"), r.header_source);
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
+            if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
             for (const char* shim : {"verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_fst_c.h", "verilated_threads.h", "vpi_user.h"})
                 write_text(dir / shim, "#pragma once\n#include \"velosim_verilated.hpp\"\n");
             result_path = (dir / (cls + ".h")).string();
