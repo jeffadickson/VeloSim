@@ -1392,7 +1392,44 @@ protected:
         Fn* zero_method = nullptr;
         bool is_container_query = false;
         uint32_t query_w = 32;
+        // Packed/unpacked struct member of a class field (`c.p.fst`): bit slice [slice_lo +: slice_w] of the field.
+        bool is_slice = false;
+        uint32_t slice_lo = 0, slice_w = 0;
+        bool slice_sgn = false;
     };
+
+    // Resolve the remaining path elems `rest[0..]` as struct members of typespec `ts`; returns false if not a struct.
+    bool struct_slice(Node* ts, std::span<Node* const> rest, uint32_t& lo, uint32_t& w, bool& sgn) {
+        lo = 0; sgn = false;
+        ts = unwrap_ts(ts);
+        for (Node* el : rest) {
+            if (!ts || (ts->object_type() != OT::StructTypespec && ts->object_type() != OT::UnionTypespec)) return false;
+            const bool is_union = ts->object_type() == OT::UnionTypespec;
+            uint32_t total = 0;
+            std::vector<std::pair<Node*, uint32_t>> infos;
+            for (Node* m : lst(ts, "Members")) {
+                uint32_t mw = static_cast<uint32_t>(std::clamp<int64_t>(ts_width(m->get_field_ref("Typespec")), 1, kMaxWidth));
+                infos.emplace_back(m, mw);
+                total += mw;
+            }
+            uint32_t hi = total;
+            bool found = false;
+            for (auto& [m, mw] : infos) {
+                const uint32_t mlo = hi - mw;
+                if (m->name() == el->name()) {
+                    lo += is_union ? 0 : mlo;
+                    w = mw;
+                    ts = unwrap_ts(m->get_field_ref("Typespec"));
+                    sgn = ts && ts->get_field_bool("VpiSigned");
+                    found = true;
+                    break;
+                }
+                hi = mlo;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
 
     ClsAccess resolve_cls_hier(Node* n) {
         ClsAccess out;
@@ -1467,7 +1504,15 @@ protected:
                     out.field_sig = f;
                     return out;
                 }
-                if (f->vkind != 3 || !f->cls) return out;
+                if (f->vkind != 3 || !f->cls) {
+                    // `c.p.fst`: remaining elems select members of a struct-typed class field
+                    uint32_t lo = 0, w = 0; bool sg = false;
+                    if (f->vkind == 0 && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg)) {
+                        out.field_sig = f; out.expr = acc; out.ok = true;
+                        out.is_slice = true; out.slice_lo = lo; out.slice_w = w; out.slice_sgn = sg;
+                    }
+                    return out;
+                }
                 c = f->cls;
                 is_super = false;
             } else if (Arr* af = c->find_arr_field(fn)) {
@@ -1835,6 +1880,7 @@ protected:
             }
             case OT::HierPath: {
                 ClsAccess ca = resolve_cls_hier(n);
+                if (ca.ok && ca.is_slice) return {ca.slice_w, ca.slice_sgn};
                 if (ca.ok && ca.field_sig) return {ca.field_sig->w, ca.field_sig->sgn};
                 if (ca.ok && ca.zero_method) return {ca.zero_method->rw, ca.zero_method->rsgn};
                 if (ca.ok && ca.is_container_query) return {ca.query_w, false};
@@ -2397,6 +2443,10 @@ protected:
             }
             case OT::HierPath: {
                 ClsAccess ca = resolve_cls_hier(n);
+                if (ca.ok && ca.is_slice) {
+                    if (ca.field_sig->w > 64) return slice_read("(" + ca.expr + ")", ca.field_sig->w, std::to_string(ca.slice_lo), ca.slice_w);
+                    return and_mask("(static_cast<uint64_t>(" + ca.expr + ") >> " + std::to_string(ca.slice_lo) + ")", ca.slice_w);
+                }
                 if (ca.ok && ca.field_sig) {
                     if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
                     return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
@@ -3221,6 +3271,23 @@ protected:
         // 2. Class member field assignment (`c.x = v`, `this.x = v`)
         if (lhs && lhs->object_type() == OT::HierPath) {
             ClsAccess ca = resolve_cls_hier(lhs);
+            if (ca.ok && ca.is_slice) {
+                // c.p.fst = v : read-modify-write of the bit slice inside the class field
+                cur_scope_ = rscope;
+                SW rs = self(rhs);
+                const uint32_t FW = ca.field_sig->w;
+                const uint32_t W = std::max({rs.w, ca.slice_w, 1u});
+                if (FW > 64) {
+                    const std::string v = fit(gen(rhs, W, rs.s), W, false, ca.slice_w);
+                    o += I + ca.expr + " = (" + ca.expr + ").put_bits(" + std::to_string(ca.slice_lo) + ", " + std::to_string(ca.slice_w) + ", " + (ca.slice_w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                } else {
+                    const std::string v = fit(gen(rhs, W, rs.s), W, false, ca.slice_w);
+                    const uint64_t m = maskv(ca.slice_w) << ca.slice_lo;
+                    o += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">((static_cast<uint64_t>(" + ca.expr + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(ca.slice_lo) + ") & " + lit(m) + "));\n";
+                }
+                cur_scope_ = save;
+                return;
+            }
             if (ca.ok && ca.field_sig) {
                 cur_scope_ = rscope;
                 if (ca.field_sig->vkind == 2) {
