@@ -273,6 +273,85 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
     std::fwrite(out.data(), 1, out.size(), stdout);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+inline uint64_t sv_popcnt(uint64_t x) { uint64_t c = 0; while (x) { x &= x - 1; ++c; } return c; }
+inline uint64_t sv_clog2(uint64_t x) { uint64_t r = 0; if (x > 1) { --x; while (x) { x >>= 1; ++r; } } return r; }
+// SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
+// ---------------------------------------------------------------------------------------------------------------
+namespace sva {
+struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; };
+struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; };
+struct Seq { std::vector<Step> steps; };
+struct Group { std::vector<Thread> th; };
+struct Prop {
+    int kind = 0;  // 0 assert, 1 assume, 2 cover
+    std::string name;
+    std::vector<std::function<bool()>> leaf;
+    std::function<bool()> disable;
+    bool has_ante = false, nonoverlap = false, neg = false;
+    Seq ante, cons;
+    std::vector<Thread> ante_th;
+    std::vector<Group> groups, pending;
+    uint64_t passes = 0, fails = 0;
+
+    // Advances the threads of `q` by one clock tick; returns the number of sequence matches completed at this tick.
+    int advance(const Seq& q, std::vector<Thread>& th) {
+        std::vector<Thread> out;
+        std::vector<Thread> work = th;
+        int matches = 0;
+        while (!work.empty()) {
+            Thread t = work.back(); work.pop_back();
+            const Step& st = q.steps[t.s];
+            bool evalNow;
+            if (t.rep > 0) evalNow = true;
+            else {
+                if (!t.fresh) ++t.d;
+                if (t.d > st.dmax) continue;
+                evalNow = t.d >= st.dmin;
+            }
+            t.fresh = false;
+            if (!evalNow) { out.push_back(t); continue; }
+            const bool v = leaf[static_cast<size_t>(st.leaf)]();
+            if (!v) { if (t.rep == 0 && t.d < st.dmax) out.push_back(t); continue; }
+            const int rep = t.rep + 1;
+            if (rep >= st.rmin) {
+                if (static_cast<size_t>(t.s) + 1 == q.steps.size()) ++matches;
+                else {
+                    Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
+                    if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
+                    else { nt.fresh = false; out.push_back(nt); }
+                }
+            }
+            if (rep < st.rmax) { Thread rt = t; rt.rep = rep; rt.d = 0; out.push_back(rt); }
+        }
+        th.swap(out);
+        return matches;
+    }
+    static Group fresh_group() { Group g; Thread t; t.fresh = true; g.th.push_back(t); return g; }
+    // One clock tick on sampled values. Returns true if the property failed at this tick.
+    bool tick() {
+        if (disable && disable()) { ante_th.clear(); groups.clear(); pending.clear(); return false; }
+        for (auto& g : pending) groups.push_back(std::move(g));
+        pending.clear();
+        if (has_ante) {
+            Thread t; t.fresh = true; ante_th.push_back(t);
+            const int m = advance(ante, ante_th);
+            for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
+        } else groups.push_back(fresh_group());
+        bool failed = false;
+        std::vector<Group> keep;
+        for (auto& g : groups) {
+            const int m = advance(cons, g.th);
+            if (m > 0) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
+            if (g.th.empty()) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
+            keep.push_back(std::move(g));
+        }
+        groups.swap(keep);
+        return failed;
+    }
+};
+}  // namespace sva
+
 enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_ITER, HK_CB };
 
 struct H {
@@ -396,8 +475,8 @@ struct Runtime {
     }
     View view(H* h) {
         View v;
-        if (h->kind == HK_SIG) { const SigDesc& s = sigs[static_cast<size_t>(h->a)]; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; }
-        else if (h->kind == HK_WORD) { const ArrDesc& a = arrs[static_cast<size_t>(h->a)]; v.ptr = static_cast<char*>(a.base) + static_cast<size_t>(h->b) * a.stride; v.width = a.ew; v.sgn = a.sgn; if (a.b_offset) v.b_ptr = static_cast<char*>(v.ptr) + a.b_offset; }
+        if (h->kind == HK_SIG) { const SigDesc& s = sigs[static_cast<size_t>(h->a)]; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; v.dirty_w = s.dirty_w; }
+        else if (h->kind == HK_WORD) { const ArrDesc& a = arrs[static_cast<size_t>(h->a)]; v.ptr = static_cast<char*>(a.base) + static_cast<size_t>(h->b) * a.stride; v.width = a.ew; v.sgn = a.sgn; v.dirty_w = true; if (a.b_offset) v.b_ptr = static_cast<char*>(v.ptr) + a.b_offset; }
         return v;
     }
     uint64_t now() const { return ctx ? ctx->time() : 0; }

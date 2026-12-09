@@ -219,8 +219,28 @@ void verilator_compat_and_vpi() {
 }
 } // namespace
 
-int main() {
-    counter();
+void sva_assertions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    auto r = emit_text("module a(input logic clk, input logic rst, input logic req, input logic ack, input logic [3:0] oh);\n"
+                       "  assert property (@(posedge clk) disable iff (rst) req |=> ack);\n"
+                       "  assert property (@(posedge clk) req |-> ##[1:3] ack);\n"
+                       "  assert property (@(posedge clk) $onehot(oh));\n"
+                       "  assert property (@(posedge clk) $rose(req) |=> $fell(req));\n"
+                       "  cover property (@(posedge clk) req ##1 ack);\n"
+                       "  always @(posedge clk) assert (req || !ack) else $error(\"x\");\n"
+                       "endmodule\n", "a", o);
+    CHECK(r.ok(), "SVA design emits");
+    CHECK(contains(r.header_source, "vsim_rt::sva::Prop _sva0;"), "concurrent assertion state emitted");
+    CHECK(contains(r.header_source, "P.nonoverlap = true"), "non-overlapping implication recorded");
+    CHECK(contains(r.header_source, "void _sva_tick()"), "assertion tick emitted");
+    CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
+    CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");
+    auto bad = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[->2] |-> a);\nendmodule\n", "b", o);
+    CHECK(!bad.ok(), "unsupported SVA construct is rejected explicitly");
+}
+
+int main() {    counter();
     signed_fir();
     functions_arrays();
     hierarchy();
@@ -229,6 +249,7 @@ int main() {
     riscue_soc_if_present();
     png_axi_if_present();
     verilator_compat_and_vpi();
+    sva_assertions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
