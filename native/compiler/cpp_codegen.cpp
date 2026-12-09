@@ -2783,6 +2783,15 @@ protected:
             case V::VpiLtOp:
             case V::VpiLeOp: {
                 if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
+                    (is_null_node(op(0)) != is_null_node(op(1))) && !infer_cls(op(0)) && !infer_cls(op(1)) &&
+                    !is_str_expr(op(0)) && !is_str_expr(op(1))) {
+                    // chandle compared against `null`: chandles are modeled as integers, null is 0.
+                    const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                    Node* v = is_null_node(op(0)) ? op(1) : op(0);
+                    SW vs = self(v);
+                    return std::string("(static_cast<uint64_t>(") + gen(v, std::max<uint32_t>(vs.w, 1), false) + ") " + (neq ? "!=" : "==") + " 0ULL ? 1ULL : 0ULL)";
+                }
+                if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
                     (infer_cls(op(0)) || infer_cls(op(1)) || is_null_node(op(0)) || is_null_node(op(1)))) {
                     const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
                     return "static_cast<uint64_t>((" + gen_cls_expr(op(0)) + ") " + (neq ? "!=" : "==") + " (" + gen_cls_expr(op(1)) + "))";
