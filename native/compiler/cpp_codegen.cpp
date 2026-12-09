@@ -3206,20 +3206,20 @@ protected:
             if (a->ew > 64) {
                 if (lv.slice) {
                     const std::string nt = tmp();
-                    o += I + "    " + T + " " + nt + " = " + a->cpp + "[" + i + "];\n";
+                    o += I + "    " + T + " " + nt + " = " + acc_arr(a) + "[" + i + "];\n";
                     if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + val + ");\n";
                     else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + val + ");\n";
                     if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else {
-                        if (track_ && comb) o += I + "    if (!(" + a->cpp + "[" + i + "] == " + nt + ")) { " + a->cpp + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
-                        else o += I + "    " + a->cpp + "[" + i + "] = " + nt + ";\n";
+                        if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
+                        else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
                     }
                 } else {
                     const std::string nt = tmp();
                     o += I + "    const " + T + " " + nt + " = " + val + ";\n";
                     if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
-                    else if (track_ && comb) o += I + "    if (!(" + a->cpp + "[" + i + "] == " + nt + ")) { " + a->cpp + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
-                    else o += I + "    " + a->cpp + "[" + i + "] = " + nt + ";\n";
+                    else if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
+                    else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
                 }
                 o += I + "  }\n" + I + "}\n";
                 return;
@@ -3238,11 +3238,11 @@ protected:
                 o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + mt + ", " + vt + "});\n";
             } else if (track_ && comb) {
                 const std::string nt = tmp();
-                o += I + "    const " + T + " " + nt + " = static_cast<" + T + ">((static_cast<uint64_t>(" + a->cpp + "[" + i + "]) & ~" + mt +
+                o += I + "    const " + T + " " + nt + " = static_cast<" + T + ">((static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt +
                      ") | " + vt + ");\n";
-                o += I + "    if (" + a->cpp + "[" + i + "] != " + nt + ") { " + a->cpp + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
+                o += I + "    if (" + acc_arr(a) + "[" + i + "] != " + nt + ") { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
             } else {
-                o += I + "    " + a->cpp + "[" + i + "] = static_cast<" + T + ">((static_cast<uint64_t>(" + a->cpp + "[" + i + "]) & ~" + mt + ") | " +
+                o += I + "    " + acc_arr(a) + "[" + i + "] = static_cast<" + T + ">((static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt + ") | " +
                      vt + ");\n";
             }
             if (lv.slice) o += I + "    }\n";
