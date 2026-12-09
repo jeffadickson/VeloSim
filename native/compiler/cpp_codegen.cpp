@@ -1565,7 +1565,7 @@ protected:
                 }
                 if (Fn* f = resolve_fn(n)) {
                     gen_fn(f);
-                    std::string call = f->cpp + "(";
+                    std::string call = ((f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp) + "(";
                     for (size_t i = 0; i < f->params.size(); ++i) {
                         if (i) call += ", ";
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
@@ -2069,6 +2069,11 @@ protected:
             }
             if (is_str_expr(a)) {
                 list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")";
+                continue;
+            }
+            if (Cls* ac = infer_cls(a)) {
+                // Class handle: print its address (0 for null), like Verilator's %p / %0d on object handles.
+                list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(reinterpret_cast<uintptr_t>((" + gen_cls_expr(a, ac) + ").get())), 64, false)";
                 continue;
             }
             SW sw = self(a);
