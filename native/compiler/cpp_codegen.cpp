@@ -1220,6 +1220,7 @@ protected:
                 return false;
             };
             bool ok = false;
+            if (top_node_ && elems.size() >= 2 && elems[0]->name() == tail_name(top_node_->name())) ok = try_walk(top_node_, 1);
             for (Node* p = cur_scope_; p && !ok; p = p->parent) ok = try_walk(p, 0);
             if (!ok && top_node_) {
                 if (tail_name(top_node_->name()) == elems[0]->name() || tail_name(top_node_->def_name()) == elems[0]->name())
@@ -1338,12 +1339,47 @@ protected:
         std::string expr;
         Sig* field_sig = nullptr;
         Arr* field_arr = nullptr;
+        Fn* zero_method = nullptr;
+        bool is_container_query = false;
+        uint32_t query_w = 32;
     };
 
     ClsAccess resolve_cls_hier(Node* n) {
         ClsAccess out;
         auto elems = lst(n, "Path_elems");
         if (elems.size() < 2) return out;
+        // Parenthesis-free container or string zero-arg method calls (`a.size`, `foo.or`, `s.len`)
+        if (elems.size() == 2) {
+            std::string fn = elems[1]->name();
+            if (Arr* a = resolve_arr_expr(elems[0])) {
+                std::string ac = arr_expr_cpp(elems[0]);
+                if (fn == "size" || fn == "num") {
+                    out.ok = true; out.is_container_query = true; out.query_w = 32;
+                    out.expr = (a->akind == 0) ? (std::to_string(a->depth) + "ULL") : ("static_cast<uint64_t>(" + ac + ".size())");
+                    return out;
+                }
+                if (fn == "pop_back" || fn == "pop_front" || fn == "sum" || fn == "min" || fn == "max" || fn == "or" || fn == "and" || fn == "xor") {
+                    out.ok = true; out.is_container_query = true; out.query_w = a->ew;
+                    if (fn == "pop_back") out.expr = "vsim_q_pop_back(" + ac + ")";
+                    else if (fn == "pop_front") out.expr = "vsim_q_pop_front(" + ac + ")";
+                    else if (fn == "sum") out.expr = "vsim_seq_sum(" + ac + ")";
+                    else if (fn == "min") out.expr = "vsim_seq_min(" + ac + ")";
+                    else if (fn == "max") out.expr = "vsim_seq_max(" + ac + ")";
+                    else if (fn == "or") out.expr = "vsim_seq_or(" + ac + ")";
+                    else if (fn == "and") out.expr = "vsim_seq_and(" + ac + ")";
+                    else out.expr = "vsim_seq_xor(" + ac + ")";
+                    return out;
+                }
+            }
+            if (elems[0]->object_type() == OT::RefObj) {
+                Ref r = resolve_ref(elems[0]);
+                if (r.sig && r.sig->vkind == 2 && fn == "len") {
+                    out.ok = true; out.is_container_query = true; out.query_w = 32;
+                    out.expr = "vsim_str_len(" + rd(r.sig) + ")";
+                    return out;
+                }
+            }
+        }
         Cls* c = infer_cls(elems[0]);
         if (!c) return out;
         bool is_super = (elems[0]->object_type() == OT::RefObj && elems[0]->name() == "super");
@@ -1369,6 +1405,11 @@ protected:
                     out.field_arr = af;
                     return out;
                 }
+                return out;
+            } else if (Fn* m = c->find_method(fn); m && i + 1 == elems.size()) {
+                out.ok = true;
+                out.zero_method = m;
+                out.expr = (i == 1 && is_super) ? (c->cpp + "::" + m->cpp + "()") : ("(" + acc + ")->" + m->cpp + "()");
                 return out;
             } else {
                 return out;
@@ -1594,6 +1635,8 @@ protected:
             case OT::HierPath: {
                 ClsAccess ca = resolve_cls_hier(n);
                 if (ca.ok && ca.field_sig) return {ca.field_sig->w, ca.field_sig->sgn};
+                if (ca.ok && ca.zero_method) return {ca.zero_method->rw, ca.zero_method->rsgn};
+                if (ca.ok && ca.is_container_query) return {ca.query_w, false};
                 Slice s = resolve_hier(n);
                 return {s.w, s.sgn};
             }
@@ -1928,6 +1971,7 @@ protected:
             case OT::HierPath: {
                 ClsAccess ca = resolve_cls_hier(n);
                 if (ca.ok && ca.field_sig) return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
+                if (ca.ok && (ca.zero_method || ca.is_container_query)) return ca.expr;
                 Slice s = resolve_hier(n);
                 if (!s.ok) return zeroc(sw.w);
                 return slice_read(rd(s.sig), s.sig->w, std::to_string(s.lo), s.w);
@@ -3724,6 +3768,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class C> static inline uint64_t vsim_seq_sum(const C& c) { uint64_t s = 0; for (const auto& x : c) s += static_cast<uint64_t>(x); return s; }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_min(const C& c) { if (c.empty()) return 0; auto m = c.front(); for (const auto& x : c) if (x < m) m = x; return static_cast<uint64_t>(m); }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_max(const C& c) { if (c.empty()) return 0; auto m = c.front(); for (const auto& x : c) if (x > m) m = x; return static_cast<uint64_t>(m); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_or(const C& c) { uint64_t r = 0; for (const auto& x : c) r |= static_cast<uint64_t>(x); return r; }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_and(const C& c) { if (c.empty()) return 0; uint64_t r = ~0ULL; for (const auto& x : c) r &= static_cast<uint64_t>(x); return r; }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_xor(const C& c) { uint64_t r = 0; for (const auto& x : c) r ^= static_cast<uint64_t>(x); return r; }\n";
             o += "  static inline uint64_t vsim_str_len(uint64_t v) { uint64_t n = 0; for (int i = 0; i < 8; ++i) if ((v >> (i * 8)) & 0xffu) ++n; return n; }\n";
             o += "  static inline uint64_t vsim_str_getc(uint64_t v, int64_t idx) { uint64_t len = vsim_str_len(v); if (idx < 0 || static_cast<uint64_t>(idx) >= len) return 0; return (v >> ((len - 1 - static_cast<uint64_t>(idx)) * 8)) & 0xffu; }\n";
         }

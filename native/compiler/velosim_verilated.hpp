@@ -4,6 +4,7 @@
 // Self-contained C++20; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +28,124 @@
 #endif
 
 #include "velosim_vpi_decls.h"
+
+// Embedded HeapForge static_indexed_heap (bounded, stable D-ary indexed min-heap from J:/dev/HeapForge).
+namespace heapforge {
+enum class [[nodiscard]] status { ok, empty, full, invalid_handle, counter_exhausted, invalid_owner };
+class ownership_domain {
+  std::uint64_t next_;
+public:
+  ownership_domain() noexcept : next_(1) {}
+  ownership_domain(const ownership_domain&) = delete;
+  ownership_domain& operator=(const ownership_domain&) = delete;
+  [[nodiscard]] std::uint64_t acquire() noexcept {
+    if (next_ == 0) return 0;
+    const auto r = next_;
+    next_ = next_ == UINT64_MAX ? 0 : next_ + 1;
+    return r;
+  }
+};
+template<class P> struct less {
+  constexpr bool operator()(const P& a, const P& b) const noexcept(noexcept(a < b)) { return a < b; }
+};
+template<class T, class P, std::size_t N, std::size_t D = 4, bool Stable = true,
+         class Compare = less<P>, class Counter = std::uint64_t>
+class static_indexed_heap {
+public:
+  class handle_type {
+    friend class static_indexed_heap;
+    std::uint64_t owner_, generation_;
+    std::size_t slot_;
+    ownership_domain* domain_;
+    handle_type(std::uint64_t o, std::uint64_t g, std::size_t s, ownership_domain* d) noexcept
+      : owner_(o), generation_(g), slot_(s), domain_(d) {}
+  public:
+    handle_type() noexcept : owner_(0), generation_(0), slot_(N), domain_(nullptr) {}
+  };
+private:
+  struct slot { T value; P priority; Counter generation, sequence; std::size_t position; };
+  std::array<slot, N> slots_;
+  std::array<std::size_t, N> order_, free_;
+  std::size_t size_, free_count_;
+  std::uint64_t owner_;
+  ownership_domain* domain_;
+  Counter sequence_;
+  static constexpr auto counter_max = static_cast<Counter>(-1);
+  Compare compare_;
+  bool before(std::size_t a, std::size_t b) const noexcept {
+    if (compare_(slots_[a].priority, slots_[b].priority)) return true;
+    if constexpr (Stable) return !compare_(slots_[b].priority, slots_[a].priority) && slots_[a].sequence < slots_[b].sequence;
+    return false;
+  }
+  void exchange(std::size_t a, std::size_t b) noexcept {
+    const auto t = order_[a]; order_[a] = order_[b]; order_[b] = t;
+    slots_[order_[a]].position = a; slots_[order_[b]].position = b;
+  }
+  void up(std::size_t i) noexcept {
+    while (i > 0) { const auto p = (i - 1) / D; if (!before(order_[i], order_[p])) break; exchange(i, p); i = p; }
+  }
+  void down(std::size_t i) noexcept {
+    while (i < size_) {
+      const auto first = i * D + 1; if (first >= size_) break;
+      auto best = first;
+      const auto count = (size_ - first < D) ? size_ - first : D;
+      for (std::size_t k = 1; k < count; ++k) if (before(order_[first + k], order_[best])) best = first + k;
+      if (!before(order_[best], order_[i])) break;
+      exchange(i, best); i = best;
+    }
+  }
+  void repair(std::size_t i) noexcept { if (i > 0 && before(order_[i], order_[(i - 1) / D])) up(i); else down(i); }
+public:
+  explicit static_indexed_heap(ownership_domain& od) noexcept
+    : slots_(), order_(), free_(), size_(0), free_count_(N), owner_(od.acquire()), domain_(&od), sequence_(0), compare_() {
+    for (std::size_t i = 0; i < N; ++i) { free_[i] = N - 1 - i; slots_[i].generation = 1; slots_[i].position = N; }
+  }
+  [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+  [[nodiscard]] bool full() const noexcept { return size_ == N; }
+  [[nodiscard]] bool contains(handle_type h) const noexcept {
+    return owner_ != 0 && h.domain_ == domain_ && h.owner_ == owner_ && h.slot_ < N &&
+           slots_[h.slot_].position < N && slots_[h.slot_].generation == h.generation_;
+  }
+  status try_push(T value, P priority, handle_type& out) noexcept {
+    if (owner_ == 0) return status::invalid_owner;
+    if (full()) return status::full;
+    if constexpr (Stable) { if (sequence_ == counter_max) return status::counter_exhausted; }
+    auto s = free_[--free_count_];
+    slots_[s].value = value; slots_[s].priority = priority; slots_[s].sequence = sequence_;
+    if constexpr (Stable) ++sequence_;
+    slots_[s].position = size_; order_[size_++] = s; up(size_ - 1);
+    out = handle_type(owner_, slots_[s].generation, s, domain_);
+    return status::ok;
+  }
+  status try_peek(T& value, P& priority) const noexcept {
+    if (empty()) return status::empty;
+    value = slots_[order_[0]].value; priority = slots_[order_[0]].priority;
+    return status::ok;
+  }
+  status try_erase(handle_type h) noexcept {
+    if (!contains(h)) return status::invalid_handle;
+    slot& s = slots_[h.slot_];
+    if (s.generation == counter_max) return status::counter_exhausted;
+    const auto i = s.position; --size_;
+    if (i < size_) { order_[i] = order_[size_]; slots_[order_[i]].position = i; repair(i); }
+    s.position = N; ++s.generation; free_[free_count_++] = h.slot_;
+    return status::ok;
+  }
+  status try_pop(T& value, P& priority) noexcept {
+    if (empty()) return status::empty;
+    const auto s = order_[0];
+    if (slots_[s].generation == counter_max) return status::counter_exhausted;
+    const T v = slots_[s].value; const P p = slots_[s].priority;
+    const status r = try_erase(handle_type(owner_, slots_[s].generation, s, domain_));
+    if (r == status::ok) { value = v; priority = p; }
+    return r;
+  }
+  status try_clear() noexcept {
+    while (size_ > 0) { auto s = order_[--size_]; ++slots_[s].generation; slots_[s].position = N; free_[free_count_++] = s; }
+    return status::ok;
+  }
+};
+} // namespace heapforge
 
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -358,6 +477,7 @@ struct Prop {
 enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
 
 struct H {
+    using TimerHeap = heapforge::static_indexed_heap<H*, uint64_t, 4096, 4, true>;
     int kind = HK_SIG;
     int32_t a = 0;      // scope / sig / arr index
     int64_t b = 0;      // word element index or range value
@@ -367,6 +487,7 @@ struct H {
     // callback
     s_cb_data cb{}; s_vpi_time cbt{}; s_vpi_value cbv{}; bool active = true; uint64_t fire = 0;
     std::vector<uint64_t> snap; uint32_t seq = 0; vpiHandle obj_user = nullptr;
+    TimerHeap::handle_type heap_h{}; bool in_heap = false;
 };
 
 struct Runtime {
@@ -386,6 +507,8 @@ struct Runtime {
     std::unordered_map<H*, std::unique_ptr<H>> dyn;
     std::unordered_set<const H*> canon;
     std::vector<H*> cbs;
+    heapforge::ownership_domain timer_domain;
+    H::TimerHeap timer_heap{timer_domain};
     struct Pend { View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
     std::vector<Pend> pending;
     std::string err, sbuf;
@@ -408,7 +531,7 @@ struct Runtime {
     }
     void detach(const void* who) {
         if (owner != who) return;
-        owner = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear();
+        owner = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
         sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
@@ -988,6 +1111,10 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
     if (data->reason == cbAfterDelay) {
         if (!data->time) { set_err("cbAfterDelay requires a delay"); rt.dyn.erase(h); return nullptr; }
         h->fire = rt.now() + ((static_cast<uint64_t>(data->time->high) << 32) | data->time->low);
+        if (rt.timer_heap.try_push(h, h->fire, h->heap_h) == heapforge::status::ok) {
+            h->in_heap = true;
+            return reinterpret_cast<vpiHandle>(h);
+        }
     }
     if (data->reason == cbValueChange) { View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn); }
     rt.cbs.push_back(h);
@@ -999,7 +1126,12 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_remove_cb(vpiHandle object) {
     H* h = rt.find(object);
     if (!h || h->kind != HK_CB) { set_err("callback handle required"); return 0; }
     h->active = false;
-    rt.cbs.erase(std::remove(rt.cbs.begin(), rt.cbs.end(), h), rt.cbs.end());
+    if (h->in_heap) {
+        static_cast<void>(rt.timer_heap.try_erase(h->heap_h));
+        h->in_heap = false;
+    } else {
+        rt.cbs.erase(std::remove(rt.cbs.begin(), rt.cbs.end(), h), rt.cbs.end());
+    }
     rt.dyn.erase(h);
     return 1;
 }
@@ -1162,9 +1294,16 @@ struct VerilatedVpi {
     }
     static void callTimedCbs() {
         using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        const uint64_t now = rt.now();
         std::vector<H*> due;
-        for (H* h : rt.cbs) if (h->active && h->cb.reason == cbAfterDelay && h->fire <= rt.now()) due.push_back(h);
-        std::sort(due.begin(), due.end(), [](H* a, H* b) { return a->fire != b->fire ? a->fire < b->fire : a->seq < b->seq; });
+        H* th = nullptr; uint64_t td = 0;
+        while (rt.timer_heap.try_peek(th, td) == heapforge::status::ok && td <= now) {
+            if (rt.timer_heap.try_pop(th, td) != heapforge::status::ok) break;
+            if (th) { th->in_heap = false; if (th->active) due.push_back(th); }
+        }
+        bool any_overflow = false;
+        for (H* h : rt.cbs) if (h->active && h->cb.reason == cbAfterDelay && h->fire <= now) { due.push_back(h); any_overflow = true; }
+        if (any_overflow) std::sort(due.begin(), due.end(), [](H* a, H* b) { return a->fire != b->fire ? a->fire < b->fire : a->seq < b->seq; });
         for (H* h : due) { if (!rt.dyn.count(h) || !h->active) continue; h->active = false; invoke_cb(h); }
         sweep();
     }
@@ -1187,6 +1326,8 @@ struct VerilatedVpi {
     static uint64_t cbNextDeadline() {
         using namespace vsim_rt; Runtime& rt = Runtime::instance();
         uint64_t best = std::numeric_limits<uint64_t>::max();
+        H* th = nullptr; uint64_t td = 0;
+        if (rt.timer_heap.try_peek(th, td) == heapforge::status::ok) best = td;
         for (H* h : rt.cbs) {
             if (!h->active) continue;
             if (h->cb.reason == cbAfterDelay) best = std::min(best, h->fire);
