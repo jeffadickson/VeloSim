@@ -23,101 +23,8 @@
 #define VS_VPI_EXPORT __attribute__((visibility("default")))
 #endif
 
-#ifndef VPI_USER_H
-#define VPI_USER_H
-typedef int32_t PLI_INT32;
-typedef uint32_t PLI_UINT32;
-typedef char PLI_BYTE8;
-typedef PLI_UINT32* vpiHandle;
-typedef struct t_vpi_time { PLI_INT32 type; PLI_UINT32 high, low; double real; } s_vpi_time, *p_vpi_time;
-typedef struct t_vpi_vecval { PLI_INT32 aval, bval; } s_vpi_vecval, *p_vpi_vecval;
-struct t_vpi_strengthval;
-typedef struct t_vpi_value {
-    PLI_INT32 format;
-    union { PLI_BYTE8* str; PLI_INT32 scalar; PLI_INT32 integer; double real; p_vpi_time time; p_vpi_vecval vector; struct t_vpi_strengthval* strength; PLI_BYTE8* misc; } value;
-} s_vpi_value, *p_vpi_value;
-typedef struct t_cb_data { PLI_INT32 reason; PLI_INT32 (*cb_rtn)(struct t_cb_data*); vpiHandle obj; p_vpi_time time; p_vpi_value value; PLI_INT32 index; PLI_BYTE8* user_data; } s_cb_data, *p_cb_data;
-typedef struct t_vpi_error_info { PLI_INT32 state, level; PLI_BYTE8 *message, *product, *code, *file; PLI_INT32 line; } s_vpi_error_info, *p_vpi_error_info;
-typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8** argv; PLI_BYTE8 *product, *version; } s_vpi_vlog_info, *p_vpi_vlog_info;
-#define vpiType 1
-#define vpiName 2
-#define vpiFullName 3
-#define vpiSize 4
-#define vpiFile 5
-#define vpiTopModule 7
-#define vpiDefName 9
-#define vpiTimePrecision 12
-#define vpiDefFile 15
-#define vpiScalar 17
-#define vpiVector 18
-#define vpiDirection 20
-#define vpiSigned 65
-#define vpiLeftRange 79
-#define vpiLowConn 80
-#define vpiRightRange 83
-#define vpiRange 83
-#define vpiGenScope 134
-#define vpiPackage 600
-#define vpiRegArray 116
-#define vpiNetArray 114
-#define vpiIntegerVar 25
-#define vpiRealVar 47
-#define vpiStringVar 616
-#define vpiAutomatic 50
-#define vpiScope 84
-#define vpiIterator 27
-#define vpiMemory 29
-#define vpiMemoryWord 30
-#define vpiModule 32
-#define vpiNamedBegin 33
-#define vpiNet 36
-#define vpiParameter 41
-#define vpiPort 44
-#define vpiReg 48
-#define vpiCallback 107
-#define vpiConstant 7
-#define vpiConstType 720
-#define vpiDecConst 1
-#define vpiRealConst 2
-#define vpiBinaryConst 3
-#define vpiOctConst 4
-#define vpiHexConst 5
-#define vpiStringConst 6
-#define vpiIntConst 7
-#define vpiInput 1
-#define vpiOutput 2
-#define vpiInout 3
-#define vpiNoDirection 5
-#define vpiBinStrVal 1
-#define vpiOctStrVal 2
-#define vpiDecStrVal 3
-#define vpiHexStrVal 4
-#define vpiScalarVal 5
-#define vpiIntVal 6
-#define vpiVectorVal 9
-#define vpiSuppressVal 13
-#define vpiNoDelay 1
-#define vpiInertialDelay 2
-#define vpiForceFlag 5
-#define vpiReleaseFlag 6
-#define vpi0 0
-#define vpi1 1
-#define vpiZ 2
-#define vpiX 3
-#define vpiScaledRealTime 1
-#define vpiSimTime 2
-#define vpiSuppressTime 3
-#define vpiRun 3
-#define vpiError 3
-#define vpiFinish 67
-#define cbValueChange 1
-#define cbReadWriteSynch 6
-#define cbReadOnlySynch 7
-#define cbNextSimTime 8
-#define cbAfterDelay 9
-#define cbStartOfSimulation 11
-#define cbEndOfSimulation 12
-#endif
+#include "velosim_vpi_decls.h"
+
 
 // ---------------------------------------------------------------------------------------------------------------
 // Verilated context
@@ -235,9 +142,16 @@ inline void v_read_ab(const View& v, uint64_t* a, uint64_t* b) {
     if (!v.b_ptr) { v_read(v, a); for (uint32_t i = 0; i < n; ++i) b[i] = 0; return; }
     std::memcpy(a, v.ptr, n * 8u); std::memcpy(b, v.b_ptr, n * 8u);
 }
+// Small fixed-size plane buffers keep common (<= 512-bit) accesses off the heap.
+struct Planes {
+    uint64_t sa[8] = {}, sb[8] = {};
+    std::vector<uint64_t> ha, hb;
+    uint64_t* a; uint64_t* b;
+    explicit Planes(uint32_t n) { if (n <= 8) { a = sa; b = sb; } else { ha.assign(n, 0); hb.assign(n, 0); a = ha.data(); b = hb.data(); } }
+};
 inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
     const uint32_t n = nwords(v.width);
-    if (!v.b_ptr) { std::vector<uint64_t> t(n); for (uint32_t i = 0; i < n; ++i) t[i] = a[i] & ~b[i]; v_write(v, t.data()); return; }
+    if (!v.b_ptr) { Planes t(n); for (uint32_t i = 0; i < n; ++i) t.a[i] = a[i] & ~b[i]; v_write(v, t.a); return; }
     const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
     uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
     for (uint32_t i = 0; i < n; ++i) { pa[i] = a[i]; pb[i] = b[i]; }
@@ -283,7 +197,11 @@ struct Runtime {
     uint32_t cb_seq = 0;
     s_vpi_error_info einfo{};
 
+    // Referencing every exported entry point from code that always runs keeps the linker from dropping them,
+    // so a host (e.g. a native VPI client) can find them with GetProcAddress/dlsym on the executable.
+    static void keep_exports();
     void attach(VerilatedContext* c, std::function<void()> ev, const void* who, const char* prod) {
+        keep_exports();
         if (owner && owner != who) detach(owner);
         ctx = c ? c : Verilated::defaultContextp();
         eval_fn = std::move(ev);
@@ -409,21 +327,22 @@ inline std::string fmt_dec(const std::vector<uint64_t>& in, uint32_t width, bool
 inline void get_value(const View& v, p_vpi_value val) {
     Runtime& rt = Runtime::instance();
     const uint32_t n = nwords(v.width);
-    std::vector<uint64_t> a(n), b(n);
-    v_read_ab(v, a.data(), b.data());
+    Planes P(n);
+    uint64_t* const a = P.a; uint64_t* const b = P.b;
+    v_read_ab(v, a, b);
     switch (val->format) {
         case vpiBinStrVal: {
             rt.sbuf.assign(v.width, '0');
-            for (uint32_t i = 0; i < v.width; ++i) rt.sbuf[v.width - 1 - i] = ab_char(bit_of(a.data(), i), bit_of(b.data(), i));
+            for (uint32_t i = 0; i < v.width; ++i) rt.sbuf[v.width - 1 - i] = ab_char(bit_of(a, i), bit_of(b, i));
             val->value.str = rt.sbuf.data(); break;
         }
-        case vpiOctStrVal: rt.sbuf = fmt_radix(a.data(), b.data(), v.width, 3); val->value.str = rt.sbuf.data(); break;
-        case vpiHexStrVal: rt.sbuf = fmt_radix(a.data(), b.data(), v.width, 4); val->value.str = rt.sbuf.data(); break;
+        case vpiOctStrVal: rt.sbuf = fmt_radix(a, b, v.width, 3); val->value.str = rt.sbuf.data(); break;
+        case vpiHexStrVal: rt.sbuf = fmt_radix(a, b, v.width, 4); val->value.str = rt.sbuf.data(); break;
         case vpiDecStrVal: {
             uint32_t nx = 0, nz = 0;
-            for (uint32_t i = 0; i < v.width; ++i) if (bit_of(b.data(), i)) { if (bit_of(a.data(), i)) ++nx; else ++nz; }
+            for (uint32_t i = 0; i < v.width; ++i) if (bit_of(b, i)) { if (bit_of(a, i)) ++nx; else ++nz; }
             if (nx + nz) rt.sbuf = (nx + nz == v.width) ? (nz == 0 ? "x" : nx == 0 ? "z" : "X") : (nx ? "X" : "Z");
-            else rt.sbuf = fmt_dec(a, v.width, v.sgn);
+            else rt.sbuf = fmt_dec(std::vector<uint64_t>(a, a + n), v.width, v.sgn);
             val->value.str = rt.sbuf.data(); break;
         }
         case vpiIntVal: {
@@ -450,7 +369,9 @@ inline int digit_of(char c) { if (c >= '0' && c <= '9') return c - '0'; if (c >=
 
 inline bool put_value(const View& v, p_vpi_value val) {
     const uint32_t n = nwords(v.width);
-    std::vector<uint64_t> a(std::max<uint32_t>(n, 1u), 0), b(std::max<uint32_t>(n, 1u), 0);
+    const uint32_t nn = std::max<uint32_t>(n, 1u);
+    Planes P(nn);
+    uint64_t* const a = P.a; uint64_t* const b = P.b;
     auto setbit = [&](uint32_t pos, unsigned av, unsigned bv) {
         if (pos >= v.width) return;
         if (av) a[pos >> 6] |= 1ULL << (pos & 63);
@@ -495,19 +416,19 @@ inline bool put_value(const View& v, p_vpi_value val) {
             for (; *s; ++s) {
                 if (*s < '0' || *s > '9') { set_err("invalid decimal digit"); return false; }
                 uint64_t carry = static_cast<uint64_t>(*s - '0');
-                for (uint32_t i = 0; i < a.size(); ++i) {
+                for (uint32_t i = 0; i < nn; ++i) {
                     const uint64_t lo = (a[i] & 0xFFFFFFFFULL) * 10u + carry;
                     const uint64_t hi = (a[i] >> 32) * 10u + (lo >> 32);
                     a[i] = (hi << 32) | (lo & 0xFFFFFFFFULL); carry = hi >> 32;
                 }
             }
-            if (neg) { uint64_t carry = 1; for (uint32_t i = 0; i < a.size(); ++i) { a[i] = ~a[i] + carry; carry = (carry && a[i] == 0) ? 1 : 0; } }
+            if (neg) { uint64_t carry = 1; for (uint32_t i = 0; i < nn; ++i) { a[i] = ~a[i] + carry; carry = (carry && a[i] == 0) ? 1 : 0; } }
             break;
         }
         case vpiIntVal: {
             const int64_t x = val->value.integer;
             a[0] = static_cast<uint64_t>(x);
-            if (x < 0) for (uint32_t i = 1; i < a.size(); ++i) a[i] = ~0ULL;
+            if (x < 0) for (uint32_t i = 1; i < nn; ++i) a[i] = ~0ULL;
             break;
         }
         case vpiScalarVal: {
@@ -526,7 +447,7 @@ inline bool put_value(const View& v, p_vpi_value val) {
         }
         default: set_err("unsupported VPI deposit format"); return false;
     }
-    v_write_ab(v, a.data(), b.data());
+    v_write_ab(v, a, b);
     return true;
 }
 inline void fill_cb_value(H* h) {
@@ -616,9 +537,23 @@ inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
         if (!rt.scope_h.empty()) items.push_back(rt.scope_h[0].get());
     } else {
         H* h = rt.find(scope);
+        if (h && h->kind == HK_ARR && kind == vpiMemoryWord) {
+            const ArrDesc& ad = rt.arrs[static_cast<size_t>(h->a)];
+            for (int64_t k = 0; k < ad.depth && k < (int64_t{1} << 20); ++k) items.push_back(rt.make(HK_WORD, h->a, k));
+            if (items.empty()) return nullptr;
+            H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+            return reinterpret_cast<vpiHandle>(it);
+        }
+        if (h && h->kind == HK_SIG && kind == vpiRange) {
+            const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+            if (!sd.has_range && sd.width <= 1) return nullptr;
+            items.push_back(h);  // the signal handle answers vpiLeftRange / vpiRightRange
+            H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+            return reinterpret_cast<vpiHandle>(it);
+        }
         if (!h || h->kind != HK_SCOPE) return nullptr;
         const int32_t sc = h->a;
-        if (kind == vpiModule) { for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].parent == sc) items.push_back(rt.scope_h[i].get()); }
+        if (kind == vpiModule || kind == vpiInstance) { for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].parent == sc) items.push_back(rt.scope_h[i].get()); }
         else if (kind == vpiReg || kind == vpiNet || kind == vpiPort) {
             for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && (kind != vpiPort || rt.sigs[i].dir != 0)) items.push_back(rt.sig_h[i].get());
         } else if (kind == vpiMemory) { for (size_t i = 0; i < rt.arrs.size(); ++i) if (rt.arrs[i].scope == sc) items.push_back(rt.arr_h[i].get()); }
@@ -662,7 +597,7 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
     if (!h) { set_err("invalid handle"); return 0; }
     switch (prop) {
         case vpiType:
-            switch (h->kind) { case HK_SCOPE: return vpiModule; case HK_SIG: return rt.sigs[static_cast<size_t>(h->a)].dir ? vpiPort : vpiReg; case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
+            switch (h->kind) { case HK_SCOPE: return vpiModule; case HK_SIG: return vpiReg; case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
         case vpiConstType: return h->kind == HK_RANGE ? vpiIntConst : 0;
         case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0;
         case vpiSize:
@@ -906,6 +841,24 @@ inline VS_VPI_EXPORT int32_t velosim_fast_step_cycles(uint32_t clk_id, uint64_t 
 }
 } // extern "C"
 
+inline void vsim_rt::Runtime::keep_exports() {
+    static const void* const keep[] = {
+        reinterpret_cast<const void*>(&vpi_handle_by_name), reinterpret_cast<const void*>(&vpi_handle_by_index), reinterpret_cast<const void*>(&vpi_handle),
+        reinterpret_cast<const void*>(&vpi_iterate), reinterpret_cast<const void*>(&vpi_scan), reinterpret_cast<const void*>(&vpi_free_object),
+        reinterpret_cast<const void*>(&vpi_compare_objects), reinterpret_cast<const void*>(&vpi_get), reinterpret_cast<const void*>(&vpi_get_str),
+        reinterpret_cast<const void*>(&vpi_get_value), reinterpret_cast<const void*>(&vpi_put_value), reinterpret_cast<const void*>(&vpi_get_time),
+        reinterpret_cast<const void*>(&vpi_register_cb), reinterpret_cast<const void*>(&vpi_remove_cb), reinterpret_cast<const void*>(&vpi_chk_error),
+        reinterpret_cast<const void*>(&vpi_control), reinterpret_cast<const void*>(&vpi_printf), reinterpret_cast<const void*>(&vpi_get_vlog_info),
+        reinterpret_cast<const void*>(&velosim_fast_abi_version), reinterpret_cast<const void*>(&velosim_fast_signal_count),
+        reinterpret_cast<const void*>(&velosim_fast_find), reinterpret_cast<const void*>(&velosim_fast_info), reinterpret_cast<const void*>(&velosim_fast_read_u64),
+        reinterpret_cast<const void*>(&velosim_fast_write_u64), reinterpret_cast<const void*>(&velosim_fast_read_batch_u32),
+        reinterpret_cast<const void*>(&velosim_fast_write_batch_u32), reinterpret_cast<const void*>(&velosim_fast_read_planes),
+        reinterpret_cast<const void*>(&velosim_fast_write_planes), reinterpret_cast<const void*>(&velosim_fast_eval),
+        reinterpret_cast<const void*>(&velosim_fast_step_cycles)};
+    static const void* const* volatile sink = keep;
+    (void)sink;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // VerilatedVpi: callback dispatch used by Verilator-style simulation loops
 // ---------------------------------------------------------------------------------------------------------------
@@ -946,7 +899,11 @@ struct VerilatedVpi {
     static uint64_t cbNextDeadline() {
         using namespace vsim_rt; Runtime& rt = Runtime::instance();
         uint64_t best = std::numeric_limits<uint64_t>::max();
-        for (H* h : rt.cbs) if (h->active && h->cb.reason == cbAfterDelay) best = std::min(best, h->fire);
+        for (H* h : rt.cbs) {
+            if (!h->active) continue;
+            if (h->cb.reason == cbAfterDelay) best = std::min(best, h->fire);
+            else if (h->cb.reason == cbNextSimTime) best = std::min(best, rt.now() + 1);
+        }
         return best;
     }
     static void doInertialPuts() {

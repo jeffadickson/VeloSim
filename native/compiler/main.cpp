@@ -38,6 +38,12 @@ const unsigned char kRuntimeHpp[] = {
 const unsigned char kLvHpp[] = {
 #include "velosim_lv_data.inc"
     0x00};
+const unsigned char kVpiDeclsH[] = {
+#include "velosim_vpi_decls_data.inc"
+    0x00};
+const unsigned char kStbMainCpp[] = {
+#include "velosim_stb_main_data.inc"
+    0x00};
 
 namespace fs = std::filesystem;
 
@@ -63,6 +69,8 @@ void usage() {
                  "  --class-name <n> | --prefix <n>   Model class name (default V<top>)\n"
                  "  --cc --exe --build        Verilator-style flow: write V<top>.h, then compile the given C++ sources\n"
                  "  --vpi --public --trace --trace-fst --verilator-compat\n"
+                 "  --sharptestbench          Also build the SharpTestBench native-host driver (implies --cc --exe --build --vpi, product \"Verilator (VeloSim)\")\n"
+                 "  --version | -V\n"
                  "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
@@ -206,7 +214,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> hdl_files, cpp_files, incs, defs, undefs;
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
-    bool single_unit = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
+    bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     uint32_t threads = 1;
     int opt_level = 2;
     LanguageVersion lang = LanguageVersion::V1800_2017;
@@ -223,6 +231,8 @@ int main(int argc, char** argv) {
         const std::string& a = args[i];
         auto val_of = [&](const char* prefix) { return a.substr(std::string_view(prefix).size()); };
         if (a == "-h" || a == "--help") { usage(); return 0; }
+        else if (a == "--version" || a == "-V") { std::cout << "VeloSim velosim_cc 1.0 (Verilator-compatible)\n"; return 0; }
+        else if (a == "--sharptestbench" || a == "--stb-main") { stb = true; cc = exe = build = vpi = vcompat_flag = true; }
         else if (a == "--top" || a == "--top-module") top = need(i, a.c_str());
         else if (a.rfind("--top=", 0) == 0) top = val_of("--top=");
         else if (a.rfind("--top-module=", 0) == 0) top = val_of("--top-module=");
@@ -383,6 +393,10 @@ int main(int argc, char** argv) {
 
     std::string result_path;
     std::string include_dir;
+    if (stb) {
+        // The SharpTestBench driver is compiled together with the model; it expects the Verilator-style "Vtop" class.
+        if (r.class_name != "Vtop") std::cerr << "velosim_cc: note: --sharptestbench expects --prefix Vtop (class is " << r.class_name << ")\n";
+    }
     try {
         if (compat) {
             fs::path dir = out_dir.empty() ? fs::path(".") : fs::path(out_dir);
@@ -394,8 +408,16 @@ int main(int argc, char** argv) {
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
             if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
-            for (const char* shim : {"verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_fst_c.h", "verilated_threads.h", "vpi_user.h"})
+            write_text(dir / "velosim_vpi_decls.h", std::string(reinterpret_cast<const char*>(kVpiDeclsH), sizeof(kVpiDeclsH) - 1));
+            for (const char* shim : {"verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_fst_c.h", "verilated_threads.h"})
                 write_text(dir / shim, "#pragma once\n#include \"velosim_verilated.hpp\"\n");
+            // vpi_user.h / sv_vpi_user.h are declaration-only, like a real simulator install, so a separate host library can include them.
+            for (const char* shim : {"vpi_user.h", "sv_vpi_user.h"})
+                write_text(dir / shim, "#pragma once\n#include \"velosim_vpi_decls.h\"\n");
+            if (stb) {
+                write_text(dir / "velosim_stb_main.cpp", std::string(reinterpret_cast<const char*>(kStbMainCpp), sizeof(kStbMainCpp) - 1));
+                cpp_files.push_back((dir / "velosim_stb_main.cpp").string());
+            }
             result_path = (dir / (cls + ".h")).string();
         } else {
             fs::path path = header_out.empty() ? fs::path(out_dir.empty() ? "." : out_dir) / (r.class_name + ".hpp") : fs::path(header_out);
