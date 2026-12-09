@@ -100,7 +100,7 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
@@ -386,7 +386,7 @@ struct Runtime {
     std::unordered_map<H*, std::unique_ptr<H>> dyn;
     std::unordered_set<const H*> canon;
     std::vector<H*> cbs;
-    struct Pend { View v; std::vector<uint64_t> a, b; };
+    struct Pend { View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
     std::vector<Pend> pending;
     std::string err, sbuf;
     std::vector<s_vpi_vecval> vbuf;
@@ -783,12 +783,12 @@ inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
         }
         if (!h || h->kind != HK_SCOPE) return nullptr;
         const int32_t sc = h->a;
-        if (kind == vpiModule || kind == vpiInstance) { for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].parent == sc) items.push_back(rt.scope_h[i].get()); }
-        else if (kind == vpiReg || kind == vpiNet || kind == vpiPort) {
+        if (kind == vpiModule || kind == vpiInstance || kind == 92) { for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].parent == sc) items.push_back(rt.scope_h[i].get()); }
+        else if (kind == vpiReg || kind == vpiNet || kind == vpiPort || kind == 100) {
             for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && !rt.sigs[i].is_param && (kind != vpiPort || rt.sigs[i].dir != 0)) items.push_back(rt.sig_h[i].get());
         } else if (kind == vpiParameter) {
             for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && rt.sigs[i].is_param) items.push_back(rt.sig_h[i].get());
-        } else if (kind == vpiMemory) { for (size_t i = 0; i < rt.arrs.size(); ++i) if (rt.arrs[i].scope == sc) items.push_back(rt.arr_h[i].get()); }
+        } else if (kind == vpiMemory || kind == 116) { for (size_t i = 0; i < rt.arrs.size(); ++i) if (rt.arrs[i].scope == sc) items.push_back(rt.arr_h[i].get()); }
         else return nullptr;
     }
     if (items.empty()) return nullptr;
@@ -877,6 +877,7 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
     if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
     if (h->kind != HK_SIG && h->kind != HK_WORD) { set_err("signal handle required"); return; }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) { uint64_t bits = v_read64(rt.view(h)); double d; std::memcpy(&d, &bits, 8); value->value.real = d; return; }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2 && rt.sigs[static_cast<size_t>(h->a)].has_str && value->format == vpiStringVal) { rt.sbuf = rt.sigs[static_cast<size_t>(h->a)].str_val; value->value.str = rt.sbuf.data(); return; }
     get_value(rt.view(h), value);
 }
 
@@ -894,7 +895,10 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         v_write(v, &bits); return nullptr;
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
-    if (flags == vpiReleaseFlag) return nullptr;
+    if (flags == vpiReleaseFlag) {
+        if (h->kind == HK_SIG) rt.sigs[static_cast<size_t>(h->a)].forced = false;
+        return nullptr;
+    }
     if (flags == vpiInertialDelay) {
         // Parse into scratch planes so errors surface now; the words are committed by VerilatedVpi::doInertialPuts().
         const uint32_t n = nwords(v.width);
@@ -902,10 +906,34 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         View sv; sv.ptr = pd.a.data(); sv.b_ptr = pd.b.data(); sv.width = v.width; sv.sgn = v.sgn;
         if (!put_value(sv, value)) return nullptr;
         pd.v = v;
+        if (h->kind == HK_SIG) {
+            pd.sig_idx = h->a;
+            if (rt.sigs[static_cast<size_t>(h->a)].kind == 2 && value->format == vpiStringVal && value->value.str) {
+                pd.str_val = value->value.str;
+                pd.has_str = true;
+            }
+        }
         rt.pending.push_back(std::move(pd));
         return nullptr;
     }
     if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
+    if (h->kind == HK_SIG) {
+        SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+        if (flags == vpiNoDelay && sd.forced) return nullptr;
+        if (sd.kind == 2 && value->format == vpiStringVal && value->value.str) {
+            sd.str_val = value->value.str;
+            sd.has_str = true;
+        }
+        if (flags == vpiForceFlag) {
+            const uint32_t n = nwords(v.width);
+            sd.force_a.assign(n + 1, 0); sd.force_b.assign(n + 1, 0);
+            View sv; sv.ptr = sd.force_a.data(); sv.b_ptr = sd.force_b.data(); sv.width = v.width; sv.sgn = v.sgn;
+            if (!put_value(sv, value)) return nullptr;
+            sd.forced = true;
+            v_write_ab(v, sd.force_a.data(), sd.force_b.data());
+            return nullptr;
+        }
+    }
     put_value(v, value);
     return nullptr;
 }
@@ -1149,7 +1177,20 @@ struct VerilatedVpi {
     static void doInertialPuts() {
         using namespace vsim_rt; Runtime& rt = Runtime::instance();
         auto q = std::move(rt.pending); rt.pending.clear();
-        for (auto& p : q) v_write_ab(p.v, p.a.data(), p.b.data());
+        for (auto& p : q) {
+            if (p.sig_idx >= 0 && static_cast<size_t>(p.sig_idx) < rt.sigs.size()) {
+                SigDesc& sd = rt.sigs[static_cast<size_t>(p.sig_idx)];
+                if (sd.forced) continue;
+                if (p.has_str) { sd.str_val = p.str_val; sd.has_str = true; }
+            }
+            v_write_ab(p.v, p.a.data(), p.b.data());
+        }
+        for (auto& sd : rt.sigs) {
+            if (sd.forced && sd.ptr && !sd.force_a.empty()) {
+                View fv{sd.ptr, sd.width, sd.sgn, sd.b_ptr, sd.dirty_w};
+                v_write_ab(fv, sd.force_a.data(), sd.force_b.data());
+            }
+        }
     }
 private:
     static void sweep() {

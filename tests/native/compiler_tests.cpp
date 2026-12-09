@@ -240,6 +240,54 @@ void sva_assertions() {
     CHECK(!bad.ok(), "unsupported SVA construct is rejected explicitly");
 }
 
+void sv_oop_and_containers() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    auto r = emit_text(R"SV(
+class Base;
+  int x;
+  function new(int v);
+    this.x = v;
+  endfunction
+  virtual function int get();
+    return x;
+  endfunction
+endclass
+
+class Derived extends Base;
+  int y;
+  function new(int a, int b);
+    super.new(a);
+    y = b;
+  endfunction
+  virtual function int get();
+    return super.get() + y;
+  endfunction
+endclass
+
+module top(output logic [31:0] out_v);
+  Derived d;
+  int q[$];
+  int dyn[];
+  int m[int];
+  initial begin
+    d = new(10, 32);
+    q.push_back(d.get());
+    dyn = new[4];
+    dyn[0] = q.pop_front();
+    m[7] = dyn[0];
+    out_v = m[7];
+  end
+endmodule
+)SV", "top", o);
+    CHECK(r.ok(), "SV OOP + containers design emits");
+    CHECK(contains(r.header_source, "struct cls_0_Base"), "Base class struct emitted");
+    CHECK(contains(r.header_source, ": public cls_0_Base"), "Derived inherits from Base");
+    CHECK(contains(r.header_source, "std::make_shared<cls_1_Derived>()"), "new() emits make_shared");
+    CHECK(contains(r.header_source, "std::deque<"), "queue emits std::deque");
+    CHECK(contains(r.header_source, "std::map<int64_t,"), "assoc array emits std::map");
+}
+
 int main() {    counter();
     signed_fir();
     functions_arrays();
@@ -250,6 +298,7 @@ int main() {    counter();
     png_axi_if_present();
     verilator_compat_and_vpi();
     sva_assertions();
+    sv_oop_and_containers();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

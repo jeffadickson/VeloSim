@@ -33,6 +33,8 @@ using V = UhdmVpi;
 
 constexpr uint32_t kMaxWidth = 65536;
 
+struct Cls;
+
 struct Sig {
     int id = 0;
     std::string cpp;    // access path (rewritten to R<k>.name for NBA-struct members)
@@ -49,7 +51,8 @@ struct Sig {
     int dir = 0; // 0 internal, 1 input, 2 output, 3 inout
     int32_t left_range = 0, right_range = 0;
     bool has_range = false;
-    int vkind = 0; // 1 = real (IEEE double bits), 2 = string (packed ASCII)
+    int vkind = 0; // 1 = real (IEEE double bits), 2 = string (packed ASCII), 3 = class handle
+    Cls* cls = nullptr; // non-null when vkind == 3
     bool is_2state = false; // declared bit/int/byte-like (never X/Z)
 };
 
@@ -61,6 +64,9 @@ struct Arr {
     int64_t lo = 0;
     int64_t left = 0, right = 0; // declared range
     int64_t depth = 0;
+    int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
+    bool assoc_str_key = false;
+    Cls* elem_cls = nullptr;
     bool nba = false;
     std::string sv_name;
     int scope_idx = 0;
@@ -78,6 +84,10 @@ struct Fn {
     uint32_t rw = 1;
     bool rsgn = false;
     bool is_task = false;
+    bool is_virtual = false;
+    bool is_ctor = false;
+    Cls* owner_cls = nullptr;
+    Cls* ret_cls = nullptr;
     std::vector<Sig*> params;
     std::vector<int> param_dirs; // 1=in, 2=out, 3=inout
     std::vector<Sig*> locals;
@@ -86,6 +96,33 @@ struct Fn {
     bool generated = false;
     bool in_progress = false;
     RW rwset;
+};
+
+struct Cls {
+    int id = 0;
+    std::string sv_name;
+    std::string cpp;
+    Node* node = nullptr;
+    Cls* base = nullptr;
+    std::vector<Sig*> fields;
+    std::vector<Arr*> arr_fields;
+    std::vector<Fn*> methods;
+    Fn* ctor = nullptr;
+    std::unordered_map<std::string, Sig*> field_map;
+    std::unordered_map<std::string, Arr*> arr_field_map;
+    std::unordered_map<std::string, Fn*> method_map;
+    Sig* find_field(const std::string& n) const {
+        if (auto it = field_map.find(n); it != field_map.end()) return it->second;
+        return base ? base->find_field(n) : nullptr;
+    }
+    Arr* find_arr_field(const std::string& n) const {
+        if (auto it = arr_field_map.find(n); it != arr_field_map.end()) return it->second;
+        return base ? base->find_arr_field(n) : nullptr;
+    }
+    Fn* find_method(const std::string& n) const {
+        if (auto it = method_map.find(n); it != method_map.end()) return it->second;
+        return base ? base->find_method(n) : nullptr;
+    }
 };
 
 struct Ref {
@@ -243,11 +280,17 @@ protected:
     std::vector<std::unique_ptr<Sig>> sigs_;
     std::vector<std::unique_ptr<Arr>> arrs_;
     std::vector<std::unique_ptr<Fn>> fns_;
+    std::vector<std::unique_ptr<Cls>> classes_;
     std::vector<Sig*> top_ports_;
     std::unordered_map<const Node*, Sig*> sig_by_node_;
     std::unordered_map<const Node*, Arr*> arr_by_node_;
     std::unordered_map<const Node*, Fn*> fn_by_node_;
+    std::unordered_map<const Node*, Cls*> cls_by_node_;
+    std::unordered_map<std::string, Cls*> cls_by_name_;
     std::unordered_map<std::string, Fn*> pkg_fns_;
+    Cls* cur_cls_ = nullptr;
+    bool any_oop_ = false;
+    bool any_container_ = false;
     std::unordered_map<const Node*, std::unordered_map<std::string, Ref>> scope_names_;
     std::unordered_map<const Node*, std::unordered_map<std::string, Node*>> child_scopes_;
     Node* top_node_ = nullptr;
@@ -356,6 +399,123 @@ protected:
         }
     }
 
+    Cls* resolve_class_of_var(const Node* v) const {
+        if (!v) return nullptr;
+        Node* ts = unwrap_ts(ref1(v, "Typespec"));
+        if (!ts) return nullptr;
+        if (ts->object_type() == OT::ClassTypespec) {
+            if (Node* cd = ref1(ts, "Class_defn")) {
+                if (auto it = cls_by_node_.find(cd); it != cls_by_node_.end()) return it->second;
+            }
+            if (auto it = cls_by_name_.find(ts->name()); it != cls_by_name_.end()) return it->second;
+        }
+        return nullptr;
+    }
+
+    std::string sig_cpp_type(const Sig* s, bool storage = false) const {
+        if (s && s->vkind == 3 && s->cls) return "std::shared_ptr<" + s->cls->cpp + ">";
+        return storage ? stype(s ? s->w : 1) : ty(s ? s->w : 1);
+    }
+
+    std::string arr_elem_cpp_type(const Arr* a) const {
+        if (a && a->elem_cls) return "std::shared_ptr<" + a->elem_cls->cpp + ">";
+        return stype(a ? a->ew : 1);
+    }
+
+    void collect_classes(Node* design) {
+        if (!design) return;
+        auto cds = lst(design, "AllClasses");
+        if (cds.empty()) return;
+        any_oop_ = true;
+        // Pass 1: create Cls descriptors
+        for (Node* cd : cds) {
+            if (!cd || cls_by_node_.count(cd)) continue;
+            auto c = std::make_unique<Cls>();
+            c->id = static_cast<int>(classes_.size());
+            c->sv_name = cd->name();
+            c->cpp = "cls_" + std::to_string(c->id) + "_" + sanitize(c->sv_name);
+            c->node = cd;
+            Cls* p = c.get();
+            classes_.push_back(std::move(c));
+            cls_by_node_[cd] = p;
+            cls_by_name_[p->sv_name] = p;
+        }
+        // Pass 2: link base classes
+        for (auto& c : classes_) {
+            if (Node* ext = ref1(c->node, "Extends")) {
+                Node* bts = unwrap_ts(ref1(ext, "Class_typespec"));
+                if (bts) {
+                    if (Node* bcd = ref1(bts, "Class_defn")) {
+                        if (auto it = cls_by_node_.find(bcd); it != cls_by_node_.end()) c->base = it->second;
+                    }
+                    if (!c->base) {
+                        if (auto it = cls_by_name_.find(bts->name()); it != cls_by_name_.end()) c->base = it->second;
+                    }
+                }
+            }
+        }
+        // Pass 3: register class properties and methods
+        for (auto& c : classes_) {
+            Cls* cp = c.get();
+            for (Node* v : lst(cp->node, "Variables")) {
+                if (!v) continue;
+                const std::string vn = v->name();
+                if (v->object_type() == OT::ArrayVar) {
+                    register_var(v, cp->node, true, nullptr);
+                    if (auto it = arr_by_node_.find(v); it != arr_by_node_.end()) {
+                        Arr* a = it->second;
+                        a->cpp = "f_" + sanitize(vn);
+                        cp->arr_fields.push_back(a);
+                        cp->arr_field_map[vn] = a;
+                    }
+                    continue;
+                }
+                int64_t sz = v->get_field_int("VpiSize");
+                if (sz <= 0) sz = 1;
+                if (sz > static_cast<int64_t>(kMaxWidth)) sz = kMaxWidth;
+                Sig* s = new_sig(v, "f_" + sanitize(vn), static_cast<uint32_t>(sz), is_signed_var(v), true);
+                s->init = ref1(v, "Expr");
+                s->sv_name = vn;
+                s->is_2state = is_2state_var(v);
+                if (v->object_type() == OT::RealVar) s->vkind = 1;
+                else if (v->object_type() == OT::StringVar) s->vkind = 2;
+                else if (v->object_type() == OT::ClassVar) {
+                    s->vkind = 3;
+                    s->cls = resolve_class_of_var(v);
+                }
+                if (extract_range(v, s->left_range, s->right_range)) s->has_range = true;
+                else if (s->w > 1) { s->left_range = static_cast<int32_t>(s->w) - 1; s->right_range = 0; s->has_range = true; }
+                Ref rf;
+                rf.sig = s;
+                scope_names_[cp->node][vn] = rf;
+                cp->fields.push_back(s);
+                cp->field_map[vn] = s;
+            }
+            for (Node* f : lst(cp->node, "Task_funcs")) {
+                register_fn(f, cp->node, false);
+                if (auto it = fn_by_node_.find(f); it != fn_by_node_.end()) {
+                    Fn* fp = it->second;
+                    fp->owner_cls = cp;
+                    fp->is_virtual = f->get_field_bool("VpiVirtual");
+                    fp->is_ctor = (f->name() == "new");
+                    if (fp->is_ctor) {
+                        fp->is_task = true;
+                        fp->cpp = "__sv_new";
+                        cp->ctor = fp;
+                    } else {
+                        fp->cpp = "m_" + sanitize(f->name());
+                    }
+                    if (!fp->is_task && ref1(f, "Return")) {
+                        Node* rv = ref1(f, "Return");
+                        if (rv->object_type() == OT::ClassVar) fp->ret_cls = resolve_class_of_var(rv);
+                    }
+                    cp->methods.push_back(fp);
+                    cp->method_map[f->name()] = fp;
+                }
+            }
+        }
+    }
+
     void register_var(Node* v, Node* scope, bool local, Fn* fn) {
         if (!v || sig_by_node_.count(v) || arr_by_node_.count(v)) return;
         const std::string name = v->name();
@@ -373,31 +533,60 @@ protected:
             }
         }
         if (v->object_type() == OT::ArrayVar) {
+            const int64_t atype = v->get_field_int("VpiArrayType");
             auto ranges = lst(v, "Ranges");
             auto elems = lst(v, "Variables");
-            if (ranges.size() != 1 || elems.empty()) {
-                err("unsupported unpacked array '" + name + "' (ranges=" + std::to_string(ranges.size()) + ")");
-                return;
-            }
-            ConstVal l = parse_const(ref1(ranges[0], "Left_expr"));
-            ConstVal r = parse_const(ref1(ranges[0], "Right_expr"));
-            if (!l.ok || !r.ok) {
-                err("non-constant array range on '" + name + "'");
+            if (elems.empty()) {
+                err("unsupported unpacked array '" + name + "' (no element type)");
                 return;
             }
             auto a = std::make_unique<Arr>();
             a->id = next_id_++;
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
-            int64_t lv = static_cast<int64_t>(l.v()), rv = static_cast<int64_t>(r.v());
-            a->left = lv; a->right = rv;
-            a->lo = std::min(lv, rv);
-            a->depth = std::max(lv, rv) - a->lo + 1;
             int64_t ew = elems[0]->get_field_int("VpiSize");
             a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew <= 0 ? 1 : ew, 1, kMaxWidth));
             if (a->ew > 64) any_wide_ = true;
             a->esgn = is_signed_var(elems[0]);
+            if (elems[0]->object_type() == OT::ClassVar) {
+                a->elem_cls = resolve_class_of_var(elems[0]);
+                any_oop_ = true;
+            }
             a->sv_name = name;
             a->scope_idx = std::max(cur_scope_idx_, 0);
+            if (atype == V::VpiDynamicArray) {
+                a->akind = 1;
+                any_container_ = true;
+            } else if (atype == V::VpiQueueArray) {
+                a->akind = 2;
+                any_container_ = true;
+            } else if (atype == V::VpiAssocArray) {
+                a->akind = 3;
+                a->assoc_str_key = (v->get_field_string("VpiDecompile") == "string");
+                any_container_ = true;
+            } else {
+                if (ranges.empty()) {
+                    err("unsupported unpacked array '" + name + "' (ranges=0)");
+                    return;
+                }
+                int64_t total_depth = 1;
+                int64_t first_lo = 0, first_l = 0, first_r = 0;
+                for (size_t ri = 0; ri < ranges.size(); ++ri) {
+                    ConstVal l = parse_const(ref1(ranges[ri], "Left_expr"));
+                    ConstVal r = parse_const(ref1(ranges[ri], "Right_expr"));
+                    if (!l.ok || !r.ok) {
+                        err("non-constant array range on '" + name + "'");
+                        return;
+                    }
+                    int64_t lv = static_cast<int64_t>(l.v()), rv = static_cast<int64_t>(r.v());
+                    int64_t lo = std::min(lv, rv);
+                    int64_t len = std::max(lv, rv) - lo + 1;
+                    if (ri == 0) { first_l = lv; first_r = rv; first_lo = lo; }
+                    total_depth *= std::max<int64_t>(1, len);
+                }
+                a->left = first_l; a->right = first_r;
+                a->lo = (ranges.size() == 1) ? first_lo : 0;
+                a->depth = total_depth;
+            }
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
@@ -421,6 +610,11 @@ protected:
         s->is_2state = is_2state_var(v);
         if (v->object_type() == OT::RealVar) s->vkind = 1;
         else if (v->object_type() == OT::StringVar) s->vkind = 2;
+        else if (v->object_type() == OT::ClassVar) {
+            s->vkind = 3;
+            s->cls = resolve_class_of_var(v);
+            any_oop_ = true;
+        }
         if (extract_range(v, s->left_range, s->right_range)) s->has_range = true;
         else if (s->w > 1) { s->left_range = static_cast<int32_t>(s->w) - 1; s->right_range = 0; s->has_range = true; }
         Ref rf;
@@ -487,6 +681,11 @@ protected:
         if (!p->is_task) {
             if (Node* rv = ref1(f, "Return")) {
                 p->ret = new_sig(rv, "_ret", p->rw, p->rsgn, true);
+                if (rv->object_type() == OT::ClassVar) {
+                    p->ret->vkind = 3;
+                    p->ret->cls = resolve_class_of_var(rv);
+                    p->ret_cls = p->ret->cls;
+                }
                 Ref r2;
                 r2.sig = p->ret;
                 scope_names_[f][name] = r2;
@@ -499,6 +698,10 @@ protected:
             int64_t w = io->get_field_int("VpiSize");
             Sig* s = new_sig(io, "a" + std::to_string(pi++), static_cast<uint32_t>(std::clamp<int64_t>(w <= 0 ? 1 : w, 1, kMaxWidth)),
                              io->get_field_bool("VpiSigned"), true);
+            if (Cls* ic = resolve_class_of_var(io)) {
+                s->vkind = 3;
+                s->cls = ic;
+            }
             p->params.push_back(s);
             p->param_dirs.push_back(dcode);
             Ref r2;
@@ -1054,9 +1257,277 @@ protected:
         return r;
     }
 
+    // ---- SV OOP & Container helpers ----
+    static bool is_null_node(const Node* n) {
+        return n && n->object_type() == OT::Constant && n->get_field_string("VpiDecompile") == "null";
+    }
+
+    Cls* infer_cls(Node* n) {
+        if (!n) return nullptr;
+        switch (n->object_type()) {
+            case OT::RefObj: {
+                if (n->name() == "this") return cur_cls_;
+                if (n->name() == "super") return cur_cls_ ? cur_cls_->base : nullptr;
+                Ref r = resolve_ref(n);
+                if (r.sig && r.sig->vkind == 3) return r.sig->cls;
+                return nullptr;
+            }
+            case OT::HierPath: {
+                auto elems = lst(n, "Path_elems");
+                if (elems.size() < 2) return nullptr;
+                Cls* c = infer_cls(elems[0]);
+                for (size_t i = 1; c && i < elems.size(); ++i) {
+                    Sig* f = c->find_field(elems[i]->name());
+                    if (!f || f->vkind != 3) return nullptr;
+                    c = f->cls;
+                }
+                return c;
+            }
+            case OT::BitSelect: {
+                Ref b = base_of(n);
+                if (b.arr && b.arr->elem_cls) return b.arr->elem_cls;
+                return nullptr;
+            }
+            case OT::FuncCall: {
+                if (Fn* f = resolve_fn(n)) return f->ret_cls;
+                return nullptr;
+            }
+            case OT::MethodFuncCall: {
+                Cls* pc = infer_cls(ref1(n, "Prefix"));
+                if (pc) {
+                    if (Fn* m = pc->find_method(n->name())) return m->ret_cls;
+                }
+                return nullptr;
+            }
+            default:
+                return nullptr;
+        }
+    }
+
+    struct ClsAccess {
+        bool ok = false;
+        std::string expr;
+        Sig* field_sig = nullptr;
+        Arr* field_arr = nullptr;
+    };
+
+    ClsAccess resolve_cls_hier(Node* n) {
+        ClsAccess out;
+        auto elems = lst(n, "Path_elems");
+        if (elems.size() < 2) return out;
+        Cls* c = infer_cls(elems[0]);
+        if (!c) return out;
+        bool is_super = (elems[0]->object_type() == OT::RefObj && elems[0]->name() == "super");
+        std::string acc = gen_cls_expr(elems[0]);
+        for (size_t i = 1; i < elems.size(); ++i) {
+            std::string fn = elems[i]->name();
+            if (Sig* f = c->find_field(fn)) {
+                if (i == 1 && is_super) acc = c->cpp + "::" + f->cpp;
+                else acc = "(" + acc + ")->" + f->cpp;
+                if (i + 1 == elems.size()) {
+                    out.ok = true;
+                    out.expr = acc;
+                    out.field_sig = f;
+                    return out;
+                }
+                if (f->vkind != 3 || !f->cls) return out;
+                c = f->cls;
+                is_super = false;
+            } else if (Arr* af = c->find_arr_field(fn)) {
+                if (i + 1 == elems.size()) {
+                    out.ok = true;
+                    out.expr = (i == 1 && is_super) ? (c->cpp + "::" + af->cpp) : ("(" + acc + ")->" + af->cpp);
+                    out.field_arr = af;
+                    return out;
+                }
+                return out;
+            } else {
+                return out;
+            }
+        }
+        return out;
+    }
+
+    std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
+        if (!n || is_null_node(n)) return "nullptr";
+        switch (n->object_type()) {
+            case OT::RefObj: {
+                if (n->name() == "this") return "this";
+                if (n->name() == "super") return "this";
+                Ref r = resolve_ref(n);
+                if (r.sig) return r.sig->cpp;
+                return "nullptr";
+            }
+            case OT::HierPath: {
+                ClsAccess ca = resolve_cls_hier(n);
+                if (ca.ok) return ca.expr;
+                return "nullptr";
+            }
+            case OT::BitSelect: {
+                Ref b = base_of(n);
+                if (b.arr && b.arr->elem_cls) {
+                    Node* idx = ref1(n, "VpiIndex");
+                    if (b.arr->akind == 0) return "vsim_ard_w(" + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                    if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + b.arr->cpp + ", " + as_i64(idx) + ")";
+                    return "vsim_map_rd(" + b.arr->cpp + ", " + as_i64(idx) + ")";
+                }
+                return "nullptr";
+            }
+            case OT::FuncCall: {
+                std::string fn = n->name();
+                auto args = lst(n, "Tf_call_args");
+                if (fn == "new" && expected_cls) {
+                    std::string al;
+                    if (expected_cls->ctor) {
+                        for (size_t i = 0; i < expected_cls->ctor->params.size(); ++i) {
+                            if (i) al += ", ";
+                            if (i < args.size()) {
+                                if (expected_cls->ctor->params[i]->vkind == 3)
+                                    al += gen_cls_expr(args[i], expected_cls->ctor->params[i]->cls);
+                                else {
+                                    SW a = self(args[i]);
+                                    uint32_t W = std::max(a.w, expected_cls->ctor->params[i]->w);
+                                    al += fit(gen(args[i], W, a.s), W, false, expected_cls->ctor->params[i]->w);
+                                }
+                            } else {
+                                al += expected_cls->ctor->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(expected_cls->ctor->params[i]->w);
+                            }
+                        }
+                    }
+                    return "[&]{ auto _o = std::make_shared<" + expected_cls->cpp + ">(); " +
+                           (expected_cls->ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
+                }
+                if (fn == "__copy_new__" && !args.empty()) {
+                    Cls* sc = expected_cls ? expected_cls : infer_cls(args[0]);
+                    if (sc) {
+                        std::string src = gen_cls_expr(args[0], sc);
+                        return "[&]{ auto _s = (" + src + "); return _s ? std::make_shared<" + sc->cpp + ">(*_s) : std::shared_ptr<" + sc->cpp + ">{}; }()";
+                    }
+                }
+                if (Fn* f = resolve_fn(n)) {
+                    gen_fn(f);
+                    std::string call = f->cpp + "(";
+                    for (size_t i = 0; i < f->params.size(); ++i) {
+                        if (i) call += ", ";
+                        if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
+                        else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
+                        else {
+                            SW a = self(args[i]);
+                            uint32_t W = std::max(a.w, f->params[i]->w);
+                            call += fit(gen(args[i], W, a.s), W, false, f->params[i]->w);
+                        }
+                    }
+                    return call + ")";
+                }
+                return "nullptr";
+            }
+            case OT::MethodFuncCall: {
+                return gen_method_call_expr(n);
+            }
+            default:
+                return "nullptr";
+        }
+    }
+
+    Arr* resolve_arr_expr(Node* n) {
+        if (!n) return nullptr;
+        if (n->object_type() == OT::RefObj) {
+            Ref r = resolve_ref(n);
+            return r.arr;
+        }
+        if (n->object_type() == OT::HierPath) {
+            ClsAccess ca = resolve_cls_hier(n);
+            if (ca.ok && ca.field_arr) return ca.field_arr;
+        }
+        return nullptr;
+    }
+
+    std::string arr_expr_cpp(Node* n) {
+        if (!n) return "";
+        if (n->object_type() == OT::RefObj) {
+            Ref r = resolve_ref(n);
+            if (r.arr) return r.arr->cpp;
+        }
+        if (n->object_type() == OT::HierPath) {
+            ClsAccess ca = resolve_cls_hier(n);
+            if (ca.ok && ca.field_arr) return ca.expr;
+        }
+        return "";
+    }
+
+    std::string gen_method_call_expr(Node* n) {
+        Node* pfx = ref1(n, "Prefix");
+        std::string mname = n->name();
+        auto args = lst(n, "Tf_call_args");
+        // 1. Class handle method call
+        if (Cls* pc = infer_cls(pfx)) {
+            bool is_super = (pfx && pfx->object_type() == OT::RefObj && pfx->name() == "super");
+            Fn* m = (mname == "new") ? pc->ctor : pc->find_method(mname);
+            std::string call;
+            if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
+            else call = "(" + gen_cls_expr(pfx) + ")->" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
+            if (m) {
+                for (size_t i = 0; i < m->params.size(); ++i) {
+                    if (i) call += ", ";
+                    if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(m->params[i]->w));
+                    else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
+                    else {
+                        SW a = self(args[i]);
+                        uint32_t W = std::max(a.w, m->params[i]->w);
+                        call += fit(gen(args[i], W, a.s), W, false, m->params[i]->w);
+                    }
+                }
+            }
+            return call + ")";
+        }
+        // 2. Dynamic / Queue / Assoc array methods
+        if (Arr* a = resolve_arr_expr(pfx)) {
+            std::string ac = arr_expr_cpp(pfx);
+            if (mname == "size" || mname == "num") {
+                if (a->akind == 0) return std::to_string(a->depth) + "ULL";
+                return "static_cast<uint64_t>(" + ac + ".size())";
+            }
+            if (mname == "pop_back") return "vsim_q_pop_back(" + ac + ")";
+            if (mname == "pop_front") return "vsim_q_pop_front(" + ac + ")";
+            if (mname == "exists" && !args.empty()) return "static_cast<uint64_t>(" + ac + ".count(" + as_i64(args[0]) + ") > 0)";
+            if (mname == "push_back" && !args.empty()) {
+                if (a->elem_cls) return "(" + ac + ".push_back(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
+                SW av = self(args[0]);
+                uint32_t W = std::max(av.w, a->ew);
+                return "(" + ac + ".push_back(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
+            }
+            if (mname == "push_front" && !args.empty()) {
+                if (a->elem_cls) return "(" + ac + ".push_front(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
+                SW av = self(args[0]);
+                uint32_t W = std::max(av.w, a->ew);
+                return "(" + ac + ".push_front(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
+            }
+            if (mname == "delete") {
+                if (args.empty()) return "(" + ac + ".clear(), 0ULL)";
+                if (a->akind == 3) return "(" + ac + ".erase(" + as_i64(args[0]) + "), 0ULL)";
+                return "(vsim_seq_erase(" + ac + ", " + as_i64(args[0]) + "), 0ULL)";
+            }
+            if (mname == "insert" && args.size() >= 2) {
+                SW av = self(args[1]);
+                uint32_t W = std::max(av.w, a->ew);
+                return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[1], W, av.s), W, false, a->ew) + ")), 0ULL)";
+            }
+        }
+        // 3. String methods
+        if (pfx && pfx->object_type() == OT::RefObj) {
+            Ref r = resolve_ref(pfx);
+            if (r.sig && r.sig->vkind == 2) {
+                if (mname == "len") return "vsim_str_len(" + rd(r.sig) + ")";
+                if (mname == "getc" && !args.empty()) return "vsim_str_getc(" + rd(r.sig) + ", " + as_i64(args[0]) + ")";
+            }
+        }
+        return "0ULL";
+    }
+
     SW self_impl(Node* n) {
         switch (n->object_type()) {
             case OT::Constant: {
+                if (is_null_node(n)) return {64, false};
                 ConstVal cv = parse_const(n);
                 if (!cv.ok) {
                     err("unsupported constant '" + n->get_field_string("VpiValue") + "'");
@@ -1066,6 +1537,7 @@ protected:
                 return {cv.w, cv.sgn};
             }
             case OT::RefObj: {
+                if (n->name() == "this" || n->name() == "super") return {64, false};
                 Ref r = resolve_ref(n);
                 if (r.sig) return {r.sig->w, r.sig->sgn};
                 if (r.param) {
@@ -1076,6 +1548,8 @@ protected:
                 return {1, false};
             }
             case OT::HierPath: {
+                ClsAccess ca = resolve_cls_hier(n);
+                if (ca.ok && ca.field_sig) return {ca.field_sig->w, ca.field_sig->sgn};
                 Slice s = resolve_hier(n);
                 return {s.w, s.sgn};
             }
@@ -1103,9 +1577,23 @@ protected:
                 return {static_cast<uint32_t>(w.v()), false};
             }
             case OT::FuncCall: {
+                if (n->name() == "new" || n->name() == "__copy_new__" || n->name() == "__new_array__" || n->name() == "__empty_queue__")
+                    return {64, false};
                 Fn* f = resolve_fn(n);
                 if (!f) return {1, false};
                 return {f->rw, f->rsgn};
+            }
+            case OT::MethodFuncCall: {
+                Node* pfx = ref1(n, "Prefix");
+                if (Cls* pc = infer_cls(pfx)) {
+                    if (Fn* m = pc->find_method(n->name())) return {m->rw, m->rsgn};
+                }
+                if (Arr* a = resolve_arr_expr(pfx)) {
+                    std::string m = n->name();
+                    if (m == "pop_back" || m == "pop_front") return {a->ew, a->esgn};
+                    return {32, false};
+                }
+                return {32, false};
             }
             case OT::SysFuncCall: {
                 std::string nm = n->name();
@@ -1117,11 +1605,15 @@ protected:
                 if (nm == "$time" || nm == "$stime" || nm == "$realtime") return {64, false};
                 if (nm == "$test$plusargs" || nm == "$value$plusargs") return {32, false};
                 if (nm == "$onehot" || nm == "$onehot0" || nm == "$isunknown" || nm == "$rose" || nm == "$fell" || nm == "$stable" || nm == "$changed") return {1, false};
-                if (nm == "$countones" || nm == "$clog2" || nm == "$bits") return {32, false};
+                if (nm == "$countones" || nm == "$clog2" || nm == "$bits" || nm == "$cast") return {32, false};
                 if (nm == "$random" || nm == "$rtoi") return {32, true};
                 if (nm == "$urandom" || nm == "$urandom_range") return {32, false};
                 if (nm == "$itor") return {64, true};
-                if (nm == "$left" || nm == "$right" || nm == "$low" || nm == "$high" || nm == "$size" || nm == "$dimensions" || nm == "$unpacked_dimensions") return {32, true};
+                if (nm == "$left" || nm == "$right" || nm == "$low" || nm == "$high" || nm == "$size" || nm == "$dimensions" || nm == "$unpacked_dimensions" || nm == "$increment") return {32, true};
+                if (nm == "$sampled" && !args.empty()) return self(args[0]);
+                if (nm == "$realtobits" || nm == "$bitstoreal" || nm == "$sformatf" || nm == "$psprintf" || nm == "$typename") return {64, false};
+                if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$fopen" || nm == "$feof" || nm == "$countbits" || nm == "$sscanf") return {32, false};
+                if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt") return {64, true};
                 if (nm == "$past" && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
                 err("unsupported system function '" + nm + "'");
                 return {1, false};
@@ -1198,6 +1690,10 @@ protected:
                 uint32_t bw = self_concat_w(op(1));
                 uint64_t tot = c.v() * bw;
                 return {tot == 0 ? 1u : static_cast<uint32_t>(std::min<uint64_t>(tot, kMaxWidth + 1)), false};
+            }
+            case V::VpiPowerOp: {
+                SW a = self(op(0));
+                return {a.w, a.s};
             }
             case V::VpiCastOp: {
                 int64_t sz = n->get_field_int("VpiSize");
@@ -1350,7 +1846,9 @@ protected:
             }
         }
         SW sw = self(n);
+        if (sw.w > 64) any_wide_ = true;
         std::string c = gen_self(n, sw);
+        if (W > 64) any_wide_ = true;
         return fit(c, sw.w, S && sw.s, W);
     }
 
@@ -1362,8 +1860,12 @@ protected:
                 return const_expr(cv, sw.w, false);
             }
             case OT::RefObj: {
+                if (n->name() == "this" || n->name() == "super") return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this))";
                 Ref r = resolve_ref(n);
-                if (r.sig) return rd(r.sig);
+                if (r.sig) {
+                    if (r.sig->vkind == 3) return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(" + r.sig->cpp + ".get()))";
+                    return rd(r.sig);
+                }
                 if (r.param) {
                     ConstVal cv = parse_const(r.param);
                     if (cv.ok) return const_expr(cv, sw.w, false);
@@ -1371,6 +1873,8 @@ protected:
                 return zeroc(sw.w);
             }
             case OT::HierPath: {
+                ClsAccess ca = resolve_cls_hier(n);
+                if (ca.ok && ca.field_sig) return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
                 Slice s = resolve_hier(n);
                 if (!s.ok) return zeroc(sw.w);
                 return slice_read(rd(s.sig), s.sig->w, std::to_string(s.lo), s.w);
@@ -1380,6 +1884,10 @@ protected:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
+                    if (b.arr->akind == 1 || b.arr->akind == 2)
+                        return "static_cast<uint64_t>(vsim_seq_rd(" + b.arr->cpp + ", " + as_i64(idx) + "))";
+                    if (b.arr->akind == 3)
+                        return "static_cast<uint64_t>(vsim_map_rd(" + b.arr->cpp + ", " + as_i64(idx) + "))";
                     return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + b.arr->cpp + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 SW bw;
@@ -1407,8 +1915,21 @@ protected:
                 std::string base = gen_base_value(b, n, bw);
                 int64_t type = n->get_field_int("VpiIndexedPartSelectType");
                 std::string bx = as_i64(ref1(n, "Base_expr"));
-                std::string lo = type == V::VpiNegIndexed ? "(" + bx + " - " + std::to_string(sw.w - 1) + ")" : bx;
+                const bool neg = (type == V::VpiNegIndexed);
+                std::string lo;
+                if (b.sig && b.sig->has_range && b.sig->left_range < b.sig->right_range) {
+                    lo = neg ? ("(static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ") - (" + bx + "))")
+                             : ("(static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ") - ((" + bx + ") + " + std::to_string(sw.w - 1) + "))");
+                } else if (b.sig && b.sig->has_range && b.sig->left_range > b.sig->right_range && b.sig->right_range != 0) {
+                    std::string r0 = "static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ")";
+                    lo = neg ? ("((" + bx + " - " + std::to_string(sw.w - 1) + ") - " + r0 + ")") : ("((" + bx + ") - " + r0 + ")");
+                } else {
+                    lo = neg ? "(" + bx + " - " + std::to_string(sw.w - 1) + ")" : bx;
+                }
                 return slice_read(base, bw.w, lo, sw.w);
+            }
+            case OT::MethodFuncCall: {
+                return gen_method_call_expr(n);
             }
             case OT::FuncCall: {
                 Fn* f = resolve_fn(n);
@@ -1436,13 +1957,25 @@ protected:
                 auto args = lst(n, "Tf_call_args");
                 {
                     const std::string fnm = n->name();
-                    if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") return compat() ? std::string("(_ctx ? _ctx->time() : 0ULL)") : std::string("0ULL");
+                    if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
+                        if (!compat()) return std::string("0ULL");
+                        return cur_cls_ ? std::string("(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)")
+                                        : std::string("(_ctx ? _ctx->time() : 0ULL)");
+                    }
                     if (fnm == "$onehot" || fnm == "$onehot0" || fnm == "$countones" || fnm == "$isunknown" || fnm == "$clog2" || fnm == "$bits" ||
                         fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed") {
                         if (args.empty()) return zeroc(sw.w);
                         SW a = self(args[0]);
                         if (fnm == "$bits") return std::to_string(a.w) + "ULL";
-                        if (a.w > 64) { err("unsupported system function \x27" + fnm + "\x27 on a value wider than 64 bits"); return zeroc(sw.w); }
+                        if (a.w > 64) {
+                            const std::string wx = gen(args[0], a.w, a.s);
+                            if (fnm == "$isunknown") return "0ULL";
+                            if (fnm == "$countones") return "static_cast<uint64_t>((" + wx + ").popcnt())";
+                            if (fnm == "$onehot") return "((" + wx + ").popcnt() == 1u ? 1ULL : 0ULL)";
+                            if (fnm == "$onehot0") return "((" + wx + ").popcnt() <= 1u ? 1ULL : 0ULL)";
+                            err("unsupported system function \x27" + fnm + "\x27 on a value wider than 64 bits");
+                            return zeroc(sw.w);
+                        }
                         const std::string x = "static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + ")";
                         if (fnm == "$isunknown") return "0ULL";
                         if (fnm == "$countones") return "vsim_rt::sv_popcnt(" + x + ")";
@@ -1461,6 +1994,7 @@ protected:
                         if (fnm == "$stable") return "((" + x + " == " + h + "[0]) ? 1ULL : 0ULL)";
                         return "((" + x + " != " + h + "[0]) ? 1ULL : 0ULL)";
                     }
+                    if (fnm == "$cast") return "1ULL";
                     if (fnm == "$random" || fnm == "$urandom") return "(vsim_rt::sv_rand() & 0xffffffffULL)";
                     if (fnm == "$urandom_range") {
                         if (args.empty()) return "(vsim_rt::sv_rand() & 0xffffffffULL)";
@@ -1479,7 +2013,33 @@ protected:
                     }
                     if (fnm == "$itor" && !args.empty()) {
                         SW a = self(args[0]);
-                        return "vsim_rt::sv_itor(vsim_rt::sext64(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "), " + std::to_string(std::min<uint32_t>(a.w, 64)) + "))";
+                        return "vsim_rt::sv_itor(vsim_sext(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "), " + std::to_string(std::min<uint32_t>(a.w, 64)) + "))";
+                    }
+                    if (fnm == "$sampled" && !args.empty()) { SW a = self(args[0]); return gen(args[0], a.w, a.s); }
+                    if ((fnm == "$realtobits" || fnm == "$bitstoreal" || fnm == "$shortrealtobits" || fnm == "$bitstoshortreal") && !args.empty()) {
+                        SW a = self(args[0]); return gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
+                    }
+                    if (fnm == "$countbits" && args.size() >= 2) {
+                        SW a = self(args[0]);
+                        const std::string x = "static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), false) + ")";
+                        bool c0 = false, c1 = false;
+                        for (size_t ci = 1; ci < args.size(); ++ci) {
+                            ConstVal kv = parse_const(args[ci]);
+                            if (kv.ok) { if (kv.v() == 0) c0 = true; else if (kv.v() == 1) c1 = true; }
+                        }
+                        if (c0 && c1) return std::to_string(a.w) + "ULL";
+                        if (c1) return "vsim_rt::sv_popcnt(" + x + ")";
+                        if (c0) return "(" + std::to_string(a.w) + "ULL - vsim_rt::sv_popcnt(" + x + "))";
+                        return "0ULL";
+                    }
+                    if (fnm == "$increment" && !args.empty()) {
+                        Ref r = resolve_ref(args[0]);
+                        if (r.sig && r.sig->has_range) return (r.sig->left_range >= r.sig->right_range) ? "1ULL" : lit(static_cast<uint64_t>(-1LL));
+                        if (r.arr) return (r.arr->left >= r.arr->right) ? "1ULL" : lit(static_cast<uint64_t>(-1LL));
+                        return "1ULL";
+                    }
+                    if (fnm == "$sformatf" || fnm == "$psprintf" || fnm == "$typename" || fnm == "$fopen" || fnm == "$feof" || fnm == "$sscanf" || fnm == "$ceil" || fnm == "$floor" || fnm == "$sqrt") {
+                        return "0ULL";
                     }
                     if ((fnm == "$left" || fnm == "$right" || fnm == "$low" || fnm == "$high" || fnm == "$size" || fnm == "$dimensions" || fnm == "$unpacked_dimensions") && !args.empty()) {
                         Ref r = args[0]->object_type() == OT::RefObj ? resolve_ref(args[0]) : Ref{};
@@ -1630,6 +2190,11 @@ protected:
             case V::VpiGeOp:
             case V::VpiLtOp:
             case V::VpiLeOp: {
+                if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
+                    (infer_cls(op(0)) || infer_cls(op(1)) || is_null_node(op(0)) || is_null_node(op(1)))) {
+                    const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                    return "static_cast<uint64_t>((" + gen_cls_expr(op(0)) + ") " + (neq ? "!=" : "==") + " (" + gen_cls_expr(op(1)) + "))";
+                }
                 SW a = self(op(0)), b = self(op(1));
                 uint32_t Wc = std::max(a.w, b.w);
                 bool Sc = a.s && b.s;
@@ -1702,10 +2267,21 @@ protected:
                 if (bw <= 64) return "vsim_rt::rep_u64<" + std::to_string(total) + ">(" + body + ", " + std::to_string(bw) + ", " + std::to_string(c.v()) + ")";
                 return "vsim_rt::rep_wide<" + std::to_string(total) + ">(" + body + ", " + std::to_string(c.v()) + ")";
             }
+            case V::VpiPowerOp: {
+                SW as = self(op(0)), bs = self(op(1));
+                uint32_t W = std::max<uint32_t>(as.w, 1);
+                std::string a = gen(op(0), W, as.s);
+                std::string b = gen(op(1), std::max<uint32_t>(bs.w, 1), bs.s);
+                if (W <= 64) return and_mask("vsim_pow(" + a + ", " + to64(b, std::max<uint32_t>(bs.w, 1)) + ", " + (as.s ? "true" : "false") + ", " + (bs.s ? "true" : "false") + ", " + std::to_string(W) + ")", W);
+                return zeroc(W);
+            }
             case V::VpiCastOp: {
                 SW a = self(op(0));
                 int64_t sz = n->get_field_int("VpiSize");
-                if (sz > 0) return fit(gen(op(0), a.w, a.s), a.w, a.s, static_cast<uint32_t>(sz));
+                if (sz > 0) {
+                    uint32_t cw = std::max<uint32_t>(a.w, static_cast<uint32_t>(sz));
+                    return fit(gen(op(0), cw, a.s), cw, a.s, static_cast<uint32_t>(sz));
+                }
                 return gen(op(0), a.w, a.s);
             }
             default:
@@ -1776,8 +2352,17 @@ protected:
                 Ref b = base_of(n);
                 ConstVal w = parse_const(ref1(n, "Width_expr"));
                 std::string bx = as_i64(ref1(n, "Base_expr"));
-                std::string lo = n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed
-                                     ? "(" + bx + " - " + std::to_string(w.v() - 1) + ")" : bx;
+                const bool neg = (n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed);
+                std::string lo;
+                if (b.sig && b.sig->has_range && b.sig->left_range < b.sig->right_range) {
+                    lo = neg ? ("(static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ") - (" + bx + "))")
+                             : ("(static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ") - ((" + bx + ") + " + std::to_string(w.v() - 1) + "))");
+                } else if (b.sig && b.sig->has_range && b.sig->left_range > b.sig->right_range && b.sig->right_range != 0) {
+                    std::string r0 = "static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ")";
+                    lo = neg ? ("((" + bx + " - " + std::to_string(w.v() - 1) + ") - " + r0 + ")") : ("((" + bx + ") - " + r0 + ")");
+                } else {
+                    lo = neg ? "(" + bx + " - " + std::to_string(w.v() - 1) + ")" : bx;
+                }
                 return compose(lv_of_base(b, n), lo, static_cast<uint32_t>(w.v()));
             }
             default: {
@@ -1890,8 +2475,8 @@ protected:
                 if (lv.slice) {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + a->cpp + "[" + i + "];\n";
-                    if (lv.w <= 64) o += I + "    " + nt + ".insert_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + val + ");\n";
-                    else o += I + "    " + nt + ".insert(" + lv.lo + ", " + val + ");\n";
+                    if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + val + ");\n";
+                    else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + val + ");\n";
                     if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else {
                         if (track_ && comb) o += I + "    if (!(" + a->cpp + "[" + i + "] == " + nt + ")) { " + a->cpp + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
@@ -1936,7 +2521,79 @@ protected:
 
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
+        const std::string I = ind_s(in);
         cur_scope_ = lscope;
+        // 1. Class handle assignment (`c = new(...)`, `c = null`, `c = d`, `c.sub = new(...)`)
+        if (Cls* lcls = infer_cls(lhs)) {
+            std::string lhse = gen_cls_expr(lhs, lcls);
+            cur_scope_ = rscope;
+            std::string rhse = gen_cls_expr(rhs, lcls);
+            o += I + lhse + " = " + rhse + ";\n";
+            cur_scope_ = save;
+            return;
+        }
+        // 2. Class member field assignment (`c.x = v`, `this.x = v`)
+        if (lhs && lhs->object_type() == OT::HierPath) {
+            ClsAccess ca = resolve_cls_hier(lhs);
+            if (ca.ok && ca.field_sig) {
+                cur_scope_ = rscope;
+                SW rs = self(rhs);
+                uint32_t W = std::max(ca.field_sig->w, rs.w);
+                std::string v = fit(gen(rhs, W, rs.s), W, false, ca.field_sig->w);
+                o += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + v + ");\n";
+                cur_scope_ = save;
+                return;
+            }
+        }
+        // 3. Whole dynamic/queue/assoc array assignment (`a = new[N]`, `q = {}`, `a = b`)
+        if (Arr* la = resolve_arr_expr(lhs); la && la->akind != 0) {
+            std::string ac = arr_expr_cpp(lhs);
+            cur_scope_ = rscope;
+            if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__new_array__") {
+                auto args = lst(rhs, "Tf_call_args");
+                std::string nexpr = args.empty() ? "0" : as_i64(args[0]);
+                if (args.size() >= 2) {
+                    if (resolve_arr_expr(args[1])) {
+                        o += I + "vsim_dyn_resize_copy(" + ac + ", " + nexpr + ", " + arr_expr_cpp(args[1]) + ");\n";
+                        cur_scope_ = save;
+                        return;
+                    }
+                }
+                o += I + ac + ".resize(static_cast<size_t>(std::max<int64_t>(0, " + nexpr + ")));\n";
+                cur_scope_ = save;
+                return;
+            }
+            if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__empty_queue__") {
+                o += I + ac + ".clear();\n";
+                cur_scope_ = save;
+                return;
+            }
+            if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == la->akind) {
+                o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
+                cur_scope_ = save;
+                return;
+            }
+        }
+        // 4. Dynamic/Queue/Assoc array element write (`a[i] = v`, `q[i] = v`, `m[k] = v`)
+        if (lhs && lhs->object_type() == OT::BitSelect) {
+            Ref b = base_of(lhs);
+            if (b.arr && b.arr->akind != 0) {
+                Node* idx = ref1(lhs, "VpiIndex");
+                std::string ix = as_i64(idx);
+                cur_scope_ = rscope;
+                std::string val;
+                if (b.arr->elem_cls) val = gen_cls_expr(rhs, b.arr->elem_cls);
+                else {
+                    SW rs = self(rhs);
+                    uint32_t W = std::max(b.arr->ew, rs.w);
+                    val = "static_cast<" + arr_elem_cpp_type(b.arr) + ">(" + fit(gen(rhs, W, rs.s), W, false, b.arr->ew) + ")";
+                }
+                if (b.arr->akind == 3) o += I + b.arr->cpp + "[" + ix + "] = " + val + ";\n";
+                else o += I + "vsim_seq_wr(" + b.arr->cpp + ", " + ix + ", " + val + ");\n";
+                cur_scope_ = save;
+                return;
+            }
+        }
         LV lv = parse_lv(lhs);
         cur_scope_ = rscope;
         SW rs = self(rhs);
@@ -2104,9 +2761,13 @@ protected:
                     return;
                 }
                 if (Node* v = ref1(s, "VpiCondition")) {
-                    SW sv = self(v);
-                    uint32_t W = std::max(sv.w, cur_fn_->rw);
-                    o += I + "return " + fit(gen(v, W, sv.s), W, false, cur_fn_->rw) + ";\n";
+                    if (cur_fn_->ret_cls) {
+                        o += I + "return " + gen_cls_expr(v, cur_fn_->ret_cls) + ";\n";
+                    } else {
+                        SW sv = self(v);
+                        uint32_t W = std::max(sv.w, cur_fn_->rw);
+                        o += I + "return " + fit(gen(v, W, sv.s), W, false, cur_fn_->rw) + ";\n";
+                    }
                 } else {
                     o += I + "return _ret;\n";
                 }
@@ -2115,6 +2776,10 @@ protected:
             case OT::Assignment:
                 gen_assign(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
+            case OT::MethodTaskCall: {
+                o += I + "(void)(" + gen_method_call_expr(s) + ");\n";
+                return;
+            }
             case OT::TaskCall: {
                 Fn* f = resolve_fn(s);
                 if (!f) return;
@@ -2158,13 +2823,23 @@ protected:
             case OT::SysTaskCall: {
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
-                const std::string fin = compat() ? I + "if (_ctx) _ctx->gotFinish(true);\n" : std::string();
-                if (nm == "$finish") { o += I + "_finished = true;\n" + fin; return; }
+                const std::string fin = compat() ? (cur_cls_ ? (I + "if (auto* _c = Verilated::defaultContextp()) _c->gotFinish(true);\n")
+                                                             : (I + "if (_ctx) _ctx->gotFinish(true);\n"))
+                                                 : std::string();
+                if (nm == "$finish") {
+                    if (cur_cls_) o += fin + I + "std::exit(0);\n";
+                    else o += I + "_finished = true;\n" + fin;
+                    return;
+                }
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
-                    o += I + "_aborted = true;\n";
-                    if (nm != "$error") o += I + "_finished = true;\n" + fin;
+                    if (cur_cls_) {
+                        if (nm != "$error") o += fin + I + "std::exit(2);\n";
+                    } else {
+                        o += I + "_aborted = true;\n";
+                        if (nm != "$error") o += I + "_finished = true;\n" + fin;
+                    }
                     return;
                 }
                 static const std::unordered_map<std::string, std::pair<bool, char>> kPrint = {
@@ -2172,6 +2847,16 @@ protected:
                     {"$write", {false, 'd'}}, {"$writeb", {false, 'b'}}, {"$writeo", {false, 'o'}}, {"$writeh", {false, 'h'}},
                     {"$strobe", {true, 'd'}}, {"$info", {true, 'd'}}, {"$warning", {true, 'd'}}};
                 if (auto pk = kPrint.find(nm); pk != kPrint.end() && compat()) o += gen_print(args, 0, pk->second.first, pk->second.second, I);
+                return;
+            }
+            case OT::AssertStmt:
+            case OT::Assume:
+            case OT::Cover:
+            case OT::Restrict: {
+                // Procedural concurrent assertion: register with module SVA list once.
+                bool dup = false;
+                for (auto& p : sva_items_) if (p.first == s) { dup = true; break; }
+                if (!dup) sva_items_.push_back({s, cur_scope_});
                 return;
             }
             case OT::ImmediateAssert:
@@ -2241,7 +2926,8 @@ protected:
                 list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(" + e + "), " + std::to_string(W) + ", " + sg + ")";
             }
         }
-        return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n" + I + "}\n";
+        const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+        return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, " + ctx_t + ");\n" + I + "}\n";
     }
 
     // ---------------- SVA (concurrent assertions) ----------------
@@ -2368,25 +3054,43 @@ protected:
         if (f->generated || f->in_progress) return;
         f->in_progress = true;
         Fn* save_fn = cur_fn_;
+        Cls* save_cls = cur_cls_;
         RW* save_rw = cur_rw_;
         Node* save_scope = cur_scope_;
         auto save_labels = std::move(loop_labels_);
         loop_labels_.clear();
         cur_fn_ = f;
-        cur_rw_ = &f->rwset;
+        cur_cls_ = f->owner_cls;
+        cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
         cur_scope_ = f->node;
         std::string body;
         gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
-        std::string c = "  " + (f->is_task ? std::string("void") : ty(f->rw)) + " " + f->cpp + "(";
+        std::string rtype = f->is_task ? std::string("void")
+                          : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">") : ty(f->rw));
+        std::string vkw = (f->owner_cls && !f->is_ctor) ? "virtual " : "";
+        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            if (dir != 1) c += ty(f->params[i]->w) + "& " + f->params[i]->cpp;
-            else c += (f->params[i]->w > 64 ? "const " + ty(f->params[i]->w) + "& " : ty(f->params[i]->w) + " ") + f->params[i]->cpp;
+            const std::string pt = sig_cpp_type(f->params[i], false);
+            if (dir != 1) c += pt + "& " + f->params[i]->cpp;
+            else c += ((f->params[i]->w > 64 || f->params[i]->vkind == 3) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
         }
         c += ") {\n";
-        if (!f->is_task) c += "    " + ty(f->rw) + " _ret{};\n";
-        for (Sig* l : f->locals) c += "    " + ty(l->w) + " " + l->cpp + "{};\n";
+        if (!f->is_task) c += "    " + rtype + " _ret{};\n";
+        for (Sig* l : f->locals) {
+            if (l->init && l->vkind == 3 && l->cls) {
+                c += "    " + sig_cpp_type(l, false) + " " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
+            } else if (l->init) {
+                SW sw = self(l->init);
+                uint32_t W = std::max(l->w, sw.w);
+                std::string val = gen(l->init, W, sw.s);
+                if (W > l->w) val = fit(val, W, false, l->w);
+                c += "    " + sig_cpp_type(l, false) + " " + l->cpp + " = " + val + ";\n";
+            } else {
+                c += "    " + sig_cpp_type(l, false) + " " + l->cpp + "{};\n";
+            }
+        }
         c += body;
         if (!f->is_task) c += "    return _ret;\n";
         c += "  }\n";
@@ -2394,6 +3098,7 @@ protected:
         f->generated = true;
         f->in_progress = false;
         cur_fn_ = save_fn;
+        cur_cls_ = save_cls;
         cur_rw_ = save_rw;
         cur_scope_ = save_scope;
         loop_labels_ = std::move(save_labels);
@@ -2787,6 +3492,7 @@ template <unsigned Bits> struct Wide {
   }
   bool all() const { return *this == ones(); }
   unsigned parity() const { uint64_t x = 0; for (unsigned i = 0; i < Words; ++i) x ^= w[i]; return static_cast<unsigned>(std::popcount(x) & 1); }
+  unsigned popcnt() const { unsigned c = 0; for (unsigned i = 0; i < Words; ++i) c += static_cast<unsigned>(std::popcount(w[i])); return c; }
 )RT";
         o += R"RT(
   friend Wide operator+(const Wide& a, const Wide& b) { Wide r; uint64_t c = 0; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = a.w[i], s = x + b.w[i]; const uint64_t c1 = s < x; const uint64_t t = s + c; const uint64_t c2 = t < s; r.w[i] = t; c = c1 | c2; } r.norm(); return r; }
@@ -2844,6 +3550,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <bit>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
+        if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <memory>\n";
         if (mt) o += "#include <atomic>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
         if (compat()) o += "#include \"velosim_verilated.hpp\"\n\n";
@@ -2862,6 +3569,12 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  static inline uint64_t vsim_udiv(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a / b; }\n";
         o += "  static inline uint64_t vsim_umod(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a % b; }\n";
         o += "  static inline int64_t vsim_sdiv(int64_t a, int64_t b) { return (b == 0 || (a == INT64_MIN && b == -1)) ? 0 : a / b; }\n";
+        o += "  static inline uint64_t vsim_pow(uint64_t b, uint64_t e, bool bsgn, bool esgn, unsigned w) {\n";
+        o += "    if (esgn && static_cast<int64_t>(vsim_sext(e, w)) < 0) {\n";
+        o += "      int64_t sb = bsgn ? vsim_sext(b, w) : static_cast<int64_t>(b);\n";
+        o += "      if (sb == 1) return 1ULL; if (sb == -1) return (e & 1ULL) ? ~0ULL : 1ULL; return 0ULL;\n";
+        o += "    }\n";
+        o += "    uint64_t r = 1ULL, base = b, exp = e; while (exp) { if (exp & 1ULL) r *= base; base *= base; exp >>= 1; } return r;\n  }\n";
         o += "  static inline int64_t vsim_smod(int64_t a, int64_t b) { return (b == 0 || (a == INT64_MIN && b == -1)) ? 0 : a % b; }\n";
         o += "  static inline uint64_t vsim_bit(uint64_t v, int64_t i) { return (i >= 0 && i < 64) ? ((v >> i) & 1u) : 0ULL; }\n";
         o += "  static inline unsigned vsim_par(uint64_t v) { return static_cast<unsigned>(std::popcount(v) & 1); }\n";
@@ -2869,7 +3582,53 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
         o += "  template <class T> static inline uint64_t vsim_ard(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
         o += "  template <class T, size_t N> static inline T vsim_ard_w(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? a[k] : T{}; }\n";
-        o += "  template <class T> static inline T vsim_ard_w(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? a[k] : T{}; }\n\n";
+        o += "  template <class T> static inline T vsim_ard_w(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? a[k] : T{}; }\n";
+        if (any_oop_ || any_container_) {
+            o += "  template <class C> static inline typename C::value_type vsim_seq_rd(const C& c, int64_t i) { return (i >= 0 && static_cast<size_t>(i) < c.size()) ? c[static_cast<size_t>(i)] : typename C::value_type{}; }\n";
+            o += "  template <class C, class V> static inline void vsim_seq_wr(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) < c.size()) c[static_cast<size_t>(i)] = v; }\n";
+            o += "  template <class C> static inline void vsim_seq_erase(C& c, int64_t i) { if (i >= 0 && static_cast<size_t>(i) < c.size()) c.erase(c.begin() + i); }\n";
+            o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) c.insert(c.begin() + i, v); }\n";
+            o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); c.pop_back(); return v; }\n";
+            o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); c.pop_front(); return v; }\n";
+            o += "  template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) { auto it = m.find(k); return it != m.end() ? it->second : typename M::mapped_type{}; }\n";
+            o += "  template <class T> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::vector<T>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, src.size()); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
+            o += "  static inline uint64_t vsim_str_len(uint64_t v) { uint64_t n = 0; for (int i = 0; i < 8; ++i) if ((v >> (i * 8)) & 0xffu) ++n; return n; }\n";
+            o += "  static inline uint64_t vsim_str_getc(uint64_t v, int64_t idx) { uint64_t len = vsim_str_len(v); if (idx < 0 || static_cast<uint64_t>(idx) >= len) return 0; return (v >> ((len - 1 - static_cast<uint64_t>(idx)) * 8)) & 0xffu; }\n";
+        }
+        if (!classes_.empty()) {
+            o += "\n  // ---- SV classes ----\n";
+            std::vector<Cls*> sorted;
+            std::unordered_set<const Cls*> emitted;
+            std::function<void(Cls*)> emit_ord = [&](Cls* c) {
+                if (!c || emitted.count(c)) return;
+                if (c->base) emit_ord(c->base);
+                emitted.insert(c);
+                sorted.push_back(c);
+            };
+            for (auto& c : classes_) emit_ord(c.get());
+            for (Cls* c : sorted) o += "  struct " + c->cpp + ";\n";
+            for (Cls* c : sorted) {
+                o += "  struct " + c->cpp + (c->base ? (" : public " + c->base->cpp) : "") + " {\n";
+                o += "    virtual ~" + c->cpp + "() = default;\n";
+                if (!c->base && !c->method_map.count("randomize")) o += "    virtual uint64_t m_randomize() { return 1ULL; }\n";
+                if (!c->base && !c->method_map.count("srandom")) o += "    virtual void m_srandom(uint64_t) {}\n";
+                for (Sig* f : c->fields) {
+                    if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + f->cpp + ";\n";
+                    else o += "    " + stype(f->w) + " " + f->cpp + (f->w > 64 ? "{};\n" : " = 0;\n");
+                }
+                for (Arr* af : c->arr_fields) {
+                    if (af->akind == 1) o += "    std::vector<" + arr_elem_cpp_type(af) + "> " + af->cpp + ";\n";
+                    else if (af->akind == 2) o += "    std::deque<" + arr_elem_cpp_type(af) + "> " + af->cpp + ";\n";
+                    else if (af->akind == 3) o += "    std::map<int64_t, " + arr_elem_cpp_type(af) + "> " + af->cpp + ";\n";
+                    else o += "    std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + af->cpp + "{};\n";
+                }
+                for (Fn* m : c->methods) {
+                    if (m->generated) o += m->code;
+                }
+                o += "  };\n";
+            }
+        }
+        o += "\n";
         o += "  // ---- ports ----\n";
         for (Sig* p : top_ports_) o += "  " + stype(p->w) + " " + p->cpp + (p->w > 64 ? "{};\n" : " = 0;\n");
         o += "  // ---- internal state ----\n";
@@ -2879,7 +3638,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (!s->top_port) in_struct.insert(s);
         for (auto& s : sigs_) {
             if (s->local || in_struct.count(s.get()) || s->top_port) continue;
-            o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
+            if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
+            else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
         for (size_t k = 0; k < parts_.size(); ++k) {
             bool any = false;
@@ -2897,8 +3657,21 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "  " + stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
         for (auto& a : arrs_) {
-            if (a->depth <= 65536) o += "  std::array<" + stype(a->ew) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";
-            else o += "  std::vector<" + stype(a->ew) + "> " + a->cpp + ";\n";
+            if (a->cpp.rfind("f_", 0) == 0) continue; // class member array, declared inside its struct
+            if (a->akind == 1) {
+                o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                continue;
+            }
+            if (a->akind == 2) {
+                o += "  std::deque<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                continue;
+            }
+            if (a->akind == 3) {
+                o += "  std::map<int64_t, " + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                continue;
+            }
+            if (a->depth <= 65536) o += "  std::array<" + arr_elem_cpp_type(a.get()) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";
+            else o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
             if (a->nba) {
                 if (a->ew > 64) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + stype(a->ew) + " val; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
                 else o += "  std::vector<Nba> q_" + a->cpp + ";\n";
@@ -2922,7 +3695,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "\n";
         if (compat()) o += compat_members();
         for (auto& f : fns_)
-            if (f->generated) o += f->code;
+            if (f->generated && !f->owner_cls) o += f->code;
         int sid = 0;
         std::unordered_map<int, int> seq_id;
         for (size_t i = 0; i < items_.size(); ++i)
@@ -2954,7 +3727,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  " + cls + "() {\n";
         }
         for (auto& a : arrs_)
-            if (a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", 0);\n";
+            if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", 0);\n";
         o += "    init_var_values();\n";
         for (auto& it : items_)
             if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
@@ -3079,14 +3852,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         for (const ScopeMeta& sm : scope_meta_)
             o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true" : "") + ");\n";
         for (auto& s : sigs_) {
-            if (s->local || s->sv_name.empty()) continue;
+            if (s->local || s->sv_name.empty() || s->vkind == 3) continue;
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + "), " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
             if (s->vkind) o += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
         }
         for (auto& a : arrs_) {
-            if (a->sv_name.empty()) continue;
+            if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->cpp.rfind("f_", 0) == 0) continue;
             o += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
@@ -3106,6 +3879,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (it == sig_by_node_.end()) continue;
             Sig* s = it->second;
             cur_scope_ = v->parent;
+            if (s->vkind == 3 && s->cls) {
+                o += "    " + s->cpp + " = " + gen_cls_expr(s->init, s->cls) + ";\n";
+                continue;
+            }
             SW sw = self(s->init);
             uint32_t W = std::max(s->w, sw.w);
             std::string val = gen(s->init, W, sw.s);
@@ -3136,6 +3913,9 @@ EmitResult Gen::run() {
         cls = "V" + sanitize(nm);
     }
     res_.class_name = cls;
+
+    // SV classes (must be collected before modules/packages so ClassVar typespecs resolve).
+    collect_classes(designs[0]);
 
     // Package functions and parameters (imported into modules via wildcard / scoped references).
     for (Node* pkg : lst(designs[0], "AllPackages")) {
@@ -3197,6 +3977,9 @@ EmitResult Gen::run() {
     track_ = cyclic_;
     finalize_parts(); // renames NBA members into R<k>/N<k> blocks
     // Final pass: emit code with the final names and partition-local edge tables.
+    for (auto& f : fns_) f->generated = false;
+    for (auto& c : classes_)
+        for (Fn* m : c->methods) gen_fn(m);
     gen_all();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
