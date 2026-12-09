@@ -49,6 +49,7 @@ struct Sig {
     int dir = 0; // 0 internal, 1 input, 2 output, 3 inout
     int32_t left_range = 0, right_range = 0;
     bool has_range = false;
+    int vkind = 0; // 1 = real (IEEE double bits), 2 = string (packed ASCII)
     bool is_2state = false; // declared bit/int/byte-like (never X/Z)
 };
 
@@ -58,6 +59,7 @@ struct Arr {
     uint32_t ew = 1;
     bool esgn = false;
     int64_t lo = 0;
+    int64_t left = 0, right = 0; // declared range
     int64_t depth = 0;
     bool nba = false;
     std::string sv_name;
@@ -265,7 +267,7 @@ protected:
     std::unordered_set<int> cyc_left_;
     int next_grp_ = 0;
     std::string init_code_;
-    struct ScopeMeta { std::string name, def; int parent = -1; };
+    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; };
     struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; };
     std::vector<ParamMeta> param_meta_;
     std::vector<ScopeMeta> scope_meta_;
@@ -371,6 +373,7 @@ protected:
             a->id = next_id_++;
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
             int64_t lv = static_cast<int64_t>(l.v()), rv = static_cast<int64_t>(r.v());
+            a->left = lv; a->right = rv;
             a->lo = std::min(lv, rv);
             a->depth = std::max(lv, rv) - a->lo + 1;
             int64_t ew = elems[0]->get_field_int("VpiSize");
@@ -400,6 +403,8 @@ protected:
         s->sv_name = name;
         s->scope_idx = std::max(cur_scope_idx_, 0);
         s->is_2state = is_2state_var(v);
+        if (v->object_type() == OT::RealVar) s->vkind = 1;
+        else if (v->object_type() == OT::StringVar) s->vkind = 2;
         if (extract_range(v, s->left_range, s->right_range)) s->has_range = true;
         else if (s->w > 1) { s->left_range = static_cast<int32_t>(s->w) - 1; s->right_range = 0; s->has_range = true; }
         Ref rf;
@@ -554,8 +559,14 @@ protected:
                 it->rhs = low;
                 it->lscope = parent;
                 it->rscope = child;
+            } else if (dir == V::VpiInout) {
+                // Two-state model: an inout behaves as an input driven from the parent (no tri-state resolution).
+                it->lhs = low;
+                it->rhs = high;
+                it->lscope = child;
+                it->rscope = parent;
             } else {
-                err("unsupported port direction on '" + port->name() + "' (inout/ref)");
+                err("unsupported port direction on '" + port->name() + "' (ref)");
                 continue;
             }
             items_.push_back(std::move(it));
@@ -719,6 +730,19 @@ protected:
         return {};
     }
 
+    // Maps an SV index of a declared packed range ([0:7] ascending, [15:8] offset) to the physical bit position.
+    bool range_remap(const Ref& b) const { return b.sig && b.sig->has_range && b.sig->w > 1 && (b.sig->left_range < b.sig->right_range || (b.sig->left_range > b.sig->right_range && b.sig->right_range != 0)); }
+    std::string map_idx(const Ref& b, const std::string& ix) const {
+        if (!range_remap(b)) return ix;
+        if (b.sig->left_range < b.sig->right_range) return "(static_cast<int64_t>(" + std::to_string(b.sig->right_range) + ") - (" + ix + "))";
+        return "((" + ix + ") - static_cast<int64_t>(" + std::to_string(b.sig->right_range) + "))";
+    }
+    int64_t map_part_lo(const Ref& b, int64_t l, int64_t r) const {
+        if (!range_remap(b)) return std::min(l, r);
+        if (b.sig->left_range < b.sig->right_range) return static_cast<int64_t>(b.sig->right_range) - std::max(l, r);
+        return std::min(l, r) - static_cast<int64_t>(b.sig->right_range);
+    }
+
     Ref resolve_ref(Node* r) { return resolve_actual(r->get_field_ref("Actual_group"), r->name(), r); }
     Ref base_of(Node* sel) { return resolve_actual(sel->get_field_ref("Actual_group"), sel->name(), sel); }
 
@@ -732,6 +756,24 @@ protected:
         if (colon == std::string::npos) return cv;
         std::string pre = val.substr(0, colon);
         std::string rest = val.substr(colon + 1);
+        if (pre == "REAL") {
+            const double d = std::strtod(rest.c_str(), nullptr);
+            uint64_t bits = 0; std::memcpy(&bits, &d, 8);
+            cv.words = {bits}; cv.a4 = {bits}; cv.b4 = {0}; cv.w = 64; cv.sgn = true; cv.ok = true;
+            return cv;
+        }
+        if (pre == "STRING") {
+            const size_t nb = std::max<size_t>(rest.size(), 1);
+            const uint32_t w = static_cast<uint32_t>(std::min<size_t>(nb * 8, kMaxWidth));
+            std::vector<uint64_t> words((w + 63) / 64, 0);
+            for (size_t i = 0; i < rest.size(); ++i) {
+                const size_t bytepos = rest.size() - 1 - i;
+                if (bytepos * 8 >= w) continue;
+                words[bytepos / 8] |= static_cast<uint64_t>(static_cast<unsigned char>(rest[i])) << ((bytepos % 8) * 8);
+            }
+            cv.words = words; cv.a4 = words; cv.b4.assign(words.size(), 0); cv.w = w; cv.sgn = false; cv.ok = true;
+            return cv;
+        }
         int64_t size = c->get_field_int("VpiSize");
         cv.sgn = c->get_field_int("VpiConstType") == V::VpiIntConst || ts_signed(c);
         std::vector<uint64_t> words{0};
@@ -1018,6 +1060,7 @@ protected:
                     return {a.w, nm == "$signed"};
                 }
                 if (nm == "$time" || nm == "$stime" || nm == "$realtime") return {64, false};
+                if (nm == "$test$plusargs" || nm == "$value$plusargs") return {32, false};
                 err("unsupported system function '" + nm + "'");
                 return {1, false};
             }
@@ -1278,18 +1321,19 @@ protected:
                 }
                 SW bw;
                 std::string base = gen_base_value(b, n, bw);
-                if (bw.w > 64) return "(" + base + ").bit(" + as_i64(idx) + ")";
-                if (idx && idx->object_type() == OT::Constant) {
+                const std::string ixm = map_idx(b, as_i64(idx));
+                if (bw.w > 64) return "(" + base + ").bit(" + ixm + ")";
+                if (!range_remap(b) && idx && idx->object_type() == OT::Constant) {
                     ConstVal ci = parse_const(idx);
                     if (ci.ok && !ci.fill) return ci.v() < 64 ? "((" + base + " >> " + std::to_string(ci.v()) + ") & 1ULL)" : std::string("0ULL");
                 }
-                return "vsim_bit(" + base + ", " + as_i64(idx) + ")";
+                return "vsim_bit(" + base + ", " + ixm + ")";
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
-                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
+                int64_t lo = map_part_lo(b, static_cast<int64_t>(l.v()), static_cast<int64_t>(r.v()));
                 SW bw;
                 std::string base = gen_base_value(b, n, bw);
                 return slice_read(base, bw.w, std::to_string(lo), sw.w);
@@ -1330,6 +1374,13 @@ protected:
                 {
                     const std::string fnm = n->name();
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") return compat() ? std::string("(_ctx ? _ctx->time() : 0ULL)") : std::string("0ULL");
+                    if (fnm == "$test$plusargs" || fnm == "$value$plusargs") {
+                        if (fnm == "$test$plusargs" && compat() && !args.empty() && args[0]->object_type() == OT::Constant) {
+                            std::string v = args[0]->get_field_string("VpiValue");
+                            if (v.rfind("STRING:", 0) == 0) return "(_ctx && _ctx->testPlusarg(\"" + cstr(v.substr(7)) + "\") ? 1ULL : 0ULL)";
+                        }
+                        return "0ULL";
+                    }
                     if (args.empty()) return zeroc(sw.w);
                 }
                 SW a = self(args[0]);
@@ -1578,15 +1629,15 @@ protected:
                     return lv;
                 }
                 LV sub = lv_of_base(b, n);
-                return compose(sub, as_i64(idx), 1);
+                return compose(sub, map_idx(b, as_i64(idx)), 1);
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
-                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
-                int64_t hi = static_cast<int64_t>(std::max(l.v(), r.v()));
-                return compose(lv_of_base(b, n), std::to_string(lo), static_cast<uint32_t>(hi - lo + 1));
+                int64_t lo = map_part_lo(b, static_cast<int64_t>(l.v()), static_cast<int64_t>(r.v()));
+                int64_t wd = std::llabs(static_cast<int64_t>(l.v()) - static_cast<int64_t>(r.v())) + 1;
+                return compose(lv_of_base(b, n), std::to_string(lo), static_cast<uint32_t>(wd));
             }
             case OT::IndexedPartSelect: {
                 Ref b = base_of(n);
@@ -2655,18 +2706,20 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
         o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
         for (const ScopeMeta& sm : scope_meta_)
-            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + ");\n";
+            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true" : "") + ");\n";
         for (auto& s : sigs_) {
             if (s->local || s->sv_name.empty()) continue;
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + "), " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
+            if (s->vkind) o += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty()) continue;
             o += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
-                 (a->esgn ? "true" : "false") + ");\n";
+                 (a->esgn ? "true" : "false") + ");\n" +
+                 "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
         }
         for (const ParamMeta& pm : param_meta_)
             o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
@@ -2722,6 +2775,22 @@ EmitResult Gen::run() {
     for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
 
     walk_scope(top, nullptr);
+    // Package variables/parameters become VPI package scopes (registered after the top scope so scope 0 stays the top).
+    for (Node* pkg : lst(designs[0], "AllPackages")) {
+        std::string pn = tail_name(pkg->name());
+        if (pn.empty()) continue;
+        const int saved = cur_scope_idx_;
+        scope_meta_.push_back({pn, pn, -1, true});
+        cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
+        for (Node* v : lst(pkg, "Variables")) register_var(v, pkg, false, nullptr);
+        for (Node* pa : lst(pkg, "Param_assigns")) {
+            Node* l = ref1(pa, "Lhs");
+            if (!l || l->name().empty()) continue;
+            ConstVal cv = parse_const(l);
+            if (cv.ok && !cv.fill && cv.w >= 1 && cv.w <= 64) param_meta_.push_back({cur_scope_idx_, tail_name(l->name()), cv.v(), cv.w, cv.sgn});
+        }
+        cur_scope_idx_ = saved;
+    }
     for (Node* port : lst(top, "Ports")) {
         Node* low = ref1(port, "Low_conn");
         Ref r = low ? resolve_actual(low, port->name(), top) : lookup_name(port->name(), top);

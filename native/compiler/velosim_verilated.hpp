@@ -45,6 +45,12 @@ public:
         argv_.push_back(nullptr);
     }
     void commandArgs(int argc, char** argv) { commandArgs(argc, const_cast<const char* const*>(argv)); }
+    // $test$plusargs: true if some "+<prefix>..." argument is present.
+    bool testPlusarg(const char* prefix) const {
+        const std::string want = std::string("+") + prefix;
+        for (const auto& a : args_) if (a.compare(0, want.size(), want) == 0) return true;
+        return false;
+    }
     uint64_t time() const { return time_; }
     void time(uint64_t t) { time_ = t; }
     void timeInc(uint64_t d) { time_ += d; }
@@ -93,9 +99,9 @@ struct Verilated {
 // ---------------------------------------------------------------------------------------------------------------
 namespace vsim_rt {
 
-struct ScopeDesc { std::string name, full, def; int32_t parent = -1; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; };
-struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; bool sgn = false; uint32_t b_offset = 0; };
+struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; };
+struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
 // Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
@@ -316,16 +322,16 @@ struct Runtime {
         owner = who;
         product = prod ? prod : "VeloSim";
         scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
-        sig_h.clear(); scope_h.clear(); arr_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
+        sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
     }
     void detach(const void* who) {
         if (owner != who) return;
         owner = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear();
-        sig_h.clear(); scope_h.clear(); arr_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
+        sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
         sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
-    int32_t add_scope(const char* name, const char* def, int32_t parent) {
-        ScopeDesc s; s.name = name; s.def = def; s.parent = parent;
+    int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false) {
+        ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
         s.full = parent < 0 ? s.name : scopes[static_cast<size_t>(parent)].full + "." + s.name;
         scopes.push_back(s);
         auto h = std::make_unique<H>(); h->kind = HK_SCOPE; h->a = static_cast<int32_t>(scopes.size() - 1);
@@ -369,6 +375,15 @@ struct Runtime {
         if (scope == 0) { arr_names.emplace("TOP." + a.name, id); arr_names.emplace(a.name, id); }
     }
 
+    // Array words are canonical: the same (array, element) always yields the same handle.
+    std::unordered_map<uint64_t, std::unique_ptr<H>> word_h;
+    H* word(int32_t arr, int64_t k) {
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(arr)) << 32) ^ static_cast<uint64_t>(k);
+        auto it = word_h.find(key);
+        if (it != word_h.end()) return it->second.get();
+        auto h = std::make_unique<H>(); h->kind = HK_WORD; h->a = arr; h->b = k;
+        H* p = h.get(); canon.insert(p); word_h.emplace(key, std::move(h)); return p;
+    }
     H* make(int kind, int32_t a, int64_t b) {
         auto h = std::make_unique<H>(); h->kind = kind; h->a = a; h->b = b; h->dyn = true;
         H* p = h.get(); dyn.emplace(p, std::move(h)); return p;
@@ -476,6 +491,12 @@ inline void get_value(const View& v, p_vpi_value val) {
             }
             val->value.vector = rt.vbuf.data(); break;
         }
+        case vpiStringVal: {
+            rt.sbuf.clear();
+            const uint32_t nb = (v.width + 7u) / 8u;
+            for (uint32_t i = nb; i-- > 0;) { const char ch = static_cast<char>((a[i >> 3] >> ((i & 7u) * 8u)) & 0xffu); if (ch) rt.sbuf += ch; }
+            val->value.str = rt.sbuf.data(); break;
+        }
         case vpiSuppressVal: break;
         default: set_err("unsupported VPI value format");
     }
@@ -494,6 +515,16 @@ inline bool put_value(const View& v, p_vpi_value val) {
         if (bv) b[pos >> 6] |= 1ULL << (pos & 63);
     };
     switch (val->format) {
+        case vpiStringVal: {
+            const char* s = val->value.str; if (!s) { set_err("null string"); return false; }
+            const size_t len = std::strlen(s);
+            for (size_t i = 0; i < len; ++i) {
+                const size_t bytepos = len - 1 - i;
+                if (bytepos * 8 >= v.width) continue;
+                a[bytepos >> 3] |= static_cast<uint64_t>(static_cast<unsigned char>(s[i])) << ((bytepos & 7u) * 8u);
+            }
+            break;
+        }
         case vpiBinStrVal: {
             const char* s = val->value.str; if (!s) { set_err("null binary string"); return false; }
             const size_t len = std::strlen(s);
@@ -612,7 +643,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 i
         const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
         const int64_t k = static_cast<int64_t>(index) - a.lo;
         if (k < 0 || k >= a.depth) return nullptr;
-        return reinterpret_cast<vpiHandle>(rt.make(HK_WORD, h->a, k));
+        return reinterpret_cast<vpiHandle>(rt.word(h->a, k));
     }
     return nullptr;
 }
@@ -636,7 +667,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) 
         }
         if (h->kind == HK_ARR) {
             const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
-            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? a.lo + a.depth - 1 : a.lo));
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, a.left != INT64_MIN ? (relation == vpiLeftRange ? a.left : a.right) : (relation == vpiLeftRange ? a.lo + a.depth - 1 : a.lo)));
         }
         return nullptr;
     }
@@ -649,13 +680,14 @@ inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     std::vector<H*> items;
     if (!scope) {
-        if (kind != vpiModule) return nullptr;
-        if (!rt.scope_h.empty()) items.push_back(rt.scope_h[0].get());
+        if (kind != vpiModule && kind != vpiInstance && kind != vpiPackage) return nullptr;
+        if (kind != vpiPackage && !rt.scope_h.empty()) items.push_back(rt.scope_h[0].get());
+        if (kind != vpiModule) for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].is_pkg) items.push_back(rt.scope_h[i].get());
     } else {
         H* h = rt.find(scope);
         if (h && h->kind == HK_ARR && kind == vpiMemoryWord) {
             const ArrDesc& ad = rt.arrs[static_cast<size_t>(h->a)];
-            for (int64_t k = 0; k < ad.depth && k < (int64_t{1} << 20); ++k) items.push_back(rt.make(HK_WORD, h->a, k));
+            for (int64_t k = 0; k < ad.depth && k < (int64_t{1} << 20); ++k) items.push_back(rt.word(h->a, k));
             if (items.empty()) return nullptr;
             H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
             return reinterpret_cast<vpiHandle>(it);
@@ -715,9 +747,9 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
     if (!h) { set_err("invalid handle"); return 0; }
     switch (prop) {
         case vpiType:
-            switch (h->kind) { case HK_SCOPE: return vpiModule; case HK_SIG: return rt.sigs[static_cast<size_t>(h->a)].is_param ? vpiParameter : vpiReg; case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
+            switch (h->kind) { case HK_SCOPE: return rt.scopes[static_cast<size_t>(h->a)].is_pkg ? vpiPackage : vpiModule; case HK_SIG: { const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)]; return sd.is_param ? vpiParameter : sd.kind == 1 ? vpiRealVar : sd.kind == 2 ? vpiStringVar : vpiReg; } case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
         case vpiConstType: if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) return vpiDecConst; return h->kind == HK_RANGE ? vpiIntConst : 0;
-        case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0;
+        case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0 && !rt.scopes[static_cast<size_t>(h->a)].is_pkg;
         case vpiSize:
             if (h->kind == HK_SIG) return static_cast<PLI_INT32>(rt.sigs[static_cast<size_t>(h->a)].width);
             if (h->kind == HK_ARR) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].depth);
@@ -762,6 +794,7 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
     if (!h) { set_err("invalid handle"); return; }
     if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
     if (h->kind != HK_SIG && h->kind != HK_WORD) { set_err("signal handle required"); return; }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) { uint64_t bits = v_read64(rt.view(h)); double d; std::memcpy(&d, &bits, 8); value->value.real = d; return; }
     get_value(rt.view(h), value);
 }
 
@@ -772,6 +805,12 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     H* h = rt.find(object);
     if (!h || (h->kind != HK_SIG && h->kind != HK_WORD)) { set_err("signal handle required"); return nullptr; }
     View v = rt.view(h);
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) {
+        if (flags == vpiReleaseFlag) return nullptr;
+        uint64_t bits = 0; std::memcpy(&bits, &value->value.real, 8);
+        if (flags == vpiInertialDelay) { Runtime::Pend pd; pd.a.assign(2, 0); pd.b.assign(2, 0); pd.a[0] = bits; pd.v = v; rt.pending.push_back(std::move(pd)); return nullptr; }
+        v_write(v, &bits); return nullptr;
+    }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
     if (flags == vpiReleaseFlag) return nullptr;
     if (flags == vpiInertialDelay) {
