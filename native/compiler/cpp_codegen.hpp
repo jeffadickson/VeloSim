@@ -1,0 +1,42 @@
+// Direct C++26 RTL compiler back end: elaborated UHDM (in memory) -> fast 2-state C++ model header.
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "vfe/uhdm/uhdm_graph.hpp"
+
+namespace velosim::compiler {
+
+struct EmitOptions {
+    /// C++ class name of the generated model. Defaults to "V" + top module name.
+    std::string class_name;
+};
+
+struct EmitStats {
+    size_t modules = 0;
+    size_t ports = 0;
+    size_t signals = 0;
+    size_t arrays = 0;
+    size_t functions = 0;
+    size_t cont_assigns = 0;
+    size_t comb_procs = 0;
+    size_t seq_procs = 0;
+    size_t bindings = 0;
+    size_t static_items = 0;
+    bool comb_cyclic = false;
+};
+
+struct EmitResult {
+    std::string header_source;
+    std::string class_name;
+    EmitStats stats;
+    std::vector<std::string> errors;
+    bool ok() const noexcept { return errors.empty(); }
+};
+
+/// Emits a standalone, Verilator-API-compatible (public port members, eval(), final()) 2-state C++ model.
+EmitResult emit_cpp26_model(const vfe::uhdm::UhdmDatabase& db, const EmitOptions& opts = {});
+
+} // namespace velosim::compiler
