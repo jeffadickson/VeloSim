@@ -44,6 +44,9 @@ struct Sig {
     bool top_port = false;
     Node* node = nullptr;
     Node* init = nullptr;
+    std::string sv_name; // HDL name (for VPI / tracing)
+    int scope_idx = 0;
+    int dir = 0; // 0 internal, 1 input, 2 output, 3 inout
 };
 
 struct Arr {
@@ -54,6 +57,8 @@ struct Arr {
     int64_t lo = 0;
     int64_t depth = 0;
     bool nba = false;
+    std::string sv_name;
+    int scope_idx = 0;
 };
 
 struct RW {
@@ -256,6 +261,25 @@ private:
     std::unordered_set<int> cyc_left_;
     int next_grp_ = 0;
     std::string init_code_;
+    struct ScopeMeta { std::string name, def; int parent = -1; };
+    std::vector<ScopeMeta> scope_meta_;
+    int cur_scope_idx_ = -1;
+
+    static std::string tail_name(std::string s) {
+        for (char sep : {'@', '.'}) {
+            auto p = s.rfind(sep);
+            if (p != std::string::npos) s = s.substr(p + 1);
+        }
+        return s;
+    }
+    static std::string cstr(const std::string& s) {
+        std::string o;
+        for (char c : s) {
+            if (c == '\\' || c == '"') o += '\\';
+            o += c;
+        }
+        return o;
+    }
 
     void err(const std::string& m) {
         if (errset_.insert(m).second) res_.errors.push_back(m);
@@ -320,6 +344,8 @@ private:
             a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew, 1, 64));
             if (ew > 64) err("array element wider than 64 bits: '" + name + "'");
             a->esgn = is_signed_var(elems[0]);
+            a->sv_name = name;
+            a->scope_idx = std::max(cur_scope_idx_, 0);
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
@@ -338,6 +364,8 @@ private:
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
         Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
         s->init = ref1(v, "Expr");
+        s->sv_name = name;
+        s->scope_idx = std::max(cur_scope_idx_, 0);
         Ref rf;
         rf.sig = s;
         scope_names_[scope][name] = rf;
@@ -430,6 +458,15 @@ private:
     void walk_scope(Node* scope, Node* parent_scope) {
         (void)parent_scope;
         res_.stats.modules++;
+        const int saved_scope_idx = cur_scope_idx_;
+        {
+            std::string inst = tail_name(scope->name());
+            std::string def = tail_name(scope->def_name());
+            if (inst.empty()) inst = def;
+            if (saved_scope_idx < 0 && !def.empty()) inst = def;
+            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx});
+            cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
+        }
         for (Node* v : lst(scope, "Variables")) register_var(v, scope, false, nullptr);
         for (Node* n : lst(scope, "Nets")) register_var(n, scope, false, nullptr);
         for (Node* pa : lst(scope, "Param_assigns"))
@@ -454,6 +491,7 @@ private:
                 walk_scope(gs, scope);
             }
         }
+        cur_scope_idx_ = saved_scope_idx;
     }
 
     void add_bindings(Node* child, Node* parent) {
@@ -2284,6 +2322,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "#include <array>\n#include <bit>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (mt) o += "#include <atomic>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
+        if (compat()) o += "#include \"velosim_verilated.hpp\"\n\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
         o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n";
@@ -2306,7 +2345,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
         o += "  template <class T> static inline uint64_t vsim_ard(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? static_cast<uint64_t>(a[k]) : 0ULL; }\n\n";
         o += "  // ---- ports ----\n";
-        for (Sig* p : top_ports_) o += "  " + stype(p->w) + " " + p->cpp + " = 0;\n";
+        for (Sig* p : top_ports_) o += "  " + stype(p->w) + " " + p->cpp + (p->w > 64 ? "{};\n" : " = 0;\n");
         o += "  // ---- internal state ----\n";
         std::unordered_set<const Sig*> in_struct;
         for (auto& pi : parts_)
@@ -2349,6 +2388,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "    return c;\n  }\n";
         }
         o += "  bool _finished = false;\n\n";
+        if (compat()) o += compat_members();
         for (auto& f : fns_)
             if (f->generated) o += f->code;
         int sid = 0;
@@ -2375,7 +2415,12 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (int i : epi_) o += items_[static_cast<size_t>(i)]->code;
             o += "  }\n";
         }
-        o += "  " + cls + "() {\n";
+        if (compat()) {
+            o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n";
+        } else {
+            o += "  " + cls + "() {\n";
+        }
         for (auto& a : arrs_)
             if (a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", 0);\n";
         o += "    init_var_values();\n";
@@ -2388,7 +2433,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
                 o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
         if (mt) o += "    start_workers();\n";
+        if (vpi()) o += "    _register_vpi();\n";
         o += "  }\n";
+        if (vpi() && !mt) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
         o += "  void init_var_values() {\n" + init_code_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
@@ -2465,12 +2512,44 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "        if (++spins < 4096u) relax(); else std::this_thread::yield();\n      }\n";
             o += "      seen = g;\n      if (_stop.load(std::memory_order_relaxed)) return;\n      run_bucket(b);\n      _done.fetch_add(1, std::memory_order_release);\n    }\n  }\n";
             o += "  void start_workers() { for (unsigned b = 1; b < " + std::to_string(T) + "; ++b) _thr.emplace_back([this, b] { worker(b); }); }\n";
-            o += "  ~" + cls + "() { _stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
+            o += "  ~" + cls + "() { " + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
             o += "  void eval() {\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n  }\n";
         }
         o += "  void final() {}\n};\n";
+        return o;
+    }
+
+    bool vpi() const { return opts_.emit_vpi || opts_.emit_trace; }
+    bool compat() const { return opts_.verilator_compat || vpi(); }
+
+    std::string compat_members() {
+        std::string o;
+        o += "  // ---- Verilator-compatible model API ----\n";
+        o += "  VerilatedContext* _ctx = nullptr;\n";
+        o += "  VerilatedContext* contextp() const { return _ctx; }\n";
+        o += "  bool eventsPending() const { return false; }\n";
+        o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        o += "  void eval_step() { eval(); }\n";
+        if (!vpi()) return o;
+        o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
+        o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
+        o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
+        for (const ScopeMeta& sm : scope_meta_)
+            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + ");\n";
+        for (auto& s : sigs_) {
+            if (s->local || s->sv_name.empty()) continue;
+            o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + "), " +
+                 std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ");\n";
+        }
+        for (auto& a : arrs_) {
+            if (a->sv_name.empty()) continue;
+            o += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
+                 std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
+                 (a->esgn ? "true" : "false") + ");\n";
+        }
+        o += "  }\n";
         return o;
     }
 
@@ -2530,6 +2609,12 @@ EmitResult Gen::run() {
             continue;
         }
         r.sig->cpp = sanitize(port->name());
+        r.sig->sv_name = port->name();
+        r.sig->scope_idx = 0;
+        {
+            const int64_t pd = port->get_field_int("VpiDirection");
+            r.sig->dir = pd == V::VpiInput ? 1 : pd == V::VpiOutput ? 2 : 3;
+        }
         r.sig->shadow = "n_" + r.sig->cpp;
         r.sig->top_port = true;
         top_ports_.push_back(r.sig);

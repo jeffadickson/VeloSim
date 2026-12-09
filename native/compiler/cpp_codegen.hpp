@@ -14,6 +14,14 @@ struct EmitOptions {
     std::string class_name;
     /// Worker threads for automatic independent-partition evaluation (1 = single-threaded).
     uint32_t threads = 1;
+    /// Verilator-style model API (VerilatedContext constructor, contextp(), eventsPending(), nextTimeSlot()).
+    bool verilator_compat = false;
+    /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).
+    bool emit_vpi = false;
+    /// Support VerilatedVcdC tracing (implies registration with the runtime).
+    bool emit_trace = false;
+    /// Product string reported by vpi_get_vlog_info().
+    std::string vpi_product = "VeloSim";
 };
 
 struct EmitStats {

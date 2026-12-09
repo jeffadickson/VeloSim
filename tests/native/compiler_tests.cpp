@@ -176,6 +176,33 @@ void png_axi_if_present() {
 
 } // namespace
 
+namespace {
+void verilator_compat_and_vpi() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    o.emit_vpi = true;
+    o.emit_trace = true;
+    auto r = emit_text("module leaf(input logic clk, input logic [7:0] d, output logic [7:0] q); always_ff @(posedge clk) q <= d; endmodule\n"
+                       "module top(input logic clk, input logic [199:0] w, output logic [199:0] y, output logic [7:0] q);\n"
+                       "  logic [15:0] mem [0:3];\n"
+                       "  always_ff @(posedge clk) begin y <= w; mem[0] <= 16'd1; end\n"
+                       "  leaf u(.clk(clk), .d(8'd3), .q(q));\nendmodule\n", "top", o);
+    CHECK(r.ok(), "compat/vpi design emits");
+    CHECK(contains(r.header_source, "#include \"velosim_verilated.hpp\""), "runtime header included");
+    CHECK(contains(r.header_source, "VerilatedContext* ctx"), "VerilatedContext constructor");
+    CHECK(contains(r.header_source, "VerilatedContext* contextp() const"), "contextp() accessor");
+    CHECK(contains(r.header_source, "bool eventsPending() const") && contains(r.header_source, "nextTimeSlot() const"), "eventsPending/nextTimeSlot");
+    CHECK(contains(r.header_source, "void _register_vpi()"), "VPI registration emitted");
+    CHECK(contains(r.header_source, "rt.add_scope(\"top\"") && contains(r.header_source, "rt.add_scope(\"u\""), "hierarchical scopes registered");
+    CHECK(contains(r.header_source, "\"w\", static_cast<void*>(&w), 200, 1"), "200-bit input port registered with direction");
+    CHECK(contains(r.header_source, "rt.add_arr("), "array registered");
+    CHECK(contains(r.header_source, "void trace(VerilatedVcdC* tfp"), "trace() emitted");
+    // The default (non-compat) output must stay free of the runtime so bare headers stay minimal.
+    auto plain = emit_text("module c(input logic clk, output logic q); always_ff @(posedge clk) q <= ~q; endmodule\n", "c");
+    CHECK(plain.ok() && !contains(plain.header_source, "velosim_verilated.hpp") && !contains(plain.header_source, "_register_vpi"), "plain output has no runtime dependency");
+}
+} // namespace
+
 int main() {
     counter();
     signed_fir();
@@ -185,6 +212,7 @@ int main() {
     partitioned_multithreading();
     riscue_soc_if_present();
     png_axi_if_present();
+    verilator_compat_and_vpi();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

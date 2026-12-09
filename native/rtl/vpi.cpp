@@ -6,6 +6,9 @@
 #include <limits>
 #include <unordered_map>
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <dlfcn.h>
@@ -92,7 +95,7 @@ struct Model::State {
  std::string name; std::vector<std::string> names; std::vector<Signal> signals;
  std::shared_ptr<int> life=std::make_shared<int>(0); std::thread::id owner=std::this_thread::get_id();
  uint64_t now=0; bool finished=false,finishRequested=false,started=false,evaluating=false,dispatching=false,readOnly=false,dirty=true,requested=false;
- std::unordered_map<size_t,W> pending; std::vector<void*> plugins;
+ std::unordered_map<size_t,std::unique_ptr<W>> pending; std::vector<void*> plugins;
 };
 Model::Model(std::string name,std::vector<Signal> signals,int clock):state(std::make_unique<State>()){
  if(name.empty()||signals.empty()||signals.size()>256||clock<0||size_t(clock)>=signals.size()||signals[clock].width!=1||signals[clock].direction!=vpiInput)throw std::invalid_argument("invalid external model interface");
@@ -116,7 +119,7 @@ std::weak_ptr<int> Model::lifetime() const{return state->life;}
 const std::string& Model::name() const{return state->name;}
 const std::vector<Signal>& Model::signals() const{return state->signals;}
 W Model::get(size_t id) const{checkThread();return s.at(id);}
-void Model::put(size_t id,W value){checkThread();if(state->finished||state->finishRequested||state->readOnly)throw std::runtime_error("model is finished or in read-only callback");if(state->signals.at(id).direction!=vpiInput)throw std::runtime_error("only input ports may be deposited");value=word(value.v,value.x,value.z,state->signals[id].width);if(state->signals[id].two_state)value=two_state(value);if(state->dispatching)state->pending[id]=value;else s.at(id)=value;state->dirty=true;}
+void Model::put(size_t id,W value){checkThread();if(state->finished||state->finishRequested||state->readOnly)throw std::runtime_error("model is finished or in read-only callback");if(state->signals.at(id).direction!=vpiInput)throw std::runtime_error("only input ports may be deposited");value=word(value.v,value.x,value.z,state->signals[id].width);if(state->signals[id].two_state)value=two_state(value);if(state->dispatching)state->pending[id]=std::make_unique<W>(value);else s.at(id)=value;state->dirty=true;}
 void Model::useVpi(){checkThread();current=this;currentLife=state->life;}
 uint64_t Model::time() const{checkThread();return state->now;}
 void Model::timeInc(uint64_t delta){checkThread();if(state->evaluating||gotFinish()||delta>UINT64_MAX-state->now)throw std::runtime_error("invalid time advance");state->now+=delta;}
@@ -133,7 +136,7 @@ void Model::eval(){
  if(!state->started){state->started=true;state->dispatching=true;for(auto h:list)if(h->active&&h->cb.reason==cbStartOfSimulation){invoke(*h);h->active=false;}state->dispatching=false;}
  if(state->finishRequested){state->evaluating=false;return;}
  for(int delta=0;delta<64&&!state->finishRequested;++delta){
-  for(auto [id,w]:state->pending)s[id]=w;state->pending.clear();state->dirty=false;
+  for(auto& [id,w]:state->pending)s[id]=*w;state->pending.clear();state->dirty=false;
   list=callbacks(*this); // Fire input-driven value-change callbacks (e.g., posedge clk) before NBA eval.
   std::vector<Handle*> preChanged;for(auto h:list)if(h->active&&h->cb.reason==cbValueChange){auto w=get(signal(h->cb.obj).id);if(!exact(w,h->previous)){h->previous=w;preChanged.push_back(h);}}
   state->dispatching=true;

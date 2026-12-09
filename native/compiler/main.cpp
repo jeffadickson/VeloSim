@@ -1,15 +1,19 @@
 // velosim_cc: direct C++26 RTL compiler. SystemVerilog -> (in-memory UHDM) -> fast 2-state C++ model header.
+// Accepts the common Verilator command line (--cc --exe --build --vpi --trace --Mdir -f ...) so existing flows keep working.
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <thread>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -27,6 +31,13 @@ using namespace vfe::uhdm;
 
 namespace {
 
+// Runtime header (native/compiler/velosim_verilated.hpp) embedded at configure time.
+const unsigned char kRuntimeHpp[] = {
+#include "velosim_verilated_data.inc"
+    0x00};
+
+namespace fs = std::filesystem;
+
 bool parse_param(std::string_view spec, std::unordered_map<std::string, int64_t>& out) {
     auto eq = spec.find('=');
     if (eq == std::string_view::npos || eq == 0 || eq + 1 >= spec.size()) return false;
@@ -39,73 +50,256 @@ bool parse_param(std::string_view spec, std::unordered_map<std::string, int64_t>
 }
 
 void usage() {
-    std::cerr << "Usage: velosim_cc [options] <file.sv>...\n"
-                 "  --top <module>        Top module\n"
-                 "  -I <dir> -D <m[=v]> -U <m>  Preprocessor options\n"
-                 "  -G <NAME=VAL>         Override a top-level integer parameter\n"
-                 "  --out <dir>           Write <dir>/<Class>.hpp\n"
-                 "  -o <file.hpp>         Write the header to an exact path\n"
-                 "  --class-name <name>   Model class name (default V<top>)\n"
-                 "  --single-unit         Compile all inputs as one compilation unit\n"
-                 "  --std <ver>           1364-2005 | 1800-2017 | 1800-2023\n"
-                 "  --no-skip-identical   Accepted for CLI parity (velosim_cc never caches)\n"
-                 "  --threads <N>         Worker threads for independent partitions (default 1)\n"
-                 "  --print-stats         Print timing and design statistics\n";
+    std::cerr << "Usage: velosim_cc [options] <file.sv>... [main.cpp...]\n"
+                 "  --top <module> | --top-module <module>   Top module\n"
+                 "  -I <dir> | +incdir+<dir>  -D <m[=v]> | +define+<m[=v]>  -U <m>\n"
+                 "  -G <NAME=VAL> | -P<NAME=VAL> | -pvalue+<NAME=VAL>   Override a top-level integer parameter\n"
+                 "  -f <file> | -F <file>     Read arguments from a file list\n"
+                 "  --out <dir> | --Mdir <dir>  Output directory (Mdir enables Verilator-compatible output)\n"
+                 "  -o <file>                 Header path (or executable path with --exe/--build)\n"
+                 "  --class-name <n> | --prefix <n>   Model class name (default V<top>)\n"
+                 "  --cc --exe --build        Verilator-style flow: write V<top>.h, then compile the given C++ sources\n"
+                 "  --vpi --public --trace --trace-fst --verilator-compat\n"
+                 "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
+                 "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
+                 "  Verilator warning/timing/x-assign options are accepted and ignored.\n";
+}
+
+// ---- argument expansion (-f / -F file lists) ----
+std::vector<std::string> split_args(const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#') continue;
+        const auto cm = line.find("//");
+        if (cm != std::string::npos) line.erase(cm);
+        std::string cur;
+        bool in_q = false, have = false;
+        for (char c : line) {
+            if (c == '"') { in_q = !in_q; have = true; continue; }
+            if (!in_q && (c == ' ' || c == '\t')) {
+                if (have) { out.push_back(cur); cur.clear(); have = false; }
+                continue;
+            }
+            cur += c;
+            have = true;
+        }
+        if (have) out.push_back(cur);
+    }
+    return out;
+}
+
+bool expand_args(const std::vector<std::string>& in, std::vector<std::string>& out, int depth = 0) {
+    if (depth > 16) { std::cerr << "error: file list nesting too deep\n"; return false; }
+    for (size_t i = 0; i < in.size(); ++i) {
+        const std::string& a = in[i];
+        if (a == "-f" || a == "-F") {
+            if (i + 1 >= in.size()) { std::cerr << "error: " << a << " requires a file\n"; return false; }
+            const fs::path p = in[++i];
+            std::ifstream f(p, std::ios::binary);
+            if (!f) { std::cerr << "error: cannot read file list " << p.string() << "\n"; return false; }
+            std::stringstream ss;
+            ss << f.rdbuf();
+            std::vector<std::string> sub = split_args(ss.str());
+            if (a == "-F") {
+                const fs::path base = p.has_parent_path() ? p.parent_path() : fs::path(".");
+                bool want_path = false;
+                for (auto& s : sub) {
+                    if (s.empty()) continue;
+                    if (s[0] == '-' || s[0] == '+') {
+                        want_path = (s == "-I" || s == "-y" || s == "-v");
+                        if (s.rfind("+incdir+", 0) == 0) { s = "+incdir+" + (base / s.substr(8)).string(); want_path = false; }
+                        else if (s.rfind("-I", 0) == 0 && s.size() > 2) { s = "-I" + (base / s.substr(2)).string(); }
+                        continue;
+                    }
+                    const bool is_file = want_path || s.find('.') != std::string::npos;
+                    want_path = false;
+                    if (is_file && !fs::path(s).is_absolute()) s = (base / s).string();
+                }
+            }
+            std::vector<std::string> flat;
+            if (!expand_args(sub, flat, depth + 1)) return false;
+            out.insert(out.end(), flat.begin(), flat.end());
+        } else {
+            out.push_back(a);
+        }
+    }
+    return true;
+}
+
+bool ends_with_any(const std::string& s, std::initializer_list<const char*> exts) {
+    std::string l = s;
+    std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* e : exts) {
+        const std::string_view ev(e);
+        if (l.size() >= ev.size() && l.compare(l.size() - ev.size(), ev.size(), ev) == 0) return true;
+    }
+    return false;
+}
+
+std::string find_in_path(const std::string& name) {
+    const char* p = std::getenv("PATH");
+    if (!p) return {};
+#if defined(_WIN32)
+    const char sep = ';';
+    const std::vector<std::string> exts = {".exe", ".cmd", ".bat", ""};
+#else
+    const char sep = ':';
+    const std::vector<std::string> exts = {""};
+#endif
+    std::string path = p;
+    size_t pos = 0;
+    while (pos <= path.size()) {
+        size_t e = path.find(sep, pos);
+        if (e == std::string::npos) e = path.size();
+        const std::string dir = path.substr(pos, e - pos);
+        if (!dir.empty())
+            for (const auto& x : exts) {
+                std::error_code ec;
+                const fs::path cand = fs::path(dir) / (name + x);
+                if (fs::is_regular_file(cand, ec)) return cand.string();
+            }
+        pos = e + 1;
+    }
+    return {};
+}
+
+std::string find_cxx() {
+    if (const char* e = std::getenv("VELOSIM_CXX"); e && *e) return e;
+    for (const char* n : {"clang++", "g++", "c++"}) {
+        auto r = find_in_path(n);
+        if (!r.empty()) return r;
+    }
+#if defined(_WIN32)
+    const char* llvm = "C:\\Program Files\\LLVM\\bin\\clang++.exe";
+    std::error_code ec;
+    if (fs::exists(llvm, ec)) return llvm;
+    auto cl = find_in_path("cl");
+    if (!cl.empty()) return cl;
+#endif
+    return {};
+}
+
+std::string quote(const std::string& s) { return "\"" + s + "\""; }
+
+void write_text(const fs::path& p, const std::string& text) {
+    std::ofstream os(p, std::ios::binary | std::ios::trunc);
+    if (!os) throw std::runtime_error("cannot write " + p.string());
+    os << text;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    std::vector<std::string> files, incs, defs, undefs;
+    std::vector<std::string> raw;
+    for (int i = 1; i < argc; ++i) raw.emplace_back(argv[i]);
+    std::vector<std::string> args;
+    if (!expand_args(raw, args)) return 2;
+
+    std::vector<std::string> hdl_files, cpp_files, incs, defs, undefs;
     std::unordered_map<std::string, int64_t> params;
-    std::string top, out_dir, out_file, class_name;
-    bool single_unit = false, stats = false;
+    std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
+    bool single_unit = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     uint32_t threads = 1;
+    int opt_level = 2;
     LanguageVersion lang = LanguageVersion::V1800_2017;
-    auto need = [&](int& i, const char* opt) -> const char* {
-        if (++i >= argc) {
+    auto need = [&](size_t& i, const char* opt) -> std::string {
+        if (++i >= args.size()) {
             std::cerr << "error: " << opt << " requires an argument\n";
             std::exit(2);
         }
-        return argv[i];
+        return args[i];
     };
-    for (int i = 1; i < argc; ++i) {
-        std::string_view a(argv[i]);
-        if (a == "-h" || a == "--help") {
-            usage();
-            return 0;
-        } else if (a == "--top") top = need(i, "--top");
-        else if (a.starts_with("--top=")) top = std::string(a.substr(6));
-        else if (a == "-I") incs.emplace_back(need(i, "-I"));
-        else if (a.starts_with("-I")) incs.emplace_back(a.substr(2));
-        else if (a == "-D") defs.emplace_back(need(i, "-D"));
-        else if (a.starts_with("-D")) defs.emplace_back(a.substr(2));
-        else if (a == "-U") undefs.emplace_back(need(i, "-U"));
-        else if (a.starts_with("-U")) undefs.emplace_back(a.substr(2));
-        else if (a == "-G" || a == "--param") {
-            if (!parse_param(need(i, "-G"), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
-        } else if (a.starts_with("--param=")) {
-            if (!parse_param(a.substr(8), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
-        } else if (a.starts_with("-G")) {
+    auto set_threads = [&](const std::string& v) { threads = static_cast<uint32_t>(std::max(1, std::atoi(v.c_str()))); };
+    auto add_define = [&](const std::string& d) { defs.push_back(d); };
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto val_of = [&](const char* prefix) { return a.substr(std::string_view(prefix).size()); };
+        if (a == "-h" || a == "--help") { usage(); return 0; }
+        else if (a == "--top" || a == "--top-module") top = need(i, a.c_str());
+        else if (a.rfind("--top=", 0) == 0) top = val_of("--top=");
+        else if (a.rfind("--top-module=", 0) == 0) top = val_of("--top-module=");
+        else if (a == "-I") incs.push_back(need(i, "-I"));
+        else if (a.rfind("+incdir+", 0) == 0) {
+            std::string rest = a.substr(8);
+            size_t p = 0;
+            while (p <= rest.size()) { size_t e = rest.find('+', p); if (e == std::string::npos) e = rest.size(); if (e > p) incs.push_back(rest.substr(p, e - p)); p = e + 1; }
+        }
+        else if (a.rfind("-I", 0) == 0) incs.push_back(a.substr(2));
+        else if (a.rfind("+define+", 0) == 0) {
+            std::string rest = a.substr(8);
+            size_t p = 0;
+            while (p <= rest.size()) { size_t e = rest.find('+', p); if (e == std::string::npos) e = rest.size(); if (e > p) add_define(rest.substr(p, e - p)); p = e + 1; }
+        }
+        else if (a == "-D") add_define(need(i, "-D"));
+        else if (a.rfind("-D", 0) == 0) add_define(a.substr(2));
+        else if (a == "-U") undefs.push_back(need(i, "-U"));
+        else if (a.rfind("-U", 0) == 0) undefs.push_back(a.substr(2));
+        else if (a == "-G" || a == "--param" || a == "-P" || a == "-pvalue") {
+            if (!parse_param(need(i, a.c_str()), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+        } else if (a.rfind("--param=", 0) == 0) {
+            if (!parse_param(val_of("--param="), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+        } else if (a.rfind("-pvalue+", 0) == 0) {
+            if (!parse_param(val_of("-pvalue+"), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+        } else if (a.rfind("-G", 0) == 0 || a.rfind("-P", 0) == 0) {
             if (!parse_param(a.substr(2), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
-        } else if (a == "--out") out_dir = need(i, "--out");
-        else if (a.starts_with("--out=")) out_dir = std::string(a.substr(6));
-        else if (a == "-o" || a == "--header") out_file = need(i, "-o");
-        else if (a == "--class-name") class_name = need(i, "--class-name");
+        }
+        else if (a == "--out") out_dir = need(i, "--out");
+        else if (a.rfind("--out=", 0) == 0) out_dir = val_of("--out=");
+        else if (a == "--Mdir") mdir = need(i, "--Mdir");
+        else if (a.rfind("--Mdir=", 0) == 0) mdir = val_of("--Mdir=");
+        else if (a == "-o" || a == "--header") out_opt = need(i, "-o");
+        else if (a == "--class-name" || a == "--prefix") class_name = need(i, a.c_str());
+        else if (a.rfind("--prefix=", 0) == 0) class_name = val_of("--prefix=");
         else if (a == "--single-unit") single_unit = true;
         else if (a == "--no-skip-identical" || a == "--skip-identical") {}
         else if (a == "--print-stats") stats = true;
-        else if (a == "--threads") threads = static_cast<uint32_t>(std::max(1, std::atoi(need(i, "--threads"))));
-        else if (a.starts_with("--threads=")) threads = static_cast<uint32_t>(std::max(1, std::atoi(std::string(a.substr(10)).c_str())));
-        else if (a == "--std") {
-            auto v = LexerFacts::parse_language_version(need(i, "--std"));
-            if (!v) { std::cerr << "error: unsupported --std\n"; return 2; }
-            lang = *v;
-        } else files.emplace_back(a);
+        else if (a == "--threads") set_threads(need(i, "--threads"));
+        else if (a.rfind("--threads=", 0) == 0) set_threads(val_of("--threads="));
+        else if (a == "--cc") cc = true;
+        else if (a == "--exe") exe = true;
+        else if (a == "--build") build = true;
+        else if (a == "--vpi") vpi = true;
+        else if (a == "--public" || a == "--public-flat-rw" || a == "--public-flat" || a == "--sv") {}
+        else if (a == "--trace" || a == "--trace-vcd") trace = true;
+        else if (a == "--trace-fst") trace = true;
+        else if (a == "--verilator-compat") vcompat_flag = true;
+        else if (a == "-CFLAGS" || a == "--CFLAGS") cflags += " " + need(i, a.c_str());
+        else if (a == "-LDFLAGS" || a == "--LDFLAGS") ldflags += " " + need(i, a.c_str());
+        else if (a == "-LDLIBS" || a == "--LDLIBS") ldflags += " " + need(i, a.c_str());
+        else if (a == "-j" || a == "--build-jobs") { need(i, a.c_str()); }
+        else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") opt_level = a[2] - '0';
+        else if (a == "--std" || a == "--language") {
+            const std::string v = need(i, a.c_str());
+            auto lv = LexerFacts::parse_language_version(v);
+            if (lv) lang = *lv;
+            else if (a == "--std") { std::cerr << "error: unsupported --std\n"; return 2; }
+        }
+        else if (a == "--timescale" || a == "--timescale-override" || a == "--x-assign" || a == "--x-initial" || a == "--x-initial-edge" ||
+                 a == "--max-num-width" || a == "--converge-limit" || a == "--unroll-count" || a == "--unroll-stmts" || a == "-y" || a == "-v" ||
+                 a == "--exe-name" || a == "--error-limit" || a == "--output-split" || a == "--output-split-cfuncs") need(i, a.c_str());
+        else if (a == "--timing" || a == "--no-timing" || a == "--assert" || a == "--no-assert" || a == "--coverage" || a == "--stats" || a == "--main" ||
+                 a == "--binary" || a == "--autoflush" || a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
+        else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
+        else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
+        else if (ends_with_any(a, {".cpp", ".cc", ".cxx", ".c"})) cpp_files.push_back(a);
+        else if (ends_with_any(a, {".sv", ".v", ".svh", ".vh", ".vlib"})) hdl_files.push_back(a);
+        else if (ends_with_any(a, {".vlt", ".h", ".hpp"})) {}
+        else hdl_files.push_back(a);
     }
-    if (files.empty()) {
+    if (hdl_files.empty()) {
         usage();
         return 2;
+    }
+    const bool compat = cc || exe || build || vpi || trace || vcompat_flag || !mdir.empty();
+    if (!mdir.empty()) out_dir = mdir;
+    std::string header_out, exe_out;
+    if (!out_opt.empty()) {
+        if (exe || build) exe_out = out_opt;
+        else header_out = out_opt;
     }
 
     using clk = std::chrono::steady_clock;
@@ -117,6 +311,7 @@ int main(int argc, char** argv) {
     options.preprocessor.undefines = undefs;
     std::vector<SyntaxTree> trees;
     bool errors = false;
+    const std::vector<std::string>& files = hdl_files;
     if (single_unit && files.size() > 1) {
         auto sm = std::make_shared<SourceManager>();
         for (const auto& d : incs) sm->add_user_directory(d);
@@ -171,18 +366,40 @@ int main(int argc, char** argv) {
     velosim::compiler::EmitOptions eopt;
     eopt.class_name = class_name.empty() && !top.empty() ? "V" + top : class_name;
     eopt.threads = threads;
+    eopt.verilator_compat = compat;
+    eopt.emit_vpi = vpi;
+    eopt.emit_trace = trace;
+    if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
     for (const auto& e : r.errors) std::cerr << "codegen error: " << e << "\n";
     if (!r.ok()) return 1;
     auto t3 = clk::now();
 
-    std::filesystem::path path = out_file.empty() ? std::filesystem::path(out_dir.empty() ? "." : out_dir) / (r.class_name + ".hpp")
-                                                  : std::filesystem::path(out_file);
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
-    std::ofstream os(path, std::ios::binary | std::ios::trunc);
-    if (!os) { std::cerr << "error: cannot write " << path.string() << "\n"; return 1; }
-    os << r.header_source;
-    os.close();
+    std::string result_path;
+    std::string include_dir;
+    try {
+        if (compat) {
+            fs::path dir = out_dir.empty() ? fs::path(".") : fs::path(out_dir);
+            if (!header_out.empty()) dir = fs::path(header_out).has_parent_path() ? fs::path(header_out).parent_path() : fs::path(".");
+            fs::create_directories(dir);
+            include_dir = dir.string();
+            const std::string cls = r.class_name;
+            write_text(dir / (cls + ".h"), r.header_source);
+            write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
+            write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
+            for (const char* shim : {"verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_fst_c.h", "verilated_threads.h", "vpi_user.h"})
+                write_text(dir / shim, "#pragma once\n#include \"velosim_verilated.hpp\"\n");
+            result_path = (dir / (cls + ".h")).string();
+        } else {
+            fs::path path = header_out.empty() ? fs::path(out_dir.empty() ? "." : out_dir) / (r.class_name + ".hpp") : fs::path(header_out);
+            if (path.has_parent_path()) fs::create_directories(path.parent_path());
+            write_text(path, r.header_source);
+            result_path = path.string();
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 1;
+    }
     auto t4 = clk::now();
     if (stats) {
         const auto& s = r.stats;
@@ -194,6 +411,51 @@ int main(int argc, char** argv) {
                   << " static_items=" << s.static_items << " wide_signals=" << s.wide_signals << " partitions=" << s.partitions
                   << " worker_threads=" << s.worker_threads << " comb_cyclic=" << (s.comb_cyclic ? "yes" : "no") << "\n";
     }
-    std::cout << path.string() << "\n";
+
+    if (exe || build) {
+        if (cpp_files.empty()) {
+            std::cerr << "error: --exe/--build requires at least one C++ source (your main)\n";
+            return 2;
+        }
+        const std::string cxx = find_cxx();
+        if (cxx.empty()) {
+            std::cerr << "error: no C++ compiler found (set VELOSIM_CXX or put clang++/g++/cl on PATH)\n";
+            return 1;
+        }
+#if defined(_WIN32)
+        const std::string exe_ext = ".exe";
+#else
+        const std::string exe_ext;
+#endif
+        if (exe_out.empty()) exe_out = (fs::path(include_dir) / (r.class_name + exe_ext)).string();
+        const bool is_cl = [&] { std::string l = fs::path(cxx).stem().string(); std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); }); return l == "cl"; }();
+        std::string cmd = quote(cxx);
+        if (is_cl) {
+            cmd += " /nologo /std:c++latest /O" + std::string(opt_level == 0 ? "d" : "2") + " /EHsc /arch:AVX2 /w";
+            if (trace) cmd += " /DVM_TRACE=1";
+            cmd += " /I" + quote(include_dir);
+            for (const auto& s : cpp_files) cmd += " " + quote(s);
+            cmd += " /Fe:" + quote(exe_out) + " /Fo:" + quote(include_dir + "/");
+            cmd += cflags + ldflags;
+        } else {
+            cmd += " -std=c++20 -O" + std::to_string(opt_level) + " -march=native -w";
+            if (trace) cmd += " -DVM_TRACE=1";
+#if !defined(_WIN32)
+            cmd += " -pthread";
+#endif
+            cmd += " -I" + quote(include_dir);
+            for (const auto& s : cpp_files) cmd += " " + quote(s);
+            cmd += " -o " + quote(exe_out) + cflags + ldflags;
+        }
+        std::cerr << "velosim_cc: building " << exe_out << "\n";
+#if defined(_WIN32)
+        cmd = "\"" + cmd + "\"";
+#endif
+        const int rc = std::system(cmd.c_str());
+        if (rc != 0) { std::cerr << "error: C++ build failed (exit " << rc << ")\n"; return 1; }
+        std::cout << exe_out << "\n";
+        return 0;
+    }
+    std::cout << result_path << "\n";
     return 0;
 }
