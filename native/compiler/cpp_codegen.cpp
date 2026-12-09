@@ -1628,6 +1628,63 @@ protected:
             if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             else call = "(" + gen_cls_expr(pfx) + ")->" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             if (m) {
+                bool m_out = false;
+                for (int d : m->param_dirs) if (d != 1) m_out = true;
+                if (m_out) {
+                    // output/inout/ref formals bind to non-const references: go through temporaries and write back.
+                    std::string lam = "[&]() { ";
+                    std::string post;
+                    for (size_t i = 0; i < m->params.size(); ++i) {
+                        if (i) call += ", ";
+                        const int dir = i < m->param_dirs.size() ? m->param_dirs[i] : 1;
+                        if (dir == 1 || i >= args.size()) {
+                            if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
+                            else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
+                            else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
+                            else {
+                                SW a = self(args[i]);
+                                uint32_t W = std::max(a.w, m->params[i]->w);
+                                call += fit(gen(args[i], W, a.s), W, false, m->params[i]->w);
+                            }
+                            continue;
+                        }
+                        const std::string tv = tmp();
+                        const std::string pt = sig_cpp_type(m->params[i], false);
+                        if (m->params[i]->vkind == 3) {
+                            lam += pt + " " + tv + (dir == 3 ? (" = " + gen_cls_expr(args[i], m->params[i]->cls)) : "") + "; ";
+                            if (infer_cls(args[i])) post += gen_cls_expr(args[i]) + " = " + tv + "; ";
+                        } else if (m->params[i]->vkind == 2) {
+                            lam += pt + " " + tv + (dir == 3 ? (" = " + gen_str_expr(args[i])) : "") + "; ";
+                            if (args[i]->object_type() == OT::RefObj) {
+                                Ref ar = resolve_ref(args[i]);
+                                if (ar.sig && ar.sig->vkind == 2) post += rd_raw(ar.sig) + " = " + tv + "; ";
+                            }
+                        } else {
+                            if (dir == 3) {
+                                SW a = self(args[i]);
+                                uint32_t W = std::max(a.w, m->params[i]->w);
+                                lam += pt + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, m->params[i]->w) + "; ";
+                            } else {
+                                lam += pt + " " + tv + " = " + zeroc(m->params[i]->w) + "; ";
+                            }
+                            bool done = false;
+                            if (args[i]->object_type() == OT::HierPath) {
+                                ClsAccess ca = resolve_cls_hier(args[i]);
+                                if (ca.ok && ca.field_sig) {
+                                    post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + fit(tv, m->params[i]->w, m->params[i]->sgn, ca.field_sig->w) + "); ";
+                                    done = true;
+                                }
+                            }
+                            if (!done) {
+                                LV lv = parse_lv(args[i]);
+                                emit_store(lv, fit(tv, m->params[i]->w, m->params[i]->sgn, lv.w), false, false, post, 0);
+                            }
+                        }
+                        call += tv;
+                    }
+                    lam += "auto _fr = " + call + "); " + post + "return _fr; }()";
+                    return lam;
+                }
                 for (size_t i = 0; i < m->params.size(); ++i) {
                     if (i) call += ", ";
                     if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
