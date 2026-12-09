@@ -3345,6 +3345,31 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
+                // `d = '{1, 2, 3}` / `q = {1, 2, 3}` on dynamic arrays and queues: rebuild from the operand list
+                if ((la->akind == 1 || la->akind == 2) && rhs && rhs->object_type() == OT::Operation &&
+                    (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+                    auto ops = lst(rhs, "Operands");
+                    bool plain = true;
+                    for (Node* op : ops) if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) plain = false;
+                    if (plain) {
+                        o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
+                        for (Node* op : ops) {
+                            std::string ev;
+                            if (la->elem_is_str) ev = gen_str_expr(op);
+                            else if (la->elem_cls) ev = gen_cls_expr(op, la->elem_cls);
+                            else {
+                                SW rs = self(op);
+                                uint32_t W = std::max(la->ew, rs.w);
+                                std::string v = fit(gen(op, W, rs.s), W, false, la->ew);
+                                ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                            }
+                            o += I + "  _nv.push_back(" + ev + ");\n";
+                        }
+                        o += I + "  " + ac + " = std::move(_nv); }\n";
+                        cur_scope_ = save;
+                        return;
+                    }
+                }
             } else {
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == 0 && ra->depth == la->depth) {
                     o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
