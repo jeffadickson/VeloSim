@@ -3538,6 +3538,12 @@ protected:
                             uint32_t W = std::max(a.w, pw);
                             call += fit(gen(args[i], W, a.s), W, false, pw);
                         }
+                    } else if (f->params[i]->vkind == 3) {
+                        // class-handle output/inout: bind a temporary handle and write it back to the actual
+                        const std::string tv = tmp();
+                        pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + ";\n";
+                        call += tv;
+                        if (i < args.size() && infer_cls(args[i])) post += I + "  " + gen_cls_expr(args[i]) + " = " + tv + ";\n";
                     } else if (f->params[i]->vkind == 2) {
                         const std::string tv = tmp();
                         pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
