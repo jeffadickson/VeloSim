@@ -47,6 +47,7 @@ struct Sig {
     bool static_prop = false; // SV `static` class property -> C++ `static inline` member
     Node* node = nullptr;
     Node* init = nullptr;
+    bool blk_init = false; // automatic local declared inside a nested block: initialised at block entry
     std::string sv_name; // HDL name (for VPI / tracing)
     int scope_idx = 0;
     int dir = 0; // 0 internal, 1 input, 2 output, 3 inout
@@ -670,6 +671,7 @@ protected:
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
         Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
         s->init = ref1(v, "Expr");
+        s->blk_init = local && s->init && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin) && v->get_field_bool("VpiAutomatic");
         s->sv_name = name;
         s->scope_idx = std::max(cur_scope_idx_, 0);
         s->is_2state = is_2state_var(v);
@@ -3519,6 +3521,20 @@ protected:
             case OT::Begin:
             case OT::NamedBegin:
                 o += I + "{\n";
+                for (Node* bv : lst(s, "Variables")) {
+                    auto bit = sig_by_node_.find(bv);
+                    if (bit == sig_by_node_.end() || !bit->second->blk_init) continue;
+                    Sig* l = bit->second;
+                    if (l->vkind == 3 && l->cls) o += I + "  " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
+                    else if (l->vkind == 2) o += I + "  " + l->cpp + " = " + gen_str_expr(l->init) + ";\n";
+                    else {
+                        SW sw = self(l->init);
+                        uint32_t W = std::max(l->w, sw.w);
+                        std::string val = gen(l->init, W, sw.s);
+                        if (W > l->w) val = fit(val, W, false, l->w);
+                        o += I + "  " + l->cpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
+                    }
+                }
                 for (Node* c : lst(s, "Stmts")) gen_stmt(c, o, in + 1, comb);
                 o += I + "}\n";
                 return;
@@ -4299,7 +4315,9 @@ protected:
         c += ") {\n";
         if (!f->is_task) c += "    " + rtype + " _ret{};\n";
         for (Sig* l : f->locals) {
-            if (l->init && l->vkind == 3 && l->cls) {
+            if (l->blk_init) {
+                c += "    " + sig_cpp_type(l, false) + " " + l->cpp + (l->vkind == 3 || l->vkind == 2 ? ";\n" : "{};\n");
+            } else if (l->init && l->vkind == 3 && l->cls) {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
             } else if (l->init && l->vkind == 2) {
                 c += "    std::string " + l->cpp + " = " + gen_str_expr(l->init) + ";\n";
