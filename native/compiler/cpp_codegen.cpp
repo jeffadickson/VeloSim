@@ -75,6 +75,7 @@ struct Arr {
     bool nba = false;
     std::string sv_name;
     int scope_idx = 0;
+    Node* init = nullptr;
 };
 
 struct RW {
@@ -322,6 +323,7 @@ protected:
     Node* top_node_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<Node*> init_exprs_;
+    std::vector<Arr*> arr_inits_;
     std::unordered_map<const Node*, Node*> param_rhs_;
 
     std::unordered_map<const Node*, SW> self_memo_;
@@ -652,6 +654,7 @@ protected:
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
+            if (!local && p->akind == 0 && ref1(v, "Expr")) { p->init = ref1(v, "Expr"); arr_inits_.push_back(p); }
             Ref rf;
             rf.arr = p;
             scope_names_[scope][name] = rf;
@@ -5140,6 +5143,33 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             std::string val = gen(s->init, W, sw.s);
             if (W > s->w) val = fit(val, W, false, s->w);
             o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
+        }
+        for (Arr* la : arr_inits_) {
+            Node* rhs = la->init;
+            if (!rhs || la->elem_is_str || la->elem_cls) continue;
+            const std::string ac = acc_arr(la);
+            auto put = [&](int64_t i, const std::string& v) {
+                o += "    " + ac + "[" + std::to_string(i) + "] = " +
+                     (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ";\n";
+            };
+            if (rhs->object_type() == OT::Constant && rhs->get_field_string("VpiValue").rfind("STRING:", 0) == 0) {
+                // String literal into a byte array: right-justified, first char at the highest index (IEEE 1800 5.9)
+                const std::string sv = rhs->get_field_string("VpiValue").substr(7);
+                const int64_t n = static_cast<int64_t>(sv.size());
+                for (int64_t k = 0; k < la->depth; ++k) {
+                    const int64_t ci = n - la->depth + k;
+                    const int64_t ch = (ci >= 0 && ci < n) ? static_cast<unsigned char>(sv[static_cast<size_t>(ci)]) : 0;
+                    put(la->left >= la->right ? la->depth - 1 - k : k, std::to_string(ch) + "ULL");
+                }
+            } else if (rhs->object_type() == OT::Operation &&
+                       (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+                auto ops = lst(rhs, "Operands");
+                for (size_t i = 0; i < ops.size() && static_cast<int64_t>(i) < la->depth; ++i) {
+                    SW rs = self(ops[i]);
+                    uint32_t W = std::max(la->ew, rs.w);
+                    put(la->left >= la->right ? la->depth - 1 - static_cast<int64_t>(i) : static_cast<int64_t>(i), fit(gen(ops[i], W, rs.s), W, false, la->ew));
+                }
+            }
         }
         init_code_ = o;
     }
