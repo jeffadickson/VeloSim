@@ -98,9 +98,13 @@ struct Fn {
     Cls* owner_cls = nullptr;
     Cls* ret_cls = nullptr;
     bool ret_str = false;
+    int ret_akind = 0; // 1 dynamic / 2 queue when the function returns a container
+    uint32_t ret_ew = 1;
+    bool ret_estr = false;
     std::vector<Sig*> params;
     std::vector<int> param_dirs; // 1=in, 2=out, 3=inout
     std::vector<Sig*> locals;
+    std::vector<struct Arr*> local_arr_inits; // function-local container arrays initialised from a container-returning call
     Sig* ret = nullptr;
     std::string code;
     bool generated = false;
@@ -562,6 +566,7 @@ protected:
                     if (!fp->is_task && ref1(f, "Return")) {
                         Node* rv = ref1(f, "Return");
                         if (rv->object_type() == OT::ClassVar) fp->ret_cls = resolve_class_of_var(rv);
+                        else note_container_return(fp, rv);
                     }
                     if (auto mit = cp->method_map.find(f->name()); mit != cp->method_map.end()) {
                         if (ref1(f, "Stmt")) {
@@ -657,6 +662,7 @@ protected:
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
             if (!local && p->akind >= 0 && p->akind <= 2 && ref1(v, "Expr")) { p->init = ref1(v, "Expr"); arr_inits_.push_back(p); }
+            else if (local && fn && (p->akind == 1 || p->akind == 2) && ref1(v, "Expr") && ref1(v, "Expr")->object_type() == OT::FuncCall) { p->init = ref1(v, "Expr"); fn->local_arr_inits.push_back(p); }
             Ref rf;
             rf.arr = p;
             scope_names_[scope][name] = rf;
@@ -740,6 +746,20 @@ protected:
         }
     }
 
+    void note_container_return(Fn* p, Node* rv) {
+        Node* rts = unwrap_ts(ref1(rv, "Typespec"));
+        if (!rts || rts->object_type() != OT::ArrayTypespec) return;
+        const int64_t rat = rts->get_field_int("VpiArrayType");
+        if (rat != V::VpiDynamicArray && rat != V::VpiQueueArray) return;
+        p->ret_akind = rat == V::VpiDynamicArray ? 1 : 2;
+        int64_t sz = rv->get_field_int("VpiSize");
+        p->ret_ew = static_cast<uint32_t>(std::clamp<int64_t>(sz <= 0 ? 1 : sz, 1, kMaxWidth));
+        p->ret_estr = rv->object_type() == OT::StringVar;
+        p->ret_str = false;
+        if (p->ret) p->ret->vkind = 0;
+        any_container_ = true;
+    }
+
     void register_fn(Node* f, Node* scope, bool is_pkg) {
         if (!f || fn_by_node_.count(f) || (f->object_type() != OT::Function && f->object_type() != OT::Task)) return;
         auto fp = std::make_unique<Fn>();
@@ -770,9 +790,25 @@ protected:
                            (unwrap_ts(ref1(rv, "Typespec")) && unwrap_ts(ref1(rv, "Typespec"))->object_type() == OT::StringTypespec)) {
                     p->ret->vkind = 2;
                     p->ret_str = true;
+                } else {
+                    note_container_return(p, rv);
                 }
                 Ref r2;
                 r2.sig = p->ret;
+                if (p->ret_akind) {
+                    // the function name inside its own body denotes the returned container
+                    auto a = std::make_unique<Arr>();
+                    a->id = next_id_++;
+                    a->cpp = "f_retarr";
+                    a->ew = p->ret_ew; a->esgn = p->rsgn;
+                    a->akind = p->ret_akind;
+                    a->elem_is_str = p->ret_estr;
+                    a->sv_name = name;
+                    r2.sig = nullptr;
+                    r2.arr = a.get();
+                    arr_by_node_[rv] = a.get(); sig_by_node_.erase(rv);
+                    arrs_.push_back(std::move(a));
+                }
                 scope_names_[f][name] = r2;
             }
         }
@@ -798,7 +834,7 @@ protected:
                 iat = its2->get_field_int("VpiArrayType");
                 iakey = its2->name();
             }
-            if (dcode == 1 && (iat == V::VpiDynamicArray || iat == V::VpiQueueArray || iat == V::VpiAssocArray) && s->vkind == 0) {
+            if ((iat == V::VpiDynamicArray || iat == V::VpiQueueArray || iat == V::VpiAssocArray) && s->vkind == 0) {
                 auto a = std::make_unique<Arr>();
                 a->id = next_id_++;
                 a->cpp = "f_p" + std::to_string(next_name_++) + "_" + sanitize(io->name());
@@ -811,6 +847,7 @@ protected:
                 s->parr = a.get();
                 s->cpp = a->cpp;
                 arr_by_node_[io] = a.get();
+                sig_by_node_.erase(io);
                 r2.sig = nullptr;
                 r2.arr = a.get();
                 arrs_.push_back(std::move(a));
@@ -1755,7 +1792,8 @@ protected:
                     for (size_t i = 0; i < m->params.size(); ++i) {
                         if (i) call += ", ";
                         const int dir = i < m->param_dirs.size() ? m->param_dirs[i] : 1;
-                        if (dir == 1 || i >= args.size()) {
+                        if (m->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                        else if (dir == 1 || i >= args.size()) {
                             if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
                             else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
                     else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
@@ -2679,7 +2717,8 @@ protected:
                         if (i) call += ", ";
                         const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                         const std::string pt = sig_cpp_type(f->params[i], false);
-                        if (dir == 1) {
+                        if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                        else if (dir == 1) {
                             if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
                             else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
@@ -3493,6 +3532,26 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
+                if (rhs && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0 && (la->akind == 1 || la->akind == 2)) {
+                    if (Fn* rf = resolve_fn(rhs); rf && rf->ret_akind) {
+                        gen_fn(rf);
+                        std::string call = gen(rhs, 64, false);
+                        o += I + "{ auto _rv = " + call + "; " + ac + ".assign(_rv.begin(), _rv.end()); }\n";
+                        cur_scope_ = save;
+                        return;
+                    }
+                }
+                // single-element `q = '{x}` collapsed to a scalar by the frontend
+                if (rhs && (la->akind == 1 || la->akind == 2) && !la->elem_is_str && !la->elem_cls &&
+                    rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall && !resolve_arr_expr(rhs) &&
+                    rhs->object_type() != OT::MethodFuncCall && rhs->object_type() != OT::HierPath) {
+                    SW rs = self(rhs);
+                    uint32_t W = std::max(la->ew, rs.w);
+                    std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
+                    o += I + ac + ".clear(); " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
+                    cur_scope_ = save;
+                    return;
+                }
                 // value-returning unique/unique_index on a queue: r = q.unique
                 if (rhs && (la->akind == 1 || la->akind == 2) && !la->elem_is_str && !la->elem_cls) {
                     Node* mp = nullptr; std::string mn;
@@ -3791,7 +3850,11 @@ protected:
                     return;
                 }
                 if (Node* v = ref1(s, "VpiCondition")) {
-                    if (cur_fn_->ret_cls) {
+                    if (cur_fn_->ret_akind) {
+                        const std::string ac = arr_expr_cpp(v);
+                        if (ac.empty()) { err("unsupported container return value"); return; }
+                        o += I + "return std::remove_cvref_t<decltype(_ret)>(" + ac + ".begin(), " + ac + ".end());\n";
+                    } else if (cur_fn_->ret_cls) {
                         o += I + "return " + gen_cls_expr(v, cur_fn_->ret_cls) + ";\n";
                     } else if (cur_fn_->ret_str) {
                         o += I + "return " + gen_str_expr(v) + ";\n";
@@ -3827,7 +3890,8 @@ protected:
                     if (i) call += ", ";
                     const uint32_t pw = f->params[i]->w;
                     const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-                    if (dir == 1) {
+                    if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                    else if (dir == 1) {
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
                         else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
@@ -4408,6 +4472,7 @@ protected:
         std::string body;
         gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
         std::string rtype = f->is_task ? std::string("void")
+                          : f->ret_akind ? ((f->ret_akind == 1 ? std::string("std::vector<") : std::string("std::deque<")) + (f->ret_estr ? std::string("std::string") : stype(f->ret_ew)) + ">")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
                           : (f->ret_str ? std::string("std::string") : ty(f->rw)));
         std::string vkw = (f->owner_cls && !f->is_ctor) ? (f->is_static ? "static " : "virtual ") : "";        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
@@ -4418,13 +4483,14 @@ protected:
             if (Arr* pa = f->params[i]->parr) {
                 const std::string et = arr_elem_cpp_type(pa);
                 c += (pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
-                      "std::map<" + std::string(pa->assoc_str_key ? "std::string" : "int64_t") + ", " + et + ">") + " " + f->params[i]->cpp;
+                      "std::map<" + std::string(pa->assoc_str_key ? "std::string" : "int64_t") + ", " + et + ">") + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
             } else if (dir != 1) c += pt + "& " + f->params[i]->cpp;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
         }
         c += ") {\n";
-        if (!f->is_task) c += "    " + rtype + " _ret{};\n";
+        if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";
+        else if (!f->is_task) c += "    " + rtype + " _ret{};\n";
         for (Sig* l : f->locals) {
             if (l->blk_init) {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + (l->vkind == 3 || l->vkind == 2 ? ";\n" : "{};\n");
@@ -4440,6 +4506,12 @@ protected:
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + " = " + val + ";\n";
             } else {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + "{};\n";
+            }
+        }
+        for (Arr* la : f->local_arr_inits) {
+            if (Fn* rf = resolve_fn(la->init); rf && rf->ret_akind) {
+                gen_fn(rf);
+                c += "    { auto _rv = " + gen(la->init, 64, false) + "; " + acc_arr(la) + ".assign(_rv.begin(), _rv.end()); }\n";
             }
         }
         c += body;
@@ -5322,6 +5394,13 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         for (Arr* la : arr_inits_) {
             Node* rhs = la->init;
+            if (rhs && !la->elem_cls && (la->akind == 1 || la->akind == 2) && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0) {
+                if (Fn* rf = resolve_fn(rhs); rf && rf->ret_akind) {
+                    gen_fn(rf);
+                    o += "    { auto _rv = " + gen(rhs, 64, false) + "; " + acc_arr(la) + ".assign(_rv.begin(), _rv.end()); }\n";
+                    continue;
+                }
+            }
             if (!rhs || la->elem_is_str || la->elem_cls) continue;
             const std::string ac = acc_arr(la);
             if (la->akind != 0) {
