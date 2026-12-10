@@ -2485,6 +2485,7 @@ protected:
                     if (post) body += "const auto _old = " + gen(op(0), lw.w, lw.s) + ";\n";
                     gen_assign(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
                     body += std::string("return ") + (post ? "_old" : gen(op(0), lw.w, lw.s).c_str()) + ";\n";
+                    if (lw.w > 64) return "[&]() -> " + ty(lw.w) + " {\n" + body + "}()";
                     return "static_cast<uint64_t>([&]() -> uint64_t {\n" + body + "}())";
                 }
                 case V::VpiConditionOp: {
