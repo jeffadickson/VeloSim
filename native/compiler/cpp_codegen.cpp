@@ -3465,6 +3465,26 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
+                // value-returning unique/unique_index on a queue: r = q.unique
+                if (rhs && (la->akind == 1 || la->akind == 2) && !la->elem_is_str && !la->elem_cls) {
+                    Node* mp = nullptr; std::string mn;
+                    if (rhs->object_type() == OT::MethodFuncCall) { mp = ref1(rhs, "Prefix"); mn = rhs->name(); }
+                    else if (rhs->object_type() == OT::HierPath) {
+                        auto he = lst(rhs, "Path_elems");
+                        if (he.size() == 2) { mp = he[0]; mn = he[1]->name(); }
+                    }
+                    if (mp && (mn == "unique" || mn == "unique_index") && resolve_arr_expr(mp) && lst(rhs, "Tf_call_args").empty()) {
+                        Arr* sa = resolve_arr_expr(mp);
+                        std::string sc = arr_expr_cpp(mp);
+                        if (mn == "unique")
+                            o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (const auto& _e : _src) { bool _d = false; for (const auto& _x : " + ac + ") if (_x == _e) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_e)); } }\n";
+                        else
+                            o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (size_t _i = 0; _i < _src.size(); ++_i) { bool _d = false; for (size_t _j = 0; _j < _i; ++_j) if (_src[_j] == _src[_i]) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_i)); } }\n";
+                        (void)sa;
+                        cur_scope_ = save;
+                        return;
+                    }
+                }
                 // `m = '{k0: v0, k1: v1}` / `m = '{}` on an associative array: clear, then insert the pairs
                 if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
                     (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
