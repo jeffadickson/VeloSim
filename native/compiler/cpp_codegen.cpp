@@ -3623,6 +3623,16 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
+                // `a = '{default: v}` is lowered to the bare scalar: broadcast it to every element
+                if (rhs && !la->elem_is_str && !la->elem_cls && la->depth > 1 && rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall &&
+                    !resolve_arr_expr(rhs) && rhs->object_type() != OT::HierPath && rhs->object_type() != OT::MethodFuncCall) {
+                    SW rs = self(rhs);
+                    uint32_t W = std::max(la->ew, rs.w);
+                    std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
+                    o += I + "{ const auto _bv = " + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + "; for (auto& _e : " + ac + ") _e = _bv; }\n";
+                    cur_scope_ = save;
+                    return;
+                }
                 if (rhs && rhs->object_type() == OT::Operation &&
                     (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                     auto ops = lst(rhs, "Operands");
