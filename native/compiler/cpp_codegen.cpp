@@ -56,6 +56,7 @@ struct Sig {
     std::vector<std::pair<int32_t, int32_t>> packed_ranges;
     int vkind = 0; // 1 = real (IEEE double bits), 2 = string (std::string), 3 = class handle
     Cls* cls = nullptr; // non-null when vkind == 3
+    struct Arr* parr = nullptr; // container-typed input formal (queue/dynamic/assoc)
     std::vector<std::pair<uint64_t, std::string>> enum_vals; // populated for EnumVar
     bool is_2state = false; // declared bit/int/byte-like (never X/Z)
 };
@@ -792,6 +793,28 @@ protected:
             p->param_dirs.push_back(dcode);
             Ref r2;
             r2.sig = s;
+            int64_t iat = 0; std::string iakey;
+            if (Node* its2 = unwrap_ts(ref1(io, "Typespec")); its2 && its2->object_type() == OT::ArrayTypespec) {
+                iat = its2->get_field_int("VpiArrayType");
+                iakey = its2->name();
+            }
+            if (dcode == 1 && (iat == V::VpiDynamicArray || iat == V::VpiQueueArray || iat == V::VpiAssocArray) && s->vkind == 0) {
+                auto a = std::make_unique<Arr>();
+                a->id = next_id_++;
+                a->cpp = "f_p" + std::to_string(next_name_++) + "_" + sanitize(io->name());
+                a->ew = s->w; a->esgn = s->sgn;
+                a->akind = iat == V::VpiDynamicArray ? 1 : iat == V::VpiQueueArray ? 2 : 3;
+                a->assoc_str_key = (iakey == "assoc_string");
+                a->sv_name = io->name();
+                any_container_ = true;
+                if (a->ew > 64) any_wide_ = true;
+                s->parr = a.get();
+                s->cpp = a->cpp;
+                arr_by_node_[io] = a.get();
+                r2.sig = nullptr;
+                r2.arr = a.get();
+                arrs_.push_back(std::move(a));
+            }
             scope_names_[f][io->name()] = r2;
         }
         for (Node* v : lst(f, "Variables")) register_var(v, f, true, p);
@@ -1665,6 +1688,7 @@ protected:
                     for (size_t i = 0; i < f->params.size(); ++i) {
                         if (i) call += ", ";
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
+                        else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                         else {
                             SW a = self(args[i]);
@@ -1733,7 +1757,8 @@ protected:
                         const int dir = i < m->param_dirs.size() ? m->param_dirs[i] : 1;
                         if (dir == 1 || i >= args.size()) {
                             if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
-                            else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
+                            else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
+                    else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
                             else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                             else {
                                 SW a = self(args[i]);
@@ -1782,6 +1807,7 @@ protected:
                 for (size_t i = 0; i < m->params.size(); ++i) {
                     if (i) call += ", ";
                     if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
+                    else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
                     else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
                     else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                     else {
@@ -1924,6 +1950,7 @@ protected:
                     ConstVal cv = parse_const(r.param);
                     if (cv.ok) return {cv.w, cv.sgn};
                 }
+                if (r.arr) return {r.arr->ew, r.arr->esgn};
                 err("unresolved reference '" + n->name() + "'");
                 return {1, false};
             }
@@ -2654,7 +2681,8 @@ protected:
                         const std::string pt = sig_cpp_type(f->params[i], false);
                         if (dir == 1) {
                             if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
-                            else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
+                            else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
+                        else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                             else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                             else {
                                 SW a = self(args[i]);
@@ -3801,6 +3829,7 @@ protected:
                     const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                     if (dir == 1) {
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
+                        else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                         else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                         else {
@@ -4386,7 +4415,11 @@ protected:
             if (i) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(f->params[i], false);
-            if (dir != 1) c += pt + "& " + f->params[i]->cpp;
+            if (Arr* pa = f->params[i]->parr) {
+                const std::string et = arr_elem_cpp_type(pa);
+                c += (pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
+                      "std::map<" + std::string(pa->assoc_str_key ? "std::string" : "int64_t") + ", " + et + ">") + " " + f->params[i]->cpp;
+            } else if (dir != 1) c += pt + "& " + f->params[i]->cpp;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
         }
