@@ -4827,6 +4827,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 o += "    virtual ~" + c->cpp + "() = default;\n";
                 if (!c->base && !c->method_map.count("randomize")) o += "    virtual uint64_t m_randomize() { return 1ULL; }\n";
                 if (!c->base && !c->method_map.count("srandom")) o += "    virtual void m_srandom(uint64_t _sd = 0) { " + (compat() ? std::string("vsim_rt::sv_srandom(_sd);") : std::string("(void)_sd;")) + " }\n";
+                if (!c->base && !c->method_map.count("rand_mode")) o += "    uint64_t _rand_mode = 1ULL;\n    virtual uint64_t m_rand_mode() { return _rand_mode; }\n    virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }\n";
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
                 if (!c->base && !c->method_map.count("get_randstate")) o += "    virtual uint64_t m_get_randstate() { return 0ULL; }\n";
