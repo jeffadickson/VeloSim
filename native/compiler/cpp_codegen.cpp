@@ -5181,6 +5181,34 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (W > s->w) val = fit(val, W, false, s->w);
             o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
         }
+        // Unpacked-struct member default values (struct { bit [3:0] lo = 5; }): applied to every declared struct variable.
+        for (const auto& sp : sigs_) {
+            Sig* s = sp.get();
+            if (s->local || !s->node || s->w > 64 || s->init) continue;
+            if (s->node->object_type() != OT::StructVar) continue;
+            Node* ts = unwrap_ts(ref1(s->node, "Typespec"));
+            if (!ts || ts->object_type() != OT::StructTypespec) continue;
+            uint32_t total = 0;
+            std::vector<std::pair<Node*, uint32_t>> infos;
+            for (Node* m : lst(ts, "Members")) {
+                uint32_t mw = static_cast<uint32_t>(std::clamp<int64_t>(ts_width(m->get_field_ref("Typespec")), 1, kMaxWidth));
+                infos.emplace_back(m, mw);
+                total += mw;
+            }
+            uint32_t hi = total;
+            cur_scope_ = s->node->parent;
+            for (auto& [m, mw] : infos) {
+                const uint32_t lo = hi - mw;
+                hi = lo;
+                Node* dv = ref1(m, "Default_value");
+                if (!dv || mw > 64) continue;
+                SW sw = self(dv);
+                uint32_t W = std::max(mw, sw.w);
+                std::string val = fit(gen(dv, W, sw.s), W, false, mw);
+                const std::string mask = lit(maskv(mw));
+                o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + s->cpp + ") & ~(" + mask + " << " + std::to_string(lo) + ")) | ((static_cast<uint64_t>(" + val + ") & " + mask + ") << " + std::to_string(lo) + "));\n";
+            }
+        }
         for (Arr* la : arr_inits_) {
             Node* rhs = la->init;
             if (!rhs || la->elem_is_str || la->elem_cls) continue;
