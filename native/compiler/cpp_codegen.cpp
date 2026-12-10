@@ -1595,26 +1595,28 @@ protected:
                 auto args = lst(n, "Tf_call_args");
                 if (fn == "new" && expected_cls) {
                     std::string al;
-                    if (expected_cls->ctor) {
-                        for (size_t i = 0; i < expected_cls->ctor->params.size(); ++i) {
+                    Fn* _ctor = nullptr;
+                    for (Cls* _c = expected_cls; _c && !_ctor; _c = _c->base) _ctor = _c->ctor;
+                    if (_ctor) {
+                        for (size_t i = 0; i < _ctor->params.size(); ++i) {
                             if (i) al += ", ";
                             if (i < args.size()) {
-                                if (expected_cls->ctor->params[i]->vkind == 3)
-                                    al += gen_cls_expr(args[i], expected_cls->ctor->params[i]->cls);
-                                else if (expected_cls->ctor->params[i]->vkind == 2)
+                                if (_ctor->params[i]->vkind == 3)
+                                    al += gen_cls_expr(args[i], _ctor->params[i]->cls);
+                                else if (_ctor->params[i]->vkind == 2)
                                     al += gen_str_expr(args[i]);
                                 else {
                                     SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, expected_cls->ctor->params[i]->w);
-                                    al += fit(gen(args[i], W, a.s), W, false, expected_cls->ctor->params[i]->w);
+                                    uint32_t W = std::max(a.w, _ctor->params[i]->w);
+                                    al += fit(gen(args[i], W, a.s), W, false, _ctor->params[i]->w);
                                 }
                             } else {
-                                al += expected_cls->ctor->params[i]->vkind == 3 ? std::string("nullptr") : expected_cls->ctor->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(expected_cls->ctor->params[i]->w);
+                                al += _ctor->params[i]->vkind == 3 ? std::string("nullptr") : _ctor->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(_ctor->params[i]->w);
                             }
                         }
                     }
                     return "[&]{ auto _o = std::make_shared<" + expected_cls->cpp + ">(); " +
-                           (expected_cls->ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
+                           (_ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
                 }
                 if (fn == "__copy_new__" && !args.empty()) {
                     Cls* sc = expected_cls ? expected_cls : infer_cls(args[0]);
