@@ -2038,6 +2038,10 @@ protected:
             case V::VpiArithLShiftOp:
             case V::VpiArithRShiftOp:
                 return self(op(0));
+            case V::VpiAssignmentOp:
+            case V::VpiPostIncOp:
+            case V::VpiPostDecOp:
+                return self(op(0));
             case V::VpiConditionOp: {
                 SW a = self(op(1)), b = self(op(2));
                 return {std::max(a.w, b.w), a.s && b.s};
@@ -2461,6 +2465,18 @@ protected:
                         return and_mask("static_cast<uint64_t>(vsim_sar(vsim_sext(" + gen(op(0), W, S) + ", " + std::to_string(W) + "), " + sh + "))", W);
                     }
                     return "vsim_shr(" + gen(op(0), W, S) + ", " + sh + ")";
+                }
+                case V::VpiAssignmentOp:
+                case V::VpiPostIncOp:
+                case V::VpiPostDecOp: {
+                    // assignment used as an expression: run the store, yield the new (or, for post-inc/dec, old) value
+                    SW lw = self(op(0));
+                    const bool post = (t == V::VpiPostIncOp || t == V::VpiPostDecOp);
+                    std::string body;
+                    if (post) body += "const auto _old = " + gen(op(0), lw.w, lw.s) + ";\n";
+                    gen_assign(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
+                    body += std::string("return ") + (post ? "_old" : gen(op(0), lw.w, lw.s).c_str()) + ";\n";
+                    return "static_cast<uint64_t>([&]() -> uint64_t {\n" + body + "}())";
                 }
                 case V::VpiConditionOp: {
                     SW sc = self(op(0));
