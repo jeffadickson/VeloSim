@@ -654,7 +654,7 @@ protected:
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
-            if (!local && p->akind == 0 && ref1(v, "Expr")) { p->init = ref1(v, "Expr"); arr_inits_.push_back(p); }
+            if (!local && p->akind >= 0 && p->akind <= 2 && ref1(v, "Expr")) { p->init = ref1(v, "Expr"); arr_inits_.push_back(p); }
             Ref rf;
             rf.arr = p;
             scope_names_[scope][name] = rf;
@@ -5167,6 +5167,34 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             Node* rhs = la->init;
             if (!rhs || la->elem_is_str || la->elem_cls) continue;
             const std::string ac = acc_arr(la);
+            if (la->akind != 0) {
+                const bool is_pat = rhs->object_type() == OT::Operation && (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp);
+                if (!is_pat && !resolve_arr_expr(rhs) && rhs->object_type() != OT::FuncCall) {
+                    // single-element '{x} / {x} (collapsed by the frontend)
+                    SW rs = self(rhs);
+                    uint32_t W = std::max(la->ew, rs.w);
+                    std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
+                    o += "    " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
+                    continue;
+                }
+                if (rhs->object_type() == OT::Operation &&
+                    (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+                    auto ops = lst(rhs, "Operands");
+                    bool plain = true;
+                    for (Node* op : ops) if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) plain = false;
+                    if (plain) {
+                        o += std::string("    {\n");
+                        for (Node* op : ops) {
+                            SW rs = self(op);
+                            uint32_t W = std::max(la->ew, rs.w);
+                            std::string v = fit(gen(op, W, rs.s), W, false, la->ew);
+                            o += "      " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
+                        }
+                        o += "    }\n";
+                    }
+                }
+                continue;
+            }
             auto put = [&](int64_t i, const std::string& v) {
                 o += "    " + ac + "[" + std::to_string(i) + "] = " +
                      (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ";\n";
