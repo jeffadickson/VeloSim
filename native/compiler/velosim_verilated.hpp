@@ -305,6 +305,8 @@ inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width
 // ---------------------------------------------------------------------------------------------------------------
 // $display / $write formatting (IEEE 1800 subset: %d %u %x %h %b %o %c %s %t %m %%, widths, bare arguments)
 // ---------------------------------------------------------------------------------------------------------------
+inline std::string& sv_modname_ref() { static std::string n = "top"; return n; }
+inline const std::string& sv_modname() { return sv_modname_ref(); }
 struct FmtArg {
     enum Kind { S, R, U, W } k = U;
     const char* s = nullptr; std::string r; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
@@ -312,6 +314,16 @@ struct FmtArg {
     static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
     static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
     static FmtArg wide(const uint64_t* p, uint32_t w, bool sg) { FmtArg a; a.k = W; a.p = p; a.w = w; a.sg = sg; return a; }
+    // Owning wide value (copies the words) for expressions that cannot hold a temporary.
+    std::vector<uint64_t> own;
+    static FmtArg wide_own(const uint64_t* p, uint32_t w, bool sg) {
+        FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
+    }
+    FmtArg() = default;
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), own(o.own) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
 inline std::string fmt_unescape(const char* s) {
     std::string o;
@@ -323,6 +335,8 @@ inline std::string fmt_unescape(const char* s) {
     }
     return o;
 }
+struct SvDesignTime { int unit = -9, prec = -12; };
+inline SvDesignTime& sv_design_time() { static SvDesignTime d; return d; }
 struct SvTimeFmt { bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
 inline SvTimeFmt& sv_timefmt() { static SvTimeFmt t; return t; }
 inline std::string sv_fmt_time(uint64_t now, int width) {
@@ -399,12 +413,13 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
-            if (sp == 'm') { out += "TOP"; continue; }
+            if (sp == 'm') { out += sv_modname(); continue; }
+            if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
-            if (sp == 'h') sp = 'x';
+            if (sp == 'h') sp = 'x'; if (sp == 'p') sp = (a.k == FmtArg::R || a.k == FmtArg::S) ? 's' : 'd';
             switch (sp) {
-                case 'd': case 'u': case 'x': case 'b': case 'o':
+                case 'p': case 'd': case 'u': case 'x': case 'b': case 'o':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
                     break;
                 case 't': { if (sv_timefmt().set) { out += sv_fmt_time(a.k == FmtArg::S ? now : a.u, minw ? 0 : (width > 0 ? width : -1)); break; } FmtArg t = FmtArg::u64(a.k == FmtArg::S ? now : a.u, 64, false); out += fmt_digits(t, 'd', true, 0); break; }
@@ -623,7 +638,7 @@ inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32
             const int ch = in.get();
             if (ch < 0) { eof = true; goto done; }
             o.str.assign(1, static_cast<char>(ch)); o.w.assign(1, static_cast<uint64_t>(ch));
-        } else if (sp == 'd' || sp == 'u' || sp == 'b' || sp == 'o' || sp == 'x' || sp == 'h' || sp == 't') {
+        } else if (sp == 'd' || sp == 'u' || sp == 'b' || sp == 'o' || sp == 'x' || sp == 'h') {
             const unsigned base = sp == 'b' ? 2 : sp == 'o' ? 8 : (sp == 'x' || sp == 'h') ? 16 : 10;
             if (!skipws()) goto done;
             bool neg = false; size_t used = 0, nd = 0;
@@ -660,7 +675,7 @@ inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32
             while ((c = in.get()) >= 0 && !std::isspace(c) && o.str.size() < lim) o.str.push_back(static_cast<char>(c));
             in.unget(c);
             if (o.str.empty()) goto done;
-        } else if (sp == 'e' || sp == 'f' || sp == 'g') {
+        } else if (sp == 'e' || sp == 'f' || sp == 'g' || sp == 't') {
             if (!skipws()) goto done;
             std::string tok; int c;
             while ((c = in.get()) >= 0 && tok.size() < lim && (std::isdigit(c) || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E')) tok.push_back(static_cast<char>(c));
@@ -696,7 +711,12 @@ inline std::string sv_so_str(const ScanOut& o) {
     return std::to_string(o.w.empty() ? 0ULL : o.w[0]);
 }
 inline uint64_t sv_so_real(const ScanOut& o) {
-    const double d = (o.kind == 'e' || o.kind == 'f' || o.kind == 'g' || o.kind == 'd') ? o.d : static_cast<double>(o.w.empty() ? 0 : o.w[0]);
+    double d = (o.kind == 'e' || o.kind == 'f' || o.kind == 'g' || o.kind == 'd' || o.kind == 't') ? o.d : static_cast<double>(o.w.empty() ? 0 : o.w[0]);
+    if (o.kind == 't') {
+        // value is in $timeformat units; result is in the design time precision
+        const int fu = sv_timefmt().set ? sv_timefmt().units : sv_design_time().prec;
+        d = std::round(d * std::pow(10.0, fu - sv_design_time().unit));
+    }
     return std::bit_cast<uint64_t>(d);
 }
 
@@ -1037,8 +1057,8 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
     std::vector<FmtArg> args(list);
     std::string out;
     size_t i = 0;
-    if (!args.empty() && args[0].k == FmtArg::S) {
-        const std::string f = fmt_unescape(args[0].s);
+    if (!args.empty() && (args[0].k == FmtArg::S || args[0].k == FmtArg::R)) {
+        const std::string f = args[0].k == FmtArg::S ? fmt_unescape(args[0].s) : args[0].r;
         i = 1;
         for (size_t c = 0; c < f.size(); ++c) {
             if (f[c] != '%') { out += f[c]; continue; }
@@ -1051,17 +1071,27 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
             if (sp == 't') { out += sv_timefmt().set ? sv_fmt_time(now, zpad ? 0 : minw) : std::format("{}", now); continue; }
-            if (sp == 'm') { out += "top"; continue; }
+            if (sp == 'm') { out += sv_modname(); continue; }
+            if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];
             if (sp == 's') {
                 if (a.k == FmtArg::S) out += fmt_unescape(a.s);
                 else if (a.k == FmtArg::R) out += a.r;
-                else out += sv_u64_to_str(a.u);
+                else if (a.k == FmtArg::W) out += sv_words_to_str(a.p, a.w); else out += sv_u64_to_str(a.u);
             } else if (sp == 'c') {
                 out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xffu));
-            } else if (sp == 'd' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
-                out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad, minw);
+            } else if (sp == 'p' || sp == 'd' || sp == 'u' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
+                if (a.k == FmtArg::R && (sp == 'x' || sp == 'h' || sp == 'o' || sp == 'b')) {
+                    // string argument in a numeric radix: the bytes as a packed value
+                    const char* dg = "0123456789abcdef";
+                    for (unsigned char ch : a.r) { if (sp == 'b') { for (int q = 7; q >= 0; --q) out += ((ch >> q) & 1) ? '1' : '0'; } else if (sp == 'o') { out += static_cast<char>('0' + ((ch >> 6) & 3)); out += static_cast<char>('0' + ((ch >> 3) & 7)); out += static_cast<char>('0' + (ch & 7)); } else { out += dg[ch >> 4]; out += dg[ch & 15]; } }
+                }
+                else if (a.k == FmtArg::R) out += a.r;
+                else if (sp == 'u') { const uint32_t nb = (a.w + 7) / 8; for (uint32_t k = 0; k < nb; ++k) out += static_cast<char>(((a.k == FmtArg::W ? a.p[k / 8] : a.u) >> ((k % 8) * 8)) & 0xffu); }
+                else if (sp == 'd' || sp == 'p') out += fmt_digits(a, 'd', zpad && minw == 0, minw < 0 ? 0 : minw);
+                else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
+                else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
                 const double dv = std::bit_cast<double>(a.u);
                 out += (sp == 'f') ? std::format("{:f}", dv) : (sp == 'e') ? std::format("{:e}", dv) : std::format("{:g}", dv);

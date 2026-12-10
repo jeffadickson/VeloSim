@@ -326,6 +326,7 @@ protected:
 
     std::unordered_map<const Node*, SW> self_memo_;
     Node* cur_scope_ = nullptr;
+    std::string top_def_name_ = "t";
     int top_tunit_ = -9, top_tprec_ = -12; // top module `timeunit`/`timeprecision` (power of ten, seconds)
     Fn* cur_fn_ = nullptr;
     RW* cur_rw_ = nullptr;
@@ -2194,9 +2195,36 @@ protected:
                 std::string v = a->get_field_string("VpiValue");
                 if (v.rfind("STRING:", 0) == 0) { list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\")"; continue; }
             }
+            if (a->object_type() == OT::RefObj) {
+                // Whole unpacked array as an argument (implied %p): '{'h1, 'h2}
+                Ref ar = resolve_ref(a);
+                if (ar.arr && ar.arr->akind == 3 && !ar.arr->elem_is_str && !ar.arr->assoc_str_key) {
+                    const std::string el = ar.arr->ew > 64
+                        ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.second.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
+                        : "vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.second), " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)";
+                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
+                            ") { if (!_f) _s += \", \"; _f = false; _s += std::to_string(_e.first) + \":'h\" + " + el + "; } return _s + \"}\"; }())";
+                    continue;
+                }
+                if (ar.arr && ar.arr->akind <= 2 && !ar.arr->elem_is_str) {
+                    const std::string el = ar.arr->ew > 64
+                        ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
+                        : "vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e), " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)";
+                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
+                            ") { if (!_f) _s += \", \"; _f = false; _s += \"'h\" + " + el + "; } return _s + \"}\"; }())";
+                    continue;
+                }
+            }
             if (is_str_expr(a)) {
                 list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")";
                 continue;
+            }
+            if (i == first && a->object_type() == OT::Operation && a->get_field_int("VpiOpType") == V::VpiConcatOp) {
+                // A concatenation whose pieces are string literals / strings is a (format) string.
+                bool all_str = true;
+                for (Node* o : lst(a, "Operands"))
+                    if (!(o->object_type() == OT::Constant && o->get_field_string("VpiValue").rfind("STRING:", 0) == 0) && !is_str_expr(o)) all_str = false;
+                if (all_str) { list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")"; continue; }
             }
             if (Cls* ac = infer_cls(a)) {
                 // Class handle: print its address (0 for null), like Verilator's %p / %0d on object handles.
@@ -2212,7 +2240,7 @@ protected:
                 *pre_out += I + "  const auto " + t + " = " + e + ";\n";
                 list += "vsim_rt::FmtArg::wide(" + t + ".w, " + std::to_string(W) + ", " + sg + ")";
             } else if (W > 64) {
-                list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>((" + e + ").low64()), 64, " + sg + ")";
+                list += "vsim_rt::FmtArg::wide_own((" + e + ").w, " + std::to_string(W) + ", " + sg + ")";
             } else {
                 list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(" + e + "), " + std::to_string(W) + ", " + sg + ")";
             }
@@ -3735,8 +3763,7 @@ protected:
                             return;
                         }
                     }
-                    LV lv = parse_lv(args[0]);
-                    emit_store(lv, fit("vsim_rt::sv_str_to_u64(" + expr + ")", 64, false, lv.w), false, comb, o, in);
+                    { TgtInfo ti = tgt_info(args[0]); store_str(ti, expr, o, in, comb); }
                     return;
                 }
                 if (compat()) {
@@ -3844,6 +3871,8 @@ protected:
     std::string gen_scan(bool from_file, std::span<Node* const> args) {
         if (args.size() < 2) return "0ULL";
         std::string b = "[&]() -> uint64_t {\n";
+        b += "  vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
+        b += "  vsim_rt::sv_design_time() = {" + std::to_string(top_tunit_) + ", " + std::to_string(top_tprec_) + "};\n";
         b += "  const std::string _sf = " + str_arg(args[1]) + ";\n";
         b += "  vsim_rt::ScanSrc _src;\n";
         std::string _keep;
@@ -3900,8 +3929,31 @@ protected:
         if (args.size() < 2) return "0ULL";
         auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
         Arr* a = resolve_arr_expr(args[1]);
-        if (!a || a->akind > 2 || a->elem_is_str) { err("unsupported $" + fnm.substr(1) + " target"); return "0ULL"; }
+        if (!a || a->akind > 3 || a->elem_is_str || a->assoc_str_key) { err("unsupported $" + fnm.substr(1) + " target"); return "0ULL"; }
         const bool rd_ = fnm.rfind("$readmem", 0) == 0, hex = fnm.back() == 'h';
+        if (a->akind == 3) {
+            // Associative array: sparse, keyed by address.
+            const std::string T = stype(a->ew), ac = acc_arr(a);
+            const std::string st = have(2) ? as_i64(args[2]) : "0", fi = have(3) ? as_i64(args[3]) : "0";
+            const std::string rad = hex ? "'h'" : "'b'";
+            const std::string nd = std::to_string(hex ? (a->ew + 3) / 4 : a->ew);
+            std::string b = "[&]() -> uint64_t {\n  const std::string _fn = " + str_arg(args[0]) + ";\n";
+            if (rd_) {
+                note_write(a->id);
+                b += "  " + ac + ".clear();\n  vsim_rt::sv_readmem(_fn, " + std::string(hex ? "true" : "false") + ", " + std::to_string(a->ew) + ", INT64_MIN / 2, INT64_MAX / 2, " +
+                     (have(2) ? "true" : "false") + ", " + st + ", " + (have(3) ? "true" : "false") + ", " + fi + ", [&](int64_t _i, const std::vector<uint64_t>& _w) {\n";
+                if (a->ew > 64) b += "    " + T + " _t{}; for (unsigned _k = 0; _k < " + T + "::Words; ++_k) _t.w[_k] = _w[_k]; _t.norm(); " + ac + "[_i + INT64_MIN / 2] = _t;\n";
+                else b += "    " + ac + "[_i + INT64_MIN / 2] = static_cast<" + T + ">(_w[0]);\n";
+                b += "  });\n";
+            } else {
+                b += "  std::ofstream _o(_fn, std::ios::binary);\n  int64_t _next = INT64_MIN;\n  for (const auto& [_k, _v] : " + ac +
+                     ") {\n    if (_k != _next) _o << \"@\" << std::hex << _k << std::dec << \"\\n\";\n    _next = _k + 1;\n";
+                if (a->ew > 64) b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_v.w, " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
+                else b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_v), " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
+                b += "  }\n";
+            }
+            return b + "  return 0ULL;\n}()";
+        }
         const std::string T = stype(a->ew);
         const std::string lo = a->akind == 0 ? std::to_string(a->lo) : "0";
         const std::string st = have(2) ? as_i64(args[2]) : "0", fi = have(3) ? as_i64(args[3]) : "0";
@@ -4802,7 +4854,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         o += "\n";
         o += "  // ---- ports ----\n";
-        for (Sig* p : top_ports_) o += "  " + stype(p->w) + " " + p->cpp + (p->w > 64 ? "{};\n" : " = 0;\n");
+        for (Sig* p : top_ports_) {
+            if (p->vkind == 2 || p->vkind == 3) o += "  " + sig_cpp_type(p) + " " + p->cpp + ";\n";
+            else o += "  " + stype(p->w) + " " + p->cpp + (p->w > 64 ? "{};\n" : " = 0;\n");
+        }
         o += "  // ---- internal state ----\n";
         std::unordered_set<const Sig*> in_struct;
         for (auto& pi : parts_)
@@ -4896,7 +4951,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    _g_top = this;\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    _g_top = this;\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
         } else {
             o += "  " + cls + "() {\n    _g_top = this;\n";
         }
@@ -5100,6 +5155,12 @@ EmitResult Gen::run() {
     }
     if (const int64_t tu = top->get_field_int("VpiTimeUnit"); tu != 0) top_tunit_ = static_cast<int>(tu);
     if (const int64_t tp = top->get_field_int("VpiTimePrecision"); tp != 0) top_tprec_ = static_cast<int>(tp);
+    {
+        std::string dn = top->def_name();
+        if (dn.empty()) dn = top->name();
+        if (auto at = dn.rfind('@'); at != std::string::npos) dn = dn.substr(at + 1);
+        top_def_name_ = dn;
+    }
     std::string cls = opts_.class_name;
     if (cls.empty()) {
         std::string nm = top->def_name();
