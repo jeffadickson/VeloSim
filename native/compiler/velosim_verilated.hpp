@@ -793,6 +793,14 @@ inline std::string sv_timescale_str(int p) {
     const int g = e / 3, r = e % 3;
     return std::string(r == 0 ? "1" : r == 1 ? "100" : "10") + un[r == 0 ? g : std::min(g + 1, 5)];
 }
+inline bool& sv_assert_flag() { static bool b = true; return b; }
+inline bool sv_assert_on() { return sv_assert_flag(); }
+inline void sv_assert_set(bool on) { sv_assert_flag() = on; }
+inline void sv_assert_control(int64_t type) {
+    // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff (lock/unlock/pass/vacuous controls do not change failure reporting).
+    if (type == 3 || type == 5 || type == 9) sv_assert_set(false);
+    else if (type == 4 || type == 8) sv_assert_set(true);
+}
 inline int64_t sv_system(const std::string& cmd) {
     std::fflush(nullptr);
     const int r = std::system(cmd.c_str());
@@ -841,6 +849,82 @@ inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
     if (lo > hi) std::swap(lo, hi);
     return std::uniform_int_distribution<uint64_t>(lo, hi)(sv_rng());
+}
+// IEEE 1364 rtl_dist_* algorithms (seed-exact, matches Verilator's verilated_probdist.cpp). Seed is in/out.
+inline double dbase_uniform(uint32_t& seed, int32_t start, int32_t end) {
+    const double d = 0.00000011920928955078125;
+    if (seed == 0) seed = 259341593u;
+    double a, b;
+    if (start >= end) { a = 0.0; b = 2147483647.0; } else { a = static_cast<double>(start); b = static_cast<double>(end); }
+    seed = 69069u * seed + 1u;
+    uint32_t st = (seed >> 9) | 0x3f800000u;
+    float fl; std::memcpy(&fl, &st, sizeof fl);
+    double c = static_cast<double>(fl);
+    c = c + (c * d);
+    return ((b - a) * (c - 1.0)) + a;
+}
+inline double dbase_normal(uint32_t& seed, int32_t mean, int32_t dev) {
+    double v1 = 0.0, v2 = 0.0, s = 1.0;
+    while (s >= 1.0 || s == 0.0) { v1 = dbase_uniform(seed, -1, 1); v2 = dbase_uniform(seed, -1, 1); s = v1 * v1 + v2 * v2; }
+    s = v1 * std::sqrt(-2.0 * std::log(s) / s);
+    return s * static_cast<double>(dev) + static_cast<double>(mean);
+}
+inline double dbase_exponential(uint32_t& seed, int32_t mean) {
+    double n = dbase_uniform(seed, 0, 1);
+    if (n != 0) n = -std::log(n) * mean;
+    return n;
+}
+inline double dbase_chi_square(uint32_t& seed, int32_t df) {
+    double x = 0.0;
+    if (df % 2) { x = dbase_normal(seed, 0, 1); x = x * x; }
+    for (int32_t k = 2; k <= df; k += 2) x = x + 2 * dbase_exponential(seed, 1);
+    return x;
+}
+inline int32_t dist_round(double r) { if (r >= 0) return static_cast<int32_t>(r + 0.5); r = -r; return -static_cast<int32_t>(r + 0.5); }
+inline int32_t dist_chi_square(uint32_t& s, int32_t df) { return df <= 0 ? 0 : dist_round(dbase_chi_square(s, df)); }
+inline int32_t dist_erlang(uint32_t& s, int32_t k, int32_t mean) {
+    if (k <= 0) return 0;
+    double x = 1.0;
+    for (int32_t i = 1; i <= k; ++i) x = x * dbase_uniform(s, 0, 1);
+    return dist_round(-static_cast<double>(mean) * std::log(x) / static_cast<double>(k));
+}
+inline int32_t dist_exponential(uint32_t& s, int32_t mean) { return mean <= 0 ? 0 : dist_round(dbase_exponential(s, mean)); }
+inline int32_t dist_normal(uint32_t& s, int32_t mean, int32_t sd) { return dist_round(dbase_normal(s, mean, sd)); }
+inline int32_t dist_poisson(uint32_t& s, int32_t mean) {
+    if (mean <= 0) return 0;
+    int32_t i = 0;
+    const double p = std::exp(-static_cast<double>(mean));
+    double q = dbase_uniform(s, 0, 1);
+    while (p < q) { ++i; q = dbase_uniform(s, 0, 1) * q; }
+    return i;
+}
+inline int32_t dist_t(uint32_t& s, int32_t df) {
+    if (df <= 0) return 0;
+    const double chi2 = dbase_chi_square(s, df);
+    const double root = std::sqrt(chi2 / static_cast<double>(df));
+    return dist_round(dbase_normal(s, 0, 1) / root);
+}
+inline int32_t dist_uniform(uint32_t& s, int32_t start, int32_t end) {
+    if (start >= end) return start;
+    int32_t i;
+    if (end != std::numeric_limits<int32_t>::max()) {
+        ++end;
+        const double r = dbase_uniform(s, start, end);
+        i = r >= 0 ? static_cast<int32_t>(r) : static_cast<int32_t>(r - 1);
+        if (i < start) i = start;
+        if (i >= end) i = end - 1;
+    } else if (start != std::numeric_limits<int32_t>::min()) {
+        --start;
+        const double r = dbase_uniform(s, start, end) + 1.0;
+        i = r >= 0 ? static_cast<int32_t>(r) : static_cast<int32_t>(r - 1);
+        if (i <= start) i = start + 1;
+        if (i > end) i = end;
+    } else {
+        double r = (dbase_uniform(s, start, end) + 2147483648.0) / 4294967295.0;
+        r = r * 4294967296.0 - 2147483648.0;
+        i = r >= 0 ? static_cast<int32_t>(r) : static_cast<int32_t>(r - 1);
+    }
+    return i;
 }
 inline int64_t sv_dist_uniform(int64_t lo, int64_t hi) {
     if (lo > hi) std::swap(lo, hi);

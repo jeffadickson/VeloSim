@@ -179,6 +179,7 @@ struct Item {
     Node* lhs = nullptr;
     Node* rhs = nullptr;
     Node* body = nullptr;
+    Node* iff = nullptr; // `@(posedge clk iff cond)` guard
     Node* lscope = nullptr;
     Node* rscope = nullptr;
     std::vector<std::pair<bool, Node*>> edges;
@@ -325,6 +326,7 @@ protected:
 
     std::unordered_map<const Node*, SW> self_memo_;
     Node* cur_scope_ = nullptr;
+    int top_tunit_ = -9, top_tprec_ = -12; // top module `timeunit`/`timeprecision` (power of ten, seconds)
     Fn* cur_fn_ = nullptr;
     RW* cur_rw_ = nullptr;
     bool track_ = false;
@@ -876,7 +878,7 @@ protected:
         }
     }
 
-    static void collect_edges(Node* cond, std::vector<std::pair<bool, Node*>>& out, bool& level) {
+    static void collect_edges(Node* cond, std::vector<std::pair<bool, Node*>>& out, bool& level, Node** iff = nullptr) {
         if (!cond) {
             level = true;
             return;
@@ -886,14 +888,16 @@ protected:
             auto ops = lst(cond, "Operands");
             if (t == V::VpiPosedgeOp && !ops.empty()) {
                 out.emplace_back(true, ops[0]);
+                if (iff && ops.size() > 1) *iff = ops[1];
                 return;
             }
             if (t == V::VpiNegedgeOp && !ops.empty()) {
                 out.emplace_back(false, ops[0]);
+                if (iff && ops.size() > 1) *iff = ops[1];
                 return;
             }
             if (t == V::VpiEventOrOp) {
-                for (Node* o : ops) collect_edges(o, out, level);
+                for (Node* o : ops) collect_edges(o, out, level, iff);
                 return;
             }
         }
@@ -919,7 +923,9 @@ protected:
         } else if (st && st->object_type() == OT::EventControl) {
             std::vector<std::pair<bool, Node*>> edges;
             bool level = false;
-            collect_edges(ref1(st, "VpiCondition"), edges, level);
+            Node* iffg = nullptr;
+            collect_edges(ref1(st, "VpiCondition"), edges, level, &iffg);
+            it->iff = iffg;
             if (!ref1(st, "VpiCondition")) {
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
@@ -1945,6 +1951,8 @@ protected:
                 }
                 if (nm == "$time" || nm == "$stime" || nm == "$realtime") return {64, false};
                 if (nm == "$test$plusargs" || nm == "$value$plusargs") return {32, false};
+                if (nm == "$rising_gclk" || nm == "$falling_gclk" || nm == "$changing_gclk" || nm == "$steady_gclk" || nm == "$stable_gclk" || nm == "$changed_gclk" || nm == "$rose_gclk" || nm == "$fell_gclk" || nm == "$inferred_disable") return {1, false};
+                if (nm == "$past_gclk" && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
                 if (nm == "$onehot" || nm == "$onehot0" || nm == "$isunknown" || nm == "$rose" || nm == "$fell" || nm == "$stable" || nm == "$changed") return {1, false};
                 if (nm == "$countones" || nm == "$clog2" || nm == "$bits" || nm == "$cast") return {32, false};
                 if (nm == "$random" || nm == "$rtoi") return {32, true};
@@ -1953,11 +1961,15 @@ protected:
                 if (nm == "$left" || nm == "$right" || nm == "$low" || nm == "$high" || nm == "$size" || nm == "$dimensions" || nm == "$unpacked_dimensions" || nm == "$increment") return {32, true};
                 if (nm == "$sampled" && !args.empty()) return self(args[0]);
                 if (nm == "$realtobits" || nm == "$bitstoreal" || nm == "$sformatf" || nm == "$psprintf" || nm == "$typename") return {64, false};
+                if (nm == "$c" || nm == "$cpure") return {32, false};
+                if (nm == "$isunbounded") return {1, false};
+                if (nm.size() > 2 && nm[1] == 'c' && std::all_of(nm.begin() + 2, nm.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))
+                    return {static_cast<uint32_t>(std::min(64, std::stoi(nm.substr(2)))), false};
                 if (nm == "$fopen" || nm == "$fclose" || nm == "$fflush" || nm == "$feof" || nm == "$fgetc" || nm == "$ungetc" || nm == "$ftell" || nm == "$rewind" ||
                     nm == "$frewind" || nm == "$fseek" || nm == "$ferror" || nm == "$fgets" || nm == "$fscanf" || nm == "$sscanf" || nm == "$fread" || nm == "$system" ||
                     nm == "$timeunit" || nm == "$timeprecision" || nm == "$get_initial_random_seed") return {32, true};
                 if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$countbits" ||
-                    nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t") return {32, true};
+                    nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t" || nm == "$dist_erlang") return {32, true};
                 if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
                     nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
                     nm == "$sinh" || nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh" || nm == "$hypot") return {64, true};
@@ -2622,7 +2634,13 @@ protected:
             case OT::SysFuncCall: {
                 auto args = lst(n, "Tf_call_args");
                 {
-                    const std::string fnm = n->name();
+                    std::string fnm = n->name();
+                    {
+                        static const std::unordered_map<std::string, std::string> kGclk = {{"$rising_gclk", "$rose"}, {"$falling_gclk", "$fell"}, {"$changing_gclk", "$changed"},
+                            {"$steady_gclk", "$stable"}, {"$stable_gclk", "$stable"}, {"$changed_gclk", "$changed"}, {"$rose_gclk", "$rose"}, {"$fell_gclk", "$fell"}, {"$past_gclk", "$past"}};
+                        if (auto g = kGclk.find(fnm); g != kGclk.end()) fnm = g->second;
+                        if (fnm == "$inferred_disable") return "0ULL";
+                    }
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
                         if (!compat()) return std::string("0ULL");
                         return cur_cls_ ? std::string("(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)")
@@ -2686,22 +2704,18 @@ protected:
                         }
                         return "vsim_rt::sv_urandom_range(" + hi + ", 0ULL)";
                     }
-                    if ((fnm == "$dist_uniform" || fnm == "$dist_normal" || fnm == "$dist_poisson" || fnm == "$dist_exponential" || fnm == "$dist_chi_square" || fnm == "$dist_t") && args.size() >= 2) {
-                        if (fnm == "$dist_uniform" && args.size() >= 3)
-                            return "static_cast<uint64_t>(vsim_rt::sv_dist_uniform(" + as_i64(args[1]) + ", " + as_i64(args[2]) + "))";
-                        if (fnm == "$dist_normal" && args.size() >= 3)
-                            return "static_cast<uint64_t>(vsim_rt::sv_dist_normal(static_cast<double>(" + as_i64(args[1]) + "), static_cast<double>(" + as_i64(args[2]) + ")))";
-                        if (fnm == "$dist_poisson")
-                            return "static_cast<uint64_t>(vsim_rt::sv_dist_poisson(static_cast<double>(" + as_i64(args[1]) + ")))";
-                        if (fnm == "$dist_exponential")
-                            return "static_cast<uint64_t>(vsim_rt::sv_dist_exponential(static_cast<double>(" + as_i64(args[1]) + ")))";
-                        if (fnm == "$dist_chi_square")
-                            return "static_cast<uint64_t>(vsim_rt::sv_dist_chi_square(static_cast<double>(" + as_i64(args[1]) + ")))";
-                        if (fnm == "$dist_t")
-                            return "static_cast<uint64_t>(vsim_rt::sv_dist_t(static_cast<double>(" + as_i64(args[1]) + ")))";
-                        return "0ULL";
-                    }
-                    if (fnm == "$rtoi" && !args.empty()) {
+                    if ((fnm == "$dist_uniform" || fnm == "$dist_normal" || fnm == "$dist_poisson" || fnm == "$dist_exponential" || fnm == "$dist_chi_square" ||
+                         fnm == "$dist_t" || fnm == "$dist_erlang") && args.size() >= 2) {
+                        // Seed (arg 0) is an in/out variable updated by the generator.
+                        const size_t need = (fnm == "$dist_uniform" || fnm == "$dist_normal" || fnm == "$dist_erlang") ? 3 : 2;
+                        if (args.size() < need) return "0ULL";
+                        TgtInfo ti = tgt_info(args[0]);
+                        std::string call = "vsim_rt::" + fnm.substr(1) + "(_sd";
+                        for (size_t i = 1; i < need; ++i) call += ", static_cast<int32_t>(" + as_i64(args[i]) + ")";
+                        std::string b = "[&]() -> uint64_t {\n  uint32_t _sd = static_cast<uint32_t>(" + as_i64(args[0]) + ");\n  const int32_t _r = " + call + ");\n";
+                        emit_store(ti.lv, "(static_cast<uint64_t>(_sd) & " + lit(maskv(std::min<uint32_t>(ti.w, 64))) + ")", false, false, b, 1);
+                        return b + "  return static_cast<uint64_t>(static_cast<uint32_t>(_r));\n}()";
+                    }                    if (fnm == "$rtoi" && !args.empty()) {
                         SW a = self(args[0]);
                         return "vsim_rt::sv_rtoi(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "))";
                     }
@@ -3695,7 +3709,7 @@ protected:
                     }
                     return;
                 }
-                if (nm == "$finish") {
+                if (nm == "$finish" || nm == "$exit") {
                     if (cur_cls_) o += fin + I + "std::exit(0);\n";
                     else o += I + "_finished = true;\n" + fin;
                     return;
@@ -3727,6 +3741,15 @@ protected:
                 }
                 if (compat()) {
                     if (gen_io_print(nm, args, I, o, in, comb)) return;
+                    if (nm == "$c" || nm == "$cpure") {
+                        std::string code;
+                        for (Node* a : args) {
+                            if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) code += a->get_field_string("VpiValue").substr(7);
+                            else { SW sw = self(a); code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")"; }
+                        }
+                        o += I + code + ";\n";
+                        return;
+                    }
                     std::string io = gen_io_func(nm, args);
                     if (!io.empty()) { o += I + "(void)" + io + ";\n"; return; }
                 }
@@ -3759,7 +3782,7 @@ protected:
                 if (Node* ps = ref1(s, "Stmt")) gen_stmt(ps, o, in + 1, comb);
                 o += I + "}";
                 if (!cover) {
-                    o += " else {\n";
+                    o += " else if (vsim_rt::sv_assert_on()) {\n";
                     o += I + "  ++_sva_fail_count;\n";
                     if (Node* es = ref1(s, "Else_stmt")) gen_stmt(es, o, in + 1, comb);
                     else {
@@ -3908,6 +3931,26 @@ protected:
             if (!have(0)) return "0ULL";
             return "static_cast<uint64_t>(vsim_rt::sv_fopen(" + str_arg(args[0]) + ", " + (have(1) ? str_arg(args[1]) : "std::string()") + ", " + (have(1) ? "true" : "false") + "))";
         }
+        if (fnm == "$isunbounded") {
+            if (!have(0)) return "0ULL";
+            Node* a = args[0];
+            if (a->object_type() == OT::Constant && a->get_field_string("VpiValue") == "STRING:$") return "1ULL";
+            if (a->object_type() == OT::RefObj) {
+                Node* act = a->get_field_ref("Actual_group");
+                if (act && act->get_field_string("VpiValue") == "STRING:$") return "1ULL";
+                if (act && ref1(act, "Expr") && ref1(act, "Expr")->get_field_string("VpiValue") == "STRING:$") return "1ULL";
+                if (a->get_field_string("VpiValue") == "STRING:$") return "1ULL";
+            }
+            return "0ULL";
+        }
+        if (fnm == "$c" || fnm == "$cpure" || (fnm.size() > 2 && fnm[1] == 'c' && std::all_of(fnm.begin() + 2, fnm.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))) {
+            std::string code;
+            for (Node* a : args) {
+                if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) code += a->get_field_string("VpiValue").substr(7);
+                else { SW sw = self(a); code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")"; }
+            }
+            return "static_cast<uint64_t>(" + code + ")";
+        }
         if (fnm == "$fclose") return have(0) ? blk("vsim_rt::sv_fclose(" + fdx(args[0]) + ");") : "0ULL";
         if (fnm == "$fflush") return blk(have(0) ? "vsim_rt::sv_fflush(" + fdx(args[0]) + ", false);" : "vsim_rt::sv_fflush(0, true);");
         if (fnm == "$feof") return have(0) ? "static_cast<uint64_t>(vsim_rt::sv_feof(" + fdx(args[0]) + "))" : "1ULL";
@@ -3940,15 +3983,20 @@ protected:
                        "; _t.minw = " + (have(3) ? "static_cast<int>(" + as_i64(args[3]) + ")" : "20") + ";");
         }
         if (fnm == "$printtimescale") return blk("vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(std::string(\"Time scale of (\") + \"" + cstr(top_name_()) + "\" + \") is \" + vsim_rt::sv_timescale_str(" + cp + " ? " + cp + "->timeprecision() : -12))});");
-        if (fnm == "$timeunit" || fnm == "$timeprecision") return r32("(" + cp + " ? " + cp + "->timeprecision() : -12)");
+        if (fnm == "$timeunit") return r32(std::to_string(top_tunit_));
+        if (fnm == "$timeprecision") return r32(std::to_string(top_tprec_));
         if (fnm == "$get_initial_random_seed") return "0ULL";
+        if (fnm == "$assertoff" || fnm == "$assertkill" || fnm == "$assertfailoff") return blk("vsim_rt::sv_assert_set(false);");
+        if (fnm == "$asserton" || fnm == "$assertfailon") return blk("vsim_rt::sv_assert_set(true);");
+        if (fnm == "$assertcontrol" && have(0)) return blk("vsim_rt::sv_assert_control(" + as_i64(args[0]) + ");");
+        if (fnm == "$assertpasson" || fnm == "$assertpassoff" || fnm == "$assertnonvacuouson" || fnm == "$assertvacuousoff") return "0ULL";
         if (fnm == "$monitoron") return blk("vsim_rt::sv_monitor_on(true);");
         if (fnm == "$monitoroff") return blk("vsim_rt::sv_monitor_on(false);");
         static const std::unordered_set<std::string> kNoop = {
             "$dumpfile", "$dumpvars", "$dumpoff", "$dumpon", "$dumpall", "$dumpflush", "$dumplimit", "$dumpports", "$dumpportsoff", "$dumpportson",
             "$dumpportsall", "$dumpportsflush", "$dumpportslimit", "$sdf_annotate", "$stacktrace", "$setup", "$hold", "$setuphold", "$recovery", "$removal",
             "$recrem", "$skew", "$timeskew", "$fullskew", "$period", "$width", "$nochange", "$coverage_control", "$coverage_get", "$coverage_get_max",
-            "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
+            "$q_initialize", "$q_add", "$q_remove", "$q_full", "$q_exam", "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
         if (kNoop.count(fnm)) return "0ULL";
         return std::string();
     }
@@ -4123,8 +4171,22 @@ protected:
                 sva_tick_ += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + cx.hist[k].expr + ";\n";
             }
             sva_tick_ += "        (void)f;\n";
-            if (kind != 2) sva_tick_ += "        if (f) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) _ctx->gotFinish(true);\n        }\n";
-            else sva_tick_ += "        _sva_cover_count = _sva" + I + ".passes;\n";
+            {
+                // User action blocks: `assert property (...) pass_stmt; else fail_stmt;`
+                std::string pass_code, fail_code;
+                if (Node* ps = ref1(a, "Stmt")) gen_stmt(ps, pass_code, 5, false);
+                if (Node* es = ref1(a, "Else_stmt")) gen_stmt(es, fail_code, 5, false);
+                sva_decl_ += "  uint64_t _svapp" + I + " = 0;\n";
+                if (kind != 2) {
+                    if (fail_code.empty())
+                        sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) _ctx->gotFinish(true);\n        }\n";
+                    else sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n" + fail_code + "        }\n";
+                } else {
+                    sva_tick_ += "        _sva_cover_count = _sva" + I + ".passes;\n";
+                }
+                if (!pass_code.empty())
+                    sva_tick_ += "        if (_sva" + I + ".passes != _svapp" + I + ") { _svapp" + I + " = _sva" + I + ".passes;\n" + pass_code + "        }\n";
+            }
             sva_tick_ += "      }\n    }\n";
             ++idx;
         }
@@ -4227,7 +4289,12 @@ protected:
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
-                gen_stmt(it.body, it.code, 2, false);
+                if (it.iff) {
+                    SW gs = self(it.iff);
+                    it.code += "      if (" + nz(gen(it.iff, std::max<uint32_t>(gs.w, 1), false), std::max<uint32_t>(gs.w, 1)) + ") {\n";
+                    gen_stmt(it.body, it.code, 3, false);
+                    it.code += "      }\n";
+                } else gen_stmt(it.body, it.code, 2, false);
                 break;
             case IK::Initial:
                 gen_stmt(it.body, it.code, 2, false);
@@ -5031,6 +5098,8 @@ EmitResult Gen::run() {
         err("no top module in the elaborated design");
         return std::move(res_);
     }
+    if (const int64_t tu = top->get_field_int("VpiTimeUnit"); tu != 0) top_tunit_ = static_cast<int>(tu);
+    if (const int64_t tp = top->get_field_int("VpiTimePrecision"); tp != 0) top_tprec_ = static_cast<int>(tp);
     std::string cls = opts_.class_name;
     if (cls.empty()) {
         std::string nm = top->def_name();
