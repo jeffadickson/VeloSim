@@ -1908,6 +1908,7 @@ protected:
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 if (b.arr) return {b.arr->ew, b.arr->esgn};
+                if (b.sig && b.sig->vkind == 2) return {8, false};
                 return {1, false};
             }
             case OT::PartSelect: {
@@ -2529,6 +2530,8 @@ protected:
                         return "static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))";
                     return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
                 }
+                if (b.sig && b.sig->vkind == 2)  // s[i] on a string: byte at index i
+                    return "static_cast<uint64_t>(vsim_rt::sv_str_getc_s(" + rd_raw(b.sig) + ", " + as_i64(idx) + "))";
                 SW bw;
                 std::string base = gen_base_value(b, n, bw);
                 const std::string ixm = map_idx(b, as_i64(idx));
