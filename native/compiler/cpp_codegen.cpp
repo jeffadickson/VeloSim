@@ -5208,9 +5208,24 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     const int64_t ch = (ci >= 0 && ci < n) ? static_cast<unsigned char>(sv[static_cast<size_t>(ci)]) : 0;
                     put(la->left >= la->right ? la->depth - 1 - k : k, std::to_string(ch) + "ULL");
                 }
+            } else if (rhs->object_type() != OT::Operation && !resolve_arr_expr(rhs) && rhs->object_type() != OT::FuncCall) {
+                SW rs = self(rhs);
+                uint32_t W = std::max(la->ew, rs.w);
+                put(la->left >= la->right ? la->depth - 1 : 0, fit(gen(rhs, W, rs.s), W, false, la->ew));
             } else if (rhs->object_type() == OT::Operation &&
                        (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                 auto ops = lst(rhs, "Operands");
+                if (la->akind == 0 && la->depth > static_cast<int64_t>(ops.size())) {
+                    // nested '{'{..},'{..}} on a multi-dimensional array: flatten the inner patterns
+                    std::vector<Node*> flat;
+                    std::function<void(Node*)> fl = [&](Node* x) {
+                        if (x && x->object_type() == OT::Operation && (x->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || x->get_field_int("VpiOpType") == V::VpiConcatOp))
+                            for (Node* y : lst(x, "Operands")) fl(y);
+                        else flat.push_back(x);
+                    };
+                    for (Node* x : ops) fl(x);
+                    ops = flat;
+                }
                 for (size_t i = 0; i < ops.size() && static_cast<int64_t>(i) < la->depth; ++i) {
                     SW rs = self(ops[i]);
                     uint32_t W = std::max(la->ew, rs.w);
