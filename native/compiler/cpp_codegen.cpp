@@ -822,6 +822,7 @@ protected:
         for (Node* pa : lst(scope, "Param_assigns")) {
             Node* l = ref1(pa, "Lhs");
             if (!l || l->name().empty()) continue;
+            if (auto& slot = scope_names_[scope][tail_name(l->name())]; !slot.found()) slot.param = l;
             ConstVal cv = parse_const(l);
             if (cv.ok && !cv.fill && cv.w >= 1 && cv.w <= 64) param_meta_.push_back({cur_scope_idx_, tail_name(l->name()), cv.v(), cv.w, cv.sgn});
         }
@@ -1269,6 +1270,7 @@ protected:
         uint32_t lo = 0;
         uint32_t w = 1;
         bool sgn = false;
+        Node* param = nullptr;
     };
 
     // Resolves `sub.sub2.sig.member...` across module/generate hierarchy and packed structs/unions.
@@ -1294,6 +1296,11 @@ protected:
                     auto nit = scope_names_.find(sc);
                     if (nit != scope_names_.end()) {
                         auto kt = nit->second.find(elems[idx]->name());
+                        if (kt != nit->second.end() && kt->second.param && idx + 1 == elems.size()) {
+                            root = kt->second;
+                            start_i = elems.size();
+                            return true;
+                        }
                         if (kt != nit->second.end() && kt->second.sig) {
                             root = kt->second;
                             start_i = idx + 1;
@@ -1315,6 +1322,12 @@ protected:
                 err("unsupported hierarchical reference '" + hp->name() + "'");
                 return s;
             }
+        }
+        if (!root.sig && root.param) {
+            ConstVal cv = parse_const(root.param);
+            if (!cv.ok) { err("unsupported hierarchical reference '" + hp->name() + "'"); return s; }
+            s.param = root.param; s.w = cv.w; s.sgn = cv.sgn; s.ok = true;
+            return s;
         }
         s.sig = root.sig;
         s.w = root.sig->w;
@@ -2552,6 +2565,7 @@ protected:
                 if (ca.ok && (ca.zero_method || ca.is_container_query)) return ca.expr;
                 Slice s = resolve_hier(n);
                 if (!s.ok) return zeroc(sw.w);
+                if (s.param) return const_expr(parse_const(s.param), sw.w, false);
                 return slice_read(rd(s.sig), s.sig->w, std::to_string(s.lo), s.w);
             }
             case OT::BitSelect: {
