@@ -1007,6 +1007,7 @@ protected:
                 return r;
             }
             if (auto it = arr_by_node_.find(actual); it != arr_by_node_.end()) {
+                ov_arr_ = nullptr;
                 Ref r;
                 r.arr = it->second;
                 return r;
@@ -1025,11 +1026,23 @@ protected:
                     r.param = actual;
                     return r;
                 }
+                case OT::HierPath: {
+                    ClsAccess ca = resolve_cls_hier(actual);
+                    if (ca.ok && ca.field_arr) {
+                        Ref r;
+                        r.arr = ca.field_arr;
+                        ov_arr_ = ca.field_arr;
+                        ov_expr_ = ca.expr;
+                        return r;
+                    }
+                    Ref r;
+                    r.expr = actual;
+                    return r;
+                }
                 case OT::BitSelect:
                 case OT::PartSelect:
                 case OT::IndexedPartSelect:
                 case OT::Operation:
-                case OT::HierPath:
                 case OT::FuncCall:
                 case OT::SysFuncCall: {
                     Ref r;
@@ -1058,7 +1071,10 @@ protected:
     }
 
     // Access path for an unpacked array: top-level arrays are members of the model, so class methods reach them via _g_top.
+    const Arr* ov_arr_ = nullptr;
+    std::string ov_expr_;
     std::string acc_arr(const Arr* a) const {
+        if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
         if (cur_cls_ && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
     }
