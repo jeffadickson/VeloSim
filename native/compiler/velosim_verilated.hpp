@@ -14,7 +14,11 @@
 #include <cstdlib>
 #include <cctype>
 #include <cstring>
+#include <cerrno>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <format>
 #include <initializer_list>
 #include <functional>
@@ -319,6 +323,23 @@ inline std::string fmt_unescape(const char* s) {
     }
     return o;
 }
+struct SvTimeFmt { bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
+inline SvTimeFmt& sv_timefmt() { static SvTimeFmt t; return t; }
+inline std::string sv_fmt_time(uint64_t now, int width) {
+    auto& T = sv_timefmt();
+    const int tu = Verilated::defaultContextp() ? Verilated::defaultContextp()->timeprecision() : -12;
+    const int shift = -T.units + T.prec + tu;
+    uint64_t v = now;
+    if (shift < 0) { for (int i = 0; i < -shift; ++i) v /= 10; } else { for (int i = 0; i < shift; ++i) v *= 10; }
+    uint64_t fp = 1; for (int i = 0; i < T.prec; ++i) fp *= 10;
+    auto dec = [](uint64_t x) { std::string s; if (!x) s = "0"; while (x) { s.insert(s.begin(), static_cast<char>('0' + static_cast<int>(x % 10))); x /= 10; } return s; };
+    std::string r = dec(v / fp);
+    if (T.prec) { std::string f = dec(v % fp); r += "." + std::string(static_cast<size_t>(T.prec) - f.size(), '0') + f; }
+    r += T.suffix;
+    const int mw = width >= 0 ? width : T.minw;
+    if (static_cast<int>(r.size()) < mw) r.insert(0, static_cast<size_t>(mw) - r.size(), ' ');
+    return r;
+}
 inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) {
     const uint32_t w = a.w ? a.w : 1;
     std::vector<uint64_t> v((w + 63) / 64, 0);
@@ -357,7 +378,7 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
     else if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
     return r;
 }
-inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0) {
+inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0) {
     std::vector<FmtArg> args(list);
     std::string out;
     size_t i = 0;
@@ -386,7 +407,7 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
                 case 'd': case 'u': case 'x': case 'b': case 'o':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
                     break;
-                case 't': { FmtArg t = FmtArg::u64(a.k == FmtArg::S ? now : a.u, 64, false); out += fmt_digits(t, 'd', true, 0); break; }
+                case 't': { if (sv_timefmt().set) { out += sv_fmt_time(a.k == FmtArg::S ? now : a.u, minw ? 0 : (width > 0 ? width : -1)); break; } FmtArg t = FmtArg::u64(a.k == FmtArg::S ? now : a.u, 64, false); out += fmt_digits(t, 'd', true, 0); break; }
                 case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xff)); break;
                 case 's':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s);
@@ -404,7 +425,411 @@ inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, ui
     }
     for (; i < args.size(); ++i) { if (i > 0 && !out.empty() && args[i].k != FmtArg::S) out += ' '; bare(args[i]); }
     if (nl) out += '\n';
+    return out;
+}
+inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0) {
+    const std::string out = sv_print_s(nl, radix, list, now);
     std::fwrite(out.data(), 1, out.size(), stdout);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// File I/O ($fopen/$fclose/$fwrite/$fscanf/...), string<->packed helpers, $strobe/$monitor postponed region.
+// FD values have bit 31 set (0x80000000|slot; slots 0/1/2 = stdin/stdout/stderr). MCDs (no-mode $fopen) are single bits 1..30
+// (bit 0 = stdout).
+// ---------------------------------------------------------------------------------------------------------------
+inline uint32_t sv_u32(int64_t v) { return static_cast<uint32_t>(v); }
+inline int sv_getc(FILE* f) {
+    int c = std::fgetc(f);
+    if (c == '\r') { const int d = std::fgetc(f); if (d == '\n') return '\n'; if (d != EOF) std::ungetc(d, f); }
+    return c;
+}
+struct SvFiles {
+    std::vector<FILE*> fd;
+    FILE* mcd[31] = {};
+    int last_errno = 0;
+    SvFiles() : fd{stdin, stdout, stderr} {}
+};
+inline SvFiles& sv_files() { static SvFiles f; return f; }
+inline FILE* sv_fp(uint32_t fd) {
+    if (!(fd & 0x80000000u)) return nullptr;
+    const uint32_t i = fd & 0x7fffffffu;
+    auto& F = sv_files();
+    return i < F.fd.size() ? F.fd[i] : nullptr;
+}
+inline uint32_t sv_fopen(const std::string& name, const std::string& mode, bool has_mode) {
+    auto& F = sv_files();
+    if (!has_mode) {
+        for (int b = 1; b <= 30; ++b) {
+            if (F.mcd[b]) continue;
+            FILE* f = std::fopen(name.c_str(), "wb");
+            if (!f) { F.last_errno = errno; return 0; }
+            F.mcd[b] = f;
+            return 1u << b;
+        }
+        return 0;
+    }
+    std::string m2 = mode; if (m2.find('b') == std::string::npos) m2.insert(m2.empty() ? 0 : 1, "b");
+    FILE* f = std::fopen(name.c_str(), m2.c_str());
+    if (!f && !mode.empty() && mode[0] == 'r') {
+        std::error_code ec;
+        if (std::filesystem::is_directory(name, ec)) f = std::fopen("NUL", "r");  // POSIX allows opening a directory read-only
+    }
+    if (!f) { F.last_errno = errno; return 0; }
+    size_t slot = 3;
+    while (slot < F.fd.size() && F.fd[slot]) ++slot;
+    if (slot == F.fd.size()) F.fd.push_back(nullptr);
+    F.fd[slot] = f;
+    return 0x80000000u | static_cast<uint32_t>(slot);
+}
+inline void sv_fclose(uint32_t fd) {
+    auto& F = sv_files();
+    if (fd & 0x80000000u) {
+        const uint32_t i = fd & 0x7fffffffu;
+        if (i >= 3 && i < F.fd.size() && F.fd[i]) { std::fclose(F.fd[i]); F.fd[i] = nullptr; }
+        return;
+    }
+    for (int b = 1; b <= 30; ++b)
+        if ((fd >> b) & 1u && F.mcd[b]) { std::fclose(F.mcd[b]); F.mcd[b] = nullptr; }
+}
+inline void sv_fflush(uint32_t fd, bool all) {
+    auto& F = sv_files();
+    if (all) {
+        std::fflush(nullptr);
+        return;
+    }
+    if (fd & 0x80000000u) { if (FILE* f = sv_fp(fd)) std::fflush(f); return; }
+    if (fd & 1u) std::fflush(stdout);
+    for (int b = 1; b <= 30; ++b) if (((fd >> b) & 1u) && F.mcd[b]) std::fflush(F.mcd[b]);
+}
+inline void sv_fwrite(uint32_t fd, const std::string& s) {
+    auto& F = sv_files();
+    if (fd & 0x80000000u) {
+        const uint32_t i = fd & 0x7fffffffu;
+        if (i == 0) return;
+        if (FILE* f = sv_fp(fd)) std::fwrite(s.data(), 1, s.size(), f);
+        return;
+    }
+    if (fd & 1u) std::fwrite(s.data(), 1, s.size(), stdout);
+    for (int b = 1; b <= 30; ++b) if (((fd >> b) & 1u) && F.mcd[b]) std::fwrite(s.data(), 1, s.size(), F.mcd[b]);
+}
+inline int64_t sv_feof(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    return (!f || std::feof(f)) ? 1 : 0;
+}
+inline int64_t sv_fgetc(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    const int c = sv_getc(f);
+    return c == EOF ? -1 : c;
+}
+inline int64_t sv_ungetc(int64_t c, uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    return std::ungetc(static_cast<int>(c & 0xff), f) == EOF ? -1 : 0;
+}
+// Reads up to and including '\n', at most maxb bytes (0 = unlimited).
+inline std::string sv_fgets(uint32_t fd, size_t maxb) {
+    std::string s;
+    FILE* f = sv_fp(fd);
+    if (!f) return s;
+    int c;
+    while ((maxb == 0 || s.size() < maxb) && (c = sv_getc(f)) != EOF) {
+        s.push_back(static_cast<char>(c));
+        if (c == '\n') break;
+    }
+    return s;
+}
+inline int64_t sv_ftell(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    const long p = std::ftell(f);
+    return p < 0 ? -1 : p;
+}
+inline int64_t sv_fseek(uint32_t fd, int64_t off, int64_t whence) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    if (whence == 1) {  // text-mode streams cannot SEEK_CUR with an offset; convert to SEEK_SET
+        const long p = std::ftell(f);
+        if (p < 0) return -1;
+        return std::fseek(f, p + static_cast<long>(off), SEEK_SET) == 0 ? 0 : -1;
+    }
+    return std::fseek(f, static_cast<long>(off), whence == 2 ? SEEK_END : SEEK_SET) == 0 ? 0 : -1;
+}
+inline int64_t sv_rewind(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    std::rewind(f);
+    return 0;
+}
+inline int64_t sv_ferror(uint32_t fd, std::string& msg) {
+    FILE* f = sv_fp(fd);
+    if (f && !std::ferror(f)) { msg.clear(); return 0; }
+    const int e = sv_files().last_errno;
+    msg = e ? std::strerror(e) : std::string();
+    return e;
+}
+// Right-aligned (SV packed-string) <-> words conversions for any width.
+inline void sv_str_to_words(const std::string& s, uint64_t* w, unsigned bits) {
+    const unsigned nw = (bits + 63) / 64;
+    for (unsigned i = 0; i < nw; ++i) w[i] = 0;
+    const size_t cap = bits / 8;
+    const size_t n = std::min(s.size(), cap);
+    for (size_t k = 0; k < n; ++k) {
+        const size_t byte = n - 1 - k;  // byte index from LSB
+        w[byte / 8] |= static_cast<uint64_t>(static_cast<uint8_t>(s[s.size() - 1 - byte])) << ((byte % 8) * 8);
+    }
+}
+inline std::string sv_words_to_str(const uint64_t* w, unsigned bits) {
+    std::string s;
+    const unsigned nb = (bits + 7) / 8;
+    for (unsigned b = nb; b-- > 0;) {
+        const char ch = static_cast<char>((w[b / 8] >> ((b % 8) * 8)) & 0xffu);
+        if (ch) s.push_back(ch);
+    }
+    return s;
+}
+template <class T> inline T sv_str_to_wide(const std::string& s, unsigned bits) { T r; sv_str_to_words(s, r.w, bits); r.norm(); return r; }
+
+// ---- $fscanf / $sscanf ----
+struct ScanSrc {
+    FILE* f = nullptr; const std::string* s = nullptr; size_t pos = 0;
+    int get() { if (f) return sv_getc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
+    void unget(int c) { if (c < 0) return; if (f) std::ungetc(c, f); else if (pos) --pos; }
+};
+struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w; std::string str; double d = 0; };
+inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32_t>& widths, std::vector<ScanOut>& outs) {
+    int count = 0; size_t argi = 0; bool eof = false;
+    auto skipws = [&]() { int c; while ((c = in.get()) >= 0 && std::isspace(c)) {} if (c < 0) eof = true; in.unget(c); return c >= 0; };
+    for (size_t i = 0; i < fmt.size(); ++i) {
+        const char fc = fmt[i];
+        if (std::isspace(static_cast<unsigned char>(fc))) { skipws(); eof = false; continue; }
+        if (fc != '%') {
+            const int ch = in.get();
+            if (ch != static_cast<unsigned char>(fc)) { if (ch < 0) eof = true; in.unget(ch); goto done; }
+            continue;
+        }
+        if (++i >= fmt.size()) break;
+        bool suppress = false;
+        if (fmt[i] == '*') { suppress = true; ++i; }
+        size_t width = 0; bool hasw = false;
+        while (i < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[i]))) { width = std::min<size_t>(width * 10 + (fmt[i] - '0'), 1u << 24); hasw = true; ++i; }
+        if (i >= fmt.size()) break;
+        const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(fmt[i])));
+        if (sp == '%') { const int ch = in.get(); if (ch != '%') { in.unget(ch); goto done; } continue; }
+        ScanOut o; o.kind = sp;
+        const uint32_t bits = (argi < widths.size()) ? widths[argi] : 0;
+        const size_t lim = hasw ? width : static_cast<size_t>(-1);
+        if (sp == 'c') {
+            const int ch = in.get();
+            if (ch < 0) { eof = true; goto done; }
+            o.str.assign(1, static_cast<char>(ch)); o.w.assign(1, static_cast<uint64_t>(ch));
+        } else if (sp == 'd' || sp == 'u' || sp == 'b' || sp == 'o' || sp == 'x' || sp == 'h' || sp == 't') {
+            const unsigned base = sp == 'b' ? 2 : sp == 'o' ? 8 : (sp == 'x' || sp == 'h') ? 16 : 10;
+            if (!skipws()) goto done;
+            bool neg = false; size_t used = 0, nd = 0;
+            const size_t nw = std::max<size_t>(1, (bits + 63) / 64);
+            o.w.assign(nw, 0);
+            int c = in.get();
+            if (base == 10 && (c == '-' || c == '+') && used < lim) { neg = (c == '-'); ++used; c = in.get(); }
+            double dv = 0;
+            while (c >= 0 && used < lim) {
+                int dg;
+                if (c == '_') dg = -2;
+                else if (c >= '0' && c <= '9') dg = c - '0';
+                else if (c >= 'a' && c <= 'f') dg = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') dg = c - 'A' + 10;
+                else dg = -1;
+                if (dg == -1 || (dg >= 0 && static_cast<unsigned>(dg) >= base)) break;
+                ++used;
+                if (dg >= 0) {
+                    ++nd;
+                    unsigned __int128 carry = static_cast<unsigned>(dg);
+                    for (size_t k = 0; k < nw; ++k) { unsigned __int128 p = static_cast<unsigned __int128>(o.w[k]) * base + carry; o.w[k] = static_cast<uint64_t>(p); carry = p >> 64; }
+                    dv = dv * base + dg;
+                }
+                c = in.get();
+            }
+            in.unget(c);
+            if (!nd) { if (c < 0) eof = true; goto done; }
+            if (neg) { uint64_t carry = 1; for (size_t k = 0; k < nw; ++k) { const uint64_t v = ~o.w[k] + carry; carry = (carry && v == 0) ? 1 : 0; o.w[k] = v; } dv = -dv; }
+            if (bits && bits % 64) o.w.back() &= (1ULL << (bits % 64)) - 1ULL;
+            o.d = dv;
+        } else if (sp == 's') {
+            if (!skipws()) goto done;
+            int c;
+            while ((c = in.get()) >= 0 && !std::isspace(c) && o.str.size() < lim) o.str.push_back(static_cast<char>(c));
+            in.unget(c);
+            if (o.str.empty()) goto done;
+        } else if (sp == 'e' || sp == 'f' || sp == 'g') {
+            if (!skipws()) goto done;
+            std::string tok; int c;
+            while ((c = in.get()) >= 0 && tok.size() < lim && (std::isdigit(c) || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E')) tok.push_back(static_cast<char>(c));
+            in.unget(c);
+            if (tok.empty()) goto done;
+            o.d = std::strtod(tok.c_str(), nullptr);
+        } else goto done;
+        if (!suppress) {
+            o.set = true;
+            if (argi < outs.size()) outs[argi] = std::move(o);
+            ++argi; ++count;
+        }
+    }
+done:
+    return (count == 0 && eof) ? -1 : count;
+}
+// ScanOut -> storage helpers (target width in bits)
+inline uint64_t sv_so_u64(const ScanOut& o, unsigned bits) {
+    uint64_t v;
+    if (o.kind == 's') { v = 0; sv_str_to_words(o.str, &v, 64); }
+    else v = o.w.empty() ? 0 : o.w[0];
+    return bits >= 64 ? v : (v & ((1ULL << bits) - 1ULL));
+}
+template <class T> inline T sv_so_wide(const ScanOut& o, unsigned bits) {
+    T r;
+    if (o.kind == 's') sv_str_to_words(o.str, r.w, bits);
+    else for (size_t k = 0; k < o.w.size() && k * 64 < bits; ++k) r.w[k] = o.w[k];
+    r.norm();
+    return r;
+}
+inline std::string sv_so_str(const ScanOut& o) {
+    if (o.kind == 's' || o.kind == 'c') return o.str;
+    return std::to_string(o.w.empty() ? 0ULL : o.w[0]);
+}
+inline uint64_t sv_so_real(const ScanOut& o) {
+    const double d = (o.kind == 'e' || o.kind == 'f' || o.kind == 'g' || o.kind == 'd') ? o.d : static_cast<double>(o.w.empty() ? 0 : o.w[0]);
+    return std::bit_cast<uint64_t>(d);
+}
+
+inline uint64_t sv_pack64(const std::string& s, unsigned bits) {
+    uint64_t v = 0; sv_str_to_words(s, &v, 64);
+    return bits >= 64 ? v : (v & ((1ULL << bits) - 1ULL));
+}
+// $fread: raw bytes into an array (or scalar), first byte into the most-significant byte of each element.
+template <class Set>
+inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd, bool has_start, int64_t start, bool has_count, int64_t count, Set set) {
+    FILE* f = sv_fp(fd);
+    if (!f) return 0;
+    if (!has_start) start = lsb;
+    const int64_t avail = size - (start - lsb);
+    if (!has_count || count > avail) count = avail;
+    if (count <= 0 || start < lsb) return 0;
+    uint64_t nread = 0; int64_t elems = 0;
+    const int start_shift = static_cast<int>((width - 1) & ~7u);
+    int shift = start_shift;
+    while (true) {
+        const int c = std::fgetc(f);
+        if (c == EOF) break;
+        set(elems + start - lsb, shift, c, shift == start_shift);
+        ++nread; shift -= 8;
+        if (shift < 0) { shift = start_shift; if (++elems >= count) break; }
+    }
+    return nread;
+}
+// $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
+template <class Set>
+inline void sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set) {
+    std::ifstream in(fn, std::ios::binary);
+    if (!in) { std::fprintf(stderr, "%%Warning: $readmem file not found: %s\n", fn.c_str()); return; }
+    std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    int64_t addr = has_start ? start : lo;
+    const int64_t last = has_finish ? finish : lo + depth - 1;
+    const unsigned nw = (width + 63) / 64;
+    size_t i = 0;
+    while (i < txt.size()) {
+        const char c = txt[i];
+        if (std::isspace(static_cast<unsigned char>(c))) { ++i; continue; }
+        if (c == '/' && i + 1 < txt.size() && txt[i + 1] == '/') { while (i < txt.size() && txt[i] != '\n') ++i; continue; }
+        if (c == '/' && i + 1 < txt.size() && txt[i + 1] == '*') { i += 2; while (i + 1 < txt.size() && !(txt[i] == '*' && txt[i + 1] == '/')) ++i; i += 2; continue; }
+        size_t j = i;
+        while (j < txt.size() && !std::isspace(static_cast<unsigned char>(txt[j]))) ++j;
+        std::string tok = txt.substr(i, j - i);
+        i = j;
+        if (tok[0] == '@') {
+            int64_t a = 0;
+            for (size_t k = 1; k < tok.size(); ++k) { const char d = tok[k]; if (d == '_') continue; a = a * 16 + (std::isdigit(static_cast<unsigned char>(d)) ? d - '0' : (std::tolower(d) - 'a' + 10)); }
+            addr = a;
+            continue;
+        }
+        if (addr > last || addr < lo || addr >= lo + depth) { if (addr > last) break; ++addr; continue; }
+        std::vector<uint64_t> w(nw, 0);
+        const unsigned bpd = hex ? 4 : 1;
+        unsigned bit = 0;
+        for (size_t k = tok.size(); k-- > 0;) {
+            const char d = tok[k];
+            if (d == '_') continue;
+            unsigned v = 0;
+            if (std::isdigit(static_cast<unsigned char>(d))) v = static_cast<unsigned>(d - '0');
+            else if (std::isxdigit(static_cast<unsigned char>(d))) v = static_cast<unsigned>(std::tolower(d) - 'a' + 10);
+            else v = 0;  // x/z/? -> 0 in two-state
+            for (unsigned b = 0; b < bpd; ++b, ++bit) if (bit < width && ((v >> b) & 1u)) w[bit / 64] |= 1ULL << (bit % 64);
+        }
+        set(addr - lo, w);
+        ++addr;
+    }
+}
+template <class Get>
+inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Get get) {
+    std::ofstream out(fn, std::ios::binary);
+    if (!out) { std::fprintf(stderr, "%%Warning: $writemem file not writable: %s\n", fn.c_str()); return; }
+    const int64_t a0 = has_start ? start : lo;
+    const int64_t a1 = has_finish ? finish : lo + depth - 1;
+    for (int64_t a = a0; a <= a1; ++a) {
+        if (a < lo || a >= lo + depth) continue;
+        const std::vector<uint64_t> w = get(a - lo);
+        std::string line;
+        const unsigned nd = hex ? (width + 3) / 4 : width, bpd = hex ? 4 : 1;
+        for (unsigned d = nd; d-- > 0;) {
+            unsigned v = 0;
+            for (unsigned b = 0; b < bpd; ++b) { const unsigned bit = d * bpd + b; if (bit < width && ((w[bit / 64] >> (bit % 64)) & 1ULL)) v |= 1u << b; }
+            line += "0123456789abcdef"[v];
+        }
+        out << line << '\n';
+    }
+}
+inline std::string sv_timescale_str(int p) {
+    // p = power of ten in seconds (-12 = 1ps) -> "1ps". Magnitudes are 1/10/100 of the unit at 3-decade steps.
+    static const char* const un[] = {"s", "ms", "us", "ns", "ps", "fs"};
+    const int e = p > 0 ? 0 : (-p > 15 ? 15 : -p);
+    const int g = e / 3, r = e % 3;
+    return std::string(r == 0 ? "1" : r == 1 ? "100" : "10") + un[r == 0 ? g : std::min(g + 1, 5)];
+}
+inline int64_t sv_system(const std::string& cmd) {
+    std::fflush(nullptr);
+    const int r = std::system(cmd.c_str());
+    return r;
+}
+
+// ---- $strobe / $monitor (postponed region, flushed at the end of each eval) ----
+struct SvMon { uint32_t fd; std::function<std::string(uint64_t)> f; std::string last; bool first = true; };
+struct SvPost {
+    std::vector<std::function<void()>> strobes;
+    std::vector<SvMon> mons;
+    bool mon_on = true;
+};
+inline SvPost& sv_post() { static SvPost p; return p; }
+inline void sv_strobe(std::function<void()> f) { sv_post().strobes.push_back(std::move(f)); }
+inline void sv_monitor(uint32_t fd, std::function<std::string(uint64_t)> f) {
+    auto& P = sv_post();
+    for (auto& m : P.mons) if (m.fd == fd) { m.f = std::move(f); m.first = true; return; }
+    P.mons.push_back(SvMon{fd, std::move(f), {}, true});
+}
+inline void sv_monitor_on(bool on) { sv_post().mon_on = on; }
+inline void sv_post_flush(uint64_t now) {
+    auto& P = sv_post();
+    if (!P.strobes.empty()) {
+        auto s = std::move(P.strobes);
+        P.strobes.clear();
+        for (auto& f : s) f();
+    }
+    if (!P.mon_on) return;
+    for (size_t i = 0; i < P.mons.size(); ++i) {
+        const std::string key = P.mons[i].f(0);
+        if (P.mons[i].first || key != P.mons[i].last) {
+            P.mons[i].first = false;
+            P.mons[i].last = key;
+            sv_fwrite(P.mons[i].fd, P.mons[i].f(now));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -541,7 +966,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             }
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
-            if (sp == 't') { out += std::format("{}", now); continue; }
+            if (sp == 't') { out += sv_timefmt().set ? sv_fmt_time(now, zpad ? 0 : minw) : std::format("{}", now); continue; }
             if (sp == 'm') { out += "top"; continue; }
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];

@@ -1953,7 +1953,10 @@ protected:
                 if (nm == "$left" || nm == "$right" || nm == "$low" || nm == "$high" || nm == "$size" || nm == "$dimensions" || nm == "$unpacked_dimensions" || nm == "$increment") return {32, true};
                 if (nm == "$sampled" && !args.empty()) return self(args[0]);
                 if (nm == "$realtobits" || nm == "$bitstoreal" || nm == "$sformatf" || nm == "$psprintf" || nm == "$typename") return {64, false};
-                if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$fopen" || nm == "$feof" || nm == "$countbits" || nm == "$sscanf" ||
+                if (nm == "$fopen" || nm == "$fclose" || nm == "$fflush" || nm == "$feof" || nm == "$fgetc" || nm == "$ungetc" || nm == "$ftell" || nm == "$rewind" ||
+                    nm == "$frewind" || nm == "$fseek" || nm == "$ferror" || nm == "$fgets" || nm == "$fscanf" || nm == "$sscanf" || nm == "$fread" || nm == "$system" ||
+                    nm == "$timeunit" || nm == "$timeprecision" || nm == "$get_initial_random_seed") return {32, true};
+                if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$countbits" ||
                     nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t") return {32, true};
                 if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
                     nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
@@ -2747,9 +2750,10 @@ protected:
                         const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                         return "vsim_rt::sv_sformatf_u64({" + gen_fmt_list(args, 0) + "}, " + ctx_t + ")";
                     }
-                    if (fnm == "$sformatf" || fnm == "$psprintf" || fnm == "$typename" || fnm == "$fopen" || fnm == "$feof" || fnm == "$sscanf") {
+                    if (fnm == "$sformatf" || fnm == "$psprintf" || fnm == "$typename") {
                         return "0ULL";
                     }
+                    { std::string io = gen_io_func(fnm, args); if (!io.empty()) return io; }
                     if ((fnm == "$left" || fnm == "$right" || fnm == "$low" || fnm == "$high" || fnm == "$size" || fnm == "$dimensions" || fnm == "$unpacked_dimensions") && !args.empty()) {
                         Ref r = args[0]->object_type() == OT::RefObj ? resolve_ref(args[0]) : Ref{};
                         if (r.arr) {
@@ -3721,10 +3725,15 @@ protected:
                     emit_store(lv, fit("vsim_rt::sv_str_to_u64(" + expr + ")", 64, false, lv.w), false, comb, o, in);
                     return;
                 }
+                if (compat()) {
+                    if (gen_io_print(nm, args, I, o, in, comb)) return;
+                    std::string io = gen_io_func(nm, args);
+                    if (!io.empty()) { o += I + "(void)" + io + ";\n"; return; }
+                }
                 static const std::unordered_map<std::string, std::pair<bool, char>> kPrint = {
                     {"$display", {true, 'd'}}, {"$displayb", {true, 'b'}}, {"$displayo", {true, 'o'}}, {"$displayh", {true, 'h'}},
                     {"$write", {false, 'd'}}, {"$writeb", {false, 'b'}}, {"$writeo", {false, 'o'}}, {"$writeh", {false, 'h'}},
-                    {"$strobe", {true, 'd'}}, {"$info", {true, 'd'}}, {"$warning", {true, 'd'}}};
+                    {"$info", {true, 'd'}}, {"$warning", {true, 'd'}}};
                 if (auto pk = kPrint.find(nm); pk != kPrint.end() && compat()) o += gen_print(args, 0, pk->second.first, pk->second.second, I);
                 return;
             }
@@ -3769,6 +3778,229 @@ protected:
                 err(std::string("unsupported statement ") + std::string(s->class_name()));
                 return;
         }
+    }
+
+    // ---------------- file I/O and misc system tasks/functions ($fopen, $fscanf, $readmemh, $timeformat, ...) ----------------
+    bool uses_post_ = false;  // $strobe/$monitor used: eval() must flush the postponed region
+    std::string ctx_ptr() const { return cur_cls_ ? "Verilated::defaultContextp()" : "_ctx"; }
+    static std::string r32(const std::string& x) { return "(static_cast<uint64_t>(static_cast<int64_t>(" + x + ")) & 0xffffffffULL)"; }
+    std::string fdx(Node* n) { return "vsim_rt::sv_u32(" + as_i64(n) + ")"; }
+    std::string str_arg(Node* n) {
+        if (n->object_type() != OT::Constant && !is_str_expr(n)) {
+            SW s = self(n);
+            if (s.w > 64) return "vsim_rt::sv_words_to_str((" + gen(n, s.w, false) + ").w, " + std::to_string(s.w) + ")";
+        }
+        return gen_str_expr(n);
+    }
+    struct TgtInfo { bool str = false, real = false; Sig* sig = nullptr; LV lv; uint32_t w = 0; };
+    TgtInfo tgt_info(Node* t) {
+        TgtInfo ti;
+        if (t && t->object_type() == OT::RefObj) {
+            Ref r = resolve_ref(t);
+            if (r.sig && r.sig->vkind == 2) { ti.str = true; ti.sig = r.sig; return ti; }
+            if (r.sig && r.sig->vkind == 1) ti.real = true;
+        }
+        ti.lv = parse_lv(t);
+        ti.w = ti.real ? 64 : ti.lv.w;
+        return ti;
+    }
+    void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
+        if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = " + se + ";\n"; return; }
+        const std::string w = std::to_string(ti.w);
+        emit_store(ti.lv, ti.w <= 64 ? "vsim_rt::sv_pack64(" + se + ", " + w + ")" : "vsim_rt::sv_str_to_wide<" + ty(ti.w) + ">(" + se + ", " + w + ")", false, comb, o, in);
+    }
+    void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
+        if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = vsim_rt::sv_so_str(" + so + ");\n"; return; }
+        const std::string w = std::to_string(ti.w);
+        std::string v = ti.real ? "vsim_rt::sv_so_real(" + so + ")"
+                      : ti.w <= 64 ? "vsim_rt::sv_so_u64(" + so + ", " + w + ")"
+                                   : "vsim_rt::sv_so_wide<" + ty(ti.w) + ">(" + so + ", " + w + ")";
+        emit_store(ti.lv, v, false, comb, o, in);
+    }
+    // $fscanf / $sscanf
+    std::string gen_scan(bool from_file, std::span<Node* const> args) {
+        if (args.size() < 2) return "0ULL";
+        std::string b = "[&]() -> uint64_t {\n";
+        b += "  const std::string _sf = " + str_arg(args[1]) + ";\n";
+        b += "  vsim_rt::ScanSrc _src;\n";
+        std::string _keep;
+        if (from_file) { b += "  _src.f = vsim_rt::sv_fp(" + fdx(args[0]) + ");\n  if (!_src.f) return 0xffffffffULL;\n"; }
+        else { b += "  const std::string _ss = " + str_arg(args[0]) + ";\n  _src.s = &_ss;\n"; }
+        std::vector<TgtInfo> ts;
+        std::string wd;
+        for (size_t i = 2; i < args.size(); ++i) { ts.push_back(tgt_info(args[i])); wd += (i > 2 ? ", " : "") + std::to_string(ts.back().str ? 0u : ts.back().w); }
+        b += "  std::vector<uint32_t> _wd{" + wd + "};\n  std::vector<vsim_rt::ScanOut> _so(" + std::to_string(ts.size()) + ");\n";
+        b += "  const int _n = vsim_rt::sv_scan(_src, _sf, _wd, _so);\n";
+        for (size_t i = 0; i < ts.size(); ++i) {
+            b += "  if (_so[" + std::to_string(i) + "].set) {\n";
+            store_scan(ts[i], "_so[" + std::to_string(i) + "]", b, 2, false);
+            b += "  }\n";
+        }
+        b += "  return " + r32("_n") + ";\n}()";
+        return b;
+    }
+    // Array element access helpers for $fread / $readmem / $writemem.
+    std::string arr_size_expr(Arr* a) { return a->akind == 0 ? std::to_string(a->depth) + "LL" : "static_cast<int64_t>(" + acc_arr(a) + ".size())"; }
+    std::string gen_fread(std::span<Node* const> args) {
+        if (args.size() < 2) return "0ULL";
+        auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
+        Arr* a = resolve_arr_expr(args[0]);
+        const std::string fd = fdx(args[1]);
+        const std::string st = have(2) ? as_i64(args[2]) : "0", cn = have(3) ? as_i64(args[3]) : "0";
+        const std::string hs = have(2) ? "true" : "false", hc = have(3) ? "true" : "false";
+        std::string b = "[&]() -> uint64_t {\n";
+        if (a && a->akind <= 2 && !a->elem_is_str) {
+            note_write(a->id);
+            const std::string T = stype(a->ew);
+            b += "  const int64_t _sz = " + arr_size_expr(a) + ";\n";
+            b += "  auto _set = [&](int64_t _e, int _sh, int _c, bool _f) {\n    if (_e < 0 || _e >= _sz) return;\n    auto& _x = " + acc_arr(a) + "[_e];\n";
+            if (a->ew > 64) b += "    if (_f) _x = " + T + "{};\n    _x.w[_sh / 64] |= static_cast<uint64_t>(_c) << (_sh % 64);\n    _x.norm();\n";
+            else b += "    if (_f) _x = 0;\n    _x = static_cast<" + T + ">(static_cast<uint64_t>(_x) | ((static_cast<uint64_t>(_c) << _sh) & " + lit(maskv(a->ew)) + "));\n";
+            b += "  };\n";
+            b += "  return vsim_rt::sv_fread(" + std::to_string(a->ew) + ", " + std::to_string(a->akind == 0 ? a->lo : 0) + ", _sz, " + fd + ", " + hs + ", " + st + ", " + hc + ", " + cn + ", _set);\n}()";
+            return b;
+        }
+        TgtInfo ti = tgt_info(args[0]);
+        const uint32_t W = ti.w;
+        b += "  " + ty(W) + " _v = " + (W > 64 ? "{}" : "0") + ";\n";
+        b += "  auto _set = [&](int64_t _e, int _sh, int _c, bool _f) {\n    if (_e != 0) return;\n";
+        if (W > 64) b += "    if (_f) _v = {};\n    _v.w[_sh / 64] |= static_cast<uint64_t>(_c) << (_sh % 64);\n    _v.norm();\n";
+        else b += "    if (_f) _v = 0;\n    _v |= (static_cast<uint64_t>(_c) << _sh) & " + lit(maskv(W)) + ";\n";
+        b += "  };\n";
+        b += "  const uint64_t _r = vsim_rt::sv_fread(" + std::to_string(W) + ", 0, 1, " + fd + ", false, 0, false, 0, _set);\n";
+        b += "  if (_r) {\n";
+        emit_store(ti.lv, "_v", false, false, b, 2);
+        b += "  }\n  return _r;\n}()";
+        return b;
+    }
+    std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
+        if (args.size() < 2) return "0ULL";
+        auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
+        Arr* a = resolve_arr_expr(args[1]);
+        if (!a || a->akind > 2 || a->elem_is_str) { err("unsupported $" + fnm.substr(1) + " target"); return "0ULL"; }
+        const bool rd_ = fnm.rfind("$readmem", 0) == 0, hex = fnm.back() == 'h';
+        const std::string T = stype(a->ew);
+        const std::string lo = a->akind == 0 ? std::to_string(a->lo) : "0";
+        const std::string st = have(2) ? as_i64(args[2]) : "0", fi = have(3) ? as_i64(args[3]) : "0";
+        const std::string common = std::string(hex ? "true" : "false") + ", " + std::to_string(a->ew) + ", " + lo + ", " + arr_size_expr(a) + ", " +
+                                   (have(2) ? "true" : "false") + ", " + st + ", " + (have(3) ? "true" : "false") + ", " + fi;
+        std::string b = "[&]() -> uint64_t {\n  const std::string _fn = " + str_arg(args[0]) + ";\n";
+        if (rd_) {
+            note_write(a->id);
+            b += "  vsim_rt::sv_readmem(_fn, " + common + ", [&](int64_t _i, const std::vector<uint64_t>& _w) {\n    if (_i < 0 || _i >= " + arr_size_expr(a) + ") return;\n";
+            if (a->ew > 64) b += "    " + T + " _t{}; for (unsigned _k = 0; _k < " + T + "::Words; ++_k) _t.w[_k] = _w[_k]; _t.norm(); " + acc_arr(a) + "[_i] = _t;\n";
+            else b += "    " + acc_arr(a) + "[_i] = static_cast<" + T + ">(_w[0]);\n";
+            b += "  });\n";
+        } else {
+            b += "  vsim_rt::sv_writemem(_fn, " + common + ", [&](int64_t _i) -> std::vector<uint64_t> {\n";
+            if (a->ew > 64) b += "    const auto& _x = " + acc_arr(a) + "[_i]; return std::vector<uint64_t>(_x.w, _x.w + " + T + "::Words);\n";
+            else b += "    return std::vector<uint64_t>{static_cast<uint64_t>(" + acc_arr(a) + "[_i])};\n";
+            b += "  });\n";
+        }
+        return b + "  return 0ULL;\n}()";
+    }
+    // Returns the C++ expression for an I/O-style system function/task, or "" when `fnm` is not one of them.
+    std::string gen_io_func(const std::string& fnm, std::span<Node* const> args) {
+        auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
+        const std::string cp = ctx_ptr();
+        auto blk = [&](const std::string& body) { return "[&]() -> uint64_t { " + body + " return 0ULL; }()"; };
+        if (fnm == "$fopen") {
+            if (!have(0)) return "0ULL";
+            return "static_cast<uint64_t>(vsim_rt::sv_fopen(" + str_arg(args[0]) + ", " + (have(1) ? str_arg(args[1]) : "std::string()") + ", " + (have(1) ? "true" : "false") + "))";
+        }
+        if (fnm == "$fclose") return have(0) ? blk("vsim_rt::sv_fclose(" + fdx(args[0]) + ");") : "0ULL";
+        if (fnm == "$fflush") return blk(have(0) ? "vsim_rt::sv_fflush(" + fdx(args[0]) + ", false);" : "vsim_rt::sv_fflush(0, true);");
+        if (fnm == "$feof") return have(0) ? "static_cast<uint64_t>(vsim_rt::sv_feof(" + fdx(args[0]) + "))" : "1ULL";
+        if (fnm == "$fgetc") return have(0) ? r32("vsim_rt::sv_fgetc(" + fdx(args[0]) + ")") : r32("-1");
+        if (fnm == "$ungetc" && args.size() >= 2) return r32("vsim_rt::sv_ungetc(" + as_i64(args[0]) + ", " + fdx(args[1]) + ")");
+        if (fnm == "$ftell") return have(0) ? r32("vsim_rt::sv_ftell(" + fdx(args[0]) + ")") : r32("-1");
+        if ((fnm == "$rewind" || fnm == "$frewind") && have(0)) return r32("vsim_rt::sv_rewind(" + fdx(args[0]) + ")");
+        if (fnm == "$fseek" && args.size() >= 3) return r32("vsim_rt::sv_fseek(" + fdx(args[0]) + ", " + as_i64(args[1]) + ", " + as_i64(args[2]) + ")");
+        if (fnm == "$ferror" && args.size() >= 2) {
+            TgtInfo ti = tgt_info(args[1]);
+            std::string b = "[&]() -> uint64_t {\n  std::string _m;\n  const int64_t _r = vsim_rt::sv_ferror(" + fdx(args[0]) + ", _m);\n";
+            store_str(ti, "_m", b, 1, false);
+            return b + "  return " + r32("_r") + ";\n}()";
+        }
+        if (fnm == "$fgets" && args.size() >= 2) {
+            TgtInfo ti = tgt_info(args[0]);
+            std::string b = "[&]() -> uint64_t {\n  const std::string _l = vsim_rt::sv_fgets(" + fdx(args[1]) + ", " + (ti.str ? std::string("0") : std::to_string(ti.w / 8)) + ");\n  if (_l.empty()) return 0ULL;\n";
+            store_str(ti, "_l", b, 1, false);
+            return b + "  return static_cast<uint64_t>(_l.size());\n}()";
+        }
+        if (fnm == "$fscanf") return gen_scan(true, args);
+        if (fnm == "$sscanf") return gen_scan(false, args);
+        if (fnm == "$fread") return gen_fread(args);
+        if (fnm == "$readmemb" || fnm == "$readmemh" || fnm == "$writememb" || fnm == "$writememh") return gen_readmem(fnm, args);
+        if (fnm == "$system") return have(0) ? r32("vsim_rt::sv_system(" + str_arg(args[0]) + ")") : "0ULL";
+        if (fnm == "$timeformat") {
+            if (args.empty()) return blk("vsim_rt::sv_timefmt() = vsim_rt::SvTimeFmt{};");
+            return blk("auto& _t = vsim_rt::sv_timefmt(); _t.set = true; _t.units = static_cast<int>(" + as_i64(args[0]) + "); _t.prec = " +
+                       (have(1) ? "static_cast<int>(" + as_i64(args[1]) + ")" : "0") + "; _t.suffix = " + (have(2) ? str_arg(args[2]) : "std::string()") +
+                       "; _t.minw = " + (have(3) ? "static_cast<int>(" + as_i64(args[3]) + ")" : "20") + ";");
+        }
+        if (fnm == "$printtimescale") return blk("vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(std::string(\"Time scale of (\") + \"" + cstr(top_name_()) + "\" + \") is \" + vsim_rt::sv_timescale_str(" + cp + " ? " + cp + "->timeprecision() : -12))});");
+        if (fnm == "$timeunit" || fnm == "$timeprecision") return r32("(" + cp + " ? " + cp + "->timeprecision() : -12)");
+        if (fnm == "$get_initial_random_seed") return "0ULL";
+        if (fnm == "$monitoron") return blk("vsim_rt::sv_monitor_on(true);");
+        if (fnm == "$monitoroff") return blk("vsim_rt::sv_monitor_on(false);");
+        static const std::unordered_set<std::string> kNoop = {
+            "$dumpfile", "$dumpvars", "$dumpoff", "$dumpon", "$dumpall", "$dumpflush", "$dumplimit", "$dumpports", "$dumpportsoff", "$dumpportson",
+            "$dumpportsall", "$dumpportsflush", "$dumpportslimit", "$sdf_annotate", "$stacktrace", "$setup", "$hold", "$setuphold", "$recovery", "$removal",
+            "$recrem", "$skew", "$timeskew", "$fullskew", "$period", "$width", "$nochange", "$coverage_control", "$coverage_get", "$coverage_get_max",
+            "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
+        if (kNoop.count(fnm)) return "0ULL";
+        return std::string();
+    }
+    std::string top_name_() const { return "top"; }
+    // Print-family tasks with fd/string/strobe/monitor variants. Returns false when `nm` is not one of them.
+    bool gen_io_print(const std::string& nm, std::span<Node* const> args, const std::string& I, std::string& o, int in, bool comb) {
+        if (nm.size() < 5 || nm[0] != '$') return false;
+        std::string n = nm.substr(1);
+        char pre = 0, rad = 'd';
+        static const char* const kBases[] = {"display", "write", "strobe", "monitor"};
+        std::string base;
+        auto try_base = [&](const std::string& s) {
+            for (const char* b : kBases) {
+                const std::string bs = b;
+                if (s.rfind(bs, 0) != 0) continue;
+                const std::string suf = s.substr(bs.size());
+                if (suf.empty()) { base = bs; return true; }
+                if (suf == "b" || suf == "o" || suf == "h") { base = bs; rad = suf[0]; return true; }
+            }
+            return false;
+        };
+        if (n[0] == 'f' && try_base(n.substr(1))) pre = 'f';
+        else if (n[0] == 's' && n.rfind("swrite", 0) == 0 && try_base(n.substr(1))) pre = 's';
+        else if (try_base(n)) { if (base == "display" || base == "write") return false; }
+        else return false;
+        if (pre == 's' && base != "write") return false;
+        size_t first = 0;
+        std::string fd = "1u";
+        if (pre == 'f') { if (args.empty()) return true; fd = fdx(args[0]); first = 1; }
+        if (pre == 's') { if (args.empty()) return true; first = 1; }
+        const bool nl = base != "write";
+        std::string pre_decl;
+        const std::string list = gen_fmt_list(args, first, &pre_decl, I + "  ");
+        auto mk = [&](const std::string& now) { return "vsim_rt::sv_print_s(" + std::string(nl ? "true" : "false") + ", '" + std::string(1, rad) + "', {" + list + "}, " + now + ")"; };
+        const std::string ct = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+        if (base == "display" || base == "write") {
+            if (pre == 's') {
+                TgtInfo ti = tgt_info(args[0]);
+                o += I + "{\n" + pre_decl;
+                store_str(ti, mk(ct), o, in + 1, comb);
+                o += I + "}\n";
+            } else {
+                o += I + "{\n" + pre_decl + I + "  vsim_rt::sv_fwrite(" + fd + ", " + mk(ct) + ");\n" + I + "}\n";
+            }
+        } else if (base == "strobe") {
+            uses_post_ = true;
+            o += I + "vsim_rt::sv_strobe([=, this]() {\n" + pre_decl + I + "  vsim_rt::sv_fwrite(" + fd + ", " + mk(ct) + ");\n" + I + "});\n";
+        } else {
+            uses_post_ = true;
+            o += I + "vsim_rt::sv_monitor(" + fd + ", [=, this](uint64_t _now) -> std::string {\n" + pre_decl + I + "  return " + mk("_now") + ";\n" + I + "});\n";
+        }
+        return true;
     }
 
     // Emits a vsim_rt::sv_print call for $display/$write-style system tasks (string constants + expressions).
@@ -4671,7 +4903,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") + (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
-            o += "  void eval() { " + vsync + "eval_p0(); }\n";
+            o += "  void eval() { " + vsync + "eval_p0(); " + std::string(uses_post_ ? "vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL); " : "") + "}\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
             res_.stats.worker_threads = T;
@@ -4703,7 +4935,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  ~" + cls + "() { " + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
             o += "  void eval() {\n    " + vsync + "\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
-            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n  }\n";
+            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
         o += "  void final() {}\n};\n";
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
