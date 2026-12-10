@@ -2218,6 +2218,13 @@ protected:
                             ") { if (!_f) _s += \", \"; _f = false; _s += std::to_string(_e.first) + \":'h\" + " + el + "; } return _s + \"}\"; }())";
                     continue;
                 }
+                if (ar.arr && ar.arr->akind == 3 && ar.arr->elem_is_str) {
+                    // string-valued associative array: '{key:"v", ...}
+                    const std::string kx = ar.arr->assoc_str_key ? std::string("(\"\\\"\" + _e.first + \"\\\"\")") : std::string("std::to_string(_e.first)");
+                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
+                            ") { if (!_f) _s += \", \"; _f = false; _s += " + kx + " + \":\" + (\"\\\"\" + _e.second + \"\\\"\"); } return _s + \"}\"; }())";
+                    continue;
+                }
                 if (ar.arr && ar.arr->akind <= 2 && !ar.arr->elem_is_str) {
                     const std::string el = ar.arr->ew > 64
                         ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
@@ -3424,6 +3431,26 @@ protected:
                 }
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == la->akind) {
                     o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
+                    cur_scope_ = save;
+                    return;
+                }
+                // `m = '{k0: v0, k1: v1}` / `m = '{}` on an associative array: clear, then insert the pairs
+                if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
+                    (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+                    auto ops = lst(rhs, "Operands");
+                    o += I + ac + ".clear();\n";
+                    for (size_t oi = 0; oi + 1 < ops.size(); oi += 2) {
+                        std::string kx = la->assoc_str_key ? gen_str_expr(ops[oi]) : as_i64(ops[oi]);
+                        std::string ev;
+                        if (la->elem_is_str) ev = gen_str_expr(ops[oi + 1]);
+                        else {
+                            SW rs = self(ops[oi + 1]);
+                            uint32_t W = std::max(la->ew, rs.w);
+                            std::string v = fit(gen(ops[oi + 1], W, rs.s), W, false, la->ew);
+                            ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                        }
+                        o += I + ac + "[" + kx + "] = " + ev + ";\n";
+                    }
                     cur_scope_ = save;
                     return;
                 }
