@@ -352,6 +352,15 @@ void name_resolution() {
        "module m(ifc a); initial a.g = 5; endmodule\n"
        "module t; ifc i (); m u(i); endmodule\n",
        "t", "interface member declared inside a generate region (a.g)");
+    {
+        auto r = emit_text("interface ifc; integer value; endinterface\n"
+                           "module lower(ifc isub, input integer v); always @* isub.value = v; endmodule\n"
+                           "module wrapper(ifc isuba, input integer v); lower s(.isub(isuba), .v(v)); endmodule\n"
+                           "module t; ifc i(); wrapper w(.isuba(i), .v(14)); initial begin #1; if (i.value != 14) $stop; end endmodule\n", "t");
+        CHECK(r.ok(), "interface port passed down two levels");
+        // the inner write must land in the instance member itself (aliased storage), not a one-way copy
+        CHECK(!contains(r.header_source, "isub_value = 0;"), "interface port member aliases the instance member");
+    }
 }
 
 int main() {    counter();

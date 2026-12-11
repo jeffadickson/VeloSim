@@ -877,6 +877,7 @@ protected:
             scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
         }
+        if (parent_scope) alias_iface_port_members(scope, parent_scope);
         for (Node* v : lst(scope, "Variables")) register_var(v, scope, false, nullptr);
         for (Node* n : lst(scope, "Nets")) register_var(n, scope, false, nullptr);
         for (Node* pa : lst(scope, "Param_assigns"))
@@ -914,8 +915,49 @@ protected:
         cur_scope_idx_ = saved_scope_idx;
     }
 
+    // Interface ports are flattened by the frontend into one port per member (`isub.value`). Bidirectional
+    // member access needs one storage location, so alias the child's flattened member to the actual signal
+    // the parent connects (the interface instance's member, or the parent's own flattened member) instead
+    // of copying through a one-way port binding (Phase 1d).
+    std::unordered_set<const Node*> aliased_ports_;
+    void alias_iface_port_members(Node* child, Node* parent) {
+        for (Node* port : lst(child, "Ports")) {
+            if (port->name().find('.') == std::string::npos) continue;
+            Node* high = ref1(port, "High_conn");
+            Node* low = ref1(port, "Low_conn");
+            Node* lowv = low ? ref1(low, "Actual_group") : nullptr;
+            if (!high || !lowv || sig_by_node_.count(lowv) || arr_by_node_.count(lowv)) continue;
+            Sig* tgt = nullptr;
+            if (high->object_type() == OT::RefObj) {
+                Node* ha = ref1(high, "Actual_group");
+                if (auto it = ha ? sig_by_node_.find(ha) : sig_by_node_.end(); it != sig_by_node_.end()) tgt = it->second;
+            } else if (high->object_type() == OT::HierPath) {
+                // `isuba.value` where `isuba` is itself a (flattened) interface port of the parent
+                std::string joined;
+                for (Node* e : lst(high, "Path_elems")) joined += (joined.empty() ? "" : ".") + e->name();
+                if (auto sit = scope_names_.find(parent); sit != scope_names_.end())
+                    if (auto nit = sit->second.find(joined); nit != sit->second.end() && nit->second.sig) tgt = nit->second.sig;
+            }
+            if (!tgt && high->object_type() == OT::HierPath) {
+                Node* save = cur_scope_;
+                cur_scope_ = parent;
+                const size_t nerr = res_.errors.size();
+                Slice s = resolve_hier(high);
+                // a failed resolve must not leave an error behind: the binding path below still handles it
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                cur_scope_ = save;
+                if (s.ok && s.sig && s.lo == 0 && s.w == s.sig->w) tgt = s.sig;
+            }
+            if (!tgt || tgt->vkind != 0) continue;
+            sig_by_node_[lowv] = tgt;
+            scope_names_[child][lowv->name()].sig = tgt;
+            aliased_ports_.insert(port);
+        }
+    }
+
     void add_bindings(Node* child, Node* parent) {
         for (Node* port : lst(child, "Ports")) {
+            if (aliased_ports_.count(port)) continue;
             Node* high = ref1(port, "High_conn");
             Node* low = ref1(port, "Low_conn");
             if (!high || !low) continue;

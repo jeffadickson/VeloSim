@@ -148,6 +148,9 @@ elaboration, timeouts.
   `port[i].PARAM` folds in the frontend.
 - 2026-12-10 r30: **527** (+2: t_interface_gen2, t_interface_gen3). `ifc_inst.modport.member` paths; interface
   members inside `generate` regions flattened through interface ports.
+- 2026-12-10 r32: **534** (+7: t_interface1, t_interface_down, t_interface_gen4, t_interface_hidden, t_interface_modport,
+  t_interface_nansi, t_interface_star). Flattened interface-port members alias the connected instance member (or the
+  parent's own flattened member) instead of a one-way port copy, so writes through `port.member` reach the instance.
 
 ## Push log
 
