@@ -474,6 +474,11 @@ void name_resolution() {
         CHECK(contains(r.header_source, "void _force_settle()"), "releasing a net re-evaluates its drivers");
         CHECK(contains(r.header_source, " |= ((0xfULL << ("), "part-select force sets only its bits in the force mask");
     }
+    {
+        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c; endmodule\n", "t");
+        CHECK(r.ok(), "net alias chain");
+        CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>(static_cast<uint64_t>(s0_a));"), "reads of an aliased net use the shared storage");
+    }
 }
 int main() {    counter();
     name_resolution();

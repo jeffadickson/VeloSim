@@ -173,6 +173,7 @@ elaboration, timeouts.
 - 2026-12-11 r46: **567** (+1: t_hier_task). Queue-valued min/max (`qv = q.min`), parenthesis-free `q.sort;` and `inst.task;`, assoc-array reductions/unique use the value. r45 (broader bare-method lowering) lost t_foreach_nested/t_rand_stability_class/t_randomize_this on class handles; narrowed to arrays and instance paths. No losses vs r44.
 - 2026-12-11 r47: **569** (+2: t_array_method, t_constraint_dyn_size_inline). Array-method `with` clauses: frontend lowers them (were dropped); codegen binds the iterator/`.index` per element for sort/rsort, sum/product/or/and/xor, find*/min/max/unique/map. 7 non-passing tests moved RUNTIME->CODEGEN (unsupported `with` forms now visible). No losses vs r46.
 - 2026-12-11 r48: 576 (+7, none lost). force/release: per-bit force mask + held forced value per signal; stores keep forced bits (incl. NBA commit); release clears mask, nets re-settle drivers. Whole/part-select/concat/hierarchical targets. Open: >64-bit, unpacked-element and real targets, alias, continuously re-evaluated force RHS.
+- 2026-12-11 r49: 580 (+4: t_alias_force, t_alias_sub_select, t_alias_transitive, t_force_release_net; none lost). Net `alias`: frontend lowers NetAlias to tagged ContAssign pairs; codegen merges the aliased nets onto one storage Sig.
 
 ## Push log
 

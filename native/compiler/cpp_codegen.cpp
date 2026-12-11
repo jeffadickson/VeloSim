@@ -901,6 +901,27 @@ protected:
         for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope, false);
         for (Node* asr : lst(scope, "Assertions")) sva_items_.push_back({asr, scope});
         for (Node* ca : lst(scope, "Cont_assigns")) {
+            if (ca->get_field_string("VpiValue") != "alias") continue;
+            // `alias a = b`: both nets share one storage signal (whole-net aliases of equal width).
+            Node* l = ref1(ca, "Lhs");
+            Node* r = ref1(ca, "Rhs");
+            Node* la = l && l->object_type() == OT::RefObj ? ref1(l, "Actual_group") : nullptr;
+            Node* ra = r && r->object_type() == OT::RefObj ? ref1(r, "Actual_group") : nullptr;
+            auto li = la ? sig_by_node_.find(la) : sig_by_node_.end();
+            auto ri = ra ? sig_by_node_.find(ra) : sig_by_node_.end();
+            if (li == sig_by_node_.end() || ri == sig_by_node_.end() || li->second == ri->second) continue;
+            Sig* keep = li->second;
+            Sig* drop = ri->second;
+            if (keep->w != drop->w || keep->vkind != 0 || drop->vkind != 0) { err("unsupported alias of nets with different types"); continue; }
+            if (drop->top_port && !keep->top_port) std::swap(keep, drop);
+            for (auto& [n, s] : sig_by_node_)
+                if (s == drop) s = keep;
+            for (auto& [sc, names] : scope_names_)
+                for (auto& [nm, ref] : names)
+                    if (ref.sig == drop) ref.sig = keep;
+        }
+        for (Node* ca : lst(scope, "Cont_assigns")) {
+            if (ca->get_field_string("VpiValue") == "alias") continue;
             auto it = std::make_unique<Item>();
             it->k = IK::Cont;
             it->lhs = ref1(ca, "Lhs");
