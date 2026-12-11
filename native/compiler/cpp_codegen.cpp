@@ -798,6 +798,9 @@ protected:
                            (unwrap_ts(ref1(rv, "Typespec")) && unwrap_ts(ref1(rv, "Typespec"))->object_type() == OT::StringTypespec)) {
                     p->ret->vkind = 2;
                     p->ret_str = true;
+                } else if (Node* rts = unwrap_ts(ref1(rv, "Typespec")); rv->object_type() == OT::RealVar ||
+                           (rts && (rts->object_type() == OT::RealTypespec || rts->object_type() == OT::ShortRealTypespec))) {
+                    p->ret->vkind = 1;
                 } else {
                     note_container_return(p, rv);
                 }
@@ -832,6 +835,8 @@ protected:
                 s->cls = ic;
             } else if (Node* its = unwrap_ts(ref1(io, "Typespec")); its && its->object_type() == OT::StringTypespec) {
                 s->vkind = 2;
+            } else if (its && (its->object_type() == OT::RealTypespec || its->object_type() == OT::ShortRealTypespec)) {
+                s->vkind = 1;
             }
             p->params.push_back(s);
             p->param_dirs.push_back(dcode);
@@ -2446,6 +2451,7 @@ protected:
                 return {tot == 0 ? 1u : static_cast<uint32_t>(std::min<uint64_t>(tot, kMaxWidth + 1)), false};
             }
             case V::VpiPowerOp: {
+                if (is_real_expr(n)) return {64, true};
                 SW a = self(op(0));
                 return {a.w, a.s};
             }
@@ -2506,6 +2512,117 @@ protected:
         if (s->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + nm + ")") : "0ULL";
         if (s->w > 64) return nm;
         return "static_cast<uint64_t>(" + nm + ")";
+    }
+
+    // ---- real (IEEE 754 double) expressions, IEEE 1800 6.12 / 11.3.1 ----
+    // Real values are carried as their 64-bit IEEE bit pattern; arithmetic on them goes through C++ double.
+    bool is_real_expr(Node* n) {
+        if (!n) return false;
+        switch (n->object_type()) {
+            case OT::Constant: return n->get_field_int("VpiConstType") == V::VpiRealConst || n->get_field_string("VpiValue").rfind("REAL:", 0) == 0;
+            case OT::RefObj: {
+                Ref r = resolve_ref(n);
+                if (r.sig) return r.sig->vkind == 1;
+                if (r.param) {
+                    if (r.param->get_field_string("VpiValue").rfind("REAL:", 0) == 0) return true;
+                    if (auto pr = param_rhs_.find(r.param); pr != param_rhs_.end() && pr->second)
+                        return pr->second->get_field_string("VpiValue").rfind("REAL:", 0) == 0;
+                }
+                return false;
+            }
+            case OT::FuncCall: {
+                // probe only: an unresolved call (e.g. built-in `randomize()`) must not leave an error behind
+                const size_t nerr = res_.errors.size();
+                Fn* f = resolve_fn(n);
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                return f && f->ret && f->ret->vkind == 1;
+            }
+            case OT::SysFuncCall: {
+                const std::string nm = n->name();
+                return nm == "$itor" || nm == "$bitstoreal" || nm == "$realtime" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" ||
+                       nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" || nm == "$sin" || nm == "$cos" || nm == "$tan" ||
+                       nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" || nm == "$hypot" || nm == "$sinh" ||
+                       nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh";
+            }
+            case OT::Operation: {
+                const int64_t t = n->get_field_int("VpiOpType");
+                auto ops = lst(n, "Operands");
+                switch (t) {
+                    case V::VpiPlusOp: case V::VpiMinusOp: case V::VpiAddOp: case V::VpiSubOp: case V::VpiMultOp:
+                    case V::VpiDivOp: case V::VpiPowerOp:
+                        for (Node* o : ops) if (is_real_expr(o)) return true;
+                        return false;
+                    case V::VpiConditionOp:
+                        return ops.size() == 3 && (is_real_expr(ops[1]) || is_real_expr(ops[2]));
+                    case V::VpiCastOp: {
+                        Node* ts = unwrap_ts(ref1(n, "Typespec"));
+                        return ts && (ts->object_type() == OT::RealTypespec || ts->object_type() == OT::ShortRealTypespec);
+                    }
+                    default: return false;
+                }
+            }
+            default: return false;
+        }
+    }
+    // `n` as a C++ double expression (integral operands convert by value, signed-aware).
+    std::string gen_real(Node* n) {
+        if (!n) return "0.0";
+        if (is_real_expr(n)) {
+            if (n->object_type() == OT::Operation) {
+                const int64_t t = n->get_field_int("VpiOpType");
+                auto ops = lst(n, "Operands");
+                auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
+                switch (t) {
+                    case V::VpiPlusOp: return gen_real(op(0));
+                    case V::VpiMinusOp: return "(-" + gen_real(op(0)) + ")";
+                    case V::VpiAddOp: return "(" + gen_real(op(0)) + " + " + gen_real(op(1)) + ")";
+                    case V::VpiSubOp: return "(" + gen_real(op(0)) + " - " + gen_real(op(1)) + ")";
+                    case V::VpiMultOp: return "(" + gen_real(op(0)) + " * " + gen_real(op(1)) + ")";
+                    case V::VpiDivOp: return "(" + gen_real(op(0)) + " / " + gen_real(op(1)) + ")";
+                    case V::VpiPowerOp: return "std::pow(" + gen_real(op(0)) + ", " + gen_real(op(1)) + ")";
+                    case V::VpiConditionOp: {
+                        SW sc = self(op(0));
+                        return "(" + nz(gen(op(0), sc.w, false), sc.w) + " ? " + gen_real(op(1)) + " : " + gen_real(op(2)) + ")";
+                    }
+                    case V::VpiCastOp: return gen_real(op(0));
+                    default: break;
+                }
+            }
+            SW s = self(n);
+            return "std::bit_cast<double>(static_cast<uint64_t>(" + gen(n, std::max<uint32_t>(s.w, 1), s.s) + "))";
+        }
+        SW s = self(n);
+        const uint32_t w = std::max<uint32_t>(s.w, 1);
+        std::string v = gen(n, w, s.s);
+        if (w > 64) v = "(" + v + ").low64()";
+        if (s.s) return "static_cast<double>(vsim_sext(static_cast<uint64_t>(" + v + "), " + std::to_string(std::min<uint32_t>(w, 64)) + "))";
+        return "static_cast<double>(static_cast<uint64_t>(" + v + "))";
+    }
+    // Operators with a real operand (arithmetic yields real bits; relational/equality/logical yield 0/1); empty if none.
+    std::string gen_real_op(Node* n) {
+        if (!n || n->object_type() != OT::Operation) return {};
+        const int64_t t = n->get_field_int("VpiOpType");
+        auto ops = lst(n, "Operands");
+        bool any = false;
+        for (Node* o : ops) any = any || is_real_expr(o);
+        if (!any) return {};
+        auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
+        const char* cmp = nullptr;
+        switch (t) {
+            case V::VpiEqOp: case V::VpiCaseEqOp: cmp = "=="; break;
+            case V::VpiNeqOp: case V::VpiCaseNeqOp: cmp = "!="; break;
+            case V::VpiGtOp: cmp = ">"; break;
+            case V::VpiGeOp: cmp = ">="; break;
+            case V::VpiLtOp: cmp = "<"; break;
+            case V::VpiLeOp: cmp = "<="; break;
+            case V::VpiNotOp: return "static_cast<uint64_t>(" + gen_real(op(0)) + " == 0.0)";
+            case V::VpiLogAndOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) && (" + gen_real(op(1)) + " != 0.0))";
+            case V::VpiLogOrOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) || (" + gen_real(op(1)) + " != 0.0))";
+            default: break;
+        }
+        if (cmp) return "static_cast<uint64_t>(" + gen_real(op(0)) + " " + cmp + " " + gen_real(op(1)) + ")";
+        if (is_real_expr(n)) return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(n) + "))";
+        return {};
     }
 
     bool is_str_expr(Node* n) {
@@ -2846,6 +2963,8 @@ protected:
             if (cv.ok && cv.fill) return const_expr(cv, W, false);
         }
         if (n->object_type() == OT::Operation) {
+            if (W <= 64)
+                if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
             auto ops = lst(n, "Operands");
             int64_t t = n->get_field_int("VpiOpType");
             auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
@@ -3379,6 +3498,8 @@ protected:
     }
 
     std::string gen_op_self(Node* n, SW sw) {
+        if (sw.w <= 64)
+            if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
         auto ops = lst(n, "Operands");
         int64_t t = n->get_field_int("VpiOpType");
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
@@ -4100,6 +4221,23 @@ protected:
         }
         LV lv = parse_lv(lhs);
         cur_scope_ = rscope;
+        if (!lv.concat && lv.sig && !lv.slice && lv.sig->vkind == 1) {
+            // real target: convert the RHS by value (IEEE 1800 6.12.1)
+            std::string v = "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(rhs) + "))";
+            cur_scope_ = lscope;
+            emit_store(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
+        if (!lv.concat && lv.w <= 64 && is_real_expr(rhs)) {
+            // real -> integral: round to nearest, ties away from zero (IEEE 1800 6.12.2)
+            std::string v = "static_cast<uint64_t>(static_cast<int64_t>(std::llround(" + gen_real(rhs) + ")))";
+            if (lv.w < 64) v = and_mask(v, lv.w);
+            cur_scope_ = lscope;
+            emit_store(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
         SW rs = self(rhs);
         uint32_t W = std::max(lv.w, rs.w);
         std::string v = gen(rhs, W, rs.s);

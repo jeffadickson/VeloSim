@@ -479,7 +479,20 @@ void name_resolution() {
         CHECK(r.ok(), "net alias chain");
         CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>(static_cast<uint64_t>(s0_a));"), "reads of an aliased net use the shared storage");
     }
-}
+    {
+        auto r = emit_text("module m1; localparam A = B - 3; localparam B = P + 2; parameter P = 0; int x = A; endmodule\n"
+                           "module t; m1 #(3) u(); endmodule\n", "t");
+        CHECK(r.ok(), "forward-referenced localparams");
+        CHECK(contains(r.header_source, "0x2ULL"), "localparam A = B - 3 evaluates after B = P + 2 (P overridden to 3)");
+    }
+    {
+        auto r = emit_text("module m; parameter real R = 99.99; real x; int i; initial begin x = R * 2.0; i = x; end endmodule\n"
+                           "module t; m #(1.25) u(); endmodule\n", "t");
+        CHECK(r.ok(), "real parameter override and real arithmetic");
+        CHECK(contains(r.header_source, "REAL") || contains(r.header_source, "std::bit_cast<double>"), "real operands are evaluated as doubles");
+        CHECK(contains(r.header_source, "(std::bit_cast<double>(static_cast<uint64_t>(0x3ff4000000000000ULL)) * std::bit_cast<double>"), "real multiply is a double multiply on the overridden R = 1.25");
+        CHECK(contains(r.header_source, "std::llround("), "real -> int assignment rounds");
+    }}
 int main() {    counter();
     name_resolution();
     signed_fir();

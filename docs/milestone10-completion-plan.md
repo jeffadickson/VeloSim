@@ -174,6 +174,9 @@ elaboration, timeouts.
 - 2026-12-11 r47: **569** (+2: t_array_method, t_constraint_dyn_size_inline). Array-method `with` clauses: frontend lowers them (were dropped); codegen binds the iterator/`.index` per element for sort/rsort, sum/product/or/and/xor, find*/min/max/unique/map. 7 non-passing tests moved RUNTIME->CODEGEN (unsupported `with` forms now visible). No losses vs r46.
 - 2026-12-11 r48: 576 (+7, none lost). force/release: per-bit force mask + held forced value per signal; stores keep forced bits (incl. NBA commit); release clears mask, nets re-settle drivers. Whole/part-select/concat/hierarchical targets. Open: >64-bit, unpacked-element and real targets, alias, continuously re-evaluated force RHS.
 - 2026-12-11 r49: 580 (+4: t_alias_force, t_alias_sub_select, t_alias_transitive, t_force_release_net; none lost). Net `alias`: frontend lowers NetAlias to tagged ContAssign pairs; codegen merges the aliased nets onto one storage Sig.
+- 2026-12-11 r50: 578 (+1 t_param_no_parentheses; t_enum_func/int/large_methods lost in the run but PASS alone = flakes -> 581). Forward-referenced localparams: frontend orders body param statements by dependency (value params keep positional order).
+- 2026-12-11 r51: 582, lost t_package_abs/t_randomize_this (real fn args/ret not marked real; is_real_expr probe leaked an unresolved-call error). Fixed, not committed.
+- 2026-12-11 r52: 585 (+4: t_param, t_castdyn, t_inst_pin_realnreal, t_func_real_exprstmt; none lost vs r50). Real values: codegen computes real arithmetic/compare/logical/?: in double, converts on assignment (real<-int by value, int<-real rounds); real fn args/returns; frontend evaluates real params and real #() overrides.
 
 ## Push log
 
