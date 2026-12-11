@@ -341,6 +341,10 @@ void name_resolution() {
        "module m(ifc a); always @(posedge a.clk) a.d <= a.d + 1; endmodule\n"
        "module t(input logic clk); ifc i(clk); m u(i); endmodule\n",
        "t", "interface header port through interface port (a.clk)");
+    ok("interface ifc #(parameter int P = 3); logic [3:0] v; endinterface\n"
+       "module m(ifc a[1:0]); initial begin a[0].v = 1; if (a[1].P != 3) $stop; if (a[0].v != 1) $stop; end endmodule\n"
+       "module t; ifc i[1:0] (); m u(i); endmodule\n",
+       "t", "interface-array port element member and parameter (a[0].v, a[1].P)");
 }
 
 int main() {    counter();

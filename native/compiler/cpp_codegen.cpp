@@ -1388,6 +1388,18 @@ protected:
                             start_i = idx + 1;
                             return true;
                         }
+                        // Flattened interface-port members are single signals named `port[idx].member` /
+                        // `port.member`: match the longest dotted prefix of the remaining elements (Phase 1d).
+                        if (idx + 1 < elems.size()) {
+                            std::string joined = elems[idx]->name();
+                            for (size_t j = idx + 1; j < elems.size(); ++j) {
+                                joined += "." + elems[j]->name();
+                                auto jt = nit->second.find(joined);
+                                if (jt == nit->second.end()) continue;
+                                if (jt->second.sig) { root = jt->second; start_i = j + 1; return true; }
+                                if (jt->second.param && j + 1 == elems.size()) { root = jt->second; start_i = elems.size(); return true; }
+                            }
+                        }
                     }
                 }
                 return false;

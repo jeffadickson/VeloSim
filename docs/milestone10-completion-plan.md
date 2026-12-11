@@ -143,6 +143,9 @@ elaboration, timeouts.
 - 2026-12-10 r27: **520** (+1: t_struct_array_assignment). `foreach` over a non-identifier array expression runs to `size()`.
 - 2026-12-10 r28: **522** (+2: t_interface_import_param, t_interface_notpublic). Phase 1d (part): interface header
   ports flattened through interface ports (`a.clk`).
+- 2026-12-10 r29: **525** (+3: t_inst_darray, t_interface_array_parameter_access, t_interface_gen11). Interface-array
+  port elements: `port[i].member` resolves via the flattened signal name (longest dotted prefix in resolve_hier),
+  `port[i].PARAM` folds in the frontend.
 
 ## Push log
 
