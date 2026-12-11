@@ -45,6 +45,8 @@ struct Sig {
     bool local = false;
     bool top_port = false;
     bool static_prop = false; // SV `static` class property -> C++ `static inline` member
+    bool forced = false; // target of a procedural `force` (stores are suppressed while fz<id> is set)
+    bool is_net = false;
     Node* node = nullptr;
     Node* init = nullptr;
     bool blk_init = false; // automatic local declared inside a nested block: initialised at block entry
@@ -342,6 +344,8 @@ protected:
     Fn* cur_fn_ = nullptr;
     RW* cur_rw_ = nullptr;
     bool track_ = false;
+    bool in_force_ = false;
+    bool any_force_ = false;
     int cur_part_ = 0;
     std::string chg_ = "_chg";
     std::vector<std::string> loop_labels_;
@@ -881,7 +885,10 @@ protected:
         }
         if (parent_scope) alias_iface_port_members(scope, parent_scope);
         for (Node* v : lst(scope, "Variables")) register_var(v, scope, false, nullptr);
-        for (Node* n : lst(scope, "Nets")) register_var(n, scope, false, nullptr);
+        for (Node* n : lst(scope, "Nets")) {
+            register_var(n, scope, false, nullptr);
+            if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) nit->second->is_net = true;
+        }
         for (Node* pa : lst(scope, "Param_assigns"))
             if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
         for (Node* pa : lst(scope, "Param_assigns")) {
@@ -3678,6 +3685,11 @@ protected:
                 nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + tgt + ") & ~" + m + ") | ((" + val + " << " + l + ") & " + m + "))";
             }
             const bool tr = track_ && comb && !s->local;
+            const bool fgd = s->forced && !s->local && !in_force_;
+            const std::string fzn = std::string(cur_cls_ ? "_g_top->" : "") + "fz" + std::to_string(s->id);
+            std::string fpre;
+            if (fgd && (swide || s->vkind != 0)) fpre = I + "if (!" + fzn + ") {\n";
+            else if (fgd && !shadow) nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + nv + ") & ~" + fzn + ") | (static_cast<uint64_t>(" + std::string(cur_cls_ ? "_g_top->" : "") + "fv" + std::to_string(s->id) + ") & " + fzn + "))";
             std::string body;
             if (tr) {
                 const std::string nt = tmp();
@@ -3687,6 +3699,7 @@ protected:
                 else body = tgt + " = " + nv + ";";
             }
             if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
+            o += fpre;
             if (lv.slice && !swide) {
                 o += pre + I + "  " + body + "\n" + I + "}\n";
             } else if (lv.slice) {
@@ -3694,6 +3707,7 @@ protected:
             } else {
                 o += I + body + "\n";
             }
+            if (!fpre.empty()) o += I + "}\n";
             return;
         }
         if (lv.arr) {
@@ -4446,6 +4460,42 @@ protected:
             case OT::DelayControl:
                 gen_stmt(ref1(s, "Stmt"), o, in, comb);
                 return;
+            case OT::Force:
+            case OT::Release: {
+                // IEEE 1800 §10.6.2 (whole-signal targets): `force` overrides every other store until `release`;
+                // a released net re-takes its drivers, a released variable keeps the forced value.
+                Node* l = ref1(s, "Lhs");
+                LV lv = parse_lv(l);
+                std::vector<const LV*> leaves;
+                std::function<void(const LV&)> flat = [&](const LV& x) { if (x.concat) for (const LV& p : x.parts) flat(p); else leaves.push_back(&x); };
+                flat(lv);
+                for (const LV* x : leaves)
+                    if (!x->sig || x->sig->local || ((x->sig->w > 64 || x->sig->vkind != 0) && x->slice)) { err("unsupported force/release target"); return; }
+                any_force_ = true;
+                const std::string P = cur_cls_ ? "_g_top->" : "";
+                const bool isf = s->object_type() == OT::Force;
+                if (isf) {
+                    Node* r = ref1(s, "Rhs");
+                    SW rs = self(r);
+                    const uint32_t W = std::max(rs.w, lv.w);
+                    in_force_ = true;
+                    emit_store(lv, fit(gen(r, W, rs.s), W, rs.s, lv.w), false, false, o, in);
+                    in_force_ = false;
+                }
+                bool net = false;
+                for (const LV* x : leaves) {
+                    Sig* fs = x->sig;
+                    fs->forced = true;
+                    net = net || fs->is_net;
+                    const std::string fz = P + "fz" + std::to_string(fs->id);
+                    std::string m = (fs->w > 64 || fs->vkind != 0) ? std::string("~uint64_t{0}") : lit(maskv(fs->w));
+                    if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fs->w)) + ")";
+                    o += I + fz + (isf ? " |= " + m : " &= ~" + m) + ";\n";
+                    if (isf && fs->w <= 64 && fs->vkind == 0) o += I + P + "fv" + std::to_string(fs->id) + " = (" + P + "fv" + std::to_string(fs->id) + " & ~" + m + ") | (static_cast<uint64_t>(" + P + fs->cpp + ") & " + m + ");\n";
+                }
+                if (!isf && net) o += I + P + "_force_settle();\n";
+                return;
+            }
             default:
                 err(std::string("unsupported statement ") + std::string(s->class_name()));
                 return;
@@ -5556,6 +5606,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             else if (s->vkind == 2) o += "  std::string " + s->cpp + ";\n";
             else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
+        for (auto& s : sigs_)
+            if (s->forced) o += "  uint64_t fz" + std::to_string(s->id) + " = 0, fv" + std::to_string(s->id) + " = 0;\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             bool any = false;
             for (Sig* s : parts_[k].nba_sigs) any = any || !s->top_port;
@@ -5631,6 +5683,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (cyclic_) o += "    if (!_chg" + K + ") break;\n    }\n";
             o += "  }\n";
         }
+        if (any_force_) {
+            o += "  void _force_settle() {\n    init_static();\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+            o += "  }\n";
+        }
         if (mt) {
             o += "  void eval_epi() {\n";
             for (int i : epi_) o += items_[static_cast<size_t>(i)]->code;
@@ -5678,6 +5735,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (st) o += "    R" + K + " = N" + K + ";\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
+            for (Sig* s : P.nba_sigs)
+                if (s->forced && s->w <= 64 && s->vkind == 0) {
+                    const std::string id = std::to_string(s->id);
+                    o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + s->cpp + ") & ~fz" + id + ") | (fv" + id + " & fz" + id + "));\n";
+                }
             for (Arr* a : P.nba_arrs) {
                 if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
                 else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";

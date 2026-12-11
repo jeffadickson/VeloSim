@@ -172,6 +172,7 @@ elaboration, timeouts.
 - 2026-12-11 r44: **566** (+3: t_class_extends1, t_class_extends2, t_class_extends_this3). Non-constant class-property initializers (`In foo = new;`, `int z = x + 4;`, `'1` fills) run in a per-class __sv_finit() before new(), base first. Run stalled ~55 min at 06:49 (host idle/sleep; 3 hung processes killed); t_for_comma/t_for_count/t_for_funcbound/t_for_loop rerun alone PASS, so no losses vs r43.
 - 2026-12-11 r46: **567** (+1: t_hier_task). Queue-valued min/max (`qv = q.min`), parenthesis-free `q.sort;` and `inst.task;`, assoc-array reductions/unique use the value. r45 (broader bare-method lowering) lost t_foreach_nested/t_rand_stability_class/t_randomize_this on class handles; narrowed to arrays and instance paths. No losses vs r44.
 - 2026-12-11 r47: **569** (+2: t_array_method, t_constraint_dyn_size_inline). Array-method `with` clauses: frontend lowers them (were dropped); codegen binds the iterator/`.index` per element for sort/rsort, sum/product/or/and/xor, find*/min/max/unique/map. 7 non-passing tests moved RUNTIME->CODEGEN (unsupported `with` forms now visible). No losses vs r46.
+- 2026-12-11 r48: 576 (+7, none lost). force/release: per-bit force mask + held forced value per signal; stores keep forced bits (incl. NBA commit); release clears mask, nets re-settle drivers. Whole/part-select/concat/hierarchical targets. Open: >64-bit, unpacked-element and real targets, alias, continuously re-evaluated force RHS.
 
 ## Push log
 

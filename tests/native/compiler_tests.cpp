@@ -467,6 +467,13 @@ void name_resolution() {
         CHECK(r.ok(), "array output port through an instance array");
         CHECK(!contains(r.header_source, "void init_static() {\n    a0_o = "), "whole-array port copy is combinational, not a one-time static init");
     }
+    {
+        auto r = emit_text("module t; logic [7:0] a; wire [7:0] w = a; logic [7:0] v;\n"
+                           "initial begin a = 1; force w = 8'h55; force v[3:0] = 4'h6; #1 release w; release v; end endmodule\n", "t");
+        CHECK(r.ok(), "force/release on nets, variables and part-selects");
+        CHECK(contains(r.header_source, "void _force_settle()"), "releasing a net re-evaluates its drivers");
+        CHECK(contains(r.header_source, " |= ((0xfULL << ("), "part-select force sets only its bits in the force mask");
+    }
 }
 int main() {    counter();
     name_resolution();
