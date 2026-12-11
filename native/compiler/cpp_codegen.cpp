@@ -2530,6 +2530,19 @@ protected:
                 }
                 return false;
             }
+            case OT::HierPath: {
+                // `inst.HZ` (real parameter or real variable of another instance); probe without leaving errors
+                const size_t nerr = res_.errors.size();
+                Resolved rp = resolve_path(n);
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                if (rp.kind == RK::Param && rp.sl.param) {
+                    if (rp.sl.param->get_field_string("VpiValue").rfind("REAL:", 0) == 0) return true;
+                    if (auto pr = param_rhs_.find(rp.sl.param); pr != param_rhs_.end() && pr->second)
+                        return pr->second->get_field_string("VpiValue").rfind("REAL:", 0) == 0;
+                }
+                if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->vkind == 1 && rp.sl.w == 64) return true;
+                return false;
+            }
             case OT::FuncCall: {
                 // probe only: an unresolved call (e.g. built-in `randomize()`) must not leave an error behind
                 const size_t nerr = res_.errors.size();
