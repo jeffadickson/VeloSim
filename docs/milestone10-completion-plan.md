@@ -138,6 +138,8 @@ elaboration, timeouts.
 - 2026-12-10 r25: **519** (+2: t_foreach_nested, t_select_crazy). Phase 1e (part): `a[i].f` member of an
   unpacked struct-array element (`Arr::ets`, `RK::ArrElemSlice`), nested HierPath prefixes and `this.super.m`
   (`path_elems`), and the "unsupported hierarchical reference" error now names the path elements and line.
+- 2026-12-10 r26: 519 (no delta). Nested `'{'{default:v}, ...}` on arrays of structs fills every member (frontend).
+  Found: `foreach (cl.arr[i])` on a class-field array iterates with the wrong bound (next).
 
 ## Push log
 

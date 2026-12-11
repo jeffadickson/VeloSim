@@ -323,6 +323,14 @@ void name_resolution() {
     ok("class B; int m; endclass class C extends B; function void f; this.super.m = 1; if (super.m != 1) $stop; endfunction endclass\n"
        "module t; initial begin automatic C c = new; c.f; end endmodule\n",
        "t", "this.super.member");
+    {
+        auto r = emit_text("module t; typedef struct { int a; int b; } s_t; s_t arr[2];\n"
+                           "  initial begin arr = '{'{default: 1}, '{default: 2}}; if (arr[0].b != 1) $stop; end endmodule\n", "t");
+        CHECK(r.ok(), "nested default pattern on array of structs");
+        // each element is the whole struct {1, 1} (both 32-bit members), not the bare scalar 1
+        CHECK(!contains(r.header_source, "static_cast<uint64_t>(vsim_sext(0x1ULL, 32)));"),
+              "nested default pattern fills every struct member");
+    }
 }
 
 int main() {    counter();
