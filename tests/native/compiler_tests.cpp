@@ -361,6 +361,14 @@ void name_resolution() {
         // the inner write must land in the instance member itself (aliased storage), not a one-way copy
         CHECK(!contains(r.header_source, "isub_value = 0;"), "interface port member aliases the instance member");
     }
+    {
+        auto r = emit_text("interface pi; integer e[4]; function automatic integer fIn(integer i); fIn = e[i]; endfunction\n"
+                           "  task automatic fOut(integer i); e[i] = 33; endtask endinterface\n"
+                           "module t; pi p(); pi pa[1:0] (); initial begin p.fOut(1); if (p.fIn(1) != 33) $stop;\n"
+                           "  pa[1].fOut(2); if (pa[1].fIn(2) != 33) $stop; end endmodule\n", "t");
+        CHECK(r.ok(), "hierarchical function/task call on an interface instance");
+        CHECK(!contains(r.header_source, "(void)(0ULL);"), "inst.task() is not dropped");
+    }
 }
 
 int main() {    counter();

@@ -151,6 +151,9 @@ elaboration, timeouts.
 - 2026-12-10 r32: **534** (+7: t_interface1, t_interface_down, t_interface_gen4, t_interface_hidden, t_interface_modport,
   t_interface_nansi, t_interface_star). Flattened interface-port members alias the connected instance member (or the
   parent's own flattened member) instead of a one-way port copy, so writes through `port.member` reach the instance.
+- 2026-12-10 r33: **540** (+6: t_for_funcbound, t_func_v, t_interface_gen, t_interface_modport_import, t_interface_mp_func,
+  t_mem_twoedge). Hierarchical function/task calls `inst.fn()`, `ifc[i].task()` resolve to the Fn in that scope
+  (they were silently emitted as 0).
 
 ## Push log
 

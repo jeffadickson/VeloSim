@@ -2176,6 +2176,7 @@ protected:
             }
             case OT::MethodFuncCall: {
                 Node* pfx = ref1(n, "Prefix");
+                if (Fn* sf = resolve_scope_fn(n)) return {sf->rw, sf->rsgn};
                 if (Cls* pc = infer_cls(pfx)) {
                     if (Fn* m = pc->find_method(n->name())) return {m->rw, m->rsgn};
                 }
@@ -2393,6 +2394,7 @@ protected:
             case OT::MethodFuncCall: {
                 Node* pfx = ref1(n, "Prefix");
                 std::string mn = n->name();
+                if (Fn* sf = resolve_scope_fn(n)) return sf->ret_str;
                 if (Cls* pc = infer_cls(pfx)) {
                     Fn* m = pc->find_method(mn);
                     if (m && m->ret_str) return true;
@@ -2621,7 +2623,60 @@ protected:
         return "static_cast<int64_t>(" + c + ")";
     }
 
+    // `inst.fn(...)` / `ifc[i].task(...)` / `a.b.fn(...)`: a MethodFuncCall/MethodTaskCall whose prefix names a module,
+    // interface or generate scope; returns the Fn registered in that scope (Phase 1d hierarchical calls).
+    Fn* resolve_scope_fn(Node* call) {
+        Node* pfx = ref1(call, "Prefix");
+        if (!pfx) return nullptr;
+        std::vector<std::string> names;
+        // one path element: `name`, or `name[const]` for an instance/interface/generate array element
+        auto elem_name = [&](Node* e) -> std::string {
+            if (!e) return {};
+            if (e->object_type() == OT::RefObj) return e->name();
+            if (e->object_type() == OT::BitSelect) {
+                Node* base = ref1(e, "Actual_group");
+                std::string bn = base ? base->name() : e->name();
+                if (auto br = bn.find('['); br != std::string::npos) bn.resize(br);
+                ConstVal ix = parse_const(ref1(e, "VpiIndex"));
+                if (bn.empty() || !ix.ok) return {};
+                return bn + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]";
+            }
+            return {};
+        };
+        if (pfx->object_type() == OT::RefObj || pfx->object_type() == OT::BitSelect) names.push_back(elem_name(pfx));
+        else if (pfx->object_type() == OT::HierPath) { for (Node* e : path_elems(pfx)) names.push_back(elem_name(e)); }
+        else return nullptr;
+        for (const auto& nm : names) if (nm.empty()) return nullptr;
+        if (names.empty() || names[0].empty()) return nullptr;
+        // a variable/class handle prefix is not a scope
+        if (pfx->object_type() == OT::RefObj) { Ref r = resolve_ref(pfx); if (r.found()) return nullptr; }
+        auto walk = [&](Node* sc, size_t i) -> Fn* {
+            for (; sc && i < names.size(); ++i) {
+                auto cit = child_scopes_.find(sc);
+                if (cit == child_scopes_.end()) return nullptr;
+                auto jt = cit->second.find(names[i]);
+                if (jt == cit->second.end()) return nullptr;
+                sc = jt->second;
+            }
+            if (!sc) return nullptr;
+            auto nit = scope_names_.find(sc);
+            if (nit == scope_names_.end()) return nullptr;
+            auto kt = nit->second.find(call->name());
+            return kt != nit->second.end() ? kt->second.fn : nullptr;
+        };
+        for (Node* p = cur_scope_; p; p = p->parent)
+            if (Fn* f = walk(p, 0)) return f;
+        if (top_node_) {
+            if (Fn* f = walk(top_node_, 0)) return f;
+            if (names[0] == tail_name(top_node_->name()))
+                if (Fn* f = walk(top_node_, 1)) return f;
+        }
+        return nullptr;
+    }
+
     Fn* resolve_fn(Node* call) {
+        if (call && (call->object_type() == OT::MethodFuncCall || call->object_type() == OT::MethodTaskCall))
+            if (Fn* sf = resolve_scope_fn(call)) return sf;
         Node* f = ref1(call, "Function");
         if (!f) f = ref1(call, "Task");
         Ref r = resolve_actual(f, call->name(), call);
@@ -2839,10 +2894,9 @@ protected:
                 }
                 return slice_read(base, bw.w, lo, sw.w);
             }
-            case OT::MethodFuncCall: {
-                return gen_method_call_expr(n);
-            }
+            case OT::MethodFuncCall:
             case OT::FuncCall: {
+                if (n->object_type() == OT::MethodFuncCall && !resolve_scope_fn(n)) return gen_method_call_expr(n);
                 // Bare `randomize()` inside a class: the class's own (default) m_randomize()
                 if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize"))
                     return "static_cast<uint64_t>(m_randomize())";
@@ -4038,10 +4092,12 @@ protected:
             case OT::Assignment:
                 gen_assign(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
-            case OT::MethodTaskCall: {
-                o += I + "(void)(" + gen_method_call_expr(s) + ");\n";
-                return;
-            }
+            case OT::MethodTaskCall:
+                if (!resolve_scope_fn(s)) {
+                    o += I + "(void)(" + gen_method_call_expr(s) + ");\n";
+                    return;
+                }
+                [[fallthrough]];
             case OT::TaskCall: {
                 Fn* f = resolve_fn(s);
                 if (!f) return;
