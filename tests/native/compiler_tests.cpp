@@ -331,6 +331,12 @@ void name_resolution() {
         CHECK(!contains(r.header_source, "static_cast<uint64_t>(vsim_sext(0x1ULL, 32)));"),
               "nested default pattern fills every struct member");
     }
+    {
+        auto r = emit_text("class C; int a[3]; endclass\n"
+                           "module t; C c; int n; initial begin c = new; n = 0; foreach (c.a[i]) n++; if (n != 3) $stop; end endmodule\n", "t");
+        CHECK(r.ok(), "foreach over class-field array");
+        CHECK(contains(r.header_source, "3ULL"), "foreach over class-field array bounds by its size");
+    }
 }
 
 int main() {    counter();
