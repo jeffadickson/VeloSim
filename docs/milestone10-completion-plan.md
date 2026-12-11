@@ -141,6 +141,8 @@ elaboration, timeouts.
 - 2026-12-10 r26: 519 (no delta). Nested `'{'{default:v}, ...}` on arrays of structs fills every member (frontend).
   Found: `foreach (cl.arr[i])` on a class-field array iterated with the wrong bound.
 - 2026-12-10 r27: **520** (+1: t_struct_array_assignment). `foreach` over a non-identifier array expression runs to `size()`.
+- 2026-12-10 r28: **522** (+2: t_interface_import_param, t_interface_notpublic). Phase 1d (part): interface header
+  ports flattened through interface ports (`a.clk`).
 
 ## Push log
 

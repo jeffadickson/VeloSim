@@ -337,6 +337,10 @@ void name_resolution() {
         CHECK(r.ok(), "foreach over class-field array");
         CHECK(contains(r.header_source, "3ULL"), "foreach over class-field array bounds by its size");
     }
+    ok("interface ifc(input logic clk); logic [3:0] d; endinterface\n"
+       "module m(ifc a); always @(posedge a.clk) a.d <= a.d + 1; endmodule\n"
+       "module t(input logic clk); ifc i(clk); m u(i); endmodule\n",
+       "t", "interface header port through interface port (a.clk)");
 }
 
 int main() {    counter();
