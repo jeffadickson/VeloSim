@@ -123,6 +123,7 @@ struct Cls {
     std::vector<Arr*> arr_fields;
     std::vector<Fn*> methods;
     Fn* ctor = nullptr;
+    std::string finit_code;   // non-constant property initializers, run before new() (IEEE 1800 8.8)
     std::unordered_map<std::string, Sig*> field_map;
     std::unordered_map<std::string, Arr*> arr_field_map;
     std::unordered_map<std::string, Fn*> method_map;
@@ -1890,7 +1891,7 @@ protected:
                             }
                         }
                     }
-                    return "[&]{ auto _o = std::make_shared<" + expected_cls->cpp + ">(); " +
+                    return "[&]{ auto _o = std::make_shared<" + expected_cls->cpp + ">(); _o->__sv_finit(); " +
                            (_ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
                 }
                 if (fn == "__copy_new__" && !args.empty()) {
@@ -4729,6 +4730,40 @@ protected:
         sva_ctx_ = nullptr;
     }
 
+    // True when a property initializer is emitted as a C++ default member initializer (see the class emitter).
+    bool const_field_init(const Sig* f) {
+        if (!f->init || f->init->object_type() != OT::Constant) return false;
+        if (f->vkind == 0) { ConstVal cv = parse_const(f->init); return f->w <= 64 && cv.ok && !cv.fill; }  // '1 fills: via gen()
+        if (f->vkind == 2) return f->init->get_field_string("VpiValue").rfind("STRING:", 0) == 0;
+        return false;
+    }
+    void gen_finit(Cls* c) {
+        c->finit_code.clear();
+        Cls* save_cls = cur_cls_;
+        RW* save_rw = cur_rw_;
+        Node* save_scope = cur_scope_;
+        cur_cls_ = c;
+        cur_rw_ = nullptr;
+        std::string o;
+        for (Sig* f : c->fields) {
+            if (f->static_prop || !f->init || const_field_init(f)) continue;
+            cur_scope_ = f->node ? f->node->parent : c->node;
+            if (f->vkind == 3 && f->cls) o += "    " + f->cpp + " = " + gen_cls_expr(f->init, f->cls) + ";\n";
+            else if (f->vkind == 2) o += "    " + f->cpp + " = " + gen_str_expr(f->init) + ";\n";
+            else if (f->vkind == 0) {
+                SW sw = self(f->init);
+                uint32_t W = std::max(f->w, sw.w);
+                std::string val = gen(f->init, W, sw.s);
+                if (W > f->w) val = fit(val, W, false, f->w);
+                o += "    " + f->cpp + " = " + (f->w > 64 ? val : "static_cast<" + stype(f->w) + ">(" + val + ")") + ";\n";
+            }
+        }
+        c->finit_code = std::move(o);
+        cur_cls_ = save_cls;
+        cur_rw_ = save_rw;
+        cur_scope_ = save_scope;
+    }
+
     void gen_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
         f->in_progress = true;
@@ -5336,7 +5371,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     // Property initializer (`int x = 1;`, IEEE 1800 8.8): a constant one becomes a C++ default
                     // member initializer, so every construction path (with or without an explicit new) sees it.
                     std::string iv;
-                    if (f->init && f->init->object_type() == OT::Constant && f->vkind == 0 && f->w <= 64) {
+                    if (const_field_init(f) && f->vkind == 0) {
                         ConstVal cv = parse_const(f->init);
                         if (cv.ok && !cv.words.empty()) {
                             const uint64_t m = f->w >= 64 ? ~0ULL : ((1ULL << f->w) - 1ULL);
@@ -5361,6 +5396,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 for (Fn* m : c->methods) {
                     if (m->generated) o += m->code;
                 }
+                o += "    void __sv_finit() {\n";
+                if (c->base) o += "    " + c->base->cpp + "::__sv_finit();\n";
+                o += c->finit_code + "    }\n";
                 o += "  };\n";
             }
         }
@@ -5859,6 +5897,7 @@ EmitResult Gen::run() {
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);
+    for (auto& c : classes_) gen_finit(c.get());
     gen_all();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();

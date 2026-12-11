@@ -436,7 +436,16 @@ void name_resolution() {
        "  class Bar #(type T = Foo) extends T; endclass\n"
        "  class EB extends Bar; function int get_6; return 2 * get_3(); endfunction endclass\n"
        "  EB e; initial begin e = new; if (e.get_6() != 6) $stop; if (e.x != 1) $stop; end endmodule\n",
-       "t", "type-parameter base class (extends T) and unqualified inherited method calls");
+       "t", "type-parameter base class (extends T) and unqualified inherited method calls");    {
+        auto r = emit_text("module t; class In; int y = 10; endclass\n"
+                           "  class Foo; int x = 1; int z = x + 4; In foo = new; logic [3:0] p = '1; endclass\n"
+                           "  Foo f; initial f = new; endmodule\n", "t");
+        CHECK(r.ok(), "class with non-constant property initializers");
+        CHECK(contains(r.header_source, "f_foo = [&]{ auto _o = std::make_shared<cls_0_In>(); _o->__sv_finit(); return _o; }();"),
+              "handle property initialized with new in __sv_finit");
+        CHECK(contains(r.header_source, "f_p = static_cast<uint8_t>(0xfULL);"), "'1 property initializer fills the width");
+        CHECK(contains(r.header_source, "_o->__sv_finit(); return _o; }();\n"), "construction runs property initializers");
+    }
     {
         auto r = emit_text("module s(input logic [1:0] a, output logic [1:0] o); assign o = a; endmodule\n"
                            "module m(output logic [1:0] o[1:0]); logic [1:0] a[1:0]; s u[1:0] (.a(a), .o(o)); endmodule\n"
