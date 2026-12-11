@@ -381,6 +381,13 @@ void name_resolution() {
        "module m(intf p); logic q; initial q = p.val; endmodule\n"
        "module t; intf i (); for (genvar g = 0; g < 2; g++) begin : B m u (.p(i)); end endmodule\n",
        "t", "interface instance connected inside a generate loop is not shadowed by an implicit net");
+    ok("interface bus_if; logic [7:0] data; endinterface\n"
+       "module l1(bus_if bus); initial bus.data = 8'h5A; endmodule\n"
+       "module l0(bus_if bus); l1 u (bus); endmodule\n"
+       "module am(bus_if bus[2]); initial bus[1].data = 8'hA1; endmodule\n"
+       "module t; bus_if b (); l0 x (b); bus_if ba[2] (); am a (ba);\n"
+       "  initial begin #1; if (x.bus.data != 8'h5A) $stop; if (x.u.bus.data != 8'h5A) $stop; if (a.bus[1].data != 8'hA1) $stop; end endmodule\n",
+       "t", "downward paths through instance interface ports (x.u.bus.data, a.bus[1].data)");
 }
 
 int main() {    counter();

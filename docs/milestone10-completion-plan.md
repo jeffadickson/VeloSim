@@ -158,6 +158,10 @@ elaboration, timeouts.
   (`foo.i1.var1`); port aliasing/bindings run after all sibling instances are walked.
 - 2026-12-10 r35: **543** (+2: t_interface_gen8, t_interface_twod). Headerless ANSI ports inherit the previous
   interface port type; implicit nets no longer shadow enclosing interface instances in generate scopes.
+- 2026-12-11 r37: **544** (+1: t_interface_gen12; r36 had lost t_select_crazy/t_struct_array_assignment, fixed).
+  Downward paths through instance interface ports (`x.u.bus.data`, `a.bus[1].data`): constant-indexed path elements
+  walk as `name[k]` (scope_elem_name), `(inst.port)[k]` prefixes are spliced; implicit nets no longer shadow a
+  module's own interface port.
 
 ## Push log
 

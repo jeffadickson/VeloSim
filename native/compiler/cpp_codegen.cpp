@@ -316,6 +316,7 @@ protected:
     std::vector<std::unique_ptr<Cls>> classes_;
     std::vector<Sig*> top_ports_;
     std::unordered_map<const Node*, Sig*> sig_by_node_;
+    std::vector<std::unique_ptr<Node>> synth_elems_; // synthetic path elements created by path_elems()
     std::unordered_map<const Node*, Arr*> arr_by_node_;
     std::unordered_map<const Node*, Fn*> fn_by_node_;
     std::unordered_map<const Node*, Cls*> cls_by_node_;
@@ -1390,6 +1391,21 @@ protected:
             if (i == 0 && e && e->object_type() == OT::HierPath) {
                 auto inner = path_elems(e);
                 out.insert(out.end(), inner.begin(), inner.end());
+            } else if (i == 0 && e && e->object_type() == OT::BitSelect && ref1(e, "Actual_group") &&
+                       ref1(e, "Actual_group")->object_type() == OT::HierPath &&
+                       ref1(e, "VpiIndex") && ref1(e, "VpiIndex")->object_type() == OT::Constant &&
+                       !infer_cls(path_elems(ref1(e, "Actual_group")).front())) {
+                // `(inst.port)[k].member`: splice `inst` and keep `port[k]` as a synthetic indexed element
+                auto inner = path_elems(ref1(e, "Actual_group"));
+                if (inner.empty()) { out.push_back(e); continue; }
+                out.insert(out.end(), inner.begin(), inner.end() - 1);
+                Node* last = inner.back();
+                ConstVal ix = parse_const(ref1(e, "VpiIndex"));
+                if (!last || !ix.ok) { out.push_back(e); continue; }
+                synth_elems_.push_back(std::make_unique<Node>(*last));
+                Node* se = synth_elems_.back().get();
+                se->set_string("VpiName", last->name() + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]");
+                out.push_back(se);
             } else {
                 out.push_back(e);
             }
@@ -1398,6 +1414,23 @@ protected:
             out[1]->object_type() == OT::RefObj && out[1]->name() == "super")
             out.erase(out.begin());
         return out;
+    }
+
+    // Scope-walk name of one path element: `name`, or `name[const]` for a constant-indexed element of an
+    // instance/interface/generate array or a flattened interface-array port (`bus[0]`). Empty if neither.
+    std::string scope_elem_name(Node* e) {
+        if (!e) return {};
+        if (e->object_type() == OT::RefObj) return e->name();
+        if (e->object_type() == OT::BitSelect) {
+            Node* base = ref1(e, "Actual_group");
+            std::string bn = base ? base->name() : e->name();
+            if (auto br = bn.find('['); br != std::string::npos) bn.resize(br);
+            Node* ixn = ref1(e, "VpiIndex");
+            ConstVal ix = (ixn && ixn->object_type() == OT::Constant) ? parse_const(ixn) : ConstVal{};
+            if (bn.empty() || !ix.ok) return e->name();
+            return bn + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]";
+        }
+        return e->name();
     }
 
     // Resolves `sub.sub2.sig.member...` across module/generate hierarchy and packed structs/unions.
@@ -1411,7 +1444,7 @@ protected:
             // Walk module/generate child scopes from cur_scope_ (or enclosing scopes / top_node_).
             auto try_walk = [&](Node* sc, size_t idx) -> bool {
                 while (sc && idx + 1 < elems.size()) {
-                    const std::string nm = elems[idx]->name();
+                    const std::string nm = scope_elem_name(elems[idx]);
                     auto cit = child_scopes_.find(sc);
                     if (cit != child_scopes_.end()) {
                         auto jt = cit->second.find(nm);
@@ -1436,9 +1469,9 @@ protected:
                         // Flattened interface-port members are single signals named `port[idx].member` /
                         // `port.member`: match the longest dotted prefix of the remaining elements (Phase 1d).
                         if (idx + 1 < elems.size()) {
-                            std::string joined = elems[idx]->name();
+                            std::string joined = scope_elem_name(elems[idx]);
                             for (size_t j = idx + 1; j < elems.size(); ++j) {
-                                joined += "." + elems[j]->name();
+                                joined += "." + scope_elem_name(elems[j]);
                                 auto jt = nit->second.find(joined);
                                 if (jt == nit->second.end()) continue;
                                 if (jt->second.sig) { root = jt->second; start_i = j + 1; return true; }
@@ -2634,17 +2667,9 @@ protected:
         std::vector<std::string> names;
         // one path element: `name`, or `name[const]` for an instance/interface/generate array element
         auto elem_name = [&](Node* e) -> std::string {
-            if (!e) return {};
-            if (e->object_type() == OT::RefObj) return e->name();
-            if (e->object_type() == OT::BitSelect) {
-                Node* base = ref1(e, "Actual_group");
-                std::string bn = base ? base->name() : e->name();
-                if (auto br = bn.find('['); br != std::string::npos) bn.resize(br);
-                ConstVal ix = parse_const(ref1(e, "VpiIndex"));
-                if (bn.empty() || !ix.ok) return {};
-                return bn + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]";
-            }
-            return {};
+            if (!e || (e->object_type() != OT::RefObj && e->object_type() != OT::BitSelect)) return {};
+            if (e->object_type() == OT::BitSelect && (!ref1(e, "VpiIndex") || ref1(e, "VpiIndex")->object_type() != OT::Constant)) return {};
+            return scope_elem_name(e);
         };
         if (pfx->object_type() == OT::RefObj || pfx->object_type() == OT::BitSelect) names.push_back(elem_name(pfx));
         else if (pfx->object_type() == OT::HierPath) { for (Node* e : path_elems(pfx)) names.push_back(elem_name(e)); }
