@@ -404,6 +404,12 @@ void name_resolution() {
         CHECK(r.ok(), "module instance array");
         CHECK(contains(r.header_source, ">> 2) & 1ULL"), "instance subs[0] gets X[2] (leftmost element takes the MSB slice)");
     }
+    ok("interface ifc(input int p); int data; endinterface\n"
+       "module sub(ifc i); int internal; assign internal = i.data; endmodule\n"
+       "module t; int ps[3]; ifc ii[3] (ps[2:0]); sub s[2] (.i(ii[0:1]));\n"
+       "  initial begin ps[0] = 30; ps[1] = 31; ii[0].data = 10; ii[1].data = 11; #1;\n"
+       "    if (ii[1].p != 31) $stop; if (s[0].internal != 10) $stop; if (s[1].internal != 11) $stop; end endmodule\n",
+       "t", "array-range actuals split per instance element (ifa[0:1] to an instance array, ps[2:0] to an interface array)");
 }
 
 int main() {    counter();
