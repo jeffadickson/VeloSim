@@ -410,7 +410,15 @@ void name_resolution() {
        "  initial begin ps[0] = 30; ps[1] = 31; ii[0].data = 10; ii[1].data = 11; #1;\n"
        "    if (ii[1].p != 31) $stop; if (s[0].internal != 10) $stop; if (s[1].internal != 11) $stop; end endmodule\n",
        "t", "array-range actuals split per instance element (ifa[0:1] to an instance array, ps[2:0] to an interface array)");
-}
+    ok("module t; bit [1:0] a[2] = {{1'b1, 1'b0}, {1'b0, 1'b1}}; bit [1:0] b[2]; bit x;\n"
+       "  initial begin x = 1; b = {{x, 1'b0}, {1'b0, 1'b1}};\n"
+       "    if (a[0] != 2'h2 || a[1] != 2'h1) $stop; if (b[0] != 2'h2 || b[1] != 2'h1) $stop; end endmodule\n",
+       "t", "unpacked-array concatenation: nested {..} items are separate elements");
+    ok("module c(input logic [1:0] i, output logic [7:0] o); assign o = {6'd0, i}; endmodule\n"
+       "module t; wire [7:0] v1[0:1]; wire [7:0] v2[1:0]; wire [3:0] in = 4'b1101;\n"
+       "  c u1[1:0] (.i(in), .o(v1)); c u2[1:0] (.i(in), .o(v2));\n"
+       "  initial begin #1; if (v1[0] != 8'd3 || v1[1] != 8'd1) $stop; if (v2[1] != 8'd3 || v2[0] != 8'd1) $stop; end endmodule\n",
+       "t", "instance-array elements pair with array actual elements by declared position (ascending and descending)");}
 
 int main() {    counter();
     name_resolution();
