@@ -3804,11 +3804,29 @@ protected:
                         auto he = lst(rhs, "Path_elems");
                         if (he.size() == 2) { mp = he[0]; mn = he[1]->name(); }
                     }
+                    // `r = q.min` / `r = q.max` (IEEE 1800 7.12.1): a queue holding the extreme element, empty for an
+                    // empty source; elements of a signed type compare signed.
+                    if (mp && (mn == "min" || mn == "max") && resolve_arr_expr(mp) && lst(rhs, "Tf_call_args").empty() &&
+                        !ref1(rhs, "With")) {
+                        Arr* sa = resolve_arr_expr(mp);
+                        const std::string sc = arr_expr_cpp(mp);
+                        const unsigned ew = sa->ew ? sa->ew : 32u;
+                        const std::string key = sa->esgn && ew < 64
+                            ? "vsim_sext(static_cast<uint64_t>(vsim_seq_val(_x)), " + std::to_string(ew) + ")"
+                            : sa->esgn ? "static_cast<int64_t>(vsim_seq_val(_x))" : "vsim_seq_val(_x)";
+                        const std::string cmp = mn == "min" ? "<" : ">";
+                        o += I + "{ const auto& _src = " + sc + "; " + ac + ".clear(); bool _h = false; uint64_t _bv = 0; " +
+                             std::string(sa->esgn ? "int64_t" : "uint64_t") + " _bk{};\n";
+                        o += I + "  for (const auto& _x : _src) { const auto _k = " + key + "; if (!_h || _k " + cmp + " _bk) { _bk = _k; _bv = vsim_seq_val(_x); _h = true; } }\n";
+                        o += I + "  if (_h) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_bv)); }\n";
+                        cur_scope_ = save;
+                        return;
+                    }
                     if (mp && (mn == "unique" || mn == "unique_index") && resolve_arr_expr(mp) && lst(rhs, "Tf_call_args").empty()) {
                         Arr* sa = resolve_arr_expr(mp);
                         std::string sc = arr_expr_cpp(mp);
                         if (mn == "unique")
-                            o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (const auto& _e : _src) { bool _d = false; for (const auto& _x : " + ac + ") if (_x == _e) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_e)); } }\n";
+                            o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (const auto& _e : _src) { bool _d = false; for (const auto& _x : " + ac + ") if (vsim_seq_val(_x) == vsim_seq_val(_e)) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(vsim_seq_val(_e))); } }\n";
                         else
                             o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (size_t _i = 0; _i < _src.size(); ++_i) { bool _d = false; for (size_t _j = 0; _j < _i; ++_j) if (_src[_j] == _src[_i]) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_i)); } }\n";
                         (void)sa;
@@ -5333,13 +5351,13 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class T, size_t N> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::array<T, N>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, N); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
             o += "  template <class C> static inline void vsim_seq_unique(C& c) { std::sort(c.begin(), c.end()); c.erase(std::unique(c.begin(), c.end()), c.end()); }\n";
             o += "  template <class X> static inline uint64_t vsim_seq_val(const X& x) { if constexpr (requires { x.second; }) return static_cast<uint64_t>(x.second); else return static_cast<uint64_t>(x); }\n\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_sum(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a + static_cast<uint64_t>(x); }); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_product(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), 1ULL, [](uint64_t a, const auto& x) { return a * static_cast<uint64_t>(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_sum(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a + vsim_seq_val(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_product(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), 1ULL, [](uint64_t a, const auto& x) { return a * vsim_seq_val(x); }); }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_min(const C& c) { if (c.empty()) return 0ULL; uint64_t m = vsim_seq_val(*c.begin()); for (const auto& x : c) m = std::min(m, vsim_seq_val(x)); return m; }\n";
             o += "  template <class C> static inline uint64_t vsim_seq_max(const C& c) { if (c.empty()) return 0ULL; uint64_t m = vsim_seq_val(*c.begin()); for (const auto& x : c) m = std::max(m, vsim_seq_val(x)); return m; }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_or(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a | static_cast<uint64_t>(x); }); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_and(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), ~0ULL, [](uint64_t a, const auto& x) { return a & static_cast<uint64_t>(x); }); }\n";
-            o += "  template <class C> static inline uint64_t vsim_seq_xor(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a ^ static_cast<uint64_t>(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_or(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a | vsim_seq_val(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_and(const C& c) { return c.empty() ? 0ULL : std::accumulate(c.begin(), c.end(), ~0ULL, [](uint64_t a, const auto& x) { return a & vsim_seq_val(x); }); }\n";
+            o += "  template <class C> static inline uint64_t vsim_seq_xor(const C& c) { return std::accumulate(c.begin(), c.end(), 0ULL, [](uint64_t a, const auto& x) { return a ^ vsim_seq_val(x); }); }\n";
             o += "  static inline uint64_t vsim_str_len(uint64_t v) { uint64_t n = 0; for (int i = 0; i < 8; ++i) if ((v >> (i * 8)) & 0xffu) ++n; return n; }\n";
             o += "  static inline uint64_t vsim_str_getc(uint64_t v, int64_t idx) { uint64_t len = vsim_str_len(v); if (idx < 0 || static_cast<uint64_t>(idx) >= len) return 0; return (v >> ((len - 1 - static_cast<uint64_t>(idx)) * 8)) & 0xffu; }\n";
         }

@@ -445,6 +445,12 @@ void name_resolution() {
               "handle property initialized with new in __sv_finit");
         CHECK(contains(r.header_source, "f_p = static_cast<uint8_t>(0xfULL);"), "'1 property initializer fills the width");
         CHECK(contains(r.header_source, "_o->__sv_finit(); return _o; }();\n"), "construction runs property initializers");
+    }    {
+        auto r = emit_text("module t; int q[$]; int qv[$]; int m[int]; int s;\n"
+                           "  initial begin q.sort; qv = q.min; qv = q.max; s = m.sum; end endmodule\n", "t");
+        CHECK(r.ok(), "array methods: bare q.sort, queue-valued min/max, assoc sum");
+        CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end())"), "parenthesis-free method call statement q.sort;");
+        CHECK(contains(r.header_source, "if (_h) a1_qv.push_back("), "qv = q.min returns a queue (empty for an empty source)");
     }
     {
         auto r = emit_text("module s(input logic [1:0] a, output logic [1:0] o); assign o = a; endmodule\n"

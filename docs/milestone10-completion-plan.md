@@ -170,6 +170,7 @@ elaboration, timeouts.
 - 2026-12-11 r42: **553** (+2: t_inst_slice, t_type_match). Whole-array copies record reads/writes (continuous array-port copies are comb, not one-shot static); procedural '{..} on descending arrays fills the left index first. No losses vs r41.
 - 2026-12-11 r43: **563** (+10: t_case_call_count, t_class_copy2, t_class_extends_alias, t_class_new_base_call, t_class_split, t_class_static_member{,_pkg,_sel}, t_class_super_new3, t_inside_extend). Phase 3 start: constant class-property initializers become C++ default member initializers (were dropped without an explicit new); `extends T` on a type parameter; unqualified inherited method calls. No losses vs r42.
 - 2026-12-11 r44: **566** (+3: t_class_extends1, t_class_extends2, t_class_extends_this3). Non-constant class-property initializers (`In foo = new;`, `int z = x + 4;`, `'1` fills) run in a per-class __sv_finit() before new(), base first. Run stalled ~55 min at 06:49 (host idle/sleep; 3 hung processes killed); t_for_comma/t_for_count/t_for_funcbound/t_for_loop rerun alone PASS, so no losses vs r43.
+- 2026-12-11 r46: **567** (+1: t_hier_task). Queue-valued min/max (`qv = q.min`), parenthesis-free `q.sort;` and `inst.task;`, assoc-array reductions/unique use the value. r45 (broader bare-method lowering) lost t_foreach_nested/t_rand_stability_class/t_randomize_this on class handles; narrowed to arrays and instance paths. No losses vs r44.
 
 ## Push log
 
