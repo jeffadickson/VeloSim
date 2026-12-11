@@ -1,0 +1,122 @@
+# Milestone 10 completion plan — Verilator test_regress eligible suite
+
+Target: all 1,112 eligible tests passing (randomize/constraints included).
+Harness: `C:\Users\dickson\scratch\verilator` — `run-all.ps1 -List eligible.txt -Jobs 8 -Result eligible-rN.txt`,
+`run-one.ps1 -Test <name>`, triage CSV via `C:\Users\dickson\scratch\classify.ps1 -Result <file>` → `feat.csv`.
+
+Rules: work by root-cause feature, not per test. Every general fix gets a ctest repro. One full regression
+per sub-feature; commit only when no previously passing test fails. Push both repos every 6 hours.
+
+## Baseline (r20, 2026-12-10)
+
+658 / 1,112 PASS (59%). Failures by status: CODEGEN_ERROR 213, NO_ALL_FINISHED 115, ERROR_OUTPUT 66,
+RUNTIME_ABORT 40, CPP_COMPILE_ERROR 15, TIMEOUT 8.
+
+| Root cause | ≈Tests |
+|---|---|
+| Name resolution (hier paths, interface ports/modports, generate scopes, members, selects) | 118 |
+| Silent wrong results (`$stop` fired; no message before Phase 0) | 51 |
+| Wrong values printed (`%Error got=… exp=…`) | 66 |
+| Randomize / constraints | 83 |
+| Runtime segfaults | 21 |
+| Function-call resolution (param-class specializations, methods) | 41 |
+| Other (C++ compile, timeouts, unknown module, SVA, parse) | ~74 |
+
+## Phases
+
+### Phase 0 — Instrumentation (in progress)
+- [x] `$stop`/`$fatal` print `%Error: file:line: Verilog $stop` (Verilator format).
+- [ ] Full rerun; reclassify NO_ALL_FINISHED by failing source line; add `failline` to the triage CSV.
+
+### Phase 1 — Unified name resolution (~118)
+Design first (short note in this file), then implement one resolver that walks a path element by
+element; each step may land on: module/generate scope, interface instance/port/modport, struct/union
+member, class handle/member, array/select, parameter. All codegen consumers (rvalue, lvalue, width,
+method calls, `$bits`) go through it. Retire the ad-hoc paths (`resolve_hier`, `resolve_cls_hier`,
+`base_of`, scattered `lookup_name` fallbacks) once covered.
+Sub-features: (a) interface ports + modports, (b) generate-scope hierarchy + `genblk`, (c) member
+access on struct/class/interface uniformly, (d) select bases (slices, unpacked concat targets).
+
+#### Phase 1 design note
+
+**Today (survey, `cpp_codegen.cpp`).** Names resolve through about 10 overlapping routines:
+- Scalar and struct paths: `lookup_name`, `resolve_actual`, `resolve_ref`/`base_of`, and `resolve_hier`, which returns a `Slice`.
+- Class paths: `resolve_cls_hier`, which returns `ClsAccess`, and `infer_cls`.
+- Arrays: `resolve_arr_expr`/`arr_expr_cpp`, plus a side channel through the globals `ov_arr_`/`ov_expr_`.
+- Lvalues: `parse_lv`, which accepts only `Ref.sig`, and `lv_of_base`.
+- Selects: `gen_base_value`.
+
+Consumers call different subsets. For example, `parse_lv` on a HierPath tries only `resolve_hier`, while `gen_self` tries `resolve_cls_hier` first.
+
+Hard gaps:
+1. **Interfaces are invisible.** `walk_scope` never reads interface instances, so they get no scope or `child_scopes_` entry.
+   - Interface *ports* exist only as flattened signals named `port.member` (frontend `elaborate_interface_ansi_port`).
+   - Only data and net members are flattened. Header ports (`interface i(input clk)`) and parameters are not, hence `a.clk` fails.
+2. **Generate arrays lose their indices.** `child_scopes_[scope][gsa]` is overwritten per iteration, and path elements are matched by name only, so `g[2].x` cannot resolve.
+3. **Path walking supports only sig/param leaves and packed struct members.** An Arr, class handle, or select in the middle of a path all fail. Examples: `s.arr[i].f`, `ifc[1].sig`, `obj.q[0]`.
+4. **Lvalues are narrower than rvalues.** `parse_lv` RefObj rejects Arr and param, and HierPath ignores classes.
+
+**Design.** One resolver, `Resolved resolve_path(Node* expr, Ctx)`, used by every consumer.
+- **`Entity`** is a tagged variant: `Scope{Node*}` (a module, interface, gen scope or package), `Sig`, `Arr`, `ClassHandle{expr, Cls*}`, `Param{Node*}`, `Fn`.
+- **`Resolved`** holds:
+  - the final `Entity`;
+  - a C++ access expression;
+  - an optional bit-slice (`lo`, `w`, `sgn`), for packed struct members and constant selects;
+  - an `is_lvalue_ok` flag.
+- **The walk is one loop over `Path_elems`.** Each step takes `(current Entity, element)` and gives the next `Entity`. Element kinds: a name, a name with an index, or a name with a range.
+  - On a Scope: look the name up in that scope's table, which holds child scopes, interface instances, sigs, arrs, params and fns. Child scopes are keyed by `name` and by `name[idx]` for generate and instance arrays, and the index is evaluated as a constant.
+  - On a Sig with a struct typespec: the member gives a slice, which composes with any outer slice.
+  - On an Arr with an index: the result is an element Entity (Sig-like, elem width), with the access `acc[idx]` or the container read/write helpers.
+  - On a ClassHandle: the field, arr field, method or param, using the existing class tables.
+  - On a Param: a constant member or select.
+- **Interfaces become scopes.**
+  - `walk_scope` registers interface instances, and interface arrays as `name[i]`, as Scope entities.
+  - An interface *port* is a scope alias: resolving the port name yields the connected instance's Scope. The frontend records the actual through `iface_ports_` and `Low_conn`/`High_conn`.
+  - The flattened `port.member` signals the frontend creates are kept as a fallback until aliasing is complete.
+  - A modport restricts which members are visible. Visibility only: it changes no storage.
+- **Consumers.** `self` (width), `gen` (rvalue), `parse_lv` (lvalue), `gen_cls_expr`, `is_str_expr`/`gen_str_expr`, `gen_method_call_expr`, `resolve_arr_expr` and `gen_base_value` all call `resolve_path` and switch on the Entity. The old helpers become thin wrappers, then get deleted.
+- **Frontend changes.**
+  1. Flatten interface header ports and parameters into the per-port expansion, as `a.clk`, matching the data members.
+  2. Emit `Interfaces` (instance list) on module instances, if not already present. This lets codegen register them as scopes.
+
+**Order (each step is a full regression and a commit).**
+- **1a.** Introduce `Entity`/`Resolved`/`resolve_path`, covering exactly today's behaviour: route `resolve_hier`/`resolve_cls_hier` through it. There should be no pass delta.
+- **1b.** Make lvalues symmetric: `parse_lv` uses `resolve_path` and accepts Arr, class and param where legal.
+- **1c.** Generate- and instance-array indices in path elements.
+- **1d.** Interface instances as scopes, interface ports as aliases, interface header ports and parameters.
+- **1e.** Mid-path Arr and class steps (`s.arr[i].f`, `obj.q[0]`), and select bases on Arr.
+
+Each step comes with a ctest repro in `native/compiler` tests.
+
+### Phase 2 — Wrong-result correctness (~117)
+Group Phase-0 failing lines by operation (signed shift/`**`, real rounding/conversion, `%p`/format,
+string↔bit conversion, wildcard `inside`, struct defaults, time/delay). Fix per operation in
+runtime/codegen with a unit repro.
+
+### Phase 3 — Classes & containers (~60)
+Parameterized-class specialization (one C++ class per specialization), array methods with `with`
+clauses, streaming operators, container element types (string/class/wide), segfaults (debug build).
+
+### Phase 4 — Randomize & constraints (83)
+Design note first: constraint IR from UHDM, solver strategy (range propagation + bounded search with
+backtracking; `randc` permutation; `dist`; `solve…before`; `inside`; implication/if-else; array
+`foreach`/`size`/reductions; `rand_mode`/`constraint_mode`; `pre/post_randomize`; `std::randomize`
+with `with`). Implement as a runtime library in `velosim_verilated.hpp`, codegen emits constraint
+lambdas.
+
+### Phase 5 — Long tail
+Parse/preprocessor gaps, SVA clocking/sampled functions, gate/UDP primitives, unknown-module
+elaboration, timeouts.
+
+## Status log
+
+- 2026-12-10 r20: 658 PASS. Plan written. Phase 0 started.
+- 2026-12-10 r21: Phase 0 location reporting exposed a codegen bug. `$stop` and `$fatal` set flags but did **not** halt the
+  running process, so statements after a failing check still ran and the test still printed `*-* All Finished *-*`.
+  144 of the 658 "passes" were false: a `$stop` fired at runtime and was ignored.
+  Fix: `$stop`/`$fatal` now print the Verilator-format location, flush, and `std::exit(1)`.
+  The true baseline is set by r22, and the baseline table above should be read with that correction.
+
+## Push log
+
+- (none yet)

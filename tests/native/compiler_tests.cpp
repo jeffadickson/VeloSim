@@ -288,7 +288,31 @@ endmodule
     CHECK(contains(r.header_source, "std::map<int64_t,"), "assoc array emits std::map");
 }
 
+// Phase 1 (unified name resolution) guard: every form here must emit with no codegen errors.
+void name_resolution() {
+    auto ok = [](const char* src, const char* top, const char* what) {
+        auto r = emit_text(src, top);
+        std::string e; for (const auto& m : r.errors) e += m + "; ";
+        if (!r.ok()) std::cerr << "  " << what << ": " << e << "\n";
+        CHECK(r.ok(), what);
+    };
+    ok("module sub #(parameter int W = 4)(input logic [W-1:0] a, output logic [W-1:0] y); assign y = a; endmodule\n"
+       "module t; logic [3:0] a, y; sub #(.W(4)) u(.a(a), .y(y)); initial begin a = 1; #1 if (u.W != 4) $stop; end endmodule\n",
+       "t", "inst.PARAM hierarchical parameter");
+    ok("module t; typedef struct packed { logic [3:0] hi; logic [3:0] lo; } s_t; s_t s;\n"
+       "  initial begin s.hi = 4'h3; s.lo = 4'h5; if (s.hi != 3) $stop; end endmodule\n",
+       "t", "packed struct member read/write");
+    ok("class C; int a[4]; endclass\n"
+       "module t; C c; initial begin c = new; c.a[1] = 7; if (c.a[1] != 7) $stop; end endmodule\n",
+       "t", "class handle unpacked-array field");
+    ok("module t; int q[$]; int r[$]; initial begin q.push_back(1); r = q; if (r.size() != 1) $stop; end endmodule\n",
+       "t", "whole-queue assignment");
+    ok("module t; int a[2][3]; initial begin a = '{default: 0}; a[1][2] = 5; if (a[1][2] != 5) $stop; end endmodule\n",
+       "t", "default pattern on multi-dim static array");
+}
+
 int main() {    counter();
+    name_resolution();
     signed_fir();
     functions_arrays();
     hierarchy();

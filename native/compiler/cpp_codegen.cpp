@@ -3966,11 +3966,22 @@ protected:
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
-                    if (cur_cls_) {
-                        if (nm != "$error") o += fin + I + "std::exit(2);\n";
-                    } else {
+                    if (nm != "$error") {
+                        // Verilator-style location report so a failing check is identifiable (`%Error: file:line: Verilog $stop`)
+                        const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                        std::string loc = s->file.empty() ? std::string("<unknown>") : s->file;
+                        std::string esc;
+                        for (char ch : loc) { if (ch == '%') esc += "%%"; else if (ch == '\\') esc += '/'; else esc += ch; }
+                        o += I + "vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%" + std::string(nm == "$fatal" ? "Fatal" : "Error") + ": " + cstr(esc) + ":" +
+                             std::to_string(s->line_no) + ": Verilog " + nm + "\")}, " + ctx_t + ");\n";
+                    }
+                    // IEEE 1800 / Verilator semantics: `$stop` and `$fatal` halt simulation at once (Verilator exits non-zero);
+                    // statements after them must not run. `$error` only reports.
+                    if (nm != "$error") {
+                        if (!cur_cls_) o += I + "_aborted = true;\n" + I + "_finished = true;\n";
+                        o += fin + I + "std::fflush(stdout);\n" + I + "std::exit(1);\n";
+                    } else if (!cur_cls_) {
                         o += I + "_aborted = true;\n";
-                        if (nm != "$error") o += I + "_finished = true;\n" + fin;
                     }
                     return;
                 }
