@@ -88,10 +88,22 @@ Hard gaps:
 
 Each step comes with a ctest repro in `native/compiler` tests.
 
-### Phase 2 — Wrong-result correctness (~117)
-Group Phase-0 failing lines by operation (signed shift/`**`, real rounding/conversion, `%p`/format,
-string↔bit conversion, wildcard `inside`, struct defaults, time/delay). Fix per operation in
-runtime/codegen with a unit repro.
+### Phase 2 — Wrong-result correctness (~320 runtime aborts after the `$stop` fix)
+Group the Phase-0 failing lines by operation, and fix each operation once in runtime/codegen with a unit repro.
+Groups from the r22 "core" bucket (113 tests, every one located):
+- **4-state X/Z semantics** (~10), e.g. `!1'bx`, `==?`, `$isunknown`, `$countbits(…,'x)`, `casex` with `?`, and `!==` against x.
+  - The runner compiles 2-state. Decide per test: honour `--x-assign`/4-state when the test needs it (`--4state` exists), or make the 2-state X-propagating ops conservative.
+- **Parameters** (~15): named and `defparam` overrides, mintypmax, `$bits` of params, param arrays, param function calls, and implicit string params.
+- **Force/release** (8): `force`/`release` on vars, nets, subnets and multiple drivers.
+- **Alias** (3): the `alias` statement is not implemented.
+- **Enum methods and `$bits`** (5): `next(n)`, `last`, huge enums, and `$bits(enum_t)`.
+- **Functions/tasks** (8): task writes to globals, recursion depth, io order, and hierarchical task calls.
+- **Math** (8): signed `>>>` on based literals, `**` wide, `/` on 106-bit signed, `<<` width, and unsized constants.
+- **Scheduling/order** (6): initial `<=`, double loops, multi-always order, `#0`, and clocked release.
+- **Selects** (5): negative ranges, runtime ranges, and packed-array reverse/write.
+- **Strings** (4): string↔bit conversion, `$bits("")`, and byte-array string assignment.
+- **randsequence/randcase** (4): counts toward Phase 4.
+- **Misc**: unconnected/tie-out ports, `\escaped` identifiers, and `$isunbounded`.
 
 ### Phase 3 — Classes & containers (~60)
 Parameterized-class specialization (one C++ class per specialization), array methods with `with`
@@ -116,6 +128,9 @@ elaboration, timeouts.
   144 of the 658 "passes" were false: a `$stop` fired at runtime and was ignored.
   Fix: `$stop`/`$fatal` now print the Verilator-format location, flush, and `std::exit(1)`.
   The true baseline is set by r22, and the baseline table above should be read with that correction.
+- 2026-12-10 r22: **TRUE BASELINE 513 / 1,112** (504 plus 9 class-method `$stop` compile fixes, verified alone).
+  - Status: RUNTIME_ABORT 310, CODEGEN_ERROR 205, CPP_COMPILE 37, NO_ALL_FINISHED 29, TIMEOUT 7.
+  - Commit f857647. Phase 0 is done; Phase 1 (1a) is next.
 
 ## Push log
 
