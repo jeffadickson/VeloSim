@@ -154,6 +154,8 @@ elaboration, timeouts.
 - 2026-12-10 r33: **540** (+6: t_for_funcbound, t_func_v, t_interface_gen, t_interface_modport_import, t_interface_mp_func,
   t_mem_twoedge). Hierarchical function/task calls `inst.fn()`, `ifc[i].task()` resolve to the Fn in that scope
   (they were silently emitted as 0).
+- 2026-12-10 r34: **541** (+1: t_interface_nest). Nested interface instances flattened through interface ports
+  (`foo.i1.var1`); port aliasing/bindings run after all sibling instances are walked.
 
 ## Push log
 

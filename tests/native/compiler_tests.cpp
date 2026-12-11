@@ -369,6 +369,10 @@ void name_resolution() {
         CHECK(r.ok(), "hierarchical function/task call on an interface instance");
         CHECK(!contains(r.header_source, "(void)(0ULL);"), "inst.task() is not dropped");
     }
+    ok("interface if1; integer var1; endinterface\ninterface if2; if1 i1 (); integer var2; endinterface\n"
+       "module m(if2 foo); initial begin #1; if (foo.i1.var1 != 1) $stop; end endmodule\n"
+       "module t; if2 i2a (); m u(.foo(i2a)); initial i2a.i1.var1 = 1; endmodule\n",
+       "t", "nested interface member through an interface port (foo.i1.var1)");
 }
 
 int main() {    counter();

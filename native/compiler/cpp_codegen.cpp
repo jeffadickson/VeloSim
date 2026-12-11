@@ -901,8 +901,11 @@ protected:
             res_.stats.cont_assigns++;
         }
         for (Node* p : lst(scope, "Process")) add_process(p, scope);
+        for (Node* m : lst(scope, "Modules")) walk_scope(m, scope);
+        // Bindings after every sibling is walked: an interface instance declared after the module that takes it
+        // as a port must exist before that port's members can alias it (Phase 1d).
         for (Node* m : lst(scope, "Modules")) {
-            walk_scope(m, scope);
+            alias_iface_port_members(m, scope);
             add_bindings(m, scope);
         }
         for (Node* gsa : lst(scope, "Gen_scope_arrays")) {
