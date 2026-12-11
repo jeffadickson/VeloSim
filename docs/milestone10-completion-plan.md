@@ -146,7 +146,9 @@ elaboration, timeouts.
 - 2026-12-10 r29: **525** (+3: t_inst_darray, t_interface_array_parameter_access, t_interface_gen11). Interface-array
   port elements: `port[i].member` resolves via the flattened signal name (longest dotted prefix in resolve_hier),
   `port[i].PARAM` folds in the frontend.
+- 2026-12-10 r30: **527** (+2: t_interface_gen2, t_interface_gen3). `ifc_inst.modport.member` paths; interface
+  members inside `generate` regions flattened through interface ports.
 
 ## Push log
 
-- (none yet)
+- 2026-12-10 19:58: first push, both repos (VeloSim feat/schematic-net11, velosim-frontend main), at r30 = 527.

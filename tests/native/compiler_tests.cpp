@@ -345,6 +345,13 @@ void name_resolution() {
        "module m(ifc a[1:0]); initial begin a[0].v = 1; if (a[1].P != 3) $stop; if (a[0].v != 1) $stop; end endmodule\n"
        "module t; ifc i[1:0] (); m u(i); endmodule\n",
        "t", "interface-array port element member and parameter (a[0].v, a[1].P)");
+    ok("interface ifc; logic [1:0] v; modport mp(output v); endinterface\n"
+       "module t; ifc i (); initial begin i.v = 2; if ($bits(i.mp.v) != 2) $stop; if (i.mp.v != 2) $stop; end endmodule\n",
+       "t", "modport element in an interface-instance path (i.mp.v)");
+    ok("interface ifc; generate integer g; endgenerate endinterface\n"
+       "module m(ifc a); initial a.g = 5; endmodule\n"
+       "module t; ifc i (); m u(i); endmodule\n",
+       "t", "interface member declared inside a generate region (a.g)");
 }
 
 int main() {    counter();
