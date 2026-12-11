@@ -1,0 +1,53 @@
+[DOCUMENT]
+TITLE: Independent M10 r53 qualification requirements
+
+[REQUIREMENT]
+UID: M10-AUD-001
+STATUS: Draft
+TITLE: Fail-closed oracle
+STATEMENT: >>>
+Accept a simulation only with a fresh artifact, successful compilation, no timeout,
+the specified exit code and exact test-specific stdout and stderr. Keep expected
+negative outcomes distinct from positive simulation outcomes.
+Implementation: tool/Checker.cs. Verification: tests/CheckerTests.cs and
+tests/EvidenceTests.cs; evidence/verification.json records actual scope.
+<<<
+
+[REQUIREMENT]
+UID: M10-AUD-002
+STATUS: Draft
+TITLE: Immutable evidence and complete denominator
+STATEMENT: >>>
+Validate unique eligible identities against attempts; reject missing, duplicate,
+unexpected or corrupt evidence. Preserve every retry in a new root. Stable input
+imports shall hash originals before and after copying. The original denominator
+remains 1112 and no original pass identity shall be inferred from a count.
+Implementation: tool/Program.cs Evidence, Files and Importer. Verification:
+tests/EvidenceTests.cs, source manifest and REPORT.md. Exact original-suite
+qualification remains blocked on missing inputs.
+<<<
+
+[REQUIREMENT]
+UID: M10-AUD-003
+STATUS: Draft
+TITLE: Noninterference
+STATEMENT: >>>
+Use pinned independent checkouts, separate build/output roots and one worker.
+Change only audit/m10-r53 in Git. Never alter production or original suite,
+execute shared cleanup, merge, or push to another branch.
+Verification: evidence/manifest.json and final Git scope/remote checks.
+<<<
+
+[REQUIREMENT]
+UID: M10-AUD-004
+STATUS: Draft
+TITLE: Directed semantic qualification
+STATEMENT: >>>
+Exercise deterministic randomization contracts, termination and assertions,
+path consistency, widths/signs, real rounding, four-state policies, scheduling
+and force/release. Preserve positive controls, deliberately bad evidence,
+generated-code excerpts and unavailable reference-feature limitations.
+Implementation: probes and runner. Verification: evidence/results.jsonl,
+REPORT.md and evidence/excerpts.txt. These finite checks do not prove general
+SystemVerilog conformance or close production requirements.
+<<<

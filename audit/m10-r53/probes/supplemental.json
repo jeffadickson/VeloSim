@@ -1,0 +1,7 @@
+[
+ {"id":"xz_ports","file":"xz_ports.sv","mode":"4state","expected":{"kind":"positive","stdout":"eq=1 neq=1 unk=1\n","stderr":"","exitCode":0,"description":"External observation independent of HDL display"},"issue":"F04","reference":false},
+ {"id":"xselect_ports","file":"xselect_ports.sv","mode":"4state","expected":{"kind":"positive","stdout":"unknown=1\n","stderr":"","exitCode":0,"description":"External unknown-select observation"},"issue":"F04","reference":false},
+ {"id":"unfinished","file":"unfinished.sv","mode":"2state","expected":{"kind":"positive","stdout":"PASS\n","stderr":"","exitCode":0,"description":"Deliberately unfinished test must be rejected by host"},"issue":"MUTATION","reference":false},
+ {"id":"hang","file":"hang.sv","mode":"2state","expected":{"kind":"positive","stdout":"PASS\n","stderr":"","exitCode":0,"description":"Deliberate zero-time hang must time out"},"issue":"MUTATION","reference":false},
+ {"id":"unknown_task","file":"unknown_task.sv","mode":"2state","expected":{"kind":"negative","stdout":"","stderr":"","exitCode":1,"description":"Unknown task must not silently disappear and print PASS; exact diagnostic contract requires follow-up once rejection is implemented"},"issue":"F08"}
+]
