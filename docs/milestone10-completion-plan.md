@@ -151,4 +151,6 @@ elaboration, timeouts.
 
 ## Push log
 
-- 2026-12-10 19:58: first push, both repos (VeloSim feat/schematic-net11, velosim-frontend main), at r30 = 527.
+- 2026-12-10 19:58: first push, VeloSim feat/schematic-net11 (9dbf3ec) at r30 = 527.
+- 2026-12-10 20:12: velosim-frontend main pushed (2fedb9e), after rebasing 28 local commits onto the remote SVA commit
+  6922a0a (clean rebase); ctest 8/8, frontend unit 85/85, r31 = 527 (no delta).
