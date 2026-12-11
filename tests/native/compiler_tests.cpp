@@ -373,6 +373,14 @@ void name_resolution() {
        "module m(if2 foo); initial begin #1; if (foo.i1.var1 != 1) $stop; end endmodule\n"
        "module t; if2 i2a (); m u(.foo(i2a)); initial i2a.i1.var1 = 1; endmodule\n",
        "t", "nested interface member through an interface port (foo.i1.var1)");
+    ok("interface ifc; integer value; modport i(output value); endinterface\n"
+       "module w(ifc.i a, b); always @* begin a.value = 1; b.value = 2; end endmodule\n"
+       "module t; ifc x (), y (); w u(.a(x), .b(y)); endmodule\n",
+       "t", "ANSI port without header inherits the previous interface port type (ifc.i a, b)");
+    ok("interface intf; logic val; endinterface\n"
+       "module m(intf p); logic q; initial q = p.val; endmodule\n"
+       "module t; intf i (); for (genvar g = 0; g < 2; g++) begin : B m u (.p(i)); end endmodule\n",
+       "t", "interface instance connected inside a generate loop is not shadowed by an implicit net");
 }
 
 int main() {    counter();

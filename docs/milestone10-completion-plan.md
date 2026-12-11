@@ -156,6 +156,8 @@ elaboration, timeouts.
   (they were silently emitted as 0).
 - 2026-12-10 r34: **541** (+1: t_interface_nest). Nested interface instances flattened through interface ports
   (`foo.i1.var1`); port aliasing/bindings run after all sibling instances are walked.
+- 2026-12-10 r35: **543** (+2: t_interface_gen8, t_interface_twod). Headerless ANSI ports inherit the previous
+  interface port type; implicit nets no longer shadow enclosing interface instances in generate scopes.
 
 ## Push log
 
