@@ -2364,7 +2364,8 @@ protected:
                 if (nm == "$fopen" || nm == "$fclose" || nm == "$fflush" || nm == "$feof" || nm == "$fgetc" || nm == "$ungetc" || nm == "$ftell" || nm == "$rewind" ||
                     nm == "$frewind" || nm == "$fseek" || nm == "$ferror" || nm == "$fgets" || nm == "$fscanf" || nm == "$sscanf" || nm == "$fread" || nm == "$system" ||
                     nm == "$timeunit" || nm == "$timeprecision" || nm == "$get_initial_random_seed") return {32, true};
-                if (nm == "$shortrealtobits" || nm == "$bitstoshortreal" || nm == "$countbits" ||
+                if (nm == "$bitstoshortreal") return {64, true};
+                if (nm == "$shortrealtobits" || nm == "$countbits" ||
                     nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t" || nm == "$dist_erlang") return {32, true};
                 if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
                     nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
@@ -2456,6 +2457,7 @@ protected:
                 return {a.w, a.s};
             }
             case V::VpiCastOp: {
+                if (is_real_expr(n)) return {64, true};
                 int64_t sz = n->get_field_int("VpiSize");
                 SW a = self(op(0));
                 if (sz > 0) return {static_cast<uint32_t>(sz), a.s};
@@ -2552,7 +2554,7 @@ protected:
             }
             case OT::SysFuncCall: {
                 const std::string nm = n->name();
-                return nm == "$itor" || nm == "$bitstoreal" || nm == "$realtime" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" ||
+                return nm == "$itor" || nm == "$bitstoreal" || nm == "$bitstoshortreal" || nm == "$realtime" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" ||
                        nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" || nm == "$sin" || nm == "$cos" || nm == "$tan" ||
                        nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" || nm == "$hypot" || nm == "$sinh" ||
                        nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh";
@@ -2567,6 +2569,8 @@ protected:
                         return false;
                     case V::VpiConditionOp:
                         return ops.size() == 3 && (is_real_expr(ops[1]) || is_real_expr(ops[2]));
+                    case V::VpiAssignmentOp: case V::VpiPostIncOp: case V::VpiPostDecOp:
+                        return !ops.empty() && is_real_expr(ops[0]);
                     case V::VpiCastOp: {
                         Node* ts = unwrap_ts(ref1(n, "Typespec"));
                         return ts && (ts->object_type() == OT::RealTypespec || ts->object_type() == OT::ShortRealTypespec);
@@ -2597,7 +2601,18 @@ protected:
                         SW sc = self(op(0));
                         return "(" + nz(gen(op(0), sc.w, false), sc.w) + " ? " + gen_real(op(1)) + " : " + gen_real(op(2)) + ")";
                     }
-                    case V::VpiCastOp: return gen_real(op(0));
+                    case V::VpiCastOp: return gen_real(op(0)); // real'(x): convert x by value (its own signedness)
+                    case V::VpiAssignmentOp:
+                    case V::VpiPostIncOp:
+                    case V::VpiPostDecOp: {
+                        // real `r++` / `r = v` used as an expression: run the store, yield the old/new value
+                        const bool post = (t == V::VpiPostIncOp || t == V::VpiPostDecOp);
+                        std::string body;
+                        if (post) body += "const double _old = " + gen_real(op(0)) + ";\n";
+                        gen_assign(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
+                        body += std::string("return ") + (post ? std::string("_old") : gen_real(op(0))) + ";\n";
+                        return "([&]() -> double {\n" + body + "}())";
+                    }
                     default: break;
                 }
             }
@@ -2607,7 +2622,7 @@ protected:
         SW s = self(n);
         const uint32_t w = std::max<uint32_t>(s.w, 1);
         std::string v = gen(n, w, s.s);
-        if (w > 64) v = "(" + v + ").low64()";
+        if (w > 64) return "(" + v + ").to_double(" + (s.s ? "true" : "false") + ")";
         if (s.s) return "static_cast<double>(vsim_sext(static_cast<uint64_t>(" + v + "), " + std::to_string(std::min<uint32_t>(w, 64)) + "))";
         return "static_cast<double>(static_cast<uint64_t>(" + v + "))";
     }
@@ -2634,8 +2649,19 @@ protected:
             default: break;
         }
         if (cmp) return "static_cast<uint64_t>(" + gen_real(op(0)) + " " + cmp + " " + gen_real(op(1)) + ")";
+        if (t == V::VpiCastOp && !is_real_expr(n)) {
+            // integral cast of a real operand rounds (IEEE 1800 6.24.1); then truncate/sign-extend to the cast width
+            SW cw = self(n);
+            std::string v = "static_cast<uint64_t>(static_cast<int64_t>(std::llround(" + gen_real(op(0)) + ")))";
+            return cw.w < 64 ? and_mask(v, cw.w) : v;
+        }
         if (is_real_expr(n)) return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(n) + "))";
         return {};
+    }
+    // `real'(x)` with an integral operand (gen_real_op only fires for real operands).
+    std::string gen_real_cast(Node* n) {
+        if (!n || n->object_type() != OT::Operation || n->get_field_int("VpiOpType") != V::VpiCastOp || !is_real_expr(n)) return {};
+        return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(n) + "))";
     }
 
     bool is_str_expr(Node* n) {
@@ -2976,8 +3002,10 @@ protected:
             if (cv.ok && cv.fill) return const_expr(cv, W, false);
         }
         if (n->object_type() == OT::Operation) {
-            if (W <= 64)
+            if (W <= 64) {
                 if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
+                if (std::string rc = gen_real_cast(n); !rc.empty()) return rc;
+            }
             auto ops = lst(n, "Operands");
             int64_t t = n->get_field_int("VpiOpType");
             auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
@@ -3355,10 +3383,16 @@ protected:
                     }
                     if (fnm == "$itor" && !args.empty()) {
                         SW a = self(args[0]);
-                        return "vsim_rt::sv_itor(vsim_sext(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "), " + std::to_string(std::min<uint32_t>(a.w, 64)) + "))";
+                        return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))";
                     }
                     if (fnm == "$sampled" && !args.empty()) { SW a = self(args[0]); return gen(args[0], a.w, a.s); }
-                    if ((fnm == "$realtobits" || fnm == "$bitstoreal" || fnm == "$shortrealtobits" || fnm == "$bitstoshortreal") && !args.empty()) {
+                    if (fnm == "$shortrealtobits" && !args.empty())
+                        return "static_cast<uint64_t>(std::bit_cast<uint32_t>(static_cast<float>(" + gen_real(args[0]) + ")))";
+                    if (fnm == "$bitstoshortreal" && !args.empty()) {
+                        SW a = self(args[0]);
+                        return "std::bit_cast<uint64_t>(static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(" + to64(gen(args[0], std::max<uint32_t>(a.w, 1), false), std::max<uint32_t>(a.w, 1)) + "))))";
+                    }
+                    if ((fnm == "$realtobits" || fnm == "$bitstoreal") && !args.empty()) {
                         SW a = self(args[0]); return gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
                     }
                     if (fnm == "$countbits" && args.size() >= 2) {
@@ -3511,8 +3545,10 @@ protected:
     }
 
     std::string gen_op_self(Node* n, SW sw) {
-        if (sw.w <= 64)
+        if (sw.w <= 64) {
             if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
+            if (std::string rc = gen_real_cast(n); !rc.empty()) return rc;
+        }
         auto ops = lst(n, "Operands");
         int64_t t = n->get_field_int("VpiOpType");
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
@@ -4237,6 +4273,13 @@ protected:
         if (!lv.concat && lv.sig && !lv.slice && lv.sig->vkind == 1) {
             // real target: convert the RHS by value (IEEE 1800 6.12.1)
             std::string v = "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(rhs) + "))";
+            cur_scope_ = lscope;
+            emit_store(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
+        if (!lv.concat && lv.w > 64 && !lv.slice && lv.sig && is_real_expr(rhs)) {
+            std::string v = ty(lv.w) + "::from_double(" + gen_real(rhs) + ")";
             cur_scope_ = lscope;
             emit_store(lv, v, !blocking, comb, o, in);
             cur_scope_ = save;
@@ -5533,6 +5576,19 @@ template <unsigned Bits> struct Wide {
   static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
   template <class... A> static Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
   uint64_t low64() const { return w[0]; }
+  // value conversion to/from IEEE double (IEEE 1800 6.12): `sgn` reads the vector as two's complement
+  double to_double(bool sgn) const {
+    Wide m = *this; bool neg = sgn && top_bit();
+    if (neg) { uint64_t c = 1; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = ~m.w[i] + c; c = (c && x == 0) ? 1 : 0; m.w[i] = x; } m.norm(); }
+    double d = 0.0; for (unsigned i = Words; i-- > 0;) d = d * 18446744073709551616.0 + static_cast<double>(m.w[i]);
+    return neg ? -d : d;
+  }
+  static Wide from_double(double d) {
+    Wide r; const bool neg = d < 0; double a = neg ? -d : d; a = std::round(a);
+    for (unsigned i = 0; i < Words; ++i) { const double q = std::floor(a / 18446744073709551616.0); r.w[i] = static_cast<uint64_t>(a - q * 18446744073709551616.0); a = q; }
+    if (neg) { uint64_t c = 1; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = ~r.w[i] + c; c = (c && x == 0) ? 1 : 0; r.w[i] = x; } }
+    r.norm(); return r;
+  }
   bool top_bit() const { return (w[(Bits - 1) >> 6] >> ((Bits - 1) & 63)) & 1ULL; }
   uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }
   template <unsigned B2> Wide<B2> resize(bool sign) const {

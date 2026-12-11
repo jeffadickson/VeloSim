@@ -492,6 +492,17 @@ void name_resolution() {
         CHECK(contains(r.header_source, "REAL") || contains(r.header_source, "std::bit_cast<double>"), "real operands are evaluated as doubles");
         CHECK(contains(r.header_source, "(std::bit_cast<double>(static_cast<uint64_t>(0x3ff4000000000000ULL)) * std::bit_cast<double>"), "real multiply is a double multiply on the overridden R = 1.25");
         CHECK(contains(r.header_source, "std::llround("), "real -> int assignment rounds");
+    }
+    {
+        auto r = emit_text("module t; function integer c; input n; real n; c = n; endfunction\n"
+                           "reg signed [47:0] s; reg [95:0] w; real r; int i;\n"
+                           "initial begin r = real'(s); r = real'(w); w = r; r = 1_00_0.0_1; i = integer'(r); r = r++; i = c(2.5); end endmodule\n", "t");
+        CHECK(r.ok(), "real casts, wide conversions, underscore literal, real post-increment");
+        CHECK(contains(r.header_source, "std::bit_cast<double>(static_cast<uint64_t>(static_cast<uint64_t>(a0)))"), "non-ANSI `input n; real n;` types the argument as real");
+        CHECK(contains(r.header_source, "vsim_sext(static_cast<uint64_t>(static_cast<uint64_t>(s0_s)), 48)"), "real'(signed) sign-extends");
+        CHECK(contains(r.header_source, ".to_double(false)") && contains(r.header_source, "::from_double("), "wide <-> real conversions");
+        CHECK(contains(r.header_source, "0x408f40147ae147aeULL"), "1_00_0.0_1 is 1000.01");
+        CHECK(contains(r.header_source, "const double _old = "), "real post-increment yields the old value");
     }}
 int main() {    counter();
     name_resolution();

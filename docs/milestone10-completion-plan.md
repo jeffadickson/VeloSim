@@ -178,6 +178,7 @@ elaboration, timeouts.
 - 2026-12-11 r51: 582, lost t_package_abs/t_randomize_this (real fn args/ret not marked real; is_real_expr probe leaked an unresolved-call error). Fixed, not committed.
 - 2026-12-11 r52: 585 (+4: t_param, t_castdyn, t_inst_pin_realnreal, t_func_real_exprstmt; none lost vs r50). Real values: codegen computes real arithmetic/compare/logical/?: in double, converts on assignment (real<-int by value, int<-real rounds); real fn args/returns; frontend evaluates real params and real #() overrides.
 - 2026-12-11 r53: 586 (+1 t_param_real; none lost). Real parameters/variables reached through instance paths (`mod1.HZ`) are real-typed in expressions.
+- 2026-12-11 r54: 588 (+2: t_func_real_abs, t_math_real_random; none lost). Real: integral casts of reals round; real'(signed) sign-extends; >64-bit <-> real (Wide::to_double/from_double); $itor by value; %W.Pf/e/g width+precision; $shortrealtobits/$bitstoshortreal via float; real r++/assignment-as-expr; frontend: real literals store the parsed value (1_00_0.0_1), non-ANSI `input n; real n;` retypes the argument, real'(..) carries a RealTypespec.
 
 ## Push log
 

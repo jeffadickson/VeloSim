@@ -354,6 +354,16 @@ inline std::string sv_fmt_time(uint64_t now, int width) {
     if (static_cast<int>(r.size()) < mw) r.insert(0, static_cast<size_t>(mw) - r.size(), ' ');
     return r;
 }
+// %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
+inline std::string fmt_real(double dv, char sp, int width, int prec) {
+    std::string spec = "%";
+    if (width > 0) spec += std::to_string(width);
+    if (prec >= 0) spec += "." + std::to_string(prec);
+    spec += sp;
+    char buf[512];
+    std::snprintf(buf, sizeof buf, spec.c_str(), dv);
+    return buf;
+}
 inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) {
     const uint32_t w = a.w ? a.w : 1;
     std::vector<uint64_t> v((w + 63) / 64, 0);
@@ -411,6 +421,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             bool minw = false; int width = 0;
             if (f[c] == '0') { minw = true; ++c; }
             while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
+            int prec = -1;
+            if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = prec * 10 + (f[c] - '0'); ++c; } }
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
             if (sp == 'm') { out += sv_modname(); continue; }
@@ -430,8 +442,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     else { const uint32_t nb = (a.w + 7) / 8; for (uint32_t bI = nb; bI-- > 0;) { uint64_t word = a.k == FmtArg::U ? a.u : a.p[bI / 8]; char ch = static_cast<char>((word >> ((bI % 8) * 8)) & 0xff); if (ch) out += ch; } }
                     break;
                 case 'f': case 'g': case 'e': {
-                    const double dv = std::bit_cast<double>(a.u);
-                    out += (sp == 'f') ? std::format("{:f}", dv) : (sp == 'e') ? std::format("{:e}", dv) : std::format("{:g}", dv);
+                    out += fmt_real(std::bit_cast<double>(a.u), sp, width, prec);
                     break;
                 }
                 default: out += "%"; out += f[c]; break;
@@ -1068,6 +1079,8 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) {
                 minw = (minw < 0 ? 0 : minw) * 10 + (f[++c] - '0');
             }
+            int prec = -1;
+            if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = prec * 10 + (f[++c] - '0'); }
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
             if (sp == 't') { out += sv_timefmt().set ? sv_fmt_time(now, zpad ? 0 : minw) : std::format("{}", now); continue; }
@@ -1093,8 +1106,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
                 else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
                 else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
-                const double dv = std::bit_cast<double>(a.u);
-                out += (sp == 'f') ? std::format("{:f}", dv) : (sp == 'e') ? std::format("{:e}", dv) : std::format("{:g}", dv);
+                out += fmt_real(std::bit_cast<double>(a.u), sp, minw, prec);
             } else {
                 out += std::format("{}", a.u);
             }
