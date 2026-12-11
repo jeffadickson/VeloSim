@@ -74,6 +74,7 @@ struct Arr {
     bool assoc_str_key = false;
     bool elem_is_str = false;
     Cls* elem_cls = nullptr;
+    Node* ets = nullptr; // element typespec (struct/union members of `a[i].f`)
     bool nba = false;
     std::string sv_name;
     int scope_idx = 0;
@@ -615,6 +616,7 @@ protected:
             a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew <= 0 ? 1 : ew, 1, kMaxWidth));
             if (a->ew > 64) any_wide_ = true;
             a->esgn = is_signed_var(elems[0]);
+            a->ets = unwrap_ts(ref1(elems[0], "Typespec"));
             if (elems[0]->object_type() == OT::ClassVar) {
                 a->elem_cls = resolve_class_of_var(elems[0]);
                 any_oop_ = true;
@@ -1333,10 +1335,30 @@ protected:
         Node* param = nullptr;
     };
 
+    // Path elements with nested HierPath prefixes spliced in (`(this.foo).x` -> this, foo, x) and a redundant
+    // leading `this` before `super` dropped (`this.super.m` -> super, m).  Phase 1e.
+    std::vector<Node*> path_elems(Node* hp) {
+        std::vector<Node*> out;
+        auto raw = lst(hp, "Path_elems");
+        for (size_t i = 0; i < raw.size(); ++i) {
+            Node* e = raw[i];
+            if (i == 0 && e && e->object_type() == OT::HierPath) {
+                auto inner = path_elems(e);
+                out.insert(out.end(), inner.begin(), inner.end());
+            } else {
+                out.push_back(e);
+            }
+        }
+        if (out.size() >= 2 && out[0] && out[1] && out[0]->object_type() == OT::RefObj && out[0]->name() == "this" &&
+            out[1]->object_type() == OT::RefObj && out[1]->name() == "super")
+            out.erase(out.begin());
+        return out;
+    }
+
     // Resolves `sub.sub2.sig.member...` across module/generate hierarchy and packed structs/unions.
     Slice resolve_hier(Node* hp) {
         Slice s;
-        auto elems = lst(hp, "Path_elems");
+        auto elems = path_elems(hp);
         if (elems.empty()) return s;
         size_t start_i = 1;
         Ref root = resolve_ref(elems[0]);
@@ -1379,7 +1401,10 @@ protected:
                 if (!ok) ok = try_walk(top_node_, 0);
             }
             if (!ok) {
-                err("unsupported hierarchical reference '" + hp->name() + "'");
+                std::string nm = hp->name();
+                if (nm.empty())
+                    for (Node* e : elems) nm += (nm.empty() ? "" : ".") + (e->name().empty() ? "<" + std::string(e->class_name()) + ">" : e->name());
+                err("unsupported hierarchical reference '" + nm + "' at line " + std::to_string(hp->line_no));
                 return s;
             }
         }
@@ -1460,7 +1485,7 @@ protected:
                 return nullptr;
             }
             case OT::HierPath: {
-                auto elems = lst(n, "Path_elems");
+                auto elems = path_elems(n);
                 if (elems.size() < 2) return nullptr;
                 Cls* c = infer_cls(elems[0]);
                 for (size_t i = 1; c && i < elems.size(); ++i) {
@@ -1505,6 +1530,17 @@ protected:
         bool slice_sgn = false;
     };
 
+    // True if a struct/union typespec contains a string member at any depth (no bit-level layout).
+    bool ts_has_string(Node* ts, int depth = 0) {
+        ts = unwrap_ts(ts);
+        if (!ts || depth > 16) return false;
+        if (ts->object_type() == OT::StringTypespec) return true;
+        if (ts->object_type() != OT::StructTypespec && ts->object_type() != OT::UnionTypespec) return false;
+        for (Node* m : lst(ts, "Members"))
+            if (ts_has_string(m->get_field_ref("Typespec"), depth + 1)) return true;
+        return false;
+    }
+
     // Resolve the remaining path elems `rest[0..]` as struct members of typespec `ts`; returns false if not a struct.
     bool struct_slice(Node* ts, std::span<Node* const> rest, uint32_t& lo, uint32_t& w, bool& sgn) {
         lo = 0; sgn = false;
@@ -1541,9 +1577,11 @@ protected:
     // ---------------- unified path resolution (Phase 1) ----------------
     // One entry point for every HierPath consumer (width, rvalue, lvalue). Each kind says what the path landed on;
     // later Phase-1 steps extend the walk (generate/instance indices, interfaces, mid-path arrays/classes) here only.
-    enum class RK { None, ClsSlice, ClsField, ClsZeroMethod, ClsQuery, ClsArr, SigSlice, Param };
+    enum class RK { None, ClsSlice, ClsField, ClsZeroMethod, ClsQuery, ClsArr, SigSlice, Param, ArrElemSlice };
     struct Resolved {
         RK kind = RK::None;
+        Arr* arr = nullptr;    // ArrElemSlice: `a[i].f` -> bits [sl.lo +: sl.w] of element a[i]
+        Node* sel = nullptr;   // ArrElemSlice: the BitSelect `a[i]`
         ClsAccess ca;   // ClsSlice / ClsField / ClsZeroMethod / ClsQuery / ClsArr
         Slice sl;       // SigSlice / Param
         bool ok() const { return kind != RK::None; }
@@ -1554,7 +1592,7 @@ protected:
                 case RK::ClsField: return {ca.field_sig->w, ca.field_sig->sgn};
                 case RK::ClsZeroMethod: return {ca.zero_method->rw, ca.zero_method->rsgn};
                 case RK::ClsQuery: return {ca.query_w, false};
-                case RK::SigSlice: case RK::Param: return {sl.w, sl.sgn};
+                case RK::SigSlice: case RK::Param: case RK::ArrElemSlice: return {sl.w, sl.sgn};
                 default: return {1, false};
             }
         }
@@ -1571,6 +1609,18 @@ protected:
             else if (ca.field_arr) r.kind = RK::ClsArr;
             if (r.kind != RK::None) return r;
         }
+        // `a[i].f.g` on an unpacked array of packed/unpacked structs (Phase 1e).
+        if (auto elems = path_elems(hp); elems.size() >= 2 && elems[0]->object_type() == OT::BitSelect) {
+            Ref b = base_of(elems[0]);
+            if (b.arr && b.arr->ets && !b.arr->elem_is_str && !b.arr->elem_cls && !ts_has_string(b.arr->ets)) {
+                uint32_t lo = 0, w = 0; bool sg = false;
+                if (struct_slice(b.arr->ets, std::span<Node* const>(elems).subspan(1), lo, w, sg)) {
+                    r.kind = RK::ArrElemSlice; r.arr = b.arr; r.sel = elems[0];
+                    r.sl.ok = true; r.sl.lo = lo; r.sl.w = w; r.sl.sgn = sg;
+                    return r;
+                }
+            }
+        }
         if (quiet) return r;
         Slice s = resolve_hier(hp);
         if (!s.ok) return r;
@@ -1581,7 +1631,7 @@ protected:
 
     ClsAccess resolve_cls_hier(Node* n) {
         ClsAccess out;
-        auto elems = lst(n, "Path_elems");
+        auto elems = path_elems(n);
         if (elems.size() < 2) return out;
         // Parenthesis-free container or string zero-arg method calls (`a.size`, `foo.or`, `s.len`)
         if (elems.size() == 2) {
@@ -2671,6 +2721,8 @@ protected:
                         return const_expr(parse_const(rp.sl.param), sw.w, false);
                     case RK::SigSlice:
                         return slice_read(rd(rp.sl.sig), rp.sl.sig->w, std::to_string(rp.sl.lo), rp.sl.w);
+                    case RK::ArrElemSlice:
+                        return slice_read(gen(rp.sel, rp.arr->ew, false), rp.arr->ew, std::to_string(rp.sl.lo), rp.sl.w);
                     default:
                         return zeroc(sw.w);
                 }
@@ -2688,9 +2740,9 @@ protected:
                         return compat() ? ("vsim_rt::sv_str_to_u64(" + sr + ")") : "0ULL";
                     }
                     if (b.arr->akind == 1 || b.arr->akind == 2)
-                        return "static_cast<uint64_t>(vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + "))";
+                        return b.arr->ew > 64 ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + "))");
                     if (b.arr->akind == 3)
-                        return "static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))";
+                        return b.arr->ew > 64 ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))");
                     return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 if (b.sig && b.sig->vkind == 2)  // s[i] on a string: byte at index i
@@ -3271,6 +3323,14 @@ protected:
             }
             case OT::HierPath: {
                 Resolved rp = resolve_path(n);
+                if (rp.kind == RK::ArrElemSlice) {
+                    lv.arr = rp.arr;
+                    lv.idx = as_i64(ref1(rp.sel, "VpiIndex"));
+                    lv.slice = true;
+                    lv.lo = std::to_string(rp.sl.lo);
+                    lv.w = rp.sl.w;
+                    return lv;
+                }
                 if (rp.kind != RK::SigSlice) return lv;
                 const Slice& s = rp.sl;
                 lv.sig = s.sig;

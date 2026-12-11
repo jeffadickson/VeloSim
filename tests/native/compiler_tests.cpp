@@ -313,6 +313,16 @@ void name_resolution() {
        "module t; for (genvar g = 1; g < 3; ++g) begin : gblk sub #(.IN(g)) u (); end\n"
        "  initial begin t.gblk[1].u.v = 4'h1; if (t.gblk[2].u.IN != 2) $stop; if (gblk[1].u.v != 1) $stop; end endmodule\n",
        "t", "generate-array index in hierarchical path");
+    ok("module t; typedef struct { int a; logic [7:0] b; } e_t; e_t arr[2];\n"
+       "  initial begin arr[1].a = 3; arr[0].b = 8'h5; if (arr[1].a != 3 || arr[0].b != 5) $stop; end endmodule\n",
+       "t", "member of unpacked struct array element");
+    ok("class Foo; int x[3]; endclass\n"
+       "class Bar; Foo foo; function new; foo = new; endfunction function void f; this.foo.x[1] = 2; if (this.foo.x[1] != 2) $stop; endfunction endclass\n"
+       "module t; initial begin automatic Bar b = new; b.f; end endmodule\n",
+       "t", "nested HierPath prefix (this.foo.x)");
+    ok("class B; int m; endclass class C extends B; function void f; this.super.m = 1; if (super.m != 1) $stop; endfunction endclass\n"
+       "module t; initial begin automatic C c = new; c.f; end endmodule\n",
+       "t", "this.super.member");
 }
 
 int main() {    counter();

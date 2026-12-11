@@ -135,6 +135,9 @@ elaboration, timeouts.
 - 2026-12-10 r24: **517** (+4). Phase 1c: frontend keeps constant indices on loop-generate block names in dotted paths
   (`ScopeContext::gen_arrays`), so `t.gblk[1].u.IN` resolves to the indexed GenScope.
   t_gen_for_overlap, t_gen_forif, t_gen_intdot and t_genfor_hier pass alone.
+- 2026-12-10 r25: **519** (+2: t_foreach_nested, t_select_crazy). Phase 1e (part): `a[i].f` member of an
+  unpacked struct-array element (`Arr::ets`, `RK::ArrElemSlice`), nested HierPath prefixes and `this.super.m`
+  (`path_elems`), and the "unsupported hierarchical reference" error now names the path elements and line.
 
 ## Push log
 
