@@ -5446,6 +5446,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         for (auto& a : arrs_)
             if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
         o += "    init_var_values();\n";
+        // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
+        // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
+        // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
+        o += "    init_static();\n";
+        for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         for (auto& it : items_)
             if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
         o += "    init_static();\n";

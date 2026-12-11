@@ -164,6 +164,7 @@ elaboration, timeouts.
   module's own interface port.
 - 2026-12-11 r38: **545** (+1: t_interface_modport_hier). Interface-array elements get their header-port
   connections (`bus_if b[2] (clk)`).
+- 2026-12-11 r39: **548** (+3: t_interface_array_nocolon, t_inline_varxref_inlineddots, t_opt_assemble_cellarray). Module instance arrays elaborate per element (`subs[k]`), array-width actuals sliced per element (23.3.3.5); initial blocks now run after constant drivers/comb settle. No losses vs r38.
 
 ## Push log
 

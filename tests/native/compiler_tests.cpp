@@ -394,6 +394,16 @@ void name_resolution() {
         CHECK(r.ok(), "interface array with header port connection");
         CHECK(contains(r.header_source, "_clk = static_cast<uint8_t>(static_cast<uint64_t>(clk));"), "interface-array elements get their header port bound");
     }
+    ok("module sub(input logic x); logic internal; assign internal = x; endmodule\n"
+       "module t; wire [2:0] X = 3'b011; sub subs[3] (.x(X)); sub b[1:3] (.x(1'b1));\n"
+       "  initial begin if (subs[0].x !== 1'b0) $stop; if (subs[2].internal !== 1'b1) $stop; if (b[3].x !== 1'b1) $stop; end endmodule\n",
+       "t", "module instance arrays: per-element scopes, sliced and broadcast port actuals");
+    {
+        auto r = emit_text("module sub(input logic x); endmodule\n"
+                           "module t; wire [2:0] X = 3'b011; sub subs[3] (.x(X)); endmodule\n", "t");
+        CHECK(r.ok(), "module instance array");
+        CHECK(contains(r.header_source, ">> 2) & 1ULL"), "instance subs[0] gets X[2] (leftmost element takes the MSB slice)");
+    }
 }
 
 int main() {    counter();
