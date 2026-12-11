@@ -167,6 +167,7 @@ elaboration, timeouts.
 - 2026-12-11 r39: **548** (+3: t_interface_array_nocolon, t_inline_varxref_inlineddots, t_opt_assemble_cellarray). Module instance arrays elaborate per element (`subs[k]`), array-width actuals sliced per element (23.3.3.5); initial blocks now run after constant drivers/comb settle. No losses vs r38.
 - 2026-12-11 r40: **549** (+1: t_interface_ar3). Array-range actuals (`iinst[0:1]`, `primsig[2:0]`) split per instance element; t_inst_array_connect/t_inst_array_struct/t_inst_slice moved CODEGEN -> RUNTIME. No losses (3 clang OOM CPP_COMPILE flakes rerun clean).
 - 2026-12-11 r41: **551** (+2: t_inst_array_connect, t_inst_array_struct). Unpacked-array concatenation keeps nested items as elements; array actuals pair with instance elements by declared position. No losses vs r40.
+- 2026-12-11 r42: **553** (+2: t_inst_slice, t_type_match). Whole-array copies record reads/writes (continuous array-port copies are comb, not one-shot static); procedural '{..} on descending arrays fills the left index first. No losses vs r41.
 
 ## Push log
 

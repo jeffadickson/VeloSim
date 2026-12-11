@@ -3767,6 +3767,7 @@ protected:
                     return;
                 }
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == la->akind) {
+                    if (cur_rw_) { cur_rw_->reads.insert(ra->id); cur_rw_->writes.insert(la->id); }
                     o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
                     cur_scope_ = save;
                     return;
@@ -3858,6 +3859,8 @@ protected:
                 }
             } else {
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == 0 && ra->depth == la->depth) {
+                    // whole-array copy (`o = sub.o`): record both sides so a continuous copy is comb, not static
+                    if (cur_rw_) { cur_rw_->reads.insert(ra->id); cur_rw_->writes.insert(la->id); }
                     o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
                     cur_scope_ = save;
                     return;
@@ -3875,16 +3878,21 @@ protected:
                 if (rhs && rhs->object_type() == OT::Operation &&
                     (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                     auto ops = lst(rhs, "Operands");
+                    if (cur_rw_) cur_rw_->writes.insert(la->id);
                     for (size_t idx_i = 0; idx_i < ops.size() && static_cast<int64_t>(idx_i) < la->depth; ++idx_i) {
+                        // items run left to right in declared order: `a[3:0] = '{w,x,y,z}` puts w in a[3] (storage slot 3)
+                        const std::string slot = std::to_string(la->left >= la->right && la->left != la->right
+                                                                    ? la->depth - 1 - static_cast<int64_t>(idx_i)
+                                                                    : static_cast<int64_t>(idx_i));
                         if (la->elem_is_str) {
-                            o += I + ac + "[" + std::to_string(idx_i) + "] = " + gen_str_expr(ops[idx_i]) + ";\n";
+                            o += I + ac + "[" + slot + "] = " + gen_str_expr(ops[idx_i]) + ";\n";
                         } else if (la->elem_cls) {
-                            o += I + ac + "[" + std::to_string(idx_i) + "] = " + gen_cls_expr(ops[idx_i], la->elem_cls) + ";\n";
+                            o += I + ac + "[" + slot + "] = " + gen_cls_expr(ops[idx_i], la->elem_cls) + ";\n";
                         } else {
                             SW rs = self(ops[idx_i]);
                             uint32_t W = std::max(la->ew, rs.w);
                             std::string ev = fit(gen(ops[idx_i], W, rs.s), W, false, la->ew);
-                            o += I + ac + "[" + std::to_string(idx_i) + "] = " + (la->ew > 64 ? ev : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + ev + ")")) + ";\n";
+                            o += I + ac + "[" + slot + "] = " + (la->ew > 64 ? ev : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + ev + ")")) + ";\n";
                         }
                     }
                     cur_scope_ = save;

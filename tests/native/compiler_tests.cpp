@@ -418,8 +418,24 @@ void name_resolution() {
        "module t; wire [7:0] v1[0:1]; wire [7:0] v2[1:0]; wire [3:0] in = 4'b1101;\n"
        "  c u1[1:0] (.i(in), .o(v1)); c u2[1:0] (.i(in), .o(v2));\n"
        "  initial begin #1; if (v1[0] != 8'd3 || v1[1] != 8'd1) $stop; if (v2[1] != 8'd3 || v2[0] != 8'd1) $stop; end endmodule\n",
-       "t", "instance-array elements pair with array actual elements by declared position (ascending and descending)");}
-
+       "t", "instance-array elements pair with array actual elements by declared position (ascending and descending)");
+    ok("module t; logic [1:0] a[3:0]; logic [1:0] u[0:3];\n"
+       "  initial begin a = '{2'h0, 2'h1, 2'h2, 2'h3}; u = '{2'h0, 2'h1, 2'h2, 2'h3};\n"
+       "    if (a[3] != 2'h0 || a[0] != 2'h3) $stop; if (u[0] != 2'h0 || u[3] != 2'h3) $stop; end endmodule\n",
+       "t", "procedural '{..} on a descending array fills the left (high) index first");    {
+        auto r = emit_text("module t; logic [1:0] a[3:0]; initial a = '{2'h0, 2'h1, 2'h2, 2'h3}; endmodule\n", "t");
+        CHECK(r.ok(), "pattern assignment to a descending array");
+        CHECK(contains(r.header_source, "a0_a[3] = static_cast<uint8_t>(0x0ULL);") && contains(r.header_source, "a0_a[0] = static_cast<uint8_t>(0x3ULL);"),
+              "a[3:0] = '{0,1,2,3} puts the first item in a[3]");
+    }
+    {
+        auto r = emit_text("module s(input logic [1:0] a, output logic [1:0] o); assign o = a; endmodule\n"
+                           "module m(output logic [1:0] o[1:0]); logic [1:0] a[1:0]; s u[1:0] (.a(a), .o(o)); endmodule\n"
+                           "module t; logic [1:0] o[1:0]; m x (.o(o)); endmodule\n", "t");
+        CHECK(r.ok(), "array output port through an instance array");
+        CHECK(!contains(r.header_source, "void init_static() {\n    a0_o = "), "whole-array port copy is combinational, not a one-time static init");
+    }
+}
 int main() {    counter();
     name_resolution();
     signed_fir();
