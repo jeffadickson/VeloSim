@@ -162,9 +162,12 @@ elaboration, timeouts.
   Downward paths through instance interface ports (`x.u.bus.data`, `a.bus[1].data`): constant-indexed path elements
   walk as `name[k]` (scope_elem_name), `(inst.port)[k]` prefixes are spliced; implicit nets no longer shadow a
   module's own interface port.
+- 2026-12-11 r38: **545** (+1: t_interface_modport_hier). Interface-array elements get their header-port
+  connections (`bus_if b[2] (clk)`).
 
 ## Push log
 
 - 2026-12-10 19:58: first push, VeloSim feat/schematic-net11 (9dbf3ec) at r30 = 527.
 - 2026-12-10 20:12: velosim-frontend main pushed (2fedb9e), after rebasing 28 local commits onto the remote SVA commit
   6922a0a (clean rebase); ctest 8/8, frontend unit 85/85, r31 = 527 (no delta).
+- 2026-12-11 01:57: both repos pushed at r38 = 545 (VeloSim feat/schematic-net11, velosim-frontend main).

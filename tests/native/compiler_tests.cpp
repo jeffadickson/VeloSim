@@ -388,6 +388,12 @@ void name_resolution() {
        "module t; bus_if b (); l0 x (b); bus_if ba[2] (); am a (ba);\n"
        "  initial begin #1; if (x.bus.data != 8'h5A) $stop; if (x.u.bus.data != 8'h5A) $stop; if (a.bus[1].data != 8'hA1) $stop; end endmodule\n",
        "t", "downward paths through instance interface ports (x.u.bus.data, a.bus[1].data)");
+    {
+        auto r = emit_text("interface bus_if(input logic clk); logic [7:0] data; endinterface\n"
+                           "module t(input logic clk); bus_if ba[2] (clk); endmodule\n", "t");
+        CHECK(r.ok(), "interface array with header port connection");
+        CHECK(contains(r.header_source, "_clk = static_cast<uint8_t>(static_cast<uint64_t>(clk));"), "interface-array elements get their header port bound");
+    }
 }
 
 int main() {    counter();
