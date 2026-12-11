@@ -451,6 +451,14 @@ void name_resolution() {
         CHECK(r.ok(), "array methods: bare q.sort, queue-valued min/max, assoc sum");
         CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end())"), "parenthesis-free method call statement q.sort;");
         CHECK(contains(r.header_source, "if (_h) a1_qv.push_back("), "qv = q.min returns a queue (empty for an empty source)");
+    }    {
+        auto r = emit_text("module t; int q[$]; int qv[$]; int qi[$]; int s;\n"
+                           "  initial begin q.sort with (item == 2); q.rsort(x) with (10 - x); s = q.sum with (item * 2);\n"
+                           "    qv = q.find with (item > 1); qi = q.find_last_index with (item == 2); qv = q.map(x) with (x + x.index);\n"
+                           "    qv = q.max with (-item); end endmodule\n", "t");
+        CHECK(r.ok(), "array methods with `with` clauses (sort/rsort/sum/find*/map/max, it.index)");
+        CHECK(contains(r.header_source, "std::stable_sort(a0_q.begin(), a0_q.end()"), "q.sort with (...) sorts by the key");
+        CHECK(contains(r.header_source, "const uint64_t _wp = static_cast<uint64_t>(_p);"), "it.index binds the element position");
     }
     {
         auto r = emit_text("module s(input logic [1:0] a, output logic [1:0] o); assign o = a; endmodule\n"

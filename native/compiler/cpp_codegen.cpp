@@ -1953,6 +1953,60 @@ protected:
         return "";
     }
 
+    // `arr.m with (e)`: the iterator variable (a var whose parent is the call, referenced from `e`) becomes a local Sig named `_wi`,
+    // bound per element; returns the C++ expression for `e` in terms of `_wi` (an lvalue of the element value).
+    // `key_w` / `key_s` receive the width/signedness of `e`.
+    bool with_iter_expr(Node* call, std::string& code, uint32_t& key_w, bool& key_s) {
+        Node* we = ref1(call, "With");
+        if (!we) return false;
+        Node* iv = nullptr;
+        std::function<void(Node*, int)> find_it = [&](Node* x, int d) {
+            if (!x || iv || d > 64) return;
+            if (x->object_type() == OT::RefObj) {
+                if (Node* ag = x->get_field_ref("Actual_group"); ag && ag->parent == call) { iv = ag; return; }
+            }
+            if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) find_it(y, d + 1);
+            for (const char* fld : {"VpiIndex", "Left_range", "Right_range", "Prefix"}) find_it(ref1(x, fld), d + 1);
+            for (Node* y : lst(x, "Tf_call_args")) find_it(y, d + 1);
+        };
+        // bind every hidden var of this call: `<it>.index` -> _wp (position), the iterator -> _wi (value)
+        std::function<void(Node*, int)> bind_all = [&](Node* x, int d) {
+            if (!x || d > 64) return;
+            if (x->object_type() == OT::RefObj) {
+                if (Node* ag = x->get_field_ref("Actual_group"); ag && ag->parent == call && !sig_by_node_.count(ag)) {
+                    const bool is_ix = ag->name().size() > 6 && ag->name().ends_with(".index");
+                    int64_t sz = ag->get_field_int("VpiSize");
+                    if (sz <= 0 || sz > 64) sz = 64;
+                    Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
+                    s->cpp = is_ix ? "_wp" : "_wi";
+                }
+            }
+            if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) bind_all(y, d + 1);
+            for (const char* fld : {"VpiIndex", "Left_range", "Right_range", "Prefix", "VpiCondition"}) bind_all(ref1(x, fld), d + 1);
+            for (Node* y : lst(x, "Tf_call_args")) bind_all(y, d + 1);
+        };
+        bind_all(we, 0);
+        find_it(we, 0);
+        if (!iv) {
+            SW sw0 = self(we);
+            key_w = sw0.w; key_s = sw0.s; code = gen(we, sw0.w, sw0.s);
+            return true;
+        }
+        Sig* is = nullptr;
+        if (auto it = sig_by_node_.find(iv); it != sig_by_node_.end()) is = it->second;
+        else {
+            int64_t sz = iv->get_field_int("VpiSize");
+            if (sz <= 0 || sz > 64) sz = 64;
+            is = new_sig(iv, "_wi", static_cast<uint32_t>(sz), is_signed_var(iv), true);
+        }
+        is->cpp = "_wi";
+        SW sw = self(we);
+        key_w = sw.w;
+        key_s = sw.s;
+        code = gen(we, sw.w, sw.s);
+        return true;
+    }
+
     std::string gen_method_call_expr(Node* n) {
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
@@ -2042,6 +2096,33 @@ protected:
         // 2. Dynamic / Queue / Assoc array methods
         if (Arr* a = resolve_arr_expr(pfx)) {
             std::string ac = arr_expr_cpp(pfx);
+            // `with` forms (IEEE 1800 7.12): sort/rsort by key, reductions over the key
+            if (ref1(n, "With") && !a->elem_is_str && !a->elem_cls) {
+                std::string kx; uint32_t kw = 64; bool ks = false;
+                if (with_iter_expr(n, kx, kw, ks)) {
+                    const std::string et = "uint64_t";
+                    const std::string key = ks && kw < 64 ? "vsim_sext(static_cast<uint64_t>(" + kx + "), " + std::to_string(kw) + ")"
+                                          : ks ? "static_cast<int64_t>(" + kx + ")" : "static_cast<uint64_t>(" + kx + ")";
+                    const std::string kt = ks ? "int64_t" : "uint64_t";
+                    auto keyfn = "[&](uint64_t _wi) -> " + kt + " { (void)_wi; const uint64_t _wp = 0; (void)_wp; return " + key + "; }";
+                    if (mname == "sort" || mname == "rsort") {
+                        const std::string cmp = mname == "sort" ? "<" : ">";
+                        return "[&]{ auto _kf = " + keyfn + "; std::stable_sort(" + ac + ".begin(), " + ac +
+                               ".end(), [&](const auto& _a, const auto& _b) { return _kf(vsim_seq_val(_a)) " + cmp + " _kf(vsim_seq_val(_b)); }); return 0ULL; }()";
+                    }
+                    const uint64_t m = kw >= 64 ? ~0ULL : ((1ULL << kw) - 1ULL);
+                    const std::string ms = std::to_string(m) + "ULL";
+                    auto red = [&](const std::string& init, const std::string& op) {
+                        return "[&]{ auto _kf = " + keyfn + "; uint64_t _r = " + init + "; for (const auto& _x : " + ac +
+                               ") { const uint64_t _k = static_cast<uint64_t>(_kf(vsim_seq_val(_x))); _r = " + op + "; } return _r & " + ms + "; }()";
+                    };
+                    if (mname == "sum") return red("0ULL", "_r + _k");
+                    if (mname == "product") return "(" + ac + ".empty() ? 0ULL : " + red("1ULL", "_r * _k") + ")";
+                    if (mname == "or") return red("0ULL", "_r | _k");
+                    if (mname == "and") return "(" + ac + ".empty() ? 0ULL : " + red("~0ULL", "_r & _k") + ")";
+                    if (mname == "xor") return red("0ULL", "_r ^ _k");
+                }
+            }
             if (mname == "size" || mname == "num") {
                 if (a->akind == 0) return std::to_string(a->depth) + "ULL";
                 return "static_cast<uint64_t>(" + ac + ".size())";
@@ -3803,6 +3884,44 @@ protected:
                     else if (rhs->object_type() == OT::HierPath) {
                         auto he = lst(rhs, "Path_elems");
                         if (he.size() == 2) { mp = he[0]; mn = he[1]->name(); }
+                    }
+                    // `r = q.find* with (e)` / `r = q.min|max|unique with (e)` (IEEE 1800 7.12.1-7.12.3): build the
+                    // result queue by walking the source; `with` binds the iterator per element. Index forms yield
+                    // positions (the key for an associative array).
+                    if (mp && rhs->object_type() == OT::MethodFuncCall && ref1(rhs, "With") && resolve_arr_expr(mp)) {
+                        static const std::set<std::string> kQ = {"find", "find_index", "find_first", "find_first_index",
+                                                                  "find_last", "find_last_index", "min", "max", "unique", "unique_index", "map"};
+                        Arr* sa = resolve_arr_expr(mp);
+                        if (kQ.count(mn) && !sa->elem_is_str && !sa->elem_cls) {
+                            std::string kx; uint32_t kw = 64; bool ks = false;
+                            if (with_iter_expr(rhs, kx, kw, ks)) {
+                                const std::string sc = arr_expr_cpp(mp);
+                                const bool idx = mn.find("index") != std::string::npos;
+                                const bool assoc = sa->akind == 3;
+                                const std::string kt = ks ? "int64_t" : "uint64_t";
+                                const std::string key = ks && kw < 64 ? "vsim_sext(static_cast<uint64_t>(" + kx + "), " + std::to_string(kw) + ")"
+                                                      : ks ? "static_cast<int64_t>(" + kx + ")" : "static_cast<uint64_t>(" + kx + ")";
+                                const std::string et = "std::decay_t<decltype(" + ac + "[0])>";
+                                // per element: _p = position/key, _v = value, _k = key expression of `with`
+                                std::string loop = assoc
+                                    ? "for (const auto& _x : _src) { const int64_t _p = static_cast<int64_t>(_x.first); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_x); (void)_wi; const " + kt + " _k = " + key + "; BODY }"
+                                    : "for (size_t _pi = 0; _pi < _src.size(); ++_pi) { const int64_t _p = static_cast<int64_t>(_pi); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_src[_pi]); (void)_wi; const " + kt + " _k = " + key + "; BODY }";
+                                std::string body, pre, post;
+                                const std::string out_v = idx ? "_p" : "_wi";
+                                auto push = "{ " + ac + ".push_back(static_cast<" + et + ">(" + out_v + ")); }";
+                                if (mn == "map") body = "{ " + ac + ".push_back(static_cast<" + et + ">(static_cast<uint64_t>(_k))); }";
+                                else if (mn == "find" || mn == "find_index") body = "if (_k) " + push;
+                                else if (mn == "find_first" || mn == "find_first_index") body = "if (_k && !_h) { _h = true; " + push + " }";
+                                else if (mn == "find_last" || mn == "find_last_index") { pre = "int64_t _lp = 0; uint64_t _lv = 0; "; body = "if (_k) { _h = true; _lp = _p; _lv = _wi; }"; post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(" + std::string(idx ? "_lp" : "_lv") + ")); "; }
+                                else if (mn == "min" || mn == "max") { pre = kt + " _bk{}; uint64_t _bv = 0; "; body = "if (!_h || _k " + std::string(mn == "min" ? "<" : ">") + " _bk) { _h = true; _bk = _k; _bv = _wi; }"; post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_bv)); "; }
+                                else { pre = "std::vector<" + kt + "> _seen; "; body = "{ bool _d = false; for (auto _s : _seen) if (_s == _k) { _d = true; break; } if (!_d) { _seen.push_back(_k); " + push + " } }"; }
+                                const size_t bp = loop.find("BODY");
+                                loop = loop.substr(0, bp) + body + loop.substr(bp + 4);
+                                o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); bool _h = false; (void)_h; " + pre + loop + " " + post + "}\n";
+                                cur_scope_ = save;
+                                return;
+                            }
+                        }
                     }
                     // `r = q.min` / `r = q.max` (IEEE 1800 7.12.1): a queue holding the extreme element, empty for an
                     // empty source; elements of a signed type compare signed.
