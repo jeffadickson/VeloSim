@@ -427,7 +427,16 @@ void name_resolution() {
         CHECK(r.ok(), "pattern assignment to a descending array");
         CHECK(contains(r.header_source, "a0_a[3] = static_cast<uint8_t>(0x0ULL);") && contains(r.header_source, "a0_a[0] = static_cast<uint8_t>(0x3ULL);"),
               "a[3:0] = '{0,1,2,3} puts the first item in a[3]");
+    }    {
+        auto r = emit_text("module t; class Foo; int x = 1; string s = \"hi\"; endclass Foo f; initial f = new; endmodule\n", "t");
+        CHECK(r.ok(), "class with property initializers and no explicit new");
+        CHECK(contains(r.header_source, "f_x = static_cast<uint32_t>(1ULL);"), "constant property initializer becomes a default member initializer");
     }
+    ok("module t; class Foo; int x = 1; function int get_3; return 3; endfunction endclass\n"
+       "  class Bar #(type T = Foo) extends T; endclass\n"
+       "  class EB extends Bar; function int get_6; return 2 * get_3(); endfunction endclass\n"
+       "  EB e; initial begin e = new; if (e.get_6() != 6) $stop; if (e.x != 1) $stop; end endmodule\n",
+       "t", "type-parameter base class (extends T) and unqualified inherited method calls");
     {
         auto r = emit_text("module s(input logic [1:0] a, output logic [1:0] o); assign o = a; endmodule\n"
                            "module m(output logic [1:0] o[1:0]); logic [1:0] a[1:0]; s u[1:0] (.a(a), .o(o)); endmodule\n"

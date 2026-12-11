@@ -2717,6 +2717,9 @@ protected:
                     if (Fn* m = cit->second->find_method(mn)) return m;
                 }
             }
+            // unqualified call inside a class method to a method inherited from a base class (IEEE 1800 8.13)
+            if (cur_cls_ && nm.find("::") == std::string::npos)
+                if (Fn* m = cur_cls_->find_method(nm)) return m;
             err("unresolved function call '" + call->name() + "'");
             return nullptr;
         }
@@ -5330,9 +5333,22 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 for (Sig* f : c->fields) {
                     const std::string sk = f->static_prop ? "static inline " : "";
                     const std::string nm = f->static_prop ? f->cpp.substr(f->cpp.rfind("::") + 2) : f->cpp;
+                    // Property initializer (`int x = 1;`, IEEE 1800 8.8): a constant one becomes a C++ default
+                    // member initializer, so every construction path (with or without an explicit new) sees it.
+                    std::string iv;
+                    if (f->init && f->init->object_type() == OT::Constant && f->vkind == 0 && f->w <= 64) {
+                        ConstVal cv = parse_const(f->init);
+                        if (cv.ok && !cv.words.empty()) {
+                            const uint64_t m = f->w >= 64 ? ~0ULL : ((1ULL << f->w) - 1ULL);
+                            iv = "static_cast<" + stype(f->w) + ">(" + std::to_string(cv.words[0] & m) + "ULL)";
+                        }
+                    } else if (f->init && f->init->object_type() == OT::Constant && f->vkind == 2) {
+                        const std::string sv = f->init->get_field_string("VpiValue");
+                        if (sv.rfind("STRING:", 0) == 0) iv = "std::string(\"" + cstr(sv.substr(7)) + "\")";
+                    }
                     if (f->vkind == 3 && f->cls) o += "    " + sk + "std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
-                    else if (f->vkind == 2) o += "    " + sk + "std::string " + nm + ";\n";
-                    else o += "    " + sk + stype(f->w) + " " + nm + (f->w > 64 ? "{};\n" : " = 0;\n");
+                    else if (f->vkind == 2) o += "    " + sk + "std::string " + nm + (iv.empty() ? "" : " = " + iv) + ";\n";
+                    else o += "    " + sk + stype(f->w) + " " + nm + (!iv.empty() ? " = " + iv + ";\n" : f->w > 64 ? "{};\n" : " = 0;\n");
                 }
                 for (Arr* af : c->arr_fields) {
                     const std::string sk = af->static_prop ? "static inline " : "";

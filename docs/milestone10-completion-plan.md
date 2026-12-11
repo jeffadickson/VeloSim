@@ -168,6 +168,7 @@ elaboration, timeouts.
 - 2026-12-11 r40: **549** (+1: t_interface_ar3). Array-range actuals (`iinst[0:1]`, `primsig[2:0]`) split per instance element; t_inst_array_connect/t_inst_array_struct/t_inst_slice moved CODEGEN -> RUNTIME. No losses (3 clang OOM CPP_COMPILE flakes rerun clean).
 - 2026-12-11 r41: **551** (+2: t_inst_array_connect, t_inst_array_struct). Unpacked-array concatenation keeps nested items as elements; array actuals pair with instance elements by declared position. No losses vs r40.
 - 2026-12-11 r42: **553** (+2: t_inst_slice, t_type_match). Whole-array copies record reads/writes (continuous array-port copies are comb, not one-shot static); procedural '{..} on descending arrays fills the left index first. No losses vs r41.
+- 2026-12-11 r43: **563** (+10: t_case_call_count, t_class_copy2, t_class_extends_alias, t_class_new_base_call, t_class_split, t_class_static_member{,_pkg,_sel}, t_class_super_new3, t_inside_extend). Phase 3 start: constant class-property initializers become C++ default member initializers (were dropped without an explicit new); `extends T` on a type parameter; unqualified inherited method calls. No losses vs r42.
 
 ## Push log
 
