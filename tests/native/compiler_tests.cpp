@@ -309,6 +309,10 @@ void name_resolution() {
        "t", "whole-queue assignment");
     ok("module t; int a[2][3]; initial begin a = '{default: 0}; a[1][2] = 5; if (a[1][2] != 5) $stop; end endmodule\n",
        "t", "default pattern on multi-dim static array");
+    ok("module sub #(parameter int IN = 0); logic [3:0] v; endmodule\n"
+       "module t; for (genvar g = 1; g < 3; ++g) begin : gblk sub #(.IN(g)) u (); end\n"
+       "  initial begin t.gblk[1].u.v = 4'h1; if (t.gblk[2].u.IN != 2) $stop; if (gblk[1].u.v != 1) $stop; end endmodule\n",
+       "t", "generate-array index in hierarchical path");
 }
 
 int main() {    counter();

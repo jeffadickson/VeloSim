@@ -131,6 +131,10 @@ elaboration, timeouts.
 - 2026-12-10 r22: **TRUE BASELINE 513 / 1,112** (504 plus 9 class-method `$stop` compile fixes, verified alone).
   - Status: RUNTIME_ABORT 310, CODEGEN_ERROR 205, CPP_COMPILE 37, NO_ALL_FINISHED 29, TIMEOUT 7.
   - Commit f857647. Phase 0 is done; Phase 1 (1a) is next.
+- 2026-12-10 r23: Phase 1a (`resolve_path`/`Resolved` routing for HierPath width/rvalue/lvalue): 513, identical to r22. Commit c740827.
+- 2026-12-10 r24: **517** (+4). Phase 1c: frontend keeps constant indices on loop-generate block names in dotted paths
+  (`ScopeContext::gen_arrays`), so `t.gblk[1].u.IN` resolves to the indexed GenScope.
+  t_gen_for_overlap, t_gen_forif, t_gen_intdot and t_genfor_hier pass alone.
 
 ## Push log
 
