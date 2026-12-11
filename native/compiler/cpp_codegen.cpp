@@ -1538,6 +1538,47 @@ protected:
         return true;
     }
 
+    // ---------------- unified path resolution (Phase 1) ----------------
+    // One entry point for every HierPath consumer (width, rvalue, lvalue). Each kind says what the path landed on;
+    // later Phase-1 steps extend the walk (generate/instance indices, interfaces, mid-path arrays/classes) here only.
+    enum class RK { None, ClsSlice, ClsField, ClsZeroMethod, ClsQuery, ClsArr, SigSlice, Param };
+    struct Resolved {
+        RK kind = RK::None;
+        ClsAccess ca;   // ClsSlice / ClsField / ClsZeroMethod / ClsQuery / ClsArr
+        Slice sl;       // SigSlice / Param
+        bool ok() const { return kind != RK::None; }
+        // Self-determined width/sign of the resolved value.
+        SW sw() const {
+            switch (kind) {
+                case RK::ClsSlice: return {ca.slice_w, ca.slice_sgn};
+                case RK::ClsField: return {ca.field_sig->w, ca.field_sig->sgn};
+                case RK::ClsZeroMethod: return {ca.zero_method->rw, ca.zero_method->rsgn};
+                case RK::ClsQuery: return {ca.query_w, false};
+                case RK::SigSlice: case RK::Param: return {sl.w, sl.sgn};
+                default: return {1, false};
+            }
+        }
+    };
+    Resolved resolve_path(Node* hp, bool quiet = false) {
+        Resolved r;
+        ClsAccess ca = resolve_cls_hier(hp);
+        if (ca.ok) {
+            r.ca = ca;
+            if (ca.is_slice) r.kind = RK::ClsSlice;
+            else if (ca.field_sig) r.kind = RK::ClsField;
+            else if (ca.zero_method) r.kind = RK::ClsZeroMethod;
+            else if (ca.is_container_query) r.kind = RK::ClsQuery;
+            else if (ca.field_arr) r.kind = RK::ClsArr;
+            if (r.kind != RK::None) return r;
+        }
+        if (quiet) return r;
+        Slice s = resolve_hier(hp);
+        if (!s.ok) return r;
+        r.sl = s;
+        r.kind = s.param ? RK::Param : RK::SigSlice;
+        return r;
+    }
+
     ClsAccess resolve_cls_hier(Node* n) {
         ClsAccess out;
         auto elems = lst(n, "Path_elems");
@@ -1993,13 +2034,9 @@ protected:
                 return {1, false};
             }
             case OT::HierPath: {
-                ClsAccess ca = resolve_cls_hier(n);
-                if (ca.ok && ca.is_slice) return {ca.slice_w, ca.slice_sgn};
-                if (ca.ok && ca.field_sig) return {ca.field_sig->w, ca.field_sig->sgn};
-                if (ca.ok && ca.zero_method) return {ca.zero_method->rw, ca.zero_method->rsgn};
-                if (ca.ok && ca.is_container_query) return {ca.query_w, false};
-                Slice s = resolve_hier(n);
-                return {s.w, s.sgn};
+                Resolved rp = resolve_path(n);
+                if (rp.kind == RK::None) return {1, false};
+                return rp.sw();
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
@@ -2618,20 +2655,25 @@ protected:
                 return zeroc(sw.w);
             }
             case OT::HierPath: {
-                ClsAccess ca = resolve_cls_hier(n);
-                if (ca.ok && ca.is_slice) {
-                    if (ca.field_sig->w > 64) return slice_read("(" + ca.expr + ")", ca.field_sig->w, std::to_string(ca.slice_lo), ca.slice_w);
-                    return and_mask("(static_cast<uint64_t>(" + ca.expr + ") >> " + std::to_string(ca.slice_lo) + ")", ca.slice_w);
+                Resolved rp = resolve_path(n);
+                const ClsAccess& ca = rp.ca;
+                switch (rp.kind) {
+                    case RK::ClsSlice:
+                        if (ca.field_sig->w > 64) return slice_read("(" + ca.expr + ")", ca.field_sig->w, std::to_string(ca.slice_lo), ca.slice_w);
+                        return and_mask("(static_cast<uint64_t>(" + ca.expr + ") >> " + std::to_string(ca.slice_lo) + ")", ca.slice_w);
+                    case RK::ClsField:
+                        if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
+                        return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
+                    case RK::ClsZeroMethod:
+                    case RK::ClsQuery:
+                        return ca.expr;
+                    case RK::Param:
+                        return const_expr(parse_const(rp.sl.param), sw.w, false);
+                    case RK::SigSlice:
+                        return slice_read(rd(rp.sl.sig), rp.sl.sig->w, std::to_string(rp.sl.lo), rp.sl.w);
+                    default:
+                        return zeroc(sw.w);
                 }
-                if (ca.ok && ca.field_sig) {
-                    if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
-                    return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
-                }
-                if (ca.ok && (ca.zero_method || ca.is_container_query)) return ca.expr;
-                Slice s = resolve_hier(n);
-                if (!s.ok) return zeroc(sw.w);
-                if (s.param) return const_expr(parse_const(s.param), sw.w, false);
-                return slice_read(rd(s.sig), s.sig->w, std::to_string(s.lo), s.w);
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
@@ -3228,8 +3270,9 @@ protected:
                 return lv;
             }
             case OT::HierPath: {
-                Slice s = resolve_hier(n);
-                if (!s.ok) return lv;
+                Resolved rp = resolve_path(n);
+                if (rp.kind != RK::SigSlice) return lv;
+                const Slice& s = rp.sl;
                 lv.sig = s.sig;
                 lv.slice = true;
                 lv.lo = std::to_string(s.lo);
