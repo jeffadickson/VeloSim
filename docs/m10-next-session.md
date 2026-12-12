@@ -1,6 +1,7 @@
 # Continue M10
 
-Start with [map evidence](../verification/m10/map-equality.json).
+Start with [numeric display evidence](../verification/m10/xz-output.json)
+using 55f1038 and e0d0316. Prior [map evidence](../verification/m10/map-equality.json).
 Pair f7f4937 with e0d0316. Previous [associative evidence](../verification/m10/associative.json).
 Use b912799 with 447e032 and re-elaborate negative selects.
 Prior [interface evidence](../verification/m10/interfaces.json) follows.

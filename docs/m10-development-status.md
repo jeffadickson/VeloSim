@@ -1,5 +1,10 @@
 # M10 checkpoint
 
+The [four-state display checkpoint](../verification/m10/xz-output.json)
+uses 55f1038 and e0d0316. Two 256-row finite sweeps matched Icarus 12.0.
+Function side effects were outside those sweeps. The separate short-circuit
+probe exposed eager evaluation, with ten calls instead of six.
+
 The [map comparison checkpoint](../verification/m10/map-equality.json)
 pairs f7f4937 with e0d0316. Generation stayed at 619 of 758.
 t_assoc_compare now executes its checks successfully. Two of seven

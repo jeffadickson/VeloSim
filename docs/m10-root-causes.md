@@ -93,3 +93,12 @@ f7f4937. The class-key portion also required retaining class identity
 in e0d0316. The other five failing associative replays have unchanged
 first mismatches. Track the two formatting failures separately from
 nested storage, class initialization and iterator member resolution.
+
+## Four-state numeric output
+
+Two independent failures were reproduced. fmt_logic previously terminated
+the process before rendering X or Z. After enabling output the declared
+65-bit literal 65'bx exposed a second defect, with only one unknown bit.
+The radix parser now fills the declared width before expression extension.
+See VSIM-M10-QUAL-022. Next check four-state side effects and evaluation
+order. Equal truth tables alone cannot establish short-circuit behavior.

@@ -260,3 +260,38 @@ of a0_a and a1_b with equality of their sizes. Recompile and require a
 stop at line 14. The class-key identity test is map_identity.
 [Evidence](../verification/m10/map-equality.json) includes the seven
 focused replays and measured coverage.
+
+## VSIM-M10-QUAL-022
+
+Use a fresh writable working directory for each run. Set INPUT to the
+absolute path of verification/m10/xz-sweep.sv and CC_MODEL to the paired
+release executable. On Ubuntu 24.04 use the existing Clang 19 toolchain.
+
+```sh
+set -eu
+test -d "$PWD" && test -f "$INPUT" && test -x "$CC_MODEL"
+test ! -e model
+iverilog -g2012 -s t -o reference "$INPUT"
+vvp reference > reference.raw
+sed '/[$]finish called/d' reference.raw > reference.txt
+test "$(wc -l < reference.txt)" = 256
+VELOSIM_CXX=clang++-19 timeout 180 "$CC_MODEL" --binary --4state --top t --Mdir model "$INPUT"
+timeout 15 model/Vt > actual.txt 2> actual.err
+test ! -s actual.err
+cmp reference.txt actual.txt
+```
+
+The filter removes the Icarus finish notice. Every numeric line remains.
+The compiler_binary test separately checks signed and unsigned widening,
+X/Z padding through bit 64, partial digits, decimal and both output tasks.
+The mutation changes mixed X groups to lowercase in a private runtime
+copy. Compare all 256 rows again. See [output evidence](../verification/m10/xz-output.json).
+
+Repeat the same Icarus comparison with verification/m10/xz-operators.sv
+in a separate directory. The two most significant bits select operand a
+and the low bits select b. The 256 rows cover all ordered pairs of
+two-bit four-state values. Columns after a and b cover logical equality
+and inequality, case equality and inequality, wildcard equality and
+inequality, less than, bitwise AND, OR and XOR, logical AND and OR,
+addition and conditional selection. This finite sweep gives no coverage
+of side effects or evaluation order.

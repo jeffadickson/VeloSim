@@ -170,3 +170,15 @@ both keys and values, with no temporary copy. Object keys use the
 declared shared_ptr type from ArrayTypespec.Index_typespec so deletion
 and lookup refer to the same object and storage retains a strong reference.
 Fresh C++ elaboration is required for this metadata.
+
+## Four-state numeric output
+
+VSIM-M10-QUAL-022 pads the A and B planes of a based literal before
+ordinary expression sizing. Unsigned widening then zero-extends while
+signed widening copies the high bit of each plane. The two-state words
+remain separate. At the output boundary fmt_logic copies the two planes
+into one owned buffer only for values containing X or Z. This avoids a
+pointer to storage in a temporary generated expression. The radix
+formatter examines only existing bits of a partial digit. Homogeneous
+X and Z groups use lowercase. Mixed groups use uppercase, with X taking
+precedence. Decimal treats all bits as one group.

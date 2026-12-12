@@ -23,7 +23,10 @@ inferring same-active-region ordering, cyclic binding support, multiple net driv
 general untimed force fidelity or four-state support. Direct replacement
 of a live binding by a literal is disputed across simulators. Keep both
 force_replace and force_min unqualified pending independent resolution.
-Unknown data in four-state formatted output currently fails explicitly.
+Four-state numeric output covers the directed binary, octal, hexadecimal
+and decimal cases. Unknown arguments for other conversions still fail
+explicitly. Arbitrary format flags, string tasks, all signed decimal
+padding rules and full four-state language semantics remain unqualified.
 Four-state completeness, delayed assignments, force dependencies, all
 termination contexts, concurrent assertions, STB failure propagation,
 class operations across simultaneous model instances and solver semantics
