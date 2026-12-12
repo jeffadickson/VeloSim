@@ -4701,17 +4701,21 @@ protected:
             case OT::ImmediateAssert:
             case OT::ImmediateAssume:
             case OT::ImmediateCover: {
+                if (!opts_.assertions) return;
                 Node* c = ref1(s, "Expr");
-                if (!c) return;
+                if (!c) { unsupported(s, "missing immediate assertion expression"); return; }
                 const bool cover = s->object_type() == OT::ImmediateCover;
                 SW sc = self(c);
-                o += I + "if (" + nz(gen(c, std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1)) + ") {\n";
                 const std::string owner = cur_cls_ ? "_g_top->" : "";
+                // Disabled assertions must not evaluate expressions or run either action.
+                const auto enabled = compat() ? owner + "_ctx->assertOn()" : std::string("vsim_rt::sv_assert_on()");
+                o += I + "if (" + enabled + ") {\n";
+                o += I + "if (" + nz(gen(c, std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1)) + ") {\n";
                 o += I + "  ++" + owner + (cover ? "_sva_cover_count" : "_sva_pass_count") + ";\n";
                 if (Node* ps = ref1(s, "Stmt")) gen_stmt(ps, o, in + 1, comb);
                 o += I + "}";
                 if (!cover) {
-                    o += " else if (vsim_rt::sv_assert_on()) {\n";
+                    o += " else {\n";
                     o += I + "  ++" + owner + "_sva_fail_count;\n";
                     if (Node* es = ref1(s, "Else_stmt")) gen_stmt(es, o, in + 1, comb);
                     else {
@@ -4723,7 +4727,7 @@ protected:
                     }
                     o += I + "}";
                 }
-                o += "\n";
+                o += "\n" + I + "}\n";
                 return;
             }
             case OT::DelayControl:
@@ -4997,10 +5001,10 @@ protected:
         if (fnm == "$timeunit") return r32(std::to_string(top_tunit_));
         if (fnm == "$timeprecision") return r32(std::to_string(top_tprec_));
         if (fnm == "$get_initial_random_seed") return "0ULL";
-        if (fnm == "$assertoff" || fnm == "$assertkill" || fnm == "$assertfailoff") return blk("vsim_rt::sv_assert_set(false);");
-        if (fnm == "$asserton" || fnm == "$assertfailon") return blk("vsim_rt::sv_assert_set(true);");
-        if (fnm == "$assertcontrol" && have(0)) return blk("vsim_rt::sv_assert_control(" + as_i64(args[0]) + ");");
-        if (fnm == "$assertpasson" || fnm == "$assertpassoff" || fnm == "$assertnonvacuouson" || fnm == "$assertvacuousoff") return "0ULL";
+        if ((fnm == "$assertoff" || fnm == "$asserton") && args.empty()) {
+            const std::string set = compat() ? (cur_cls_ ? "_g_top->_ctx->assertOn" : "_ctx->assertOn") : "vsim_rt::sv_assert_set";
+            return blk(set + (fnm == "$asserton" ? "(true);" : "(false);"));
+        }
         if (fnm == "$monitoron") return blk("vsim_rt::sv_monitor_on(true);");
         if (fnm == "$monitoroff") return blk("vsim_rt::sv_monitor_on(false);");
         static const std::unordered_set<std::string> kNoop = {
@@ -5118,7 +5122,11 @@ protected:
         steps.push_back({pmin, pmax, sva_leaf(n), 1, 1});
     }
     void gen_sva() {
-        if (!compat()) return;
+        if (!opts_.assertions) return;
+        if (!compat()) {
+            if (!sva_items_.empty()) unsupported(sva_items_.front().first, "concurrent assertion requires compatible host");
+            return;
+        }
         int idx = 0;
         for (auto& [a, scope] : sva_items_) {
             cur_scope_ = scope;
@@ -5176,7 +5184,7 @@ protected:
             steps("ante", cx.ante); steps("cons", cx.cons);
             sva_init_ += std::string("      P.has_ante = ") + (has_ante ? "true" : "false") + "; P.nonoverlap = " + (nonov ? "true" : "false") + "; P.neg = " + (neg ? "true" : "false") + ";\n      P.disable = " + dis + ";\n      _svaprev" + I + " = static_cast<uint8_t>(" + clk + ");\n    }\n";
             std::string cond = edge == 1 ? "(!_svaprev" + I + " && c)" : "(_svaprev" + I + " && !c)";
-            sva_tick_ += "    {\n      const uint8_t c = static_cast<uint8_t>(" + clk + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n      if (edge) {\n        const bool f = _sva" + I + ".tick();\n";
+            sva_tick_ += "    {\n      const uint8_t c = static_cast<uint8_t>(" + clk + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n      if (edge && _ctx->assertOn()) {\n        const bool f = _sva" + I + ".tick();\n";
             for (size_t k = 0; k < cx.hist.size(); ++k) {
                 const std::string h = "_svh" + I + "_" + std::to_string(k);
                 sva_tick_ += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + cx.hist[k].expr + ";\n";
@@ -5190,8 +5198,8 @@ protected:
                 sva_decl_ += "  uint64_t _svapp" + I + " = 0;\n";
                 if (kind != 2) {
                     if (fail_code.empty())
-                        sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n        }\n";
-                    else sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n" + fail_code + "        }\n";
+                        sva_tick_ += "        if (f) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n        }\n";
+                    else sva_tick_ += "        if (f) {\n          ++_sva_fail_count;\n" + fail_code + "        }\n";
                 } else {
                     sva_tick_ += "        _sva_cover_count = _sva" + I + ".passes;\n";
                 }

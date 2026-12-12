@@ -205,13 +205,15 @@ public:
     void calcUnusedSigs(bool) {}
     void fatalOnError(bool) {}
     void errorLimit(int) {}
-    void assertOn(bool) {}
+    void assertOn(bool enabled) { assertions_ = enabled; }
+    bool assertOn() const { return assertions_; }
     int argc() const { return static_cast<int>(args_.size()); }
     char** argv() { return argv_.empty() ? nullptr : argv_.data(); }
 private:
     uint64_t time_ = 0;
     bool finish_ = false, trace_on_ = false;
     bool error_ = false;
+    bool assertions_ = true;
     int errors_ = 0;
     int prec_ = -12;
     std::vector<std::string> args_;
@@ -226,6 +228,8 @@ struct Verilated {
     static void gotFinish(bool v) { defaultContextp()->gotFinish(v); }
     static bool gotError() { return defaultContextp()->gotError(); }
     static void gotError(bool v) { defaultContextp()->gotError(v); }
+    static bool assertOn() { return defaultContextp()->assertOn(); }
+    static void assertOn(bool flag) { defaultContextp()->assertOn(flag); }
     static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
     static void randReset(int) {}
     static void randSeed(int) {}

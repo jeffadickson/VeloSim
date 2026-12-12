@@ -30,6 +30,8 @@ struct EmitOptions {
     int time_precision_exponent = -12;
     bool uniform_timescale = true;
     bool allow_delays = true;
+    /// Explicit compile-time assertion selection. Enabled by default.
+    bool assertions = true;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
 };

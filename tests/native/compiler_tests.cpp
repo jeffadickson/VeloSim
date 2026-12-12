@@ -234,6 +234,11 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "vsim_rt::sva::Prop _sva0;"), "concurrent assertion state emitted");
     CHECK(contains(r.header_source, "P.nonoverlap = true"), "non-overlapping implication recorded");
     CHECK(contains(r.header_source, "void _sva_tick()"), "assertion tick emitted");
+    CHECK(contains(r.header_source, "edge && _ctx->assertOn()"), "clocked assertions respect the host context");
+    auto four = o;
+    four.four_state = true;
+    auto missing = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    CHECK(!missing.ok(), "never silently omit an unsupported four-state property");
     CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
     CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");
     auto bad = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[->2] |-> a);\nendmodule\n", "b", o);

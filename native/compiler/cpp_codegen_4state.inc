@@ -59,6 +59,8 @@ public:
         // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
         gen_all4();
         gen_all4();
+        if (!sva_items_.empty())
+            unsupported(sva_items_.front().first, "four-state concurrent assertion");
         gen_init4();
         if (res_.ok()) res_.header_source = assemble4(cls);
         return std::move(res_);

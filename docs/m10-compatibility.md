@@ -46,3 +46,12 @@ counted two errors and isolated a clean context. Focused LLVM coverage
 Runtime headers and the STB CLR bridge were outside that measurement.
 Non-startup fatal tasks can still exit the process. Full error-limit and
 thread-local facade behavior are open.
+
+## 4. Honor assertion controls and reject dropped properties
+
+Before the change --no-assert still failed assert(0). The enabled and
+disabled binaries now match exact output and exit expectations. Native
+compiler checks passed including rejection of four-state clocked properties.
+LLVM coverage for these checks was main 59.74/38.62% and codegen
+71.23/53.02% lines/branches. Only unscoped $assertoff and $asserton
+are implemented here. Live temporal history across toggles is unqualified.

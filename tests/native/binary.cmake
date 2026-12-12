@@ -27,6 +27,19 @@ build_model(timed [=[initial begin
 end
 final $display("final");]=])
 run_model(timed 0 "time=2\nfinal\n" +run)
+set(checks [=[initial begin
+  $assertoff;
+  assert (1) $display("disabled pass");
+  assert (0) else $display("disabled fail");
+  $asserton;
+  assert (0);
+  $display("after");
+  $finish;
+end]=])
+build_model(checks "${checks}" --assert)
+run_model(checks 1 "%Error: Assertion failed\n")
+build_model(disabled "${checks}" --no-assert)
+run_model(disabled 0 "after\n")
 execute_process(COMMAND "${CC_MODEL}" --main --top t --Mdir "${root}/emit" "${root}/timed.sv"
   RESULT_VARIABLE result TIMEOUT 10)
 if(NOT result STREQUAL "0" OR NOT EXISTS "${root}/emit/Vt__main.cpp" OR EXISTS "${root}/emit/Vt${EXT}")

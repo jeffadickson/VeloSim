@@ -104,6 +104,7 @@ void usage() {
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
                  "  --timing supports literal two-state initial delays; --no-timing rejects delays.\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
+                 "  --assert | --no-assert    Enable (default) or omit two-state assertions\n"
                  "  Verilator warning and x-assign options are accepted and ignored.\n";
 }
 
@@ -247,6 +248,7 @@ int main(int argc, char** argv) {
     bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
     bool generated_main = false;
+    bool assertions = true;
     std::optional<vfe::numeric::TimeScale> fallback_scale;
     uint32_t threads = 1;
     int opt_level = 2;
@@ -345,7 +347,8 @@ int main(int argc, char** argv) {
                  a == "--max-num-width" || a == "--converge-limit" || a == "--unroll-count" || a == "--unroll-stmts" || a == "-y" || a == "-v" ||
                  a == "--exe-name" || a == "--error-limit" || a == "--output-split" || a == "--output-split-cfuncs") need(i, a.c_str());
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
-        else if (a == "--assert" || a == "--no-assert" || a == "--coverage" || a == "--stats" ||
+        else if (a == "--assert" || a == "--no-assert") assertions = a == "--assert";
+        else if (a == "--coverage" || a == "--stats" ||
                  a == "--autoflush" || a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
         else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
         else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
@@ -440,6 +443,11 @@ int main(int argc, char** argv) {
     eopt.four_state = four_state;
     eopt.require_executable_timing = true;
     eopt.allow_delays = allow_delays;
+    eopt.assertions = assertions;
+    if (!assertions && four_state) {
+        std::cerr << "VSIM_UNSUPPORTED --no-assert with four-state emission\n";
+        return 2;
+    }
     // The parser records the preprocessor default separately from explicit
     // module declarations. Do not guess a conversion across conflicting units.
     if (four_state && fallback_scale) {
