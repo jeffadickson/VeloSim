@@ -351,7 +351,7 @@ protected:
     // Pass A records whole-signal force dependencies. The final pass uses
     // stable signal IDs because NBA storage is renamed between passes.
     std::map<int, std::map<int, std::pair<Sig*, Sig*>>> force_links_;
-    Node* unsupported_timed_force_ = nullptr;
+    Node* unsupported_live_force_ = nullptr;
     int cur_part_ = 0;
     std::string chg_ = "_chg";
     std::vector<std::string> loop_labels_;
@@ -4771,12 +4771,12 @@ protected:
                 if (!lv.sig || lv.slice || lv.sig->vkind || lv.sig->w > 64 || cur_cls_ || comb ||
                     (isf && (!rhs || (rhs->object_type() != OT::Constant &&
                      (!source || source->local || source->is_net || source->vkind || source->w != lv.sig->w))))) {
-                    unsupported_timed_force_ = s;
+                    unsupported_live_force_ = s;
                 } else {
                     if (source) force_links_[lv.sig->id][source->id] = {lv.sig, source};
                     // Replacing a force disconnects the old source, even if
                     // the replacement is a constant and the mask stays set.
-                    if (timed_masks_ && force_links_.contains(lv.sig->id))
+                    if (force_links_.contains(lv.sig->id))
                         o += I + "_force_from" + std::to_string(lv.sig->id) + " = " +
                              std::to_string(source ? source->id : -1) + ";\n";
                 }
@@ -5404,15 +5404,19 @@ protected:
                 unsupported(top_node_, "disabled timing or mixed source timescales");
             if (opts_.threads != 1 || vpi() || res_.stats.seq_procs != 0)
                 unsupported(top_node_, "timed startup with workers, VPI or edge processes");
-            if (unsupported_timed_force_)
-                unsupported(unsupported_timed_force_, "timed force requires a whole integral target and literal or equal-width variable");
+        }
+        if (has_delay_ || !force_links_.empty()) {
+            if (!force_links_.empty() && opts_.threads != 1)
+                unsupported(top_node_, "live force across worker partitions");
+            if (unsupported_live_force_)
+                unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
             for (const auto& [target, links] : force_links_) {
                 for (const auto& [id, link] : links) {
                     if (link.second->forced)
-                        unsupported(link.second->node, "chained timed force");
+                        unsupported(link.second->node, "chained live force");
                     for (const auto& item : items_)
                         if (item->k != IK::Initial && item->rw.writes.contains(id))
-                            unsupported(link.second->node, "timed force from non-startup driver");
+                            unsupported(link.second->node, "live force from non-startup driver");
                 }
             }
         }
@@ -5477,8 +5481,6 @@ protected:
     // checks prevent a host from silently executing a skipped slot late.
     std::string startup_members() const {
         std::string code;
-        for (const auto& [target, links] : force_links_)
-            code += "  int _force_from" + std::to_string(target) + " = -1;\n";
         for (Sig* s : parts_[0].nba_sigs)
             code += "  uint64_t _pending" + std::to_string(s->id) + " = 0;\n";
         code += "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
@@ -5760,6 +5762,12 @@ protected:
                         if (f == by_id.end() || written.count(r) || !seen.insert(r).second) continue;
                         p.pins.push_back(f->second);
                     }
+                // A force RHS is read by startup code, outside the comb list.
+                // A change on this input alone must invalidate settled outputs.
+                for (const auto& [target, links] : force_links_)
+                    for (const auto& [id, link] : links)
+                        if (by_id.contains(id) && !written.contains(id) && seen.insert(id).second)
+                            p.pins.push_back(link.second);
             }
         }
         // Group NBA flip-flops of each partition into contiguous aligned blocks R<k> / N<k>.
@@ -6097,6 +6105,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 else o += "  std::vector<Nba> q_" + a->cpp + ";\n";
             }
         }
+        for (const auto& [target, links] : force_links_)
+            o += "  int _force_from" + std::to_string(target) + " = -1;\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
             o += "  bool _chg" + std::to_string(k) + " = false;\n";
@@ -6132,7 +6142,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  void eval_comb" + K + "() {\n";
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
-            if (has_delay_) {
+            if (!force_links_.empty()) {
                 for (const auto& [target, links] : force_links_) {
                     const auto tid = std::to_string(target);
                     for (const auto& [id, link] : links) {

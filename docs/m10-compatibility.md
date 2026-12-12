@@ -74,3 +74,12 @@ and aborted. After correction the allocation was three entries and signed
 runtime test passed ASan/UBSan with 114/133 lines and 103/132 branches
 of instantiated velosim_lv.hpp measured. Extreme indices outside signed
 host range are invalid. This does not qualify arbitrary huge allocations.
+
+## 7. Resettle untimed models on force source changes
+
+A host update from 0 to 1 left both forced outputs at zero. Force-only
+inputs now participate in pin change detection. All 65536 input pairs
+matched the independent host checks, and the prior timed sweep passed all
+65536 combinations. Focused compiler line/branch coverage measured
+18.45/12.86% in codegen and 51.61/36.19% in main. Multiworker live
+bindings, expression RHS and chains remain outside this guarantee.
