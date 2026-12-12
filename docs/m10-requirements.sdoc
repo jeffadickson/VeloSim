@@ -247,3 +247,15 @@ an interface or supply a dummy implementation for a missing prototype.
 Trace to cpp_codegen.cpp, interface_dispatch in binary.cmake,
 incompatible_class_cast in compiler_tests.cpp and verification/m10/interfaces.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-020
+STATUS: Draft
+TITLE: Associative array cursor operations
+STATEMENT: >>>
+For supported integer and string keys, first and last select endpoints
+and next and prev select strict neighbors even from an absent key.
+Failure leaves the cursor unchanged. Traversal and missing reads shall
+not insert keys. Trace to gen_assoc_step in cpp_codegen.cpp, assoc_step
+in binary.cmake, compiler_tests.cpp and verification/m10/associative.json.
+<<<

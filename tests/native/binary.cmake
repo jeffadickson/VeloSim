@@ -20,6 +20,29 @@ function(run_model id exit_code expected)
   endif()
 endfunction()
 
+# VSIM-M10-QUAL-020. Negative and absent keys, bounds, unchanged failure
+# cursor and a missing-element read that must not grow the dictionary.
+build_model(assoc_step [=[
+int d[int]; int key; int rc; string s; int words[string];
+initial begin
+ key=8; rc=d.first(key); $display("%0d %0d",rc,key);
+ d[-5]=1; d[2]=2; d[9]=3;
+ rc=d.first(key); $display("%0d %0d",rc,key);
+ rc=d.next(key); $display("%0d %0d",rc,key);
+ key=6; rc=d.prev(key); $display("%0d %0d",rc,key);
+ rc=d.last(key); rc=d.next(key); $display("%0d %0d %0d %0d",rc,key,d[11],d.num());
+ if (d.num()!=3 || d.exists(11)) $stop;
+ words["b"]=2; words["a"]=1;
+ rc=words.first(s); $display("%0d %s",rc,s);
+ rc=words.next(s); $display("%0d %s",rc,s);
+ rc=words.prev(s); $display("%0d %s",rc,s);
+ rc=words.prev(s); $display("%0d %s",rc,s);
+ rc=words.last(s); $display("%0d %s",rc,s);
+ $finish;
+end
+]=])
+run_model(assoc_step 0 "0 8\n1 -5\n1 2\n1 2\n0 9 0 3\n1 a\n1 b\n1 a\n0 a\n1 b\n")
+
 # VSIM-M10-QUAL-019. Both parent views share the same concrete state.
 build_model(interface_dispatch [=[
 interface class I; pure virtual function int f(); endclass

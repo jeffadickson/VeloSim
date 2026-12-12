@@ -2263,6 +2263,52 @@ protected:
         return true;
     }
 
+    // IEEE 1800 associative traversal. Bind the map once and update the
+    // caller's cursor only on success. Bounds work even for an absent key.
+    std::string gen_assoc_step(Node* call, Arr* array, const std::string& map) {
+        auto args = lst(call, "Tf_call_args");
+        Node* arg = args.size() == 1 ? args[0] : nullptr;
+        Sig* key = arg && arg->object_type() == OT::RefObj ? resolve_ref(arg).sig : nullptr;
+        // String inputs are emitted as const references. They cannot be
+        // used as writable cursors until input-copy lowering is available.
+        bool readonly_input = false;
+        if (key && array->assoc_str_key && cur_fn_) {
+            for (size_t i = 0; i < cur_fn_->params.size(); ++i)
+                if (cur_fn_->params[i] == key && cur_fn_->param_dirs[i] == 1) readonly_input = true;
+        }
+        if (!key || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : 0) ||
+            (!array->assoc_str_key && key->w > 64) || ref1(call, "With")) {
+            unsupported(call, "associative " + call->name() + " requires one writable matching key variable");
+            return "0ULL";
+        }
+        if (cur_rw_) cur_rw_->reads.insert(array->id);
+        const auto method = call->name();
+        std::string code = "[&]() -> uint64_t { const auto& _map = " + map + "; ";
+        if (method == "first") code += "auto _it = _map.begin(); ";
+        else if (method == "last") code += "auto _it = _map.end(); ";
+        else {
+            const auto value = array->assoc_str_key ? rd_raw(key) : as_i64(arg);
+            code += std::string("auto _it = _map.") + (method == "next" ? "upper_bound(" : "lower_bound(") + value + "); ";
+        }
+        if (method == "last" || method == "prev")
+            code += "if (_it == _map.begin()) return 0; --_it; ";
+        else
+            code += "if (_it == _map.end()) return 0; ";
+        if (array->assoc_str_key) {
+            if (!key->local) note_write(key->id);
+            code += rd_raw(key) + " = _it->first; return 1; }()";
+        } else {
+            const auto lv = parse_lv(arg);
+            const auto bits = and_mask("static_cast<uint64_t>(_it->first)", key->w);
+            emit_store(lv, bits, false, false, code, 0);
+            // An undersized cursor receives the low bits and status -1.
+            const auto restored = key->sgn ? "vsim_sext(" + bits + ", " + std::to_string(key->w) + ")"
+                                           : "static_cast<int64_t>(" + bits + ")";
+            code += "return " + restored + " == _it->first ? 1ULL : 0xffffffffULL; }()";
+        }
+        return code;
+    }
+
     std::string gen_method_call_expr(Node* n) {
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
@@ -2358,6 +2404,8 @@ protected:
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
             std::string ac = arr_expr_cpp(pfx);
+            if (a->akind == 3 && (mname == "first" || mname == "last" || mname == "next" || mname == "prev"))
+                return gen_assoc_step(n, a, ac);
             // `with` forms (IEEE 1800 7.12): sort/rsort by key, reductions over the key
             if (ref1(n, "With") && !a->elem_is_str && !a->elem_cls) {
                 std::string kx; uint32_t kw = 64; bool ks = false;
@@ -2566,6 +2614,8 @@ protected:
                 }
                 if (Arr* a = resolve_arr_expr(pfx)) {
                     std::string m = n->name();
+                    if (a->akind == 3 && (m == "first" || m == "last" || m == "next" || m == "prev"))
+                        return {32, true}; // signed int status includes -1 for a truncated key
                     if (m == "pop_back" || m == "pop_front") return {a->ew, a->esgn};
                     return {32, false};
                 }
