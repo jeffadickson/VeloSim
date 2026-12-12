@@ -138,3 +138,30 @@ mask |= c to mask = c, or by replacing the X control mask 8u with 4u.
 The binary CTest checks five fixed-array reductions with both call forms.
 [Evidence](../verification/m10/count-reductions.json) includes scope limits.
 No upstream qualification follows from the successful focused rebuild.
+
+## Pipeline throughput
+
+From the checkout use the existing Linux build and a fresh output path.
+Run the original workload by omitting the last argument. Run the pipeline
+with the following command.
+
+```bash
+test -d tools/M10Qualification && test -d "$root" && test -x "$build/bin/velosim_cc" &&
+  bash tools/M10Qualification/feedback.sh "$build/bin/velosim_cc" "$root/pipeline" pipeline
+```
+
+At 8f9427e with frontend 985acc6, WSL Ubuntu 24.04 Clang 19.1.1,
+C++20 -O3 -fvectorize -fslp-vectorize -pthread, one thread per simulator,
+the [five pairs](../verification/m10/pipeline-throughput.csv) gave median
+40.327 ms for VeloSim and 163.260 ms for Debian Verilator 5.020-1.
+The two million cycles include every output check, 75% writes and forced
+read/write address collisions every eighth cycle. Both produced ba6921a4.
+[Cold build costs](../verification/m10/pipeline-costs.csv) include fresh
+reference runtime compilation. Other workloads ran on this machine.
+The 4.05x ratio is a local observation on this design only.
+
+Changing the oracle to write-first collision ordering failed at cycle zero
+with a99b4ac0 observed and c087b62f expected. LLVM 19 -O1 instrumented
+driver coverage for the valid run was 42/46 lines and 14/20 branches.
+The simulation sources have no measured HDL coverage. The shell harness
+was syntax checked. No shell coverage was collected.
