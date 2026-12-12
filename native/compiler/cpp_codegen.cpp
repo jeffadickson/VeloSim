@@ -4546,23 +4546,33 @@ protected:
                         return;
                     }
                 }
-                // `m = '{k0: v0, k1: v1}` / `m = '{}` on an associative array: clear, then insert the pairs
+                // Stage the complete pattern before replacing the map so RHS
+                // reads can still refer to the old entries and default.
                 if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
                     (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                     auto ops = lst(rhs, "Operands");
-                    o += I + ac + ".clear();\n";
-                    for (size_t oi = 0; oi + 1 < ops.size(); oi += 2) {
-                        std::string kx = array_key(la, ops[oi]);
+                    o += I + "{ auto& _dst = " + ac + "; VsimMap<" + map_key_type(la) + ", " + arr_elem_cpp_type(la) + "> _next;\n";
+                    for (size_t oi = 0; oi < ops.size();) {
+                        Node* key = ops[oi++];
+                        const bool tagged = key && key->object_type() == OT::TaggedPattern;
+                        Node* value = tagged ? ref1(key, "Pattern") : oi < ops.size() ? ops[oi++] : nullptr;
+                        if (!key || !value || (tagged && (key->name() != "default" || oi != ops.size()))) {
+                            unsupported(rhs, "malformed associative assignment pattern");
+                            break;
+                        }
+                        const std::string target = tagged ? ".fallback" : "[" + array_key(la, key) + "]";
                         std::string ev;
-                        if (la->elem_is_str) ev = gen_str_expr(ops[oi + 1]);
+                        if (la->elem_is_str) ev = gen_str_expr(value);
+                        else if (la->elem_cls) ev = gen_cls_expr(value, la->elem_cls);
                         else {
-                            SW rs = self(ops[oi + 1]);
+                            SW rs = self(value);
                             uint32_t W = std::max(la->ew, rs.w);
-                            std::string v = fit(gen(ops[oi + 1], W, rs.s), W, false, la->ew);
+                            std::string v = fit(gen(value, W, rs.s), W, false, la->ew);
                             ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
                         }
-                        o += I + ac + "[" + kx + "] = " + ev + ";\n";
+                        o += I + "  _next" + target + " = " + ev + ";\n";
                     }
+                    o += I + "  _dst = std::move(_next); }\n";
                     cur_scope_ = save;
                     return;
                 }
@@ -5618,7 +5628,7 @@ protected:
             if (Arr* pa = f->params[i]->parr) {
                 const std::string et = arr_elem_cpp_type(pa);
                 c += (pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
-                      "std::map<" + map_key_type(pa) + ", " + et + ">") + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
+                      "VsimMap<" + map_key_type(pa) + ", " + et + ">") + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
             } else if (dir != 1) c += pt + "& " + f->params[i]->cpp;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
@@ -6340,7 +6350,22 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) c.insert(c.begin() + i, v); }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); c.pop_back(); return v; }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); c.pop_front(); return v; }\n";
-            o += "  template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) { auto it = m.find(k); return it != m.end() ? it->second : typename M::mapped_type{}; }\n";
+            // Keep the fallback outside the ordered entries. clear() implements
+            // delete(), which removes keys without changing the default. Whole
+            // array replacement copies both. Equality compares entries only.
+            o += R"CPP(  template <class K, class T> struct VsimMap final : std::map<K, T> {
+    T fallback{};
+    T& operator[](const K& key) { return this->try_emplace(key, fallback).first->second; }
+    bool operator==(const VsimMap& rhs) const {
+      using Entries = std::map<K, T>;
+      return static_cast<const Entries&>(*this) == static_cast<const Entries&>(rhs);
+    }
+  };
+  template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) {
+    auto it = m.find(k);
+    return it != m.end() ? it->second : m.fallback;
+  }
+)CPP";
             o += "  template <class T> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::vector<T>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, src.size()); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
             o += "  template <class T, size_t N> static inline void vsim_dyn_resize_copy(std::vector<T>& dst, int64_t n, const std::array<T, N>& src) { size_t sz = n > 0 ? static_cast<size_t>(n) : 0; std::vector<T> tmp(sz); size_t cp = std::min(sz, N); for (size_t i = 0; i < cp; ++i) tmp[i] = src[i]; dst = std::move(tmp); }\n";
             o += "  template <class C> static inline void vsim_seq_unique(C& c) { std::sort(c.begin(), c.end()); c.erase(std::unique(c.begin(), c.end()), c.end()); }\n";
@@ -6411,7 +6436,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     const std::string nm = af->static_prop ? af->cpp.substr(af->cpp.rfind("::") + 2) : af->cpp;
                     if (af->akind == 1) o += "    " + sk + "std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
                     else if (af->akind == 2) o += "    " + sk + "std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 3) o += "    " + sk + "std::map<" + map_key_type(af) + ", " + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 3) o += "    " + sk + "VsimMap<" + map_key_type(af) + ", " + arr_elem_cpp_type(af) + "> " + nm + ";\n";
                     else o += "    " + sk + "std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
                 }
                 for (Fn* m : c->methods) {
@@ -6469,7 +6494,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 continue;
             }
             if (a->akind == 3) {
-                o += "  std::map<" + map_key_type(a.get()) + ", " + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                o += "  VsimMap<" + map_key_type(a.get()) + ", " + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
             }
             if (a->depth <= 65536) o += "  std::array<" + arr_elem_cpp_type(a.get()) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";

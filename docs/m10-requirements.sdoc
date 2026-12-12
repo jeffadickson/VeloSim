@@ -351,3 +351,16 @@ Diagnose unsupported handle patterns at generation. Trace to
 cpp_codegen.cpp, velosim_verilated.hpp, patterns.cmake,
 assoc_pattern.sv and verification/m10/assoc-pattern.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-028
+STATUS: Draft
+TITLE: Two-state associative assignment pattern defaults
+STATEMENT: >>>
+Map lookup shall return the declared fallback for absent keys without
+inserting them. Deletion preserves the fallback. Whole-map copy carries
+it and a replacement pattern evaluates against prior storage before
+replacing both keys and fallback. Trace to VFE-M10-INDEX-003,
+cpp_codegen.cpp, assoc_default.sv, patterns.cmake and
+verification/m10/assoc-default.json.
+<<<

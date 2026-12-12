@@ -332,7 +332,7 @@ endmodule
     CHECK(contains(r.header_source, ": public cls_0_Base"), "Derived inherits from Base");
     CHECK(contains(r.header_source, "std::make_shared<cls_1_Derived>()"), "new() emits make_shared");
     CHECK(contains(r.header_source, "std::deque<"), "queue emits std::deque");
-    CHECK(contains(r.header_source, "std::map<int64_t,"), "assoc array emits std::map");
+    CHECK(contains(r.header_source, "VsimMap<int64_t,") && contains(r.header_source, "struct VsimMap final : std::map<K, T"), "assoc array uses ordered storage with a separate default");
 }
 
 // Phase 1 (unified name resolution) guard: every form here must emit with no codegen errors.
