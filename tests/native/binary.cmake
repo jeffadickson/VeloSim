@@ -90,10 +90,19 @@ build_model(reductions [=[  bit [3:0] data[1:0];
 run_model(reductions 0 "bare=7,1,6,8,15\ncall=7,1,6,8,15\n")
 
 # Keep class declarations in compilation-unit scope.
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe -O3
-  --Mdir "${root}/handles" "${CMAKE_CURRENT_LIST_DIR}/class_handles.sv"
-  RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 90)
-if(NOT result STREQUAL "0")
-  message(FATAL_ERROR "Handle model build failed: ${result} ${err}")
-endif()
+foreach(id handles copyout)
+  execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe -O3
+    --Mdir "${root}/${id}" "${CMAKE_CURRENT_LIST_DIR}/class_${id}.sv"
+    RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 90)
+  if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "${id} build failed: ${result} ${err}")
+  endif()
+endforeach()
 run_model(handles 0 "alias=42,42\nright=23\nleft=42\nnull\narray=10,11\n")
+run_model(copyout 0 "stored=13,13,57,57\n")
+execute_process(COMMAND "${root}/copyout/Vprobe${EXT}" +badcast TIMEOUT 5
+  RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT result STREQUAL "1" OR NOT err MATCHES "VSIM_CAST_FAILED .*class_copyout.sv:[0-9]+" OR
+   NOT out STREQUAL "stored=13,13,57,57\n")
+  message(FATAL_ERROR "Failed task cast must report an error and retain the old value: ${result} ${out} ${err}")
+endif()

@@ -120,3 +120,13 @@ clang++-19 -std=c++20 -Wall -Wextra -Werror -O3 -fvectorize -fslp-vectorize \
   -I../HeapForge/cpp/include tools/M10Qualification/calendar_trial.cpp -o "$work/trial"
 timeout 30 "$work/trial"
 ```
+
+### Class handle storage
+
+The emitter now routes direct assignments, method/function/task copy-out
+and checked casts through class_store. Index expressions on a destination
+must identify storage. A read returns a shared handle by value, which cannot
+serve as the destination. Keep the scope of the actual when computing the
+index and the scope of the source when resolving a constructor. Materialize
+the converted handle before storing to preserve the old value on failed
+casts. A later typed lvalue layer should replace this C++ string boundary.

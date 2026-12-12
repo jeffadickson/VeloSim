@@ -178,3 +178,11 @@ separate LLVM coverage compiler build. A marker is diagnostic only.
 Static casts use the resolved class typespec and allow same-type and
 base conversions. Array reads return copies. Stores must update indexed
 storage instead. Conditional coverage is limited to assignment context.
+
+The [copy-out follow-up](../verification/m10/class-copyout.json) uses
+compiler_binary to check both the default and +badcast invocations. The
+failed task cast preserves the handle and reports VSIM_CAST_FAILED. The
+failed function cast returns zero. Removing queue append in an isolated
+generated header breaks the first size check. The sanitizer reruns used
+the preceding procedure. Class array construction with a copy initializer
+and general out-of-range behavior are outside the verified subset.

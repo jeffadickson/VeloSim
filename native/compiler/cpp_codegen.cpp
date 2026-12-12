@@ -1902,6 +1902,47 @@ protected:
         return out;
     }
 
+    // All class copy-out paths must address the same storage as assignment.
+    // Reads of indexed handles return copies, so a read expression cannot
+    // be used as an lvalue. Evaluate a selected index and RHS just once.
+    std::string class_store(Node* lhs, const std::string& value) {
+        if (lhs->object_type() != OT::BitSelect)
+            return gen_cls_expr(lhs) + " = " + value + "; ";
+        Arr* a = base_of(lhs).arr;
+        if (!a || !a->elem_cls) {
+            unsupported(lhs, "unresolved indexed class destination");
+            return {};
+        }
+        const auto array = acc_arr(a);
+        Node* index = ref1(lhs, "VpiIndex");
+        if (a->akind == 3)
+            return array + "[" + (a->assoc_str_key ? gen_str_expr(index) : as_i64(index)) + "] = " + value + "; ";
+        // Unsigned subtraction handles negative declared lower bounds without
+        // overflowing on invalid extreme indices. Queues can grow at size().
+        const auto offset = "static_cast<uint64_t>(" + as_i64(index) + ") - " +
+            lit(a->akind == 0 ? static_cast<uint64_t>(a->lo) : 0);
+        return "[&](auto& dst, uint64_t pos, auto val) { if (pos < dst.size()) dst[pos] = val;" +
+            std::string(a->akind == 2 ? " else if (pos == dst.size()) dst.push_back(val);" : "") +
+            " }(" + array + ", " + offset + ", " + value + "); ";
+    }
+
+    std::string class_cast(Node* lhs, Node* rhs, Cls* target) {
+        const auto src = gen_cls_expr(rhs);
+        const auto write = class_store(lhs, "_converted");
+        const auto type = "std::shared_ptr<" + target->cpp + ">";
+        // Failed casts leave the previous destination intact. A null source
+        // is a successful conversion to a typed null handle.
+        if (is_null_node(rhs))
+            return "[&]() -> uint64_t { " + type + " _converted{}; " + write + "return 1ULL; }()";
+        if (src == "nullptr") {
+            unsupported(rhs, "unresolved class cast source");
+            return "0ULL";
+        }
+        return "[&]() -> uint64_t { auto _source = (" + src +
+            "); auto _converted = std::dynamic_pointer_cast<" + target->cpp +
+            ">(_source); if (_source && !_converted) return 0ULL; " + write + "return 1ULL; }()";
+    }
+
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
         if (!n || is_null_node(n)) return "nullptr";
         switch (n->object_type()) {
@@ -2147,7 +2188,7 @@ protected:
                         const std::string pt = sig_cpp_type(m->params[i], false);
                         if (m->params[i]->vkind == 3) {
                             lam += pt + " " + tv + (dir == 3 ? (" = " + gen_cls_expr(args[i], m->params[i]->cls)) : "") + "; ";
-                            if (infer_cls(args[i])) post += gen_cls_expr(args[i]) + " = " + tv + "; ";
+                            if (infer_cls(args[i])) post += class_store(args[i], tv);
                         } else if (m->params[i]->vkind == 2) {
                             lam += pt + " " + tv + (dir == 3 ? (" = " + gen_str_expr(args[i])) : "") + "; ";
                             if (args[i]->object_type() == OT::RefObj) {
@@ -3312,7 +3353,7 @@ protected:
                             const std::string tv = tmp();
                             if (f->params[i]->vkind == 3) {
                                 lam += pt + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + "; ";
-                                if (i < args.size() && infer_cls(args[i])) post += gen_cls_expr(args[i]) + " = " + tv + "; ";
+                                if (i < args.size() && infer_cls(args[i])) post += class_store(args[i], tv);
                             } else if (f->params[i]->vkind == 2) {
                                 lam += pt + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + "; ";
                                 if (i < args.size() && args[i]->object_type() == OT::RefObj) {
@@ -3426,18 +3467,16 @@ protected:
                         return "((" + x + " != " + h + "[0]) ? 1ULL : 0ULL)";
                     }
                     if (fnm == "$cast") {
-                        if (args.size() >= 2) {
+                        if (args.size() == 2) {
                             if (Cls* dc = infer_cls(args[0])) {
-                                std::string dst = gen_cls_expr(args[0], dc);
-                                std::string src = gen_cls_expr(args[1]);
-                                if (src == "nullptr") return "[&]() -> uint64_t { " + dst + " = nullptr; return 1ULL; }()";
-                                return "[&]() -> uint64_t { auto _s = (" + src + "); if (!_s) { " + dst + " = nullptr; return 1ULL; } auto _c = std::dynamic_pointer_cast<" + dc->cpp + ">(_s); if (_c) { " + dst + " = _c; return 1ULL; } return 0ULL; }()";
+                                return class_cast(args[0], args[1], dc);
                             }
                             std::string st;
                             gen_assign(args[0], args[1], true, false, st, 0, cur_scope_, cur_scope_);
                             return "[&]() -> uint64_t { " + st + " return 1ULL; }()";
                         }
-                        return "1ULL";
+                        unsupported(n, "$cast requires a destination and a source");
+                        return "0ULL";
                     }
                     if (fnm == "$random" || fnm == "$urandom") return "(vsim_rt::sv_rand() & 0xffffffffULL)";
                     if (fnm == "$urandom_range") {
@@ -4074,13 +4113,11 @@ protected:
         const std::string I = ind_s(in);
         cur_scope_ = lscope;
         // 1. Class handle assignment (`c = new(...)`, `c = null`, `c = d`, `c.sub = new(...)`)
-        // A selected class array read returns a shared_ptr by value. Route
-        // writes through the indexed storage path below, never that temporary.
-        if (Cls* lcls = infer_cls(lhs); lcls && lhs->object_type() != OT::BitSelect) {
-            std::string lhse = gen_cls_expr(lhs, lcls);
+        if (Cls* lcls = infer_cls(lhs)) {
             cur_scope_ = rscope;
             std::string rhse = gen_cls_expr(rhs, lcls);
-            o += I + lhse + " = " + rhse + ";\n";
+            cur_scope_ = lscope;
+            o += I + class_store(lhs, rhse) + "\n";
             cur_scope_ = save;
             return;
         }
@@ -4650,7 +4687,7 @@ protected:
                         const std::string tv = tmp();
                         pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + ";\n";
                         call += tv;
-                        if (i < args.size() && infer_cls(args[i])) post += I + "  " + gen_cls_expr(args[i]) + " = " + tv + ";\n";
+                        if (i < args.size() && infer_cls(args[i])) post += I + "  " + class_store(args[i], tv) + "\n";
                     } else if (f->params[i]->vkind == 2) {
                         const std::string tv = tmp();
                         pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
@@ -4683,9 +4720,19 @@ protected:
                 auto args = lst(s, "Tf_call_args");
                 const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
                 const std::string fin = compat() ? I + ctx_owner + "_ctx->gotFinish(true);\n" : "";
-                if (nm == "$cast" && args.size() >= 2) {
+                if (nm == "$cast") {
+                    if (args.size() != 2) {
+                        unsupported(s, "$cast requires a destination and a source");
+                        return;
+                    }
                     if (Cls* dc = infer_cls(args[0])) {
-                        o += I + gen_cls_expr(args[0], dc) + " = std::dynamic_pointer_cast<" + dc->cpp + ">(" + gen_cls_expr(args[1]) + ");\n";
+                        o += I + "if (!(" + class_cast(args[0], args[1], dc) + ")) {\n";
+                        if (compat()) {
+                            o += I + "  " + ctx_owner + "_ctx->recordError();\n";
+                            o += I + "  std::fprintf(stderr, \"VSIM_CAST_FAILED %s:" + std::to_string(s->line_no) +
+                                 " incompatible class handle\\n\", \"" + cstr(s->file) + "\");\n";
+                        }
+                        o += I + "  " + ctx_owner + "_aborted = true;\n" + I + "}\n";
                     } else {
                         gen_assign(args[0], args[1], true, comb, o, in, cur_scope_, cur_scope_);
                     }
@@ -6491,6 +6538,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         for (Arr* la : arr_inits_) {
             Node* rhs = la->init;
+            if (rhs && la->akind == 1 && la->elem_cls && rhs->object_type() == OT::FuncCall &&
+                rhs->name() == "__new_array__") {
+                const auto args = lst(rhs, "Tf_call_args");
+                if (args.size() != 1) unsupported(rhs, "class array initializer requires a single size");
+                else o += "    " + acc_arr(la) + ".resize(static_cast<size_t>(std::max<int64_t>(0, " +
+                          as_i64(args[0]) + ")));\n";
+                continue;
+            }
             if (rhs && !la->elem_cls && (la->akind == 1 || la->akind == 2) && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0) {
                 if (Fn* rf = resolve_fn(rhs); rf && rf->ret_akind) {
                     gen_fn(rf);
