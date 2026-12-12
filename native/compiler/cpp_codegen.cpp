@@ -1630,6 +1630,11 @@ protected:
     Cls* infer_cls(Node* n) {
         if (!n) return nullptr;
         switch (n->object_type()) {
+            case OT::Operation: {
+                if (n->get_field_int("VpiOpType") == V::VpiCastOp)
+                    return resolve_class_of_var(n);
+                return nullptr;
+            }
             case OT::RefObj: {
                 if (n->name() == "this") return cur_cls_;
                 if (n->name() == "super") return cur_cls_ ? cur_cls_->base : nullptr;
@@ -1900,6 +1905,33 @@ protected:
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
         if (!n || is_null_node(n)) return "nullptr";
         switch (n->object_type()) {
+            case OT::Operation: {
+                const auto op = n->get_field_int("VpiOpType");
+                const auto args = lst(n, "Operands");
+                if (op == V::VpiCastOp && args.size() == 1) {
+                    Cls* target = resolve_class_of_var(n);
+                    Cls* source = infer_cls(args[0]);
+                    // An explicit class cast may preserve identity or widen
+                    // to a base. A checked downcast belongs to $cast.
+                    if (target && is_null_node(args[0])) return "nullptr";
+                    for (size_t depth = 0; target && source && depth < classes_.size(); ++depth) {
+                        if (source == target) return gen_cls_expr(args[0], target);
+                        source = source->base;
+                    }
+                    unsupported(n, "unresolved or incompatible static class cast");
+                    return "nullptr";
+                }
+                if (op == V::VpiConditionOp && args.size() == 3 && expected_cls) {
+                    const SW condition = self(args[0]);
+                    // C++ evaluates exactly one branch and the destination
+                    // gives sibling subclasses a common shared handle type.
+                    return "(" + nz(gen(args[0], condition.w, condition.s), condition.w) +
+                           " ? " + gen_cls_expr(args[1], expected_cls) + " : " +
+                           gen_cls_expr(args[2], expected_cls) + ")";
+                }
+                unsupported(n, "unsupported class handle operation");
+                return "nullptr";
+            }
             case OT::RefObj: {
                 if (n->name() == "this" || n->name() == "super") {
                     if (!cur_cls_) return "nullptr";
@@ -4042,7 +4074,9 @@ protected:
         const std::string I = ind_s(in);
         cur_scope_ = lscope;
         // 1. Class handle assignment (`c = new(...)`, `c = null`, `c = d`, `c.sub = new(...)`)
-        if (Cls* lcls = infer_cls(lhs)) {
+        // A selected class array read returns a shared_ptr by value. Route
+        // writes through the indexed storage path below, never that temporary.
+        if (Cls* lcls = infer_cls(lhs); lcls && lhs->object_type() != OT::BitSelect) {
             std::string lhse = gen_cls_expr(lhs, lcls);
             cur_scope_ = rscope;
             std::string rhse = gen_cls_expr(rhs, lcls);

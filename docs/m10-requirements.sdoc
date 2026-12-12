@@ -188,3 +188,14 @@ and a per-cycle independent oracle. Record reference version, flags, build
 cost and simulation time separately. Trace to feedback.sh, pipeline.cpp,
 pipeline.sv and docs/m10-qualification.md.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-015
+STATUS: Draft
+TITLE: Class identity and indexed destinations
+STATEMENT: >>>
+Preserve object identity for same-type and base casts, evaluate only the
+selected conditional branch and persist writes to fixed class arrays.
+Reject incompatible static casts. Trace to cpp_codegen.cpp, compiler_tests.cpp,
+class_handles.sv, binary.cmake and verification/m10/class-handles.json.
+<<<

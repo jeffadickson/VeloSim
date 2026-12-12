@@ -226,6 +226,12 @@ void signed_array_bounds() {
     CHECK(array.ok() && contains(array.header_source, ".assign(3,"), "negative lower bound has three entries");
 }
 
+void incompatible_class_cast() {
+    auto r = emit_text("class A; endclass class B; endclass module t; A a; B b; initial a = A'(b); endmodule", "t");
+    CHECK(!r.ok() && !r.errors.empty() && contains(r.errors.front(), "VSIM_UNSUPPORTED test.sv:1:"),
+          "an unrelated static class cast must not silently produce null");
+}
+
 void sva_assertions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
@@ -603,6 +609,7 @@ int main() {
     png_axi_if_present();
     verilator_compat_and_vpi();
     signed_array_bounds();
+    incompatible_class_cast();
     sva_assertions();
     sv_oop_and_containers();
     if (failures) {

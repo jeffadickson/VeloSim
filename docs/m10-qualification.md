@@ -165,3 +165,16 @@ with a99b4ac0 observed and c087b62f expected. LLVM 19 -O1 instrumented
 driver coverage for the valid run was 42/46 lines and 14/20 branches.
 The simulation sources have no measured HDL coverage. The shell harness
 was syntax checked. No shell coverage was collected.
+
+## Class handles
+
+[Class evidence](../verification/m10/class-handles.json) covers the
+compiler_binary and compiler_codegen CTests. For each listed release
+case repeat the screen generation command in its own fresh directory
+with --verilator-compat, then compile upstream_host.cpp with clang++-19
+-std=c++20 -O1 -pthread -fsanitize=undefined,address -fno-sanitize-recover=all
+-Igen -o model and run timeout 10 ./model. The sanitizer reruns used a
+separate LLVM coverage compiler build. A marker is diagnostic only.
+Static casts use the resolved class typespec and allow same-type and
+base conversions. Array reads return copies. Stores must update indexed
+storage instead. Conditional coverage is limited to assignment context.

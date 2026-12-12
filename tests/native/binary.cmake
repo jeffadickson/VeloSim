@@ -88,3 +88,12 @@ build_model(reductions [=[  bit [3:0] data[1:0];
     $finish;
   end]=])
 run_model(reductions 0 "bare=7,1,6,8,15\ncall=7,1,6,8,15\n")
+
+# Keep class declarations in compilation-unit scope.
+execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe -O3
+  --Mdir "${root}/handles" "${CMAKE_CURRENT_LIST_DIR}/class_handles.sv"
+  RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 90)
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "Handle model build failed: ${result} ${err}")
+endif()
+run_model(handles 0 "alias=42,42\nright=23\nleft=42\nnull\narray=10,11\n")
