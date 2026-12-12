@@ -1,6 +1,7 @@
 # Continue M10
 
-Start with [four-state failure evidence](../verification/m10/diagnostics.json)
+Start with [two-state host evidence](../verification/m10/host-exit.json)
+using c1a813d and e0d0316. Previous [four-state failure evidence](../verification/m10/diagnostics.json)
 using 88fb06d and e0d0316. The [completed prior replay](../verification/m10/lazy-replay.json)
 has 46 unchanged verdicts. Previous [short-circuit evidence](../verification/m10/lazy-logic.json)
 using 2a5dbfa and e0d0316. The previous [numeric display evidence](../verification/m10/xz-output.json)
@@ -25,10 +26,10 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Check the two-state clocked failure path in an isolated host. The
-   generated stop/fatal code still contains a process exit outside startup.
-   Extend the four-state context.cmake regression to detect host loss
-   and preserve cleanup. Keep the two generated Vt.h trees separate.
+1. Address the associative array pattern rendering failure in v5.050
+   t_assoc at line 65. Compare with VL_TO_STRING in verilated.cpp and
+   verilated_types.h. Preserve key widths and distinguish typed string
+   values from already formatted container output.
    Resume t_math_shortcircuit_dynsel with the nested map work. Preserve
    unsupported diagnostics for unimplemented conversions and separate
    two-state data from explicit four-state runs. Retain the map suite.

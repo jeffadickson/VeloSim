@@ -116,3 +116,11 @@ finish numbers and two-state clocked host survival remain unqualified.
 An omitted argument after the comma in $fatal(1, ) generated only the
 location. Icarus 12.0 also rendered a blank message. No equivalence claim
 covers empty arguments. The 1,112 historical contracts are still missing.
+
+## Two-state clocked coverage
+
+The host survival limitation above was addressed for the six directed
+cases in c1a813d. Simultaneous failures from different workers, VPI
+callbacks, global class-owner state and races between processes still
+require qualification. The bounded stress loop is not a race detector.
+No performance claim follows from removing direct process exits.

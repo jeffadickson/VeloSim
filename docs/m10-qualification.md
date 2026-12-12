@@ -362,3 +362,39 @@ directory for runtime headers. Use clang++-19 -std=c++20 -O0
 copies remove the finished guard, restrict the termination throw to
 _in_initial, and remove recordError calls. Compare each exit and
 complete stdout to the unmodified host. See [evidence](../verification/m10/diagnostics.json).
+
+## Two-state model termination
+
+Use the Release procedure above and repeat compiler_context alone
+with the same VELOSIM_CXX. VSIM-M10-QUAL-026 extends context.cmake
+with six fresh contexts at one and two threads. Check the full output,
+context flags and error counts. The second process uses the worker
+bucket in the observed model. Verify the generated bucket dispatch
+before using the test to infer worker coverage.
+
+For the sanitizer check copy dual-host/dual.cpp and the generated
+dual-2/Vt.h into an isolated directory, then compile there with
+clang++-19 -std=c++20 -O0 -pthread -fsanitize=address,undefined
+-fno-sanitize-recover=all and -I pointing to dual-2. Compare exit and
+complete stdout to the original dual-2/Vt. In separate copies replace
+throw ModelExit{} with return or remove both eval finish guards.
+The first mutation can exit zero with additional output.
+
+For the release screen use the v5.050 generation recipe and the same
+758 IDs as xz-output.json. Compare every generation status and sort
+the names of models containing std::exit(1) in Vt.h before and after.
+The count measures generated code exposure only.
+
+At c1a813d compiler_binary exceeded the 240-second CTest limit twice.
+To isolate functional output in the same source checkout use a new
+output directory and keep all script-level process timeouts.
+
+```bash
+set -eu
+test -d "$BUILD" && test -d tests/native
+out=$(mktemp -d "$BUILD/standalone.XXXXXXXX")
+test -d "$out"
+VELOSIM_CXX=clang++-19 timeout 900 cmake -DCC_MODEL="$BUILD/bin/velosim_cc" -DOUT="$out" -P tests/native/binary.cmake
+```
+
+This is a separate measurement. It cannot overwrite either timeout.

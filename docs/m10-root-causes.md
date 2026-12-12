@@ -122,3 +122,13 @@ These counts are local to the probes. Historical eligible incidence is unknown.
 | Quoted include selected the two-state header in the new test | One integrated host build | compiler_context | Isolated host source and repeated full suite |
 
 Upstream incidence remains unknown.
+
+## Two-state host exit
+
+VSIM-M10-QUAL-026 found two causes. A startup-only guard allowed
+$finish and failing immediate assertions to fall through on a clock.
+$stop and $fatal used process exit, bypassing host cleanup. The fix
+requires a model boundary and a completion signal from every worker.
+The tests cover six actions in two thread configurations. The prior
+release screen contained direct exit calls in 495 generated headers.
+No eligible-suite incidence can be inferred from the header count.

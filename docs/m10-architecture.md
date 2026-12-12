@@ -201,9 +201,15 @@ for diagnostics. It strips the fatal finish number and passes the source
 location as raw data, preserving percent signs. $error marks the model
 failed and increments the context count without setting finish.
 
-A terminating task sets finish before throwing the generated InitialExit
-type. The same signal now unwinds nested calls to the constructor, eval
-or final boundary. A later eval returns immediately. The independent
-finalization guard permits a final call once after termination. The shared
-final emitter enables this catch only for four-state models. No global
-process exit or catch-all handler is needed in this path.
+A terminating task sets finish before throwing the generated ModelExit
+type. The same signal unwinds nested calls to the constructor, eval or
+final boundary in both modes. A later eval returns immediately. The
+independent finalization guard permits one final call after termination.
+
+For two-state concurrent models _record_task serializes updates to the
+model flags and context error count. A bucket catches ModelExit before
+signalling completion. The dispatching thread waits for every worker
+before reading finish and deciding whether to evaluate the epilogue.
+This avoids deadlock on either dispatch or worker termination. It does
+not roll back another process that has already executed on this edge.
+Single-partition models have no task mutex.

@@ -1,5 +1,12 @@
 # M10 checkpoint
 
+[Two-state termination evidence](../verification/m10/host-exit.json)
+pairs c1a813d with e0d0316. The serial and threaded host checks passed.
+CTest passed 15 of 16. compiler_binary timed out twice at 240 seconds.
+The unchanged script completed separately in 279 seconds. The 758
+generation outcomes were unchanged. Direct exit calls disappeared
+from 495 generated model headers. This gives no upstream pass credit.
+
 [Task diagnostics and termination](../verification/m10/diagnostics.json)
 pair 88fb06d and e0d0316. Four-state compatibility output now includes
 failure text and location. Clocked termination returns to the host.
