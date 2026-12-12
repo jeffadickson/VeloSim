@@ -1,0 +1,2 @@
+velosim_cc: parse 0.866607 ms, elaborate 0.159801 ms, codegen 0.178602 ms, write 1.02771 ms
+  class=Vtop modules=1 ports=4 signals=4 arrays=0 functions=0 cont_assigns=0 comb_procs=0 seq_procs=1 bindings=0 static_items=0 wide_signals=0 partitions=1 worker_threads=1 comb_cyclic=no

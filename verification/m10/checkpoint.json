@@ -1,0 +1,15 @@
+{
+  "branch": "codex/m10-completion",
+  "audit": "d29971e0f48b0a745d764df15c43ff048f89f4ef",
+  "baseline": {"compiler":"6465c041b866936862ef7d0763a08b802728eb0c","frontend":"6cfcef78b5bd59e7fc54cd7533d0e982c2847d1e","adaptation":"-include cstring"},
+  "r1": {"compiler":"intermediate, see inventory.json","frontend":"27a6951f73e755e9a52f0e4419940d9856a49809"},
+  "r2": {"compiler":"6faf777eae7f34b6ae6175359469340993c46406","frontend":"27a6951f73e755e9a52f0e4419940d9856a49809"},
+  "r3": {"compiler":"bf5926b13c859195c72f14fb284a656ad7ba51d6","frontend":"473b0106e9ddbab0736afedff2705c07d15a3864","compatibleThreePortTip":"985acc6160fc0a0efcfd9ae5b320605f37f97e5a"},
+  "build": "Ubuntu 24.04 WSL2 x86_64 Clang 19.1.1 Release Ninja -O3 -march=native, generated models C++20 -O3 -fvectorize -fslp-vectorize -pthread",
+  "eligibleSuite": {"revision":null,"eligible":1112,"historicalFirst":593,"historicalAdjusted":595,"checked":0,"unverified":1112,"firstRunPasses":null,"semanticFailures":null,"unsupported":null,"regressions":null,"infrastructureFailures":null,"flaky":null},
+  "directedR3": {"total":40,"positive":18,"expectedNegative":9,"unsupported":9,"deliberateControls":4,"timeoutWithinControls":1,"lostApparentMatch":"rand_replay","changeFromR2":"struct_array matched"},
+  "tests": {"ctestPassed":9,"cppFrontendPassed":86,"csharpFrontendPassed":91,"rustNextestPassed":86,"qualificationNUnitPassed":41,"qualificationLines":[185,272],"qualificationBranches":[156,256],"qualificationCoverageScope":"development Qualification assembly, Windows Coverlet"},
+  "r2CompilerTests": {"instrumentation":"ASan UBSan LLVM source coverage, frontend archive uninstrumented","cpp_codegen":{"lines":[4183,5976],"branches":[3371,6548]},"cpp_codegen_4state":{"lines":[310,823],"branches":[254,664]}},
+  "heapForgeTrial":{"revision":"fdfd52f71e06c53f6a4126b0054e4e102162e7aa","asanUbsan":"passed","trialLines":[106,106],"trialBranches":[45,46]},
+  "next":"Implement resumable initial processes and qualify region ordering while preserving unsupported guards"
+}

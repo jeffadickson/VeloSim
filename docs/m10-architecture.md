@@ -1,0 +1,104 @@
+# M10 compiler decisions
+
+The direct path is syntax → frontend elaboration → in-memory UHDM → Gen or
+Gen4 → embedded C++ headers → host. Keep scalar native two-state operations on
+the performance path. Benchmark them against single-threaded Verilator with the
+same stimuli and outputs. Gen4 carries value and unknown planes independently.
+Its goal is complete four-state semantics even where a two-state optimization
+would be faster. A mode change requires an explicit new contract.
+
+## Resolution and execution
+
+Retain the existing resolution facade. Move the remaining hierarchical, class
+and select walkers to a single typed result in stages. Track declared type,
+signedness, packed and unpacked ranges, width, state domain, source location,
+constantness, storage identity, indexes and read/write conversions. Member
+identity must survive lowering to a slice. Test signed reads, writes, calls and
+`$bits` together before removing fallback walkers. Reserve a typed process IR
+for suspension points, sampled assignment operands and region transitions.
+
+Startup termination unwinds through task and class calls to the initial-process
+boundary. Host finalization executes registered final blocks once. This handles
+the tested startup paths. It does not implement a general timed scheduler.
+The CLI rejects emitted delay controls. The legacy structural two-state API
+requires `require_executable_timing=true` for the same check.
+
+## Review of procedural-types-arrays
+
+The separate checkout at 4f66e4499efa1643c2d183c206b5192065db5338 shares
+dcb1ede2abfe2073a7b40aebc270892cf16f093c with r56. There are 172 unique
+commits on its side and 122 on r56. Its tracking branch accounts for a
+different comparison (161 ahead). Its index contained 15 changed files,
+the worktree 41 unstaged changes and 281 untracked files. All were preserved.
+The other two discovered Windows development checkouts at 914ec45 and
+6922a0a were clean. Neither supplied a later M10 revision.
+
+The old compiler emits timed process frames from managed typed RTL. It adds
+fixed and dynamic storage, VPI work, packed numeric kernels and benchmarks.
+There were no direct compiler changes in the old delta. A read-only trial
+using `git merge-tree --write-tree --name-only 6465c04 4f66e44` found 15
+conflicting paths, including public VPI, external-model interfaces, SDK pins,
+lockfiles and tests. The 645-file committed delta would also omit substantial
+uncommitted emitter work. Keep the old checkout intact. No wholesale merge.
+
+I compiled the archived native scheduler and its directed test using Clang 19
+with C++20, -O3, loop and SLP vectorization, and pthread. The unconfigured
+run failed at the 17-memory rejection on line 206. Its current default permits
+4096 memories. The original binary passed using the old CMake test environment
+`VELOSIM_MAX_MEMORIES=16 VELOSIM_MAX_MEMORY_DEPTH=256 VELOSIM_MAX_SCHEDULER_STEPS=20000`.
+These are scoped HDL test parameters. Evaluate a separate adapter for
+`HdlScheduler` before writing a scheduler. The old header depends on runtime,
+memory, task and generated-state libraries absent from the direct model.
+Check two-plane preservation, sampled NBA addresses, time units, host wakeups
+and rollback with real generated models before importing these dependencies.
+
+## Randomization
+
+Calls to the unimplemented built-ins now produce unsupported diagnostics.
+Preserve rand qualifiers, callbacks, inheritance, disabled fields and constraint
+ASTs before choosing a solver. Native uniform draws and bounded range sampling
+should avoid solver startup. For complex fixed-width constraints evaluate the
+[Z3 C++ API](https://github.com/Z3Prover/z3) behind an optional interface.
+Separate satisfiability, randomized selection and distribution requirements.
+Check solutions with an independent evaluator before committing fields.
+No solver has been selected or linked. Later proof candidates include scalar
+conditional merge, truncation/sign extension and packed-index bounds.
+
+## HeapForge evaluation
+
+[HeapForge](https://github.com/jeffadickson/HeapForge/tree/fdfd52f71e06c53f6a4126b0054e4e102162e7aa)
+0.1.0-dev is an MIT-licensed C++17 header with stable ties, checked mutable
+handles and fixed capacity. Its Rust and .NET implementations are separate.
+The C++ queue is noncopyable and has an external owner domain. An adapter
+would need to handle full queues explicitly and preserve handle validity
+across rollback. Updates retain insertion order. HDL rescheduling that
+requires fresh order must instead erase and reinsert.
+
+The optional [trial](../tools/M10Qualification/calendar_trial.cpp) compared
+one wave of 4096 wakeups. Every third ID was either cancelled or rescheduled,
+leaving 3413 events. Each extraction trace matched an ordered map keyed by
+deadline and original ordinal. Capacity exhaustion and stale handles were
+checked. Seed 530053, Clang 19.1.1, 31 trials, median microseconds.
+
+| Distinct starting ticks | Per-event map | HeapForge | Timestamp buckets |
+|---:|---:|---:|---:|
+| 1 | 1047.61 | 509.61 | 61.90 |
+| 64 | 1150.32 | 698.31 | 161.80 |
+| 4096 | 1224.62 | 536.31 | 1207.62 |
+
+The heap alone occupied 229424 bytes plus separate handles. The bucket trial
+uses monotonic update order and lazy cancellation. It is a synthetic analogue
+of the older scheduler's timestamp map. The current direct compiler returns
+no future deadline and its topological ready queue requires no handle updates.
+Keep the untimed two-state path independent. For both timed modes, prototype
+HeapForge for sparse future deadlines and retain per-region queues for work
+at the current tick. Measure a hybrid on actual traces before adoption.
+No production dependency or timing capability follows from this experiment.
+
+```bash
+test -d ../HeapForge/cpp/include && test -d tools/M10Qualification || exit 2
+work=$(mktemp -d /tmp/calendar.XXXXXXXX)
+clang++-19 -std=c++20 -Wall -Wextra -Werror -O3 -fvectorize -fslp-vectorize \
+  -I../HeapForge/cpp/include tools/M10Qualification/calendar_trial.cpp -o "$work/trial"
+timeout 30 "$work/trial"
+```

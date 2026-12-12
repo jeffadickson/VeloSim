@@ -1,0 +1,43 @@
+[DOCUMENT]
+TITLE: M10 development qualification
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-001
+STATUS: Draft
+TITLE: Preserve original contracts
+STATEMENT: >>>
+Keep all 1112 eligible IDs and verify each original contract twice in clean
+runs. Retain retries separately. Trace to tools/M10Qualification/tool,
+tests and verification/m10. Original inputs are outstanding.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-002
+STATUS: Draft
+TITLE: Detect unsupported operations
+STATEMENT: >>>
+The CLI shall reject unsupported randomization and procedural delays with
+source coordinates. Trace to native/compiler/cpp_codegen.cpp and main.cpp,
+tests/native/compiler_tests.cpp and the randomization and delay probes.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-003
+STATUS: Draft
+TITLE: Preserve four-state observations
+STATEMENT: >>>
+Keep both logic planes through conditional merge and return a known bit from
+$isunknown. Trace to velosim_lv.hpp, cpp_codegen_4state.inc, the scalar
+truth table and the external four-state probes.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-004
+STATUS: Draft
+TITLE: Startup termination and member semantics
+STATEMENT: >>>
+Report class failures to the host, stop terminated startup paths and run
+final blocks once. Preserve signed member types through storage lowering.
+Trace to the frontend elaborator, cpp_codegen.cpp, frontend round-trip and
+compiler tests and the assert_class, finish and struct_array probes.
+<<<
