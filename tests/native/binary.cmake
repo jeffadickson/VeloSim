@@ -20,6 +20,25 @@ function(run_model id exit_code expected)
   endif()
 endfunction()
 
+# VSIM-M10-QUAL-019. Both parent views share the same concrete state.
+build_model(interface_dispatch [=[
+interface class I; pure virtual function int f(); endclass
+interface class J; pure virtual function int g(); endclass
+interface class K extends I,J; endclass
+class Base; int n; endclass
+class C extends Base implements K;
+ virtual function int f();return n+2;endfunction
+ virtual function int g();return n+3;endfunction
+endclass
+class D extends C; virtual function int f();return n+9;endfunction endclass
+C c; D d; K k; I i; J j;
+initial begin
+ d=new; d.n=4; c=d; k=c; i=k; j=k;
+ $display("%0d %0d %0d",i.f(),j.g(),k.f()); $finish;
+end
+]=])
+run_model(interface_dispatch 0 "13 7 13\n")
+
 # VSIM-M10-QUAL-018. Constructor selection is independent of handle type.
 build_model(typed_new [=[class Base;
   int v;

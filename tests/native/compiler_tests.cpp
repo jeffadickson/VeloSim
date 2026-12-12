@@ -234,7 +234,15 @@ void incompatible_class_cast() {
     // before a placeholder can reach a dereference.
     for (const auto& source : {
         "interface class I; pure virtual function int f(); endclass "
-        "class C implements I; virtual function int f(); return 1; endfunction endclass "
+        "class C; virtual function int f(); return 1; endfunction endclass "
+        "module t; C c; I i; initial begin c=new; i=c; end endmodule",
+        "interface class I; pure virtual function int f(); endclass "
+        "class C implements I; endclass module t; endmodule",
+        "interface class I; pure virtual function int f(); endclass "
+        "class C implements I; function int f(); return 1; endfunction endclass module t; endmodule",
+        "interface class I; endclass module t; I i; initial i=new; endmodule",
+        "interface class I; pure virtual function int f(); endclass "
+        "class C implements I; virtual function bit f(); return 1; endfunction endclass "
         "module t; C c; I i; initial begin c=new; i=c; end endmodule",
         "module t; class B; endclass class C; endclass B b; initial b=C::new; endmodule",
         "module t; class B; function new(int x); endfunction endclass B b; initial b=new; endmodule",

@@ -123,6 +123,9 @@ struct Cls {
     std::string cpp;
     Node* node = nullptr;
     Cls* base = nullptr;
+    bool is_interface = false;
+    std::vector<Cls*> interfaces; // direct edges, independent of the concrete base
+    std::vector<Cls*> contracts;  // transitive, deduplicated across diamonds
     std::vector<Sig*> fields;
     std::vector<Arr*> arr_fields;
     std::vector<Fn*> methods;
@@ -142,7 +145,12 @@ struct Cls {
     }
     Fn* find_method(const std::string& n) const {
         if (auto it = method_map.find(n); it != method_map.end()) return it->second;
-        return base ? base->find_method(n) : nullptr;
+        if (base) return base->find_method(n);
+        // Interface handles can call prototypes inherited from any parent.
+        if (is_interface)
+            for (auto* parent : contracts)
+                if (auto it = parent->method_map.find(n); it != parent->method_map.end()) return it->second;
+        return nullptr;
     }
     bool find_param(const std::string& n, uint64_t& out) const {
         if (auto it = param_map.find(n); it != param_map.end()) { out = it->second; return true; }
@@ -508,6 +516,8 @@ protected:
             c->sv_name = cd->name();
             c->cpp = "cls_" + std::to_string(c->id) + "_" + sanitize(c->sv_name);
             c->node = cd;
+            for (Node* tag : lst(cd, "Attributes"))
+                if (tag->name() == "vfe.interface_class") c->is_interface = true;
             Cls* p = c.get();
             classes_.push_back(std::move(c));
             cls_by_node_[cd] = p;
@@ -515,6 +525,16 @@ protected:
         }
         // Pass 2: link base classes
         for (auto& c : classes_) {
+            for (Node* ts : lst(c->node, "Class_typespecs")) {
+                Node* def = ref1(ts, "Class_defn");
+                if (!def || def == c->node) continue;
+                auto it = cls_by_node_.find(def);
+                if (it != cls_by_node_.end() && it->second->is_interface)
+                    c->interfaces.push_back(it->second);
+            }
+            // The first interface parent also appears as Extends for old
+            // readers. Only a concrete class inherits storage and ownership.
+            if (c->is_interface) continue;
             if (Node* ext = ref1(c->node, "Extends")) {
                 Node* bts = unwrap_ts(ref1(ext, "Class_typespec"));
                 if (bts) {
@@ -525,6 +545,20 @@ protected:
                         if (auto it = cls_by_name_.find(bts->name()); it != cls_by_name_.end()) c->base = it->second;
                     }
                 }
+            }
+        }
+        // Compute reachability once. Never walk repeated diamond paths
+        // while resolving each individual expression.
+        for (auto& c : classes_) {
+            std::vector<Cls*> pending{c.get()};
+            std::unordered_set<Cls*> seen;
+            while (!pending.empty()) {
+                Cls* next = pending.back();
+                pending.pop_back();
+                if (!seen.insert(next).second) continue;
+                if (next != c.get() && next->is_interface) c->contracts.push_back(next);
+                if (next->base) pending.push_back(next->base);
+                for (auto* parent : next->interfaces) pending.push_back(parent);
             }
         }
         // Pass 3: register class properties and methods
@@ -607,6 +641,37 @@ protected:
                         cp->methods.push_back(fp);
                         cp->method_map[f->name()] = fp;
                     }
+                }
+            }
+        }
+        // Check SV widths before lowering erases them to the same C++ type.
+        for (auto& c : classes_) {
+            if (c->is_interface || c->node->get_field_bool("VpiVirtual")) continue;
+            for (auto* contract : c->contracts) {
+                for (auto* proto : contract->methods) {
+                    auto* impl = c->find_method(proto->node->name());
+                    // A normal base method cannot override an unrelated C++
+                    // interface introduced later without a forwarding adapter.
+                    bool virtual_method = false;
+                    for (Cls* owner = c.get(); owner; owner = owner->base) {
+                        auto it = owner->method_map.find(proto->node->name());
+                        if (it != owner->method_map.end() && it->second->is_virtual) virtual_method = true;
+                    }
+                    bool valid = impl && virtual_method && class_assignable(impl->owner_cls, contract) &&
+                                 !impl->is_static && ref1(impl->node, "Stmt") &&
+                                 impl->is_task == proto->is_task && impl->rw == proto->rw &&
+                                 impl->rsgn == proto->rsgn && impl->ret_str == proto->ret_str &&
+                                 impl->ret_cls == proto->ret_cls && impl->param_dirs == proto->param_dirs &&
+                                 impl->params.size() == proto->params.size();
+                    for (size_t i = 0; valid && i < proto->params.size(); ++i) {
+                        Sig* a = impl->params[i];
+                        Sig* b = proto->params[i];
+                        valid = a->w == b->w && a->sgn == b->sgn && a->vkind == b->vkind &&
+                                a->cls == b->cls && !a->parr && !b->parr;
+                    }
+                    if (!valid)
+                        unsupported(c->node, "missing or incompatible implementation of " +
+                                    contract->sv_name + "::" + proto->node->name());
                 }
             }
         }
@@ -1951,9 +2016,11 @@ protected:
             ">(_source); if (_source && !_converted) return 0ULL; " + write + "return 1ULL; }()";
     }
 
-    // The C++ graph represents one concrete base chain. Silently returning
-    // null is not a valid implementation of an implicit interface conversion.
+    // Concrete inheritance and interface conformance are independent.
     bool class_assignable(Cls* source, Cls* target) const {
+        if (source && target && target->is_interface)
+            return source == target || std::find(source->contracts.begin(), source->contracts.end(), target)
+                                       != source->contracts.end();
         for (size_t depth = 0; source && depth < classes_.size(); ++depth) {
             if (source == target) return true;
             source = source->base;
@@ -1979,7 +2046,7 @@ protected:
     // Literal defaults need no caller scope. Other defaults require binding
     // in the declaration environment and must not capture caller locals.
     std::string construct_class(Node* n, Cls* type, Cls* target) {
-        if (!type || (target && !class_assignable(type, target))) {
+        if (!type || type->is_interface || (target && !class_assignable(type, target))) {
             unsupported(n, "unresolved or incompatible constructor target");
             return "nullptr";
         }
@@ -5449,6 +5516,9 @@ protected:
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
         }
+        // Interface prototypes cannot execute or produce default values.
+        const bool pure = f->owner_cls && f->owner_cls->is_interface;
+        if (pure) f->code = c + ") = 0;\n";
         c += ") {\n";
         if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";
         else if (!f->is_task) c += "    " + rtype + " _ret{};\n";
@@ -5478,7 +5548,7 @@ protected:
         c += body;
         if (!f->is_task) c += "    return _ret;\n";
         c += "  }\n";
-        f->code = std::move(c);
+        if (!pure) f->code = std::move(c);
         f->generated = true;
         f->in_progress = false;
         cur_fn_ = save_fn;
@@ -6181,15 +6251,29 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             std::unordered_set<const Cls*> emitted;
             std::function<void(Cls*)> emit_ord = [&](Cls* c) {
                 if (!c || emitted.count(c)) return;
-                if (c->base) emit_ord(c->base);
                 emitted.insert(c);
+                if (c->base) emit_ord(c->base);
+                for (Cls* parent : c->interfaces) emit_ord(parent);
                 sorted.push_back(c);
             };
             for (auto& c : classes_) emit_ord(c.get());
             for (Cls* c : sorted) o += "  struct " + c->cpp + ";\n";
             for (Cls* c : sorted) {
-                o += "  struct " + c->cpp + (c->base ? (" : public " + c->base->cpp) : (" : public std::enable_shared_from_this<" + c->cpp + ">")) + " {\n";
+                o += "  struct " + c->cpp;
+                if (!c->is_interface)
+                    o += c->base ? " : public " + c->base->cpp : " : public std::enable_shared_from_this<" + c->cpp + ">";
+                bool first = c->is_interface;
+                for (Cls* parent : c->interfaces) {
+                    o += std::string(first ? " : " : ", ") + "public virtual " + parent->cpp;
+                    first = false;
+                }
+                o += " {\n";
                 o += "    virtual ~" + c->cpp + "() = default;\n";
+                if (c->is_interface) {
+                    for (Fn* m : c->methods) o += m->code;
+                    o += "  };\n";
+                    continue;
+                }
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
                 for (Sig* f : c->fields) {

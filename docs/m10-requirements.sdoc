@@ -235,3 +235,15 @@ unrelated classes with a source location. Trace to construct_class in
 cpp_codegen.cpp, typed_new in binary.cmake, incompatible_class_cast in
 compiler_tests.cpp and verification/m10/constructor.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-019
+STATUS: Draft
+TITLE: Dispatch through a shared interface view
+STATEMENT: >>>
+Maintain the concrete object and dispatch its overrides through each
+implemented interface, including inherited interfaces. Never instantiate
+an interface or supply a dummy implementation for a missing prototype.
+Trace to cpp_codegen.cpp, interface_dispatch in binary.cmake,
+incompatible_class_cast in compiler_tests.cpp and verification/m10/interfaces.json.
+<<<
