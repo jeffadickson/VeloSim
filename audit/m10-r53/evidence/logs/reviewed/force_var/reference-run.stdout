@@ -1,0 +1,4 @@
+forced=2
+released=2
+written=4
+input.sv:5: $finish called at 0 (1ps)

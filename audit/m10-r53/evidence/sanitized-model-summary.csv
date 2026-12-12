@@ -1,0 +1,4 @@
+id,variant,reported,audited,issue
+control,2state,unavailable,confirmed-pass,
+control_mutant,2state,unavailable,confirmed-other-failure,MUTATION
+rand_one,2state,unavailable,confirmed-other-failure,F01

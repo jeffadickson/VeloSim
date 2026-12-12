@@ -1,0 +1,3 @@
+input.sv:6: error: Module instantiations are not allowed in interfaces.
+input.sv:8: syntax error
+input.sv:8: Errors in port declarations.

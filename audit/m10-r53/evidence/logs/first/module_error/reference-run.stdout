@@ -1,0 +1,4 @@
+ERROR: input.sv:3: AUDIT_ERROR
+       Time: 0  Scope: top
+AFTER
+input.sv:3: $finish called at 0 (1ps)

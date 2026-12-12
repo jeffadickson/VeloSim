@@ -1,0 +1,78 @@
+{
+  "baseline": "e4122df8c6a50d3fe879f9030597b2e0cbb19f37",
+  "frontend": "759c1e279951d9c545538b4042e810a1f6cb0c47",
+  "initialAudit": "7ba75bae76e9f413a0508e32c62a3ec8db418cc9",
+  "checkpoint": "f689f1e",
+  "scope": "audit/m10-r53/",
+  "originalEligible": 1112,
+  "reportedPass": 586,
+  "originalChecked": 0,
+  "originalUnverified": 1112,
+  "originalOtherUnclassified": 526,
+  "distinctProbeIds": 40,
+  "preservedAttempts": 76,
+  "batches": [
+    {
+      "Name": "first",
+      "Count": 28
+    },
+    {
+      "Name": "first-supplemental",
+      "Count": 5
+    },
+    {
+      "Name": "reviewed",
+      "Count": 29
+    },
+    {
+      "Name": "sanitized-model",
+      "Count": 3
+    },
+    {
+      "Name": "supplemental",
+      "Count": 11
+    }
+  ],
+  "auditSource": [
+    {
+      "path": "tool/AssemblyInfo.cs",
+      "sha256": "930d907757520b367b19d06c5f260785d3f948e6b33a12f7e6293c3be49aec15"
+    },
+    {
+      "path": "tool/Checker.cs",
+      "sha256": "542ee241abb9b6172219b46e6f660573fd8fdb70b19f68dc387e8941f5ac071f"
+    },
+    {
+      "path": "tool/packages.lock.json",
+      "sha256": "a4364d81a6de2707d66fbced18fbbc926c882ab96e1d1aebbb17e871285b9d75"
+    },
+    {
+      "path": "tool/Program.cs",
+      "sha256": "f6277e449fced1e2fa1d6ae88024ea62d1b773f3cc24c0054d00653757b61f9f"
+    },
+    {
+      "path": "tool/Qualification.csproj",
+      "sha256": "ceda2eea8a794b2b50ac140d6cdac28edd31e97e544d06c3f1f00c3238782a05"
+    },
+    {
+      "path": "tests/CheckerTests.cs",
+      "sha256": "5571e287873d960e1ecdab8061c20c3e39e3cd8fd2b4f8e3c22d27d3ae120736"
+    },
+    {
+      "path": "tests/EvidenceTests.cs",
+      "sha256": "66995e0ad73d841e5474a295e6abf3fa70f185fb943fde7114b0fc785ade1e80"
+    },
+    {
+      "path": "tests/packages.lock.json",
+      "sha256": "8ae24f05e9ecc20b4765c3a7bc49ed23cad5a309c79006dbbd82de8442cef364"
+    },
+    {
+      "path": "tests/Qualification.Tests.csproj",
+      "sha256": "17a8d7ea152801ae50cac98f4916b4237c9a385ae54bb4419140095915bdc8a7"
+    },
+    {
+      "path": "tests/stryker-config.json",
+      "sha256": "b8e7945e96d858c6941e99b3b3d327157b504b213ad5b84d684e9778e1fe93f0"
+    }
+  ]
+}

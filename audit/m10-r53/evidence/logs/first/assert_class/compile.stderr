@@ -1,0 +1,26 @@
+In file included from driver.cpp:3:
+gen/Vtop.h:85:9: error: use of non-static data member '_sva_pass_count' of 'Vtop' from nested type 'cls_0_C'
+   85 |       ++_sva_pass_count;
+      |         ^~~~~~~~~~~~~~~
+gen/Vtop.h:87:9: error: use of non-static data member '_sva_fail_count' of 'Vtop' from nested type 'cls_0_C'
+   87 |       ++_sva_fail_count;
+      |         ^~~~~~~~~~~~~~~
+gen/Vtop.h:88:89: error: use of non-static data member '_ctx' of 'Vtop' from nested type 'cls_0_C'
+   88 |       vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("%%Error: Assertion failed")}, _ctx ? _ctx->time() : 0ULL);
+      |                                                                                         ^~~~
+gen/Vtop.h:88:96: error: use of non-static data member '_ctx' of 'Vtop' from nested type 'cls_0_C'
+   88 |       vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("%%Error: Assertion failed")}, _ctx ? _ctx->time() : 0ULL);
+      |                                                                                                ^~~~
+gen/Vtop.h:89:7: error: use of non-static data member '_aborted' of 'Vtop' from nested type 'cls_0_C'
+   89 |       _aborted = true; _finished = true;
+      |       ^~~~~~~~
+gen/Vtop.h:89:24: error: use of non-static data member '_finished' of 'Vtop' from nested type 'cls_0_C'
+   89 |       _aborted = true; _finished = true;
+      |                        ^~~~~~~~~
+gen/Vtop.h:90:11: error: use of non-static data member '_ctx' of 'Vtop' from nested type 'cls_0_C'
+   90 |       if (_ctx) _ctx->gotFinish(true);
+      |           ^~~~
+gen/Vtop.h:90:17: error: use of non-static data member '_ctx' of 'Vtop' from nested type 'cls_0_C'
+   90 |       if (_ctx) _ctx->gotFinish(true);
+      |                 ^~~~
+8 errors generated.

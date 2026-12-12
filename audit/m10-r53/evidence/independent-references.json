@@ -1,0 +1,39 @@
+{
+  "outputs": {
+    "xz_ports": [
+      "input.sv:5: $finish called at 0 (1ps)",
+      "eq=1 neq=1 unk=1"
+    ],
+    "xselect_ports": [
+      "input.sv:5: $finish called at 0 (1ps)",
+      "unknown=1"
+    ],
+    "xz_eq_ports": [
+      "input.sv:7: $finish called at 0 (1ps)",
+      "eq=1 neq=1 unk=1"
+    ],
+    "case_ports": [
+      "input.sv:7: $finish called at 0 (1ps)",
+      "code=3"
+    ],
+    "conditional_z": [
+      "input.sv:6: $finish called at 0 (1ps)",
+      "code=1"
+    ],
+    "struct_array": [
+      "a=5 b=-2 bits=4",
+      "- input.sv:6: Verilog $finish"
+    ]
+  },
+  "versions": [
+    "iverilog 12.0-2build2",
+    "verilator 5.020-1"
+  ],
+  "hashes": [
+    "a6071e4b4a68feafca0c8ee0e6aa275eee9a43a108c62801cfd1eca6eab6d8a3  /usr/bin/iverilog",
+    "a10bd7d4a0850308ac8c2c98115b6a3084f9be978307610f2a521190c28f4023  /usr/bin/vvp",
+    "4c6292ab82e57b7f34ab26dbae86ba9c494bacfb088b6ff34be93c553d1301b1  /usr/bin/verilator",
+    "25f33046f0055a6982c67cdc55081685a844abb50d044cfda087bd418db9be6c  /usr/bin/verilator_bin",
+    "5dae77881c31423d9e0ed126192eaed0721b3f88dd2d7a709c57152e2a861c35  /usr/share/verilator/include/verilated.h"
+  ]
+}

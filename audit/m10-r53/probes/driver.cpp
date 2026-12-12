@@ -9,10 +9,14 @@ template<class Model> void observe(const Model& model) {
             static_cast<unsigned long long>(static_cast<uint64_t>(model.audit_ne)), static_cast<unsigned long long>(static_cast<uint64_t>(model.audit_unk)));
     if constexpr (requires { model.audit_select; })
         std::printf("unknown=%llu\n", static_cast<unsigned long long>(static_cast<uint64_t>(model.audit_select)));
+    if constexpr (requires { model.audit_code; })
+        std::printf("code=%llu\n", static_cast<unsigned long long>(static_cast<uint64_t>(model.audit_code)));
 }
 int main(int argc, char** argv) {
     VerilatedContext context;
     context.commandArgs(argc, argv);
+    // Establish the recorded campaign seed before construction executes HDL.
+    vsim_rt::sv_srandom(0);
     Vtop model(&context);
     for (unsigned tick = 0; tick != 16 && !context.gotFinish(); ++tick) {
         model.eval();

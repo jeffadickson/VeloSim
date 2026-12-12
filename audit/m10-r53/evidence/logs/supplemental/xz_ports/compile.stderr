@@ -1,0 +1,11 @@
+In file included from driver.cpp:3:
+gen/Vtop.h:48:17: error: no viable overloaded '='
+   48 |       audit_unk = s3_a;
+      |       ~~~~~~~~~ ^ ~~~~
+gen/velosim_lv.hpp:29:30: note: candidate function (the implicit copy assignment operator) not viable: no known conversion from 'Lv<4>' to 'const Lv<1>' for 1st argument
+   29 | template <unsigned W> struct Lv {
+      |                              ^~
+gen/velosim_lv.hpp:29:30: note: candidate function (the implicit move assignment operator) not viable: no known conversion from 'Lv<4>' to 'Lv<1>' for 1st argument
+   29 | template <unsigned W> struct Lv {
+      |                              ^~
+1 error generated.

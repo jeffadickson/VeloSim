@@ -1,0 +1,2 @@
+a=3 b=9 bits=32 call=9 real=1
+input.sv:11: $finish called at 0 (1ps)

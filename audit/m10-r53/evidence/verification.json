@@ -1,0 +1,88 @@
+{
+  "checkerTests": {
+    "skipped": 0,
+    "passed": 40,
+    "coverage": {
+      "branchesCovered": 149,
+      "branchesTotal": 250,
+      "linesTotal": 246,
+      "linesCovered": 156
+    },
+    "failed": 0,
+    "propertyCases": 1000,
+    "propertySeed": 530053
+  },
+  "defaultCTest": {
+    "notRun": 1,
+    "pass": 7
+  },
+  "compilerSanitizedCTest": {
+    "pass": 1,
+    "scope": "compiler_codegen",
+    "coverage": [
+      {
+        "file": "elaborator.cpp",
+        "lines": {
+          "count": 11795,
+          "covered": 6369,
+          "percent": 53.99745654938533
+        },
+        "branches": {
+          "count": 9086,
+          "covered": 3573,
+          "notcovered": 5513,
+          "percent": 39.32423508694695
+        }
+      },
+      {
+        "file": "cpp_codegen.cpp",
+        "lines": {
+          "count": 5896,
+          "covered": 4060,
+          "percent": 68.86024423337857
+        },
+        "branches": {
+          "count": 6470,
+          "covered": 3287,
+          "notcovered": 3183,
+          "percent": 50.80370942812983
+        }
+      },
+      {
+        "file": "cpp_codegen_4state.inc",
+        "lines": {
+          "count": 804,
+          "covered": 299,
+          "percent": 37.18905472636816
+        },
+        "branches": {
+          "count": 648,
+          "covered": 246,
+          "notcovered": 402,
+          "percent": 37.96296296296296
+        }
+      }
+    ]
+  },
+  "generatedModelSanitizers": {
+    "positiveSatisfied": 1,
+    "runtimeSanitizerDiagnostics": 0,
+    "count": 3,
+    "contractFailures": 2
+  },
+  "fuzz": {
+    "seed": 530053,
+    "rootCauses": "unclassified",
+    "executions": 1262,
+    "controller": "overran requested 60 seconds",
+    "directReplaysExceedingFiveSeconds": 19,
+    "savedCrashes": 0,
+    "mode": "AFL++ blind",
+    "savedTimeouts": 19
+  },
+  "docs": {
+    "strictdoc": "0.33.1 export passed",
+    "sphinx": "9.1.0 -W passed"
+  },
+  "nativeAot": "publish blocked during restore, NU1903 treated as error on SDK-resolved ILCompiler 10.0.13; execution used managed .NET 10"
+}

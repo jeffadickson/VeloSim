@@ -1,0 +1,3 @@
+* text eol=lf
+# Preserve trailing spaces printed by the independent reference simulator.
+evidence/logs/**/reference-run.stdout whitespace=-blank-at-eol

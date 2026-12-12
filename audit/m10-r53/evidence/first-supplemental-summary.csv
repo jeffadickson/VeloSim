@@ -1,0 +1,6 @@
+id,variant,reported,audited,issue
+hang,2state,unavailable,confirmed-other-failure,MUTATION
+unfinished,2state,unavailable,confirmed-other-failure,MUTATION
+unknown_task,2state,unavailable,confirmed-other-failure,F08
+xselect_ports,4state,unavailable,confirmed-other-failure,F04
+xz_ports,4state,unavailable,confirmed-other-failure,F04

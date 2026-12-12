@@ -1,0 +1,3 @@
+forced=1
+released=0
+input.sv:5: $finish called at 3000 (1ps)

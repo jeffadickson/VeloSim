@@ -1,0 +1,4 @@
+reported,audited,count
+unavailable,confirmed-other-failure,6
+unavailable,confirmed-pass,4
+unavailable,infrastructure-failure,1

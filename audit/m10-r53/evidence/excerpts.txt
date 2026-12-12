@@ -1,0 +1,342 @@
+--- native/compiler/velosim_lv.hpp sha256=3ceba1e7cba9b945a25dcc7e0d5a9f25ce8f14550e1d04f978f96d0899de7948 ---
+native/compiler/velosim_lv.hpp:268: }
+native/compiler/velosim_lv.hpp:269: template <unsigned C, unsigned W> Lv<W> lv_cond(const Lv<C>& c, const Lv<W>& t, const Lv<W>& f) {
+native/compiler/velosim_lv.hpp:270:     const int s = lv_tri(c);
+native/compiler/velosim_lv.hpp:271:     if (s == 1) return t;
+native/compiler/velosim_lv.hpp:272:     if (s == 0) return f;
+native/compiler/velosim_lv.hpp:273:     Lv<W> r;
+native/compiler/velosim_lv.hpp:274:     for (unsigned i = 0; i < W; ++i) {
+native/compiler/velosim_lv.hpp:275:         if (!t.bit_b(i) && !f.bit_b(i) && t.bit_a(i) == f.bit_a(i)) r.set_bit(i, t.bit_a(i), 0); else r.set_bit(i, 1, 1);
+native/compiler/velosim_lv.hpp:276:     }
+native/compiler/velosim_lv.hpp:277:     return r;
+native/compiler/velosim_lv.hpp:278: }
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:1235:         if (colon == std::string::npos) return cv;
+native/compiler/cpp_codegen.cpp:1236:         std::string pre = val.substr(0, colon);
+native/compiler/cpp_codegen.cpp:1237:         std::string rest = val.substr(colon + 1);
+native/compiler/cpp_codegen.cpp:1238:         if (pre == "REAL") {
+native/compiler/cpp_codegen.cpp:1239:             const double d = std::strtod(rest.c_str(), nullptr);
+native/compiler/cpp_codegen.cpp:1240:             uint64_t bits = 0; std::memcpy(&bits, &d, 8);
+native/compiler/cpp_codegen.cpp:1241:             cv.words = {bits}; cv.a4 = {bits}; cv.b4 = {0}; cv.w = 64; cv.sgn = true; cv.ok = true;
+native/compiler/cpp_codegen.cpp:1242:             return cv;
+native/compiler/cpp_codegen.cpp:1243:         }
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:1724:     Resolved resolve_path(Node* hp, bool quiet = false) {
+native/compiler/cpp_codegen.cpp:1725:         Resolved r;
+native/compiler/cpp_codegen.cpp:1726:         ClsAccess ca = resolve_cls_hier(hp);
+native/compiler/cpp_codegen.cpp:1727:         if (ca.ok) {
+native/compiler/cpp_codegen.cpp:1728:             r.ca = ca;
+native/compiler/cpp_codegen.cpp:1729:             if (ca.is_slice) r.kind = RK::ClsSlice;
+native/compiler/cpp_codegen.cpp:1730:             else if (ca.field_sig) r.kind = RK::ClsField;
+native/compiler/cpp_codegen.cpp:1731:             else if (ca.zero_method) r.kind = RK::ClsZeroMethod;
+native/compiler/cpp_codegen.cpp:1732:             else if (ca.is_container_query) r.kind = RK::ClsQuery;
+native/compiler/cpp_codegen.cpp:1733:             else if (ca.field_arr) r.kind = RK::ClsArr;
+native/compiler/cpp_codegen.cpp:1734:             if (r.kind != RK::None) return r;
+native/compiler/cpp_codegen.cpp:1735:         }
+native/compiler/cpp_codegen.cpp:1736:         // `a[i].f.g` on an unpacked array of packed/unpacked structs (Phase 1e).
+native/compiler/cpp_codegen.cpp:1737:         if (auto elems = path_elems(hp); elems.size() >= 2 && elems[0]->object_type() == OT::BitSelect) {
+native/compiler/cpp_codegen.cpp:1738:             Ref b = base_of(elems[0]);
+native/compiler/cpp_codegen.cpp:1739:             if (b.arr && b.arr->ets && !b.arr->elem_is_str && !b.arr->elem_cls && !ts_has_string(b.arr->ets)) {
+native/compiler/cpp_codegen.cpp:1740:                 uint32_t lo = 0, w = 0; bool sg = false;
+native/compiler/cpp_codegen.cpp:1741:                 if (struct_slice(b.arr->ets, std::span<Node* const>(elems).subspan(1), lo, w, sg)) {
+native/compiler/cpp_codegen.cpp:1742:                     r.kind = RK::ArrElemSlice; r.arr = b.arr; r.sel = elems[0];
+native/compiler/cpp_codegen.cpp:1743:                     r.sl.ok = true; r.sl.lo = lo; r.sl.w = w; r.sl.sgn = sg;
+native/compiler/cpp_codegen.cpp:1744:                     return r;
+native/compiler/cpp_codegen.cpp:1745:                 }
+native/compiler/cpp_codegen.cpp:1746:             }
+native/compiler/cpp_codegen.cpp:1747:         }
+native/compiler/cpp_codegen.cpp:1748:         if (quiet) return r;
+native/compiler/cpp_codegen.cpp:1749:         Slice s = resolve_hier(hp);
+native/compiler/cpp_codegen.cpp:1750:         if (!s.ok) return r;
+native/compiler/cpp_codegen.cpp:1751:         r.sl = s;
+native/compiler/cpp_codegen.cpp:1752:         r.kind = s.param ? RK::Param : RK::SigSlice;
+native/compiler/cpp_codegen.cpp:1753:         return r;
+native/compiler/cpp_codegen.cpp:1754:     }
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:2957:                     if (Fn* m = cit->second->find_method(mn)) return m;
+native/compiler/cpp_codegen.cpp:2958:                 }
+native/compiler/cpp_codegen.cpp:2959:             }
+native/compiler/cpp_codegen.cpp:2960:             // unqualified call inside a class method to a method inherited from a base class (IEEE 1800 8.13)
+native/compiler/cpp_codegen.cpp:2961:             if (cur_cls_ && nm.find("::") == std::string::npos)
+native/compiler/cpp_codegen.cpp:2962:                 if (Fn* m = cur_cls_->find_method(nm)) return m;
+native/compiler/cpp_codegen.cpp:2963:             err("unresolved function call '" + call->name() + "'");
+native/compiler/cpp_codegen.cpp:2964:             return nullptr;
+native/compiler/cpp_codegen.cpp:2965:         }
+native/compiler/cpp_codegen.cpp:2966:         return r.fn;
+native/compiler/cpp_codegen.cpp:2967:     }
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:4542:                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
+native/compiler/cpp_codegen.cpp:4543:                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
+native/compiler/cpp_codegen.cpp:4544:                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
+native/compiler/cpp_codegen.cpp:4545:                     if (nm != "$error") {
+native/compiler/cpp_codegen.cpp:4546:                         // Verilator-style location report so a failing check is identifiable (`%Error: file:line: Verilog $stop`)
+native/compiler/cpp_codegen.cpp:4547:                         const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+native/compiler/cpp_codegen.cpp:4548:                         std::string loc = s->file.empty() ? std::string("<unknown>") : s->file;
+native/compiler/cpp_codegen.cpp:4549:                         std::string esc;
+native/compiler/cpp_codegen.cpp:4550:                         for (char ch : loc) { if (ch == '%') esc += "%%"; else if (ch == '\\') esc += '/'; else esc += ch; }
+native/compiler/cpp_codegen.cpp:4551:                         o += I + "vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%" + std::string(nm == "$fatal" ? "Fatal" : "Error") + ": " + cstr(esc) + ":" +
+native/compiler/cpp_codegen.cpp:4552:                              std::to_string(s->line_no) + ": Verilog " + nm + "\")}, " + ctx_t + ");\n";
+native/compiler/cpp_codegen.cpp:4553:                     }
+native/compiler/cpp_codegen.cpp:4554:                     // IEEE 1800 / Verilator semantics: `$stop` and `$fatal` halt simulation at once (Verilator exits non-zero);
+native/compiler/cpp_codegen.cpp:4555:                     // statements after them must not run. `$error` only reports.
+native/compiler/cpp_codegen.cpp:4556:                     if (nm != "$error") {
+native/compiler/cpp_codegen.cpp:4557:                         if (!cur_cls_) o += I + "_aborted = true;\n" + I + "_finished = true;\n";
+native/compiler/cpp_codegen.cpp:4558:                         o += fin + I + "std::fflush(stdout);\n" + I + "std::exit(1);\n";
+native/compiler/cpp_codegen.cpp:4559:                     } else if (!cur_cls_) {
+native/compiler/cpp_codegen.cpp:4560:                         o += I + "_aborted = true;\n";
+native/compiler/cpp_codegen.cpp:4561:                     }
+native/compiler/cpp_codegen.cpp:4562:                     return;
+native/compiler/cpp_codegen.cpp:4563:                 }
+native/compiler/cpp_codegen.cpp:4564:                 if (nm == "$sformat" && args.size() >= 2 && compat()) {
+native/compiler/cpp_codegen.cpp:4565:                     const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:4616:                 o += I + "  ++" + (cover ? "_sva_cover_count" : "_sva_pass_count") + ";\n";
+native/compiler/cpp_codegen.cpp:4617:                 if (Node* ps = ref1(s, "Stmt")) gen_stmt(ps, o, in + 1, comb);
+native/compiler/cpp_codegen.cpp:4618:                 o += I + "}";
+native/compiler/cpp_codegen.cpp:4619:                 if (!cover) {
+native/compiler/cpp_codegen.cpp:4620:                     o += " else if (vsim_rt::sv_assert_on()) {\n";
+native/compiler/cpp_codegen.cpp:4621:                     o += I + "  ++_sva_fail_count;\n";
+native/compiler/cpp_codegen.cpp:4622:                     if (Node* es = ref1(s, "Else_stmt")) gen_stmt(es, o, in + 1, comb);
+native/compiler/cpp_codegen.cpp:4623:                     else {
+native/compiler/cpp_codegen.cpp:4624:                         if (compat()) o += I + "  vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: Assertion failed\")}, _ctx ? _ctx->time() : 0ULL);\n";
+native/compiler/cpp_codegen.cpp:4625:                         o += I + "  _aborted = true; _finished = true;\n" + (compat() ? I + "  if (_ctx) _ctx->gotFinish(true);\n" : std::string());
+native/compiler/cpp_codegen.cpp:4626:                     }
+native/compiler/cpp_codegen.cpp:4627:                     o += I + "}";
+native/compiler/cpp_codegen.cpp:4628:                 }
+native/compiler/cpp_codegen.cpp:4629:                 o += "\n";
+native/compiler/cpp_codegen.cpp:4630:                 return;
+native/compiler/cpp_codegen.cpp:4631:             }
+native/compiler/cpp_codegen.cpp:4632:             case OT::DelayControl:
+native/compiler/cpp_codegen.cpp:4633:                 gen_stmt(ref1(s, "Stmt"), o, in, comb);
+native/compiler/cpp_codegen.cpp:4634:                 return;
+native/compiler/cpp_codegen.cpp:4635:             case OT::Force:
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:5718:                 o += "  struct " + c->cpp + (c->base ? (" : public " + c->base->cpp) : (" : public std::enable_shared_from_this<" + c->cpp + ">")) + " {\n";
+native/compiler/cpp_codegen.cpp:5719:                 o += "    virtual ~" + c->cpp + "() = default;\n";
+native/compiler/cpp_codegen.cpp:5720:                 if (!c->base && !c->method_map.count("randomize")) o += "    virtual uint64_t m_randomize() { return 1ULL; }\n";
+native/compiler/cpp_codegen.cpp:5721:                 if (!c->base && !c->method_map.count("srandom")) o += "    virtual void m_srandom(uint64_t _sd = 0) { " + (compat() ? std::string("vsim_rt::sv_srandom(_sd);") : std::string("(void)_sd;")) + " }\n";
+native/compiler/cpp_codegen.cpp:5722:                 if (!c->base && !c->method_map.count("rand_mode")) o += "    uint64_t _rand_mode = 1ULL;\n    virtual uint64_t m_rand_mode() { return _rand_mode; }\n    virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }\n";
+native/compiler/cpp_codegen.cpp:5723:                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
+native/compiler/cpp_codegen.cpp:5724:                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
+native/compiler/cpp_codegen.cpp:5725:                 if (!c->base && !c->method_map.count("get_randstate")) o += "    virtual uint64_t m_get_randstate() { return 0ULL; }\n";
+native/compiler/cpp_codegen.cpp:5726:                 if (!c->base && !c->method_map.count("set_randstate")) o += "    virtual void m_set_randstate(uint64_t = 0) {}\n";
+native/compiler/cpp_codegen.cpp:5727:                 for (Sig* f : c->fields) {
+--- native/compiler/cpp_codegen.cpp sha256=9cfdd8064120356bb90b93ee9606d81bebb44284a72dddc9175692646359bad7 ---
+native/compiler/cpp_codegen.cpp:5986:             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
+native/compiler/cpp_codegen.cpp:5987:         }
+native/compiler/cpp_codegen.cpp:5988:         o += "  void final() {}\n};\n";
+native/compiler/cpp_codegen.cpp:5989:         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
+native/compiler/cpp_codegen.cpp:5990:         if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {
+--- native/compiler/cpp_codegen_4state.inc sha256=201d14e8702c89f0de5e5a46de783947a40ab3e84452a1d33bacea6ee92f31f5 ---
+native/compiler/cpp_codegen_4state.inc:264:             case OT::SysFuncCall: {
+native/compiler/cpp_codegen_4state.inc:265:                 auto args = lst(n, "Tf_call_args");
+native/compiler/cpp_codegen_4state.inc:266:                 if (args.empty()) return LT(sw.w) + "::allx()";
+native/compiler/cpp_codegen_4state.inc:267:                 SW a = self(args[0]);
+native/compiler/cpp_codegen_4state.inc:268:                 return gen4(args[0], a.w, a.s);
+native/compiler/cpp_codegen_4state.inc:269:             }
+native/compiler/cpp_codegen_4state.inc:270:             case OT::Operation:
+--- native/compiler/cpp_codegen_4state.inc sha256=201d14e8702c89f0de5e5a46de783947a40ab3e84452a1d33bacea6ee92f31f5 ---
+native/compiler/cpp_codegen_4state.inc:612:                 gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
+native/compiler/cpp_codegen_4state.inc:613:                 return;
+native/compiler/cpp_codegen_4state.inc:614:             case OT::SysTaskCall: {
+native/compiler/cpp_codegen_4state.inc:615:                 std::string nm = s->name();
+native/compiler/cpp_codegen_4state.inc:616:                 if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
+native/compiler/cpp_codegen_4state.inc:617:                     o += I + "_finished = true;\n";
+native/compiler/cpp_codegen_4state.inc:618:                     if (nm != "$finish") o += I + "_aborted = true;\n";
+native/compiler/cpp_codegen_4state.inc:619:                     if (compat4()) o += I + "if (_ctx) _ctx->gotFinish(true);\n";
+native/compiler/cpp_codegen_4state.inc:620:                 }
+native/compiler/cpp_codegen_4state.inc:621:                 return;
+native/compiler/cpp_codegen_4state.inc:622:             }
+native/compiler/cpp_codegen_4state.inc:623:             case OT::DelayControl:
+native/compiler/cpp_codegen_4state.inc:624:                 gen_stmt4(ref1(s, "Stmt"), o, in, comb);
+native/compiler/cpp_codegen_4state.inc:625:                 return;
+native/compiler/cpp_codegen_4state.inc:626:             default:
+--- native/compiler/velosim_verilated.hpp sha256=43f0acdf6451cef09ccd6140269e22f9533b4be63eab55c18939c52e8fa302ac ---
+native/compiler/velosim_verilated.hpp:185:     void time(uint64_t t) { time_ = t; }
+native/compiler/velosim_verilated.hpp:186:     void timeInc(uint64_t d) { time_ += d; }
+native/compiler/velosim_verilated.hpp:187:     bool gotFinish() const { return finish_; }
+native/compiler/velosim_verilated.hpp:188:     void gotFinish(bool v) { finish_ = v; }
+native/compiler/velosim_verilated.hpp:189:     void traceEverOn(bool v) { trace_on_ = v; }
+native/compiler/velosim_verilated.hpp:190:     bool traceEverOn() const { return trace_on_; }
+native/compiler/velosim_verilated.hpp:191:     int timeprecision() const { return prec_; }
+native/compiler/velosim_verilated.hpp:192:     void timeprecision(int p) { prec_ = p; }
+native/compiler/velosim_verilated.hpp:193:     int timeunit() const { return prec_; }
+native/compiler/velosim_verilated.hpp:194:     void timeunit(int) {}
+native/compiler/velosim_verilated.hpp:195:     void randReset(int) {}
+native/compiler/velosim_verilated.hpp:196:     void randSeed(int) {}
+native/compiler/velosim_verilated.hpp:197:     void debug(int) {}
+native/compiler/velosim_verilated.hpp:198:     void calcUnusedSigs(bool) {}
+native/compiler/velosim_verilated.hpp:199:     void fatalOnError(bool) {}
+native/compiler/velosim_verilated.hpp:200:     void errorLimit(int) {}
+native/compiler/velosim_verilated.hpp:201:     void assertOn(bool) {}
+--- CMakeLists.txt sha256=3f072147e1e212f0e97b122e9d5c8806612610c8647b9ec79fc4c9bbb7d55c21 ---
+CMakeLists.txt:121:   set(VELOSIM_STB_CPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_stb_main.cpp")
+CMakeLists.txt:122:   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_STB_CPP}")
+CMakeLists.txt:123:   file(READ "${VELOSIM_STB_CPP}" _vs_stb_hex HEX)
+CMakeLists.txt:124:   string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_stb_arr "${_vs_stb_hex}")
+CMakeLists.txt:125:   file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc.tmp" "${_vs_stb_arr}\n")
+CMakeLists.txt:126:   execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+CMakeLists.txt:127:     "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc")
+--- generated rand_one/Vtop.h sha256=a2ba07ff1b09f672e02810d6dd4c3ef13e4386d039a818be5840d28b7131b816 ---
+rand_one/Vtop.h:73:     virtual uint64_t m_randomize() { return 1ULL; }
+rand_one/Vtop.h:76:     virtual uint64_t m_rand_mode() { return _rand_mode; }
+rand_one/Vtop.h:77:     virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }
+rand_one/Vtop.h:80:     virtual uint64_t m_get_randstate() { return 0ULL; }
+rand_one/Vtop.h:81:     virtual void m_set_randstate(uint64_t = 0) {}
+rand_one/Vtop.h:98:   bool _finished = false;
+rand_one/Vtop.h:99:   bool _aborted = false;
+rand_one/Vtop.h:100:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+rand_one/Vtop.h:124:       s1_r = static_cast<uint32_t>((s0_c)->m_randomize());
+rand_one/Vtop.h:126:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("r=%0d x=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(s1_r)), 32, true), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>((s0_c)->f_x)), 1, false)}, (_ctx ? _ctx->time() : 0ULL));
+rand_one/Vtop.h:128:       _finished = true;
+rand_one/Vtop.h:145:   void final() {}
+--- generated rand_impossible/Vtop.h sha256=a2ba07ff1b09f672e02810d6dd4c3ef13e4386d039a818be5840d28b7131b816 ---
+rand_impossible/Vtop.h:73:     virtual uint64_t m_randomize() { return 1ULL; }
+rand_impossible/Vtop.h:76:     virtual uint64_t m_rand_mode() { return _rand_mode; }
+rand_impossible/Vtop.h:77:     virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }
+rand_impossible/Vtop.h:80:     virtual uint64_t m_get_randstate() { return 0ULL; }
+rand_impossible/Vtop.h:81:     virtual void m_set_randstate(uint64_t = 0) {}
+rand_impossible/Vtop.h:98:   bool _finished = false;
+rand_impossible/Vtop.h:99:   bool _aborted = false;
+rand_impossible/Vtop.h:100:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+rand_impossible/Vtop.h:124:       s1_r = static_cast<uint32_t>((s0_c)->m_randomize());
+rand_impossible/Vtop.h:126:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("r=%0d x=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(s1_r)), 32, true), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>((s0_c)->f_x)), 1, false)}, (_ctx ? _ctx->time() : 0ULL));
+rand_impossible/Vtop.h:128:       _finished = true;
+rand_impossible/Vtop.h:145:   void final() {}
+--- generated rand_callbacks/Vtop.h sha256=d726b4e1d7668229f14570a5aa9696210a5a7fc54ad8cb0a684ef3da40ab2dee ---
+rand_callbacks/Vtop.h:74:     virtual uint64_t m_randomize() { return 1ULL; }
+rand_callbacks/Vtop.h:77:     virtual uint64_t m_rand_mode() { return _rand_mode; }
+rand_callbacks/Vtop.h:78:     virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }
+rand_callbacks/Vtop.h:79:     virtual uint64_t m_get_randstate() { return 0ULL; }
+rand_callbacks/Vtop.h:80:     virtual void m_set_randstate(uint64_t = 0) {}
+rand_callbacks/Vtop.h:115:   bool _finished = false;
+rand_callbacks/Vtop.h:116:   bool _aborted = false;
+rand_callbacks/Vtop.h:117:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+rand_callbacks/Vtop.h:141:       s3_r = static_cast<uint32_t>((s2_c)->m_randomize());
+rand_callbacks/Vtop.h:143:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("r=%0d x=%0d pre=%0d post=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(s3_r)), 32, true), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>((s2_c)->f_x)), 1, false), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>((s2_c)->f_pre)), 32, true), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>((s2_c)->f_post)), 32, true)}, (_ctx ? _ctx->time() : 0ULL));
+rand_callbacks/Vtop.h:145:       _finished = true;
+rand_callbacks/Vtop.h:162:   void final() {}
+--- generated rand_disabled/Vtop.h sha256=a0d77b11171b092be81cbfe3676d3d8130ab9d5caf537e22df34e5bf35b100d9 ---
+rand_disabled/Vtop.h:73:     virtual uint64_t m_randomize() { return 1ULL; }
+rand_disabled/Vtop.h:76:     virtual uint64_t m_rand_mode() { return _rand_mode; }
+rand_disabled/Vtop.h:77:     virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }
+rand_disabled/Vtop.h:80:     virtual uint64_t m_get_randstate() { return 0ULL; }
+rand_disabled/Vtop.h:81:     virtual void m_set_randstate(uint64_t = 0) {}
+rand_disabled/Vtop.h:98:   bool _finished = false;
+rand_disabled/Vtop.h:99:   bool _aborted = false;
+rand_disabled/Vtop.h:100:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+rand_disabled/Vtop.h:124:       (void)((s0_c)->m_rand_mode());
+rand_disabled/Vtop.h:125:       s1_r = static_cast<uint32_t>((s0_c)->m_randomize());
+rand_disabled/Vtop.h:127:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("r=%0d x=%0d mode=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(s1_r)), 32, true), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>((s0_c)->f_x)), 1, false), vsim_rt::FmtArg::u64(static_cast<uint64_t>((s0_c)->m_rand_mode()), 32, false)}, (_ctx ? _ctx->time() : 0ULL));
+rand_disabled/Vtop.h:129:       _finished = true;
+rand_disabled/Vtop.h:146:   void final() {}
+--- generated class_error/Vtop.h sha256=5d0cffb6145746c66f04aa44a2c1c7111aaa18614f448ef7cd300427f4a2112e ---
+class_error/Vtop.h:73:     virtual uint64_t m_randomize() { return 1ULL; }
+class_error/Vtop.h:76:     virtual uint64_t m_rand_mode() { return _rand_mode; }
+class_error/Vtop.h:77:     virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }
+class_error/Vtop.h:80:     virtual uint64_t m_get_randstate() { return 0ULL; }
+class_error/Vtop.h:81:     virtual void m_set_randstate(uint64_t = 0) {}
+class_error/Vtop.h:85:       vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("AUDIT_ERROR")}, (Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL));
+class_error/Vtop.h:103:   bool _finished = false;
+class_error/Vtop.h:104:   bool _aborted = false;
+class_error/Vtop.h:105:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+class_error/Vtop.h:131:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("AFTER")}, (_ctx ? _ctx->time() : 0ULL));
+class_error/Vtop.h:133:       _finished = true;
+class_error/Vtop.h:150:   void final() {}
+--- generated assert_class/Vtop.h sha256=c355b45d300f93f690fd0c0b9ae1130a2abecb30824026dfd07738a5abb27784 ---
+assert_class/Vtop.h:73:     virtual uint64_t m_randomize() { return 1ULL; }
+assert_class/Vtop.h:76:     virtual uint64_t m_rand_mode() { return _rand_mode; }
+assert_class/Vtop.h:77:     virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }
+assert_class/Vtop.h:80:     virtual uint64_t m_get_randstate() { return 0ULL; }
+assert_class/Vtop.h:81:     virtual void m_set_randstate(uint64_t = 0) {}
+assert_class/Vtop.h:85:       ++_sva_pass_count;
+assert_class/Vtop.h:87:       ++_sva_fail_count;
+assert_class/Vtop.h:88:       vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("%%Error: Assertion failed")}, _ctx ? _ctx->time() : 0ULL);
+assert_class/Vtop.h:89:       _aborted = true; _finished = true;
+assert_class/Vtop.h:108:   bool _finished = false;
+assert_class/Vtop.h:109:   bool _aborted = false;
+assert_class/Vtop.h:110:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+assert_class/Vtop.h:136:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("AFTER")}, (_ctx ? _ctx->time() : 0ULL));
+assert_class/Vtop.h:138:       _finished = true;
+assert_class/Vtop.h:155:   void final() {}
+--- generated finish/Vtop.h sha256=93e6f117a6172722f8830023e38b385212918da12795ec6c0626b40570cc4454 ---
+finish/Vtop.h:52:   bool _finished = false;
+finish/Vtop.h:53:   bool _aborted = false;
+finish/Vtop.h:54:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+finish/Vtop.h:78:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("BEFORE")}, (_ctx ? _ctx->time() : 0ULL));
+finish/Vtop.h:80:       _finished = true;
+finish/Vtop.h:83:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("AFTER")}, (_ctx ? _ctx->time() : 0ULL));
+finish/Vtop.h:100:   void final() {}
+--- generated nba/Vtop.h sha256=e5e661bfcbe365d9aed5011b8eba4385cd003cf2f1292c69a01d5e186f4f29f5 ---
+nba/Vtop.h:56:   bool _finished = false;
+nba/Vtop.h:57:   bool _aborted = false;
+nba/Vtop.h:58:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+nba/Vtop.h:81:       R0.s0_x = static_cast<uint32_t>(0x1ULL); N0.s0_x = R0.s0_x;
+nba/Vtop.h:82:       N0.s0_x = static_cast<uint32_t>(0x2ULL);
+nba/Vtop.h:84:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("before=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(R0.s0_x)), 32, true)}, (_ctx ? _ctx->time() : 0ULL));
+nba/Vtop.h:87:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("after=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(R0.s0_x)), 32, true)}, (_ctx ? _ctx->time() : 0ULL));
+nba/Vtop.h:89:       _finished = true;
+nba/Vtop.h:108:   void final() {}
+--- generated delay_zero/Vtop.h sha256=392e16582cf17a6c18448337e0b524b02af6cd15222e7b29a7cb1ac1979c79f6 ---
+delay_zero/Vtop.h:52:   bool _finished = false;
+delay_zero/Vtop.h:53:   bool _aborted = false;
+delay_zero/Vtop.h:54:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+delay_zero/Vtop.h:78:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("a=%0t"), vsim_rt::FmtArg::u64(static_cast<uint64_t>((_ctx ? _ctx->time() : 0ULL)), 64, false)}, (_ctx ? _ctx->time() : 0ULL));
+delay_zero/Vtop.h:81:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("b=%0t"), vsim_rt::FmtArg::u64(static_cast<uint64_t>((_ctx ? _ctx->time() : 0ULL)), 64, false)}, (_ctx ? _ctx->time() : 0ULL));
+delay_zero/Vtop.h:84:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("c=%0t"), vsim_rt::FmtArg::u64(static_cast<uint64_t>((_ctx ? _ctx->time() : 0ULL)), 64, false)}, (_ctx ? _ctx->time() : 0ULL));
+delay_zero/Vtop.h:86:       _finished = true;
+delay_zero/Vtop.h:103:   void final() {}
+--- generated force_dynamic/Vtop.h sha256=066be0cab5608e3f2566afeebf2d03f57077d0a9e693d2882913a8b1873a9b13 ---
+force_dynamic/Vtop.h:45:   uint8_t s0_a = 0;
+force_dynamic/Vtop.h:46:   uint8_t s1_b = 0;
+force_dynamic/Vtop.h:47:   uint64_t fz1 = 0, fv1 = 0;
+force_dynamic/Vtop.h:55:   bool _finished = false;
+force_dynamic/Vtop.h:56:   bool _aborted = false;
+force_dynamic/Vtop.h:57:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+force_dynamic/Vtop.h:66:     s1_b = static_cast<uint8_t>((static_cast<uint64_t>(static_cast<uint8_t>((0x0ULL & 0x1ULL))) & ~fz1) | (static_cast<uint64_t>(fv1) & fz1));
+force_dynamic/Vtop.h:85:       s0_a = static_cast<uint8_t>((0x0ULL & 0x1ULL));
+force_dynamic/Vtop.h:86:       s1_b = static_cast<uint8_t>(static_cast<uint64_t>(s0_a));
+force_dynamic/Vtop.h:87:       fz1 |= 0x1ULL;
+force_dynamic/Vtop.h:88:       fv1 = (fv1 & ~0x1ULL) | (static_cast<uint64_t>(s1_b) & 0x1ULL);
+force_dynamic/Vtop.h:89:       s0_a = static_cast<uint8_t>((0x1ULL & 0x1ULL));
+force_dynamic/Vtop.h:91:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("forced=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(s1_b)), 1, false)}, (_ctx ? _ctx->time() : 0ULL));
+force_dynamic/Vtop.h:93:       fz1 &= ~0x1ULL;
+force_dynamic/Vtop.h:96:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("released=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>(static_cast<uint64_t>(s1_b)), 1, false)}, (_ctx ? _ctx->time() : 0ULL));
+force_dynamic/Vtop.h:98:       _finished = true;
+force_dynamic/Vtop.h:115:   void final() {}
+--- generated struct_array/Vtop.h sha256=321a4d24b3169f33f6bc6703e72b3578c15a4394ed933f4caf65f8c08c0d72f8 ---
+struct_array/Vtop.h:53:   bool _finished = false;
+struct_array/Vtop.h:54:   bool _aborted = false;
+struct_array/Vtop.h:55:   uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;
+struct_array/Vtop.h:97:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("a=%0d b=%0d bits=%0d"), vsim_rt::FmtArg::u64(static_cast<uint64_t>((vsim_shr(vsim_ard(a0_items, static_cast<int64_t>(0x1ULL), 0), static_cast<uint64_t>(4)) & 0xfULL)), 4, false), vsim_rt::FmtArg::u64(static_cast<uint64_t>((vsim_shr(vsim_ard(a0_items, static_cast<int64_t>(0x1ULL), 0), static_cast<uint64_t>(0)) & 0xfULL)), 4, false), vsim_rt::FmtArg::u64(static_cast<uint64_t>(0x4ULL), 32, true)}, (_ctx ? _ctx->time() : 0ULL));
+struct_array/Vtop.h:99:       _finished = true;
+struct_array/Vtop.h:116:   void final() {}
+--- generated xz_four/Vtop.h sha256=e4a10725a8c84c03ff6836a96b2775779fd0dfbfe80c276acbe878e796adbf9d ---
+xz_four/Vtop.h:13:   vsim_rt::Lv<4> s0_a = vsim_rt::Lv<4>::allx();
+xz_four/Vtop.h:14:   vsim_rt::Lv<4> s1_b = vsim_rt::Lv<4>::allx();
+xz_four/Vtop.h:15:   bool _finished = false;
+xz_four/Vtop.h:16:   bool _aborted = false;
+xz_four/Vtop.h:41:       s0_a = vsim_rt::Lv<4>::from({0xcULL}, {0x6ULL});
+xz_four/Vtop.h:42:       s1_b = vsim_rt::Lv<4>::from({0xcULL}, {0x6ULL});
+xz_four/Vtop.h:43:       _finished = true;
+xz_four/Vtop.h:60:   void final() {}
+--- generated xz_ports/Vtop.h sha256=6d0bb7dac6cc5257e02c4567ebc55a66db383fb5946c68134869760f7148a6d8 ---
+xz_ports/Vtop.h:14:   vsim_rt::Lv<1> audit_unk = vsim_rt::Lv<1>::allx();
+xz_ports/Vtop.h:18:   bool _finished = false;
+xz_ports/Vtop.h:48:       audit_unk = s3_a;
+xz_ports/Vtop.h:49:       _finished = true;
+--- generated xselect_ports/Vtop.h sha256=171ccca12ea9998b2910dfbfea946bf2f2cdb5e5359927da5d6f4c576a70a24c ---
+xselect_ports/Vtop.h:12:   vsim_rt::Lv<1> audit_select = vsim_rt::Lv<1>::allx();
+xselect_ports/Vtop.h:16:   bool _finished = false;
+xselect_ports/Vtop.h:44:       audit_select = vsim_rt::lv_bitsel(s1_a, vsim_rt::lv_idx(s2_index, false));
+xselect_ports/Vtop.h:45:       _finished = true;
+--- generated unknown_task/Vtop.h sha256=63b48058e55d84ad34e11958f0a7963bdf2bcf318c5a632bfa636d6b63b8929e ---
+unknown_task/Vtop.h:52:   bool _finished = false;
+unknown_task/Vtop.h:78:         vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str("PASS")}, (_ctx ? _ctx->time() : 0ULL));
+unknown_task/Vtop.h:80:       _finished = true;
+--- generated conditional_z/Vtop.h sha256=231ada99c30c9c86024d52c07d6146d7918d5f205c9b8dc1aaf5d93410c6547a ---
+conditional_z/Vtop.h:12:   vsim_rt::Lv<3> audit_code = vsim_rt::Lv<3>::allx();
+conditional_z/Vtop.h:18:   bool _finished = false;
+conditional_z/Vtop.h:47:       s4_result = vsim_rt::lv_cond(s1_condition, s2_left_value, s3_right_value);
+conditional_z/Vtop.h:48:       audit_code = (vsim_rt::lv_ceq(s4_result, vsim_rt::Lv<1>::from({0x0ULL}, {0x1ULL}))).template ext<3>(false);
+conditional_z/Vtop.h:49:       _finished = true;

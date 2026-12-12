@@ -1,0 +1,12 @@
+id,variant,reported,audited,issue
+case_ports,4state,unavailable,confirmed-pass,F04
+conditional_z,4state,unavailable,confirmed-other-failure,F10
+hang,2state,unavailable,confirmed-other-failure,MUTATION
+hang_while,2state,unavailable,infrastructure-failure,MUTATION
+nested_interface,2state,unavailable,confirmed-pass,
+numeric_context,2state,unavailable,confirmed-pass,
+unfinished,2state,unavailable,confirmed-other-failure,MUTATION
+unknown_task,2state,unavailable,confirmed-other-failure,F08
+xselect_ports,4state,unavailable,confirmed-other-failure,F04
+xz_eq_ports,4state,unavailable,confirmed-pass,
+xz_ports,4state,unavailable,confirmed-other-failure,F04

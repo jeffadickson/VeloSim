@@ -20,17 +20,26 @@ public class EvidenceTests
         File.WriteAllText(Path.Combine(root, "control.sv"), "module top; endmodule");
         File.WriteAllText(Path.Combine(dir, "model"), "fresh fixture artifact");
         File.WriteAllText(Path.Combine(dir, "driver.cpp"), "fixture driver");
+        var compiler = Path.Combine(root, "compiler"); var cxx = Path.Combine(root, "cxx");
+        File.WriteAllText(compiler, "fixture compiler"); File.WriteAllText(cxx, "fixture cxx");
+        Directory.CreateDirectory(Path.Combine(dir, "gen"));
+        File.WriteAllText(Path.Combine(dir, "gen", "Vtop.h"), "fixture generated header");
         File.WriteAllText(Path.Combine(dir, "run.stdout"), "PASS\n");
         File.WriteAllText(Path.Combine(dir, "run.stderr"), "");
         var oracle = new Contract("positive", "PASS\n", "", 0, "fixture");
-        Phase P(string name) => new(name, ["fixture"], 1, 0, false, "run.stdout", "run.stderr", Files.Hash(Path.Combine(dir, "run.stdout")), Files.Hash(Path.Combine(dir, "run.stderr")));
-        good = new("control", "2state", "fixture", Files.Hash(Path.Combine(dir, "input.sv")), "compiler", "cxx", "tool", "2state", 0, "top", "1ns/1ps", [], [],
+        Phase P(string name) => new(name, name switch {
+            "generate" => [compiler, "--cc", "--top", "top", "--threads", "1", "--Mdir", "gen", "input.sv"],
+            "compile" => [cxx, "-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
+            "link" => [cxx, "-pthread", "model.o", "-o", "model"],
+            _ => [Path.Combine(dir, "model")]
+        }, 1, 0, false, "run.stdout", "run.stderr", Files.Hash(Path.Combine(dir, "run.stdout")), Files.Hash(Path.Combine(dir, "run.stderr")));
+        good = new("control", "2state", "fixture", Files.Hash(Path.Combine(dir, "input.sv")), Files.Hash(compiler), Files.Hash(cxx), "tool", "2state", 0, "top", "1ns/1ps", [], [],
             [P("generate"), P("compile"), P("link"), P("execute")], "control/model", Files.Hash(Path.Combine(dir, "model")), oracle,
             new(0, false, true, true, "PASS\n", ""), "unavailable", "confirmed-pass", "fixture", []);
         manifest = Path.Combine(root, "manifest.json"); records = Path.Combine(root, "results.jsonl");
         File.WriteAllText(manifest, JsonSerializer.Serialize(new[] { new Probe("control", "control.sv", "2state", oracle, "", DriverHash: Files.Hash(Path.Combine(dir, "driver.cpp"))) }));
-        good = good with { DriverHash = Files.Hash(Path.Combine(dir, "driver.cpp")), ManifestHash = Files.Hash(manifest), GeneratedHashes = [] };
-        File.WriteAllText(Path.Combine(root, "inventory.json"), JsonSerializer.Serialize(new Inventory("compiler", "cxx", "tool", good.ManifestHash)));
+        good = good with { DriverHash = Files.Hash(Path.Combine(dir, "driver.cpp")), ManifestHash = Files.Hash(manifest), GeneratedHashes = new() { ["gen/Vtop.h"] = Files.Hash(Path.Combine(dir, "gen", "Vtop.h")) } };
+        File.WriteAllText(Path.Combine(root, "inventory.json"), JsonSerializer.Serialize(new Inventory(good.CompilerHash, good.CxxHash, "tool", good.ManifestHash)));
         Save(good);
     }
     private void Save(Attempt a) => File.WriteAllText(records, JsonSerializer.Serialize(a) + "\n");
@@ -71,7 +80,7 @@ public class EvidenceTests
         var oracle = good.Expected with { Kind = "negative" };
         File.WriteAllText(manifest, JsonSerializer.Serialize(new[] { new Probe("control", "control.sv", "2state", oracle, "", DriverHash: good.DriverHash) }));
         var hash = Files.Hash(manifest);
-        File.WriteAllText(Path.Combine(root, "inventory.json"), JsonSerializer.Serialize(new Inventory("compiler", "cxx", "tool", hash)));
+        File.WriteAllText(Path.Combine(root, "inventory.json"), JsonSerializer.Serialize(new Inventory(good.CompilerHash, good.CxxHash, "tool", hash)));
         Save(good with { Expected = oracle, ManifestHash = hash });
         Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
     }
@@ -79,6 +88,16 @@ public class EvidenceTests
     {
         var path = Path.Combine(root, "control", "input.sv");
         File.WriteAllText(path, "DIFFERENT SOURCE"); Save(good with { InputHash = Files.Hash(path) });
+        Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
+    }
+    [Test] public void AlteredGenerationCommandRejected()
+    {
+        Save(good with { Phases = good.Phases.Select(p => p.Name == "generate" ? p with { Command = ["wrong-compiler", "--no-assert", "wrong.sv"] } : p).ToArray() });
+        Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
+    }
+    [Test] public void EmptySuccessfulGeneratedInventoryRejected()
+    {
+        Save(good with { GeneratedHashes = [] });
         Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
     }
     [Test] public void TraversalRejected() => Assert.Throws<InvalidDataException>(() => Files.Contained(root, "../outside"));
@@ -101,6 +120,27 @@ public class EvidenceTests
         Assert.Throws<InvalidDataException>(() => Importer.Import(root, eligible, status, root, Path.Combine(root, "import")));
         File.WriteAllText(status, "t_a PASS\n");
         Assert.Throws<InvalidDataException>(() => Importer.Import(root, eligible, status, root, Path.Combine(root, "import")));
+    }
+    [Test] public void ImporterSnapshotsStableSynthetic1112IdFixture()
+    {
+        // This is a synthetic importer fixture, never a substitute regression suite.
+        var suite = Path.Combine(root, "synthetic-suite"); var scripts = Path.Combine(root, "scripts");
+        Directory.CreateDirectory(suite); Directory.CreateDirectory(scripts);
+        var tests = Path.Combine(suite, "test_regress", "t"); Directory.CreateDirectory(tests);
+        var ids = Enumerable.Range(0, 1112).Select(i => $"t_fixture{i:D4}").ToArray();
+        foreach (var id in ids) File.WriteAllText(Path.Combine(tests, id + ".pl"), "synthetic oracle fixture\n");
+        foreach (var name in new[] { "run-all.ps1", "run-one.ps1", "classify.ps1" }) File.WriteAllText(Path.Combine(scripts, name), "# synthetic; never executed\n");
+        var eligible = Path.Combine(root, "eligible.txt"); var statuses = Path.Combine(root, "statuses.tsv");
+        File.WriteAllLines(eligible, ids); File.WriteAllLines(statuses, ids.Select(id => id + "\tNOT_RUN"));
+        var original = Files.Hash(eligible);
+        var output = Path.Combine(root, "imported");
+        Assert.That(Importer.Import(suite, eligible, statuses, scripts, output), Is.Zero);
+        using var inventory = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "inventory.json")));
+        Assert.That(inventory.RootElement.GetProperty("denominator").GetInt32(), Is.EqualTo(1112));
+        Assert.That(inventory.RootElement.GetProperty("records").GetArrayLength(), Is.EqualTo(1117));
+        Assert.That(Files.Hash(eligible), Is.EqualTo(original));
+        foreach (var record in inventory.RootElement.GetProperty("records").EnumerateArray())
+            Assert.That(Files.Hash(Path.Combine(output, record.GetProperty("snapshot").GetString()!)), Is.EqualTo(record.GetProperty("sha256").GetString()));
     }
     [Test] public async Task ProcessStreamsAndExitCaptured()
     {

@@ -200,6 +200,10 @@ internal static class Evidence
                 throw new InvalidDataException("Tool identity mismatch");
             if (a.DriverHash != Files.Hash(Path.Combine(dir, "driver.cpp")) || a.DriverHash != p.DriverHash) throw new InvalidDataException("Driver hash mismatch");
             if (a.GeneratedHashes is null) throw new InvalidDataException("Generated header inventory missing");
+            var generatedDir = Path.Combine(dir, "gen");
+            var generatedFiles = Directory.Exists(generatedDir) ? Directory.EnumerateFiles(generatedDir).Select(f => "gen/" + Path.GetFileName(f)).ToArray() : [];
+            if (!generatedFiles.ToHashSet(StringComparer.Ordinal).SetEquals(a.GeneratedHashes.Keys) ||
+                (a.Observed.CompileSucceeded && !a.GeneratedHashes.ContainsKey("gen/Vtop.h"))) throw new InvalidDataException("Generated inventory incomplete");
             foreach (var (file, hash) in a.GeneratedHashes)
                 if (Files.Hash(Files.Contained(dir, file)) != hash) throw new InvalidDataException("Generated header hash mismatch");
             foreach (var phase in a.Phases)
@@ -209,6 +213,22 @@ internal static class Evidence
             string[] order = ["generate", "compile", "link", "execute"];
             if (a.Phases.Length is < 1 or > 4 || !a.Phases.Select(x => x.Name).SequenceEqual(order.Take(a.Phases.Length)) ||
                 a.Phases.SkipLast(1).Any(x => x.ExitCode != 0 || x.Timeout)) throw new InvalidDataException("Invalid phase sequence");
+            var expectedCommands = new Dictionary<string, string[]>(StringComparer.Ordinal) {
+                ["generate"] = ["--cc", "--top", "top", "--threads", "1", "--Mdir", "gen", .. (p.Mode == "4state" ? new[] { "--4state" } : []), .. (p.Flags ?? []), "input.sv"],
+                ["compile"] = ["-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
+                ["link"] = ["-pthread", "model.o", "-o", "model"],
+                ["execute"] = []
+            };
+            foreach (var phase in a.Phases)
+            {
+                if (phase.Command.Length == 0 || !phase.Command.Skip(1).SequenceEqual(expectedCommands[phase.Name])) throw new InvalidDataException("Command policy mismatch");
+                if (phase.Name == "execute")
+                {
+                    if (phase.Command[0] != Path.Combine(dir, "model")) throw new InvalidDataException("Wrong execution artifact");
+                }
+                else if (Files.Hash(phase.Command[0]) != (phase.Name == "generate" ? inventory.CompilerHash : inventory.CxxHash))
+                    throw new InvalidDataException("Command executable hash mismatch");
+            }
             bool built = a.Phases.Length == 4 && a.Phases.Take(3).All(x => x.ExitCode == 0 && !x.Timeout);
             bool artifact = a.ArtifactHash.Length != 0 && Files.Hash(Files.Contained(rawRoot, a.Artifact)) == a.ArtifactHash;
             var terminal = run ?? a.Phases.Last();

@@ -1,0 +1,4 @@
+# Optional documentation tools; Python is required by StrictDoc/Sphinx themselves.
+strictdoc==0.33.1
+Sphinx==9.1.0
+myst-parser==5.2.0

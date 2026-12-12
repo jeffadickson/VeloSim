@@ -1,0 +1,27 @@
+[
+  {
+    "batch": "reviewed",
+    "rawResultsSha256": "e6ea6e29c24475c705dc672a679cc55ae0eccd11d03a3620bf9d85dcb1720d63",
+    "format": "reviewed-inventory"
+  },
+  {
+    "batch": "supplemental",
+    "rawResultsSha256": "a08b949f51fea39d409fed5bfd1809b04e0d81e3464dc6612f6b9be66d04c692",
+    "format": "reviewed-inventory"
+  },
+  {
+    "batch": "first",
+    "rawResultsSha256": "d5ec2e82e2af4775e7d1cc018813807d7820e695834da2e1138a20577de5b3c2",
+    "format": "legacy-first-observation"
+  },
+  {
+    "batch": "first-supplemental",
+    "rawResultsSha256": "80005188d2723af0039ce36511154bebf73044470d5bea045986c42cd0dbb75b",
+    "format": "reviewed-inventory"
+  },
+  {
+    "batch": "sanitized-model",
+    "rawResultsSha256": "3777008de65b98d60caa436e512e3589ac8bddc1c2e2756721211b7263864adb",
+    "format": "reviewed-inventory"
+  }
+]

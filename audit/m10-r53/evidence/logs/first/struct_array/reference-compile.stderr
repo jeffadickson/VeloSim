@@ -1,0 +1,4 @@
+input.sv:5: sorry: Assignment to an entire array or to an array slice is not yet supported.
+input.sv:5: sorry: Assignment to an entire array or to an array slice is not yet supported.
+input.sv:6: assert: elab_expr.cc:2487: failed assertion base_index.size()+1 == net->packed_dimensions()
+Aborted (core dumped)

@@ -1,0 +1,3 @@
+before=1
+after=2
+input.sv:5: $finish called at 1000 (1ps)

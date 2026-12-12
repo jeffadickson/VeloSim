@@ -1,0 +1,2 @@
+eq=1 neq=1 unk=1
+input.sv:5: $finish called at 0 (1ps)
