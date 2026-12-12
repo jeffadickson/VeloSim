@@ -15,12 +15,14 @@ internal static class Program
         {
             switch (args.FirstOrDefault())
             {
+                case "screen" when args.Length == 9:
+                    return await Upstream.Screen(args[1], args[2], args[3], args[4], args[5], args[6], args[7], int.Parse(args[8]));
                 case "run" when args.Length is >= 5 and <= 7:
                     return await Runner.Run(args[1], args[2], args[3], args[4], args.Length > 5 ? int.Parse(args[5]) : 0, args.Length > 6 ? int.Parse(args[6]) : int.MaxValue);
                 case "check" when args.Length == 4: return Evidence.Check(args[1], args[2], args[3]);
                 case "import" when args.Length == 6: return Importer.Import(args[1], args[2], args[3], args[4], args[5]);
                 default:
-                    Console.Error.WriteLine("run manifest.json velosim_cc cxx NEW-output-root [start count]\ncheck manifest.json results.jsonl raw-root\nimport suite eligible.txt statuses.tsv scripts-root NEW-output-root");
+                    Console.Error.WriteLine("run manifest.json velosim_cc cxx NEW-output-root [start count]\ncheck manifest.json results.jsonl raw-root\nimport suite eligible.txt statuses.tsv scripts-root NEW-output-root\nscreen treeA treeB plan.md host.cpp velosim_cc cxx NEW-output-root jobs");
                     return 2;
             }
         }

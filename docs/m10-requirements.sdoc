@@ -79,3 +79,15 @@ on unavailable, failed or conflicting reference evidence. Validate the
 reference command and log hashes during replay. Trace to Program.cs,
 EvidenceTests.cs and the force and replace manifests.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-008
+STATUS: Draft
+TITLE: Preserve candidate suite identity
+STATEMENT: >>>
+Inventory candidate upstream drivers and same-name Verilog sources by
+hash. Distinguish custom driver checks and source changes from runnable
+examples. Withhold all eligibility and qualification credit until the
+original contracts are recovered. Trace to Upstream.cs, upstream_host.cpp,
+UpstreamTests.cs and verification/m10/upstream-screen.csv.
+<<<

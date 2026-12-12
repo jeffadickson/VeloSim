@@ -5,6 +5,10 @@ and 595 after two retries. No exact eligible revision or identities were
 recovered. All 1112 original results remain unverified. The current clean
 upstream rate, failure distribution and retry stability are unknown.
 
+The [upstream recovery report](m10-upstream.md) identifies two complete
+candidate releases, with 84 historical mentions screened separately from
+the directed runs. None of these examples receives upstream credit.
+
 The [compatibility manifest](../verification/m10/checkpoint.json) identifies
 the builds. [Comparison](../verification/m10/comparison.csv) covers 40
 independent contracts per batch, including deliberate controls.

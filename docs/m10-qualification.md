@@ -1,5 +1,8 @@
 # M10 qualification procedure
 
+For candidate Verilator releases and the diagnostic screen see
+[upstream recovery](m10-upstream.md). The historical denominator stays fixed.
+
 Use independent sibling clones and the revisions in [verification](../verification/m10).
 The tool, host, tests and contracts originate at audit d29971e. The runner
 extends the pipe deadline and samples child peak RSS. Build on Linux with
