@@ -378,3 +378,15 @@ Trace to VFE-M10-INDEX-004 and VFE-M10-INDEX-005, cpp_codegen.cpp,
 assoc_foreach.sv, assoc_wide.sv, patterns.cmake and
 verification/m10/assoc-index.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-030
+STATUS: Draft
+TITLE: Lossless wildcard constant keys in two-state mode
+STATEMENT: >>>
+A wide literal whose upper limbs are zero shall identify the same
+wildcard entry as its low 64 bits. With scalar wildcard storage,
+reject any wide key that cannot be established to fit before emission.
+Trace to cpp_codegen.cpp, assoc_wildcard.sv, patterns.cmake and
+verification/m10/assoc-wildcard.json.
+<<<

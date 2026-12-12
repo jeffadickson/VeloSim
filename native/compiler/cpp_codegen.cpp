@@ -524,7 +524,18 @@ protected:
         if (a->akind != 3) return as_i64(index);
         const auto sw = self(index);
         if (!a->key_width) {
-            if (sw.w > 64) unsupported(index, "wide associative index requires a declared packed key type");
+            if (sw.w > 64) {
+                // A wildcard key may have redundant leading zero limbs. Only
+                // narrow a literal when its complete value fits the backend.
+                if (index && index->object_type() == OT::Constant) {
+                    const auto cv = parse_const(index);
+                    if (cv.ok && !cv.words.empty() &&
+                        std::all_of(cv.words.begin() + 1, cv.words.end(), [](uint64_t word) { return word == 0; }))
+                        return "static_cast<int64_t>(" + lit(cv.v()) + ")";
+                }
+                unsupported(index, "wide associative index requires a declared packed key type");
+                return "0LL";
+            }
             return as_i64(index);
         }
         // Convert once to the declared domain before comparing or inserting.
