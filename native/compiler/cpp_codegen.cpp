@@ -351,6 +351,7 @@ protected:
     // Pass A records whole-signal force dependencies. The final pass uses
     // stable signal IDs because NBA storage is renamed between passes.
     std::map<int, std::map<int, std::pair<Sig*, Sig*>>> force_links_;
+    std::vector<int> force_order_;
     Node* unsupported_live_force_ = nullptr;
     int cur_part_ = 0;
     std::string chg_ = "_chg";
@@ -4776,6 +4777,8 @@ protected:
                     if (source) force_links_[lv.sig->id][source->id] = {lv.sig, source};
                     // Replacing a force disconnects the old source, even if
                     // the replacement is a constant and the mask stays set.
+                    // Discovery collects links before the final pass, so even a
+                    // lexically earlier release disconnects a live source.
                     if (force_links_.contains(lv.sig->id))
                         o += I + "_force_from" + std::to_string(lv.sig->id) + " = " +
                              std::to_string(source ? source->id : -1) + ";\n";
@@ -5410,13 +5413,37 @@ protected:
                 unsupported(top_node_, "live force across worker partitions");
             if (unsupported_live_force_)
                 unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
+            // Discovery and final emission both visit this block.
+            force_order_.clear();
+            // Sort the union of potential bindings once. Every active subset
+            // then settles in one pass, even when IDs run opposite to data flow.
+            std::map<int, size_t> pending;
+            std::map<int, std::vector<int>> consumers;
+            std::queue<int> ready;
             for (const auto& [target, links] : force_links_) {
+                auto& count = pending[target];
                 for (const auto& [id, link] : links) {
-                    if (link.second->forced)
-                        unsupported(link.second->node, "chained live force");
+                    if (force_links_.contains(id)) {
+                        consumers[id].push_back(target);
+                        ++count;
+                    }
                     for (const auto& item : items_)
                         if (item->k != IK::Initial && item->rw.writes.contains(id))
                             unsupported(link.second->node, "live force from non-startup driver");
+                }
+                if (!count) ready.push(target);
+            }
+            while (!ready.empty()) {
+                const int id = ready.front();
+                ready.pop();
+                force_order_.push_back(id);
+                for (int target : consumers[id])
+                    if (!--pending.at(target)) ready.push(target);
+            }
+            for (const auto& [id, count] : pending) {
+                if (count) {
+                    unsupported(force_links_.at(id).begin()->second.first->node, "potential cycle in live force bindings");
+                    break;
                 }
             }
         }
@@ -6143,7 +6170,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
             if (!force_links_.empty()) {
-                for (const auto& [target, links] : force_links_) {
+                for (int target : force_order_) {
+                    const auto& links = force_links_.at(target);
                     const auto tid = std::to_string(target);
                     for (const auto& [id, link] : links) {
                         o += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +

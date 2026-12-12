@@ -122,3 +122,14 @@ Verify signed boundaries, four-state logic and force dependencies separately
 from throughput measurements. Trace to native/compiler, tests/native and
 docs/m10-compatibility.md. Preserve both simulation modes.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-010
+STATUS: Draft
+TITLE: Acyclic two-state force dependencies
+STATEMENT: >>>
+At supported startup settling boundaries, sample each live source before
+its downstream bindings regardless of declaration order. Reject potential
+cycles with a source diagnostic. Trace to cpp_codegen.cpp, compiler_tests.cpp,
+binary.cmake and verification/m10/force-chain.json.
+<<<

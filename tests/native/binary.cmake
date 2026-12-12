@@ -58,3 +58,22 @@ execute_process(COMMAND "${CC_MODEL}" --main --top t --Mdir "${root}/emit" "${ro
 if(NOT result STREQUAL "0" OR NOT EXISTS "${root}/emit/Vt__main.cpp" OR EXISTS "${root}/emit/Vt${EXT}")
   message(FATAL_ERROR "--main must emit source only")
 endif()
+# VSIM-M10-COMPAT-002. Reverse declaration order puts consumers first
+# in the signal table. Sampling must still follow the active source chain.
+build_model(chain [=[logic [7:0] sink, middle, src;
+initial begin
+  src = 1;
+  force sink = middle;
+  force middle = src;
+  src = 42;
+  #1 $display("chain=%0d", sink);
+  src <= 201;
+  #1 $display("nba=%0d", sink);
+  release middle;
+  src = 19;
+  #1 $display("held=%0d", sink);
+  middle = 8;
+  #1 $display("written=%0d", sink);
+  $finish;
+end]=])
+run_model(chain 0 "chain=42\nnba=201\nheld=201\nwritten=8\n")

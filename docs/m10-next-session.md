@@ -1,6 +1,6 @@
 # Continue M10
 
-Start at [step 10](m10-compatibility.md) and the
+Read the [force chain follow-up](../verification/m10/force-chain.json) after [step 10](m10-compatibility.md) and the
 [latest checkpoint](../verification/m10/compat-checkpoint.json).
 Benchmark two-state throughput on pipelined arithmetic, wide data paths,
 memory and event-heavy designs with independent output checks. Compare
@@ -21,7 +21,7 @@ the r53 audit. Read the frontend AGENTS.md for three-port parity.
    from the aggregate tally. Keep building directed coverage while blocked.
 3. Resolve the force_min disagreement with an independent language review
    and additional reference. Keep both disputed tests excluded. Check
-   chained forces beyond the checked host-driven source pairs.
+   fan-out and longer chains beyond the two-link NBA case.
    Extend the static startup schedule to dynamic process
    frames only with guards for unsupported suspension points. Reuse the
    old scheduler only after a checked adapter experiment. The older local

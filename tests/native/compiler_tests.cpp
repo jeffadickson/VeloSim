@@ -487,6 +487,19 @@ void name_resolution() {
         CHECK(contains(r.header_source, " |= ((0xfULL << ("), "part-select force sets only its bits in the force mask");
     }
     {
+        auto r = emit_text("module t; logic a,b; initial begin force a=b; force b=a; end endmodule\n", "t");
+        CHECK(!r.ok() && !r.errors.empty() && contains(r.errors.front(), "VSIM_UNSUPPORTED test.sv:1:") &&
+              contains(r.errors.front(), "cycle in live force"), "cyclic force must not emit a stale one-pass model");
+    }
+    {
+        auto r = emit_text("module t; logic a,b,c; initial begin force a=b; force b=c; end endmodule\n", "t");
+        CHECK(r.ok(), "an acyclic chain of whole-variable startup forces is supported");
+        const std::string sample = "if (_force_from1 == 2)";
+        const auto pos = r.header_source.find(sample);
+        CHECK(pos != std::string::npos && pos < r.header_source.find("if (_force_from0 == 1)") &&
+              r.header_source.rfind(sample) == pos, "emit the upstream binding once before its dependent");
+    }
+    {
         auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c; endmodule\n", "t");
         CHECK(r.ok(), "net alias chain");
         CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>(static_cast<uint64_t>(s0_a));"), "reads of an aliased net use the shared storage");

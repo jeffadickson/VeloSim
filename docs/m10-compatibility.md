@@ -133,3 +133,21 @@ two-state recurrence. The prior and current timing ranges overlap.
 The [cost sample](../verification/m10/compat-costs.csv) includes building
 Verilator runtime sources afresh. A 0.00 s reading is below timer resolution.
 Broader performance and compatibility with v5.050 remain open.
+
+## Force dependency follow-up
+
+[VSIM-M10-QUAL-010 evidence](../verification/m10/force-chain.json) extends
+the two-state single-worker startup path. Kahn ordering over all possible
+bindings replaces the blanket chain rejection. The generated model samples
+each active link once per settle pass. The existing variable source and
+driver restrictions remain. Graph cycles are conservatively rejected.
+
+Run compiler_binary and compiler_codegen using m10-qualification.md.
+Wrap the chain fixture in tests/native/binary.cmake in module t and endmodule
+to replay with iverilog -g2012 -o iv chain.sv and vvp iv. Icarus 12 and
+VeloSim both gave 42, 201, 201, 8. Swap the two adjacent _force_from
+conditionals in a private Vt.h from --main and rebuild Vt__main.cpp
+with clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread.
+This mutation yielded 42 instead of 201 after NBA commit. The native unit
+driver also checks rejection of cyclic input. Eight directed reruns matched
+their earlier verdicts. No new fuzz, performance or upstream credit.
