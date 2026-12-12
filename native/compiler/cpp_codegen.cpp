@@ -2320,7 +2320,10 @@ protected:
                     return {1, false};
                 }
                 int64_t a = static_cast<int64_t>(l.v()), b = static_cast<int64_t>(r.v());
-                return {static_cast<uint32_t>(std::max(a, b) - std::min(a, b) + 1), false};
+                // Only a lowered member access inherits the declared sign.
+                // An explicit part-select of the same bits is unsigned.
+                const bool member_signed = n->get_field_bool("VpiStructMember") && ts_signed(n);
+                return {static_cast<uint32_t>(std::max(a, b) - std::min(a, b) + 1), member_signed};
             }
             case OT::IndexedPartSelect: {
                 ConstVal w = parse_const(ref1(n, "Width_expr"));

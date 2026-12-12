@@ -538,6 +538,12 @@ void qualification_boundaries() {
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
     CHECK(!random.ok(), "never manufacture randomization success");
+    auto member = emit_text("module top; typedef struct packed { logic signed [3:0] b; } pair; "
+                            "pair x[2]; logic signed [3:0] raw; "
+                            "initial $display(\"%d %d\", x[1].b, raw[3:0]); endmodule", "top", opts);
+    CHECK(member.ok(), "member and explicit slice emit");
+    CHECK(contains(member.header_source, ", 4, true), vsim_rt::FmtArg::u64") &&
+          contains(member.header_source, ", 4, false)}"), "member sign differs from explicit slice");
 }
 
 int main() {
