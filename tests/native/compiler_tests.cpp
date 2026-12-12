@@ -537,6 +537,16 @@ void qualification_boundaries() {
     opts.four_state = false;
     auto timed = emit_text("module top; initial #1 $finish; endmodule", "top", opts);
     CHECK(timed.ok() && contains(timed.header_source, "1000ULL"), "literal delay has a precision tick deadline");
+    auto wide = emit_text("module top; logic [80:0] x; initial begin x <= 1; #1 $finish; end endmodule", "top", opts);
+    CHECK(!wide.ok(), "a scalar pending mask cannot preserve a wide NBA");
+    opts.allow_delays = false;
+    CHECK(!emit_text("module top; initial #0 $finish; endmodule", "top", opts).ok(),
+          "no-timing must not erase a zero delay");
+    opts.allow_delays = true;
+    opts.uniform_timescale = false;
+    CHECK(!emit_text("module top; initial #1 $finish; endmodule", "top", opts).ok(),
+          "do not infer a scale across conflicting source defaults");
+    opts.uniform_timescale = true;
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
     CHECK(!random.ok(), "never manufacture randomization success");

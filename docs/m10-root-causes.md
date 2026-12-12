@@ -4,15 +4,15 @@ Counts below identify directed cases. Upstream impact is unknown for each row.
 The r56 scripts and identities remain unavailable. Avoid summing overlapping
 causes. A compiler rejection keeps its original positive contract unsatisfied.
 
-| Issue | Directed cases | Dependency and treatment | Complexity | Evidence at 6faf777 |
+| Issue | Directed cases | Dependency and treatment | Complexity | Evidence through timed startup |
 |---|---:|---|---|---|
 | F01 randomization | 5 | Preserve constraints and solver state, reject fabricated success | high | five unsupported, including prior vacuous replay |
 | F02 diagnostics | 4 | Model-owned abort and counters, unwind startup failure | medium | module/class errors and assertions matched |
 | F03 termination | 1 | Collect final processes and unwind startup | medium | finish matched |
 | F04 four-state operations | 5 | Dispatch typed calls, observe X/Z externally | medium | xz_four, xselect, xz_ports, xselect_ports, case_ports matched |
-| F05 delays and NBA | 2 | Process frames and region scheduler | high | delay_zero and nba rejected |
-| F06 dynamic force | 1 | Persistent RHS dependencies and net restoration | high | force_dynamic blocked by delay rejection |
-| F07 member interpretation | 1 | Preserve declared type through slice lowering | medium | struct_array printed 14 instead of -2 |
+| F05 delays and NBA | 5 | Static slot deadlines, inactive iterations, masked NBA commit | high | delay_zero, nba, regions, units and mixed_nba matched in two-state mode |
+| F06 dynamic force | 1 | Persistent RHS dependencies and net restoration | high | force_dynamic rejected by timed force guard |
+| F07 member interpretation | 1 | Preserve declared type through slice lowering | medium | struct_array corrected to -2 in r3 |
 | F08 unknown task | 1 | Diagnose missing system dispatch | low | rejected before generation, original runtime contract unmet |
 | F10 conditional merge | 1 | Compare both planes | low | conditional_z matched, 64 scalar triples checked |
 | Q01 suite provenance | 1112 upstream | Recover immutable identities, drivers and oracles | high | all unverified |

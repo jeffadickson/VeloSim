@@ -24,12 +24,27 @@ q=tools/M10Qualification
 dotnet test "$q/tests/Qualification.Tests.csproj" --artifacts-path "$root/build" \
   --results-directory "$root/results" --collect 'XPlat Code Coverage' --logger trx
 tool="$root/build/bin/Qualification/debug/Qualification.dll"
-for batch in manifest supplemental; do
+for batch in manifest supplemental timing units mixed; do
   out="$root/$batch"
   dotnet "$tool" run "$q/probes/$batch.json" "$build/bin/velosim_cc" /usr/bin/clang++-19 "$out"
   dotnet "$tool" check "$out/selected.json" "$out/results.jsonl" "$out"
 done
 bash "$q/feedback.sh" "$build/bin/velosim_cc" "$root/benchmark"
+test -d "$build"
+"$build/bin/velosim_cc" --cc --top top --Mdir "$build/pending" "$q/pending.sv"
+test -d "$build/pending"
+clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I"$build/pending" "$q/pending.cpp" -o "$build/pending-test"
+timeout 30 "$build/pending-test"
+# Mutate only a disposable generated copy. Verify the substitution happened.
+test ! -e "$build/mutant"
+cp -r "$build/pending" "$build/mutant"
+test -d "$build/mutant"
+sed -i 's/_pending2 |= /_pending2 -= /g' "$build/mutant/Vtop.h"
+grep -F '_pending2 -= ' "$build/mutant/Vtop.h"
+clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I"$build/mutant" "$q/pending.cpp" -o "$build/mutant-test"
+result=0
+timeout 30 "$build/mutant-test" || result=$?
+test "$result" = 1
 ```
 
 Actual runs used WSL Linux-native copies of native, tests, examples,

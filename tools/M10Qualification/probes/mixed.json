@@ -1,0 +1,3 @@
+[
+  {"id":"mixed_nba","file":"mixed_nba.sv","mode":"2state","expected":{"kind":"positive","stdout":"active=12,175\ncommitted=42,165\n","stderr":"","exitCode":0,"description":"A later blocking write must preserve pending NBA bits and replace unscheduled bits."},"issue":"F05"}
+]

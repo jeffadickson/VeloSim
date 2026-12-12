@@ -20,8 +20,18 @@ for suspension points, sampled assignment operands and region transitions.
 Startup termination unwinds through task and class calls to the initial-process
 boundary. Host finalization executes registered final blocks once. This handles
 the tested startup paths. It does not implement a general timed scheduler.
-The CLI rejects emitted delay controls. The legacy structural two-state API
-requires `require_executable_timing=true` for the same check.
+The CLI enables executable timing. The structural two-state API requires
+`require_executable_timing=true` for equivalent checks.
+
+For straight-line two-state startup, the compiler sorts statements by
+precision tick and inactive iteration once. Integer delays use checked
+decimal scaling. Zero delays increment the iteration. A generated switch
+and deadline array resume the model through eventsPending and nextTimeSlot.
+A host skipping a deadline aborts. This needs no heap or dynamic allocation.
+The compiler discovers timed models before its final emission pass, so
+untimed models need no pending-bit tracking. In timed models a mask per
+integral NBA target records scheduled bits. At commit those bits override
+the last blocking value. The slot resets pending masks on entry.
 
 ## Review of procedural-types-arrays
 
@@ -88,8 +98,8 @@ checked. Seed 530053, Clang 19.1.1, 31 trials, median microseconds.
 
 The heap alone occupied 229424 bytes plus separate handles. The bucket trial
 uses monotonic update order and lazy cancellation. It is a synthetic analogue
-of the older scheduler's timestamp map. The current direct compiler returns
-no future deadline and its topological ready queue requires no handle updates.
+of the older scheduler's timestamp map. Static deadlines and the topological
+ready queue require no handle updates.
 Keep the untimed two-state path independent. For both timed modes, prototype
 HeapForge for sparse future deadlines and retain per-region queues for work
 at the current tick. Measure a hybrid on actual traces before adoption.

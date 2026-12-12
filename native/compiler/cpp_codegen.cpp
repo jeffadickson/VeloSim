@@ -3894,6 +3894,7 @@ protected:
             std::string nv;
             std::string pre;
             std::string wl;
+            std::string written_mask;
             if (!lv.slice) {
                 nv = swide ? val : "static_cast<" + T + ">(" + val + ")";
             } else if (swide) {
@@ -3903,6 +3904,7 @@ protected:
                 nv = lv.w <= 64 ? tgt + ".put_u64(" + l + ", " + std::to_string(lv.w) + ", " + val + ")" : tgt + ".put_wide(" + l + ", " + val + ")";
             } else {
                 const std::string l = tmp(), m = tmp();
+                written_mask = m;
                 pre = I + "const int64_t " + l + " = " + lv.lo + ";\n" + I + "if (" + l + " >= 0 && " + l + " < " + std::to_string(s->w) + ") {\n";
                 pre += I + "  const uint64_t " + m + " = (" + lit(maskv(lv.w)) + " << " + l + ") & " + lit(maskv(s->w)) + ";\n";
                 nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + tgt + ") & ~" + m + ") | ((" + val + " << " + l + ") & " + m + "))";
@@ -3921,7 +3923,13 @@ protected:
                 if (swide && lv.slice) body = tgt + (lv.w <= 64 ? ".set_u64(" + wl + ", " + std::to_string(lv.w) + ", " + val + ");" : ".set_wide(" + wl + ", " + val + ");");
                 else body = tgt + " = " + nv + ";";
             }
-            if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
+            // A blocking write changes the visible value only. At commit, merge
+            // scheduled bits over the most recent visible value for this slot.
+            if (timed_masks_ && shadow) {
+                const std::string pending = std::string(cur_cls_ ? "_g_top->" : "") + "_pending" + std::to_string(s->id);
+                body += " " + pending + " |= " + (lv.slice ? written_mask : "~0ULL") + ";";
+            } else if (!timed_masks_ && !s->local && s->nba && !nba && !comb)
+                body += " " + s->shadow + " = " + s->cpp + ";";
             o += fpre;
             if (lv.slice && !swide) {
                 o += pre + I + "  " + body + "\n" + I + "}\n";
@@ -5362,6 +5370,7 @@ protected:
     using StartupSlot = std::pair<uint64_t, size_t>;
     std::map<StartupSlot, std::string> startup_;
     bool has_delay_ = false;
+    bool timed_masks_ = false; // Fixed after discovery, before emitting any method.
 
     uint64_t ticks_per_unit() const {
         uint64_t scale = 1;
@@ -5413,7 +5422,10 @@ protected:
     // Drain inactive work before committing sampled assignments. Deadline
     // checks prevent a host from silently executing a skipped slot late.
     std::string startup_members() const {
-        std::string code = "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
+        std::string code;
+        for (Sig* s : parts_[0].nba_sigs)
+            code += "  uint64_t _pending" + std::to_string(s->id) + " = 0;\n";
+        code += "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
         uint64_t previous = 0;
         for (const auto& [key, body] : startup_) {
             if (key.first != previous) code += ", " + std::to_string(key.first) + "ULL";
@@ -6106,6 +6118,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             const std::string K = std::to_string(k);
             const PartInfo& P = parts_[k];
             o += "  void snap" + K + "() {\n";
+            if (timed_masks_)
+                for (Sig* s : P.nba_sigs)
+                    o += "    _pending" + std::to_string(s->id) + " = 0;\n";
             bool st = false;
             for (Sig* s : P.nba_sigs) st = st || !s->top_port;
             if (st) o += "    N" + K + " = R" + K + ";\n";
@@ -6113,6 +6128,13 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
             for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
+            if (timed_masks_) {
+                for (Sig* s : P.nba_sigs) {
+                    const auto mask = "_pending" + std::to_string(s->id);
+                    o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
+                         " & " + mask + ") | (" + s->cpp + " & ~" + mask + "));\n";
+                }
+            }
             if (st) o += "    R" + K + " = N" + K + ";\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
@@ -6482,6 +6504,12 @@ EmitResult Gen::run() {
     partition_items();
     track_ = cyclic_;
     finalize_parts(); // renames NBA members into R<k>/N<k> blocks
+    timed_masks_ = has_delay_;
+    if (timed_masks_)
+        for (const auto& part : parts_)
+            for (Sig* sig : part.nba_sigs)
+                if (sig->w > 64 || sig->vkind != 0)
+                    unsupported(top_node_, "timed NBA to wide or nonintegral variable");
     // Final pass: emit code with the final names and partition-local edge tables.
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)

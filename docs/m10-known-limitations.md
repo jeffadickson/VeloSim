@@ -5,7 +5,15 @@ drivers, classifier, feature CSV or raw runs were recovered. An unrelated
 older scratch classifier did not establish r56 identity. The audit importer
 requires explicit stable inputs. It cannot infer original pass IDs from 593.
 
-Time controls and randomization remain unsupported on exercised paths.
+Randomization remains unsupported. Timing qualification covers only literal
+integer delays in straight-line top-level two-state startup. Dynamic delays,
+timed force, worker partitions, VPI and edge processes combined with timing
+are outside this subset. Check mixed directives within a single file, explicit
+module time units, rounding, real formatting, delayed display, overflow of
+formatted values and the STB host before extending the claim. Top-level
+timescale metadata can lose earlier directives. Source defaults differing
+between trees are rejected for timed models. Simultaneous active processes
+can race. The directed observations avoid reliance on their relative order.
 Unknown data in four-state formatted output currently fails explicitly.
 Four-state completeness, delayed assignments, force dependencies, all
 termination contexts, concurrent assertions, STB failure propagation,
