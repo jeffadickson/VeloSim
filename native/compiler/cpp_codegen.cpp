@@ -1447,6 +1447,21 @@ protected:
         if (pre == "INT" || pre == "UINT" || pre == "DEC") { a4 = cv.words; b4.assign(a4.size(), 0); }
         limbs_mask(a4, cv.w);
         limbs_mask(b4, cv.w);
+        // A leading X/Z digit pads a based literal to its declared size.
+        // Later expression widening uses signedness independently. Only
+        // the four-state planes change, keeping the two-state bits zero.
+        const size_t first = rest.find_first_not_of('_');
+        if (first != std::string::npos && std::string_view("xXzZ?").find(rest[first]) != std::string_view::npos) {
+            const unsigned group = pre == "BIN" ? 1 : pre == "OCT" ? 3 : pre == "HEX" ? 4 : 0;
+            const size_t supplied = group * static_cast<size_t>(std::count_if(rest.begin(), rest.end(),
+                [](char digit) { return digit != '_'; }));
+            const bool x = rest[first] == 'x' || rest[first] == 'X';
+            for (size_t bit = supplied; bit < cv.w; ++bit) {
+                const auto mask = uint64_t{1} << (bit % 64);
+                b4[bit / 64] |= mask;
+                if (x) a4[bit / 64] |= mask;
+            }
+        }
         cv.a4 = std::move(a4);
         cv.b4 = std::move(b4);
         cv.ok = true;

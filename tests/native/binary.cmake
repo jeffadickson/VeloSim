@@ -20,6 +20,24 @@ function(run_model id exit_code expected)
   endif()
 endfunction()
 
+# VSIM-M10-QUAL-022. Four-state output and literal width have separate oracles.
+build_model(xz_digits [=[  logic [7:0] v;
+  logic [7:0] a,b,c,d;
+  initial begin
+    v=8'b10xz_zzzz;
+    $display("%b %h %o %0d",v,v,v,v);
+    $display("%h %h %h %h",4'bxxxx,4'bzzzz,4'b1z00,4'b0xzz);
+    $display("%0d %0d %0d %0d",4'bxxxx,4'bzzzz,4'b0zz0,4'bx0zz);
+    $display("%0h %0b %h %o",8'b0000_xxxx,8'b0000_00z1,5'bz_0000,5'bxx_111);
+    $display("%h %b",68'hz1234_5678_9abc_defx,65'bx);
+    a=4'bx1; b=4'sbz0; c=4'bz; d=4'sbx;
+    $display("%b %b %b %b",a,b,c,d);
+    $write("%b %b %b %b\n",8'bx1,8'hz,8'o?,8'dx);
+    $finish;
+  end
+]=] --4state)
+run_model(xz_digits 0 "10xzzzzz Xz 2Xz X\nx z Z X\nx z Z X\nx z1 z0 x7\nz123456789abcdefx xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n0000xxx1 zzzzzzz0 0000zzzz xxxxxxxx\nxxxxxxx1 zzzzzzzz zzzzzzzz xxxxxxxx\n")
+
 # VSIM-M10-QUAL-021. Check both operators, insertion order, keys and values.
 build_model(map_identity [=[class Key; int tag; endclass
 int a[int], b[int]; int x[Key], y[Key]; Key u,v;

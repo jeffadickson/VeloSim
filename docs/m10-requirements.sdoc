@@ -271,3 +271,16 @@ Class handles compare by identity. Reject incompatible key domains.
 Trace to cpp_codegen.cpp, map_identity in binary.cmake, compiler_tests.cpp,
 verification/m10/map-sweep.sv and verification/m10/map-equality.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-022
+STATUS: Draft
+TITLE: Four-state numeric output and based literal padding
+STATEMENT: >>>
+Four-state numeric display shall distinguish X from Z and homogeneous
+from mixed groups, including partial digits and wide vectors. A leading
+X or Z shall pad a based literal to its declared width before extension
+in the consuming expression. Preserve explicit two-state operation.
+Trace to parse_const, fmt_logic, fmt_unknown_digits, binary.cmake,
+verification/m10/xz-sweep.sv and verification/m10/xz-output.json.
+<<<

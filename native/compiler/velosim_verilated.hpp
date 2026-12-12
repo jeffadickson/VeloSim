@@ -323,7 +323,7 @@ inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width
 inline std::string& sv_modname_ref() { static std::string n = "top"; return n; }
 inline const std::string& sv_modname() { return sv_modname_ref(); }
 struct FmtArg {
-    enum Kind { S, R, U, W } k = U;
+    enum Kind { S, R, U, W, LogicBits } k = U;
     const char* s = nullptr; std::string r; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
     static FmtArg str(const char* x) { FmtArg a; a.k = S; a.s = x; return a; }
     static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
@@ -341,12 +341,15 @@ struct FmtArg {
     FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
 // Keep the logic type dependent so two-state users need no Lv header.
-// Reject X/Z data until the formatter can render both planes per radix.
+// Copy unknown planes only when needed. Known data keeps the ordinary path.
 template <template<unsigned> class Logic, unsigned Width>
 FmtArg fmt_logic(const Logic<Width>& value, bool is_signed) {
     if (value.has_unknown()) {
-        std::fputs("VSIM_UNSUPPORTED four-state formatting of X/Z data\n", stderr);
-        std::exit(1);
+        auto a = FmtArg::wide_own(value.a, Width, is_signed);
+        a.k = FmtArg::LogicBits;
+        a.own.insert(a.own.end(), value.b, value.b + (Width + 63) / 64);
+        a.p = a.own.data();
+        return a;
     }
     if constexpr (Width <= 64) return FmtArg::u64(value.a[0], Width, is_signed);
     return FmtArg::wide_own(value.a, Width, is_signed);
@@ -396,7 +399,53 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
     std::snprintf(buf, sizeof buf, spec.c_str(), dv);
     return buf;
 }
+// X/Z values use the owning buffer for both planes. The first half is
+// the data plane and the second half is the unknown mask. Indexing the
+// vector keeps copies and moves independent of temporary Lv lifetimes.
+inline void check_logic_spec(const FmtArg& a, char spec) {
+    if (a.k == FmtArg::LogicBits && spec != 'b' && spec != 'o' &&
+        spec != 'h' && spec != 'x' && spec != 'd') {
+        std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
+        std::exit(1);
+    }
+}
+
+inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, int width) {
+    check_logic_spec(a, spec);
+    const uint32_t words = (a.w + 63) / 64;
+    const bool decimal = spec == 'd';
+    const uint32_t group = decimal ? a.w : spec == 'b' ? 1 : spec == 'o' ? 3 : 4;
+    std::string result;
+    // A partial top digit contains only actual bits. A homogeneous X or
+    // Z group is lowercase. Mixed groups are uppercase, with X dominant.
+    for (uint32_t digit = (a.w + group - 1) / group; digit-- > 0;) {
+        uint32_t x = 0, z = 0, value = 0;
+        const uint32_t offset = digit * group;
+        const uint32_t count = std::min(group, a.w - offset);
+        for (uint32_t bit = 0; bit < count; ++bit) {
+            const uint32_t i = offset + bit;
+            const uint64_t mask = uint64_t{1} << (i % 64);
+            const bool data = (a.own[i / 64] & mask) != 0;
+            if (a.own[words + i / 64] & mask) {
+                if (data) ++x;
+                else ++z;
+            } else if (data && !decimal) value |= 1u << bit;
+        }
+        result += x ? (x == count ? 'x' : 'X') : z ? (z == count ? 'z' : 'Z')
+                                                       : "0123456789abcdef"[value];
+    }
+    if (minimal) {
+        const auto start = result.find_first_not_of('0');
+        if (start != std::string::npos) result.erase(0, start);
+    }
+    const size_t target = width > 0 ? static_cast<size_t>(width)
+        : decimal && !minimal ? static_cast<size_t>(a.w * 0.30103) + 1 + a.sg : 0;
+    if (result.size() < target) result.insert(0, target - result.size(), minimal && !decimal ? '0' : ' ');
+    return result;
+}
+
 inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) {
+    if (a.k == FmtArg::LogicBits) return fmt_unknown_digits(a, spec, minw, width);
     const uint32_t w = a.w ? a.w : 1;
     std::vector<uint64_t> v((w + 63) / 64, 0);
     if (a.k == FmtArg::U) v[0] = a.u; else for (size_t i = 0; i < v.size(); ++i) v[i] = a.p[i];
@@ -466,6 +515,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
+            check_logic_spec(a, sp);
             if (sp == 'h') sp = 'x'; if (sp == 'p') sp = (a.k == FmtArg::R || a.k == FmtArg::S) ? 's' : 'd';
             switch (sp) {
                 case 'p': case 'd': case 'u': case 'x': case 'b': case 'o':
@@ -1140,6 +1190,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];
+            check_logic_spec(a, sp);
             if (sp == 's') {
                 if (a.k == FmtArg::S) out += fmt_unescape(a.s);
                 else if (a.k == FmtArg::R) out += a.r;
