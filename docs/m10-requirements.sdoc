@@ -144,3 +144,47 @@ specifies failure. Verify each phase against its own logs and the actual
 executable path. Trace to Checker.cs, Program.cs, CheckerTests.cs,
 EvidenceTests.cs and verification/m10/oracle-integrity.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-012
+STATUS: Draft
+TITLE: State-aware bit counting
+STATEMENT: >>>
+Count each matching bit once across variable and repeated control values.
+Preserve X and Z as distinct four-state symbols. Exclude padding and retain
+the full packed operand. Trace to cpp_codegen.cpp, cpp_codegen_4state.inc,
+velosim_lv.hpp, countbits and countbits_four model contracts and
+verification/m10/count-reductions.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-013
+STATUS: Draft
+TITLE: Fixed-array reduction dependencies
+STATEMENT: >>>
+Make reduction helpers available to fixed arrays for implicit and explicit
+calls independent of unrelated declarations. Trace to cpp_codegen.cpp,
+tests/native/binary.cmake and verification/m10/count-reductions.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-014
+STATUS: Draft
+TITLE: Release-wide diagnostic inventory
+STATEMENT: >>>
+Account for every t_*.py in the selected release, including custom drivers
+and missing same-name sources. Preserve upstream files and assign no
+qualification credit. Reject identity, transcript and completeness errors.
+Trace to Upstream.cs, UpstreamTests.cs and docs/m10-upstream.md.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-PERF-001
+STATUS: Draft
+TITLE: Checked two-state throughput
+STATEMENT: >>>
+Compare equivalent single-threaded simulations using identical stimuli
+and a per-cycle independent oracle. Record reference version, flags, build
+cost and simulation time separately. Trace to feedback.sh, pipeline.cpp,
+pipeline.sv and docs/m10-qualification.md.
+<<<

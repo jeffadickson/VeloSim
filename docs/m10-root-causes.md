@@ -20,3 +20,18 @@ causes. A compiler rejection keeps its original positive contract unsatisfied.
 | Q04 candidate version differences | 3 of 84 plan mentions | Compare driver and source hashes across releases | medium | t_case_call_count, t_enum_huge_methods, t_struct_array_assignment held out |
 | T01 candidate time comparison | 2 of 84 plan mentions | Align default source units and host ticks | medium | Both stops cleared under explicit 1ps/1ps with unchanged host. No qualification credit |
 | Q02 build portability | 2 build defects | Direct standard include and complete recursive test type | low | clean Clang build and 9 CTests passed |
+
+## v5.050 diagnostic baseline
+
+See [release-wide evidence](m10-upstream.md). These counts apply only
+to the diagnostic screen. First diagnostics are symptoms, not proof of a
+shared cause. The 1,112 historical cases are still unclassified.
+
+| Symptom | Count | Investigation | Complexity |
+|---|---:|---|---|
+| Generation timeout | 2 | Bound inheritance walks in t_class_extends_this and t_class_virtual | high |
+| Execution exit 139 | 10 | Reproduce t_cast_class and t_select_bound3 with sanitizers, group by stack | high |
+| Execution exit 1 | 175 | Inspect first divergent value against each driver contract | varies |
+| Unresolved function, assignment, select or reference | 70 | Unify typed lookup before expression emission | high |
+| Unsupported hierarchy or member access | 21 | Check nested storage and type identity | high |
+| Generated C++ rejects fixed array reductions | 1 | Request sequence helpers for fixed array method calls in both syntactic forms | low |

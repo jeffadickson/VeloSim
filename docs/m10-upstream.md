@@ -140,3 +140,52 @@ tree changes, run-one.ps1, run-all.ps1, classify.ps1, feat.csv and the
 first-run logs from the remote workstation if it becomes available.
 Preserve retries separately. Compare original source and driver hashes
 against both candidates before using the importer. Never select by count.
+
+## Release-wide screen
+
+Use the pinned v5.050 archive and fresh directories from the procedure
+above. After building the .NET tool, run these commands from the independent
+development checkout. Use the same tree in both slots to select that exact
+release. The historical plan-based screen still compares two different trees.
+
+```bash
+set -eu
+test -d "$work/v5.050/test_regress/t" && test -d tools/M10Qualification
+test -f "$TOOL" && test -x "$CC_MODEL"
+test ! -e "$work/all" && test ! -e "$work/all.csv"
+dotnet "$TOOL" screen "$work/v5.050" "$work/v5.050" @all \
+  tools/M10Qualification/upstream_host.cpp "$CC_MODEL" /usr/bin/clang++-19 "$work/all" 6
+dotnet "$TOOL" screen-summary "$work/v5.050" "$work/all" "$work/all.csv"
+```
+
+The @all selector enumerates the second tree directly. It enables explicit
+two-state --verilator-compat. The host exercises plain simulator drivers
+with a same-name .v source, module t and no include. The remaining rows
+retain the reason they were skipped. Missing-pair indicates absence of the
+specific same-name input, not a defect in upstream. Each driver gets one
+row, with elapsed milliseconds summed over measured phases. No row grants
+historical credit. A marker does not demonstrate complete execution, and
+the generic host cannot represent every upstream scenario. The summary
+checks file identity and raw log consistency. It cannot independently
+attest the process, its arguments or its exit status.
+
+### First release screen
+
+The [complete CSV](../verification/m10/release-5050.csv) records all 4,068
+drivers at v5.050. The baseline compiler was 5cccf432dd43def33db620cf8db08955508539f3
+with frontend 985acc6160fc0a0efcfd9ae5b320605f37f97e5a, WSL Clang 19.1.1
+Release and six jobs. Of 789 plain drivers, 31 needed adapters. Other
+rows were 2,361 custom drivers and 918 without matching .v files.
+Among 758 attempts, 130 failed generation, two timed out in generation,
+nine failed C++ compilation, 185 failed execution, two emitted diagnostics,
+14 lacked markers and 416 produced markers. None are counted as qualified.
+The compiler has since changed. Preserve this baseline for comparisons.
+
+The run used the first @all implementation in the Windows .NET build
+identified by oracle-integrity.json. The subsequent summary extraction
+shared the same driver selection and output classification. The final
+tool passed 56 NUnit tests with Coverlet lines 310/443 and branches
+270/452. Raw JSONL SHA256 was
+fa408f77478686aa9b935c260d12f7effa78a738788534385c16d754562e6fca.
+The summary tool SHA256 was
+3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab.
