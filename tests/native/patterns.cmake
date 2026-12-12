@@ -215,3 +215,29 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*map_mismatch.sv:8:[0-9]+ incompatible associative function result")
   message(FATAL_ERROR "Expected incompatible result diagnostic, received ${rc} [${err}]")
 endif()
+
+check_index_model(function_effects [=[
+1
+-1
+effect
+7
+]=])
+
+check_index_model(sequence_concat [=[
+5 two one three one one
+8 2 3 1 2 3 4 2 3
+]=])
+
+file(WRITE "${root}/concat_domain.sv" [=[
+module t;
+  int q[$];
+  string a[];
+  initial a = {q, "s"};
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/concat_domain" "${root}/concat_domain.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*concat_domain.sv:4:[0-9]+ unsupported unpacked concatenation domain")
+  message(FATAL_ERROR "Expected concatenation domain rejection, received ${rc} [${err}]")
+endif()

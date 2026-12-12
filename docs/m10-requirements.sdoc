@@ -458,3 +458,25 @@ Preserve compatible associative return values, including defaults, across calls 
 Trace to VFE-M10-INDEX-008 and VFE-M10-INDEX-009, cpp_codegen.cpp,
 function_map.sv, patterns.cmake and verification/m10/function-containers.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-037
+STATUS: Draft
+TITLE: Effectful function execution
+STATEMENT: >>>
+Retain prefix and postfix member updates and execute a function's display
+exactly once. Trace to VFE-M10-INDEX-010, function_effects.sv,
+patterns.cmake and verification/m10/sequence-effects.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-038
+STATUS: Draft
+TITLE: Unpacked sequence concatenation
+STATEMENT: >>>
+When assigning a concatenation into a dynamic array or queue, splice
+compatible sequence references in order using their original contents,
+including empty and repeated destination operands. Reject unsupported
+element domains with source location. Trace to cpp_codegen.cpp,
+sequence_concat.sv, patterns.cmake and verification/m10/sequence-effects.json.
+<<<

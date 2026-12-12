@@ -4689,6 +4689,22 @@ protected:
                     if (plain) {
                         o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
                         for (Node* op : ops) {
+                            // Unpacked concatenation splices a sequence, even when empty.
+                            // Keep the destination intact until all aliased reads finish.
+                            if (rhs->get_field_int("VpiOpType") == V::VpiConcatOp) {
+                                if (Arr* src = resolve_arr_expr(op)) {
+                                    if ((src->akind != 1 && src->akind != 2) ||
+                                        src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
+                                        src->ew != la->ew || src->esgn != la->esgn) {
+                                        unsupported(op, "unsupported unpacked concatenation domain");
+                                    } else {
+                                        if (cur_rw_) cur_rw_->reads.insert(src->id);
+                                        o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
+                                             "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
+                                    }
+                                    continue;
+                                }
+                            }
                             std::string ev;
                             if (la->elem_is_str) ev = gen_str_expr(op);
                             else if (la->elem_cls) ev = gen_cls_expr(op, la->elem_cls);
