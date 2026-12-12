@@ -93,3 +93,13 @@ context reports unit -8 and precision -10 for 10ns/100ps. Both focused
 math examples completed under the unchanged host. No upstream credit.
 Focused LLVM line/branch coverage was main 59.47/42.07%, codegen
 35.43/26.19%. Mixed-scoped timing remains unqualified.
+
+## 9. Require fresh executable output before publishing a build
+
+Before the fix a no-output compiler returned zero for units.sv and the
+old executable ran an assertion from another source. Now publication
+requires a new nonempty regular file. The failed attempt returned 1,
+printed no success path and preserved the old hash. A valid replacement
+changed the hash and printed units=2 ticks=200. Focused LLVM main coverage
+was 55.75% lines and 37.41% branches. Hosts must still check exit status.
+Header publication is separate. Windows file locking is untested.

@@ -27,6 +27,19 @@ build_model(timed [=[initial begin
 end
 final $display("final");]=])
 run_model(timed 0 "time=2\nfinal\n" +run)
+if(UNIX AND EXISTS "/usr/bin/true")
+  # A mock compiler exits successfully without creating anything. The old
+  # executable must survive and must not be reported as the new build.
+  file(SHA256 "${root}/timed/Vprobe${EXT}" previous)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env VELOSIM_CXX=/usr/bin/true
+    "${CC_MODEL}" --binary --top t --prefix Vprobe --Mdir "${root}/timed" "${root}/timed.sv"
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+  file(SHA256 "${root}/timed/Vprobe${EXT}" retained)
+  if(NOT result STREQUAL "1" OR NOT err MATCHES "VSIM_BUILD_OUTPUT" OR
+      NOT out STREQUAL "" OR NOT previous STREQUAL retained)
+    message(FATAL_ERROR "Stale binary accepted or overwritten: ${result} ${out} ${err}")
+  endif()
+endif()
 set(checks [=[initial begin
   $assertoff;
   assert (1) $display("disabled pass");

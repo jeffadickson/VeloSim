@@ -233,7 +233,39 @@ void write_text(const fs::path& p, const std::string& text) {
     std::ofstream os(p, std::ios::binary | std::ios::trunc);
     if (!os) throw std::runtime_error("cannot write " + p.string());
     os << text;
+    os.close();
+    if (!os) throw std::runtime_error("incomplete write " + p.string());
 }
+
+// Reserve a fresh sibling directory on the destination filesystem. A
+// successful subprocess exit alone cannot establish a fresh executable.
+struct BuildOutput {
+    fs::path directory, file;
+
+    bool reserve(const fs::path& destination) {
+        const auto name = destination.filename();
+        if (name.empty() || name == "." || name == "..") return false;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (unsigned attempt = 0; attempt < 16; ++attempt) {
+            const auto candidate = destination.parent_path() /
+                (".velosim-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+            std::error_code ec;
+            if (fs::create_directory(candidate, ec)) {
+                directory = candidate;
+                file = directory / name;
+                return true;
+            }
+            if (ec) break;
+        }
+        return false;
+    }
+    ~BuildOutput() {
+        if (directory.empty()) return;
+        std::error_code ignored;
+        fs::remove(file, ignored);
+        fs::remove(directory, ignored);
+    }
+};
 
 } // namespace
 
@@ -566,6 +598,11 @@ int main(int argc, char** argv) {
         const std::string exe_ext;
 #endif
         if (exe_out.empty()) exe_out = (fs::path(include_dir) / (r.class_name + exe_ext)).string();
+        BuildOutput staged;
+        if (!staged.reserve(exe_out)) {
+            std::cerr << "VSIM_BUILD_OUTPUT cannot stage executable for " << exe_out << "\n";
+            return 1;
+        }
         const bool is_cl = [&] { std::string l = fs::path(cxx).stem().string(); std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); }); return l == "cl"; }();
         std::string cmd = quote(cxx);
         if (is_cl) {
@@ -573,7 +610,7 @@ int main(int argc, char** argv) {
             if (trace) cmd += " /DVM_TRACE=1";
             cmd += " /I" + quote(include_dir);
             for (const auto& s : cpp_files) cmd += " " + quote(s);
-            cmd += " /Fe:" + quote(exe_out) + " /Fo:" + quote(include_dir + "/");
+            cmd += " /Fe:" + quote(staged.file.string()) + " /Fo:" + quote(include_dir + "/");
             cmd += cflags + ldflags;
         } else {
             cmd += " -std=c++20 -O" + std::to_string(opt_level) + " -march=native -w";
@@ -583,7 +620,7 @@ int main(int argc, char** argv) {
 #endif
             cmd += " -I" + quote(include_dir);
             for (const auto& s : cpp_files) cmd += " " + quote(s);
-            cmd += " -o " + quote(exe_out) + cflags + ldflags;
+            cmd += " -o " + quote(staged.file.string()) + cflags + ldflags;
         }
         std::cerr << "velosim_cc: building " << exe_out << "\n";
 #if defined(_WIN32)
@@ -591,6 +628,17 @@ int main(int argc, char** argv) {
 #endif
         const int rc = std::system(cmd.c_str());
         if (rc != 0) { std::cerr << "error: C++ build failed (exit " << rc << ")\n"; return 1; }
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::symlink_status(staged.file, ec)) || ec ||
+            fs::file_size(staged.file, ec) == 0 || ec) {
+            std::cerr << "VSIM_BUILD_OUTPUT no fresh executable for " << exe_out << "\n";
+            return 1;
+        }
+        fs::rename(staged.file, exe_out, ec);
+        if (ec) {
+            std::cerr << "VSIM_BUILD_OUTPUT cannot publish " << exe_out << ": " << ec.message() << "\n";
+            return 1;
+        }
         std::cout << exe_out << "\n";
         return 0;
     }
