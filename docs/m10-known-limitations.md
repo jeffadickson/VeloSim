@@ -124,3 +124,14 @@ cases in c1a813d. Simultaneous failures from different workers, VPI
 callbacks, global class-owner state and races between processes still
 require qualification. The bounded stress loop is not a race detector.
 No performance claim follows from removing direct process exits.
+
+## Associative arrays
+
+The two-state probes cover declared packed keys in module storage.
+They do not establish wildcard, nested container, parameter passing,
+X/Z index conversion, four-state or all numeric foreach semantics.
+A wide map cursor of another width is explicitly unsupported. The
+C# and Rust frontend ports still need [default patterns](https://github.com/jeffadickson/velosim-frontend/issues/5),
+[string foreach](https://github.com/jeffadickson/velosim-frontend/issues/6)
+and [packed key metadata](https://github.com/jeffadickson/velosim-frontend/issues/7).
+No throughput claim follows from host-contended compile times.

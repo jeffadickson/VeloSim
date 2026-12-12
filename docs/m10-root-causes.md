@@ -132,3 +132,16 @@ requires a model boundary and a completion signal from every worker.
 The tests cover six actions in two thread configurations. The prior
 release screen contained direct exit calls in 495 generated headers.
 No eligible-suite incidence can be inferred from the header count.
+
+## Associative diagnostics from t_assoc
+
+| Defect | Directed reproducer | Dependency and correction | Complexity | Evidence |
+|---|---|---|---|---|
+| Fabricated scalar or malformed pattern | assoc_pattern.sv | Dispatch on key and element types in formatting | Medium | Eight exact output lines and handle rejection |
+| Missing fallback and replacement ordering | assoc_default.sv | Preserve tagged default, stage whole-map assignment | Medium | Seven lines including noninserting reads |
+| Unbounded string iteration | assoc_foreach.sv | Scoped cursor and existing first/next | Medium | Empty, continue, break and outer variable |
+| Upper bits discarded | assoc_wide.sv and assoc_sweep.sv | Packed key metadata, conversion and comparator | Medium | 256 pairs coexist and retain independent values |
+
+These are five directed fixtures affecting one investigated upstream
+case. Its original same-key readback missed the collision. No estimate
+of the number of historical failures in these families is available.

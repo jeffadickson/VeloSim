@@ -398,3 +398,29 @@ VELOSIM_CXX=clang++-19 timeout 900 cmake -DCC_MODEL="$BUILD/bin/velosim_cc" -DOU
 ```
 
 This is a separate measurement. It cannot overwrite either timeout.
+
+## Associative regression replay
+
+Use VeloSim 8ba215d with C++ frontend 9928b56. Follow the native
+release setup above and use a fresh build. Run the following from
+the verified build directory in WSL.
+
+```sh
+test -f CMakeCache.txt && test -d bin || exit 1
+ninja -j2 all vfe_cpp_tests && ./bin/vfe_cpp_tests || exit 1
+VELOSIM_CXX=clang++-19 ctest -R '^compiler_(patterns|codegen)$' --output-on-failure
+VELOSIM_CXX=clang++-19 ctest -j2 --output-on-failure
+```
+
+Each patterns.cmake run creates a new model directory and checks
+process status, complete stdout and stderr. The sweep covers 256
+low bytes with bit 64 clear and set. For mutation replay change
+the generated VsimOrder wide comparison to return x.ult(y)
+unconditionally in a disposable copy of the wide model and rebuild.
+The signed order row must reverse. For a separate pinned upstream
+screen generate t_assoc with --cc --verilator-compat --top t in
+a fresh directory and use the screen host. Do not treat a completion
+marker as equivalent to the five directed contracts.
+See [formatting](../verification/m10/assoc-pattern.json) and
+[defaults](../verification/m10/assoc-default.json) for the prior
+revisions, initial failures and limited instrumentation scopes.

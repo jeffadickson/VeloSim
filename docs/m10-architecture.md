@@ -213,3 +213,23 @@ before reading finish and deciding whether to evaluate the epilogue.
 This avoids deadlock on either dispatch or worker termination. It does
 not roll back another process that has already executed on this edge.
 Single-partition models have no task mutex.
+
+## Ordered associative storage
+
+In two-state generated models, VsimMap keeps the fallback outside the
+ordered entries. Reads use find, writes initialize missing entries from
+the fallback, and a fresh replacement map protects old reads until the
+assignment completes. Entry comparisons exclude the fallback.
+
+Keep Index_typespec separate from Elem_typespec across packed reload.
+For a declared integral index, Arr carries the packed width and sign.
+array_key converts selectors into that domain before lookup, mutation
+or a cursor search. Reuse the existing Wide operations for multiword
+keys. VsimOrder calls slt or ult as appropriate. Native integral, string
+and handle domains keep standard ordering. Neither change adds a
+runtime solver or changes the four-state representation.
+
+C++ frontend string foreach uses a loop-local cursor and first/next.
+Do not infer a key range from the width of the stored value. When
+extending typed lowering, propagate this same index description into
+formal parameters and nested containers before claiming parity.
