@@ -364,3 +364,17 @@ replacing both keys and fallback. Trace to VFE-M10-INDEX-003,
 cpp_codegen.cpp, assoc_default.sv, patterns.cmake and
 verification/m10/assoc-default.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-029
+STATUS: Draft
+TITLE: Ordered associative index domains in two-state simulation
+STATEMENT: >>>
+Preserve the declared packed key width in reads, writes, exists,
+delete and matching cursor operations. Order keys by declared sign
+and retain all bits in pattern output. A string foreach shall visit
+existing keys in order and leave an enclosing variable unchanged.
+Trace to VFE-M10-INDEX-004 and VFE-M10-INDEX-005, cpp_codegen.cpp,
+assoc_foreach.sv, assoc_wide.sv, patterns.cmake and
+verification/m10/assoc-index.json.
+<<<

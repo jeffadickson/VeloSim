@@ -76,6 +76,8 @@ struct Arr {
     int64_t depth = 0;
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
     bool assoc_str_key = false;
+    uint32_t key_width = 0; // Zero denotes a nonintegral or untyped index.
+    bool key_signed = false;
     Cls* key_cls = nullptr; // strong handle keys retain identity until erased
     bool elem_is_str = false;
     Cls* elem_cls = nullptr;
@@ -500,7 +502,13 @@ protected:
 
     std::string map_key_type(const Arr* a) const {
         if (a->key_cls) return "std::shared_ptr<" + a->key_cls->cpp + ">";
-        return a->assoc_str_key ? "std::string" : "int64_t";
+        if (a->assoc_str_key) return "std::string";
+        return a->key_width > 64 || (a->key_width && !a->key_signed) ? ty(a->key_width) : "int64_t";
+    }
+
+    std::string map_storage(const Arr* a) const {
+        return "VsimMap<" + map_key_type(a) + ", " + arr_elem_cpp_type(a) +
+               (a->key_width > 64 && a->key_signed ? ", true>" : ">");
     }
 
     // Reads, writes, membership and deletion must use the same key domain.
@@ -512,7 +520,18 @@ protected:
             }
             return gen_cls_expr(index, a->key_cls);
         }
-        return a->assoc_str_key ? gen_str_expr(index) : as_i64(index);
+        if (a->assoc_str_key) return gen_str_expr(index);
+        if (a->akind != 3) return as_i64(index);
+        const auto sw = self(index);
+        if (!a->key_width) {
+            if (sw.w > 64) unsupported(index, "wide associative index requires a declared packed key type");
+            return as_i64(index);
+        }
+        // Convert once to the declared domain before comparing or inserting.
+        const auto value = fit(gen(index, sw.w, sw.s), sw.w, sw.s, a->key_width);
+        if (a->key_width > 64) return value;
+        if (a->key_signed) return "vsim_sext(" + value + ", " + std::to_string(a->key_width) + ")";
+        return "static_cast<uint64_t>(" + value + ")";
     }
 
     std::string arr_elem_cpp_type(const Arr* a) const {
@@ -745,12 +764,20 @@ protected:
             } else if (atype == V::VpiAssocArray) {
                 a->akind = 3;
                 a->assoc_str_key = (v->get_field_string("VpiDecompile") == "string");
+                Node* ats = unwrap_ts(ref1(v, "Typespec"));
+                Node* key = ats ? unwrap_ts(ref1(ats, "Index_typespec")) : nullptr;
                 if (v->get_field_string("VpiDecompile") == "class") {
-                    Node* ats = unwrap_ts(ref1(v, "Typespec"));
-                    Node* key = ats ? unwrap_ts(ref1(ats, "Index_typespec")) : nullptr;
                     auto it = cls_by_node_.find(key ? ref1(key, "Class_defn") : nullptr);
                     if (it == cls_by_node_.end()) unsupported(v, "unresolved associative class key");
                     else a->key_cls = it->second;
+                } else if (key && !a->assoc_str_key) {
+                    const auto width = ts_width(key);
+                    if (width < 1 || width > kMaxWidth) unsupported(v, "invalid associative index width");
+                    else {
+                        a->key_width = static_cast<uint32_t>(width);
+                        a->key_signed = key->get_field_bool("VpiSigned");
+                        if (width > 64) any_wide_ = true;
+                    }
                 }
                 any_container_ = true;
             } else {
@@ -2317,7 +2344,7 @@ protected:
                 if (cur_fn_->params[i] == key && cur_fn_->param_dirs[i] == 1) readonly_input = true;
         }
         if (!key || array->key_cls || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : 0) ||
-            (!array->assoc_str_key && key->w > 64) || ref1(call, "With")) {
+            (array->key_width > 64 ? key->w != array->key_width : (!array->assoc_str_key && key->w > 64)) || ref1(call, "With")) {
             unsupported(call, "associative " + call->name() + " requires one writable matching key variable");
             return "0ULL";
         }
@@ -2327,7 +2354,7 @@ protected:
         if (method == "first") code += "auto _it = _map.begin(); ";
         else if (method == "last") code += "auto _it = _map.end(); ";
         else {
-            const auto value = array->assoc_str_key ? rd_raw(key) : as_i64(arg);
+            const auto value = array->assoc_str_key ? rd_raw(key) : array_key(array, arg);
             code += std::string("auto _it = _map.") + (method == "next" ? "upper_bound(" : "lower_bound(") + value + "); ";
         }
         if (method == "last" || method == "prev")
@@ -2337,6 +2364,10 @@ protected:
         if (array->assoc_str_key) {
             if (!key->local) note_write(key->id);
             code += rd_raw(key) + " = _it->first; return 1; }()";
+        } else if (array->key_width > 64) {
+            // A matching packed cursor can receive the entire stored key.
+            emit_store(parse_lv(arg), "_it->first", false, false, code, 0);
+            code += "return 1ULL; }()";
         } else {
             const auto lv = parse_lv(arg);
             const auto bits = and_mask("static_cast<uint64_t>(_it->first)", key->w);
@@ -3090,7 +3121,10 @@ protected:
                             : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(_e.second, " + width + ", false))";
                     const std::string key = map->assoc_str_key
                         ? "vsim_rt::pattern_string(_e.first)"
-                        : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), 64, false))";
+                        : map->key_width > 64
+                            ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.first.w, " + std::to_string(map->key_width) + ", false))"
+                            : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), " +
+                              std::to_string(map->key_width ? map->key_width : 64) + ", false))";
                     list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
                             ") { if (!_f) _s += \", \"; _f = false; _s += " + key + " + \":\" + " + value + "; } return _s + \"}\"; }())";
                     continue;
@@ -3956,6 +3990,7 @@ protected:
                     if ((!ne && t != V::VpiEqOp && t != V::VpiCaseEqOp) ||
                         !left || !right || left->akind != 3 || right->akind != 3 ||
                         left->key_cls != right->key_cls || left->assoc_str_key != right->assoc_str_key ||
+                        left->key_width != right->key_width || left->key_signed != right->key_signed ||
                         left->elem_cls != right->elem_cls || left->elem_is_str != right->elem_is_str ||
                         left->ew != right->ew || left->esgn != right->esgn ||
                         (left->ew > 64 && !left->elem_is_str && !left->elem_cls)) {
@@ -4551,7 +4586,7 @@ protected:
                 if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
                     (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                     auto ops = lst(rhs, "Operands");
-                    o += I + "{ auto& _dst = " + ac + "; VsimMap<" + map_key_type(la) + ", " + arr_elem_cpp_type(la) + "> _next;\n";
+                    o += I + "{ auto& _dst = " + ac + "; " + map_storage(la) + " _next;\n";
                     for (size_t oi = 0; oi < ops.size();) {
                         Node* key = ops[oi++];
                         const bool tagged = key && key->object_type() == OT::TaggedPattern;
@@ -5628,7 +5663,7 @@ protected:
             if (Arr* pa = f->params[i]->parr) {
                 const std::string et = arr_elem_cpp_type(pa);
                 c += (pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
-                      "VsimMap<" + map_key_type(pa) + ", " + et + ">") + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
+                      map_storage(pa)) + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
             } else if (dir != 1) c += pt + "& " + f->params[i]->cpp;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
@@ -6353,11 +6388,18 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             // Keep the fallback outside the ordered entries. clear() implements
             // delete(), which removes keys without changing the default. Whole
             // array replacement copies both. Equality compares entries only.
-            o += R"CPP(  template <class K, class T> struct VsimMap final : std::map<K, T> {
+            o += R"CPP(  template <class K, bool Signed> struct VsimOrder {
+    bool operator()(const K& x, const K& y) const {
+      if constexpr (requires { x.ult(y); }) return Signed ? x.slt(y) : x.ult(y);
+      else return std::less<K>{}(x, y);
+    }
+  };
+  template <class K, class T, bool Signed = false>
+  struct VsimMap final : std::map<K, T, VsimOrder<K, Signed>> {
     T fallback{};
     T& operator[](const K& key) { return this->try_emplace(key, fallback).first->second; }
     bool operator==(const VsimMap& rhs) const {
-      using Entries = std::map<K, T>;
+      using Entries = std::map<K, T, VsimOrder<K, Signed>>;
       return static_cast<const Entries&>(*this) == static_cast<const Entries&>(rhs);
     }
   };
@@ -6436,7 +6478,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     const std::string nm = af->static_prop ? af->cpp.substr(af->cpp.rfind("::") + 2) : af->cpp;
                     if (af->akind == 1) o += "    " + sk + "std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
                     else if (af->akind == 2) o += "    " + sk + "std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 3) o += "    " + sk + "VsimMap<" + map_key_type(af) + ", " + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 3) o += "    " + sk + map_storage(af) + " " + nm + ";\n";
                     else o += "    " + sk + "std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
                 }
                 for (Fn* m : c->methods) {
@@ -6494,7 +6536,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 continue;
             }
             if (a->akind == 3) {
-                o += "  VsimMap<" + map_key_type(a.get()) + ", " + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                o += "  " + map_storage(a.get()) + " " + a->cpp + ";\n";
                 continue;
             }
             if (a->depth <= 65536) o += "  std::array<" + arr_elem_cpp_type(a.get()) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";

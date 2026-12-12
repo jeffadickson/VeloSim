@@ -60,3 +60,53 @@ execute_process(COMMAND "${root}/defaults/Vt${EXT}" TIMEOUT 5
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
   message(FATAL_ERROR "Default lookup result ${rc} [${out}] [${err}]")
 endif()
+
+# VSIM-M10-QUAL-029. Check every line and require normal termination.
+function(check_index_model name expected)
+  execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/${name}"
+    "${CMAKE_CURRENT_LIST_DIR}/${name}.sv" RESULT_VARIABLE rc TIMEOUT 90)
+  if(NOT rc STREQUAL "0")
+    message(FATAL_ERROR "${name} model build failed with ${rc}")
+  endif()
+  execute_process(COMMAND "${root}/${name}/Vt${EXT}" TIMEOUT 5
+    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+    message(FATAL_ERROR "${name} result ${rc} [${out}] [${err}]")
+  endif()
+endfunction()
+check_index_model(assoc_foreach [=[
+empty=0
+a 2
+c 4
+first=a
+outer=42
+]=])
+check_index_model(assoc_wide [=[
+2 10 20
+'{'h1:'ha, 'h10000000000000001:'h14}
+10 20
+1 1
+1 10000000000000001
+'{'h10000000000000001:'h2, 'h1:'h1}
+1 0 1
+]=])
+
+check_index_model(assoc_sweep [=[
+size=512
+left=256 bad=0
+]=])
+
+# Reject unsupported cursor narrowing before emitting invalid C++.
+file(WRITE "${root}/bad_cursor.sv" [=[
+module t;
+  int m[bit [64:0]];
+  int key, status;
+  initial status=m.first(key);
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/cursor" "${root}/bad_cursor.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*bad_cursor.sv:4:[0-9]+ associative first requires one writable matching key variable")
+  message(FATAL_ERROR "Expected located cursor rejection, received ${rc} [${err}]")
+endif()
