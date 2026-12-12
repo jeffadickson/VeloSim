@@ -55,3 +55,11 @@ compiler checks passed including rejection of four-state clocked properties.
 LLVM coverage for these checks was main 59.74/38.62% and codegen
 71.23/53.02% lines/branches. Only unscoped $assertoff and $asserton
 are implemented here. Live temporal history across toggles is unqualified.
+
+## 5. Wrap minimum signed division at the HDL width
+
+The generated two-state model returned zero for INT64_MIN divided by
+-1. The fix returns the truncated sign bit without evaluating undefined
+native division. The boundary and all 65536 byte pairs passed through
+public model ports. ASan and UBSan passed. Generated Vt.h coverage was
+44/70 lines and 24/30 branches. Zero-divisor expectations are two-state only.

@@ -5933,7 +5933,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  static inline int64_t vsim_sar(int64_t a, uint64_t s) { return a >> (s >= 63u ? 63u : s); }\n";
         o += "  static inline uint64_t vsim_udiv(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a / b; }\n";
         o += "  static inline uint64_t vsim_umod(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a % b; }\n";
-        o += "  static inline int64_t vsim_sdiv(int64_t a, int64_t b) { return (b == 0 || (a == INT64_MIN && b == -1)) ? 0 : a / b; }\n";
+        // The SV result wraps at the destination width. Native signed
+        // division of INT64_MIN by -1 instead has undefined behavior.
+        o += "  static inline int64_t vsim_sdiv(int64_t a, int64_t b) { return b == 0 ? 0 : (a == INT64_MIN && b == -1) ? a : a / b; }\n";
         o += "  static inline uint64_t vsim_pow(uint64_t b, uint64_t e, bool bsgn, bool esgn, unsigned bw, unsigned ew) {\n";
         o += "    if (esgn && static_cast<int64_t>(vsim_sext(e, ew)) < 0) {\n";
         o += "      int64_t sb = bsgn ? vsim_sext(b, bw) : static_cast<int64_t>(b);\n";

@@ -1,0 +1,14 @@
+# Exercise a real generated two-state model through its public ports.
+string(RANDOM LENGTH 12 run)
+set(root "${OUT}/${run}")
+file(MAKE_DIRECTORY "${root}")
+execute_process(COMMAND "${CC_MODEL}" --cc --exe --build -O3 --top t --Mdir "${root}"
+  "${CMAKE_CURRENT_LIST_DIR}/${CASE}.sv" "${CMAKE_CURRENT_LIST_DIR}/${CASE}.cpp"
+  RESULT_VARIABLE result TIMEOUT 90)
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "${CASE} build failed: ${result}")
+endif()
+execute_process(COMMAND "${root}/Vt${EXT}" RESULT_VARIABLE result TIMEOUT 15)
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "${CASE} host failed: ${result}")
+endif()
