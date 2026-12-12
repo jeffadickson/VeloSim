@@ -19,6 +19,7 @@
 
 #include "cpp_codegen.hpp"
 #include "vfe/diagnostics/diagnostics.hpp"
+#include "vfe/numeric/time.hpp"
 #include "vfe/parsing/lexer_facts.hpp"
 #include "vfe/syntax/syntax_tree.hpp"
 #include "vfe/text/source_manager.hpp"
@@ -46,6 +47,32 @@ const unsigned char kStbMainCpp[] = {
     0x00};
 
 namespace fs = std::filesystem;
+
+// Decimal exponents in seconds. The frontend orders units in steps of 10^-3.
+int exponent(vfe::numeric::TimeScaleValue value) {
+    using Magnitude = vfe::numeric::TimeScaleMagnitude;
+    const int digits = value.magnitude == Magnitude::Hundred ? 2 : value.magnitude == Magnitude::Ten ? 1 : 0;
+    return digits - 3 * static_cast<int>(value.unit);
+}
+
+std::optional<vfe::numeric::TimeScale> parse_timescale(std::string_view spec) {
+    using namespace vfe::numeric;
+    auto field = [](std::string_view token) -> std::optional<TimeScaleValue> {
+        for (unsigned factor : {100u, 10u, 1u}) {
+            const auto prefix = std::to_string(factor);
+            if (!token.starts_with(prefix)) continue;
+            auto unit = parse_time_unit(token.substr(prefix.size()));
+            if (unit) return TimeScaleValue{*unit, *parse_time_magnitude(factor)};
+        }
+        return std::nullopt;
+    };
+    const auto slash = spec.find('/');
+    if (slash == std::string_view::npos) return std::nullopt;
+    const auto base = field(spec.substr(0, slash));
+    const auto precision = field(spec.substr(slash + 1));
+    if (!base || !precision || exponent(*precision) > exponent(*base)) return std::nullopt;
+    return TimeScale{*base, *precision};
+}
 
 bool parse_param(std::string_view spec, std::unordered_map<std::string, int64_t>& out) {
     auto eq = spec.find('=');
@@ -75,6 +102,7 @@ void usage() {
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
                  "  --timing supports literal two-state initial delays; --no-timing rejects delays.\n"
+                 "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
                  "  Verilator warning and x-assign options are accepted and ignored.\n";
 }
 
@@ -217,6 +245,7 @@ int main(int argc, char** argv) {
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
     bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
+    std::optional<vfe::numeric::TimeScale> fallback_scale;
     uint32_t threads = 1;
     int opt_level = 2;
     LanguageVersion lang = LanguageVersion::V1800_2017;
@@ -295,7 +324,14 @@ int main(int argc, char** argv) {
             if (lv) lang = *lv;
             else if (a == "--std") { std::cerr << "error: unsupported --std\n"; return 2; }
         }
-        else if (a == "--timescale" || a == "--timescale-override") {
+        else if (a == "--timescale" || a.starts_with("--timescale=")) {
+            fallback_scale = parse_timescale(a == "--timescale" ? need(i, "--timescale") : val_of("--timescale="));
+            if (!fallback_scale) {
+                std::cerr << "error: invalid --timescale, expected unit/precision such as 1ns/1ps\n";
+                return 2;
+            }
+        }
+        else if (a == "--timescale-override" || a.starts_with("--timescale-override=")) {
             std::cerr << "VSIM_UNSUPPORTED " << a << " use a source timescale directive\n";
             return 2;
         }
@@ -395,14 +431,17 @@ int main(int argc, char** argv) {
     eopt.allow_delays = allow_delays;
     // The parser records the preprocessor default separately from explicit
     // module declarations. Do not guess a conversion across conflicting units.
-    const auto exponent = [](vfe::numeric::TimeScaleValue value) {
-        using Magnitude = vfe::numeric::TimeScaleMagnitude;
-        const int digits = value.magnitude == Magnitude::Hundred ? 2 : value.magnitude == Magnitude::Ten ? 1 : 0;
-        return digits - 3 * static_cast<int>(value.unit);
+    if (four_state && fallback_scale) {
+        std::cerr << "VSIM_UNSUPPORTED --timescale with four-state emission\n";
+        return 2;
+    }
+    const auto effective_scale = [&](const auto& tree) {
+        const auto& declared = tree.metadata().default_time_scale;
+        return declared ? declared : fallback_scale;
     };
     for (const auto& tree : trees) {
-        const auto& scale = tree.metadata().default_time_scale;
-        if (scale != trees.front().metadata().default_time_scale) eopt.uniform_timescale = false;
+        const auto scale = effective_scale(tree);
+        if (scale != effective_scale(trees.front())) eopt.uniform_timescale = false;
         if (scale) {
             eopt.time_unit_exponent = exponent(scale->base);
             eopt.time_precision_exponent = exponent(scale->precision);

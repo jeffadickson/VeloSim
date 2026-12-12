@@ -6,10 +6,10 @@ the r53 audit. Read the frontend AGENTS.md for three-port parity.
 
 1. Follow m10-qualification.md in a fresh build. Start with 9 native
    CTests and 46 directed probes. Keep both simulation modes explicit.
-2. Read [upstream recovery](m10-upstream.md). Both candidate suites are
-   available. Check t_math_real and t_math_shortreal against the default
-   time precision and host cadence. The original list lived on another
-   computer. Recover that exact list and its oracles if available.
+2. Prioritize independent semantic tests and negative controls. Use
+   [upstream examples](m10-upstream.md) for focused comparisons. The two
+   math stops were explained by differing default scales. The original
+   eligibility list lived on another computer. Recover it if available.
    Capture first and retry records separately. Never assign upstream IDs
    from the aggregate tally. Keep building directed coverage while blocked.
 3. Resolve the force_min disagreement with an independent language review

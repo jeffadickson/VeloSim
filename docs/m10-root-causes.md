@@ -18,5 +18,5 @@ causes. A compiler rejection keeps its original positive contract unsatisfied.
 | F10 conditional merge | 1 | Compare both planes | low | conditional_z matched, 64 scalar triples checked |
 | Q01 suite provenance | 1112 upstream | Recover immutable identities, drivers and oracles | high | all unverified |
 | Q04 candidate version differences | 3 of 84 plan mentions | Compare driver and source hashes across releases | medium | t_case_call_count, t_enum_huge_methods, t_struct_array_assignment held out |
-| T01 candidate time comparison | 2 of 84 plan mentions | Check host cadence and default precision | medium | t_math_real and t_math_shortreal stopped, cause unverified |
+| T01 candidate time comparison | 2 of 84 plan mentions | Align default source units and host ticks | medium | Both stops cleared under explicit 1ps/1ps with unchanged host. No qualification credit |
 | Q02 build portability | 2 build defects | Direct standard include and complete recursive test type | low | clean Clang build and 9 CTests passed |

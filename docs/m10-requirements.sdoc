@@ -91,3 +91,14 @@ examples. Withhold all eligibility and qualification credit until the
 original contracts are recovered. Trace to Upstream.cs, upstream_host.cpp,
 UpstreamTests.cs and verification/m10/upstream-screen.csv.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-009
+STATUS: Draft
+TITLE: Explicit time basis for two-state comparisons
+STATEMENT: >>>
+Accept an explicit two-state default time unit and precision for a design
+without a source directive. Preserve explicit source timing. Reject invalid
+scales and unsupported overrides. Trace to native/compiler/main.cpp,
+tests/native/timescale.cmake and verification/m10/timescale.json.
+<<<

@@ -147,6 +147,9 @@ if(VELOSIM_BUILD_COMPILER)
       target_link_options(velosim_compiler_tests PRIVATE "LINKER:/STACK:16777216")
     endif()
     add_test(NAME compiler_codegen COMMAND velosim_compiler_tests)
+    add_test(NAME compiler_timescale COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/timescale-test"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/timescale.cmake")
     add_executable(velosim_four_state_tests tests/native/four_state_tests.cpp)
     target_include_directories(velosim_four_state_tests PRIVATE native/compiler)
     target_compile_features(velosim_four_state_tests PRIVATE cxx_std_20)

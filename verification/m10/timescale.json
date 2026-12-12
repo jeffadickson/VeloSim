@@ -1,0 +1,22 @@
+{
+  "requirement":"VSIM-M10-QUAL-009",
+  "base":"8dee17367c895198f5cbc7dcfd2242299ccbadb3",
+  "frontend":"985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+  "releaseCompilerSha256":"cca6fecabb82459d9cd669a06218489e0dd9ed67319efe174d65328d96583442",
+  "hostSha256":"b341910fe166ace452a1cf66506da37a668d14a438368229c3895ec86c2bd56f",
+  "inputs":"upstream-screen.csv",
+  "mode":"2state",
+  "priorOptionExit":2,
+  "priorDefault":"1ns/1ps",
+  "explicitScale":"1ps/1ps",
+  "observations":[
+    {"id":"t_math_real","priorStopLine":207,"exit":0,"marker":true,"modelSha256":"03691be0a6945362f6303abbfc00af464c868c10a566615eb9e62fce5f803076"},
+    {"id":"t_math_shortreal","priorStopLine":98,"exit":0,"marker":true,"modelSha256":"a33fb450b15fdfc7aa08792d2f13be6cd77accbdf7b199edf0c18afb01edfff5"}
+  ],
+  "eligible":1112,"unverifiedEligible":1112,"qualificationCredit":0,
+  "ctest":{"passed":10,"failed":0},
+  "instrumented":"Clang 19 ASan UBSan compiler_timescale only, main.cpp instrumented, linked archives uninstrumented",
+  "mainCpp":{"lines":[274,491],"branches":[201,520]},
+  "mutation":"Reversed source precedence detected by deadline check",
+  "fuzzing":"No new campaign"
+}

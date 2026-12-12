@@ -90,8 +90,44 @@ ticks, seed zero and explicit abort detection. Phase deadlines are 30, 90,
 No markers count as passes. The 61 markers include all three examples
 from the r56 gain list. The two randomization tests were rejected at
 generation. t_math_real line 207 and t_math_shortreal line 98 both stopped
-on the integer versus truncated realtime comparison. Investigate the
-default time unit and precision with the reference host before classifying.
+on the integer versus truncated realtime comparison. See the focused
+experiment below. The original screen remains unchanged.
+
+## T01 time basis experiment
+
+[Verilator v5.050](https://github.com/verilator/verilator/blob/848d926ebd4addacacd294dc84e35d9d4ae8078c/docs/guide/exe_verilator.rst#L1843-L1848)
+defaults to 1ps/1ps. VeloSim defaults to 1ns/1ps. At 500 precision ticks
+under the latter, integer time rounds 0.5 to 1 while $rtoi truncates
+$realtime to 0. The initial diagnostic increased the tick spacing 1000
+times in a disposable host. Both examples reached the marker. The second
+experiment kept the original host and both original HDL inputs unchanged
+and selected the reference default explicitly. Both exited zero and
+reached the marker. Neither result establishes full real-number semantics.
+
+Run after the screen in the original VeloSim checkout, with the same
+absolute compiler and work paths. Preserve the unmodified first attempt.
+
+```bash
+set -eu
+test -d "$work/screen" && test -d tools/M10Qualification
+test -x "$CC_MODEL"
+for id in t_math_real t_math_shortreal; do
+  test -d "$work/screen/$id"
+  out=$(mktemp -d "$work/$id.XXXXXXXX")
+  test -d "$out"
+  timeout 30 "$CC_MODEL" --cc --threads 1 --top t --timescale 1ps/1ps \
+    --Mdir "$out" "$work/screen/$id/input.v"
+  timeout 90 clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread \
+    -I"$out" tools/M10Qualification/upstream_host.cpp -o "$out/model"
+  timeout 5 "$out/model"
+done
+```
+
+The two-state CLI accepts magnitudes 1, 10 and 100 and units s through fs.
+An explicit source directive takes priority. Mixed directives within a
+tree remain unqualified. Four-state use and --timescale-override are
+rejected. The new compiler_timescale CTest inspects generated deadlines.
+Reversing precedence in a disposable main.cpp failed the 200-tick check.
 
 The 50 NUnit tests passed under Windows Coverlet. Upstream.cs measured
 57/76 lines and 26/50 branches. These totals exclude WSL execution,
