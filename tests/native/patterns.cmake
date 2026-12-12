@@ -153,3 +153,23 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*auto.sv:3:[0-9]+ automatic associative declaration initializer")
   message(FATAL_ERROR "Expected automatic lifetime rejection, received ${rc} [${err}]")
 endif()
+
+# VSIM-M10-QUAL-032. The iterator and its position must remain distinct.
+check_index_model(array_index [=[
+3 19
+20
+11 65
+]=])
+file(WRITE "${root}/negative.sv" [=[
+module t;
+  int m[string];
+  int s;
+  initial s=m.sum() with (item.index);
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/negative" "${root}/negative.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*negative.sv:4:[0-9]+ unsupported index domain for array method with clause")
+  message(FATAL_ERROR "Expected iterator domain rejection, received ${rc} [${err}]")
+endif()

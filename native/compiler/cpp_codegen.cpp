@@ -2295,25 +2295,17 @@ protected:
     // `arr.m with (e)`: the iterator variable (a var whose parent is the call, referenced from `e`) becomes a local Sig named `_wi`,
     // bound per element; returns the C++ expression for `e` in terms of `_wi` (an lvalue of the element value).
     // `key_w` / `key_s` receive the width/signedness of `e`.
-    bool with_iter_expr(Node* call, std::string& code, uint32_t& key_w, bool& key_s) {
+    bool with_iter_expr(Node* call, std::string& code, uint32_t& key_w, bool& key_s, bool* uses_index = nullptr) {
         Node* we = ref1(call, "With");
         if (!we) return false;
-        Node* iv = nullptr;
-        std::function<void(Node*, int)> find_it = [&](Node* x, int d) {
-            if (!x || iv || d > 64) return;
-            if (x->object_type() == OT::RefObj) {
-                if (Node* ag = x->get_field_ref("Actual_group"); ag && ag->parent == call) { iv = ag; return; }
-            }
-            if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) find_it(y, d + 1);
-            for (const char* fld : {"VpiIndex", "Left_range", "Right_range", "Prefix"}) find_it(ref1(x, fld), d + 1);
-            for (Node* y : lst(x, "Tf_call_args")) find_it(y, d + 1);
-        };
         // bind every hidden var of this call: `<it>.index` -> _wp (position), the iterator -> _wi (value)
         std::function<void(Node*, int)> bind_all = [&](Node* x, int d) {
             if (!x || d > 64) return;
             if (x->object_type() == OT::RefObj) {
-                if (Node* ag = x->get_field_ref("Actual_group"); ag && ag->parent == call && !sig_by_node_.count(ag)) {
+                if (Node* ag = x->get_field_ref("Actual_group"); ag && ag->parent == call) {
                     const bool is_ix = ag->name().size() > 6 && ag->name().ends_with(".index");
+                    if (is_ix && uses_index) *uses_index = true;
+                    if (sig_by_node_.count(ag)) return;
                     int64_t sz = ag->get_field_int("VpiSize");
                     if (sz <= 0 || sz > 64) sz = 64;
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
@@ -2325,20 +2317,6 @@ protected:
             for (Node* y : lst(x, "Tf_call_args")) bind_all(y, d + 1);
         };
         bind_all(we, 0);
-        find_it(we, 0);
-        if (!iv) {
-            SW sw0 = self(we);
-            key_w = sw0.w; key_s = sw0.s; code = gen(we, sw0.w, sw0.s);
-            return true;
-        }
-        Sig* is = nullptr;
-        if (auto it = sig_by_node_.find(iv); it != sig_by_node_.end()) is = it->second;
-        else {
-            int64_t sz = iv->get_field_int("VpiSize");
-            if (sz <= 0 || sz > 64) sz = 64;
-            is = new_sig(iv, "_wi", static_cast<uint32_t>(sz), is_signed_var(iv), true);
-        }
-        is->cpp = "_wi";
         SW sw = self(we);
         key_w = sw.w;
         key_s = sw.s;
@@ -2496,12 +2474,20 @@ protected:
             // `with` forms (IEEE 1800 7.12): sort/rsort by key, reductions over the key
             if (ref1(n, "With") && !a->elem_is_str && !a->elem_cls) {
                 std::string kx; uint32_t kw = 64; bool ks = false;
-                if (with_iter_expr(n, kx, kw, ks)) {
-                    const std::string et = "uint64_t";
+                bool indexed = false;
+                if (with_iter_expr(n, kx, kw, ks, &indexed)) {
+                    // The frontend currently describes item.index as an int.
+                    // Never substitute a position for a nonintegral map key.
+                    if (indexed && (mname == "sort" || mname == "rsort" || a->akind == 0 ||
+                                    (a->akind == 3 && (a->assoc_str_key || a->key_cls || !a->key_width || a->key_width > 32)))) {
+                        unsupported(n, "unsupported index domain for array method with clause");
+                        return "0ULL";
+                    }
                     const std::string key = ks && kw < 64 ? "vsim_sext(static_cast<uint64_t>(" + kx + "), " + std::to_string(kw) + ")"
                                           : ks ? "static_cast<int64_t>(" + kx + ")" : "static_cast<uint64_t>(" + kx + ")";
                     const std::string kt = ks ? "int64_t" : "uint64_t";
-                    auto keyfn = "[&](uint64_t _wi) -> " + kt + " { (void)_wi; const uint64_t _wp = 0; (void)_wp; return " + key + "; }";
+                    const std::string params = indexed ? "uint64_t _wi, uint64_t _wp" : "uint64_t _wi";
+                    auto keyfn = "[&](" + params + ") -> " + kt + " { (void)_wi; return " + key + "; }";
                     if (mname == "sort" || mname == "rsort") {
                         const std::string cmp = mname == "sort" ? "<" : ">";
                         return "[&]{ auto _kf = " + keyfn + "; std::stable_sort(" + ac + ".begin(), " + ac +
@@ -2510,8 +2496,11 @@ protected:
                     const uint64_t m = kw >= 64 ? ~0ULL : ((1ULL << kw) - 1ULL);
                     const std::string ms = std::to_string(m) + "ULL";
                     auto red = [&](const std::string& init, const std::string& op) {
-                        return "[&]{ auto _kf = " + keyfn + "; uint64_t _r = " + init + "; for (const auto& _x : " + ac +
-                               ") { const uint64_t _k = static_cast<uint64_t>(_kf(vsim_seq_val(_x))); _r = " + op + "; } return _r & " + ms + "; }()";
+                        const std::string counter = indexed && a->akind != 3 ? "uint64_t _pos = 0; " : "";
+                        const std::string index = !indexed ? "" : a->akind == 3
+                            ? ", static_cast<uint32_t>(_x.first)" : ", _pos++";
+                        return "[&]{ auto _kf = " + keyfn + "; uint64_t _r = " + init + "; " + counter + "for (const auto& _x : " + ac +
+                               ") { const uint64_t _k = static_cast<uint64_t>(_kf(vsim_seq_val(_x)" + index + ")); _r = " + op + "; } return _r & " + ms + "; }()";
                     };
                     if (mname == "sum") return red("0ULL", "_r + _k");
                     if (mname == "product") return "(" + ac + ".empty() ? 0ULL : " + red("1ULL", "_r * _k") + ")";

@@ -402,3 +402,16 @@ entry evaluation and default handling as a whole-array assignment.
 Trace to cpp_codegen.cpp, assoc_init.sv, patterns.cmake and
 verification/m10/assoc-init.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-032
+STATUS: Draft
+TITLE: Independent reduction iterator positions and values
+STATEMENT: >>>
+Two-state with-clause reductions shall bind item.index to each
+queue or dynamic array position or each supported integral map key.
+Preserve the element value regardless of which reference appears first.
+Diagnose unsupported index domains instead of substituting zero.
+Trace to cpp_codegen.cpp, array_index.sv, patterns.cmake and
+verification/m10/array-index.json.
+<<<
