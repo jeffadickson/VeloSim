@@ -95,6 +95,7 @@ void usage() {
                  "  -o <file>                 Header path (or executable path with --exe/--build)\n"
                  "  --class-name <n> | --prefix <n>   Model class name (default V<top>)\n"
                  "  --cc --exe --build        Verilator-style flow: write V<top>.h, then compile the given C++ sources\n"
+                 "  --main | --binary        Generate a self-driven host or build it in --Mdir (default obj_dir)\n"
                  "  --vpi --public --trace --trace-fst --verilator-compat\n"
                  "  --sharptestbench          Also build the SharpTestBench native-host driver (implies --cc --exe --build --vpi, product \"Verilator (VeloSim)\")\n"
                  "  --version | -V\n"
@@ -245,6 +246,7 @@ int main(int argc, char** argv) {
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
     bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
+    bool generated_main = false;
     std::optional<vfe::numeric::TimeScale> fallback_scale;
     uint32_t threads = 1;
     int opt_level = 2;
@@ -305,6 +307,10 @@ int main(int argc, char** argv) {
         else if (a == "--threads") set_threads(need(i, "--threads"));
         else if (a.rfind("--threads=", 0) == 0) set_threads(val_of("--threads="));
         else if (a == "--cc") cc = true;
+        else if (a == "--main" || a == "--binary") {
+            generated_main = cc = true;
+            if (a == "--binary") exe = build = true;
+        }
         else if (a == "--exe") exe = true;
         else if (a == "--build") build = true;
         else if (a == "--vpi") vpi = true;
@@ -339,8 +345,8 @@ int main(int argc, char** argv) {
                  a == "--max-num-width" || a == "--converge-limit" || a == "--unroll-count" || a == "--unroll-stmts" || a == "-y" || a == "-v" ||
                  a == "--exe-name" || a == "--error-limit" || a == "--output-split" || a == "--output-split-cfuncs") need(i, a.c_str());
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
-        else if (a == "--assert" || a == "--no-assert" || a == "--coverage" || a == "--stats" || a == "--main" ||
-                 a == "--binary" || a == "--autoflush" || a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
+        else if (a == "--assert" || a == "--no-assert" || a == "--coverage" || a == "--stats" ||
+                 a == "--autoflush" || a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
         else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
         else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
         else if (ends_with_any(a, {".cpp", ".cc", ".cxx", ".c"})) cpp_files.push_back(a);
@@ -354,6 +360,11 @@ int main(int argc, char** argv) {
     }
     const bool compat = cc || exe || build || vpi || trace || vcompat_flag || four_state || !mdir.empty();
     if (!mdir.empty()) out_dir = mdir;
+    if (generated_main && stb) {
+        std::cerr << "error: generated main conflicts with SharpTestBench main\n";
+        return 2;
+    }
+    if (generated_main && out_dir.empty()) out_dir = "obj_dir";
     std::string header_out, exe_out;
     if (!out_opt.empty()) {
         if (exe || build) exe_out = out_opt;
@@ -477,6 +488,27 @@ int main(int argc, char** argv) {
             // vpi_user.h / sv_vpi_user.h are declaration-only, like a real simulator install, so a separate host library can include them.
             for (const char* shim : {"vpi_user.h", "sv_vpi_user.h"})
                 write_text(dir / shim, "#pragma once\n#include \"velosim_vpi_decls.h\"\n");
+            if (generated_main) {
+                // No artificial clocks. Advance only to a deadline published
+                // by the model and always finalize after normal termination.
+                const auto path = dir / (cls + "__main.cpp");
+                write_text(path, "#include \"" + cls + ".h\"\n"
+                    "int main(int argc, char** argv) {\n"
+                    "  VerilatedContext context;\n"
+                    "  context.commandArgs(argc, argv);\n"
+                    "  " + cls + " model(&context);\n"
+                    "  while (!context.gotFinish()) {\n"
+                    "    model.eval();\n"
+                    "    if (context.gotFinish() || !model.eventsPending()) break;\n"
+                    "    const auto next = model.nextTimeSlot();\n"
+                    "    if (next <= context.time()) { std::fputs(\"VSIM_INVALID_DEADLINE\\n\", stderr); return 2; }\n"
+                    "    context.time(next);\n"
+                    "  }\n"
+                    "  model.final();\n"
+                    "  return model._aborted ? 1 : 0;\n"
+                    "}\n");
+                cpp_files.push_back(path.string());
+            }
             if (stb) {
                 write_text(dir / "velosim_stb_main.cpp", std::string(reinterpret_cast<const char*>(kStbMainCpp), sizeof(kStbMainCpp) - 1));
                 cpp_files.push_back((dir / "velosim_stb_main.cpp").string());

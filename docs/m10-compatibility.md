@@ -29,3 +29,10 @@ Release CTest passed 10/10. The unmodified units probe with --binary
 returned zero but wrote only headers. The runtime exposes no gotError
 accessor and assertOn(bool) has an empty body. The latter two findings
 come from inspection. Retain the native default clock and both modes.
+
+## 2. Build self-driven simulator binaries
+
+compiler_binary passed with Clang 19. It demands the executable, +run,
+a two-unit wakeup, exact output and one final call. --main emits source
+only. The host stops at quiescence and drives no clocks. A zero exit by
+itself provides no qualification credit. CLI testing used WSL Linux.
