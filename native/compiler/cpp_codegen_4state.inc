@@ -675,7 +675,9 @@ private:
                     if (nm != "$finish") o += I + "_aborted = true;\n";
                     if (compat4() && nm != "$finish") o += I + "_ctx->recordError();\n";
                     if (compat4()) o += I + "if (_ctx) _ctx->gotFinish(true);\n";
-                    o += I + "if (_in_initial) throw InitialExit{};\n";
+                    // The boundary can be startup, a clocked eval or final.
+                    // Unwind nested generated calls without exiting the host.
+                    o += I + "throw InitialExit{};\n";
                 } else unsupported(s, "four-state system task " + nm);
                 return;
             }
@@ -880,16 +882,18 @@ private:
             (void)two;
             o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + "::allx());\n";
         }
-        o += "    init_var_values();\n";
+        o += "    try {\n    init_var_values();\n";
         o += initial_code();
-        o += "    settle();\n";
+        o += "    if (!_finished) settle();\n    } catch (const InitialExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
         if (vpi4()) o += "    _register_vpi();\n";
         o += "  }\n";
         if (vpi4()) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
         o += "  void init_var_values() {\n" + init_code4_ + "  }\n";
-        o += "  void eval() {\n    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
+        // A host may call eval again after termination. Never restart a
+        // stopped process or commit the interrupted edge's pending writes.
+        o += "  void eval() {\n    if (_finished) return;\n    try {\n    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
         int j = 0;
         std::string any;
@@ -910,8 +914,8 @@ private:
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      prev_e" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
         o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap();\n";
         for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
-        o += "      commit();\n      settle();\n    }\n  }\n";
-        o += final_code() + "};\n";
+        o += "      commit();\n      settle();\n    }\n    } catch (const InitialExit&) {}\n  }\n";
+        o += final_code(true) + "};\n";
         return o;
     }
 };

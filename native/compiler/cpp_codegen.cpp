@@ -5881,11 +5881,14 @@ protected:
         return code + "    } catch (const InitialExit&) {}\n    _in_initial = false;\n";
     }
 
-    std::string final_code() const {
+    std::string final_code(bool unwind_tasks = false) const {
         std::string code = "  struct InitialExit {};\n  bool _in_initial = false, _finalized = false;\n"
                            "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
+        // Four-state termination tasks can also be called from final.
+        if (unwind_tasks) code += "    try {\n";
         for (const auto& it : items_)
             if (it->k == IK::Final) code += "    {\n" + it->code + "    }\n";
+        if (unwind_tasks) code += "    } catch (const InitialExit&) {}\n";
         return code + "  }\n";
     }
 

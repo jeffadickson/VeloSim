@@ -311,3 +311,16 @@ continue. Format the message with four-state arguments and exclude
 the $fatal finish number. Trace to cpp_codegen_4state.inc, binary.cmake
 and verification/m10/diagnostics.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-025
+STATUS: Draft
+TITLE: Four-state clocked termination and host isolation
+STATEMENT: >>>
+On a clock edge, $finish, $stop and $fatal shall stop the current
+simulation without running subsequent statements, replaying on later
+eval calls or terminating the host. $error shall count each occurrence
+and permit later edges. Finalization shall remain callable once.
+Trace to cpp_codegen_4state.inc, cpp_codegen.cpp, context.cmake and
+verification/m10/diagnostics.json.
+<<<
