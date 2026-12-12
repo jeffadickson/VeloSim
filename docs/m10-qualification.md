@@ -235,3 +235,17 @@ three also run the sanitizer procedure above. The hierarchy test ends
 with $finish after printing moo and decimal 42. It has no completion marker.
 Record exact stdout separately from exit status. Keep all four outside the
 unrecovered 1,112 contracts. See [interface evidence](../verification/m10/interfaces.json).
+
+## VSIM-M10-QUAL-020
+
+Pair with frontend 447e032 and re-elaborate the inputs. Run compiler_binary
+and compiler_codegen. The assoc_step model checks exact stdout including
+the -5 key, failed cursor preservation and unchanged size. For
+verification/m10/assoc-sweep.sv run the same two-state --cc generation
+and host procedure as the interface alias test. Expect sweep 3 after
+checking strict neighbors of {-4, 0, 7} from each start in [-10,10].
+Use -O0 -fsanitize=address,undefined -fno-sanitize-recover=all for the
+instrumented host. In a private generated copy replace .upper_bound(
+with .lower_bound(, recompile and require a stop at line 8. A separate
+four-bit cursor check uses key 31 and expects status -1 and cursor 15.
+See [associative evidence](../verification/m10/associative.json).

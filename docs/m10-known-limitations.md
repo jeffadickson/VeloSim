@@ -69,3 +69,13 @@ are partial. Parameter names, defaults, all type distinctions and
 conflicting inherited prototypes still need independent qualification.
 Four-state dispatch and [C# and Rust elaboration](https://github.com/jeffadickson/velosim-frontend/issues/3)
 remain unverified.
+
+## Associative traversal scope
+
+The exercised two-state path uses scalar variable cursors and the existing
+int64_t or string key storage. Input strings passed by const reference,
+compound cursor lvalues and cursors wider than 64 bits are rejected.
+Arbitrary packed key types, unsigned 64-bit ordering, out-of-range folded
+indices, user-defined defaults and four-state traversal remain unqualified.
+t_assoc exposes a separate decimal versus hexadecimal key formatting
+difference in %p. Do not infer coverage of later assertions from that run.

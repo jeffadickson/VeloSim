@@ -71,3 +71,17 @@ A fourth input, t_implements_collision, already generated and exercises
 identical method names on two parent interfaces. Complexity remains high
 for signatures and missing frontend ports. Next investigate associative
 iteration without inserting missing keys in t_math_shortcircuit_assocsel.
+
+## Associative array follow-up
+
+Seven diagnostic replays after b912799. The earlier unresolved next at
+t_math_shortcircuit_assocsel:12 now executes with the expected 1.
+t_assoc reaches line 65 and t_assoc_wildcard_method reaches line 31,
+both with incorrect %p key formatting. Restore declared key types before
+choosing presentation. t_assoc_compare:29 emitted 0ULL == 0ULL for
+distinct maps, a confirmed silent comparison defect. Handle container
+equality before scalar lowering and reject unsupported key identities.
+t_assoc2:40 lost a nested store or read, t_assoc_enum:35 returned an empty
+string from a class property lookup, and t_assoc_method:82 rejects p.x.
+These last three need independent isolation. Aggregate type resolution
+and nested storage are high complexity. Scalar map comparison is medium.

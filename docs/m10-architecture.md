@@ -151,3 +151,13 @@ Only the root concrete class supplies enable_shared_from_this. A view
 therefore shares storage and lifetime with the concrete object, including
 a this expression passed during field initialization. Re-elaborate old
 graphs to obtain the new type links.
+
+## Ordered associative traversal
+
+VSIM-M10-QUAL-020 uses the existing std::map representation. first and
+last use the endpoints. next uses upper_bound, while prev steps back
+from lower_bound after checking begin. All traversals bind the container
+once as a const reference. The failure path returns before writeback.
+Integer cursor updates use emit_store. String variables receive the
+selected key directly. VFE-M10-INDEX-001 preserves signed folded negative
+indices so lookup and insertion agree with a signed cursor.

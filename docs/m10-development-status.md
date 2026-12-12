@@ -1,5 +1,11 @@
 # M10 checkpoint
 
+The [associative traversal checkpoint](../verification/m10/associative.json)
+pairs b912799 with 447e032. The 758-input generation screen now has 619
+generated and 139 rejected. Of seven focused associative cases, one
+completed, five failed during execution and one was rejected. No new
+credit for the original 1,112.
+
 The [interface checkpoint](../verification/m10/interfaces.json) pairs
 VeloSim e57c536 with frontend 2f757da. All three formerly blocked
 interface inputs now execute. The 758-input generation replay yielded
