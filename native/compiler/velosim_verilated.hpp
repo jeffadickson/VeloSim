@@ -325,6 +325,14 @@ inline const std::string& sv_modname() { return sv_modname_ref(); }
 struct FmtArg {
     enum Kind { S, R, U, W, LogicBits } k = U;
     const char* s = nullptr; std::string r; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
+    // A typed string gets quotes under %p. Already rendered containers,
+    // diagnostic text and format strings must remain verbatim.
+    bool quote_pattern = false;
+    static FmtArg string_value(std::string x) {
+        auto a = raw_str(std::move(x));
+        a.quote_pattern = true;
+        return a;
+    }
     static FmtArg str(const char* x) { FmtArg a; a.k = S; a.s = x; return a; }
     static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
     static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
@@ -335,10 +343,10 @@ struct FmtArg {
         FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
     }
     FmtArg() = default;
-    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), own(o.own) { if (!own.empty()) p = own.data(); }
-    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
-    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
-    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), own(o.own) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
 // Keep the logic type dependent so two-state users need no Lv header.
 // Copy unknown planes only when needed. Known data keeps the ordinary path.
@@ -483,6 +491,15 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
     else if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
     return r;
 }
+// Verilator pattern output uses unpadded hexadecimal integral entries
+// and quoted string entries. The original value is never a format string.
+inline std::string pattern_hex(const FmtArg& value) {
+    return "'h" + fmt_digits(value, 'h', true, 0);
+}
+inline std::string pattern_string(const std::string& value) {
+    return "\"" + value + "\"";
+}
+
 // Round integer time to the nearest source unit without overflowing at the
 // upper end of the host tick range. Generated scales are positive powers of ten.
 inline uint64_t sv_time_units(uint64_t ticks, uint64_t scale) {
@@ -516,6 +533,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
             if (sp == 'h') sp = 'x'; if (sp == 'p') sp = (a.k == FmtArg::R || a.k == FmtArg::S) ? 's' : 'd';
             switch (sp) {
                 case 'p': case 'd': case 'u': case 'x': case 'b': case 'o':
@@ -1191,6 +1209,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
             if (sp == 's') {
                 if (a.k == FmtArg::S) out += fmt_unescape(a.s);
                 else if (a.k == FmtArg::R) out += a.r;

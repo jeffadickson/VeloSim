@@ -337,3 +337,17 @@ completion before eval returns. $error shall allow subsequent statements
 and edges. Finalization shall remain callable exactly once per model.
 Trace to cpp_codegen.cpp, context.cmake and verification/m10/host-exit.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-027
+STATUS: Draft
+TITLE: Associative array pattern formatting
+STATEMENT: >>>
+The two-state compatibility backend shall render associative arrays
+as ordered key and value patterns. Format nonnegative integer keys
+and packed values in minimal hexadecimal and quote string entries.
+Preserve quoted typed strings for %p and plain values for %s.
+Diagnose unsupported handle patterns at generation. Trace to
+cpp_codegen.cpp, velosim_verilated.hpp, patterns.cmake,
+assoc_pattern.sv and verification/m10/assoc-pattern.json.
+<<<

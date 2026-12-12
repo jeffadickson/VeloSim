@@ -3074,19 +3074,25 @@ protected:
             if (a->object_type() == OT::RefObj) {
                 // Whole unpacked array as an argument (implied %p): '{'h1, 'h2}
                 Ref ar = resolve_ref(a);
-                if (ar.arr && ar.arr->akind == 3 && !ar.arr->elem_is_str && !ar.arr->assoc_str_key) {
-                    const std::string el = ar.arr->ew > 64
-                        ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.second.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
-                        : "vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.second), " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)";
+                if (ar.arr && ar.arr->akind == 3) {
+                    // Keep the two types independent. A string key says nothing
+                    // about the value and must not trigger scalar lowering.
+                    const Arr* map = ar.arr;
+                    if (map->key_cls || map->elem_cls) {
+                        unsupported(a, "associative pattern with class handles");
+                        return {};
+                    }
+                    const auto width = std::to_string(map->ew);
+                    const std::string value = map->elem_is_str
+                        ? "vsim_rt::pattern_string(_e.second)"
+                        : map->ew > 64
+                            ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.second.w, " + width + ", false))"
+                            : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(_e.second, " + width + ", false))";
+                    const std::string key = map->assoc_str_key
+                        ? "vsim_rt::pattern_string(_e.first)"
+                        : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), 64, false))";
                     list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
-                            ") { if (!_f) _s += \", \"; _f = false; _s += std::to_string(_e.first) + \":'h\" + " + el + "; } return _s + \"}\"; }())";
-                    continue;
-                }
-                if (ar.arr && ar.arr->akind == 3 && ar.arr->elem_is_str) {
-                    // string-valued associative array: '{key:"v", ...}
-                    const std::string kx = ar.arr->assoc_str_key ? std::string("(\"\\\"\" + _e.first + \"\\\"\")") : std::string("std::to_string(_e.first)");
-                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
-                            ") { if (!_f) _s += \", \"; _f = false; _s += " + kx + " + \":\" + (\"\\\"\" + _e.second + \"\\\"\"); } return _s + \"}\"; }())";
+                            ") { if (!_f) _s += \", \"; _f = false; _s += " + key + " + \":\" + " + value + "; } return _s + \"}\"; }())";
                     continue;
                 }
                 if (ar.arr && ar.arr->akind <= 2 && !ar.arr->elem_is_str) {
@@ -3099,7 +3105,7 @@ protected:
                 }
             }
             if (is_str_expr(a)) {
-                list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")";
+                list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(a) + ")";
                 continue;
             }
             if (i == first && a->object_type() == OT::Operation && a->get_field_int("VpiOpType") == V::VpiConcatOp) {
