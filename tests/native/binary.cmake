@@ -77,3 +77,14 @@ initial begin
   $finish;
 end]=])
 run_model(chain 0 "chain=42\nnba=201\nheld=201\nwritten=8\n")
+
+# VSIM-M10-QUAL-013. No other declaration should enable container helpers.
+build_model(reductions [=[  bit [3:0] data[1:0];
+  initial begin
+    data[0] = 5;
+    data[1] = 3;
+    $display("bare=%0d,%0d,%0d,%0d,%0d",data.or,data.and,data.xor,data.sum,data.product);
+    $display("call=%0d,%0d,%0d,%0d,%0d",data.or(),data.and(),data.xor(),data.sum(),data.product());
+    $finish;
+  end]=])
+run_model(reductions 0 "bare=7,1,6,8,15\ncall=7,1,6,8,15\n")

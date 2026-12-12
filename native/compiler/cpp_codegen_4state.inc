@@ -265,6 +265,19 @@ private:
             }
             case OT::SysFuncCall: {
                 auto args = lst(n, "Tf_call_args");
+                if ((n->name() == "$countones" && args.size() == 1) ||
+                    (n->name() == "$countbits" && args.size() >= 2)) {
+                    // Both functions return a known integer even when the
+                    // data contains X/Z. Preserve each control's low bit.
+                    const SW a = self(args[0]);
+                    std::string controls = args.size() == 1 ? "vsim_rt::lv_true()" : "";
+                    for (size_t i = 1; i < args.size(); ++i) {
+                        if (i > 1) controls += ", ";
+                        const SW c = self(args[i]);
+                        controls += fit4(gen4(args[i], c.w, c.s), c.w, false, 1);
+                    }
+                    return "vsim_rt::lv_countbits(" + gen4(args[0], a.w, a.s) + ", {" + controls + "})";
+                }
                 if (n->name() == "$isunknown" && args.size() == 1) {
                     const SW a = self(args[0]);
                     return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";

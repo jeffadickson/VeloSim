@@ -1797,6 +1797,9 @@ protected:
                     return out;
                 }
                 if (fn == "pop_back" || fn == "pop_front" || fn == "sum" || fn == "product" || fn == "min" || fn == "max" || fn == "or" || fn == "and" || fn == "xor") {
+                    // Fixed arrays share the sequence runtime, even in a
+                    // design with no queues, classes or dynamic arrays.
+                    any_container_ = true;
                     out.ok = true; out.is_container_query = true; out.query_w = a->ew;
                     if (fn == "pop_back") out.expr = "vsim_q_pop_back(" + ac + ")";
                     else if (fn == "pop_front") out.expr = "vsim_q_pop_front(" + ac + ")";
@@ -2160,8 +2163,9 @@ protected:
             }
             return call + ")";
         }
-        // 2. Dynamic / Queue / Assoc array methods
+        // 2. Fixed, dynamic, queue and associative array methods
         if (Arr* a = resolve_arr_expr(pfx)) {
+            any_container_ = true;
             std::string ac = arr_expr_cpp(pfx);
             // `with` forms (IEEE 1800 7.12): sort/rsort by key, reductions over the key
             if (ref1(n, "With") && !a->elem_is_str && !a->elem_cls) {
@@ -3447,18 +3451,34 @@ protected:
                     if ((fnm == "$realtobits" || fnm == "$bitstoreal") && !args.empty()) {
                         SW a = self(args[0]); return gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
                     }
-                    if (fnm == "$countbits" && args.size() >= 2) {
-                        SW a = self(args[0]);
-                        const std::string x = "static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), false) + ")";
-                        bool c0 = false, c1 = false;
-                        for (size_t ci = 1; ci < args.size(); ++ci) {
-                            ConstVal kv = parse_const(args[ci]);
-                            if (kv.ok) { if (kv.v() == 0) c0 = true; else if (kv.v() == 1) c1 = true; }
+                    if (fnm == "$countbits") {
+                        if (args.size() < 2) {
+                            unsupported(n, "$countbits requires an expression and at least one control");
+                            return zeroc(sw.w);
                         }
-                        if (c0 && c1) return std::to_string(a.w) + "ULL";
-                        if (c1) return "vsim_rt::sv_popcnt(" + x + ")";
-                        if (c0) return "(" + std::to_string(a.w) + "ULL - vsim_rt::sv_popcnt(" + x + "))";
-                        return "0ULL";
+                        SW a = self(args[0]);
+                        const auto x = gen(args[0], a.w, a.s);
+                        const auto ones = a.w > 64 ? "(" + x + ").popcnt()" :
+                            "std::popcount(static_cast<uint64_t>(" + and_mask(x, a.w) + "))";
+                        // Each control contributes a membership bit, not a
+                        // multiplicity. Literal X/Z cannot match two-state data.
+                        // List initialization evaluates every argument once.
+                        std::string controls;
+                        for (size_t ci = 1; ci < args.size(); ++ci) {
+                            if (ci > 1) controls += ", ";
+                            const auto kv = parse_const(args[ci]);
+                            if (kv.ok && !kv.b4.empty() && (kv.b4.front() & 1)) {
+                                controls += "0u";
+                                continue;
+                            }
+                            const auto control = self(args[ci]);
+                            controls += "1u << (" + to64(gen(args[ci], control.w, control.s), control.w) + " & 1u)";
+                        }
+                        return "[](uint64_t ones, std::array<unsigned, " + std::to_string(args.size() - 1) +
+                            "> controls) { unsigned mask = 0; for (auto c : controls) mask |= c; "
+                            "return ((mask & 1u) ? " + std::to_string(a.w) +
+                            "ULL - ones : 0ULL) + ((mask & 2u) ? ones : 0ULL); }(" +
+                            ones + ", {" + controls + "})";
                     }
                     if (fnm == "$increment" && !args.empty()) {
                         Ref r = resolve_ref(args[0]);

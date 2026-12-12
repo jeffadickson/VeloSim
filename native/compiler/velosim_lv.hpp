@@ -198,6 +198,26 @@ template <unsigned W, unsigned SW> Lv<W> lv_sar(const Lv<W>& x, const Lv<SW>& s)
 
 // 1-bit results
 inline Lv<1> lv_bit1(unsigned a, unsigned b) { Lv<1> r; r.a[0] = a; r.b[0] = b; return r; }
+// A bit position contributes once if its (a,b) code occurs in the control
+// set. In particular, complemented planes must exclude unused high bits.
+template <unsigned W>
+Lv<32> lv_countbits(const Lv<W>& data, std::initializer_list<Lv<1>> controls) {
+    unsigned mask = 0;
+    for (const auto& c : controls)
+        mask |= 1u << (c.bit_a(0) + 2 * c.bit_b(0));
+    unsigned count = 0;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        const uint64_t a = data.a[i], b = data.b[i];
+        uint64_t match = 0;
+        if (mask & 1u) match |= ~a & ~b;
+        if (mask & 2u) match |=  a & ~b;
+        if (mask & 4u) match |= ~a &  b;
+        if (mask & 8u) match |=  a &  b;
+        if (i + 1 == Lv<W>::N) match &= Lv<W>::TOP;
+        count += std::popcount(match);
+    }
+    return Lv<32>(count);
+}
 inline Lv<1> lv_true() { return lv_bit1(1, 0); }
 inline Lv<1> lv_false() { return lv_bit1(0, 0); }
 inline Lv<1> lv_x1() { return lv_bit1(1, 1); }

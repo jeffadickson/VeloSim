@@ -124,3 +124,17 @@ contracts require a zero exit. Execution must use its own transcript
 and the model hashed for that ID. File substitution tests use matching
 digests to distinguish identity from content. These checks do not
 authenticate the producer or prove a simulator executed every assertion.
+
+## Bit counting and fixed arrays
+
+Run the full native CTest command above. The countbits and countbits_four
+model contracts drive all byte/two-control and four-symbol nibble/two-control
+combinations respectively. The former includes a 129-bit extension. The
+latter checks duplicate controls and known integer results. The runtime
+test also checks both limb boundaries. Build tests/native/four_state_tests.cpp
+with clang++-19 -std=c++20 -Inative/compiler -O1 -fsanitize=address,undefined
+for a separate sanitizer run. Mutate private generated copies by changing
+mask |= c to mask = c, or by replacing the X control mask 8u with 4u.
+The binary CTest checks five fixed-array reductions with both call forms.
+[Evidence](../verification/m10/count-reductions.json) includes scope limits.
+No upstream qualification follows from the successful focused rebuild.

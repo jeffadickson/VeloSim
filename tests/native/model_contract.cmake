@@ -1,8 +1,8 @@
-# Exercise a real generated two-state model through its public ports.
+# Exercise a generated model through its public ports in the declared mode.
 string(RANDOM LENGTH 12 run)
 set(root "${OUT}/${run}")
 file(MAKE_DIRECTORY "${root}")
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build -O3 --top t --Mdir "${root}"
+execute_process(COMMAND "${CC_MODEL}" --cc ${MODE_FLAGS} --exe --build -O3 --top t --Mdir "${root}"
   "${CMAKE_CURRENT_LIST_DIR}/${CASE}.sv" "${CMAKE_CURRENT_LIST_DIR}/${CASE}.cpp"
   RESULT_VARIABLE result TIMEOUT 90)
 if(NOT result STREQUAL "0")

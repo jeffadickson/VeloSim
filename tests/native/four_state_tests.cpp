@@ -53,6 +53,14 @@ int main() {
             }
         }
     }
+    // Check both sides of limb boundaries, including zero padding above bit 128.
+    Lv<129> data;
+    data.set_bit(63, 1, 1);
+    data.set_bit(64, 0, 1);
+    data.set_bit(128, 1, 0);
+    if (lv_countbits(data, {scalar(0)}).a[0] != 126 ||
+        lv_countbits(data, {scalar(3), scalar(2), scalar(3)}).a[0] != 2 ||
+        lv_countbits(data, {scalar(1)}).a[0] != 1) ++failures;
     if (failures) std::fprintf(stderr, "%u four-state failures\n", failures);
     return failures ? 1 : 0;
 }
