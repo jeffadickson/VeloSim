@@ -63,3 +63,14 @@ The generated two-state model returned zero for INT64_MIN divided by
 native division. The boundary and all 65536 byte pairs passed through
 public model ports. ASan and UBSan passed. Generated Vt.h coverage was
 44/70 lines and 24/30 branches. Zero-divisor expectations are two-state only.
+
+## 6. Preserve signed array bounds and check four-state indices
+
+The expanded truth table checked bitwise operators, equality, wildcards,
+edges and conditional merge. The initial run found five index failures and
+four UBSan reports. A generated [-1:1] memory attempted 4294967295 entries
+and aborted. After correction the allocation was three entries and signed
+65-bit index -1 read back 33. Native compiler tests passed. The corrected
+runtime test passed ASan/UBSan with 114/133 lines and 103/132 branches
+of instantiated velosim_lv.hpp measured. Extreme indices outside signed
+host range are invalid. This does not qualify arbitrary huge allocations.

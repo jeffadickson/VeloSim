@@ -669,11 +669,26 @@ protected:
                         err("non-constant array range on '" + name + "'");
                         return;
                     }
-                    int64_t lv = static_cast<int64_t>(l.v()), rv = static_cast<int64_t>(r.v());
-                    int64_t lo = std::min(lv, rv);
-                    int64_t len = std::max(lv, rv) - lo + 1;
+                    // Constants carry a width-masked bit pattern. Recover the
+                    // signed bound before subtraction, including negative bases.
+                    auto bound = [](const ConstVal& value) {
+                        uint64_t bits = value.v();
+                        if (value.sgn && value.w && value.w < 64 && (bits & (1ULL << (value.w - 1))))
+                            bits |= ~maskv(value.w);
+                        return static_cast<int64_t>(bits);
+                    };
+                    if (l.w > 64 || r.w > 64 || (!l.sgn && l.v() > INT64_MAX) || (!r.sgn && r.v() > INT64_MAX)) {
+                        unsupported(v, "array bound outside signed host domain");
+                        return;
+                    }
+                    const int64_t lv = bound(l), rv = bound(r), lo = std::min(lv, rv);
+                    const uint64_t span = static_cast<uint64_t>(std::max(lv, rv)) - static_cast<uint64_t>(lo);
+                    if (span >= static_cast<uint64_t>(INT64_MAX / total_depth)) {
+                        unsupported(v, "unrepresentable unpacked array depth");
+                        return;
+                    }
                     if (ri == 0) { first_l = lv; first_r = rv; first_lo = lo; }
-                    total_depth *= std::max<int64_t>(1, len);
+                    total_depth *= static_cast<int64_t>(span + 1);
                 }
                 a->left = first_l; a->right = first_r;
                 a->lo = (ranges.size() == 1) ? first_lo : 0;

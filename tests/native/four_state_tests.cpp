@@ -5,6 +5,41 @@
 int main() {
     const auto scalar = [](unsigned code) { return vsim_rt::lv_bit1(code & 1, code >> 1); };
     unsigned failures = 0;
+    using namespace vsim_rt;
+    // Rows and columns are 0, 1, Z, X. A binary operator returns X for
+    // unresolved results. Wildcard equality ignores only right-hand X/Z.
+    auto check = [&](Lv<1> bit, char expected) {
+        if ("01zx"[bit.bit_a(0) + 2 * bit.bit_b(0)] != expected) ++failures;
+    };
+    for (unsigned i = 0; i < 4; ++i) {
+        check(lv_not(scalar(i)), "10xx"[i]);
+        for (unsigned j = 0; j < 4; ++j) {
+            const auto x = scalar(i), y = scalar(j);
+            const unsigned k = i * 4 + j;
+            check(lv_and(x, y), "000001xx0xxx0xxx"[k]);
+            check(lv_or(x, y), "01xx1111x1xxx1xx"[k]);
+            check(lv_xor(x, y), "01xx10xxxxxxxxxx"[k]);
+            check(lv_eq(x, y), "10xx01xxxxxxxxxx"[k]);
+            check(lv_ceq(x, y), "1000010000100001"[k]);
+            check(lv_weq(x, y), "10110111xx11xx11"[k]);
+            const auto from = lv_edge(x), to = lv_edge(y);
+            if (lv_posedge(from, to) != ("0111000001000100"[k] == '1')) ++failures;
+            if (lv_negedge(from, to) != ("0000101110001000"[k] == '1')) ++failures;
+        }
+    }
+    // A 65-bit -1 has a partial high limb. A positive 2^63 cannot fit
+    // the signed host index and must never alias a negative array index.
+    const auto minus = lv_idx(Lv<65>::ones(), true);
+    if (minus.x || minus.v != -1) ++failures;
+    if (!lv_idx(Lv<65>::from({1ULL << 63, 0}, {}), true).x) ++failures;
+    if (!lv_idx(Lv<64>::ones(), false).x) ++failures;
+    if (!lv_idx(Lv<129>::allz(), false).x) ++failures;
+    if (!lv_idx_add({INT64_MAX, false}, 1).x || !lv_idx_plus({INT64_MIN, false}, {-1, false}).x) ++failures;
+    if (!Lv<8>::ones().slice<2>(INT64_MAX).same(Lv<2>::allx())) ++failures;
+    if (!Lv<8>::zero().put(INT64_MAX, Lv<2>::ones()).same(Lv<8>::zero())) ++failures;
+    const std::vector<Lv<1>> array{lv_true()};
+    check(lv_ard(array, minus, -1), '1');
+    check(lv_ard(array, {INT64_MAX, false}, -1), 'x');
     for (unsigned cond = 0; cond < 4; ++cond) {
         for (unsigned yes = 0; yes < 4; ++yes) {
             for (unsigned no = 0; no < 4; ++no) {
@@ -18,5 +53,6 @@ int main() {
             }
         }
     }
+    if (failures) std::fprintf(stderr, "%u four-state failures\n", failures);
     return failures ? 1 : 0;
 }

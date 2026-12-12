@@ -219,6 +219,13 @@ void verilator_compat_and_vpi() {
 }
 } // namespace
 
+void signed_array_bounds() {
+    velosim::compiler::EmitOptions four;
+    four.verilator_compat = four.four_state = true;
+    auto array = emit_text("module t; logic [7:0] mem [-1:1]; initial mem[-1]=8'd33; endmodule", "t", four);
+    CHECK(array.ok() && contains(array.header_source, ".assign(3,"), "negative lower bound has three entries");
+}
+
 void sva_assertions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
@@ -582,6 +589,7 @@ int main() {
     riscue_soc_if_present();
     png_axi_if_present();
     verilator_compat_and_vpi();
+    signed_array_bounds();
     sva_assertions();
     sv_oop_and_containers();
     if (failures) {

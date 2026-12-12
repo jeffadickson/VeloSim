@@ -76,11 +76,13 @@ template <unsigned W> struct Lv {
     }
     template <unsigned VW> Lv put(int64_t lo, const Lv<VW>& v) const {
         Lv r = *this;
+        if (lo >= static_cast<int64_t>(W)) return r;
         for (unsigned i = 0; i < VW; ++i) { const int64_t d = lo + static_cast<int64_t>(i); if (d >= 0 && d < static_cast<int64_t>(W)) r.set_bit(d, v.bit_a(i), v.bit_b(i)); }
         return r;
     }
     template <unsigned VW> Lv put_idx(const Idx& lo, const Lv<VW>& v) const { return lo.x ? *this : put(lo.v, v); }
     template <unsigned OW> Lv<OW> slice(int64_t lo) const {
+        if (lo >= static_cast<int64_t>(W)) return Lv<OW>::allx();
         Lv<OW> r;
         for (unsigned i = 0; i < OW; ++i) {
             const int64_t s = lo + static_cast<int64_t>(i);
@@ -288,9 +290,16 @@ template <unsigned W> Idx lv_idx(const Lv<W>& x, bool sgn) {
     Idx r;
     if (x.has_unknown()) { r.x = true; return r; }
     uint64_t v = x.a[0];
-    bool neg = sgn && x.bit_a(W - 1);
-    for (unsigned i = 1; i < Lv<W>::N; ++i) if (x.a[i] != (neg ? ~0ULL : 0ULL)) { r.v = neg ? INT64_MIN : INT64_MAX; return r; }
-    if (neg && W < 64) v |= ~0ULL << W;
+    const bool neg = sgn && x.bit_a(W - 1);
+    // Bits above the host sign bit must be a sign extension, excluding
+    // padding in the final limb. Out-of-domain indices read X and drop writes.
+    for (unsigned i = 1; i < Lv<W>::N; ++i) {
+        const uint64_t mask = i + 1 == Lv<W>::N ? Lv<W>::TOP : ~0ULL;
+        if (x.a[i] != (neg ? mask : 0ULL)) return {0, true};
+    }
+    if constexpr (W < 64) {
+        if (neg) v |= ~0ULL << W;
+    } else if (static_cast<bool>(v >> 63) != neg) return {0, true};
     r.v = static_cast<int64_t>(v);
     return r;
 }
@@ -314,11 +323,14 @@ template <unsigned W> bool lv_case_match(const Lv<W>& sel, const Lv<W>& item, in
     }
     return true;
 }
-inline Idx lv_idx_add(Idx i, int64_t k) { if (!i.x) i.v += k; return i; }
-inline Idx lv_idx_plus(Idx i, const Idx& j) { if (i.x || j.x) { i.x = true; return i; } i.v += j.v; return i; }
+inline Idx lv_idx_add(Idx i, int64_t k) {
+    if (i.x || (k > 0 && i.v > INT64_MAX - k) || (k < 0 && i.v < INT64_MIN - k)) return {0, true};
+    return {i.v + k, false};
+}
+inline Idx lv_idx_plus(Idx i, const Idx& j) { return j.x ? Idx{0, true} : lv_idx_add(i, j.v); }
 template <unsigned EW> Lv<EW> lv_ard(const std::vector<Lv<EW>>& arr, const Idx& i, int64_t lo) {
-    if (i.x) return Lv<EW>::allx();
-    const int64_t k = i.v - lo;
-    if (k < 0 || k >= static_cast<int64_t>(arr.size())) return Lv<EW>::allx();
+    if (i.x || i.v < lo) return Lv<EW>::allx();
+    const uint64_t k = static_cast<uint64_t>(i.v) - static_cast<uint64_t>(lo);
+    if (k >= arr.size()) return Lv<EW>::allx();
     return arr[static_cast<size_t>(k)];
 }} // namespace vsim_rt

@@ -458,8 +458,9 @@ private:
             if (comb) comb_arrs_.insert(a);
             if (nba) a->nba = true;
             const std::string i = tmp(), k = tmp(), nv = tmp();
-            o += I + "{ const vsim_rt::Idx " + i + " = " + lv.idx + "; const int64_t " + k + " = " + i + ".v - (" + std::to_string(a->lo) + "LL);\n";
-            o += I + "  if (!" + i + ".x && " + k + " >= 0 && " + k + " < " + std::to_string(a->depth) + ") {\n";
+            const auto base = "(" + std::to_string(a->lo) + "LL)";
+            o += I + "{ const vsim_rt::Idx " + i + " = " + lv.idx + "; const uint64_t " + k + " = static_cast<uint64_t>(" + i + ".v) - static_cast<uint64_t>(" + base + ");\n";
+            o += I + "  if (!" + i + ".x && " + i + ".v >= " + base + " && " + k + " < " + std::to_string(a->depth) + ") {\n";
             const std::string elem = a->cpp + "[static_cast<size_t>(" + k + ")]";
             if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + ".put_idx(" + lv.lo + ", " + val + ");\n";
             else o += I + "    const " + LT(a->ew) + " " + nv + " = " + val + ";\n";
