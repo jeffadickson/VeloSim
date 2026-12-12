@@ -58,3 +58,14 @@ required actuals produce diagnostics. Named arguments and interior holes
 are rejected in the C++ frontend. See [frontend issue 2](https://github.com/jeffadickson/velosim-frontend/issues/2).
 Implicit base constructor chaining, interface dispatch, complex specialization
 and four-state class behavior remain unqualified.
+
+## Interface class scope
+
+The C++ two-state path covers defined, nonparameterized interface classes
+and explicit virtual implementations. Unresolved forward targets, array
+formals and an unrelated concrete base supplying a method without an
+interface forwarding override are outside this path. Signature checks
+are partial. Parameter names, defaults, all type distinctions and
+conflicting inherited prototypes still need independent qualification.
+Four-state dispatch and [C# and Rust elaboration](https://github.com/jeffadickson/velosim-frontend/issues/3)
+remain unverified.

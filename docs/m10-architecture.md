@@ -138,3 +138,16 @@ Both new and a simple unique Class::new use construct_class, which checks
 the concrete base chain and reads each omitted literal from IoDecl.Expr.
 A flat name collision fails closed. A future resolved class identity should
 replace the name scan. Avoid looking up declaration defaults in caller scope.
+
+## Interface views and ownership
+
+VSIM-M10-QUAL-019 consumes the C++ frontend's vfe.interface_class scope
+attribute and direct Class_typespecs links. Cls keeps concrete storage
+inheritance separate from its interface edges. Compute transitive
+membership once with a visited set. Validate signatures before integer
+widths are erased to C++ types. Emit interfaces as pure virtual methods
+and use public virtual bases to share a parent across a diamond.
+Only the root concrete class supplies enable_shared_from_this. A view
+therefore shares storage and lifetime with the concrete object, including
+a this expression passed during field initialization. Re-elaborate old
+graphs to obtain the new type links.

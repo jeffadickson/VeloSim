@@ -218,3 +218,20 @@ default after every explicit call. Use the sanitizer command above on
 t_class_new_typed. In a private generated copy replace __sv_new(0x2aULL)
 with __sv_new(0ULL), recompile the host and require a stop at input.v line 25.
 See [constructor evidence](../verification/m10/constructor.json).
+
+## VSIM-M10-QUAL-019
+
+Use frontend 2f757da. Rebuild the compiler and run compiler_codegen and
+compiler_binary. The interface_dispatch output must equal 13 7 13.
+Build verification/m10/interface-alias.sv with --cc --top t --Mdir gen
+in a fresh directory and run the same upstream host as above. Expect
+shared 255 255 after 256 state changes through a diamond. For the mutation
+replace the generated override's 0x9ULL with 0x2ULL in a private copy and
+recompile. The output 6 7 6 must fail the original exact-output check.
+
+Replay t_class_imp2, t_class_new_this, t_class_hier_construction and
+t_implements_collision with the pinned v5.050 inputs. For the first
+three also run the sanitizer procedure above. The hierarchy test ends
+with $finish after printing moo and decimal 42. It has no completion marker.
+Record exact stdout separately from exit status. Keep all four outside the
+unrecovered 1,112 contracts. See [interface evidence](../verification/m10/interfaces.json).

@@ -1,6 +1,8 @@
 # Continue M10
 
-Start with [constructor evidence](../verification/m10/constructor.json).
+Start with [interface evidence](../verification/m10/interfaces.json).
+Use VeloSim e57c536 paired with frontend 2f757da and fresh elaboration.
+The [constructor checkpoint](../verification/m10/constructor.json) precedes this.
 The earlier guard commit follows the
 [paired release evidence](../verification/m10/paired-release.json).
 The [generation follow-up](../verification/m10/generation-replay.csv)
@@ -16,14 +18,15 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Implement the three remaining rejected exit-139 paths before broadening
-   language coverage. t_class_imp2 and t_class_hier_construction previously emitted
-   dynamic_pointer_cast to interfaces absent from the C++ base graph.
-   Trace implementsClause through all three frontend ports before adding
-   adapters. t_class_new_this also involves an interface and copy
-   construction. Preserve typed_new and t_class_new_typed as controls.
-   Inspect Class_typespecs before selecting an implements representation.
-2. Repeat the 13 paired cases, 46 directed cases and integrated suites
+1. Restore associative array traversal. The current release rejects
+   t_math_shortcircuit_assocsel at input.v:12:25 for unresolved next.
+   Inspect key signedness and reference writeback, preserve the key on
+   failure and confirm missing reads never insert storage. Cover first,
+   last, next and prev for both integer and string keys. Keep the
+   interface alias sweep and all 14 paired cases as controls.
+   [Frontend issue 3](https://github.com/jeffadickson/velosim-frontend/issues/3)
+   tracks missing interface class elaboration in C# and Rust.
+2. Repeat the 14 paired cases, 46 directed cases and integrated suites
    after corrections. Recheck the full release screen on major changes.
    Use [frontend issue 1](https://github.com/jeffadickson/velosim-frontend/issues/1)
    for deferred C# and Rust nested inheritance parity.

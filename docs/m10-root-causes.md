@@ -60,3 +60,14 @@ explicit allocation target and retained formal defaults. This medium
 complexity path now executes with a sanitizer and a killed zero mutation.
 The other three rejections still require interface identity and dispatch.
 Those are high complexity and have no new runtime credit.
+
+## Interface dispatch
+
+Three previously rejected crash paths shared a missing implements relation.
+t_class_imp2 requires sibling views, t_class_hier_construction requires a
+parent interface and t_class_new_this passes this during property setup.
+The two-state C++ fix preserves all direct links and one concrete owner.
+A fourth input, t_implements_collision, already generated and exercises
+identical method names on two parent interfaces. Complexity remains high
+for signatures and missing frontend ports. Next investigate associative
+iteration without inserting missing keys in t_math_shortcircuit_assocsel.

@@ -1,5 +1,11 @@
 # M10 checkpoint
 
+The [interface checkpoint](../verification/m10/interfaces.json) pairs
+VeloSim e57c536 with frontend 2f757da. All three formerly blocked
+interface inputs now execute. The 758-input generation replay yielded
+617 generated and 141 rejected. All 14 focused release models exited
+zero. The original suite remains unverified.
+
 The [constructor checkpoint](../verification/m10/constructor.json)
 restores t_class_new_typed. Of 758 replayed inputs, 614 generated and 144
 were rejected. The three remaining blocked crashes involve interfaces.
