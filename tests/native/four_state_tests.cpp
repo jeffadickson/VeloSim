@@ -22,6 +22,16 @@ int main() {
             check(lv_eq(x, y), "10xx01xxxxxxxxxx"[k]);
             check(lv_ceq(x, y), "1000010000100001"[k]);
             check(lv_weq(x, y), "10110111xx11xx11"[k]);
+            // Change the source inside the RHS to expose a late read of lhs.
+            unsigned calls = 0;
+            auto lhs = x;
+            auto rhs = [&]() { ++calls; lhs = lv_false(); return y; };
+            check(lv_logic_lazy<true>(lhs, rhs), "000001xx0xxx0xxx"[k]);
+            if (calls != (i != 0)) ++failures;
+            lhs = x;
+            calls = 0;
+            check(lv_logic_lazy<false>(lhs, rhs), "01xx1111x1xxx1xx"[k]);
+            if (calls != (i != 1)) ++failures;
             const auto from = lv_edge(x), to = lv_edge(y);
             if (lv_posedge(from, to) != ("0111000001000100"[k] == '1')) ++failures;
             if (lv_negedge(from, to) != ("0000101110001000"[k] == '1')) ++failures;
@@ -45,6 +55,12 @@ int main() {
             for (unsigned no = 0; no < 4; ++no) {
                 const unsigned expected = cond == 0 ? no : cond == 1 ? yes : yes == no ? yes : 3;
                 const auto result = vsim_rt::lv_cond(scalar(cond), scalar(yes), scalar(no));
+                unsigned yesCalls = 0, noCalls = 0;
+                auto selector = scalar(cond);
+                const auto lazy = lv_cond_lazy(selector,
+                    [&]() { ++yesCalls; selector = lv_true(); return scalar(yes); },
+                    [&]() { ++noCalls; return scalar(no); });
+                if (!lazy.same(result) || yesCalls != (cond != 0) || noCalls != (cond != 1)) ++failures;
                 const unsigned actual = result.bit_a(0) + 2 * result.bit_b(0);
                 if (actual != expected) {
                     std::fprintf(stderr, "%u ? %u : %u expected %u got %u\n", cond, yes, no, expected, actual);

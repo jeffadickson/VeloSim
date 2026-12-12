@@ -302,6 +302,32 @@ template <unsigned C, unsigned W> Lv<W> lv_cond(const Lv<C>& c, const Lv<W>& t, 
     }
     return r;
 }
+// Snapshot the controlling operand before any deferred function can write
+// its source. X/Z still needs the RHS, which can resolve the result.
+template <bool IsAnd, unsigned W, class Eval>
+Lv<1> lv_logic_lazy(Lv<W> lhs, Eval rhs) {
+    const int state = lv_tri(lhs);
+    if constexpr (IsAnd) {
+        if (state == 0) return lv_false();
+        return lv_land(lhs, rhs());
+    } else {
+        if (state == 1) return lv_true();
+        return lv_lor(lhs, rhs());
+    }
+}
+
+// A known condition selects one arm. For an ambiguous condition, capture
+// both values exactly once before applying the bitwise conditional merge.
+template <unsigned C, class Yes, class No>
+auto lv_cond_lazy(Lv<C> cond, Yes yes, No no) {
+    const int state = lv_tri(cond);
+    if (state == 1) return yes();
+    if (state == 0) return no();
+    const auto a = yes();
+    const auto b = no();
+    return lv_cond(cond, a, b);
+}
+
 template <unsigned W> uint8_t lv_edge(const Lv<W>& x) { return x.bit_b(0) ? uint8_t{2} : static_cast<uint8_t>(x.bit_a(0)); }
 inline bool lv_posedge(uint8_t p, uint8_t c) { return (p == 0 && c != 0) || (p == 2 && c == 1); }
 inline bool lv_negedge(uint8_t p, uint8_t c) { return (p == 1 && c != 1) || (p == 2 && c == 0); }

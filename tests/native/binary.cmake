@@ -208,3 +208,32 @@ if(NOT result STREQUAL "1" OR NOT err MATCHES "VSIM_CAST_FAILED .*class_copyout.
    NOT out STREQUAL "stored=13,13,57,57\n")
   message(FATAL_ERROR "Failed task cast must report an error and retain the old value: ${result} ${out} ${err}")
 endif()
+
+# VSIM-M10-QUAL-023. Check observable side effects as well as truth values.
+build_model(lazy_logic [=[
+  int calls;
+  logic result;
+  function automatic logic tick(input logic v);
+    calls = calls + 1;
+    return v;
+  endfunction
+  initial begin
+    calls=0;
+    result=1'b0 && tick(1);
+    $display("%0d %b", calls, result);
+    result=1'b1 || tick(0);
+    $display("%0d %b", calls, result);
+    result=1'b1 ? tick(1) : tick(0);
+    $display("%0d %b", calls, result);
+    result=1'b0 ? tick(1) : tick(0);
+    $display("%0d %b", calls, result);
+    result=1'bx && tick(0);
+    $display("%0d %b", calls, result);
+    result=1'bz || tick(1);
+    $display("%0d %b", calls, result);
+    result=1'bx ? tick(1) : tick(0);
+    $display("%0d %b", calls, result);
+    $finish;
+  end
+]=] --4state)
+run_model(lazy_logic 0 "0 0\n0 1\n1 1\n2 0\n3 0\n4 1\n6 x\n")

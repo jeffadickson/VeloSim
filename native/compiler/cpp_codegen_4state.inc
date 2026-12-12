@@ -175,7 +175,9 @@ private:
                 }
                 case V::VpiConditionOp: {
                     SW sc = self(op(0));
-                    return "vsim_rt::lv_cond(" + gen4(op(0), sc.w, false) + ", " + gen4(op(1), W, S) + ", " + gen4(op(2), W, S) + ")";
+                    return "vsim_rt::lv_cond_lazy(" + gen4(op(0), sc.w, false)
+                        + ", [&]() { return " + gen4(op(1), W, S)
+                        + "; }, [&]() { return " + gen4(op(2), W, S) + "; })";
                 }
                 default: break;
             }
@@ -329,7 +331,8 @@ private:
             }
             case V::VpiLogAndOp: case V::VpiLogOrOp: {
                 SW a = self(op(0)), b = self(op(1));
-                return std::string("vsim_rt::") + (t == V::VpiLogAndOp ? "lv_land(" : "lv_lor(") + gen4(op(0), a.w, false) + ", " + gen4(op(1), b.w, false) + ")";
+                return std::string("vsim_rt::lv_logic_lazy<") + (t == V::VpiLogAndOp ? "true" : "false")
+                    + ">(" + gen4(op(0), a.w, false) + ", [&]() { return " + gen4(op(1), b.w, false) + "; })";
             }
             case V::VpiConcatOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;

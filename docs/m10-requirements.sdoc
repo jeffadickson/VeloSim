@@ -284,3 +284,17 @@ in the consuming expression. Preserve explicit two-state operation.
 Trace to parse_const, fmt_logic, fmt_unknown_digits, binary.cmake,
 verification/m10/xz-sweep.sv and verification/m10/xz-output.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-023
+STATUS: Draft
+TITLE: Observable evaluation of four-state logical and conditional operands
+STATEMENT: >>>
+The four-state backend shall evaluate the controlling expression once,
+skip the right operand for false AND and true OR, and evaluate only
+the selected arm of a determinate conditional. An unknown truth value
+shall require the right logical operand or both conditional arms once.
+Merge ambiguous arm values bitwise. Preserve two-state short circuiting.
+Trace to cpp_codegen_4state.inc, velosim_lv.hpp, four_state_tests.cpp,
+binary.cmake and verification/m10/lazy-logic.json.
+<<<
