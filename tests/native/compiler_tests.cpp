@@ -520,7 +520,29 @@ void name_resolution() {
         CHECK(r.ok(), "defparam on a child instance");
         CHECK(contains(r.header_source, "0x4dULL"), "defparam u.P = 77 overrides the default");
     }}
-int main() {    counter();
+// Unsupported semantics must fail before a fresh model can be published.
+void qualification_boundaries() {
+    velosim::compiler::EmitOptions opts;
+    opts.verilator_compat = true;
+    opts.require_executable_timing = true;
+    for (bool four : {false, true}) {
+        opts.four_state = four;
+        for (const char* body : {"#1 $finish;", "$not_a_real_system_task();"}) {
+            auto r = emit_text(std::string("module top; initial ") + body + " endmodule", "top", opts);
+            CHECK(!r.ok(), "unsupported operation must fail");
+            CHECK(!r.errors.empty() && contains(r.errors.front(), "VSIM_UNSUPPORTED test.sv:1:"),
+                  "diagnostic identifies the unsupported source operation");
+        }
+    }
+    opts.four_state = false;
+    auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
+                            "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
+    CHECK(!random.ok(), "never manufacture randomization success");
+}
+
+int main() {
+    qualification_boundaries();
+    counter();
     name_resolution();
     signed_fir();
     functions_arrays();

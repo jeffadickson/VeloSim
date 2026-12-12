@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -183,7 +184,7 @@ struct LV {
     std::vector<LV> parts;
 };
 
-enum class IK { Cont, Bind, Comb, Seq, Initial };
+enum class IK { Cont, Bind, Comb, Seq, Initial, Final };
 
 struct Item {
     IK k = IK::Cont;
@@ -381,6 +382,13 @@ protected:
 
     void err(const std::string& m) {
         if (errset_.insert(m).second) res_.errors.push_back(m);
+    }
+
+    // Stable code and source coordinates let qualification distinguish an
+    // unsupported operation from broken generated C++ or a runtime failure.
+    void unsupported(Node* node, const std::string& feature) {
+        err("VSIM_UNSUPPORTED " + node->file + ":" + std::to_string(node->line_no) + ":" +
+            std::to_string(node->column_no) + " " + feature);
     }
 
     // ---------------- registration ----------------
@@ -1056,8 +1064,8 @@ protected:
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
-        if (p->object_type() == OT::Initial) {
-            it->k = IK::Initial;
+        if (p->object_type() == OT::Initial || p->object_type() == OT::FinalStmt) {
+            it->k = p->object_type() == OT::Initial ? IK::Initial : IK::Final;
             it->body = ref1(p, "Stmt");
             collect_block_vars(it->body, scope, false, nullptr);
             items_.push_back(std::move(it));
@@ -2048,6 +2056,11 @@ protected:
         if (Cls* pc = infer_cls(pfx)) {
             bool is_super = (pfx && pfx->object_type() == OT::RefObj && pfx->name() == "super");
             Fn* m = (mname == "new") ? pc->ctor : pc->find_method(mname);
+            if (!m && (mname == "randomize" || mname == "rand_mode" || mname == "constraint_mode" ||
+                       mname == "get_randstate" || mname == "set_randstate" || mname == "srandom")) {
+                unsupported(n, "class randomization method " + mname);
+                return "0ULL";
+            }
             std::string call;
             if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             else call = "(" + gen_cls_expr(pfx) + ")->" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
@@ -2725,8 +2738,8 @@ protected:
         }
     }
 
-    std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
-        auto clit = [](const std::string& sv) {
+    // Both backends embed the literal first and expand SV escapes at runtime.
+    static std::string clit(const std::string& sv) {
             std::string r;
             for (char c : sv) {
                 if (c == '\\' || c == '"') { r += '\\'; r += c; }
@@ -2736,7 +2749,9 @@ protected:
                 else r += c;
             }
             return r;
-        };
+    }
+
+    std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
         std::string list;
         int k = 0;
         for (size_t i = first; i < args.size(); ++i) {
@@ -3199,8 +3214,10 @@ protected:
             case OT::FuncCall: {
                 if (n->object_type() == OT::MethodFuncCall && !resolve_scope_fn(n)) return gen_method_call_expr(n);
                 // Bare `randomize()` inside a class: the class's own (default) m_randomize()
-                if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize"))
-                    return "static_cast<uint64_t>(m_randomize())";
+                if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize")) {
+                    unsupported(n, "class randomization method randomize");
+                    return "0ULL";
+                }
                 Fn* f = resolve_fn(n);
                 if (!f) return zeroc(sw.w);
                 gen_fn(f);
@@ -4588,8 +4605,9 @@ protected:
                     return;
                 }
                 if (nm == "$finish" || nm == "$exit") {
-                    if (cur_cls_) o += fin + I + "std::exit(0);\n";
-                    else o += I + "_finished = true;\n" + fin;
+                    const std::string owner = cur_cls_ ? "_g_top->" : "";
+                    o += I + owner + "_finished = true;\n" + fin;
+                    o += I + "if (" + owner + "_in_initial) throw InitialExit{};\n";
                     return;
                 }
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
@@ -4609,8 +4627,8 @@ protected:
                     if (nm != "$error") {
                         if (!cur_cls_) o += I + "_aborted = true;\n" + I + "_finished = true;\n";
                         o += fin + I + "std::fflush(stdout);\n" + I + "std::exit(1);\n";
-                    } else if (!cur_cls_) {
-                        o += I + "_aborted = true;\n";
+                    } else {
+                        o += I + (cur_cls_ ? "_g_top->" : "") + "_aborted = true;\n";
                     }
                     return;
                 }
@@ -4646,6 +4664,7 @@ protected:
                     {"$write", {false, 'd'}}, {"$writeb", {false, 'b'}}, {"$writeo", {false, 'o'}}, {"$writeh", {false, 'h'}},
                     {"$info", {true, 'd'}}, {"$warning", {true, 'd'}}};
                 if (auto pk = kPrint.find(nm); pk != kPrint.end() && compat()) o += gen_print(args, 0, pk->second.first, pk->second.second, I);
+                else if (!kPrint.count(nm)) unsupported(s, "system task " + nm);
                 return;
             }
             case OT::AssertStmt:
@@ -4666,16 +4685,20 @@ protected:
                 const bool cover = s->object_type() == OT::ImmediateCover;
                 SW sc = self(c);
                 o += I + "if (" + nz(gen(c, std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1)) + ") {\n";
-                o += I + "  ++" + (cover ? "_sva_cover_count" : "_sva_pass_count") + ";\n";
+                const std::string owner = cur_cls_ ? "_g_top->" : "";
+                o += I + "  ++" + owner + (cover ? "_sva_cover_count" : "_sva_pass_count") + ";\n";
                 if (Node* ps = ref1(s, "Stmt")) gen_stmt(ps, o, in + 1, comb);
                 o += I + "}";
                 if (!cover) {
                     o += " else if (vsim_rt::sv_assert_on()) {\n";
-                    o += I + "  ++_sva_fail_count;\n";
+                    o += I + "  ++" + owner + "_sva_fail_count;\n";
                     if (Node* es = ref1(s, "Else_stmt")) gen_stmt(es, o, in + 1, comb);
                     else {
-                        if (compat()) o += I + "  vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: Assertion failed\")}, _ctx ? _ctx->time() : 0ULL);\n";
-                        o += I + "  _aborted = true; _finished = true;\n" + (compat() ? I + "  if (_ctx) _ctx->gotFinish(true);\n" : std::string());
+                        const std::string ctx = owner + "_ctx";
+                        if (compat()) o += I + "  vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: Assertion failed\")}, " + ctx + " ? " + ctx + "->time() : 0ULL);\n";
+                        o += I + "  " + owner + "_aborted = true; " + owner + "_finished = true;\n";
+                        if (compat()) o += I + "  if (" + ctx + ") " + ctx + "->gotFinish(true);\n";
+                        o += I + "  if (" + owner + "_in_initial) throw InitialExit{};\n";
                     }
                     o += I + "}";
                 }
@@ -4683,6 +4706,10 @@ protected:
                 return;
             }
             case OT::DelayControl:
+                if (opts_.require_executable_timing) {
+                    unsupported(s, "procedural delay");
+                    return;
+                }
                 gen_stmt(ref1(s, "Stmt"), o, in, comb);
                 return;
             case OT::Force:
@@ -5293,6 +5320,7 @@ protected:
                     it.code += "      }\n";
                 } else gen_stmt(it.body, it.code, 2, false);
                 break;
+            case IK::Final:
             case IK::Initial:
                 gen_stmt(it.body, it.code, 2, false);
                 break;
@@ -5308,11 +5336,28 @@ protected:
         for (auto& it : items_) gen_item(*it);
     }
 
+    // Initial calls may nest through functions and class methods. Unwind only
+    // to the startup boundary, leaving model construction and host cleanup intact.
+    std::string initial_code() const {
+        std::string code = "    _in_initial = true;\n    try {\n";
+        for (const auto& it : items_)
+            if (it->k == IK::Initial) code += "    {\n" + it->code + "    }\n";
+        return code + "    } catch (const InitialExit&) {}\n    _in_initial = false;\n";
+    }
+
+    std::string final_code() const {
+        std::string code = "  struct InitialExit {};\n  bool _in_initial = false, _finalized = false;\n"
+                           "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
+        for (const auto& it : items_)
+            if (it->k == IK::Final) code += "    {\n" + it->code + "    }\n";
+        return code + "  }\n";
+    }
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
         for (auto& itp : items_)
-            if (itp->k != IK::Initial)
+            if (itp->k != IK::Initial && itp->k != IK::Final)
                 for (int w : itp->rw.writes) wcount[w]++;
         for (size_t i = 0; i < items_.size(); ++i) {
             Item& it = *items_[i];
@@ -5783,13 +5828,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (Cls* c : sorted) {
                 o += "  struct " + c->cpp + (c->base ? (" : public " + c->base->cpp) : (" : public std::enable_shared_from_this<" + c->cpp + ">")) + " {\n";
                 o += "    virtual ~" + c->cpp + "() = default;\n";
-                if (!c->base && !c->method_map.count("randomize")) o += "    virtual uint64_t m_randomize() { return 1ULL; }\n";
-                if (!c->base && !c->method_map.count("srandom")) o += "    virtual void m_srandom(uint64_t _sd = 0) { " + (compat() ? std::string("vsim_rt::sv_srandom(_sd);") : std::string("(void)_sd;")) + " }\n";
-                if (!c->base && !c->method_map.count("rand_mode")) o += "    uint64_t _rand_mode = 1ULL;\n    virtual uint64_t m_rand_mode() { return _rand_mode; }\n    virtual uint64_t m_rand_mode(uint64_t _m) { const uint64_t _o = _rand_mode; _rand_mode = _m & 1ULL; return _o; }\n";
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
-                if (!c->base && !c->method_map.count("get_randstate")) o += "    virtual uint64_t m_get_randstate() { return 0ULL; }\n";
-                if (!c->base && !c->method_map.count("set_randstate")) o += "    virtual void m_set_randstate(uint64_t = 0) {}\n";
                 for (Sig* f : c->fields) {
                     const std::string sk = f->static_prop ? "static inline " : "";
                     const std::string nm = f->static_prop ? f->cpp.substr(f->cpp.rfind("::") + 2) : f->cpp;
@@ -5945,8 +5985,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
-        for (auto& it : items_)
-            if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
+        o += initial_code();
         o += "    init_static();\n";
         o += sva_init_;
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
@@ -6051,7 +6090,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  void eval() {\n    " + vsync + "\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
-        o += "  void final() {}\n};\n";
+        o += final_code() + "};\n";
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
         if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {
             std::string rt;

@@ -263,9 +263,12 @@ private:
             }
             case OT::SysFuncCall: {
                 auto args = lst(n, "Tf_call_args");
-                if (args.empty()) return LT(sw.w) + "::allx()";
-                SW a = self(args[0]);
-                return gen4(args[0], a.w, a.s);
+                if (n->name() == "$isunknown" && args.size() == 1) {
+                    const SW a = self(args[0]);
+                    return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";
+                }
+                unsupported(n, "four-state system function " + n->name());
+                return LT(sw.w) + "::allx()";
             }
             case OT::Operation:
                 return gen_op_self4(n, sw);
@@ -613,15 +616,31 @@ private:
                 return;
             case OT::SysTaskCall: {
                 std::string nm = s->name();
-                if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
+                if ((nm == "$display" || nm == "$write") && compat4()) {
+                    std::string list;
+                    for (Node* arg : lst(s, "Tf_call_args")) {
+                        if (!list.empty()) list += ", ";
+                        if (arg->object_type() == OT::Constant) {
+                            const auto value = arg->get_field_string("VpiValue");
+                            if (value.starts_with("STRING:")) {
+                                list += "vsim_rt::FmtArg::str(\"" + clit(value.substr(7)) + "\")";
+                                continue;
+                            }
+                        }
+                        const SW type = self(arg);
+                        list += "vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + ")";
+                    }
+                    o += I + "vsim_rt::sv_print(" + BL(nm == "$display") + ", 'd', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
+                } else if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
                     o += I + "_finished = true;\n";
                     if (nm != "$finish") o += I + "_aborted = true;\n";
                     if (compat4()) o += I + "if (_ctx) _ctx->gotFinish(true);\n";
-                }
+                    o += I + "if (_in_initial) throw InitialExit{};\n";
+                } else unsupported(s, "four-state system task " + nm);
                 return;
             }
             case OT::DelayControl:
-                gen_stmt4(ref1(s, "Stmt"), o, in, comb);
+                unsupported(s, "procedural delay");
                 return;
             default:
                 err(std::string("unsupported statement ") + std::string(s->class_name()));
@@ -691,6 +710,7 @@ private:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id4(e.second, it.lscope), e.first);
                 gen_stmt4(it.body, it.code, 2, false);
                 break;
+            case IK::Final:
             case IK::Initial:
                 gen_stmt4(it.body, it.code, 2, false);
                 break;
@@ -821,8 +841,7 @@ private:
             o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + "::allx());\n";
         }
         o += "    init_var_values();\n";
-        for (auto& it : items_)
-            if (it->k == IK::Initial) o += "    {\n" + it->code + "    }\n";
+        o += initial_code();
         o += "    settle();\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
@@ -852,7 +871,7 @@ private:
         o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap();\n";
         for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
         o += "      commit();\n      settle();\n    }\n  }\n";
-        o += "  void final() {}\n};\n";
+        o += final_code() + "};\n";
         return o;
     }
 };

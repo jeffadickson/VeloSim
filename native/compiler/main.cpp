@@ -384,6 +384,7 @@ int main(int argc, char** argv) {
     eopt.verilator_compat = compat;
     eopt.emit_vpi = vpi;
     eopt.four_state = four_state;
+    eopt.require_executable_timing = true;
     eopt.emit_trace = trace;
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);

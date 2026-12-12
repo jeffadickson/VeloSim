@@ -272,7 +272,11 @@ template <unsigned C, unsigned W> Lv<W> lv_cond(const Lv<C>& c, const Lv<W>& t, 
     if (s == 0) return f;
     Lv<W> r;
     for (unsigned i = 0; i < W; ++i) {
-        if (!t.bit_b(i) && !f.bit_b(i) && t.bit_a(i) == f.bit_a(i)) r.set_bit(i, t.bit_a(i), 0); else r.set_bit(i, 1, 1);
+        // Identical arm bits survive an ambiguous condition, including Z.
+        if (t.bit_a(i) == f.bit_a(i) && t.bit_b(i) == f.bit_b(i))
+            r.set_bit(i, t.bit_a(i), t.bit_b(i));
+        else
+            r.set_bit(i, 1, 1);
     }
     return r;
 }

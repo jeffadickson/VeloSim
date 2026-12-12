@@ -22,6 +22,9 @@ struct EmitOptions {
     bool emit_trace = false;
     /// IEEE 1800 four-state (0/1/X/Z) simulation (slower than the default two-state model).
     bool four_state = false;
+    /// Require an executable schedule. The CLI always enables this check.
+    /// Legacy structural emission can still inspect models with delay nodes.
+    bool require_executable_timing = false;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
 };

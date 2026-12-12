@@ -325,6 +325,17 @@ struct FmtArg {
     FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
     FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
+// Keep the logic type dependent so two-state users need no Lv header.
+// Reject X/Z data until the formatter can render both planes per radix.
+template <template<unsigned> class Logic, unsigned Width>
+FmtArg fmt_logic(const Logic<Width>& value, bool is_signed) {
+    if (value.has_unknown()) {
+        std::fputs("VSIM_UNSUPPORTED four-state formatting of X/Z data\n", stderr);
+        std::exit(1);
+    }
+    if constexpr (Width <= 64) return FmtArg::u64(value.a[0], Width, is_signed);
+    return FmtArg::wide_own(value.a, Width, is_signed);
+}
 inline std::string fmt_unescape(const char* s) {
     std::string o;
     for (; *s; ++s) {
