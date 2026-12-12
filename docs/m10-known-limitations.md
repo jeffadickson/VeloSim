@@ -99,3 +99,11 @@ lazy-trap.sv and exits 1, but omits the diagnostic text and location.
 Termination alone cannot qualify this case. The finite short-circuit
 checks do not establish ordering between side effects of two ambiguous
 arms. No portability or throughput claim follows from this run.
+
+Follow-up on 2a5dbfa with --binary --top t and optionally --4state
+used a single initial block printing entered, executing $stop or
+$error("check_error"), printing continued and calling $finish.
+Both $stop runs exited 1 before continued. Only two-state printed the
+located diagnostic. Four-state rejected $error at generation with
+VSIM_UNSUPPORTED at error.sv:1:46. Two-state printed check_error,
+continued and exited 1. These probes do not qualify error handling.
