@@ -128,3 +128,11 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*high.sv:3:[0-9]+ wide associative index requires a declared packed key type")
   message(FATAL_ERROR "Expected located wildcard rejection, received ${rc} [${err}]")
 endif()
+
+# VSIM-M10-QUAL-031. Static declarations must not reapply on loop entry.
+check_index_model(assoc_init [=[
+letters empty 1
+new empty 1
+first missing 1
+123 45 1
+]=])

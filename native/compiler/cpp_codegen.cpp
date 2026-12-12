@@ -347,7 +347,7 @@ protected:
     Node* top_node_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<Node*> init_exprs_;
-    std::vector<Arr*> arr_inits_;
+    std::vector<std::pair<Arr*, Node*>> arr_inits_; // Keep the declaration scope for RHS resolution.
     std::unordered_map<const Node*, Node*> param_rhs_;
 
     std::unordered_map<const Node*, SW> self_memo_;
@@ -833,7 +833,12 @@ protected:
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
-            if (!local && p->akind >= 0 && p->akind <= 2 && ref1(v, "Expr")) { p->init = ref1(v, "Expr"); arr_inits_.push_back(p); }
+            if (!local && ref1(v, "Expr")) {
+                p->init = ref1(v, "Expr");
+                if (p->akind == 3 && v->get_field_bool("VpiAutomatic"))
+                    unsupported(v, "automatic associative declaration initializer");
+                else arr_inits_.emplace_back(p, scope);
+            }
             else if (local && fn && (p->akind == 1 || p->akind == 2) && ref1(v, "Expr") && ref1(v, "Expr")->object_type() == OT::FuncCall) { p->init = ref1(v, "Expr"); fn->local_arr_inits.push_back(p); }
             Ref rf;
             rf.arr = p;
@@ -4391,6 +4396,39 @@ protected:
         }
     }
 
+    bool emit_map_pattern(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+        // Stage the complete pattern before replacing the map so RHS
+        // reads can still refer to the old entries and default.
+        if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
+            (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+            auto ops = lst(rhs, "Operands");
+            o += I + "{ auto& _dst = " + ac + "; " + map_storage(la) + " _next;\n";
+            for (size_t oi = 0; oi < ops.size();) {
+                Node* key = ops[oi++];
+                const bool tagged = key && key->object_type() == OT::TaggedPattern;
+                Node* value = tagged ? ref1(key, "Pattern") : oi < ops.size() ? ops[oi++] : nullptr;
+                if (!key || !value || (tagged && (key->name() != "default" || oi != ops.size()))) {
+                    unsupported(rhs, "malformed associative assignment pattern");
+                    break;
+                }
+                const std::string target = tagged ? ".fallback" : "[" + array_key(la, key) + "]";
+                std::string ev;
+                if (la->elem_is_str) ev = gen_str_expr(value);
+                else if (la->elem_cls) ev = gen_cls_expr(value, la->elem_cls);
+                else {
+                    SW rs = self(value);
+                    uint32_t W = std::max(la->ew, rs.w);
+                    std::string v = fit(gen(value, W, rs.s), W, false, la->ew);
+                    ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                }
+                o += I + "  _next" + target + " = " + ev + ";\n";
+            }
+            o += I + "  _dst = std::move(_next); }\n";
+            return true;
+        }
+        return false;
+    }
+
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
@@ -4592,33 +4630,7 @@ protected:
                         return;
                     }
                 }
-                // Stage the complete pattern before replacing the map so RHS
-                // reads can still refer to the old entries and default.
-                if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
-                    (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
-                    auto ops = lst(rhs, "Operands");
-                    o += I + "{ auto& _dst = " + ac + "; " + map_storage(la) + " _next;\n";
-                    for (size_t oi = 0; oi < ops.size();) {
-                        Node* key = ops[oi++];
-                        const bool tagged = key && key->object_type() == OT::TaggedPattern;
-                        Node* value = tagged ? ref1(key, "Pattern") : oi < ops.size() ? ops[oi++] : nullptr;
-                        if (!key || !value || (tagged && (key->name() != "default" || oi != ops.size()))) {
-                            unsupported(rhs, "malformed associative assignment pattern");
-                            break;
-                        }
-                        const std::string target = tagged ? ".fallback" : "[" + array_key(la, key) + "]";
-                        std::string ev;
-                        if (la->elem_is_str) ev = gen_str_expr(value);
-                        else if (la->elem_cls) ev = gen_cls_expr(value, la->elem_cls);
-                        else {
-                            SW rs = self(value);
-                            uint32_t W = std::max(la->ew, rs.w);
-                            std::string v = fit(gen(value, W, rs.s), W, false, la->ew);
-                            ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
-                        }
-                        o += I + "  _next" + target + " = " + ev + ";\n";
-                    }
-                    o += I + "  _dst = std::move(_next); }\n";
+                if (emit_map_pattern(la, rhs, ac, o, I)) {
                     cur_scope_ = save;
                     return;
                 }
@@ -6878,8 +6890,16 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + s->cpp + ") & ~(" + mask + " << " + std::to_string(lo) + ")) | ((static_cast<uint64_t>(" + val + ") & " + mask + ") << " + std::to_string(lo) + "));\n";
             }
         }
-        for (Arr* la : arr_inits_) {
+        for (auto [la, scope] : arr_inits_) {
             Node* rhs = la->init;
+            if (la->akind == 3) {
+                Node* saved = cur_scope_;
+                cur_scope_ = scope;
+                if (!emit_map_pattern(la, rhs, acc_arr(la), o, "    "))
+                    unsupported(rhs, "associative declaration requires an assignment pattern");
+                cur_scope_ = saved;
+                continue;
+            }
             if (rhs && la->akind == 1 && la->elem_cls && rhs->object_type() == OT::FuncCall &&
                 rhs->name() == "__new_array__") {
                 const auto args = lst(rhs, "Tf_call_args");

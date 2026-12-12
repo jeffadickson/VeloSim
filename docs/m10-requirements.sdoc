@@ -390,3 +390,15 @@ reject any wide key that cannot be established to fit before emission.
 Trace to cpp_codegen.cpp, assoc_wildcard.sv, patterns.cmake and
 verification/m10/assoc-wildcard.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-031
+STATUS: Draft
+TITLE: Static associative declaration patterns
+STATEMENT: >>>
+Initialize static module and static procedural block associative
+arrays once before procedural execution. Use the same index conversions,
+entry evaluation and default handling as a whole-array assignment.
+Trace to cpp_codegen.cpp, assoc_init.sv, patterns.cmake and
+verification/m10/assoc-init.json.
+<<<
