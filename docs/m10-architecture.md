@@ -182,3 +182,14 @@ pointer to storage in a temporary generated expression. The radix
 formatter examines only existing bits of a partial digit. Homogeneous
 X and Z groups use lowercase. Mixed groups use uppercase, with X taking
 precedence. Decimal treats all bits as one group.
+
+## Four-state control expressions
+
+VSIM-M10-QUAL-023 separates evaluation from value combination.
+Generated calls snapshot the controlling Lv by value. Synchronous
+lambdas capture references to live model storage and return values.
+They never escape the call. Known controls can skip work. Unknown
+controls evaluate the required operands once and reuse lv_land, lv_lor
+and lv_cond. This protects the controlling value when a callback
+changes its source. The two-state generator continues to use C++
+logical and conditional expressions.

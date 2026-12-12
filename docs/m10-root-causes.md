@@ -102,3 +102,13 @@ the process before rendering X or Z. After enabling output the declared
 The radix parser now fills the declared width before expression extension.
 See VSIM-M10-QUAL-022. Next check four-state side effects and evaluation
 order. Equal truth tables alone cannot establish short-circuit behavior.
+
+## Operand evaluation
+
+| Defect | Measured cases | Reproducer | Dependency and correction | Status |
+|---|---|---|---|---|
+| Eager generated C++ arguments | 128 of 256 directed rows | lazy-operators.sv | Small change to four-state lowering and runtime callbacks | Fixed in 2a5dbfa |
+| Four-state fatal message dropped | One directed probe | lazy-trap.sv | System task argument formatting and source reporting, moderate | Open |
+| Nested dynamic elements in a map | One of five upstream probes | t_math_shortcircuit_dynsel | Preserve element shape through frontend, storage and member resolution, large | Generation rejects dict.size at line 14 |
+
+These counts are local to the probes. Historical eligible incidence is unknown.

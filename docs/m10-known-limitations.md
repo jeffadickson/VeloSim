@@ -91,3 +91,11 @@ unsupported. The frontend still collapses some integral key types to
 the same storage. No claim covers all incompatible source types.
 [Issue 4](https://github.com/jeffadickson/velosim-frontend/issues/4)
 tracks missing class-key lowering in C# and Rust.
+
+## Short-circuit follow-up
+
+The four-state compatibility path sets the abort flag for $fatal in
+lazy-trap.sv and exits 1, but omits the diagnostic text and location.
+Termination alone cannot qualify this case. The finite short-circuit
+checks do not establish ordering between side effects of two ambiguous
+arms. No portability or throughput claim follows from this run.

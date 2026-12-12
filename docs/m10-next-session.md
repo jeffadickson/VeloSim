@@ -1,7 +1,8 @@
 # Continue M10
 
-Start with [numeric display evidence](../verification/m10/xz-output.json)
-using 55f1038 and e0d0316. Prior [map evidence](../verification/m10/map-equality.json).
+Start with [short-circuit evidence](../verification/m10/lazy-logic.json)
+using 2a5dbfa and e0d0316. The previous [numeric display evidence](../verification/m10/xz-output.json)
+used 55f1038 and e0d0316. Prior [map evidence](../verification/m10/map-equality.json).
 Pair f7f4937 with e0d0316. Previous [associative evidence](../verification/m10/associative.json).
 Use b912799 with 447e032 and re-elaborate negative selects.
 Prior [interface evidence](../verification/m10/interfaces.json) follows.
@@ -20,9 +21,19 @@ use a fresh directory, copy the pinned same-name .v as input.v and invoke
 the exact two-state screen steps from Upstream.cs with --verilator-compat.
 Retain generated headers and run the sanitizer procedure in m10-qualification.md.
 
+Before starting another replay, collect the lazy46-* results under
+/tmp/m10dev1212 in Ubuntu-24.04. The run was active at the evidence
+cutoff. Require 46 unique rows, check CompilerHash against lazy-logic.json
+and compare InputHash and Verdict with compat-attempts.jsonl by ID.
+Record remaining results separately. Do not rerun over those directories.
+
 Immediate work in priority order
 
-1. Continue section C with four-state numeric X/Z display. Preserve
+1. Reproduce the missing four-state $fatal message in lazy-trap.sv.
+   Inspect system task lowering in cpp_codegen_4state.inc. Require
+   skipped=0, a located failure with the supplied message, exit 1 and
+   no unreachable output. Compare $stop and $error in both modes.
+   Resume t_math_shortcircuit_dynsel with the nested map work. Preserve
    unsupported diagnostics for unimplemented conversions and separate
    two-state data from explicit four-state runs. Retain the map suite.
    [Frontend issue 3](https://github.com/jeffadickson/velosim-frontend/issues/3)

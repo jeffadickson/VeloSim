@@ -295,3 +295,40 @@ and inequality, case equality and inequality, wildcard equality and
 inequality, less than, bitwise AND, OR and XOR, logical AND and OR,
 addition and conditional selection. This finite sweep gives no coverage
 of side effects or evaluation order.
+
+## VSIM-M10-QUAL-023
+
+Use a fresh Linux directory per input, with CC_MODEL set to the Release
+compiler and INPUT to the absolute path of lazy-operators.sv or
+lazy-nested.sv under verification/m10. Also repeat with xz-operators.sv
+and xz-sweep.sv. Use Bash with pipefail and fail on any command error.
+
+```bash
+set -euo pipefail
+test -d "$PWD" && test -f "$INPUT" && test -x "$CC_MODEL"
+test ! -e model
+iverilog -g2012 -o ref "$INPUT"
+timeout 10 vvp ref > raw
+sed '/[$]finish called/d' raw > expected
+VELOSIM_CXX=clang++-19 timeout 100 "$CC_MODEL" --binary --4state --top t --Mdir model "$INPUT"
+timeout 10 model/Vt > actual 2> errors
+test ! -s errors
+cmp expected actual
+```
+
+For lazy-known.sv use Verilator 5.020 with
+`verilator --binary -j 2 --top-module t --Mdir vref "$INPUT"`.
+Run `timeout 5 vref/Vt` and omit only its Verilog $finish notice.
+Compare the six lines to both --binary and --binary --4state in separate
+directories. The scalar counter baseline is in compiler_binary. The
+seeded sweep uses 32-bit wraparound and checks return bits and counts
+independently of ambiguous arm ordering. The lazy-trap.sv negative must
+not print unreachable. Its missing failure diagnostic remains open.
+
+For the five upstream inputs named in [the report](../verification/m10/lazy-logic.json)
+repeat Upstream.cs release steps on v5.050. Recompile the generated host
+with Clang 19 -O0 -fprofile-instr-generate -fcoverage-mapping, capture
+LLVM_PROFILE_FILE=model.profraw, then use llvm-profdata-19 merge -sparse
+and llvm-cov-19 show on gen/Vt.h. Verify call and comparison counts,
+including the silent successful finish of t_math_cond_short_circuit.
+Generated model instrumentation measures executed C++ only.

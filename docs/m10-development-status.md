@@ -1,5 +1,12 @@
 # M10 checkpoint
 
+[Short-circuit evidence](../verification/m10/lazy-logic.json) pairs
+2a5dbfa with e0d0316. The four-state backend now skips unselected calls.
+All 256 vector rows and 1,024 seeded nested rows matched Icarus 12.0.
+Verilator 5.020 agreed on six known-value steps in both modes.
+Four of five upstream two-state probes reached their checks. Nested
+associative/dynamic storage failed generation. No M10 credit assigned.
+
 The [four-state display checkpoint](../verification/m10/xz-output.json)
 uses 55f1038 and e0d0316. Two 256-row finite sweeps matched Icarus 12.0.
 Function side effects were outside those sweeps. The separate short-circuit
