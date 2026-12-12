@@ -247,3 +247,13 @@ need per-activation storage and cleanup, including suspended processes.
 Wildcard storage remains scalar. Check every upper limb before using
 a wide literal as a scalar. A nonzero upper limb or a dynamic wide
 expression requires a declared packed index for the current backend.
+
+## Array reductions
+
+Bind each hidden iterator declaration once. Keep its element and
+index distinct, even if the index occurs first. A two-state indexed
+reduction needs the queue or dynamic position, or the integral key
+of the current map pair. Ordinary value-only reductions do not need
+a position counter. The frontend currently represents the hidden
+index as int. Extending this to wider or nonintegral domains requires
+preserving a typed index across all ports and generated consumers.

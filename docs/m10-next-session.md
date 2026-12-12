@@ -1,6 +1,13 @@
 # Continue M10
 
-Use [the latest paired manifest](../verification/m10/assoc-init.json).
+Use [the reduction manifest](../verification/m10/array-index.json)
+with 2823201 and acd100c. The latest evidence commit adds the executable
+clocked fuzz harness. Follow m10-qualification.md in a fresh directory.
+The next unresolved family is automatic maps, wildcard key formatting
+and struct iterators. Keep all upstream results separate from the
+historical suite.
+
+Previous [static initializer manifest](../verification/m10/assoc-init.json).
 VeloSim 5b0bc29 and frontend acd100c are the tested implementation.
 Check out the latest development tips for the additional automatic
 lifetime negative regression. Preserve branch-local changes. Read

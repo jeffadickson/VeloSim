@@ -153,3 +153,12 @@ of the number of historical failures in these families is available.
 | Wildcard literal rejected despite zero upper limbs | assoc_wildcard.sv | Check literal limbs before accepting scalar conversion | Low | 79, 90 and 100-bit spellings accepted, nonzero high limb rejected |
 | Declaration reduced to a scalar, then ignored at startup | assoc_init.sv | Set declaration target in frontend, share staged pattern emission at startup | Medium | Four outputs, two loop iterations, removal mutant detected |
 | Automatic declaration discarded | auto.sv in patterns.cmake | Allocate and initialize per activation including suspension | High | Diagnosed at input.v line 23 of t_assoc_wildcard_method, still unsupported |
+
+## Reduction index binding
+
+VSIM-M10-QUAL-032 covers one directed model with three container
+domains. A second binding pass replaced the first index reference with
+the element. The reduction lambda also passed zero for every position.
+Removing the overwrite and supplying the true position or key fixed
+both causes. Complexity was moderate. See array-index.json for the
+zero-index mutant, metamorphic comparison and clocked fuzz run.

@@ -152,3 +152,11 @@ signed map in unsigned order and added trailing spaces to patterns.
 VeloSim orders the signed 65-bit key with bit 64 set before positive
 one. Preserve the exact transcript and resolve the disagreement with
 a newer reference before claiming output parity.
+
+## Indexed reductions
+
+The tested two-state reduction uses queues, dynamic arrays and int
+map keys. Indexed sorting, fixed array indexed reductions and wider
+or nonintegral associative index domains remain unsupported. The fuzz
+target exercises the generated runtime through public ports. It does
+not fuzz SystemVerilog parsing or prove arbitrary reduction correctness.

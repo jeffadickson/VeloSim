@@ -1,5 +1,24 @@
 # M10 checkpoint
 
+The [index reduction checkpoint](../verification/m10/array-index.json)
+pairs VeloSim 2823201 with frontend acd100c. It passed 17/17 native
+tests and 100/100 C++ frontend tests. All 46 probe verdicts and 758
+generation outcomes matched the prior pair. The generation screen
+has 618 generated and 140 rejected, with no historical credit.
+The independent 1,112-test Milestone 10 gate remains unverified.
+
+Queue, dynamic array and integral map reduction results now agree
+with the directed Verilator 5.020 output. Two 20,000-run libFuzzer
+campaigns used the same seed. The clocked harness checked each step
+against independent sums. See m10-qualification.md to reproduce.
+
+For two million checked cycles, the ratio of median Verilator 5.020
+to VeloSim simulation time was 17.46 for feedback and 3.94 for the
+RAM pipeline. Running the reference first gave 12.99 and 3.43.
+Each order used five pairs on a shared host. These are two small
+two-state workloads. Other jobs ran during the measurements and the
+build timings are separate. No overall simulator ranking follows.
+
 The [static initializer checkpoint](../verification/m10/assoc-init.json)
 pairs 5b0bc29 and acd100c. The optimized pair passed 17/17 CTests
 and 100/100 frontend C++ tests. The 46 directed outcomes match

@@ -442,3 +442,36 @@ first. Compare all four rows. The sanitizer run on the original used
 clang++-19 -std=c++20 -O1 -pthread -fsanitize=address,undefined
 -fno-sanitize-recover=all. See [wildcard](../verification/m10/assoc-wildcard.json)
 and [static initialization](../verification/m10/assoc-init.json).
+
+## Reduction index qualification
+
+Use [the reduction manifest](../verification/m10/array-index.json)
+for implementation hashes, the independent arithmetic probe, comparator
+results and LLVM coverage scope. The release compiler_patterns test
+checks the three output rows from array_index.sv and a located rejection.
+The mutation forces both position arguments to zero in a private copy of
+Vt.h. The reference used Verilator 5.020 --binary --top t -j 1 and
+compared the three numeric rows separately from its finish banner.
+
+After the release setup above, run from the VeloSim checkout with the
+same build and root variables in WSL. This fuzzer drives input ports on
+each edge. It checks queue append and replacement of previous map values
+against incremental sums, including negative keys.
+
+```bash
+set -eu
+test -d "$build/bin" && test -d "$root" && test -d tests/native || exit 1
+run=$(mktemp -d "$root/index-fuzz.XXXXXXXX")
+"$build/bin/velosim_cc" --cc --verilator-compat --top t --Mdir "$run/gen" tests/native/array_index_clock.sv
+test -d "$run/gen"
+clang++-19 -O1 -std=c++20 -pthread -I"$run/gen" -fprofile-instr-generate -fcoverage-mapping \
+  -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all tests/native/array_index_fuzz.cpp -o "$run/fuzzer"
+LLVM_PROFILE_FILE="$run/fuzz.profraw" timeout 120 "$run/fuzzer" -seed=531032 -runs=20000 -max_len=128 -artifact_prefix="$run/"
+llvm-profdata-19 merge -sparse "$run/fuzz.profraw" -o "$run/out.profdata"
+llvm-cov-19 report "$run/fuzzer" -instr-profile="$run/out.profdata"
+```
+
+For performance replay use feedback.sh as above and repeat with a
+fresh output path and pipeline as the third argument. Five simulator
+then reference pairs are followed by five reference then simulator
+pairs from the same binaries. Use the median of each group separately.
