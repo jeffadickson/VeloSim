@@ -181,6 +181,7 @@ elaboration, timeouts.
 - 2026-12-11 r54: 588 (+2: t_func_real_abs, t_math_real_random; none lost). Real: integral casts of reals round; real'(signed) sign-extends; >64-bit <-> real (Wide::to_double/from_double); $itor by value; %W.Pf/e/g width+precision; $shortrealtobits/$bitstoshortreal via float; real r++/assignment-as-expr; frontend: real literals store the parsed value (1_00_0.0_1), non-ANSI `input n; real n;` retypes the argument, real'(..) carries a RealTypespec.
 - 2026-12-11 r55: 592 (+4: t_math_real, t_math_real_round, t_math_shortreal, t_math_trig; none lost). Real: integral actuals to real formals convert by value; inf/nan print portably; real->vector keeps the integer's low bits (sv_real_to_u64); $realtime is real; shortreal round-trip; frontend folds constant real math ($ceil/$sqrt/$pow/trig, real'(..)).
 - 2026-12-11 r56: 593 (+3: t_gen_defparam, t_param_named, t_param_named_2; t_enum_func/t_enum_int lost in the run but PASS alone = flakes -> 595). defparam: frontend collects `defparam inst.P = v` per scope and applies it as a named override when `inst` is elaborated (also inside generate). Harness: a clang++ compile of t_enum_huge_methods hung ~1h and was killed.
+- 2026-12-11 harness: run-one.ps1 Run() now bounds the final WaitForExit (10 s, then taskkill /T) and force-stops a child that survives taskkill; the unbounded overload could block forever on a leaked grandchild holding the redirected output open (r44, r56 hangs).
 
 ## Push log
 
