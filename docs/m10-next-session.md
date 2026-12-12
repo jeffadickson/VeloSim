@@ -1,6 +1,7 @@
 # Continue M10
 
-Start at the verified development tips. The guard commit follows the
+Start with [constructor evidence](../verification/m10/constructor.json).
+The earlier guard commit follows the
 [paired release evidence](../verification/m10/paired-release.json).
 The [generation follow-up](../verification/m10/generation-replay.csv)
 uses the same frontend with stricter code generation. Its rows measure
@@ -15,13 +16,13 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Implement the four now-rejected exit-139 paths before broadening
+1. Implement the three remaining rejected exit-139 paths before broadening
    language coverage. t_class_imp2 and t_class_hier_construction previously emitted
    dynamic_pointer_cast to interfaces absent from the C++ base graph.
    Trace implementsClause through all three frontend ports before adding
    adapters. t_class_new_this also involves an interface and copy
-   construction. t_class_new_typed emitted 0ULL for Cls::new and needs
-   constructor target identity and formal default arguments.
+   construction. Preserve typed_new and t_class_new_typed as controls.
+   Inspect Class_typespecs before selecting an implements representation.
 2. Repeat the 13 paired cases, 46 directed cases and integrated suites
    after corrections. Recheck the full release screen on major changes.
    Use [frontend issue 1](https://github.com/jeffadickson/velosim-frontend/issues/1)

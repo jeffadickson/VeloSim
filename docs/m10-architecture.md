@@ -130,3 +130,11 @@ serve as the destination. Keep the scope of the actual when computing the
 index and the scope of the source when resolving a constructor. Materialize
 the converted handle before storing to preserve the old value on failed
 casts. A later typed lvalue layer should replace this C++ string boundary.
+
+## Explicit constructor targets
+
+VSIM-M10-QUAL-018 separates the allocated type from the destination handle.
+Both new and a simple unique Class::new use construct_class, which checks
+the concrete base chain and reads each omitted literal from IoDecl.Expr.
+A flat name collision fails closed. A future resolved class identity should
+replace the name scan. Avoid looking up declaration defaults in caller scope.

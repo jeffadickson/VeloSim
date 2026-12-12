@@ -1,6 +1,11 @@
 # M10 checkpoint
 
-The latest [generation follow-up](../verification/m10/generation-replay.csv)
+The [constructor checkpoint](../verification/m10/constructor.json)
+restores t_class_new_typed. Of 758 replayed inputs, 614 generated and 144
+were rejected. The three remaining blocked crashes involve interfaces.
+All counts here are diagnostic and separate from the historical 1,112.
+
+The earlier [generation follow-up](../verification/m10/generation-replay.csv)
 covers the 758 attempted inputs. Unresolved methods and unavailable
 implicit class conversions now fail during generation. Four known crashes
 are blocked before execution. The affected semantics are still missing.

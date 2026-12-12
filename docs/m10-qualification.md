@@ -206,3 +206,15 @@ rerun simulation. Four negative checks failed against the earlier compiler
 and passed in the guard build. Focused LLVM coverage over compiler_codegen
 and nine generation cases measured 73.51% lines and 55.24% branches of
 cpp_codegen.cpp. No new fuzz campaign or full upstream simulation rerun.
+
+## VSIM-M10-QUAL-018
+
+Pair with frontend dd6cb40. Repeat compiler_binary and compiler_codegen
+with the release configuration above. Run the standalone constructor-sweep.sv
+from verification/m10 with velosim_cc --binary --top t --Mdir NEW in a fresh
+writable run directory and execute NEW/Vt under timeout 6. Expect sweep done.
+This checks each byte truncated to a four-bit argument and then a fresh
+default after every explicit call. Use the sanitizer command above on
+t_class_new_typed. In a private generated copy replace __sv_new(0x2aULL)
+with __sv_new(0ULL), recompile the host and require a stop at input.v line 25.
+See [constructor evidence](../verification/m10/constructor.json).

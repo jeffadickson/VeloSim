@@ -52,3 +52,11 @@ Its first diagnostics include 23 unresolved functions, 17 assignment targets,
 The 15 newly rejected generation cases include two previously printed
 markers. Review all newly rejected cases for supported alternatives as
 resolution improves. Keep the two inherited-class timeout reproducers.
+
+## Constructor follow-up
+
+One of four blocked exit-139 inputs, t_class_new_typed, required both an
+explicit allocation target and retained formal defaults. This medium
+complexity path now executes with a sanitizer and a killed zero mutation.
+The other three rejections still require interface identity and dispatch.
+Those are high complexity and have no new runtime credit.

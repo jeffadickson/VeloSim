@@ -49,3 +49,12 @@ non-class casts, unresolved handle fallbacks, delayed writes and output
 binding at side-effecting indices require additional negative tests.
 The nested inheritance fix is C++ only. See
 [frontend issue 1](https://github.com/jeffadickson/velosim-frontend/issues/1).
+
+## Constructor scope
+
+The two-state C++ backend handles simple unique class names and positional
+literal defaults. Nonliteral defaults, unresolved types and excess or missing
+required actuals produce diagnostics. Named arguments and interior holes
+are rejected in the C++ frontend. See [frontend issue 2](https://github.com/jeffadickson/velosim-frontend/issues/2).
+Implicit base constructor chaining, interface dispatch, complex specialization
+and four-state class behavior remain unqualified.
