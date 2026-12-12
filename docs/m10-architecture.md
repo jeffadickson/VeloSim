@@ -193,3 +193,17 @@ controls evaluate the required operands once and reuse lv_land, lv_lor
 and lv_cond. This protects the controlling value when a callback
 changes its source. The two-state generator continues to use C++
 logical and conditional expressions.
+
+## Failure handling at model boundaries
+
+The four-state compatibility generator reuses the display argument list
+for diagnostics. It strips the fatal finish number and passes the source
+location as raw data, preserving percent signs. $error marks the model
+failed and increments the context count without setting finish.
+
+A terminating task sets finish before throwing the generated InitialExit
+type. The same signal now unwinds nested calls to the constructor, eval
+or final boundary. A later eval returns immediately. The independent
+finalization guard permits a final call once after termination. The shared
+final emitter enables this catch only for four-state models. No global
+process exit or catch-all handler is needed in this path.

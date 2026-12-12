@@ -94,8 +94,8 @@ tracks missing class-key lowering in C# and Rust.
 
 ## Short-circuit follow-up
 
-The four-state compatibility path sets the abort flag for $fatal in
-lazy-trap.sv and exits 1, but omits the diagnostic text and location.
+Before f86b108 the four-state compatibility path set the abort flag for
+$fatal in lazy-trap.sv and exited 1 without text or location.
 Termination alone cannot qualify this case. The finite short-circuit
 checks do not establish ordering between side effects of two ambiguous
 arms. No portability or throughput claim follows from this run.
@@ -107,3 +107,12 @@ Both $stop runs exited 1 before continued. Only two-state printed the
 located diagnostic. Four-state rejected $error at generation with
 VSIM_UNSUPPORTED at error.sv:1:46. Two-state printed check_error,
 continued and exited 1. These probes do not qualify error handling.
+
+## Diagnostic scope after VSIM-M10-QUAL-024 and VSIM-M10-QUAL-025
+
+The startup and clocked contracts cover four-state compatibility mode.
+Compact output, full diagnostic formatting, VPI callbacks, malformed
+finish numbers and two-state clocked host survival remain unqualified.
+An omitted argument after the comma in $fatal(1, ) generated only the
+location. Icarus 12.0 also rendered a blank message. No equivalence claim
+covers empty arguments. The 1,112 historical contracts are still missing.

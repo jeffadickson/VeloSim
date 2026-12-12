@@ -1,5 +1,13 @@
 # M10 checkpoint
 
+[Task diagnostics and termination](../verification/m10/diagnostics.json)
+pair 88fb06d and e0d0316. Four-state compatibility output now includes
+failure text and location. Clocked termination returns to the host.
+The seven directed four-state cases passed on this pair. The earlier
+[46-case replay](../verification/m10/lazy-replay.json) completed on
+2a5dbfa with all input hashes and verdicts unchanged. Neither run
+establishes historical suite credit.
+
 [Short-circuit evidence](../verification/m10/lazy-logic.json) pairs
 2a5dbfa with e0d0316. The four-state backend now skips unselected calls.
 All 256 vector rows and 1,024 seeded nested rows matched Icarus 12.0.

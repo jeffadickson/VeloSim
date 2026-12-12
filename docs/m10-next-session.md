@@ -1,6 +1,8 @@
 # Continue M10
 
-Start with [short-circuit evidence](../verification/m10/lazy-logic.json)
+Start with [four-state failure evidence](../verification/m10/diagnostics.json)
+using 88fb06d and e0d0316. The [completed prior replay](../verification/m10/lazy-replay.json)
+has 46 unchanged verdicts. Previous [short-circuit evidence](../verification/m10/lazy-logic.json)
 using 2a5dbfa and e0d0316. The previous [numeric display evidence](../verification/m10/xz-output.json)
 used 55f1038 and e0d0316. Prior [map evidence](../verification/m10/map-equality.json).
 Pair f7f4937 with e0d0316. Previous [associative evidence](../verification/m10/associative.json).
@@ -21,18 +23,12 @@ use a fresh directory, copy the pinned same-name .v as input.v and invoke
 the exact two-state screen steps from Upstream.cs with --verilator-compat.
 Retain generated headers and run the sanitizer procedure in m10-qualification.md.
 
-Before starting another replay, collect the lazy46-* results under
-/tmp/m10dev1212 in Ubuntu-24.04. The run was active at the evidence
-cutoff. Require 46 unique rows, check CompilerHash against lazy-logic.json
-and compare InputHash and Verdict with compat-attempts.jsonl by ID.
-Record remaining results separately. Do not rerun over those directories.
-
 Immediate work in priority order
 
-1. Reproduce the missing four-state $fatal message in lazy-trap.sv.
-   Inspect system task lowering in cpp_codegen_4state.inc. Require
-   skipped=0, a located failure with the supplied message, exit 1 and
-   no unreachable output. Compare $stop and $error in both modes.
+1. Check the two-state clocked failure path in an isolated host. The
+   generated stop/fatal code still contains a process exit outside startup.
+   Extend the four-state context.cmake regression to detect host loss
+   and preserve cleanup. Keep the two generated Vt.h trees separate.
    Resume t_math_shortcircuit_dynsel with the nested map work. Preserve
    unsupported diagnostics for unimplemented conversions and separate
    two-state data from explicit four-state runs. Retain the map suite.

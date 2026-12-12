@@ -112,3 +112,13 @@ order. Equal truth tables alone cannot establish short-circuit behavior.
 | Nested dynamic elements in a map | One of five upstream probes | t_math_shortcircuit_dynsel | Preserve element shape through frontend, storage and member resolution, large | Generation rejects dict.size at line 14 |
 
 These counts are local to the probes. Historical eligible incidence is unknown.
+
+## Task failure handling
+
+| Defect | Measured scope | Reproducer | Repair and status |
+|---|---|---|---|
+| Four-state lowering ignored failure arguments and rejected $error | Three startup tasks | binary.cmake diag_fatal, diag_stop and diag_error | Small change reusing display and raw strings, verified f86b108 |
+| Startup-only unwind allowed fallthrough and repeated edges | One embedded host, four task variants | context.cmake edge.sv | Moderate change to generated model boundaries, verified 88fb06d |
+| Quoted include selected the two-state header in the new test | One integrated host build | compiler_context | Isolated host source and repeated full suite |
+
+Upstream incidence remains unknown.

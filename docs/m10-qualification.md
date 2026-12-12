@@ -332,3 +332,33 @@ LLVM_PROFILE_FILE=model.profraw, then use llvm-profdata-19 merge -sparse
 and llvm-cov-19 show on gen/Vt.h. Verify call and comparison counts,
 including the silent successful finish of t_math_cond_short_circuit.
 Generated model instrumentation measures executed C++ only.
+
+## Startup and clocked diagnostics
+
+For VSIM-M10-QUAL-024 and VSIM-M10-QUAL-025 use the configured Release
+build with the C++ frontend. In a Linux shell with BUILD pointing to it
+run the following checks.
+
+```bash
+set -eu
+test -d "$BUILD"
+timeout 1100 ninja -C "$BUILD" -j3 all vfe_cpp_tests
+timeout 90 "$BUILD/bin/vfe_cpp_tests"
+VELOSIM_CXX=clang++-19 timeout 500 ctest --test-dir "$BUILD" -j2 --output-on-failure
+```
+
+The compiler_binary test checks startup output and failure status. The
+compiler_context test checks two pulses and two final calls per task.
+The host and generated headers must be isolated by mode. Repeat in a
+directory containing % to check diagnostic path handling. Preserve
+stdout and stderr separately. To reproduce the startup counterexample
+use lazy-trap.sv with --binary --4state --top t and an unused --Mdir.
+Expect skipped=0, forbidden RHS and a located $fatal on line 4, exit 1.
+
+For the mutation check compile clock-host/edge.cpp with a private copy
+of edge/Vt.h beside it and -I pointing to the original generated edge
+directory for runtime headers. Use clang++-19 -std=c++20 -O0
+-fsanitize=address,undefined -fno-sanitize-recover=all. In separate
+copies remove the finished guard, restrict the termination throw to
+_in_initial, and remove recordError calls. Compare each exit and
+complete stdout to the unmodified host. See [evidence](../verification/m10/diagnostics.json).
