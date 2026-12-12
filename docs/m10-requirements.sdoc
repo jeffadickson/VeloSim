@@ -415,3 +415,16 @@ Diagnose unsupported index domains instead of substituting zero.
 Trace to cpp_codegen.cpp, array_index.sv, patterns.cmake and
 verification/m10/array-index.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-033
+STATUS: Draft
+TITLE: Automatic maps in sequential two-state blocks
+STATEMENT: >>>
+Create fresh storage and evaluate the initializer on every entry
+to a nonsuspending sequential block with explicit automatic maps.
+Leave static maps intact. Reject delay across the activation and
+nonblocking assignment to automatic maps. Trace to VFE-M10-INDEX-007,
+cpp_codegen.cpp, assoc_auto.sv, patterns.cmake and
+verification/m10/assoc-auto.json.
+<<<

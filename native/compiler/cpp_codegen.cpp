@@ -75,6 +75,7 @@ struct Arr {
     int64_t left = 0, right = 0; // declared range
     int64_t depth = 0;
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
+    bool block_map = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
     uint32_t key_width = 0; // Zero denotes a nonintegral or untyped index.
     bool key_signed = false;
@@ -833,10 +834,14 @@ protected:
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
-            if (!local && ref1(v, "Expr")) {
+            if (p->akind == 3 && v->get_field_bool("VpiAutomatic") && scope &&
+                (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin)) {
+                p->block_map = true;
+                p->init = ref1(v, "Expr");
+            } else if (!local && ref1(v, "Expr")) {
                 p->init = ref1(v, "Expr");
                 if (p->akind == 3 && v->get_field_bool("VpiAutomatic"))
-                    unsupported(v, "automatic associative declaration initializer");
+                    unsupported(v, "automatic associative declaration outside a sequential block");
                 else arr_inits_.emplace_back(p, scope);
             }
             else if (local && fn && (p->akind == 1 || p->akind == 2) && ref1(v, "Expr") && ref1(v, "Expr")->object_type() == OT::FuncCall) { p->init = ref1(v, "Expr"); fn->local_arr_inits.push_back(p); }
@@ -1387,7 +1392,7 @@ protected:
     std::string ov_expr_;
     std::string acc_arr(const Arr* a) const {
         if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
-        if (cur_cls_ && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
+        if (cur_cls_ && !a->block_map && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
     }
 
@@ -4495,6 +4500,7 @@ protected:
         }
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
+            if (la->block_map && !blocking) unsupported(lhs, "nonblocking assignment to automatic map");
             std::string ac = arr_expr_cpp(lhs);
             cur_scope_ = rscope;
             if (la->akind != 0) {
@@ -4695,6 +4701,7 @@ protected:
         if (lhs && lhs->object_type() == OT::BitSelect) {
             Ref b = base_of(lhs);
             if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls)) {
+                if (b.arr->block_map && !blocking) unsupported(lhs, "nonblocking assignment to automatic map");
                 Node* idx = ref1(lhs, "VpiIndex");
                 std::string ix = array_key(b.arr, idx);
                 cur_scope_ = rscope;
@@ -4748,6 +4755,9 @@ protected:
         cur_scope_ = save;
     }
 
+    // Stack-local maps cannot cross a suspended procedural activation.
+    unsigned active_block_maps_ = 0;
+
     // ---------------- statements ----------------
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
@@ -4756,9 +4766,22 @@ protected:
             case OT::NullStmt:
                 return;
             case OT::Begin:
-            case OT::NamedBegin:
+            case OT::NamedBegin: {
+                const auto outer_maps = active_block_maps_;
                 o += I + "{\n";
                 for (Node* bv : lst(s, "Variables")) {
+                    if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && it->second->block_map) {
+                        // C++ scope handles normal exit, continue, break and unwinding.
+                        Arr* map = it->second;
+                        ++active_block_maps_;
+                        o += I + "  " + map_storage(map) + " " + map->cpp + ";\n";
+                        Node* saved = cur_scope_;
+                        cur_scope_ = s;
+                        if (map->init && !emit_map_pattern(map, map->init, map->cpp, o, I + "  "))
+                            unsupported(map->init, "automatic map requires an assignment pattern");
+                        cur_scope_ = saved;
+                        continue;
+                    }
                     auto bit = sig_by_node_.find(bv);
                     if (bit == sig_by_node_.end() || !bit->second->blk_init) continue;
                     Sig* l = bit->second;
@@ -4773,8 +4796,10 @@ protected:
                     }
                 }
                 for (Node* c : lst(s, "Stmts")) gen_stmt(c, o, in + 1, comb);
+                active_block_maps_ = outer_maps;
                 o += I + "}\n";
                 return;
+            }
             case OT::IfStmt:
             case OT::IfElse: {
                 Node* c = ref1(s, "VpiCondition");
@@ -5131,6 +5156,10 @@ protected:
                 return;
             }
             case OT::DelayControl:
+                if (active_block_maps_) {
+                    unsupported(s, "delay across automatic map lifetime");
+                    return;
+                }
                 if (opts_.require_executable_timing) {
                     unsupported(s, "procedural delay");
                     return;
@@ -6538,7 +6567,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "  " + (s->vkind == 2 ? std::string("std::string ") + s->shadow + ";\n" : (stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n")));
         }
         for (auto& a : arrs_) {
-            if (a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // class member array, declared inside its struct
+            if (a->block_map || a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
             if (a->akind == 1) {
                 o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;

@@ -137,22 +137,26 @@ first missing 1
 123 45 1
 ]=])
 
-# VSIM-M10-QUAL-031. Automatic state needs a fresh map at each
-# block entry. Reject it until a procedural lifetime is implemented.
-file(WRITE "${root}/auto.sv" [=[
-module t;
-  initial repeat(2) begin
-    automatic int d[int] = '{1:3, default:4};
-    d[1]++;
-  end
-endmodule
+# VSIM-M10-QUAL-033. Reentry, continue, break and a static control.
+check_index_model(assoc_auto [=[
+0 0 17 0
+0 1 17 1
+0 2 17 2
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
-  --Mdir "${root}/automatic" "${root}/auto.sv"
-  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
-if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*auto.sv:3:[0-9]+ automatic associative declaration initializer")
-  message(FATAL_ERROR "Expected automatic lifetime rejection, received ${rc} [${err}]")
-endif()
+
+# A delayed or deferred write cannot outlive a stack-local map.
+function(reject_map_escape name stmt reason)
+  file(WRITE "${root}/${name}.sv"
+    "module t;\n  initial begin\n    automatic int d[int];\n    ${stmt}\n  end\nendmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+    --Mdir "${root}/${name}" "${root}/${name}.sv"
+    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:4:[0-9]+ ${reason}")
+    message(FATAL_ERROR "Expected ${name} lifetime rejection, received ${rc} [${err}]")
+  endif()
+endfunction()
+reject_map_escape(delay "#1 d[1]=2;" "delay across automatic map lifetime")
+reject_map_escape(nba "d[1] <= 3;" "nonblocking assignment to automatic map")
 
 # VSIM-M10-QUAL-032. The iterator and its position must remain distinct.
 check_index_model(array_index [=[
