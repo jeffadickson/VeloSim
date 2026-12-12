@@ -1670,6 +1670,7 @@ protected:
                 return nullptr;
             }
             case OT::MethodFuncCall: {
+                if (n->name() == "new") return scoped_constructor(n);
                 Cls* pc = infer_cls(ref1(n, "Prefix"));
                 if (pc) {
                     if (Fn* m = pc->find_method(n->name())) return m->ret_cls;
@@ -1960,6 +1961,57 @@ protected:
         return false;
     }
 
+    // Resolve only simple, unique class names. A same-named nested class
+    // cannot safely be selected by insertion order in the flat name map.
+    Cls* scoped_constructor(Node* call) {
+        Node* prefix = ref1(call, "Prefix");
+        if (!prefix || prefix->object_type() != OT::RefObj) return nullptr;
+        Cls* match = nullptr;
+        for (const auto& candidate : classes_) {
+            if (candidate->sv_name != prefix->name()) continue;
+            if (match) return nullptr;
+            match = candidate.get();
+        }
+        return match;
+    }
+
+    // Allocate the explicitly selected subtype even through a base handle.
+    // Literal defaults need no caller scope. Other defaults require binding
+    // in the declaration environment and must not capture caller locals.
+    std::string construct_class(Node* n, Cls* type, Cls* target) {
+        if (!type || (target && !class_assignable(type, target))) {
+            unsupported(n, "unresolved or incompatible constructor target");
+            return "nullptr";
+        }
+        Fn* ctor = nullptr;
+        for (Cls* c = type; c && !ctor; c = c->base) ctor = c->ctor;
+        auto args = lst(n, "Tf_call_args");
+        if (args.size() > (ctor ? ctor->params.size() : 0)) {
+            unsupported(n, "too many constructor arguments for " + type->sv_name);
+            return "nullptr";
+        }
+        std::string al;
+        for (size_t i = 0; ctor && i < ctor->params.size(); ++i) {
+            Sig* p = ctor->params[i];
+            Node* arg = i < args.size() ? args[i] : ref1(p->node, "Expr");
+            if (!arg || (i >= args.size() && arg->object_type() != OT::Constant)) {
+                unsupported(n, std::string(arg ? "nonliteral constructor default for " : "missing constructor argument for ") +
+                               type->sv_name + "." + p->node->name());
+                return "nullptr";
+            }
+            if (i) al += ", ";
+            if (p->vkind == 3) al += gen_cls_expr(arg, p->cls);
+            else if (p->vkind == 2) al += gen_str_expr(arg);
+            else {
+                SW a = self(arg);
+                uint32_t w = std::max(a.w, p->w);
+                al += fit(gen(arg, w, a.s), w, false, p->w);
+            }
+        }
+        return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_finit(); " +
+               (ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
+    }
+
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
         if (!n || is_null_node(n)) return "nullptr";
         switch (n->object_type()) {
@@ -2029,31 +2081,7 @@ protected:
             case OT::FuncCall: {
                 std::string fn = n->name();
                 auto args = lst(n, "Tf_call_args");
-                if (fn == "new" && expected_cls) {
-                    std::string al;
-                    Fn* _ctor = nullptr;
-                    for (Cls* _c = expected_cls; _c && !_ctor; _c = _c->base) _ctor = _c->ctor;
-                    if (_ctor) {
-                        for (size_t i = 0; i < _ctor->params.size(); ++i) {
-                            if (i) al += ", ";
-                            if (i < args.size()) {
-                                if (_ctor->params[i]->vkind == 3)
-                                    al += gen_cls_expr(args[i], _ctor->params[i]->cls);
-                                else if (_ctor->params[i]->vkind == 2)
-                                    al += gen_str_expr(args[i]);
-                                else {
-                                    SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, _ctor->params[i]->w);
-                                    al += fit(gen(args[i], W, a.s), W, false, _ctor->params[i]->w);
-                                }
-                            } else {
-                                al += _ctor->params[i]->vkind == 3 ? std::string("nullptr") : _ctor->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(_ctor->params[i]->w);
-                            }
-                        }
-                    }
-                    return "[&]{ auto _o = std::make_shared<" + expected_cls->cpp + ">(); _o->__sv_finit(); " +
-                           (_ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
-                }
+                if (fn == "new") return construct_class(n, expected_cls, expected_cls);
                 if (fn == "__copy_new__" && !args.empty()) {
                     Cls* sc = expected_cls ? expected_cls : infer_cls(args[0]);
                     if (sc) {
@@ -2080,6 +2108,7 @@ protected:
                 return "nullptr";
             }
             case OT::MethodFuncCall: {
+                if (n->name() == "new") return construct_class(n, scoped_constructor(n), expected_cls);
                 return gen_method_call_expr(n);
             }
             default:

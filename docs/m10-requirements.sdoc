@@ -222,3 +222,16 @@ source location or enclosing location of a synthesized call. Do not return
 a fabricated zero or null to a running simulation. Trace to cpp_codegen.cpp,
 compiler_tests.cpp and verification/m10/generation-replay.csv.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-018
+STATUS: Draft
+TITLE: Typed construction with literal defaults
+STATEMENT: >>>
+Construct the explicitly selected class through a compatible base handle.
+For positional arguments, an explicit value takes precedence over a
+formal default. Reject missing required inputs, excess arguments and
+unrelated classes with a source location. Trace to construct_class in
+cpp_codegen.cpp, typed_new in binary.cmake, incompatible_class_cast in
+compiler_tests.cpp and verification/m10/constructor.json.
+<<<

@@ -20,6 +20,26 @@ function(run_model id exit_code expected)
   endif()
 endfunction()
 
+# VSIM-M10-QUAL-018. Constructor selection is independent of handle type.
+build_model(typed_new [=[class Base;
+  int v;
+  function new(int x=3); v=x; endfunction
+endclass
+class Child extends Base;
+  function new(int x=42); v=x; endfunction
+endclass
+Base a,b,c;
+Child d;
+initial begin
+  a=Child::new;
+  b=Child::new(17);
+  c=new;
+  d=new;
+  $display("%0d %0d %0d %0d",a.v,b.v,c.v,d.v);
+  $finish;
+end]=])
+run_model(typed_new 0 "42 17 3 42\n")
+
 build_model(timed [=[initial begin
   if (!$test$plusargs("run")) $fatal;
   #2 $display("time=%0d", $time);
