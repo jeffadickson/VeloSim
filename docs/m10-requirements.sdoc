@@ -210,3 +210,15 @@ including append at the end of a queue. A failed dynamic cast must leave
 the destination intact. The task form must report failure. Trace to
 cpp_codegen.cpp, class_copyout.sv, binary.cmake and verification/m10/class-copyout.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-017
+STATUS: Draft
+TITLE: Reject unresolved method calls and class conversions
+STATEMENT: >>>
+Reject missing method implementations and implicit class conversions not
+represented in the generated model. Report VSIM_UNSUPPORTED with the
+source location or enclosing location of a synthesized call. Do not return
+a fabricated zero or null to a running simulation. Trace to cpp_codegen.cpp,
+compiler_tests.cpp and verification/m10/generation-replay.csv.
+<<<

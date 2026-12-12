@@ -186,3 +186,23 @@ failed function cast returns zero. Removing queue append in an isolated
 generated header breaks the first size check. The sanitizer reruns used
 the preceding procedure. Class array construction with a copy initializer
 and general out-of-range behavior are outside the verified subset.
+
+## Guard verification
+
+At the guard checkpoint the 16 Release CTests passed. A chained wrapper
+then failed its output setup check. The separate three-worker generation
+replay completed all 758 cases in fresh directories. There were 613
+successful generations and 145 rejections, with no generation timeout.
+See [per-ID groups](../verification/m10/generation-replay.csv). These are
+first-diagnostic groups, not a language-support score. Both prior hangs
+generated. Fifteen previously generating cases were rejected, including
+four previous runtime crashes and two previous markers. The nine focused
+marker cases produced byte-identical generated trees to the paired build.
+
+The paired 46-case run retained all earlier input hashes and verdicts.
+The guard build then regenerated all 46 using the recorded arguments and
+matched exit status, stderr and generated files. That comparison did not
+rerun simulation. Four negative checks failed against the earlier compiler
+and passed in the guard build. Focused LLVM coverage over compiler_codegen
+and nine generation cases measured 73.51% lines and 55.24% branches of
+cpp_codegen.cpp. No new fuzz campaign or full upstream simulation rerun.

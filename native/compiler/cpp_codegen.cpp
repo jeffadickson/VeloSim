@@ -393,8 +393,15 @@ protected:
     // Stable code and source coordinates let qualification distinguish an
     // unsupported operation from broken generated C++ or a runtime failure.
     void unsupported(Node* node, const std::string& feature) {
-        err("VSIM_UNSUPPORTED " + node->file + ":" + std::to_string(node->line_no) + ":" +
-            std::to_string(node->column_no) + " " + feature);
+        // Synthetic calls (for example the size query in foreach) may
+        // only carry a location on the enclosing source construct.
+        Node* loc = node;
+        for (unsigned depth = 0; loc && depth < 64 && (!loc->line_no || loc->file.empty()); ++depth)
+            loc = loc->parent;
+        if (!loc || !loc->line_no || loc->file.empty()) loc = top_node_;
+        const auto where = loc ? loc->file + ":" + std::to_string(loc->line_no) + ":" +
+            std::to_string(loc->column_no) : "<unknown>:0:0";
+        err("VSIM_UNSUPPORTED " + where + " " + feature);
     }
 
     // ---------------- registration ----------------
@@ -1943,6 +1950,16 @@ protected:
             ">(_source); if (_source && !_converted) return 0ULL; " + write + "return 1ULL; }()";
     }
 
+    // The C++ graph represents one concrete base chain. Silently returning
+    // null is not a valid implementation of an implicit interface conversion.
+    bool class_assignable(Cls* source, Cls* target) const {
+        for (size_t depth = 0; source && depth < classes_.size(); ++depth) {
+            if (source == target) return true;
+            source = source->base;
+        }
+        return false;
+    }
+
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
         if (!n || is_null_node(n)) return "nullptr";
         switch (n->object_type()) {
@@ -1955,10 +1972,7 @@ protected:
                     // An explicit class cast may preserve identity or widen
                     // to a base. A checked downcast belongs to $cast.
                     if (target && is_null_node(args[0])) return "nullptr";
-                    for (size_t depth = 0; target && source && depth < classes_.size(); ++depth) {
-                        if (source == target) return gen_cls_expr(args[0], target);
-                        source = source->base;
-                    }
+                    if (class_assignable(source, target)) return gen_cls_expr(args[0], target);
                     unsupported(n, "unresolved or incompatible static class cast");
                     return "nullptr";
                 }
@@ -1975,7 +1989,10 @@ protected:
             }
             case OT::RefObj: {
                 if (n->name() == "this" || n->name() == "super") {
-                    if (!cur_cls_) return "nullptr";
+                    if (!cur_cls_ || (expected_cls && !class_assignable(cur_cls_, expected_cls))) {
+                        unsupported(n, "unresolved implicit class conversion from " + n->name());
+                        return "nullptr";
+                    }
                     if (expected_cls && expected_cls != cur_cls_)
                         return "std::dynamic_pointer_cast<" + expected_cls->cpp + ">(this->shared_from_this())";
                     return "std::dynamic_pointer_cast<" + cur_cls_->cpp + ">(this->shared_from_this())";
@@ -1983,6 +2000,11 @@ protected:
                 Ref r = resolve_ref(n);
                 if (r.sig) {
                     std::string acc = (cur_cls_ && !r.sig->local) ? ("_g_top->" + r.sig->cpp) : r.sig->cpp;
+                    if (expected_cls && r.sig->cls && !class_assignable(r.sig->cls, expected_cls)) {
+                        unsupported(n, "unresolved implicit class conversion from " + r.sig->cls->sv_name +
+                                       " to " + expected_cls->sv_name);
+                        return "nullptr";
+                    }
                     if (expected_cls && r.sig->cls && r.sig->cls != expected_cls)
                         return "std::dynamic_pointer_cast<" + expected_cls->cpp + ">(" + acc + ")";
                     return acc;
@@ -2372,6 +2394,7 @@ protected:
                 }
             }
         }
+        unsupported(n, "unresolved method " + mname);
         return "0ULL";
     }
 

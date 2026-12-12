@@ -39,3 +39,13 @@ external interruption and reliable OOM attribution need platform evidence.
 Exit 137 alone cannot establish an OOM. The earlier blind campaign's timeout
 inputs need a deterministic frontend progress test. No claim of complete
 Windows native, managed solution, upstream, performance or IEEE coverage.
+
+## Release screen follow-up
+
+Four generated executables exited 139 in the paired checkpoint. The subsequent guard rejects these inputs at generation.
+Do not rely on class interface conversions or scoped constructor creation.
+The focused sanitizer failures include null method calls. Unchecked
+non-class casts, unresolved handle fallbacks, delayed writes and output
+binding at side-effecting indices require additional negative tests.
+The nested inheritance fix is C++ only. See
+[frontend issue 1](https://github.com/jeffadickson/velosim-frontend/issues/1).

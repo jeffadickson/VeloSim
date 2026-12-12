@@ -230,6 +230,20 @@ void incompatible_class_cast() {
     auto r = emit_text("class A; endclass class B; endclass module t; A a; B b; initial a = A'(b); endmodule", "t");
     CHECK(!r.ok() && !r.errors.empty() && contains(r.errors.front(), "VSIM_UNSUPPORTED test.sv:1:"),
           "an unrelated static class cast must not silently produce null");
+    // These legal constructs still need adapters. Until then a diagnostic
+    // must stop emission before a zero placeholder can reach a dereference.
+    for (const auto& source : {
+        "interface class I; pure virtual function int f(); endclass "
+        "class C implements I; virtual function int f(); return 1; endfunction endclass "
+        "module t; C c; I i; initial begin c=new; i=c; end endmodule",
+        "module t; class B; endclass class C extends B; endclass B b; initial b=C::new; endmodule",
+        "module t; int d[int]; int key; initial if (d.next(key)) $stop; endmodule"
+    }) {
+        auto unsupported = emit_text(source, "t");
+        CHECK(!unsupported.ok() && unsupported.header_source.empty() && !unsupported.errors.empty() &&
+              contains(unsupported.errors.front(), "VSIM_UNSUPPORTED test.sv:1:"),
+              "missing interface conversion or scoped constructor must reject generation with a location");
+    }
 }
 
 void sva_assertions() {

@@ -1,17 +1,42 @@
 # Continue M10
 
-Read the [force chain follow-up](../verification/m10/force-chain.json) after [step 10](m10-compatibility.md) and the
-[latest checkpoint](../verification/m10/compat-checkpoint.json).
-Benchmark two-state throughput on pipelined arithmetic, wide data paths,
-memory and event-heavy designs with independent output checks. Compare
-the same Verilator release and build flags per run, then repeat on the
-newer compatibility target. Keep four-state fidelity a separate gate.
+Start at the verified development tips. The guard commit follows the
+[paired release evidence](../verification/m10/paired-release.json).
+The [generation follow-up](../verification/m10/generation-replay.csv)
+uses the same frontend with stricter code generation. Its rows measure
+generation only. Do not combine them with the earlier runtime counts.
+For baseline reproduction use [paired release evidence](../verification/m10/paired-release.json)
+and the [diagnostic baseline](m10-upstream.md). Compiler adeb51e and C++
+frontend f0b12f7 are the tested sources. The release screen predates the
+fixes. Preserve the 4,068 rows as first attempts. For each focused rerun,
+use a fresh directory, copy the pinned same-name .v as input.v and invoke
+the exact two-state screen steps from Upstream.cs with --verilator-compat.
+Retain generated headers and run the sanitizer procedure in m10-qualification.md.
+
+Immediate work in priority order
+
+1. Implement the four now-rejected exit-139 paths before broadening
+   language coverage. t_class_imp2 and t_class_hier_construction previously emitted
+   dynamic_pointer_cast to interfaces absent from the C++ base graph.
+   Trace implementsClause through all three frontend ports before adding
+   adapters. t_class_new_this also involves an interface and copy
+   construction. t_class_new_typed emitted 0ULL for Cls::new and needs
+   constructor target identity and formal default arguments.
+2. Repeat the 13 paired cases, 46 directed cases and integrated suites
+   after corrections. Recheck the full release screen on major changes.
+   Use [frontend issue 1](https://github.com/jeffadickson/velosim-frontend/issues/1)
+   for deferred C# and Rust nested inheritance parity.
+3. Preserve earlier [compatibility](m10-compatibility.md) and
+   [force chain](../verification/m10/force-chain.json) evidence. The
+   feedback and RAM pipeline benchmarks cover two specific workloads.
+   Add wide data and sparse events, and repeat with newer Verilator.
+   Keep four-state fidelity separate from two-state throughput.
 
 Resume the two codex/m10-completion branches. Verify remote tips, local
 status and the compatibility manifest. Preserve all other checkouts and
 the r53 audit. Read the frontend AGENTS.md for three-port parity.
 
-1. Follow m10-qualification.md in a fresh build. Start with 14 native
+1. Follow m10-qualification.md in a fresh build. Start with 16 native
    CTests and 46 directed probes. Keep both simulation modes explicit.
 2. Prioritize independent semantic tests and negative controls. Use
    [upstream examples](m10-upstream.md) for focused comparisons. The two

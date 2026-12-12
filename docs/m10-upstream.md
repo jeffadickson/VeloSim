@@ -189,3 +189,30 @@ tool passed 56 NUnit tests with Coverlet lines 310/443 and branches
 fa408f77478686aa9b935c260d12f7effa78a738788534385c16d754562e6fca.
 The summary tool SHA256 was
 3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab.
+
+### Follow-up diagnostics
+
+At adeb51e with frontend f0b12f7 the two former generation timeouts,
+six previous crashes and one compilation failure reached markers in
+isolated [replays](../verification/m10/paired-release.json). Four
+remaining class conversions or constructors still crashed on that pair.
+
+The subsequent guard rejects those operations. To reproduce the
+[generation-only replay](../verification/m10/generation-replay.csv),
+select the 758 rows with nonempty stage in release-5050.csv. For each,
+use a fresh directory under an existing private output parent and
+copy the matching pinned .v as input.v. Run from that directory with
+an absolute compiler path.
+
+```bash
+test -x "$CC_MODEL" && test -f input.v && test ! -e gen &&
+  timeout 30 "$CC_MODEL" --cc --verilator-compat --threads 1 --top t --Mdir gen input.v
+```
+
+An additional rejection is not necessarily a lost valid simulation.
+Two previously marked designs exercised fallback paths. In t_foreach_nested
+the generated loop tested an unsigned index against a constant zero bound.
+In t_math_shortcircuit_assocsel the result of dict.next was a literal zero.
+The former skips required work. The latter could agree by accident on the
+empty dictionary. Neither marker established method support. Keep the
+original observations and follow-up results separate.

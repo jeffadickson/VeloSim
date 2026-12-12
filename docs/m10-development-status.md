@@ -1,5 +1,30 @@
 # M10 checkpoint
 
+The latest [generation follow-up](../verification/m10/generation-replay.csv)
+covers the 758 attempted inputs. Unresolved methods and unavailable
+implicit class conversions now fail during generation. Four known crashes
+are blocked before execution. The affected semantics are still missing.
+
+The [paired compiler and frontend checkpoint](../verification/m10/paired-release.json)
+supersedes the build references below. Milestone 10 remains open. The
+[release screen](m10-upstream.md) accounts for 4,068 driver files in
+v5.050. It does not recover the original 1,112-case list.
+
+| Completion phase | Evidence and outstanding gate |
+|---|---|
+| 1. Acceptance integrity | Wrong artifact, phase and exit controls reject bad records. Audit remaining silent fallbacks. |
+| 2. Upstream suite | All driver IDs recorded, 758 diagnostic attempts. Custom adapters and original contracts missing. |
+| 3. Resolution | Shared class storage for assignments and copy-out. Unified typed expressions incomplete. |
+| 4. Arithmetic | Signed limits and 129-bit counting tested. Width and conversion families remain. |
+| 5. Hierarchy | Nested class identities preserved in C++. Interface inheritance and port parity open. |
+| 6. Scheduling | Acyclic live forces and startup tests pass. Dynamic timing and two force disagreements open. |
+| 7. Four-state | Four-symbol counting verified on 4,096 vectors. Broader operators and processes open. |
+| 8. Verification features | Six prior class crashes now reach markers. Four unsupported paths and constrained randomization open. |
+| 9. Performance | Checked feedback and RAM pipeline measurements only. Expand design mix and reference versions. |
+| 10. Release | No historical qualification credit. Two full clean reproductions still required. |
+
+## Earlier compatibility checkpoint
+
 The [ten compatibility steps](m10-compatibility.md) completed on the
 [paired revisions](../verification/m10/compat-checkpoint.json). All 14
 CTests passed. The 46 directed outcomes were unchanged, including two

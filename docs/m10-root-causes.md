@@ -35,3 +35,20 @@ shared cause. The 1,112 historical cases are still unclassified.
 | Unresolved function, assignment, select or reference | 70 | Unify typed lookup before expression emission | high |
 | Unsupported hierarchy or member access | 21 | Check nested storage and type identity | high |
 | Generated C++ rejects fixed array reductions | 1 | Request sequence helpers for fixed array method calls in both syntactic forms | low |
+
+## Follow-up to the diagnostic baseline
+
+The [paired run](../verification/m10/paired-release.json) replays 13 sources
+at the new revisions. The baseline remains immutable. Two inheritance
+timeouts are traced to reuse of an inherited same-name nested type.
+Of the ten exit-139 cases, six now reach markers after class storage,
+cast and conditional fixes. Four crash paths remain. The fixed-array
+reduction reproducer also reaches its marker. Marker-only outcomes stay
+outside qualification. See m10-next-session.md for the next investigations.
+
+The guard follow-up rejects the four remaining crash paths with coordinates.
+Its first diagnostics include 23 unresolved functions, 17 assignment targets,
+16 selects and 14 references. Prioritize shared lookup for these 70 cases.
+The 15 newly rejected generation cases include two previously printed
+markers. Review all newly rejected cases for supported alternatives as
+resolution improves. Keep the two inherited-class timeout reproducers.
