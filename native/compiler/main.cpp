@@ -74,7 +74,8 @@ void usage() {
                  "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
-                 "  Verilator warning/timing/x-assign options are accepted and ignored.\n";
+                 "  --timing supports literal two-state initial delays; --no-timing rejects delays.\n"
+                 "  Verilator warning and x-assign options are accepted and ignored.\n";
 }
 
 // ---- argument expansion (-f / -F file lists) ----
@@ -215,6 +216,7 @@ int main(int argc, char** argv) {
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
     bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
+    bool allow_delays = true;
     uint32_t threads = 1;
     int opt_level = 2;
     LanguageVersion lang = LanguageVersion::V1800_2017;
@@ -293,10 +295,15 @@ int main(int argc, char** argv) {
             if (lv) lang = *lv;
             else if (a == "--std") { std::cerr << "error: unsupported --std\n"; return 2; }
         }
-        else if (a == "--timescale" || a == "--timescale-override" || a == "--x-assign" || a == "--x-initial" || a == "--x-initial-edge" ||
+        else if (a == "--timescale" || a == "--timescale-override") {
+            std::cerr << "VSIM_UNSUPPORTED " << a << " use a source timescale directive\n";
+            return 2;
+        }
+        else if (a == "--x-assign" || a == "--x-initial" || a == "--x-initial-edge" ||
                  a == "--max-num-width" || a == "--converge-limit" || a == "--unroll-count" || a == "--unroll-stmts" || a == "-y" || a == "-v" ||
                  a == "--exe-name" || a == "--error-limit" || a == "--output-split" || a == "--output-split-cfuncs") need(i, a.c_str());
-        else if (a == "--timing" || a == "--no-timing" || a == "--assert" || a == "--no-assert" || a == "--coverage" || a == "--stats" || a == "--main" ||
+        else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
+        else if (a == "--assert" || a == "--no-assert" || a == "--coverage" || a == "--stats" || a == "--main" ||
                  a == "--binary" || a == "--autoflush" || a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
         else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
         else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
@@ -385,6 +392,22 @@ int main(int argc, char** argv) {
     eopt.emit_vpi = vpi;
     eopt.four_state = four_state;
     eopt.require_executable_timing = true;
+    eopt.allow_delays = allow_delays;
+    // The parser records the preprocessor default separately from explicit
+    // module declarations. Do not guess a conversion across conflicting units.
+    const auto exponent = [](vfe::numeric::TimeScaleValue value) {
+        using Magnitude = vfe::numeric::TimeScaleMagnitude;
+        const int digits = value.magnitude == Magnitude::Hundred ? 2 : value.magnitude == Magnitude::Ten ? 1 : 0;
+        return digits - 3 * static_cast<int>(value.unit);
+    };
+    for (const auto& tree : trees) {
+        const auto& scale = tree.metadata().default_time_scale;
+        if (scale != trees.front().metadata().default_time_scale) eopt.uniform_timescale = false;
+        if (scale) {
+            eopt.time_unit_exponent = exponent(scale->base);
+            eopt.time_precision_exponent = exponent(scale->precision);
+        }
+    }
     eopt.emit_trace = trace;
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);

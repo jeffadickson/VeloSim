@@ -527,14 +527,16 @@ void qualification_boundaries() {
     opts.require_executable_timing = true;
     for (bool four : {false, true}) {
         opts.four_state = four;
-        for (const char* body : {"#1 $finish;", "$not_a_real_system_task();"}) {
-            auto r = emit_text(std::string("module top; initial ") + body + " endmodule", "top", opts);
+        for (const char* body : {"#d $finish;", "$not_a_real_system_task();"}) {
+            auto r = emit_text(std::string("module top; int d; initial ") + body + " endmodule", "top", opts);
             CHECK(!r.ok(), "unsupported operation must fail");
             CHECK(!r.errors.empty() && contains(r.errors.front(), "VSIM_UNSUPPORTED test.sv:1:"),
                   "diagnostic identifies the unsupported source operation");
         }
     }
     opts.four_state = false;
+    auto timed = emit_text("module top; initial #1 $finish; endmodule", "top", opts);
+    CHECK(timed.ok() && contains(timed.header_source, "1000ULL"), "literal delay has a precision tick deadline");
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
     CHECK(!random.ok(), "never manufacture randomization success");

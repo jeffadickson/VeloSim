@@ -25,6 +25,11 @@ struct EmitOptions {
     /// Require an executable schedule. The CLI always enables this check.
     /// Legacy structural emission can still inspect models with delay nodes.
     bool require_executable_timing = false;
+    /// Decimal seconds per source unit and host tick for one uniform design.
+    int time_unit_exponent = -9;
+    int time_precision_exponent = -12;
+    bool uniform_timescale = true;
+    bool allow_delays = true;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
 };

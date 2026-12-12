@@ -32,7 +32,7 @@ internal static class Program
     }
 }
 
-internal sealed record Probe(string Id, string File, string Mode, Contract Expected, string Issue, bool Reference = true, string[]? Flags = null, string SourceHash = "", string DriverHash = "");
+internal sealed record Probe(string Id, string File, string Mode, Contract Expected, string Issue, bool Reference = true, string[]? Flags = null, string SourceHash = "", string DriverHash = "", string Timescale = "1ns/1ps");
 internal sealed record Phase(string Name, string[] Command, double DurationMs, int ExitCode, bool Timeout, string Stdout, string Stderr, string StdoutHash, string StderrHash,
     long? SampledPeakWorkingSetBytes = null);
 internal sealed record Attempt(string Id, string Variant, string RunId, string InputHash, string CompilerHash, string CxxHash, string ToolHash,
@@ -185,7 +185,7 @@ internal static class Runner
             if (!accepted) failed++;
             var artifactHash = buildOk ? Files.Hash(Path.Combine(dir, "model")) : "";
             var record = new Attempt(p.Id, p.Mode, Path.GetFileName(output), inputHash, compilerHash, cxxHash, toolHash, p.Mode, 0,
-                "top", "1ns/1ps (source)", [], [], phases.ToArray(), p.Id + "/model", artifactHash, p.Expected, observed,
+                "top", p.Timescale, [], [], phases.ToArray(), p.Id + "/model", artifactHash, p.Expected, observed,
                 "unavailable", Evidence.Verdict(p.Expected, observed), "direct-observation", p.Issue.Length == 0 ? [] : [p.Issue],
                 p.DriverHash, manifestHash, Directory.Exists(Path.Combine(dir, "gen")) ? Directory.EnumerateFiles(Path.Combine(dir, "gen"))
                     .ToDictionary(f => "gen/" + Path.GetFileName(f), Files.Hash, StringComparer.Ordinal) : []);
@@ -226,6 +226,8 @@ internal static class Evidence
         foreach (var a in attempts)
         {
             var p = probes[a.Id];
+            if (a.Timescale != p.Timescale || a.Seed != 0 || a.Top != "top" || a.Variant != p.Mode)
+                throw new InvalidDataException("Replay metadata contradicts the selected probe");
             var dir = Files.Contained(rawRoot, a.Id);
             var sourceHash = p.SourceHash.Length == 0 ? Files.Hash(Files.Contained(Path.GetDirectoryName(Path.GetFullPath(manifestPath))!, p.File)) : p.SourceHash;
             if (a.Expected != p.Expected || a.Mode != p.Mode || a.InputHash != sourceHash || a.InputHash != Files.Hash(Path.Combine(dir, "input.sv"))) throw new InvalidDataException("Contract/input mismatch");

@@ -41,3 +41,16 @@ final blocks once. Preserve signed member types through storage lowering.
 Trace to the frontend elaborator, cpp_codegen.cpp, frontend round-trip and
 compiler tests and the assert_class, finish and struct_array probes.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-005
+STATUS: Draft
+TITLE: Timed startup and observations
+STATEMENT: >>>
+For supported two-state initial processes, resume at the exact precision
+tick, drain inactive work before NBA updates and preserve pending bits.
+Return integer time in source units and display default numeric time in
+precision ticks. Reject unsupported timing configurations. Trace to
+cpp_codegen.cpp, main.cpp, velosim_verilated.hpp, compiler_tests.cpp and
+the regions, units and mixed_nba probes under tools/M10Qualification.
+<<<

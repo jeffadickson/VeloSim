@@ -1,0 +1,3 @@
+[
+  {"id":"regions","file":"regions.sv","mode":"2state","expected":{"kind":"positive","stdout":"inactive=7\nfirst=9 at=1000\nsecond=9 at=2000\nlater=9 at=3000\n","stderr":"","exitCode":0,"description":"The inactive region precedes NBA commit. Two processes resume at different precision ticks."},"issue":"F05"}
+]

@@ -44,6 +44,11 @@ public class EvidenceTests
     }
     private void Save(Attempt a) => File.WriteAllText(records, JsonSerializer.Serialize(a) + "\n");
     [Test] public void GoodEvidenceProducesSummary() => Assert.That(Evidence.Check(manifest, records, root), Is.Zero);
+    [Test] public void RejectChangedTimeUnits()
+    {
+        Save(good with { Timescale = "10ns/100ps" });
+        Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
+    }
     [TestCase("input.sv")][TestCase("model")][TestCase("run.stdout")][TestCase("run.stderr")][TestCase("driver.cpp")]
     public void CorruptedArtifactRejected(string file)
     {

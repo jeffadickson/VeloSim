@@ -419,7 +419,12 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
     else if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
     return r;
 }
-inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0) {
+// Round integer time to the nearest source unit without overflowing at the
+// upper end of the host tick range. Generated scales are positive powers of ten.
+inline uint64_t sv_time_units(uint64_t ticks, uint64_t scale) {
+    return ticks / scale + (ticks % scale >= (scale + 1) / 2);
+}
+inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
     std::vector<FmtArg> args(list);
     std::string out;
     size_t i = 0;
@@ -451,7 +456,12 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                 case 'p': case 'd': case 'u': case 'x': case 'b': case 'o':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
                     break;
-                case 't': { if (sv_timefmt().set) { out += sv_fmt_time(a.k == FmtArg::S ? now : a.u, minw ? 0 : (width > 0 ? width : -1)); break; } FmtArg t = FmtArg::u64(a.k == FmtArg::S ? now : a.u, 64, false); out += fmt_digits(t, 'd', true, 0); break; }
+                case 't': {
+                    const uint64_t ticks = a.k == FmtArg::S ? now : a.u * scale;
+                    if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
+                    else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', true, 0);
+                    break;
+                }
                 case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xff)); break;
                 case 's':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s);
@@ -470,8 +480,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
     if (nl) out += '\n';
     return out;
 }
-inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0) {
-    const std::string out = sv_print_s(nl, radix, list, now);
+inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
+    const std::string out = sv_print_s(nl, radix, list, now, scale);
     std::fwrite(out.data(), 1, out.size(), stdout);
 }
 

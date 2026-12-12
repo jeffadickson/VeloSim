@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -3329,10 +3330,12 @@ protected:
                     }
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
                         if (!compat()) return std::string("0ULL");
-                        if (fnm == "$realtime") // IEEE 1800 20.3.3: the same time as a real
-                            return std::string("std::bit_cast<uint64_t>(static_cast<double>(") + (cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)") + "))";
-                        return cur_cls_ ? std::string("(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)")
-                                        : std::string("(_ctx ? _ctx->time() : 0ULL)");
+                        const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
+                        const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
+                        const std::string scale = std::to_string(ticks_per_unit()) + "ULL";
+                        if (fnm == "$realtime")
+                            return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
+                        return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
                     }
                     if (fnm == "$onehot" || fnm == "$onehot0" || fnm == "$countones" || fnm == "$isunknown" || fnm == "$clog2" || fnm == "$bits" ||
                         fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed") {
@@ -5035,7 +5038,7 @@ protected:
         std::string pre;
         std::string list = gen_fmt_list(args, first, &pre, I);
         const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
-        return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, " + ctx_t + ");\n" + I + "}\n";
+        return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, " + ctx_t + ", " + std::to_string(ticks_per_unit()) + "ULL);\n" + I + "}\n";
     }
 
     // ---------------- SVA (concurrent assertions) ----------------
@@ -5323,8 +5326,13 @@ protected:
                     it.code += "      }\n";
                 } else gen_stmt(it.body, it.code, 2, false);
                 break;
-            case IK::Final:
             case IK::Initial:
+                if (opts_.require_executable_timing && compat() && it.lscope == top_node_) {
+                    lower_startup(it);
+                    break;
+                }
+                [[fallthrough]];
+            case IK::Final:
                 gen_stmt(it.body, it.code, 2, false);
                 break;
         }
@@ -5332,11 +5340,104 @@ protected:
     }
 
     void gen_all() {
+        startup_.clear();
+        has_delay_ = false;
         for (auto& p : parts_) {
             p.edge_code.clear();
             p.edge_ids.clear();
         }
         for (auto& it : items_) gen_item(*it);
+        if (has_delay_) {
+            if (!opts_.allow_delays || !opts_.uniform_timescale)
+                unsupported(top_node_, "disabled timing or mixed source timescales");
+            if (opts_.threads != 1 || vpi() || res_.stats.seq_procs != 0)
+                unsupported(top_node_, "timed startup with workers, VPI or edge processes");
+            if (any_force_) unsupported(top_node_, "timed force/release");
+        }
+    }
+
+    // Straight-line initial blocks have statically known resume points. Group
+    // statements by precision tick and inactive iteration at compile time.
+    // Runtime-dependent branches and calls retain the ordinary rejection path.
+    using StartupSlot = std::pair<uint64_t, size_t>;
+    std::map<StartupSlot, std::string> startup_;
+    bool has_delay_ = false;
+
+    uint64_t ticks_per_unit() const {
+        uint64_t scale = 1;
+        for (int exponent = top_tprec_; exponent < top_tunit_; ++exponent) scale *= 10;
+        return scale;
+    }
+
+    bool advance_startup(Node* delay, StartupSlot& slot) {
+        std::string text = delay->get_field_string("VpiDelay");
+        if (text.empty() || text.front() != '#') return false;
+        const char* end = text.data() + text.size();
+        uint64_t ticks = 0;
+        auto parsed = std::from_chars(text.data() + 1, end, ticks);
+        if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+        if (ticks == 0) {
+            ++slot.second;
+            return true;
+        }
+        const uint64_t scale = ticks_per_unit();
+        if (ticks > UINT64_MAX / scale) return false;
+        ticks *= scale;
+        // UINT64_MAX is the host API's no-deadline sentinel.
+        if (ticks >= UINT64_MAX - slot.first) return false;
+        slot = {slot.first + ticks, 0};
+        return true;
+    }
+
+    void lower_startup(Item& it) {
+        StartupSlot slot{};
+        auto append = [&](Node* stmt) {
+            while (stmt && stmt->object_type() == OT::DelayControl) {
+                has_delay_ = true;
+                if (!advance_startup(stmt, slot)) {
+                    unsupported(stmt, "nonliteral or overflowing procedural delay");
+                    return;
+                }
+                stmt = ref1(stmt, "Stmt");
+            }
+            std::string body;
+            gen_stmt(stmt, body, 3, false);
+            if (slot == StartupSlot{}) it.code += body;
+            else startup_[slot] += "      {\n" + body + "      }\n";
+        };
+        if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
+            for (Node* stmt : lst(it.body, "Stmts")) append(stmt);
+        } else append(it.body);
+    }
+
+    // Drain inactive work before committing sampled assignments. Deadline
+    // checks prevent a host from silently executing a skipped slot late.
+    std::string startup_members() const {
+        std::string code = "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
+        uint64_t previous = 0;
+        for (const auto& [key, body] : startup_) {
+            if (key.first != previous) code += ", " + std::to_string(key.first) + "ULL";
+            previous = key.first;
+        }
+        code += ", ~0ULL};\n  bool eventsPending() const { return !_finished && _deadlines[_slot] != ~0ULL; }\n"
+                "  uint64_t nextTimeSlot() const { return eventsPending() ? _deadlines[_slot] : ~0ULL; }\n"
+                "  void resume_initial() {\n    if (!eventsPending() || _ctx->time() < nextTimeSlot()) return;\n"
+                "    if (_ctx->time() != nextTimeSlot()) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
+                "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
+                "    snap0();\n    _in_initial = true;\n    try {\n    switch (_slot++) {\n    case 0: {\n";
+        for (const auto& item : items_)
+            if (item->k == IK::Initial) code += "    {\n" + item->code + "    }\n";
+        unsigned index = 0;
+        previous = 0;
+        for (const auto& [key, body] : startup_) {
+            if (key.first != previous) {
+                code += "    break; }\n    case " + std::to_string(++index) + ": {\n";
+                previous = key.first;
+            } else code += "      eval_comb0();\n";
+            code += body;
+        }
+        return code + "    break; }\n    }\n    } catch (const InitialExit&) {}\n"
+                      "    _in_initial = false;\n    if (!_finished) { commit0(); eval_comb0(); }\n  }\n";
     }
 
     // Initial calls may nest through functions and class methods. Unwind only
@@ -5988,7 +6089,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
-        o += initial_code();
+        o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    init_static();\n";
         o += sva_init_;
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
@@ -6059,7 +6160,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") + (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
-            o += "  void eval() { " + vsync + "eval_p0(); " + std::string(uses_post_ ? "vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL); " : "") + "}\n";
+            o += "  void eval() { " + vsync + (has_delay_ ? "resume_initial(); " : "") + "eval_p0(); " + std::string(uses_post_ ? "vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL); " : "") + "}\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
             res_.stats.worker_threads = T;
@@ -6111,8 +6212,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
-        o += "  bool eventsPending() const { return false; }\n";
-        o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        if (has_delay_) o += startup_members();
+        else {
+            o += "  bool eventsPending() const { return false; }\n";
+            o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        }
         o += "  void eval_step() { eval(); }\n";
         if (!vpi()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
@@ -6292,8 +6396,14 @@ EmitResult Gen::run() {
         err("no top module in the elaborated design");
         return std::move(res_);
     }
+    top_tunit_ = opts_.time_unit_exponent;
+    top_tprec_ = opts_.time_precision_exponent;
     if (const int64_t tu = top->get_field_int("VpiTimeUnit"); tu != 0) top_tunit_ = static_cast<int>(tu);
     if (const int64_t tp = top->get_field_int("VpiTimePrecision"); tp != 0) top_tprec_ = static_cast<int>(tp);
+    if (top_tprec_ < -15 || top_tunit_ > 2 || top_tprec_ > top_tunit_) {
+        unsupported(top, "invalid timing exponents");
+        return std::move(res_);
+    }
     {
         std::string dn = top->def_name();
         if (dn.empty()) dn = top->name();

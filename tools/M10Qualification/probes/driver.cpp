@@ -20,7 +20,16 @@ int main(int argc, char** argv) {
     Vtop model(&context);
     for (unsigned tick = 0; tick != 16 && !context.gotFinish(); ++tick) {
         model.eval();
-        context.timeInc(1);
+        // A timed model advertises its next deadline in precision ticks.
+        // Keep the evaluation budget independent of physical time.
+        if (model.eventsPending()) {
+            const auto next = model.nextTimeSlot();
+            if (next <= context.time()) {
+                std::fputs("NONADVANCING_MODEL_DEADLINE\n", stderr);
+                return 125;
+            }
+            context.time(next);
+        } else context.timeInc(1);
     }
     if (!context.gotFinish()) {
         std::fputs("AUDIT_EVAL_BUDGET_EXHAUSTED\n", stderr);
