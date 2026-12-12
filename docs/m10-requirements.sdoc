@@ -102,3 +102,23 @@ without a source directive. Preserve explicit source timing. Reject invalid
 scales and unsupported overrides. Trace to native/compiler/main.cpp,
 tests/native/timescale.cmake and verification/m10/timescale.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-COMPAT-001
+STATUS: Draft
+TITLE: Verilator-compatible native execution
+STATEMENT: >>>
+Exercise generated main and binary builds, explicit host error and assertion
+controls, time defaults and fresh artifact selection. Trace to main.cpp,
+cpp_codegen.cpp, velosim_verilated.hpp and docs/m10-compatibility.md.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-COMPAT-002
+STATUS: Draft
+TITLE: Independent operator and scheduling checks
+STATEMENT: >>>
+Verify signed boundaries, four-state logic and force dependencies separately
+from throughput measurements. Trace to native/compiler, tests/native and
+docs/m10-compatibility.md. Preserve both simulation modes.
+<<<

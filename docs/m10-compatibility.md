@@ -1,0 +1,31 @@
+# Verilator compatibility checkpoints
+
+Scope is the native compiler and generated host. Preserve the previous
+46 directed contracts, separate upstream evidence, and never credit a
+marker alone. Use independent expected values and failing controls.
+Frontend 985acc6160fc0a0efcfd9ae5b320605f37f97e5a is fixed for these steps.
+The comparison target for CLI behavior is Verilator v5.050, including
+docs/guide/exe_verilator.rst and include/verilated.h. Reuse the existing
+VeloSim emitter, CMake tests and runtime. No new simulator dependency.
+
+| Step | Acceptance |
+|---|---|
+| 1 | Capture clean baseline and a failing entry point |
+| 2 | Build and run a self-driven timed binary |
+| 3 | Expose error state separately from normal finish |
+| 4 | Exercise assertion enable and disable independently |
+| 5 | Check fixed-width signed arithmetic limits |
+| 6 | Exhaustively compare small four-state inputs |
+| 7 | Track host-driven force changes without delayed startup |
+| 8 | Select compatible clock units explicitly |
+| 9 | Detect stale build products |
+| 10 | Repeat integrated tests and measure the native path |
+
+All results are bounded. The 1112 original upstream cases remain unverified.
+
+## 1. Freeze the compatibility baseline
+
+Release CTest passed 10/10. The unmodified units probe with --binary
+returned zero but wrote only headers. The runtime exposes no gotError
+accessor and assertOn(bool) has an empty body. The latter two findings
+come from inspection. Retain the native default clock and both modes.
