@@ -138,9 +138,10 @@ No throughput claim follows from host-contended compile times.
 
 ## Static declaration scope and differential results
 
-The seven associative models exercise two-state storage. Static
+The associative models exercise two-state storage. Static
 declarations and procedural replacement share emission. Automatic
-block initialization remains rejected. Function and class local
+sequential block maps have stack storage. Delays crossing those
+blocks and nonblocking writes to those maps are rejected. Function and class local
 map lifetimes, nested maps, struct iterators and arbitrary-width
 wildcard expressions need separate coverage. See [issue 8](https://github.com/jeffadickson/velosim-frontend/issues/8)
 for the declaration targets in the other ports.
@@ -160,3 +161,20 @@ map keys. Indexed sorting, fixed array indexed reductions and wider
 or nonintegral associative index domains remain unsupported. The fuzz
 target exercises the generated runtime through public ports. It does
 not fuzz SystemVerilog parsing or prove arbitrary reduction correctness.
+
+## Automatic maps
+
+Verilator 5.020 refused the static control inside the loop with
+STATICVAR. With the control moved to module scope it retained entries
+in the explicitly automatic uninitialized map across iterations.
+Keep that disagreement open for another independent reference.
+The directed scope excludes suspended activations, concurrent forks,
+implicit lifetime inference and four-state maps. See
+[issue 9](https://github.com/jeffadickson/velosim-frontend/issues/9)
+for C# and Rust.
+
+Only assignment-pattern initialization of automatic block maps is
+implemented here. Function-returned map initializers in
+t_func_automatic_clear now report unsupported behavior. This is one
+new generation rejection. The older model failed at line 107 on queue
+size before reaching those initializers.

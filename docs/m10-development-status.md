@@ -1,5 +1,19 @@
 # M10 checkpoint
 
+The [automatic map checkpoint](../verification/m10/assoc-auto.json)
+pairs 570aca2 with frontend 843c222. The release pair passed 17/17
+native CTests and 101/101 C++ frontend tests. The 46 directed
+verdicts matched the baseline. A 20,000-run clocked libFuzzer
+campaign with ASan and UBSan found no discrepancy. The empty map
+lifetime disagrees with Verilator 5.020 in the module-control variant.
+
+The 758-case screen generated 618 and rejected 140. Two outcomes
+changed. t_assoc_wildcard_method generated and stopped at line 31
+on formatting. t_func_automatic_clear now rejects map-returning
+initializers. Its previous model stopped at line 107 on queue size.
+No historical qualification credit was awarded. The 1,112 original
+test contracts remain unavailable.
+
 The [index reduction checkpoint](../verification/m10/array-index.json)
 pairs VeloSim 2823201 with frontend acd100c. It passed 17/17 native
 tests and 100/100 C++ frontend tests. All 46 probe verdicts and 758

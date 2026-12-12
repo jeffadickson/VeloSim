@@ -475,3 +475,32 @@ For performance replay use feedback.sh as above and repeat with a
 fresh output path and pipeline as the third argument. Five simulator
 then reference pairs are followed by five reference then simulator
 pairs from the same binaries. Use the median of each group separately.
+
+## Automatic sequential block maps
+
+Pair VeloSim 570aca2 with frontend 843c222. See the
+[automatic lifetime manifest](../verification/m10/assoc-auto.json).
+Follow the release steps and run compiler_patterns to exercise the
+static control, loop reentry and the delay and NBA rejection contracts.
+Run the reduction fuzz commands again in a new directory, changing
+array_index_clock.sv to assoc_auto_clock.sv, array_index_fuzz.cpp to
+assoc_auto_fuzz.cpp and the seed to 531033. Keep the length limit
+128 and 20,000 runs. At each edge the empty map must start at size
+zero. The seeded map must return the current value and default before
+both are overwritten. The actual release and instrumented headers
+matched byte for byte for a common source filename.
+
+For mutation replay compile assoc_auto.sv as auto.sv in the diagnostic
+host setup. Mark only the generated local a1_empty_map declaration
+static in a private header copy. Rebuild with that directory first on
+the include path. The first column must differ on iterations two and
+three. Verify the unmodified model with Clang 19 -O1 and the sanitizer
+flags in the static declaration replay.
+
+For the reference run Verilator 5.020 with --binary --top t -j 1 on
+auto.sv. Preserve the original STATICVAR failure. In a separate variant
+move kept into module scope as int kept[int] with no initializer. Its
+only observable is size, which starts at zero either way. Use a fresh
+Mdir for both simulators. Compare the three displayed rows before
+the reference finish line. Keep the differing uninitialized map sizes
+visible until another independent reference is available.

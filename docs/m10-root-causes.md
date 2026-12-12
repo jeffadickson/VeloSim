@@ -162,3 +162,17 @@ the element. The reduction lambda also passed zero for every position.
 Removing the overwrite and supplying the true position or key fixed
 both causes. Complexity was moderate. See array-index.json for the
 zero-index mutant, metamorphic comparison and clocked fuzz run.
+
+## Automatic block activation
+
+VSIM-M10-QUAL-033 supersedes the blanket rejection at line 23 of
+t_assoc_wildcard_method. The frontend previously dropped explicit
+automatic lifetime on uninitialized maps. The backend allocated
+model-wide storage. One reentry test and a clocked fuzz harness cover
+sequential block lifetime with moderate implementation complexity.
+The upstream test still fails at line 31 on wildcard formatting.
+
+The 758-input screen also exposed function-returned map initializers
+in t_func_automatic_clear lines 136 and 141. The earlier generated model
+already stopped at line 107 on stale queue contents. Diagnose the queue
+lifetime and the return type independently. Keep this case unqualified.

@@ -241,8 +241,13 @@ as an associative pattern and restores the previous target. Static
 map initialization records the declaration scope, then calls the same
 emit_map_pattern as whole-map assignment. Each model gets its own
 entries and fallback before procedural execution. A static block
-declaration survives a second loop iteration. Automatic block maps
-need per-activation storage and cleanup, including suspended processes.
+declaration survives a second loop iteration. Explicit automatic
+sequential block maps use a local C++ VsimMap, excluded from model
+members. Entry evaluates a fresh pattern in block scope. Exit, break,
+continue and exception unwinding destroy the local map. The generator
+tracks active map scopes and rejects delays across those scopes and
+nonblocking assignments to the map. Suspended processes would need
+storage owned by the process frame.
 
 Wildcard storage remains scalar. Check every upper limb before using
 a wide literal as a scalar. A nonzero upper limb or a dynamic wide

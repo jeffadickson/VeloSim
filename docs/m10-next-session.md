@@ -1,16 +1,16 @@
 # Continue M10
 
-Use [the reduction manifest](../verification/m10/array-index.json)
-with 2823201 and acd100c. The latest evidence commit adds the executable
-clocked fuzz harness. Follow m10-qualification.md in a fresh directory.
-The next unresolved family is automatic maps, wildcard key formatting
-and struct iterators. Keep all upstream results separate from the
-historical suite.
+Start with [the automatic map manifest](../verification/m10/assoc-auto.json)
+using 570aca2 and frontend 843c222. Rebuild in an independent directory
+as in m10-qualification.md. The previous [reduction manifest](../verification/m10/array-index.json)
+used 2823201 and acd100c. Keep upstream results separate from the
+historical suite. [Frontend issue 9](https://github.com/jeffadickson/velosim-frontend/issues/9)
+tracks automatic lifetime metadata in C# and Rust.
 
 Previous [static initializer manifest](../verification/m10/assoc-init.json).
 VeloSim 5b0bc29 and frontend acd100c are the tested implementation.
-Check out the latest development tips for the additional automatic
-lifetime negative regression. Preserve branch-local changes. Read
+The automatic lifetime rejection in that checkpoint was superseded
+by behavioral and escape checks in 570aca2. Preserve local changes. Read
 [the index replay](../verification/m10/assoc-index.json) and
 [the wildcard replay](../verification/m10/assoc-wildcard.json).
 All 17 native CTests and 100 C++ frontend tests passed on this pair.
@@ -42,14 +42,17 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Start with t_assoc_wildcard_method line 23. The current compiler
-   rejects an automatic map initializer. Allocate a fresh map per
-   activation and retain it through suspension. Exercise reentry,
-   continue and break before extending the existing pattern emitter.
-   Keep auto.sv a negative control until the lifetime is implemented,
-   then replace it with an exact behavioral oracle. Check wildcard
-   string key formatting and typed struct access independently.
+1. Start with t_assoc_wildcard_method line 31. The line 23 declaration
+   now generates. The first printed pattern uses numeric hex keys
+   where quoted strings are expected. Preserve cross-width wildcard
+   equality when recovering presentation metadata. Test string and
+   numeric key aliases, overwrite and delete. Check struct iterators
+   separately. Keep the delay and NBA lifetime rejections until
+   scheduling supports them.
    t_assoc and t_assoc_wildcard now exit zero on the screen host.
+   For t_func_automatic_clear isolate the stale queue at line 107
+   and map-returning calls at lines 136 and 141 in separate probes.
+   A successful generation alone previously hid the failure.
    Recheck signed key order with another reference before counting
    the differential result.
    Resume t_math_shortcircuit_dynsel with the nested map work. Preserve
