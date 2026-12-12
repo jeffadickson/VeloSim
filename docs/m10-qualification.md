@@ -24,12 +24,29 @@ q=tools/M10Qualification
 dotnet test "$q/tests/Qualification.Tests.csproj" --artifacts-path "$root/build" \
   --results-directory "$root/results" --collect 'XPlat Code Coverage' --logger trx
 tool="$root/build/bin/Qualification/debug/Qualification.dll"
-for batch in manifest supplemental timing units mixed; do
+for batch in manifest supplemental timing units mixed force replace minimal; do
   out="$root/$batch"
   dotnet "$tool" run "$q/probes/$batch.json" "$build/bin/velosim_cc" /usr/bin/clang++-19 "$out"
   dotnet "$tool" check "$out/selected.json" "$out/results.jsonl" "$out"
 done
 bash "$q/feedback.sh" "$build/bin/velosim_cc" "$root/benchmark"
+test -d "$build"
+"$build/bin/velosim_cc" --cc --top top --Mdir "$build/force_live" "$q/force_live.sv"
+test -d "$build/force_live"
+clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I"$build/force_live" "$q/force_live.cpp" -o "$build/live"
+timeout 30 "$build/live"
+test ! -e "$build/mutant-force_live"
+cp -r "$build/force_live" "$build/mutant-force_live"
+test -d "$build/mutant-force_live"
+sed -i 's/_force_from2 == 0/_force_from2 == -2/g' "$build/mutant-force_live/Vtop.h"
+grep -F '_force_from2 == -2' "$build/mutant-force_live/Vtop.h"
+clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I"$build/mutant-force_live" "$q/force_live.cpp" -o "$build/live-mutant"
+result=0
+timeout 30 "$build/live-mutant" || result=$?
+test "$result" = 1
+timeout 120 verilator --binary --timing --top-module top --Mdir "$build/vref-min" -j 2 "$q/probes/force_min.sv"
+test -d "$build/vref-min"
+timeout 5 "$build/vref-min/Vtop"
 test -d "$build"
 "$build/bin/velosim_cc" --cc --top top --Mdir "$build/pending" "$q/pending.sv"
 test -d "$build/pending"
@@ -62,6 +79,14 @@ means consistent evidence. Read the CSV for actual simulator verdicts.
 Consider both phases and the expected diagnostic. The raw checker labels
 unexpected compiler rejections as contract failures. Partition explicit
 VSIM_UNSUPPORTED diagnostics separately in the development report.
+
+For probes specifying referenceStdout, pin the entire Icarus transcript
+including the finish line. Missing execution yields reference-unavailable.
+Differences yield reference-disagreement. Both withhold credit. The checker
+recomputes these verdicts from commands and hashed logs. Legacy probes with
+no referenceStdout use their own exact contract. Their reference runs are
+informational and can differ for external host observations. Neither path
+establishes independent provenance of a tool binary solely by its pathname.
 
 ## Exact regression dependency
 

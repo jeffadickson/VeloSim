@@ -18,6 +18,7 @@ independent contracts per batch, including deliberate controls.
 | r4 intermediate startup | 20 | 9 | 10 | 1 |
 | r5 source time 6fd6653 | 20 | 9 | 10 | 1 |
 | r6 pending bits 3169831 | 20 | 9 | 10 | 1 |
+| r7 timed force e27c8ab | 21 | 9 | 9 | 1 |
 
 In r3, nine mismatches are explicit unsupported diagnostics. The other
 three and the timeout are deliberate controls. The controls caught bad
@@ -55,6 +56,30 @@ branch coverage of cpp_codegen.cpp, 37.67% and 38.25% of the four-state
 include. These runs exclude frontend coverage and generated-model coverage.
 No new fuzz or Stryker campaign ran for the timing changes. StrictDoc
 exported VSIM-M10-QUAL-005 as draft.
+
+## Live force and reference checks
+
+At r6 the compiler rejected force_dynamic and force_rebind as unsupported
+timed force. At r7 both matched Icarus. Across [46 probes](../verification/m10/force-attempts.jsonl)
+there were 25 positive matches, nine expected negatives, six unsupported,
+four detected controls and two disputed results. The [inventory](../verification/m10/force-inventory.json)
+identifies the checked batches. All 43 prior inputs retained their source hashes.
+
+The first runner recorded a primary match for force_replace before running
+the reference. The updated runner withheld credit on replay in a fresh
+directory. VeloSim printed constant=99 and Icarus printed constant=77.
+Verilator 5.020 stopped on INITIALDLY for the longer test. After removing
+the NBA and unrelated operations, force_min returned 99, 77 and 0 for
+VeloSim, Icarus and Verilator respectively. Direct replacement is unresolved.
+
+The host sweep passed all 65536 source and driver combinations. Disabling
+the generated variable binding exposed source 1, driver 0, observed net 1
+and held value 0 instead of 1. Release CTests passed 9/9. Compiler unit
+tests passed ASan and UBSan. LLVM measured 70.89% lines and 52.50% branches
+for cpp_codegen.cpp. The 45 qualification tests passed with Coverlet
+213/304 lines and 197/304 branches. No new frontend coverage, generated
+model coverage, fuzz campaign or Stryker run. StrictDoc exported the two
+new draft requirements. No upstream count is inferred.
 
 ## Two-state performance sample
 

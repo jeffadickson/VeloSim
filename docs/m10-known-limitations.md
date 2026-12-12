@@ -7,13 +7,20 @@ requires explicit stable inputs. It cannot infer original pass IDs from 593.
 
 Randomization remains unsupported. Timing qualification covers only literal
 integer delays in straight-line top-level two-state startup. Dynamic delays,
-timed force, worker partitions, VPI and edge processes combined with timing
+complex timed forces, worker partitions, VPI and edge processes combined with timing
 are outside this subset. Check mixed directives within a single file, explicit
 module time units, rounding, real formatting, delayed display, overflow of
 formatted values and the STB host before extending the claim. Top-level
 timescale metadata can lose earlier directives. Source defaults differing
 between trees are rejected for timed models. Simultaneous active processes
 can race. The directed observations avoid reliance on their relative order.
+
+Timed force coverage is limited to whole integral targets through 64 bits
+and literal or equal-width variable sources at settling boundaries. Avoid
+inferring same-active-region ordering, chain support, multiple net drivers,
+untimed dynamic force fidelity or four-state support. Direct replacement
+of a live binding by a literal is disputed across simulators. Keep both
+force_replace and force_min unqualified pending independent resolution.
 Unknown data in four-state formatted output currently fails explicitly.
 Four-state completeness, delayed assignments, force dependencies, all
 termination contexts, concurrent assertions, STB failure propagation,

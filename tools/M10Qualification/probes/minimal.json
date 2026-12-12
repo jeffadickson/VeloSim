@@ -1,0 +1,3 @@
+[
+  {"id":"force_min","file":"force_min.sv","mode":"2state","expected":{"kind":"positive","stdout":"replacement=99\n","stderr":"","exitCode":0,"description":"A second whole-net force replaces the first binding before the old source changes."},"issue":"F06","referenceStdout":"replacement=99\ninput.sv:12: $finish called at 2000 (1ps)\n"}
+]

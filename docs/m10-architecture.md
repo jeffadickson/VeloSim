@@ -33,6 +33,14 @@ untimed models need no pending-bit tracking. In timed models a mask per
 integral NBA target records scheduled bits. At commit those bits override
 the last blocking value. The slot resets pending masks on entry.
 
+For timed force, discovery records source and target signal IDs. Emission
+uses their final storage paths after NBA partitioning. Each affected
+target stores its active source ID. A constant or release disconnects the
+binding. During settling the model updates both the forced value and visible
+storage before continuous logic runs. A released variable retains its value.
+Net release reevaluates static and continuous drivers. Chained bindings and
+computed expressions require further dependency analysis.
+
 ## Review of procedural-types-arrays
 
 The separate checkout at 4f66e4499efa1643c2d183c206b5192065db5338 shares

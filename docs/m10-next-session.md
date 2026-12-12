@@ -5,12 +5,14 @@ status and the compatibility manifest. Preserve all other checkouts and
 the r53 audit. Read the frontend AGENTS.md for three-port parity.
 
 1. Follow m10-qualification.md in a fresh build. Start with 9 native
-   CTests and the 40 original plus three timing probes. Keep both simulation modes explicit.
+   CTests and 46 directed probes. Keep both simulation modes explicit.
 2. Recover the exact r56 suite and original per-test oracles if available.
    Capture first and retry records separately. Never assign upstream IDs
    from the aggregate tally. Keep building directed coverage while blocked.
-3. Check dynamic force dependencies and restoration across inactive and
-   positive delays. Extend the static startup schedule to dynamic process
+3. Resolve the force_min disagreement with an independent language review
+   and additional reference. Keep both disputed tests excluded. Check
+   untimed dynamic force, especially changes under host-driven input.
+   Extend the static startup schedule to dynamic process
    frames only with guards for unsupported suspension points. Reuse the
    old scheduler only after a checked adapter experiment. The older local
    branch is available as refs/remotes/local-preserved/procedural-types-arrays

@@ -11,7 +11,8 @@ causes. A compiler rejection keeps its original positive contract unsatisfied.
 | F03 termination | 1 | Collect final processes and unwind startup | medium | finish matched |
 | F04 four-state operations | 5 | Dispatch typed calls, observe X/Z externally | medium | xz_four, xselect, xz_ports, xselect_ports, case_ports matched |
 | F05 delays and NBA | 5 | Static slot deadlines, inactive iterations, masked NBA commit | high | delay_zero, nba, regions, units and mixed_nba matched in two-state mode |
-| F06 dynamic force | 1 | Persistent RHS dependencies and net restoration | high | force_dynamic rejected by timed force guard |
+| F06 dynamic force | 4 | Live bindings and net restoration | high | force_dynamic and force_rebind matched, force_replace and force_min disputed |
+| Q03 reference evidence | 3 | Require exact transcript and validate hashed logs for opted-in probes | medium | force_rebind matched, two conflicting transcripts excluded |
 | F07 member interpretation | 1 | Preserve declared type through slice lowering | medium | struct_array corrected to -2 in r3 |
 | F08 unknown task | 1 | Diagnose missing system dispatch | low | rejected before generation, original runtime contract unmet |
 | F10 conditional merge | 1 | Compare both planes | low | conditional_z matched, 64 scalar triples checked |
