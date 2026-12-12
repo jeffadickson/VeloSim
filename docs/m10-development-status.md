@@ -15,6 +15,9 @@ independent contracts per batch, including deliberate controls.
 | r1 intermediate build | 16 | 7 | 16 | 1 |
 | r2 clean build 6faf777 | 17 | 9 | 13 | 1 |
 | r3 paired compiler bf5926b | 18 | 9 | 12 | 1 |
+| r4 intermediate startup | 20 | 9 | 10 | 1 |
+| r5 source time 6fd6653 | 20 | 9 | 10 | 1 |
+| r6 pending bits 3169831 | 20 | 9 | 10 | 1 |
 
 In r3, nine mismatches are explicit unsupported diagnostics. The other
 three and the timeout are deliberate controls. The controls caught bad
@@ -28,6 +31,30 @@ and review [causes](m10-root-causes.md), [design](m10-architecture.md),
 [open limits](m10-known-limitations.md) and [handoff](m10-next-session.md).
 F07 now passes in r3 after all three frontend ports preserved the declared
 member type. The paired C++ driver printed `a=5 b=-2 bits=4`.
+
+## Timed startup
+
+The table keeps its original 40 cases. In r6 seven unsupported operations
+remain and four deliberate controls still detect failure, including one
+timeout. The gains are delay_zero and nba. Three additional probes bring
+the total to 43. See [attempts](../verification/m10/timing-attempts.jsonl)
+and [fingerprints](../verification/m10/timing-inventory.json).
+
+The regions probe matched Icarus in r4. At 10ns/100ps r4 printed 2000 for
+both source units and ticks. Versions r5 and r6 correctly printed 2 and 200.
+In mixed_nba, r5 committed 12 and 175 instead of 42 and 165. Version r6
+matched both observations. The byte sweep checked all 65536 mask and input
+pairs. The first mutation attempt targeted an absent field and changed no
+code. Mutating the actual pending mask to subtract detected a mismatch at
+mask 1, data 2, expected 3, actual 1.
+
+All nine Release CTests and 42 qualification tests passed. Coverlet measured
+186/274 lines and 165/264 branches in the qualification assembly. The r6
+compiler tests passed ASan and UBSan. LLVM reported 70.76% line and 52.18%
+branch coverage of cpp_codegen.cpp, 37.67% and 38.25% of the four-state
+include. These runs exclude frontend coverage and generated-model coverage.
+No new fuzz or Stryker campaign ran for the timing changes. StrictDoc
+exported VSIM-M10-QUAL-005 as draft.
 
 ## Two-state performance sample
 

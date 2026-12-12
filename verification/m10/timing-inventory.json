@@ -1,0 +1,100 @@
+[
+  {
+    "batch": "r4-manifest",
+    "rawSha256": "df6f03b0b3806751e96fdfe702e026dedcc9e5aa0eac4f6de4265b2f75d75978",
+    "count": 29,
+    "compiler": "08fae4916e5d8425f062c51036bf8aa1fb3fb76b2236756668772f17c2bd48e1",
+    "tool": "c681c6b08f4137f7de8a93c53df59fc04bbcb996c67c1ae5e5aef3a5b68c59b5"
+  },
+  {
+    "batch": "r4-supplemental",
+    "rawSha256": "c24021539c16df9e882f889a6cf6f1c066941d8fe80df1688b0063b86ed271a7",
+    "count": 11,
+    "compiler": "08fae4916e5d8425f062c51036bf8aa1fb3fb76b2236756668772f17c2bd48e1",
+    "tool": "c681c6b08f4137f7de8a93c53df59fc04bbcb996c67c1ae5e5aef3a5b68c59b5"
+  },
+  {
+    "batch": "r4-timing",
+    "rawSha256": "5a47b5d2da138e248cec70447ac617c1c011f863fdef30af75c518f37afc6730",
+    "count": 1,
+    "compiler": "08fae4916e5d8425f062c51036bf8aa1fb3fb76b2236756668772f17c2bd48e1",
+    "tool": "c681c6b08f4137f7de8a93c53df59fc04bbcb996c67c1ae5e5aef3a5b68c59b5"
+  },
+  {
+    "batch": "r4-units",
+    "rawSha256": "e773a9a60a9dadc121aea02cab9106d31cc3e89a8078ed40634e5c74b9352a58",
+    "count": 1,
+    "compiler": "08fae4916e5d8425f062c51036bf8aa1fb3fb76b2236756668772f17c2bd48e1",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r5-manifest",
+    "rawSha256": "3a7be4c7bfa5d4ce12299df93a850846ad2e1284e11d54a11b19791f9ceb0ff7",
+    "count": 29,
+    "compiler": "7f53be22bc74f645742e9d980c468308dccce9006cbbdd227c698bf5f8b0734e",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r5-supplemental",
+    "rawSha256": "b32daf090f6cc943bef3f0e79df406ef0af3ead31b677c97b2f2b6e6f0f8f0c4",
+    "count": 11,
+    "compiler": "7f53be22bc74f645742e9d980c468308dccce9006cbbdd227c698bf5f8b0734e",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r5-timing",
+    "rawSha256": "ff1de58688141287545c36605f267a9e36dd70198d4b2872fae71e86090ed807",
+    "count": 1,
+    "compiler": "7f53be22bc74f645742e9d980c468308dccce9006cbbdd227c698bf5f8b0734e",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r5-units",
+    "rawSha256": "5fd82c80ba6a40592f77c89bb1935828e3f9443c63aa54061a646a1e95f3a6cf",
+    "count": 1,
+    "compiler": "7f53be22bc74f645742e9d980c468308dccce9006cbbdd227c698bf5f8b0734e",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r5-mixed",
+    "rawSha256": "cec3827ba2cb6e844827885978b64251212f293b7a79626a8f25dc72e16f19dd",
+    "count": 1,
+    "compiler": "7f53be22bc74f645742e9d980c468308dccce9006cbbdd227c698bf5f8b0734e",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r6-manifest",
+    "rawSha256": "4ea35fb162ecafb1e243238688061ce9f1e72850156029fc8ee7e7f3e8499e10",
+    "count": 29,
+    "compiler": "6c69622f88ad1b38d193b83349dad2827f844a95a4777804f26b38e71e2e8543",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r6-supplemental",
+    "rawSha256": "fedbda34979083a26bea5d10f139ee8f0b2fd6c17178a3e3d6a4f074eed4cdf9",
+    "count": 11,
+    "compiler": "6c69622f88ad1b38d193b83349dad2827f844a95a4777804f26b38e71e2e8543",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r6-timing",
+    "rawSha256": "717f0cba2705481dbbfff7691facc2ac194c69f4486cfc95b5549b133d28507b",
+    "count": 1,
+    "compiler": "6c69622f88ad1b38d193b83349dad2827f844a95a4777804f26b38e71e2e8543",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r6-units",
+    "rawSha256": "1d0d41aa13733f8c1afef7e402e117995d017514d5ca89b22288a13027b560c2",
+    "count": 1,
+    "compiler": "6c69622f88ad1b38d193b83349dad2827f844a95a4777804f26b38e71e2e8543",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  },
+  {
+    "batch": "r6-mixed",
+    "rawSha256": "bb0badeab0779d8058439be2deb226761c056ea79a9119b42c5aaaf82b9e616c",
+    "count": 1,
+    "compiler": "6c69622f88ad1b38d193b83349dad2827f844a95a4777804f26b38e71e2e8543",
+    "tool": "acfca11597b0490a66aa13e8aa4944d24deb1b7e5f1a55dcf3dd37a078fce901"
+  }
+]
