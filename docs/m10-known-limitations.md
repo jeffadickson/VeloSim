@@ -135,3 +135,20 @@ C# and Rust frontend ports still need [default patterns](https://github.com/jeff
 [string foreach](https://github.com/jeffadickson/velosim-frontend/issues/6)
 and [packed key metadata](https://github.com/jeffadickson/velosim-frontend/issues/7).
 No throughput claim follows from host-contended compile times.
+
+## Static declaration scope and differential results
+
+The seven associative models exercise two-state storage. Static
+declarations and procedural replacement share emission. Automatic
+block initialization remains rejected. Function and class local
+map lifetimes, nested maps, struct iterators and arbitrary-width
+wildcard expressions need separate coverage. See [issue 8](https://github.com/jeffadickson/velosim-frontend/issues/8)
+for the declaration targets in the other ports.
+
+Verilator 5.020 refused assoc_init.sv with STATICVAR, reporting a
+conversion of the explicit static declaration to automatic. Its
+assoc_wide.sv output agreed on the numeric checks, but printed the
+signed map in unsigned order and added trailing spaces to patterns.
+VeloSim orders the signed 65-bit key with bit 64 set before positive
+one. Preserve the exact transcript and resolve the disagreement with
+a newer reference before claiming output parity.

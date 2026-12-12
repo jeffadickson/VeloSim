@@ -1,5 +1,18 @@
 # M10 checkpoint
 
+The [static initializer checkpoint](../verification/m10/assoc-init.json)
+pairs 5b0bc29 and acd100c. The optimized pair passed 17/17 CTests
+and 100/100 frontend C++ tests. The 46 directed outcomes match
+the stored baseline, including nine other failures, one infrastructure
+failure and two reference disagreements. All 14 focused models exited
+zero. The separate 758-input screen generated 618 and rejected 140.
+Both t_assoc and t_assoc_wildcard now finish. Automatic initialization
+in t_assoc_wildcard_method is explicitly rejected and the old model
+also failed on wildcard formatting. No historical pass count is known.
+
+Previous [ordered key evidence](../verification/m10/assoc-index.json)
+retains the 240-second timeout and earlier wildcard rejection.
+
 [Two-state termination evidence](../verification/m10/host-exit.json)
 pairs c1a813d with e0d0316. The serial and threaded host checks passed.
 CTest passed 15 of 16. compiler_binary timed out twice at 240 seconds.

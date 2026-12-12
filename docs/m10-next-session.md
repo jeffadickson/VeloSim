@@ -1,5 +1,14 @@
 # Continue M10
 
+Use [the latest paired manifest](../verification/m10/assoc-init.json).
+VeloSim 5b0bc29 and frontend acd100c are the tested implementation.
+Check out the latest development tips for the additional automatic
+lifetime negative regression. Preserve branch-local changes. Read
+[the index replay](../verification/m10/assoc-index.json) and
+[the wildcard replay](../verification/m10/assoc-wildcard.json).
+All 17 native CTests and 100 C++ frontend tests passed on this pair.
+Older evidence follows.
+
 Start with [two-state host evidence](../verification/m10/host-exit.json)
 using c1a813d and e0d0316. Previous [four-state failure evidence](../verification/m10/diagnostics.json)
 using 88fb06d and e0d0316. The [completed prior replay](../verification/m10/lazy-replay.json)
@@ -26,10 +35,16 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Address the associative array pattern rendering failure in v5.050
-   t_assoc at line 65. Compare with VL_TO_STRING in verilated.cpp and
-   verilated_types.h. Preserve key widths and distinguish typed string
-   values from already formatted container output.
+1. Start with t_assoc_wildcard_method line 23. The current compiler
+   rejects an automatic map initializer. Allocate a fresh map per
+   activation and retain it through suspension. Exercise reentry,
+   continue and break before extending the existing pattern emitter.
+   Keep auto.sv a negative control until the lifetime is implemented,
+   then replace it with an exact behavioral oracle. Check wildcard
+   string key formatting and typed struct access independently.
+   t_assoc and t_assoc_wildcard now exit zero on the screen host.
+   Recheck signed key order with another reference before counting
+   the differential result.
    Resume t_math_shortcircuit_dynsel with the nested map work. Preserve
    unsupported diagnostics for unimplemented conversions and separate
    two-state data from explicit four-state runs. Retain the map suite.
@@ -49,7 +64,7 @@ Resume the two codex/m10-completion branches. Verify remote tips, local
 status and the compatibility manifest. Preserve all other checkouts and
 the r53 audit. Read the frontend AGENTS.md for three-port parity.
 
-1. Follow m10-qualification.md in a fresh build. Start with 16 native
+1. Follow m10-qualification.md in a fresh build. Start with 17 native
    CTests and 46 directed probes. Keep both simulation modes explicit.
 2. Prioritize independent semantic tests and negative controls. Use
    [upstream examples](m10-upstream.md) for focused comparisons. The two

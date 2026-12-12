@@ -136,3 +136,20 @@ new empty 1
 first missing 1
 123 45 1
 ]=])
+
+# VSIM-M10-QUAL-031. Automatic state needs a fresh map at each
+# block entry. Reject it until a procedural lifetime is implemented.
+file(WRITE "${root}/auto.sv" [=[
+module t;
+  initial repeat(2) begin
+    automatic int d[int] = '{1:3, default:4};
+    d[1]++;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/automatic" "${root}/auto.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*auto.sv:3:[0-9]+ automatic associative declaration initializer")
+  message(FATAL_ERROR "Expected automatic lifetime rejection, received ${rc} [${err}]")
+endif()

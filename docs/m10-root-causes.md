@@ -145,3 +145,11 @@ No eligible-suite incidence can be inferred from the header count.
 These are five directed fixtures affecting one investigated upstream
 case. Its original same-key readback missed the collision. No estimate
 of the number of historical failures in these families is available.
+
+## Wildcard and startup diagnostics
+
+| Defect | Directed reproducer | Dependency and correction | Complexity | Evidence |
+|---|---|---|---|---|
+| Wildcard literal rejected despite zero upper limbs | assoc_wildcard.sv | Check literal limbs before accepting scalar conversion | Low | 79, 90 and 100-bit spellings accepted, nonzero high limb rejected |
+| Declaration reduced to a scalar, then ignored at startup | assoc_init.sv | Set declaration target in frontend, share staged pattern emission at startup | Medium | Four outputs, two loop iterations, removal mutant detected |
+| Automatic declaration discarded | auto.sv in patterns.cmake | Allocate and initialize per activation including suspension | High | Diagnosed at input.v line 23 of t_assoc_wildcard_method, still unsupported |

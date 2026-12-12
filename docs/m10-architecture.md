@@ -233,3 +233,17 @@ C++ frontend string foreach uses a loop-local cursor and first/next.
 Do not infer a key range from the width of the stored value. When
 extending typed lowering, propagate this same index description into
 formal parameters and nested containers before claiming parity.
+
+## Declaration initialization and wildcard keys
+
+VFE-M10-INDEX-006 saves the enclosing target, lowers the initializer
+as an associative pattern and restores the previous target. Static
+map initialization records the declaration scope, then calls the same
+emit_map_pattern as whole-map assignment. Each model gets its own
+entries and fallback before procedural execution. A static block
+declaration survives a second loop iteration. Automatic block maps
+need per-activation storage and cleanup, including suspended processes.
+
+Wildcard storage remains scalar. Check every upper limb before using
+a wide literal as a scalar. A nonzero upper limb or a dynamic wide
+expression requires a declared packed index for the current backend.

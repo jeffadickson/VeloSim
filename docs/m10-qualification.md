@@ -424,3 +424,21 @@ marker as equivalent to the five directed contracts.
 See [formatting](../verification/m10/assoc-pattern.json) and
 [defaults](../verification/m10/assoc-default.json) for the prior
 revisions, initial failures and limited instrumentation scopes.
+
+## Static declaration replay
+
+Use 5b0bc29 and acd100c with the release commands above. The additional
+automatic rejection check is in the subsequent evidence commit. The
+seven models and four rejection checks run in patterns.cmake. For
+the independent reference use a fresh WSL directory and run
+`verilator --binary --top t --Mdir ref-init -j 1 init.sv` on an
+unchanged copy of assoc_init.sv. Repeat for assoc_wide.sv with a
+separate output directory. Record warning exits without suppression.
+
+For the initializer mutation replace the three generated
+`_dst = std::move(_next);` operations by `(void)_next;` in a private
+header copy. Recompile the screen host with the mutated include path
+first. Compare all four rows. The sanitizer run on the original used
+clang++-19 -std=c++20 -O1 -pthread -fsanitize=address,undefined
+-fno-sanitize-recover=all. See [wildcard](../verification/m10/assoc-wildcard.json)
+and [static initialization](../verification/m10/assoc-init.json).
