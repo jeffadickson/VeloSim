@@ -15,10 +15,11 @@ timescale metadata can lose earlier directives. Source defaults differing
 between trees are rejected for timed models. Simultaneous active processes
 can race. The directed observations avoid reliance on their relative order.
 
+The untimed two-state host-driven case now passes 65,536 input pairs.
 Timed force coverage is limited to whole integral targets through 64 bits
 and literal or equal-width variable sources at settling boundaries. Avoid
 inferring same-active-region ordering, chain support, multiple net drivers,
-untimed dynamic force fidelity or four-state support. Direct replacement
+general untimed force fidelity or four-state support. Direct replacement
 of a live binding by a literal is disputed across simulators. Keep both
 force_replace and force_min unqualified pending independent resolution.
 Unknown data in four-state formatted output currently fails explicitly.

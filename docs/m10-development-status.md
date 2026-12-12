@@ -1,5 +1,11 @@
 # M10 checkpoint
 
+The [ten compatibility steps](m10-compatibility.md) completed on the
+[paired revisions](../verification/m10/compat-checkpoint.json). All 14
+CTests passed. The 46 directed outcomes were unchanged, including two
+unresolved reference disagreements. The two-state feedback measurement
+does not establish performance on larger designs or four-state coverage.
+
 Milestone 10 is open. The historical r56 claims are 593 first-run passes
 and 595 after two retries. No exact eligible revision or identities were
 recovered. All 1112 original results remain unverified. The current clean

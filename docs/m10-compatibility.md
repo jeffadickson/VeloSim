@@ -103,3 +103,33 @@ printed no success path and preserved the old hash. A valid replacement
 changed the hash and printed units=2 ticks=200. Focused LLVM main coverage
 was 55.75% lines and 37.41% branches. Hosts must still check exit status.
 Header publication is separate. Windows file locking is untested.
+
+## 10. Requalify the integrated native compatibility changes
+
+See the [checkpoint](../verification/m10/compat-checkpoint.json) for
+revisions and [qualification procedure](m10-qualification.md) for replay.
+All 14 CTests passed in 12.19 s. Comparing the 46 directed IDs, source
+hashes, classifications and verdicts against force-attempts.jsonl found
+no changes. There were 25 matches, nine expected negatives, six unsupported
+cases, four deliberate controls including one timeout and two disputed
+force replacements. No historical upstream credit follows from these.
+Tests detected both the zero quotient and disconnected force mutations.
+The instrumented compiler_codegen unit test covered 71.07% of lines and
+52.60% of branches in cpp_codegen.cpp. This excludes CLI execution.
+StrictDoc export succeeded. No new fuzz campaign or Windows native run
+was performed for this checkpoint.
+
+Run tools/M10Qualification/feedback.sh with an absolute compiler path and
+fresh absolute output directory under an existing writable parent.
+The script measures generation and compilation once and runs five pairs.
+For the separate [balanced sample](../verification/m10/compat-throughput.csv)
+generate prior with the baseline compiler using the same --cc arguments,
+substituting prior for vsim. Compile feedback.cpp with the script flags
+and -Iprior -o prior-model. Run all six permutations in CSV order.
+Each run checks two million cycles. Median times were 7.484 ms for model,
+7.404 ms for prior-model and 110.127 ms for reference. The 14.7x ratio
+against packaged Verilator 5.020 applies only to this small single-thread
+two-state recurrence. The prior and current timing ranges overlap.
+The [cost sample](../verification/m10/compat-costs.csv) includes building
+Verilator runtime sources afresh. A 0.00 s reading is below timer resolution.
+Broader performance and compatibility with v5.050 remain open.

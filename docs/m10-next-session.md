@@ -1,10 +1,17 @@
 # Continue M10
 
+Start at [step 10](m10-compatibility.md) and the
+[latest checkpoint](../verification/m10/compat-checkpoint.json).
+Benchmark two-state throughput on pipelined arithmetic, wide data paths,
+memory and event-heavy designs with independent output checks. Compare
+the same Verilator release and build flags per run, then repeat on the
+newer compatibility target. Keep four-state fidelity a separate gate.
+
 Resume the two codex/m10-completion branches. Verify remote tips, local
 status and the compatibility manifest. Preserve all other checkouts and
 the r53 audit. Read the frontend AGENTS.md for three-port parity.
 
-1. Follow m10-qualification.md in a fresh build. Start with 9 native
+1. Follow m10-qualification.md in a fresh build. Start with 14 native
    CTests and 46 directed probes. Keep both simulation modes explicit.
 2. Prioritize independent semantic tests and negative controls. Use
    [upstream examples](m10-upstream.md) for focused comparisons. The two
@@ -14,7 +21,7 @@ the r53 audit. Read the frontend AGENTS.md for three-port parity.
    from the aggregate tally. Keep building directed coverage while blocked.
 3. Resolve the force_min disagreement with an independent language review
    and additional reference. Keep both disputed tests excluded. Check
-   untimed dynamic force, especially changes under host-driven input.
+   chained forces beyond the checked host-driven source pairs.
    Extend the static startup schedule to dynamic process
    frames only with guards for unsupported suspension points. Reuse the
    old scheduler only after a checked adapter experiment. The older local

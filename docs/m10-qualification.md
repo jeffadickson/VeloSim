@@ -22,7 +22,7 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER
   -DCMAKE_BUILD_TYPE=Release -DVELOSIM_BUILD_COMPILER=ON -DBUILD_TESTING=ON \
   -DVELOSIM_VFE_CPP_DIR="$(realpath ../velosim-frontend-development/cpp)"
 ninja -C "$build" -j4 all vfe_cpp_tests
-ctest --test-dir "$build" --output-on-failure
+env VELOSIM_CXX=clang++-19 ctest --test-dir "$build" -j2 --output-on-failure
 q=tools/M10Qualification
 dotnet test "$q/tests/Qualification.Tests.csproj" --artifacts-path "$root/build" \
   --results-directory "$root/results" --collect 'XPlat Code Coverage' --logger trx
