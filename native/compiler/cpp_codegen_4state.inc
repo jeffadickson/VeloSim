@@ -677,7 +677,7 @@ private:
                     if (compat4()) o += I + "if (_ctx) _ctx->gotFinish(true);\n";
                     // The boundary can be startup, a clocked eval or final.
                     // Unwind nested generated calls without exiting the host.
-                    o += I + "throw InitialExit{};\n";
+                    o += I + "throw ModelExit{};\n";
                 } else unsupported(s, "four-state system task " + nm);
                 return;
             }
@@ -884,7 +884,7 @@ private:
         }
         o += "    try {\n    init_var_values();\n";
         o += initial_code();
-        o += "    if (!_finished) settle();\n    } catch (const InitialExit&) {}\n";
+        o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
         if (vpi4()) o += "    _register_vpi();\n";
@@ -914,8 +914,8 @@ private:
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      prev_e" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
         o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap();\n";
         for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
-        o += "      commit();\n      settle();\n    }\n    } catch (const InitialExit&) {}\n  }\n";
-        o += final_code(true) + "};\n";
+        o += "      commit();\n      settle();\n    }\n    } catch (const ModelExit&) {}\n  }\n";
+        o += final_code() + "};\n";
         return o;
     }
 };

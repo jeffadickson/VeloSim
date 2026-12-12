@@ -4950,7 +4950,7 @@ protected:
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
                 const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
-                const std::string fin = compat() ? I + ctx_owner + "_ctx->gotFinish(true);\n" : "";
+                // Termination belongs to the model, including calls from worker threads.
                 if (nm == "$cast") {
                     if (args.size() != 2) {
                         unsupported(s, "$cast requires a destination and a source");
@@ -4970,13 +4970,11 @@ protected:
                     return;
                 }
                 if (nm == "$finish" || nm == "$exit") {
-                    const std::string owner = cur_cls_ ? "_g_top->" : "";
-                    o += I + owner + "_finished = true;\n" + fin;
-                    o += I + "if (" + owner + "_in_initial) throw InitialExit{};\n";
+                    o += I + ctx_owner + "_record_task(false, true);\n";
                     return;
                 }
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
-                    if (compat()) o += I + ctx_owner + "_ctx->recordError();\n";
+
                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
                     if (nm != "$error") {
@@ -4990,15 +4988,8 @@ protected:
                     }
                     // IEEE 1800 / Verilator semantics: `$stop` and `$fatal` halt simulation at once (Verilator exits non-zero);
                     // statements after them must not run. `$error` only reports.
-                    if (nm != "$error") {
-                        o += I + ctx_owner + "_aborted = true;\n" + I + ctx_owner + "_finished = true;\n";
-                        o += fin + I + "std::fflush(stdout);\n";
-                        // Startup has an unwind boundary, so an embedded host
-                        // can inspect the failing model without exiting itself.
-                        o += I + "if (" + ctx_owner + "_in_initial) throw InitialExit{};\n" + I + "std::exit(1);\n";
-                    } else {
-                        o += I + (cur_cls_ ? "_g_top->" : "") + "_aborted = true;\n";
-                    }
+                    if (nm != "$error") o += I + "std::fflush(stdout);\n";
+                    o += I + ctx_owner + "_record_task(true, " + (nm == "$error" ? "false" : "true") + ");\n";
                     return;
                 }
                 if (nm == "$sformat" && args.size() >= 2 && compat()) {
@@ -5069,9 +5060,7 @@ protected:
                     else {
                         const std::string ctx = owner + "_ctx";
                         if (compat()) o += I + "  vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: Assertion failed\")}, " + ctx + " ? " + ctx + "->time() : 0ULL);\n";
-                        o += I + "  " + owner + "_aborted = true; " + owner + "_finished = true;\n";
-                        if (compat()) o += I + "  " + ctx + "->recordError(); " + ctx + "->gotFinish(true);\n";
-                        o += I + "  if (" + owner + "_in_initial) throw InitialExit{};\n";
+                        o += I + "  " + owner + "_record_task(true, true);\n";
                     }
                     o += I + "}";
                 }
@@ -5856,7 +5845,7 @@ protected:
                 "  void resume_initial() {\n    if (!eventsPending() || _ctx->time() < nextTimeSlot()) return;\n"
                 "    if (_ctx->time() != nextTimeSlot()) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
-                "    snap0();\n    _in_initial = true;\n    try {\n    switch (_slot++) {\n    case 0: {\n";
+                "    snap0();\n    try {\n    switch (_slot++) {\n    case 0: {\n";
         for (const auto& item : items_)
             if (item->k == IK::Initial) code += "    {\n" + item->code + "    }\n";
         unsigned index = 0;
@@ -5868,27 +5857,27 @@ protected:
             } else code += "      eval_comb0();\n";
             code += body;
         }
-        return code + "    break; }\n    }\n    } catch (const InitialExit&) {}\n"
-                      "    _in_initial = false;\n    if (!_finished) { commit0(); eval_comb0(); }\n  }\n";
+        return code + "    break; }\n    }\n    } catch (const ModelExit&) {}\n"
+                      "    if (!_finished) { commit0(); eval_comb0(); }\n  }\n";
     }
 
     // Initial calls may nest through functions and class methods. Unwind only
     // to the startup boundary, leaving model construction and host cleanup intact.
     std::string initial_code() const {
-        std::string code = "    _in_initial = true;\n    try {\n";
+        std::string code = "    try {\n";
         for (const auto& it : items_)
             if (it->k == IK::Initial) code += "    {\n" + it->code + "    }\n";
-        return code + "    } catch (const InitialExit&) {}\n    _in_initial = false;\n";
+        return code + "    } catch (const ModelExit&) {}\n";
     }
 
-    std::string final_code(bool unwind_tasks = false) const {
-        std::string code = "  struct InitialExit {};\n  bool _in_initial = false, _finalized = false;\n"
+    std::string final_code() const {
+        std::string code = "  struct ModelExit {};\n  bool _finalized = false;\n"
                            "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
-        // Four-state termination tasks can also be called from final.
-        if (unwind_tasks) code += "    try {\n";
+        // Termination tasks can also be called from final.
+        code += "    try {\n";
         for (const auto& it : items_)
             if (it->k == IK::Final) code += "    {\n" + it->code + "    }\n";
-        if (unwind_tasks) code += "    } catch (const InitialExit&) {}\n";
+        code += "    } catch (const ModelExit&) {}\n";
         return code + "  }\n";
     }
 
@@ -6302,7 +6291,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <memory>\n#include <numeric>\n";
-        if (mt) o += "#include <atomic>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
+        if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
         if (compat()) o += "#include \"velosim_verilated.hpp\"\n\n";
         o += "namespace vsim_rt {\n";
@@ -6499,6 +6488,16 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "    return c;\n  }\n";
         }
         o += "  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n";
+        // Only concurrent partitions need synchronization. The scheduler reads
+        // failure state after the completion barrier, never mid-dispatch.
+        if (mt) o += "  std::mutex _task_mutex;\n";
+        o += "  void _record_task(bool failed, bool halt) {\n";
+        if (mt) o += "    std::lock_guard<std::mutex> lock(_task_mutex);\n";
+        o += "    if (failed) { _aborted = true;";
+        if (compat()) o += " _ctx->recordError();";
+        o += " }\n    if (halt) { _finished = true;";
+        if (compat()) o += " _ctx->gotFinish(true);";
+        o += " throw ModelExit{}; }\n  }\n";
         o += sva_decl_;
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
         o += "\n";
@@ -6556,13 +6555,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         for (auto& a : arrs_)
             if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
-        o += "    init_var_values();\n";
+        o += "    try {\n    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         o += has_delay_ ? "    resume_initial();\n" : initial_code();
+        o += "    if (!_finished) {\n";
         o += "    init_static();\n";
         o += sva_init_;
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
@@ -6570,7 +6570,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         for (size_t k = 0; k < parts_.size(); ++k)
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
                 o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
-        if (mt) o += "    start_workers();\n";
+        o += "    }\n    } catch (const ModelExit&) {}\n";
+        if (mt) o += "    if (!_finished) start_workers();\n";
         if (vpi()) o += "    _register_vpi();\n";
         o += "  }\n";
         if (vpi() && !mt) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
@@ -6643,7 +6644,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") + (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
-            o += "  void eval() { " + vsync + (has_delay_ ? "resume_initial(); " : "") + "eval_p0(); " + std::string(uses_post_ ? "vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL); " : "") + "}\n";
+            o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
+            if (has_delay_) o += "resume_initial(); ";
+            o += "if (!_finished) eval_p0();\n    } catch (const ModelExit&) {}\n";
+            if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
+            o += "  }\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
             res_.stats.worker_threads = T;
@@ -6660,13 +6665,15 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             }
             o += "  alignas(64) std::atomic<uint64_t> _gen{0};\n  alignas(64) std::atomic<uint32_t> _done{0};\n  std::atomic<bool> _stop{false};\n  std::vector<std::thread> _thr;\n";
             o += "  static inline void relax() {\n#if defined(__x86_64__) || defined(_M_X64)\n    _mm_pause();\n#else\n    std::this_thread::yield();\n#endif\n  }\n";
-            o += "  void run_bucket(unsigned b) {\n    switch (b) {\n";
+            // Catch inside each bucket so even a failing worker signals
+            // completion and the dispatching thread still joins the barrier.
+            o += "  void run_bucket(unsigned b) {\n    try {\n    switch (b) {\n";
             for (size_t b = 0; b < T; ++b) {
                 o += "      case " + std::to_string(b) + ":";
                 for (size_t p : bucket[b]) o += " eval_p" + std::to_string(p) + "();";
                 o += " break;\n";
             }
-            o += "      default: break;\n    }\n  }\n";
+            o += "      default: break;\n    }\n    } catch (const ModelExit&) {}\n  }\n";
             o += "  void worker(unsigned b) {\n    uint64_t seen = 0;\n    for (;;) {\n      unsigned spins = 0; uint64_t g;\n";
             o += "      while ((g = _gen.load(std::memory_order_acquire)) == seen) {\n        if (_stop.load(std::memory_order_relaxed)) return;\n";
             o += "        if (++spins < 4096u) relax(); else std::this_thread::yield();\n      }\n";
@@ -6674,8 +6681,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  void start_workers() { for (unsigned b = 1; b < " + std::to_string(T) + "; ++b) _thr.emplace_back([this, b] { worker(b); }); }\n";
             o += "  ~" + cls + "() { " + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
-            o += "  void eval() {\n    " + vsync + "\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
-            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    eval_epi();\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
+            o += "  void eval() {\n    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
+            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi(); } catch (const ModelExit&) {} }\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
         o += final_code() + "};\n";
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.

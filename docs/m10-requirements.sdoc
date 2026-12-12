@@ -324,3 +324,16 @@ and permit later edges. Finalization shall remain callable once.
 Trace to cpp_codegen_4state.inc, cpp_codegen.cpp, context.cmake and
 verification/m10/diagnostics.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-026
+STATUS: Draft
+TITLE: Two-state embedded simulation termination
+STATEMENT: >>>
+A terminating task or enabled default immediate assertion failure shall
+return control to the embedding application, stop the affected process,
+and prevent re-entry on later eval calls. A failing worker shall signal
+completion before eval returns. $error shall allow subsequent statements
+and edges. Finalization shall remain callable exactly once per model.
+Trace to cpp_codegen.cpp, context.cmake and verification/m10/host-exit.json.
+<<<
