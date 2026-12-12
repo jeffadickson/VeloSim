@@ -77,6 +77,8 @@ struct Arr {
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
     bool block_map = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
+    bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
+    bool function_local = false; // Storage belongs to the invocation, not the model.
     uint32_t key_width = 0; // Zero denotes a nonintegral or untyped index.
     bool key_signed = false;
     Cls* key_cls = nullptr; // strong handle keys retain identity until erased
@@ -107,7 +109,9 @@ struct Fn {
     Cls* owner_cls = nullptr;
     Cls* ret_cls = nullptr;
     bool ret_str = false;
-    int ret_akind = 0; // 1 dynamic / 2 queue when the function returns a container
+    int ret_akind = 0; // 1 dynamic / 2 queue / 3 associative
+    Arr* return_map = nullptr;
+    std::vector<Arr*> automatic_containers;
     uint32_t ret_ew = 1;
     bool ret_estr = false;
     std::vector<Sig*> params;
@@ -501,6 +505,34 @@ protected:
         return storage ? stype(s ? s->w : 1) : ty(s ? s->w : 1);
     }
 
+    // Declarations and typedef returns use the same index conversion.
+    void bind_map_domain(Arr* a, Node* owner, Node* ats, const std::string& domain) {
+        a->assoc_str_key = domain == "string";
+        a->wildcard_key = domain == "wildcard";
+        Node* key = ats ? unwrap_ts(ref1(ats, "Index_typespec")) : nullptr;
+        if (domain == "class") {
+            auto it = cls_by_node_.find(key ? ref1(key, "Class_defn") : nullptr);
+            if (it == cls_by_node_.end()) unsupported(owner, "unresolved associative class key");
+            else a->key_cls = it->second;
+        } else if (key && !a->assoc_str_key) {
+            const auto width = ts_width(key);
+            if (width < 1 || width > kMaxWidth) unsupported(owner, "invalid associative index width");
+            else {
+                a->key_width = static_cast<uint32_t>(width);
+                a->key_signed = key->get_field_bool("VpiSigned");
+                if (width > 64) any_wide_ = true;
+            }
+        }
+    }
+
+    static bool same_map_domain(const Arr* a, const Arr* b) {
+        return a && b && a->akind == 3 && b->akind == 3 &&
+               a->key_cls == b->key_cls && a->assoc_str_key == b->assoc_str_key &&
+               a->wildcard_key == b->wildcard_key && a->key_width == b->key_width &&
+               a->key_signed == b->key_signed && a->elem_cls == b->elem_cls &&
+               a->elem_is_str == b->elem_is_str && a->ew == b->ew && a->esgn == b->esgn;
+    }
+
     std::string map_key_type(const Arr* a) const {
         if (a->key_cls) return "std::shared_ptr<" + a->key_cls->cpp + ">";
         if (a->assoc_str_key) return "std::string";
@@ -775,22 +807,7 @@ protected:
                 any_container_ = true;
             } else if (atype == V::VpiAssocArray) {
                 a->akind = 3;
-                a->assoc_str_key = (v->get_field_string("VpiDecompile") == "string");
-                Node* ats = unwrap_ts(ref1(v, "Typespec"));
-                Node* key = ats ? unwrap_ts(ref1(ats, "Index_typespec")) : nullptr;
-                if (v->get_field_string("VpiDecompile") == "class") {
-                    auto it = cls_by_node_.find(key ? ref1(key, "Class_defn") : nullptr);
-                    if (it == cls_by_node_.end()) unsupported(v, "unresolved associative class key");
-                    else a->key_cls = it->second;
-                } else if (key && !a->assoc_str_key) {
-                    const auto width = ts_width(key);
-                    if (width < 1 || width > kMaxWidth) unsupported(v, "invalid associative index width");
-                    else {
-                        a->key_width = static_cast<uint32_t>(width);
-                        a->key_signed = key->get_field_bool("VpiSigned");
-                        if (width > 64) any_wide_ = true;
-                    }
-                }
+                bind_map_domain(a.get(), v, unwrap_ts(ref1(v, "Typespec")), v->get_field_string("VpiDecompile"));
                 any_container_ = true;
             } else {
                 if (ranges.empty()) {
@@ -838,6 +855,15 @@ protected:
                 (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin)) {
                 p->block_map = true;
                 p->init = ref1(v, "Expr");
+            } else if (fn && scope == fn->node && p->akind != 0 && v->get_field_bool("VpiAutomatic")) {
+                p->function_local = true;
+                p->init = ref1(v, "Expr");
+                fn->automatic_containers.push_back(p);
+                if (p->init && p->akind != 3) {
+                    if (p->init->object_type() == OT::FuncCall && p->init->name().rfind("__", 0) != 0)
+                        fn->local_arr_inits.push_back(p);
+                    else unsupported(v, "automatic sequence initializer");
+                }
             } else if (!local && ref1(v, "Expr")) {
                 p->init = ref1(v, "Expr");
                 if (p->akind == 3 && v->get_field_bool("VpiAutomatic"))
@@ -932,8 +958,12 @@ protected:
         Node* rts = unwrap_ts(ref1(rv, "Typespec"));
         if (!rts || rts->object_type() != OT::ArrayTypespec) return;
         const int64_t rat = rts->get_field_int("VpiArrayType");
-        if (rat != V::VpiDynamicArray && rat != V::VpiQueueArray) return;
-        p->ret_akind = rat == V::VpiDynamicArray ? 1 : 2;
+        if (rat != V::VpiDynamicArray && rat != V::VpiQueueArray && rat != V::VpiAssocArray) return;
+        if (rat == V::VpiAssocArray && p->owner_cls) {
+            unsupported(rv, "associative return from class method");
+            return;
+        }
+        p->ret_akind = rat == V::VpiDynamicArray ? 1 : rat == V::VpiQueueArray ? 2 : 3;
         int64_t sz = rv->get_field_int("VpiSize");
         p->ret_ew = static_cast<uint32_t>(std::clamp<int64_t>(sz <= 0 ? 1 : sz, 1, kMaxWidth));
         p->ret_estr = rv->object_type() == OT::StringVar;
@@ -964,7 +994,12 @@ protected:
         if (!p->is_task) {
             if (Node* rv = ref1(f, "Return")) {
                 p->ret = new_sig(rv, "_ret", p->rw, p->rsgn, true);
-                if (rv->object_type() == OT::ClassVar) {
+                note_container_return(p, rv);
+                if (p->ret_akind) {
+                    // A string element does not make the function a scalar string.
+                    if (rv->object_type() == OT::ClassVar || rv->object_type() == OT::RealVar)
+                        unsupported(rv, "unsupported container return element");
+                } else if (rv->object_type() == OT::ClassVar) {
                     p->ret->vkind = 3;
                     p->ret->cls = resolve_class_of_var(rv);
                     p->ret_cls = p->ret->cls;
@@ -975,8 +1010,6 @@ protected:
                 } else if (Node* rts = unwrap_ts(ref1(rv, "Typespec")); rv->object_type() == OT::RealVar ||
                            (rts && (rts->object_type() == OT::RealTypespec || rts->object_type() == OT::ShortRealTypespec))) {
                     p->ret->vkind = 1;
-                } else {
-                    note_container_return(p, rv);
                 }
                 Ref r2;
                 r2.sig = p->ret;
@@ -988,6 +1021,13 @@ protected:
                     a->ew = p->ret_ew; a->esgn = p->rsgn;
                     a->akind = p->ret_akind;
                     a->elem_is_str = p->ret_estr;
+                    if (p->ret_akind == 3) {
+                        Node* ts = unwrap_ts(ref1(rv, "Typespec"));
+                        const auto domain = ts->name();
+                        if (!domain.starts_with("assoc_")) unsupported(rv, "missing associative return domain");
+                        else bind_map_domain(a.get(), rv, ts, domain.substr(6));
+                        p->return_map = a.get();
+                    }
                     a->sv_name = name;
                     r2.sig = nullptr;
                     r2.arr = a.get();
@@ -1028,6 +1068,7 @@ protected:
                 a->ew = s->w; a->esgn = s->sgn;
                 a->akind = iat == V::VpiDynamicArray ? 1 : iat == V::VpiQueueArray ? 2 : 3;
                 a->assoc_str_key = (iakey == "assoc_string");
+                a->wildcard_key = (iakey == "assoc_wildcard");
                 a->sv_name = io->name();
                 any_container_ = true;
                 if (a->ew > 64) any_wide_ = true;
@@ -1392,7 +1433,7 @@ protected:
     std::string ov_expr_;
     std::string acc_arr(const Arr* a) const {
         if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
-        if (cur_cls_ && !a->block_map && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
+        if (cur_cls_ && !a->function_local && !a->block_map && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
     }
 
@@ -3131,6 +3172,8 @@ protected:
                             : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(_e.second, " + width + ", false))";
                     const std::string key = map->assoc_str_key
                         ? "vsim_rt::pattern_string(_e.first)"
+                        : map->wildcard_key && compat()
+                            ? "vsim_rt::pattern_string(vsim_rt::sv_u64_to_str(static_cast<uint64_t>(_e.first)))"
                         : map->key_width > 64
                             ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.first.w, " + std::to_string(map->key_width) + ", false))"
                             : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), " +
@@ -4390,7 +4433,15 @@ protected:
         }
     }
 
-    bool emit_map_pattern(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+    bool emit_map_value(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+        if (la->akind == 3 && rhs && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0) {
+            Fn* callee = resolve_fn(rhs);
+            if (!callee || !same_map_domain(la, callee->return_map))
+                unsupported(rhs, "incompatible associative function result");
+            else
+                o += I + ac + " = " + gen_self(rhs, self(rhs)) + ";\n";
+            return true;
+        }
         // Stage the complete pattern before replacing the map so RHS
         // reads can still refer to the old entries and default.
         if (la->akind == 3 && rhs && rhs->object_type() == OT::Operation &&
@@ -4625,7 +4676,7 @@ protected:
                         return;
                     }
                 }
-                if (emit_map_pattern(la, rhs, ac, o, I)) {
+                if (emit_map_value(la, rhs, ac, o, I)) {
                     cur_scope_ = save;
                     return;
                 }
@@ -4777,7 +4828,7 @@ protected:
                         o += I + "  " + map_storage(map) + " " + map->cpp + ";\n";
                         Node* saved = cur_scope_;
                         cur_scope_ = s;
-                        if (map->init && !emit_map_pattern(map, map->init, map->cpp, o, I + "  "))
+                        if (map->init && !emit_map_value(map, map->init, map->cpp, o, I + "  "))
                             unsupported(map->init, "automatic map requires an assignment pattern");
                         cur_scope_ = saved;
                         continue;
@@ -4947,7 +4998,12 @@ protected:
                     return;
                 }
                 if (Node* v = ref1(s, "VpiCondition")) {
-                    if (cur_fn_->ret_akind) {
+                    if (cur_fn_->return_map) {
+                        // A range constructor would discard the missing-key default.
+                        if (!same_map_domain(cur_fn_->return_map, resolve_arr_expr(v)))
+                            unsupported(v, "incompatible associative return expression");
+                        else o += I + "return " + arr_expr_cpp(v) + ";\n";
+                    } else if (cur_fn_->ret_akind) {
                         const std::string ac = arr_expr_cpp(v);
                         if (ac.empty()) { err("unsupported container return value"); return; }
                         o += I + "return std::remove_cvref_t<decltype(_ret)>(" + ac + ".begin(), " + ac + ".end());\n";
@@ -5693,6 +5749,7 @@ protected:
         std::string body;
         gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
         std::string rtype = f->is_task ? std::string("void")
+                          : f->return_map ? map_storage(f->return_map)
                           : f->ret_akind ? ((f->ret_akind == 1 ? std::string("std::vector<") : std::string("std::deque<")) + (f->ret_estr ? std::string("std::string") : stype(f->ret_ew)) + ">")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
                           : (f->ret_str ? std::string("std::string") : ty(f->rw)));
@@ -5715,6 +5772,11 @@ protected:
         c += ") {\n";
         if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";
         else if (!f->is_task) c += "    " + rtype + " _ret{};\n";
+        for (Arr* a : f->automatic_containers) {
+            const std::string type = a->akind == 3 ? map_storage(a) :
+                (a->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(a) + ">";
+            c += "    " + type + " " + a->cpp + ";\n";
+        }
         for (Sig* l : f->locals) {
             if (l->blk_init) {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + (l->vkind == 3 || l->vkind == 2 ? ";\n" : "{};\n");
@@ -5731,6 +5793,10 @@ protected:
             } else {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + "{};\n";
             }
+        }
+        for (Arr* a : f->automatic_containers) {
+            if (a->akind == 3 && a->init && !emit_map_value(a, a->init, a->cpp, c, "    "))
+                unsupported(a->init, "automatic map initializer");
         }
         for (Arr* la : f->local_arr_inits) {
             if (Fn* rf = resolve_fn(la->init); rf && rf->ret_akind) {
@@ -6567,7 +6633,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "  " + (s->vkind == 2 ? std::string("std::string ") + s->shadow + ";\n" : (stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n")));
         }
         for (auto& a : arrs_) {
-            if (a->block_map || a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
+            if (a->function_local || a->block_map || a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
             if (a->akind == 1) {
                 o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
@@ -6913,7 +6979,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (la->akind == 3) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
-                if (!emit_map_pattern(la, rhs, acc_arr(la), o, "    "))
+                if (!emit_map_value(la, rhs, acc_arr(la), o, "    "))
                     unsupported(rhs, "associative declaration requires an assignment pattern");
                 cur_scope_ = saved;
                 continue;

@@ -177,3 +177,41 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*negative.sv:4:[0-9]+ unsupported index domain for array method with clause")
   message(FATAL_ERROR "Expected iterator domain rejection, received ${rc} [${err}]")
 endif()
+
+check_index_model(wildcard_pattern [=[
+'{"a":'h1, "b":'h2} '{'h61:'h1}
+'{"a":'h3, "b":'h2} 3 2
+'{"b":'h2} 0
+]=])
+
+check_index_model(function_queue [=[
+11
+21
+31
+]=])
+
+check_index_model(function_map [=[
+1 hit missing
+1 missing hit
+1 hit missing
+1 hit missing
+]=])
+
+# Incompatible key domains must fail before native compilation.
+file(WRITE "${root}/map_mismatch.sv" [=[
+module t;
+  typedef int dict_t[int];
+  function automatic dict_t make();
+    dict_t tmp;
+    return tmp;
+  endfunction
+  int wrong[string];
+  initial wrong=make();
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/map_mismatch" "${root}/map_mismatch.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*map_mismatch.sv:8:[0-9]+ incompatible associative function result")
+  message(FATAL_ERROR "Expected incompatible result diagnostic, received ${rc} [${err}]")
+endif()

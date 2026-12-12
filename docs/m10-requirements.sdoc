@@ -428,3 +428,33 @@ nonblocking assignment to automatic maps. Trace to VFE-M10-INDEX-007,
 cpp_codegen.cpp, assoc_auto.sv, patterns.cmake and
 verification/m10/assoc-auto.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-034
+STATUS: Draft
+TITLE: Wildcard pattern output
+STATEMENT: >>>
+In compatibility mode render scalar wildcard keys using packed-string conversion while preserving numeric aliasing for lookup, overwrite and deletion. Declared integer keys retain hexadecimal presentation.
+Trace to VFE-M10-INDEX-008 and VFE-M10-INDEX-009, cpp_codegen.cpp,
+wildcard_pattern.sv, patterns.cmake and verification/m10/function-containers.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-035
+STATUS: Draft
+TITLE: Automatic function containers
+STATEMENT: >>>
+An automatic function shall receive a fresh queue on every call. Explicit static queue storage shall persist across calls within one model.
+Trace to VFE-M10-INDEX-008 and VFE-M10-INDEX-009, cpp_codegen.cpp,
+function_queue.sv, patterns.cmake and verification/m10/function-containers.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-036
+STATUS: Draft
+TITLE: Associative function snapshots
+STATEMENT: >>>
+Preserve compatible associative return values, including defaults, across calls and initialization. Diagnose mismatched key domains. Do not fold an unpacked map to scalar bits.
+Trace to VFE-M10-INDEX-008 and VFE-M10-INDEX-009, cpp_codegen.cpp,
+function_map.sv, patterns.cmake and verification/m10/function-containers.json.
+<<<
