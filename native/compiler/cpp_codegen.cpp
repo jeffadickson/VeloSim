@@ -6170,6 +6170,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
             o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    _g_top = this;\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
+            o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n    _g_top = this;\n";
         }

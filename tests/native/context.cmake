@@ -4,6 +4,7 @@ string(RANDOM LENGTH 12 run)
 set(root "${OUT}/${run}")
 file(MAKE_DIRECTORY "${root}")
 file(WRITE "${root}/t.sv" [=[
+`timescale 10ns/100ps
 module t;
   initial begin
     if ($test$plusargs("bad")) begin
@@ -22,6 +23,7 @@ int main() {
     const char* args[] = {"test", "+bad"};
     bad.commandArgs(2, args);
     Vt first(&bad);
+    if (bad.timeunit() != -8 || bad.timeprecision() != -10) return 4;
     if (!bad.gotError() || !bad.gotFinish() || bad.errorCount() != 2) return 2;
     Vt second(&good);
     if (good.gotError() || !good.gotFinish() || good.errorCount() != 0) return 3;

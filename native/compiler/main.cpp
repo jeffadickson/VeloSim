@@ -96,7 +96,8 @@ void usage() {
                  "  --class-name <n> | --prefix <n>   Model class name (default V<top>)\n"
                  "  --cc --exe --build        Verilator-style flow: write V<top>.h, then compile the given C++ sources\n"
                  "  --main | --binary        Generate a self-driven host or build it in --Mdir (default obj_dir)\n"
-                 "  --vpi --public --trace --trace-fst --verilator-compat\n"
+                 "  --vpi --public --trace --trace-fst\n"
+                 "  --verilator-compat        Verilator identity and two-state 1ps/1ps fallback\n"
                  "  --sharptestbench          Also build the SharpTestBench native-host driver (implies --cc --exe --build --vpi, product \"Verilator (VeloSim)\")\n"
                  "  --version | -V\n"
                  "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
@@ -249,6 +250,7 @@ int main(int argc, char** argv) {
     bool allow_delays = true;
     bool generated_main = false;
     bool assertions = true;
+    bool reference_time = false;
     std::optional<vfe::numeric::TimeScale> fallback_scale;
     uint32_t threads = 1;
     int opt_level = 2;
@@ -319,7 +321,7 @@ int main(int argc, char** argv) {
         else if (a == "--public" || a == "--public-flat-rw" || a == "--public-flat" || a == "--sv") {}
         else if (a == "--trace" || a == "--trace-vcd") trace = true;
         else if (a == "--trace-fst") trace = true;
-        else if (a == "--verilator-compat") vcompat_flag = true;
+        else if (a == "--verilator-compat") vcompat_flag = reference_time = true;
         else if (a == "--4state" || a == "--four-state") four_state = true;
         else if (a == "-CFLAGS" || a == "--CFLAGS") cflags += " " + need(i, a.c_str());
         else if (a == "-LDFLAGS" || a == "--LDFLAGS") ldflags += " " + need(i, a.c_str());
@@ -454,6 +456,10 @@ int main(int argc, char** argv) {
         std::cerr << "VSIM_UNSUPPORTED --timescale with four-state emission\n";
         return 2;
     }
+    // Selecting an API or the STB product identity alone does not change
+    // the simulation clock. Only explicit compatibility requests do so.
+    if (reference_time && !four_state && !fallback_scale)
+        fallback_scale = parse_timescale("1ps/1ps");
     const auto effective_scale = [&](const auto& tree) {
         const auto& declared = tree.metadata().default_time_scale;
         return declared ? declared : fallback_scale;

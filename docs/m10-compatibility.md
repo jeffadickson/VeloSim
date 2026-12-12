@@ -83,3 +83,13 @@ matched the independent host checks, and the prior timed sweep passed all
 65536 combinations. Focused compiler line/branch coverage measured
 18.45/12.86% in codegen and 51.61/36.19% in main. Multiworker live
 bindings, expression RHS and chains remain outside this guarantee.
+
+## 8. Align explicit compatibility time with the host context
+
+The old profile missed a two-tick deadline and returned the wrong
+context time fields. --verilator-compat now uses 1ps/1ps for two-state
+models lacking a source or CLI scale. Plain --cc keeps 1ns/1ps. The
+context reports unit -8 and precision -10 for 10ns/100ps. Both focused
+math examples completed under the unchanged host. No upstream credit.
+Focused LLVM line/branch coverage was main 59.47/42.07%, codegen
+35.43/26.19%. Mixed-scoped timing remains unqualified.

@@ -197,8 +197,8 @@ public:
     bool traceEverOn() const { return trace_on_; }
     int timeprecision() const { return prec_; }
     void timeprecision(int p) { prec_ = p; }
-    int timeunit() const { return prec_; }
-    void timeunit(int) {}
+    int timeunit() const { return unit_; }
+    void timeunit(int p) { unit_ = p; }
     void randReset(int) {}
     void randSeed(int) {}
     void debug(int) {}
@@ -215,7 +215,7 @@ private:
     bool error_ = false;
     bool assertions_ = true;
     int errors_ = 0;
-    int prec_ = -12;
+    int unit_ = -9, prec_ = -12;
     std::vector<std::string> args_;
     std::vector<char*> argv_;
 };
