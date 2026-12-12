@@ -635,9 +635,15 @@ private:
                 return;
             case OT::SysTaskCall: {
                 std::string nm = s->name();
-                if ((nm == "$display" || nm == "$write") && compat4()) {
+                const bool diagnostic = nm == "$error" || nm == "$fatal" || nm == "$stop";
+                if ((nm == "$display" || nm == "$write" || diagnostic) && compat4()) {
                     std::string list;
-                    for (Node* arg : lst(s, "Tf_call_args")) {
+                    const auto args = lst(s, "Tf_call_args");
+                    // The finish number is not a format argument. $stop has
+                    // no message, while $error starts with the format itself.
+                    const size_t first = nm == "$stop" ? args.size() : nm == "$fatal" ? 1 : 0;
+                    for (size_t i = first; i < args.size(); ++i) {
+                        Node* arg = args[i];
                         if (!list.empty()) list += ", ";
                         if (arg->object_type() == OT::Constant) {
                             const auto value = arg->get_field_string("VpiValue");
@@ -649,8 +655,22 @@ private:
                         const SW type = self(arg);
                         list += "vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + ")";
                     }
-                    o += I + "vsim_rt::sv_print(" + BL(nm == "$display") + ", 'd', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
-                } else if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
+                    if (!diagnostic || !list.empty())
+                        o += I + "vsim_rt::sv_print(" + BL(nm != "$write") + ", 'd', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
+                    if (!diagnostic) return;
+                    // File names are data. A percent in a path must never
+                    // consume an argument or change the diagnostic text.
+                    const std::string file = s->file.empty() ? "<unknown>" : s->file;
+                    const std::string message = std::string(nm == "$fatal" ? "%Fatal: " : "%Error: ")
+                        + file + ":" + std::to_string(s->line_no) + ": Verilog " + nm;
+                    o += I + "vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(\"" + cstr(message) + "\")});\n";
+                    if (nm == "$error") {
+                        // Record failure without terminating the process.
+                        o += I + "_aborted = true;\n" + I + "_ctx->recordError();\n";
+                        return;
+                    }
+                }
+                if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
                     o += I + "_finished = true;\n";
                     if (nm != "$finish") o += I + "_aborted = true;\n";
                     if (compat4() && nm != "$finish") o += I + "_ctx->recordError();\n";

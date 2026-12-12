@@ -298,3 +298,16 @@ Merge ambiguous arm values bitwise. Preserve two-state short circuiting.
 Trace to cpp_codegen_4state.inc, velosim_lv.hpp, four_state_tests.cpp,
 binary.cmake and verification/m10/lazy-logic.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-024
+STATUS: Draft
+TITLE: Four-state failure diagnostics during startup
+STATEMENT: >>>
+In four-state compatibility mode, $fatal and $stop during initial
+execution shall report the source file, line and task and halt with a
+failing status. $error shall report failure and allow execution to
+continue. Format the message with four-state arguments and exclude
+the $fatal finish number. Trace to cpp_codegen_4state.inc, binary.cmake
+and verification/m10/diagnostics.json.
+<<<

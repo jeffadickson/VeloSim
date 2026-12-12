@@ -237,3 +237,42 @@ build_model(lazy_logic [=[
   end
 ]=] --4state)
 run_model(lazy_logic 0 "0 0\n0 1\n1 1\n2 0\n3 0\n4 1\n6 x\n")
+
+# VSIM-M10-QUAL-024. Check both failure status and the complete message.
+# Keep the failing call in a function so unwinding must reach the caller.
+build_model(diag_fatal [=[function automatic logic trap();
+  $fatal(1, "bad=%b", 4'b10xz);
+  return 1;
+endfunction
+logic v;
+initial begin
+  v = 0 && trap();
+  $display("skipped=%b", v);
+  v = 1'bx && trap();
+  $display("unreachable");
+end
+]=] --4state)
+build_model(diag_stop [=[initial begin
+  $stop;
+  $display("unreachable");
+end
+]=] --4state)
+build_model(diag_error [=[initial begin
+  $error("bad=%h", 4'bzzzz);
+  $display("continued");
+  $finish;
+end
+]=] --4state)
+
+# Match only the variable directory prefix, keeping the source line exact.
+foreach(id IN ITEMS diag_fatal diag_stop diag_error)
+  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 5
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  string(REGEX REPLACE ": [^\n]*[/\\\\]${id}\\.sv:" ": ${id}.sv:" out "${out}")
+  set(diag_fatal "skipped=0\nbad=10xz\n%Fatal: diag_fatal.sv:2: Verilog $fatal\n")
+  set(diag_stop "%Error: diag_stop.sv:2: Verilog $stop\n")
+  set(diag_error "bad=z\n%Error: diag_error.sv:2: Verilog $error\ncontinued\n")
+  if(NOT result STREQUAL "1" OR NOT out STREQUAL "${${id}}" OR NOT err STREQUAL "")
+    message(FATAL_ERROR "${id} unexpected result: ${result} [${out}] [${err}]")
+  endif()
+endforeach()
