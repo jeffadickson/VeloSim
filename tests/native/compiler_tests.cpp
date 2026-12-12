@@ -513,6 +513,12 @@ void name_resolution() {
         CHECK(contains(r.header_source, "std::bit_cast<uint64_t>(static_cast<double>(static_cast<double>(vsim_sext("), "integral actual to a real formal converts by value");
         CHECK(contains(r.header_source, "vsim_rt::sv_real_to_u64("), "real -> vector keeps the low bits of the integer");
         CHECK(contains(r.header_source, "0x4008000000000000ULL"), "localparam real C = $ceil(3.0) folds to 3.0");
+    }
+    {
+        auto r = emit_text("module m; parameter P = 1; int x = P; endmodule\n"
+                           "module t; m u(); defparam u.P = 77; endmodule\n", "t");
+        CHECK(r.ok(), "defparam on a child instance");
+        CHECK(contains(r.header_source, "0x4dULL"), "defparam u.P = 77 overrides the default");
     }}
 int main() {    counter();
     name_resolution();
