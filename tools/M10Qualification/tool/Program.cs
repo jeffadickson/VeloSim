@@ -279,7 +279,8 @@ internal static class Evidence
             foreach (var (file, hash) in a.GeneratedHashes)
                 if (Files.Hash(Files.Contained(dir, file)) != hash) throw new InvalidDataException("Generated header hash mismatch");
             foreach (var phase in a.Phases)
-                if (Files.Hash(Files.Contained(dir, phase.Stdout)) != phase.StdoutHash || Files.Hash(Files.Contained(dir, phase.Stderr)) != phase.StderrHash)
+                if (phase.Stdout != phase.Name + ".stdout" || phase.Stderr != phase.Name + ".stderr" ||
+                    Files.Hash(Files.Contained(dir, phase.Stdout)) != phase.StdoutHash || Files.Hash(Files.Contained(dir, phase.Stderr)) != phase.StderrHash)
                     throw new InvalidDataException("Log hash mismatch");
             var run = a.Phases.SingleOrDefault(x => x.Name == "execute");
             string[] order = ["generate", "compile", "link", "execute"];
@@ -302,7 +303,12 @@ internal static class Evidence
                     throw new InvalidDataException("Command executable hash mismatch");
             }
             bool built = a.Phases.Length == 4 && a.Phases.Take(3).All(x => x.ExitCode == 0 && !x.Timeout);
-            bool artifact = a.ArtifactHash.Length != 0 && Files.Hash(Files.Contained(rawRoot, a.Artifact)) == a.ArtifactHash;
+            // Bind the digest to the executable named by the command. A valid
+            // digest for another file says nothing about this simulation.
+            if (a.Artifact != a.Id + "/model") throw new InvalidDataException("Wrong artifact path");
+            bool artifact = a.ArtifactHash.Length != 0 && Files.Hash(Path.Combine(dir, "model")) == a.ArtifactHash;
+            if (built != artifact || (!built && a.ArtifactHash.Length != 0))
+                throw new InvalidDataException("Build and artifact evidence disagree");
             var terminal = run ?? a.Phases.Last();
             if (p.Expected.Kind == "compile-negative" && a.Phases.Length != 1) throw new InvalidDataException("Expected compiler rejection reached a later phase");
             var observed = new Observation(terminal.ExitCode, a.Phases.Any(x => x.Timeout), artifact, built,

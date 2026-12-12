@@ -11,7 +11,8 @@ public static class Checker
     public static bool Accept(Contract contract, Observation observed)
     {
         bool lifecycle = contract.Kind switch {
-            "positive" or "negative" => observed.FreshArtifact && observed.CompileSucceeded,
+            "positive" => observed.ExitCode == 0 && observed.FreshArtifact && observed.CompileSucceeded,
+            "negative" => observed.FreshArtifact && observed.CompileSucceeded,
             "compile-negative" => !observed.FreshArtifact && !observed.CompileSucceeded && observed.ExitCode != 0,
             _ => false
         };

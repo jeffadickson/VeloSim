@@ -113,3 +113,14 @@ The first exploratory inlined version allowed the optimizer to combine the
 model with its oracle and is excluded from comparisons. The reference build
 compiles Verilator runtime sources afresh. Compare execution separately from
 build cost. This small instance does not predict performance on larger RTL.
+
+## Evidence binding
+
+[Checker results](../verification/m10/oracle-integrity.json) cover the
+Windows .NET 11.0.100 SDK targeting net10.0 and the eight WSL batches
+above. Replay using the dotnet test command and run/check loop. The
+combined tool build includes the release inventory selector. Positive
+contracts require a zero exit. Execution must use its own transcript
+and the model hashed for that ID. File substitution tests use matching
+digests to distinguish identity from content. These checks do not
+authenticate the producer or prove a simulator executed every assertion.

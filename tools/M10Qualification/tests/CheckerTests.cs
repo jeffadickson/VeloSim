@@ -9,6 +9,11 @@ public class CheckerTests
     private static Observation Good() => new(0, false, true, true, "PASS\n", "");
 
     [Test] public void PositiveControl() => Assert.That(Checker.Accept(Positive, Good()), Is.True);
+    [TestCase(1)]
+    [TestCase(137)]
+    [TestCase(139)]
+    public void MatchingFailureCannotBePositive(int exit) =>
+        Assert.That(Checker.Accept(Positive with { ExitCode = exit }, Good() with { ExitCode = exit }), Is.False);
     [TestCase("%Error: failure\nPASS\n")]
     [TestCase("PASS\n%Error: failure\n")]
     [TestCase("PASS\nPASS\n")]

@@ -133,3 +133,14 @@ its downstream bindings regardless of declaration order. Reject potential
 cycles with a source diagnostic. Trace to cpp_codegen.cpp, compiler_tests.cpp,
 binary.cmake and verification/m10/force-chain.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-011
+STATUS: Draft
+TITLE: Bind process evidence to its phase and artifact
+STATEMENT: >>>
+Require zero exit for a positive simulation even if a malformed oracle
+specifies failure. Verify each phase against its own logs and the actual
+executable path. Trace to Checker.cs, Program.cs, CheckerTests.cs,
+EvidenceTests.cs and verification/m10/oracle-integrity.json.
+<<<

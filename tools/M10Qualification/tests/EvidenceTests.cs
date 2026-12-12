@@ -24,15 +24,18 @@ public class EvidenceTests
         File.WriteAllText(compiler, "fixture compiler"); File.WriteAllText(cxx, "fixture cxx");
         Directory.CreateDirectory(Path.Combine(dir, "gen"));
         File.WriteAllText(Path.Combine(dir, "gen", "Vtop.h"), "fixture generated header");
-        File.WriteAllText(Path.Combine(dir, "run.stdout"), "PASS\n");
-        File.WriteAllText(Path.Combine(dir, "run.stderr"), "");
+        foreach (var phase in new[] { "generate", "compile", "link", "execute" })
+        {
+            File.WriteAllText(Path.Combine(dir, phase + ".stdout"), phase == "execute" ? "PASS\n" : "");
+            File.WriteAllText(Path.Combine(dir, phase + ".stderr"), "");
+        }
         var oracle = new Contract("positive", "PASS\n", "", 0, "fixture");
         Phase P(string name) => new(name, name switch {
             "generate" => [compiler, "--cc", "--top", "top", "--threads", "1", "--Mdir", "gen", "input.sv"],
             "compile" => [cxx, "-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
             "link" => [cxx, "-pthread", "model.o", "-o", "model"],
             _ => [Path.Combine(dir, "model")]
-        }, 1, 0, false, "run.stdout", "run.stderr", Files.Hash(Path.Combine(dir, "run.stdout")), Files.Hash(Path.Combine(dir, "run.stderr")));
+        }, 1, 0, false, name + ".stdout", name + ".stderr", Files.Hash(Path.Combine(dir, name + ".stdout")), Files.Hash(Path.Combine(dir, name + ".stderr")));
         good = new("control", "2state", "fixture", Files.Hash(Path.Combine(dir, "input.sv")), Files.Hash(compiler), Files.Hash(cxx), "tool", "2state", 0, "top", "1ns/1ps", [], [],
             [P("generate"), P("compile"), P("link"), P("execute")], "control/model", Files.Hash(Path.Combine(dir, "model")), oracle,
             new(0, false, true, true, "PASS\n", ""), "unavailable", "confirmed-pass", "fixture", []);
@@ -43,6 +46,12 @@ public class EvidenceTests
         Save(good);
     }
     private void Save(Attempt a) => File.WriteAllText(records, JsonSerializer.Serialize(a) + "\n");
+    [Test]
+    public void DifferentFileCannotStandInForExecutedModel()
+    {
+        Save(good with { Artifact = "control/input.sv", ArtifactHash = good.InputHash });
+        Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
+    }
     [Test] public void GoodEvidenceProducesSummary() => Assert.That(Evidence.Check(manifest, records, root), Is.Zero);
     [TestCase("PASS\n", false, "confirmed-pass")]
     [TestCase("PASS\nextra\n", false, "reference-disagreement")]
@@ -74,7 +83,15 @@ public class EvidenceTests
         Save(good with { Timescale = "10ns/100ps" });
         Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
     }
-    [TestCase("input.sv")][TestCase("model")][TestCase("run.stdout")][TestCase("run.stderr")][TestCase("driver.cpp")]
+    [Test]
+    public void OtherPhaseCannotSupplyExecutionLog()
+    {
+        Save(good with { Phases = good.Phases.Select(p => p.Name == "execute" ?
+            p with { Stderr = "link.stderr" } : p).ToArray() });
+        Assert.Throws<InvalidDataException>(() => Evidence.Check(manifest, records, root));
+    }
+
+    [TestCase("input.sv")][TestCase("model")][TestCase("execute.stdout")][TestCase("execute.stderr")][TestCase("driver.cpp")]
     public void CorruptedArtifactRejected(string file)
     {
         File.AppendAllText(Path.Combine(root, "control", file), "CORRUPTION");
