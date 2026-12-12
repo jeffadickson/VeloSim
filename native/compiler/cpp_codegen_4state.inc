@@ -634,6 +634,7 @@ private:
                 } else if (nm == "$finish" || nm == "$stop" || nm == "$fatal") {
                     o += I + "_finished = true;\n";
                     if (nm != "$finish") o += I + "_aborted = true;\n";
+                    if (compat4() && nm != "$finish") o += I + "_ctx->recordError();\n";
                     if (compat4()) o += I + "if (_ctx) _ctx->gotFinish(true);\n";
                     o += I + "if (_in_initial) throw InitialExit{};\n";
                 } else unsupported(s, "four-state system task " + nm);

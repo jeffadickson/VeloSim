@@ -109,5 +109,5 @@ int main(int argc, char** argv) {
     VerilatedVpi::callCbs(cbEndOfSimulation);
     if (tracing) trace.close();
     // The host and CLR stay loaded until process exit: managed delegates may still reference their code.
-    return 0;
+    return (model->_aborted || context.gotError()) ? 1 : 0;
 }

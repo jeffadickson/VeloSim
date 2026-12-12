@@ -36,3 +36,13 @@ compiler_binary passed with Clang 19. It demands the executable, +run,
 a two-unit wakeup, exact output and one final call. --main emits source
 only. The host stops at quiescence and drives no clocks. A zero exit by
 itself provides no qualification credit. CLI testing used WSL Linux.
+
+## 3. Expose model errors to embedded hosts
+
+The baseline host failed to compile on gotError and errorCount. The
+instrumented compiler produced a host that survived startup $fatal,
+counted two errors and isolated a clean context. Focused LLVM coverage
+(main/codegen line and branch) was 49.71/35.15% and 11.44/7.59%.
+Runtime headers and the STB CLR bridge were outside that measurement.
+Non-startup fatal tasks can still exit the process. Full error-limit and
+thread-local facade behavior are open.

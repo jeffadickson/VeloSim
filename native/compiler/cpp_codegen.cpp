@@ -4611,9 +4611,8 @@ protected:
             case OT::SysTaskCall: {
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
-                const std::string fin = compat() ? (cur_cls_ ? (I + "if (auto* _c = Verilated::defaultContextp()) _c->gotFinish(true);\n")
-                                                             : (I + "if (_ctx) _ctx->gotFinish(true);\n"))
-                                                 : std::string();
+                const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
+                const std::string fin = compat() ? I + ctx_owner + "_ctx->gotFinish(true);\n" : "";
                 if (nm == "$cast" && args.size() >= 2) {
                     if (Cls* dc = infer_cls(args[0])) {
                         o += I + gen_cls_expr(args[0], dc) + " = std::dynamic_pointer_cast<" + dc->cpp + ">(" + gen_cls_expr(args[1]) + ");\n";
@@ -4629,6 +4628,7 @@ protected:
                     return;
                 }
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
+                    if (compat()) o += I + ctx_owner + "_ctx->recordError();\n";
                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
                     if (nm != "$error") {
@@ -4643,8 +4643,11 @@ protected:
                     // IEEE 1800 / Verilator semantics: `$stop` and `$fatal` halt simulation at once (Verilator exits non-zero);
                     // statements after them must not run. `$error` only reports.
                     if (nm != "$error") {
-                        if (!cur_cls_) o += I + "_aborted = true;\n" + I + "_finished = true;\n";
-                        o += fin + I + "std::fflush(stdout);\n" + I + "std::exit(1);\n";
+                        o += I + ctx_owner + "_aborted = true;\n" + I + ctx_owner + "_finished = true;\n";
+                        o += fin + I + "std::fflush(stdout);\n";
+                        // Startup has an unwind boundary, so an embedded host
+                        // can inspect the failing model without exiting itself.
+                        o += I + "if (" + ctx_owner + "_in_initial) throw InitialExit{};\n" + I + "std::exit(1);\n";
                     } else {
                         o += I + (cur_cls_ ? "_g_top->" : "") + "_aborted = true;\n";
                     }
@@ -4715,7 +4718,7 @@ protected:
                         const std::string ctx = owner + "_ctx";
                         if (compat()) o += I + "  vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: Assertion failed\")}, " + ctx + " ? " + ctx + "->time() : 0ULL);\n";
                         o += I + "  " + owner + "_aborted = true; " + owner + "_finished = true;\n";
-                        if (compat()) o += I + "  if (" + ctx + ") " + ctx + "->gotFinish(true);\n";
+                        if (compat()) o += I + "  " + ctx + "->recordError(); " + ctx + "->gotFinish(true);\n";
                         o += I + "  if (" + owner + "_in_initial) throw InitialExit{};\n";
                     }
                     o += I + "}";
@@ -5187,7 +5190,7 @@ protected:
                 sva_decl_ += "  uint64_t _svapp" + I + " = 0;\n";
                 if (kind != 2) {
                     if (fail_code.empty())
-                        sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) _ctx->gotFinish(true);\n        }\n";
+                        sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n        }\n";
                     else sva_tick_ += "        if (f && vsim_rt::sv_assert_on()) {\n          ++_sva_fail_count;\n" + fail_code + "        }\n";
                 } else {
                     sva_tick_ += "        _sva_cover_count = _sva" + I + ".passes;\n";

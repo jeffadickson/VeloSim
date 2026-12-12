@@ -186,6 +186,13 @@ public:
     void timeInc(uint64_t d) { time_ += d; }
     bool gotFinish() const { return finish_; }
     void gotFinish(bool v) { finish_ = v; }
+    // A recoverable $error records failure without requesting termination.
+    bool gotError() const { return error_; }
+    void gotError(bool v) { error_ = v; }
+    int errorCount() const { return errors_; }
+    void errorCount(int count) { errors_ = count; }
+    void errorCountInc() { if (errors_ < std::numeric_limits<int>::max()) ++errors_; }
+    void recordError() { gotError(true); errorCountInc(); }
     void traceEverOn(bool v) { trace_on_ = v; }
     bool traceEverOn() const { return trace_on_; }
     int timeprecision() const { return prec_; }
@@ -204,6 +211,8 @@ public:
 private:
     uint64_t time_ = 0;
     bool finish_ = false, trace_on_ = false;
+    bool error_ = false;
+    int errors_ = 0;
     int prec_ = -12;
     std::vector<std::string> args_;
     std::vector<char*> argv_;
@@ -215,6 +224,8 @@ struct Verilated {
     static void commandArgs(int argc, char** argv) { defaultContextp()->commandArgs(argc, argv); }
     static bool gotFinish() { return defaultContextp()->gotFinish(); }
     static void gotFinish(bool v) { defaultContextp()->gotFinish(v); }
+    static bool gotError() { return defaultContextp()->gotError(); }
+    static void gotError(bool v) { defaultContextp()->gotError(v); }
     static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
     static void randReset(int) {}
     static void randSeed(int) {}

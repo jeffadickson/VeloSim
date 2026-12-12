@@ -505,7 +505,7 @@ int main(int argc, char** argv) {
                     "    context.time(next);\n"
                     "  }\n"
                     "  model.final();\n"
-                    "  return model._aborted ? 1 : 0;\n"
+                    "  return (model._aborted || context.gotError()) ? 1 : 0;\n"
                     "}\n");
                 cpp_files.push_back(path.string());
             }
