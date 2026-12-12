@@ -259,3 +259,15 @@ Failure leaves the cursor unchanged. Traversal and missing reads shall
 not insert keys. Trace to gen_assoc_step in cpp_codegen.cpp, assoc_step
 in binary.cmake, compiler_tests.cpp and verification/m10/associative.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-021
+STATUS: Draft
+TITLE: Compare associative arrays by key and value
+STATEMENT: >>>
+In two-state mode, equality of supported maps shall compare the complete
+set of keys and corresponding values independently of insertion order.
+Class handles compare by identity. Reject incompatible key domains.
+Trace to cpp_codegen.cpp, map_identity in binary.cmake, compiler_tests.cpp,
+verification/m10/map-sweep.sv and verification/m10/map-equality.json.
+<<<

@@ -76,6 +76,7 @@ struct Arr {
     int64_t depth = 0;
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
     bool assoc_str_key = false;
+    Cls* key_cls = nullptr; // strong handle keys retain identity until erased
     bool elem_is_str = false;
     Cls* elem_cls = nullptr;
     Node* ets = nullptr; // element typespec (struct/union members of `a[i].f`)
@@ -497,6 +498,23 @@ protected:
         return storage ? stype(s ? s->w : 1) : ty(s ? s->w : 1);
     }
 
+    std::string map_key_type(const Arr* a) const {
+        if (a->key_cls) return "std::shared_ptr<" + a->key_cls->cpp + ">";
+        return a->assoc_str_key ? "std::string" : "int64_t";
+    }
+
+    // Reads, writes, membership and deletion must use the same key domain.
+    std::string array_key(Arr* a, Node* index) {
+        if (a->key_cls) {
+            if (!is_null_node(index) && !class_assignable(infer_cls(index), a->key_cls)) {
+                unsupported(index, "incompatible associative class key");
+                return "nullptr";
+            }
+            return gen_cls_expr(index, a->key_cls);
+        }
+        return a->assoc_str_key ? gen_str_expr(index) : as_i64(index);
+    }
+
     std::string arr_elem_cpp_type(const Arr* a) const {
         if (a && a->elem_cls) return "std::shared_ptr<" + a->elem_cls->cpp + ">";
         if (a && a->elem_is_str) return "std::string";
@@ -727,6 +745,13 @@ protected:
             } else if (atype == V::VpiAssocArray) {
                 a->akind = 3;
                 a->assoc_str_key = (v->get_field_string("VpiDecompile") == "string");
+                if (v->get_field_string("VpiDecompile") == "class") {
+                    Node* ats = unwrap_ts(ref1(v, "Typespec"));
+                    Node* key = ats ? unwrap_ts(ref1(ats, "Index_typespec")) : nullptr;
+                    auto it = cls_by_node_.find(key ? ref1(key, "Class_defn") : nullptr);
+                    if (it == cls_by_node_.end()) unsupported(v, "unresolved associative class key");
+                    else a->key_cls = it->second;
+                }
                 any_container_ = true;
             } else {
                 if (ranges.empty()) {
@@ -1989,7 +2014,7 @@ protected:
         const auto array = acc_arr(a);
         Node* index = ref1(lhs, "VpiIndex");
         if (a->akind == 3)
-            return array + "[" + (a->assoc_str_key ? gen_str_expr(index) : as_i64(index)) + "] = " + value + "; ";
+            return array + "[" + array_key(a, index) + "] = " + value + "; ";
         // Unsigned subtraction handles negative declared lower bounds without
         // overflowing on invalid extreme indices. Queues can grow at size().
         const auto offset = "static_cast<uint64_t>(" + as_i64(index) + ") - " +
@@ -2141,7 +2166,7 @@ protected:
                     Node* idx = ref1(n, "VpiIndex");
                     if (b.arr->akind == 0) return "vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
                     if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + as_i64(idx) + ")";
-                    return "vsim_map_rd(" + acc_arr(b.arr) + ", " + as_i64(idx) + ")";
+                    return "vsim_map_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
                 }
                 return "nullptr";
             }
@@ -2276,7 +2301,7 @@ protected:
             for (size_t i = 0; i < cur_fn_->params.size(); ++i)
                 if (cur_fn_->params[i] == key && cur_fn_->param_dirs[i] == 1) readonly_input = true;
         }
-        if (!key || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : 0) ||
+        if (!key || array->key_cls || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : 0) ||
             (!array->assoc_str_key && key->w > 64) || ref1(call, "With")) {
             unsupported(call, "associative " + call->name() + " requires one writable matching key variable");
             return "0ULL";
@@ -2439,7 +2464,7 @@ protected:
             }
             if (mname == "pop_back") return a->elem_is_str ? ("vsim_rt::sv_str_to_u64(vsim_q_pop_back(" + ac + "))") : ("vsim_q_pop_back(" + ac + ")");
             if (mname == "pop_front") return a->elem_is_str ? ("vsim_rt::sv_str_to_u64(vsim_q_pop_front(" + ac + "))") : ("vsim_q_pop_front(" + ac + ")");
-            if (mname == "exists" && !args.empty()) return "static_cast<uint64_t>(" + ac + ".count(" + (a->assoc_str_key ? gen_str_expr(args[0]) : as_i64(args[0])) + ") > 0)";
+            if (mname == "exists" && !args.empty()) return "static_cast<uint64_t>(" + ac + ".count(" + array_key(a, args[0]) + ") > 0)";
             if (mname == "push_back" && !args.empty()) {
                 if (a->elem_cls) return "(" + ac + ".push_back(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_back(" + gen_str_expr(args[0]) + "), 0ULL)";
@@ -2456,7 +2481,7 @@ protected:
             }
             if (mname == "delete") {
                 if (args.empty()) return "(" + ac + ".clear(), 0ULL)";
-                if (a->akind == 3) return "(" + ac + ".erase(" + (a->assoc_str_key ? gen_str_expr(args[0]) : as_i64(args[0])) + "), 0ULL)";
+                if (a->akind == 3) return "(" + ac + ".erase(" + array_key(a, args[0]) + "), 0ULL)";
                 return "(vsim_seq_erase(" + ac + ", " + as_i64(args[0]) + "), 0ULL)";
             }
             if (mname == "insert" && args.size() >= 2) {
@@ -3115,7 +3140,7 @@ protected:
             Ref b = base_of(n);
             Node* idx = ref1(n, "VpiIndex");
             if (b.arr && b.arr->elem_is_str) {
-                std::string k = b.arr->assoc_str_key ? gen_str_expr(idx) : as_i64(idx);
+                std::string k = array_key(b.arr, idx);
                 if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")";
                 if (b.arr->akind == 3) return "vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")";
                 return "vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
@@ -3427,7 +3452,7 @@ protected:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
-                    std::string k = b.arr->assoc_str_key ? gen_str_expr(idx) : as_i64(idx);
+                    std::string k = array_key(b.arr, idx);
                     if (b.arr->elem_is_str) {
                         std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
                                        : (b.arr->akind == 3) ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")")
@@ -3901,6 +3926,28 @@ protected:
             case V::VpiGeOp:
             case V::VpiLtOp:
             case V::VpiLeOp: {
+                // Compare the whole mapping before scalar, string or class
+                // lowering can substitute a scalar for a container operand.
+                Arr* left = resolve_arr_expr(op(0));
+                Arr* right = resolve_arr_expr(op(1));
+                if ((left && left->akind == 3) || (right && right->akind == 3)) {
+                    const bool ne = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                    if ((!ne && t != V::VpiEqOp && t != V::VpiCaseEqOp) ||
+                        !left || !right || left->akind != 3 || right->akind != 3 ||
+                        left->key_cls != right->key_cls || left->assoc_str_key != right->assoc_str_key ||
+                        left->elem_cls != right->elem_cls || left->elem_is_str != right->elem_is_str ||
+                        left->ew != right->ew || left->esgn != right->esgn ||
+                        (left->ew > 64 && !left->elem_is_str && !left->elem_cls)) {
+                        unsupported(n, "unsupported or incompatible associative array comparison");
+                        return "0ULL";
+                    }
+                    if (cur_rw_) {
+                        cur_rw_->reads.insert(left->id);
+                        cur_rw_->reads.insert(right->id);
+                    }
+                    return "static_cast<uint64_t>((" + arr_expr_cpp(op(0)) + ") " +
+                           (ne ? "!=" : "==") + " (" + arr_expr_cpp(op(1)) + "))";
+                }
                 if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
                     (is_null_node(op(0)) != is_null_node(op(1))) && !infer_cls(op(0)) && !infer_cls(op(1)) &&
                     !is_str_expr(op(0)) && !is_str_expr(op(1))) {
@@ -4484,7 +4531,7 @@ protected:
                     auto ops = lst(rhs, "Operands");
                     o += I + ac + ".clear();\n";
                     for (size_t oi = 0; oi + 1 < ops.size(); oi += 2) {
-                        std::string kx = la->assoc_str_key ? gen_str_expr(ops[oi]) : as_i64(ops[oi]);
+                        std::string kx = array_key(la, ops[oi]);
                         std::string ev;
                         if (la->elem_is_str) ev = gen_str_expr(ops[oi + 1]);
                         else {
@@ -4571,7 +4618,7 @@ protected:
             Ref b = base_of(lhs);
             if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls)) {
                 Node* idx = ref1(lhs, "VpiIndex");
-                std::string ix = b.arr->assoc_str_key ? gen_str_expr(idx) : as_i64(idx);
+                std::string ix = array_key(b.arr, idx);
                 cur_scope_ = rscope;
                 std::string val;
                 if (b.arr->elem_cls) val = gen_cls_expr(rhs, b.arr->elem_cls);
@@ -5561,7 +5608,7 @@ protected:
             if (Arr* pa = f->params[i]->parr) {
                 const std::string et = arr_elem_cpp_type(pa);
                 c += (pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
-                      "std::map<" + std::string(pa->assoc_str_key ? "std::string" : "int64_t") + ", " + et + ">") + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
+                      "std::map<" + map_key_type(pa) + ", " + et + ">") + (dir != 1 ? "& " : " ") + f->params[i]->cpp;
             } else if (dir != 1) c += pt + "& " + f->params[i]->cpp;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
@@ -6351,7 +6398,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     const std::string nm = af->static_prop ? af->cpp.substr(af->cpp.rfind("::") + 2) : af->cpp;
                     if (af->akind == 1) o += "    " + sk + "std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
                     else if (af->akind == 2) o += "    " + sk + "std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 3) o += "    " + sk + "std::map<" + std::string(af->assoc_str_key ? "std::string" : "int64_t") + ", " + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 3) o += "    " + sk + "std::map<" + map_key_type(af) + ", " + arr_elem_cpp_type(af) + "> " + nm + ";\n";
                     else o += "    " + sk + "std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
                 }
                 for (Fn* m : c->methods) {
@@ -6409,7 +6456,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 continue;
             }
             if (a->akind == 3) {
-                o += "  std::map<" + std::string(a->assoc_str_key ? "std::string" : "int64_t") + ", " + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                o += "  std::map<" + map_key_type(a.get()) + ", " + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
             }
             if (a->depth <= 65536) o += "  std::array<" + arr_elem_cpp_type(a.get()) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";

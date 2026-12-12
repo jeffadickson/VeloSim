@@ -20,6 +20,28 @@ function(run_model id exit_code expected)
   endif()
 endfunction()
 
+# VSIM-M10-QUAL-021. Check both operators, insertion order, keys and values.
+build_model(map_identity [=[class Key; int tag; endclass
+int a[int], b[int]; int x[Key], y[Key]; Key u,v;
+Key p[int], q[int]; string names[string], copy[string];
+initial begin
+ if (!(a==b) || a!=b) $stop;
+ a[1]=8; b[2]=8;
+ if (a==b || !(a!=b)) $stop;
+ a[2]=8; b[1]=8;
+ if (a!==b) $stop;
+ b[1]=7; if (a===b) $stop;
+ names["x"]="cat"; copy["x"]="dog"; if (names==copy) $stop;
+ copy["x"]="cat"; if (names!=copy) $stop;
+ u=new; v=new; x[u]=4; y[v]=4;
+ if (x==y || x.exists(v)) $stop;
+ y.delete(v); y[u]=4; if (x!=y || !x.exists(u) || x[u]!=4) $stop;
+ p[5]=u; q[5]=v; if (p==q) $stop;
+ q[5]=u; if (p!=q) $stop;
+ $display("maps match"); $finish;
+end]=])
+run_model(map_identity 0 "maps match\n")
+
 # VSIM-M10-QUAL-020. Negative and absent keys, bounds, unchanged failure
 # cursor and a missing-element read that must not grow the dictionary.
 build_model(assoc_step [=[

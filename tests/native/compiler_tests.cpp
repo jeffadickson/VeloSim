@@ -249,7 +249,10 @@ void incompatible_class_cast() {
         "module t; class B; endclass B b; initial b=B::new(4); endmodule",
         "module t; int d[int]; initial if (d.next(1)) $stop; endmodule",
         "module t; int d[string]; int key; initial if (d.prev(key)) $stop; endmodule",
-        "module t; int d[int]; initial if (d.first()) $stop; endmodule"
+        "module t; int d[int]; initial if (d.first()) $stop; endmodule",
+        "module t; int a[int], b[string]; initial if (a==b) $stop; endmodule",
+        "module t; int a[int]; initial if (a==1) $stop; endmodule",
+        "module t; class K; endclass int d[K]; initial d[3]=1; endmodule"
     }) {
         auto unsupported = emit_text(source, "t");
         CHECK(!unsupported.ok() && unsupported.header_source.empty() && !unsupported.errors.empty() &&
