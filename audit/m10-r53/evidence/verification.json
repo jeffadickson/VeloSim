@@ -84,5 +84,40 @@
     "strictdoc": "0.33.1 export passed",
     "sphinx": "9.1.0 -W passed"
   },
-  "nativeAot": "publish blocked during restore, NU1903 treated as error on SDK-resolved ILCompiler 10.0.13; execution used managed .NET 10"
+  "nativeAot": "publish blocked during restore, NU1903 treated as error on SDK-resolved ILCompiler 10.0.13; execution used managed .NET 10",
+  "mutation": {
+    "tool": "Stryker.NET 5.2.0",
+    "scope": "Checker.cs",
+    "killed": 28,
+    "survived": 2,
+    "compileErrors": 3,
+    "ignored": 2,
+    "eligibleScorePercent": 93.33,
+    "reportSha256": "1922777560078e23d82418dabed3b3ff697fc212832b7f9ad490237a934a7df5",
+    "survivors": [
+      {
+        "id": "25",
+        "operator": "Logical mutation",
+        "line": 25,
+        "replacement": "eligible.Any(string.IsNullOrWhiteSpace) && actual.Any(string.IsNullOrWhiteSpace)"
+      },
+      {
+        "id": "34",
+        "operator": "String mutation",
+        "line": 29,
+        "replacement": "\"\""
+      }
+    ]
+  },
+  "tools": {
+    "versionExit": 0,
+    "cmake": "3.28.3",
+    "clang": "19.1.1",
+    "libstdcpp": "14",
+    "wslKernel": "6.18.58.1-microsoft-standard-WSL2",
+    "linuxDotnetSdk": "10.0.402",
+    "cli": "VeloSim velosim_cc 1.0 (Verilator-compatible)",
+    "helpExit": 0,
+    "windowsDotnetSdk": "11.0.100"
+  }
 }

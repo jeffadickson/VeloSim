@@ -190,3 +190,34 @@ Primary reuse references: [.NET ProcessStartInfo.ArgumentList](https://learn.mic
 [Stryker.NET](https://stryker-mutator.io/docs/stryker-net/introduction/),
 [AFL++](https://github.com/AFLplusplus/AFLplusplus),
 [FsCheck](https://fscheck.github.io/FsCheck/).
+
+## Execution record
+
+The final Windows quick-start invocation used `-ExistingPrivateBuild` and
+`-SupplementalOnly` as shown above. It ran 40 tool tests and 11 supplemental
+designs. The previously built compiler used the two build scripts above.
+The reviewed 29-design batch and the three-model sanitizer repeat were also
+rechecked with the final managed checker. The 76 records in
+`evidence/results.jsonl` retain earlier attempts and repeats. Use the
+`reviewed` and `supplemental` batches for the 40 distinct probe IDs.
+
+Other executed commands are shown below with private paths represented by
+variables. Each output directory was new for its respective run.
+
+```bash
+test -d "$AUDIT" && test -d "$PRIVATE_SOURCE" && test -d "$RAW"
+bash "$AUDIT/reference-linux.sh" "$NEW_REFERENCE_ROOT"
+dotnet "$TOOL_DLL" run "$AUDIT/probes/manifest.json" "$PRIVATE_SOURCE/build/bin/velosim_cc" "$AUDIT/sanitized-cxx.sh" "$NEW_SAN_ROOT" 0 3
+dotnet "$TOOL_DLL" check "$NEW_SAN_ROOT/selected.json" "$NEW_SAN_ROOT/results.jsonl" "$NEW_SAN_ROOT"
+cmake --build "$PRIVATE_SOURCE/build" --target vfe_cpp_tests --parallel 1
+bash "$AUDIT/native-helper-linux.sh" "$NEW_AOT_ROOT"
+bash "$AUDIT/validate-docs-linux.sh" "$DOCS_ENV" "$NEW_DOCS_ROOT"
+```
+
+The explicit frontend test target failed compilation. Native AOT restore failed
+with NU1903 under the configured warning policy. The executable evidence uses
+managed .NET 10. The final checker mutation campaign used the Stryker command
+above and killed 28 of 30 eligible mutants. The blind AFL campaign used AFL's
+internal deadline and needed manual cleanup. The delivered wrapper adds a GNU
+timeout around that invocation. Its shell syntax was checked; a second campaign
+using the added outer deadline was not run.
