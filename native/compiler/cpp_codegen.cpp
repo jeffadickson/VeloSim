@@ -348,6 +348,10 @@ protected:
     bool track_ = false;
     bool in_force_ = false;
     bool any_force_ = false;
+    // Pass A records whole-signal force dependencies. The final pass uses
+    // stable signal IDs because NBA storage is renamed between passes.
+    std::map<int, std::map<int, std::pair<Sig*, Sig*>>> force_links_;
+    Node* unsupported_timed_force_ = nullptr;
     int cur_part_ = 0;
     std::string chg_ = "_chg";
     std::vector<std::string> loop_labels_;
@@ -4740,6 +4744,20 @@ protected:
                 any_force_ = true;
                 const std::string P = cur_cls_ ? "_g_top->" : "";
                 const bool isf = s->object_type() == OT::Force;
+                Node* rhs = isf ? ref1(s, "Rhs") : nullptr;
+                Sig* source = rhs && rhs->object_type() == OT::RefObj ? resolve_ref(rhs).sig : nullptr;
+                if (!lv.sig || lv.slice || lv.sig->vkind || lv.sig->w > 64 || cur_cls_ || comb ||
+                    (isf && (!rhs || (rhs->object_type() != OT::Constant &&
+                     (!source || source->local || source->is_net || source->vkind || source->w != lv.sig->w))))) {
+                    unsupported_timed_force_ = s;
+                } else {
+                    if (source) force_links_[lv.sig->id][source->id] = {lv.sig, source};
+                    // Replacing a force disconnects the old source, even if
+                    // the replacement is a constant and the mask stays set.
+                    if (timed_masks_ && force_links_.contains(lv.sig->id))
+                        o += I + "_force_from" + std::to_string(lv.sig->id) + " = " +
+                             std::to_string(source ? source->id : -1) + ";\n";
+                }
                 if (isf) {
                     Node* r = ref1(s, "Rhs");
                     SW rs = self(r);
@@ -5360,7 +5378,17 @@ protected:
                 unsupported(top_node_, "disabled timing or mixed source timescales");
             if (opts_.threads != 1 || vpi() || res_.stats.seq_procs != 0)
                 unsupported(top_node_, "timed startup with workers, VPI or edge processes");
-            if (any_force_) unsupported(top_node_, "timed force/release");
+            if (unsupported_timed_force_)
+                unsupported(unsupported_timed_force_, "timed force requires a whole integral target and literal or equal-width variable");
+            for (const auto& [target, links] : force_links_) {
+                for (const auto& [id, link] : links) {
+                    if (link.second->forced)
+                        unsupported(link.second->node, "chained timed force");
+                    for (const auto& item : items_)
+                        if (item->k != IK::Initial && item->rw.writes.contains(id))
+                            unsupported(link.second->node, "timed force from non-startup driver");
+                }
+            }
         }
     }
 
@@ -5423,6 +5451,8 @@ protected:
     // checks prevent a host from silently executing a skipped slot late.
     std::string startup_members() const {
         std::string code;
+        for (const auto& [target, links] : force_links_)
+            code += "  int _force_from" + std::to_string(target) + " = -1;\n";
         for (Sig* s : parts_[0].nba_sigs)
             code += "  uint64_t _pending" + std::to_string(s->id) + " = 0;\n";
         code += "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
@@ -6072,6 +6102,18 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             o += "  void eval_comb" + K + "() {\n";
+            // Sample procedural sources after active/inactive work and NBA
+            // commit, before continuous drivers and their consumers settle.
+            if (has_delay_) {
+                for (const auto& [target, links] : force_links_) {
+                    const auto tid = std::to_string(target);
+                    for (const auto& [id, link] : links) {
+                        o += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +
+                             " = " + link.second->cpp + "; " + link.first->cpp + " = static_cast<" +
+                             stype(link.first->w) + ">(fv" + tid + "); }\n";
+                    }
+                }
+            }
             if (cyclic_) o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
             for (int i : parts_[k].comb) o += items_[static_cast<size_t>(i)]->code;
             if (cyclic_) o += "    if (!_chg" + K + ") break;\n    }\n";

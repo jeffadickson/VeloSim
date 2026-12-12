@@ -32,13 +32,14 @@ internal static class Program
     }
 }
 
-internal sealed record Probe(string Id, string File, string Mode, Contract Expected, string Issue, bool Reference = true, string[]? Flags = null, string SourceHash = "", string DriverHash = "", string Timescale = "1ns/1ps");
+internal sealed record Probe(string Id, string File, string Mode, Contract Expected, string Issue, bool Reference = true, string[]? Flags = null, string SourceHash = "", string DriverHash = "", string Timescale = "1ns/1ps", string? ReferenceStdout = null);
+internal sealed record ReferenceEvidence(Phase Compile, Phase? Run);
 internal sealed record Phase(string Name, string[] Command, double DurationMs, int ExitCode, bool Timeout, string Stdout, string Stderr, string StdoutHash, string StderrHash,
     long? SampledPeakWorkingSetBytes = null);
 internal sealed record Attempt(string Id, string Variant, string RunId, string InputHash, string CompilerHash, string CxxHash, string ToolHash,
     string Mode, int Seed, string Top, string Timescale, string[] Defines, string[] Includes, Phase[] Phases,
     string Artifact, string ArtifactHash, Contract Expected, Observation Observed, string OriginalStatus, string Verdict, string Confidence, string[] Issues,
-    string DriverHash = "", string ManifestHash = "", Dictionary<string, string>? GeneratedHashes = null);
+    string DriverHash = "", string ManifestHash = "", Dictionary<string, string>? GeneratedHashes = null, string? ReferenceHash = null);
 internal sealed record Inventory(string CompilerHash, string CxxHash, string ToolHash, string ManifestHash);
 
 internal static class Files
@@ -181,25 +182,27 @@ internal static class Runner
             var terminal = run ?? phases.Last();
             var observed = new Observation(terminal.ExitCode, phases.Any(x => x.Timeout), buildOk, buildOk,
                 File.ReadAllText(Path.Combine(dir, terminal.Stdout)), File.ReadAllText(Path.Combine(dir, terminal.Stderr)));
-            bool accepted = Checker.Accept(p.Expected, observed);
-            if (!accepted) failed++;
             var artifactHash = buildOk ? Files.Hash(Path.Combine(dir, "model")) : "";
             var record = new Attempt(p.Id, p.Mode, Path.GetFileName(output), inputHash, compilerHash, cxxHash, toolHash, p.Mode, 0,
                 "top", p.Timescale, [], [], phases.ToArray(), p.Id + "/model", artifactHash, p.Expected, observed,
                 "unavailable", Evidence.Verdict(p.Expected, observed), "direct-observation", p.Issue.Length == 0 ? [] : [p.Issue],
                 p.DriverHash, manifestHash, Directory.Exists(Path.Combine(dir, "gen")) ? Directory.EnumerateFiles(Path.Combine(dir, "gen"))
                     .ToDictionary(f => "gen/" + Path.GetFileName(f), Files.Hash, StringComparer.Ordinal) : []);
-            await records.WriteLineAsync(JsonSerializer.Serialize(record, Program.Json));
-            await records.FlushAsync();
-            Console.WriteLine($"{p.Id}: {record.Verdict}");
             if (p.Reference && !OperatingSystem.IsWindows())
             {
                 var referenceCompile = await Processes.Run("reference-compile", "/usr/bin/iverilog", ["-g2012", "-s", "top", "-o", "reference.vvp", "input.sv"], dir);
                 Phase? referenceRun = null;
                 if (referenceCompile.ExitCode == 0 && !referenceCompile.Timeout)
                     referenceRun = await Processes.Run("reference-run", "/usr/bin/vvp", ["-N", "reference.vvp"], dir, 5);
-                await File.WriteAllTextAsync(Path.Combine(dir, "reference.json"), JsonSerializer.Serialize(new { compile = referenceCompile, run = referenceRun }, Program.Json));
+                var path = Path.Combine(dir, "reference.json");
+                await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new ReferenceEvidence(referenceCompile, referenceRun), Program.Json));
+                record = record with { ReferenceHash = Files.Hash(path) };
             }
+            record = record with { Verdict = Evidence.CheckedVerdict(p, observed, dir, record.ReferenceHash) };
+            if (record.Verdict is not ("confirmed-pass" or "expected-negative")) failed++;
+            await records.WriteLineAsync(JsonSerializer.Serialize(record, Program.Json));
+            await records.FlushAsync();
+            Console.WriteLine($"{p.Id}: {record.Verdict}");
         }
         Evidence.Check(Path.Combine(output, "selected.json"), Path.Combine(output, "results.jsonl"), output);
         Console.WriteLine($"{selected.Length} probes; {failed} contract failures");
@@ -210,6 +213,38 @@ internal static class Runner
 
 internal static class Evidence
 {
+    // Only probes with a pinned reference transcript require agreement.
+    // Other probes can intentionally observe host ports or mode differences.
+    internal static string CheckedVerdict(Probe probe, Observation observed, string dir, string? hash)
+    {
+        var primary = Verdict(probe.Expected, observed);
+        if (probe.ReferenceStdout is null) return primary;
+        if (!probe.Reference) throw new InvalidDataException("Required reference disabled");
+        if (hash is null) return "reference-unavailable";
+        var path = Path.Combine(dir, "reference.json");
+        if (Files.Hash(path) != hash) throw new InvalidDataException("Reference evidence changed");
+        var evidence = JsonSerializer.Deserialize<ReferenceEvidence>(File.ReadAllText(path), Program.Json)
+            ?? throw new InvalidDataException("Empty reference record");
+        void Verify(Phase phase, string name, string[] command)
+        {
+            if (phase.Name != name || !command.SequenceEqual(phase.Command) ||
+                phase.Stdout != name + ".stdout" || phase.Stderr != name + ".stderr" ||
+                Files.Hash(Path.Combine(dir, phase.Stdout)) != phase.StdoutHash ||
+                Files.Hash(Path.Combine(dir, phase.Stderr)) != phase.StderrHash)
+                throw new InvalidDataException("Invalid reference phase or output");
+        }
+        Verify(evidence.Compile, "reference-compile", ["/usr/bin/iverilog", "-g2012", "-s", "top", "-o", "reference.vvp", "input.sv"]);
+        if (evidence.Compile.Timeout || evidence.Compile.ExitCode != 0 || evidence.Run is not { } run)
+            return "reference-unavailable";
+        Verify(run, "reference-run", ["/usr/bin/vvp", "-N", "reference.vvp"]);
+        if (run.Timeout || run.ExitCode != 0) return "reference-unavailable";
+        if (File.ReadAllText(Path.Combine(dir, run.Stdout)) != probe.ReferenceStdout ||
+            File.ReadAllText(Path.Combine(dir, run.Stderr)).Length != 0 ||
+            File.ReadAllText(Path.Combine(dir, evidence.Compile.Stderr)).Length != 0)
+            return "reference-disagreement";
+        return primary;
+    }
+
     internal static string Verdict(Contract contract, Observation observed) => Checker.Accept(contract, observed)
         ? (contract.Kind != "positive" ? "expected-negative" : "confirmed-pass")
         : (observed.Timeout ? "infrastructure-failure" : "confirmed-other-failure");
@@ -271,7 +306,7 @@ internal static class Evidence
             var observed = new Observation(terminal.ExitCode, a.Phases.Any(x => x.Timeout), artifact, built,
                 File.ReadAllText(Files.Contained(dir, terminal.Stdout)), File.ReadAllText(Files.Contained(dir, terminal.Stderr)));
             if (observed != a.Observed) throw new InvalidDataException("Observation contradicts process evidence");
-            if (a.Verdict != Verdict(p.Expected, observed)) throw new InvalidDataException("Verdict contradicts oracle");
+            if (a.Verdict != CheckedVerdict(p, observed, dir, a.ReferenceHash)) throw new InvalidDataException("Verdict contradicts oracle");
         }
         File.WriteAllLines(Path.Combine(rawRoot, "summary.csv"), new[] { "id,variant,reported,audited,issue" }.Concat(attempts.OrderBy(a => a.Id, StringComparer.Ordinal).Select(a => $"{a.Id},{a.Variant},{a.OriginalStatus},{a.Verdict},{string.Join(';', a.Issues)}")));
         File.WriteAllLines(Path.Combine(rawRoot, "cross-tab.csv"), new[] { "reported,audited,count" }.Concat(attempts.GroupBy(a => (a.OriginalStatus, a.Verdict)).OrderBy(g => g.Key.Verdict, StringComparer.Ordinal).Select(g => $"{g.Key.OriginalStatus},{g.Key.Verdict},{g.Count()}")));

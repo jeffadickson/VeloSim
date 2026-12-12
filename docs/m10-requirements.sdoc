@@ -54,3 +54,28 @@ precision ticks. Reject unsupported timing configurations. Trace to
 cpp_codegen.cpp, main.cpp, velosim_verilated.hpp, compiler_tests.cpp and
 the regions, units and mixed_nba probes under tools/M10Qualification.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-006
+STATUS: Draft
+TITLE: Live force at timed settling boundaries
+STATEMENT: >>>
+At each supported two-state settling boundary, an active whole-signal
+force shall follow its current source. A later force replaces the binding.
+Release shall restore the continuous driver of a net and preserve the
+last forced value of a variable until its next assignment. Trace to
+cpp_codegen.cpp, compiler_tests.cpp, force_dynamic, force_rebind,
+force_replace and force_live.cpp under tools/M10Qualification. Direct
+replacement with a constant has an unresolved reference disagreement.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-007
+STATUS: Draft
+TITLE: Required reference transcripts
+STATEMENT: >>>
+When a directed contract requires a reference transcript, withhold a pass
+on unavailable, failed or conflicting reference evidence. Validate the
+reference command and log hashes during replay. Trace to Program.cs,
+EvidenceTests.cs and the force and replace manifests.
+<<<

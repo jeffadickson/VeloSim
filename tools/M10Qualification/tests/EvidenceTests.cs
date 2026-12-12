@@ -44,6 +44,31 @@ public class EvidenceTests
     }
     private void Save(Attempt a) => File.WriteAllText(records, JsonSerializer.Serialize(a) + "\n");
     [Test] public void GoodEvidenceProducesSummary() => Assert.That(Evidence.Check(manifest, records, root), Is.Zero);
+    [TestCase("PASS\n", false, "confirmed-pass")]
+    [TestCase("PASS\nextra\n", false, "reference-disagreement")]
+    [TestCase("PASS\n", true, "reference-unavailable")]
+    public void RequiredReferenceCannotSilentlyDisagree(string transcript, bool timeout, string expected)
+    {
+        var dir = Path.Combine(root, "control");
+        var probe = new Probe("control", "control.sv", "2state", good.Expected, "", ReferenceStdout: "PASS\n");
+        Assert.That(Evidence.CheckedVerdict(probe, good.Observed, dir, null), Is.EqualTo("reference-unavailable"));
+        Phase Log(string name, string[] command, string stdout)
+        {
+            var output = Path.Combine(dir, name + ".stdout");
+            var error = Path.Combine(dir, name + ".stderr");
+            File.WriteAllText(output, stdout);
+            File.WriteAllText(error, "");
+            return new(name, command, 1, 0, false, name + ".stdout", name + ".stderr", Files.Hash(output), Files.Hash(error));
+        }
+        var compile = Log("reference-compile", ["/usr/bin/iverilog", "-g2012", "-s", "top", "-o", "reference.vvp", "input.sv"], "");
+        var run = Log("reference-run", ["/usr/bin/vvp", "-N", "reference.vvp"], transcript) with { Timeout = timeout };
+        var path = Path.Combine(dir, "reference.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new ReferenceEvidence(compile, run)));
+        var hash = Files.Hash(path);
+        Assert.That(Evidence.CheckedVerdict(probe, good.Observed, dir, hash), Is.EqualTo(expected));
+        File.AppendAllText(Path.Combine(dir, run.Stdout), "extra");
+        Assert.Throws<InvalidDataException>(() => Evidence.CheckedVerdict(probe, good.Observed, dir, hash));
+    }
     [Test] public void RejectChangedTimeUnits()
     {
         Save(good with { Timescale = "10ns/100ps" });

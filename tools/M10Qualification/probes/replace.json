@@ -1,0 +1,3 @@
+[
+  {"id":"force_replace","file":"force_replace.sv","mode":"2state","expected":{"kind":"positive","stdout":"inactive=7,7\nafter_nba=9,9\nreplaced=56,held=9\nconstant=99\nrestored=178\n","stderr":"","exitCode":0,"description":"A live force follows blocking and NBA changes. Re-force replaces its source. Released variables retain the value and nets resume their driver."},"issue":"F06","referenceStdout":"inactive=7,7\nafter_nba=9,9\nreplaced=56,held=9\nconstant=99\nrestored=178\ninput.sv:25: $finish called at 4000 (1ps)\n"}
+]

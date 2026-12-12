@@ -547,6 +547,13 @@ void qualification_boundaries() {
     CHECK(!emit_text("module top; initial #1 $finish; endmodule", "top", opts).ok(),
           "do not infer a scale across conflicting source defaults");
     opts.uniform_timescale = true;
+    auto live = emit_text("module top; logic a; wire b; assign b=0; initial begin force b=a; #1 release b; end endmodule", "top", opts);
+    CHECK(live.ok() && contains(live.header_source, "_force_from"), "timed force keeps a live source");
+    for (const char* bad : {"force b=~a;", "force b=b;", "force a=b;"}) {
+        auto rejected = emit_text(std::string("module top; logic a; wire b; initial begin ") +
+                                  bad + " #1 $finish; end endmodule", "top", opts);
+        CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
+    }
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
     CHECK(!random.ok(), "never manufacture randomization success");
