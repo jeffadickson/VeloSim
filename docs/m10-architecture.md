@@ -161,3 +161,12 @@ once as a const reference. The failure path returns before writeback.
 Integer cursor updates use emit_store. String variables receive the
 selected key directly. VFE-M10-INDEX-001 preserves signed folded negative
 indices so lookup and insertion agree with a signed cursor.
+
+## Map comparison and identity
+
+VSIM-M10-QUAL-021 dispatches equality on the resolved containers before
+scalar coercion. The generated comparison uses std::map equality over
+both keys and values, with no temporary copy. Object keys use the
+declared shared_ptr type from ArrayTypespec.Index_typespec so deletion
+and lookup refer to the same object and storage retains a strong reference.
+Fresh C++ elaboration is required for this metadata.

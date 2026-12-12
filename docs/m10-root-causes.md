@@ -85,3 +85,11 @@ t_assoc2:40 lost a nested store or read, t_assoc_enum:35 returned an empty
 string from a class property lookup, and t_assoc_method:82 rejects p.x.
 These last three need independent isolation. Aggregate type resolution
 and nested storage are high complexity. Scalar map comparison is medium.
+
+## Map equality follow-up
+
+The whole-map scalar fallback in t_assoc_compare:29 is corrected in
+f7f4937. The class-key portion also required retaining class identity
+in e0d0316. The other five failing associative replays have unchanged
+first mismatches. Track the two formatting failures separately from
+nested storage, class initialization and iterator member resolution.

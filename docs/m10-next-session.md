@@ -1,6 +1,7 @@
 # Continue M10
 
-Start with [associative evidence](../verification/m10/associative.json).
+Start with [map evidence](../verification/m10/map-equality.json).
+Pair f7f4937 with e0d0316. Previous [associative evidence](../verification/m10/associative.json).
 Use b912799 with 447e032 and re-elaborate negative selects.
 Prior [interface evidence](../verification/m10/interfaces.json) follows.
 The earlier interface pair was e57c536 with 2f757da.
@@ -20,12 +21,9 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Reproduce t_assoc_compare:29 first. Both operands become literal
-   zero in the generated header. Test equality and inequality of empty,
-   unequal and equal maps with different insertion orders. Compare map
-   keys and values before class or scalar lowering. Handle class identity
-   separately. The frontend currently erases key type information.
-   Keep assoc-sweep.sv and the new assoc_step test as controls.
+1. Continue section C with four-state numeric X/Z display. Preserve
+   unsupported diagnostics for unimplemented conversions and separate
+   two-state data from explicit four-state runs. Retain the map suite.
    [Frontend issue 3](https://github.com/jeffadickson/velosim-frontend/issues/3)
    tracks missing interface class elaboration in C# and Rust.
 2. Repeat the 14 paired cases, 46 directed cases and integrated suites

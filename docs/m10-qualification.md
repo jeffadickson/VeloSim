@@ -249,3 +249,14 @@ instrumented host. In a private generated copy replace .upper_bound(
 with .lower_bound(, recompile and require a stop at line 8. A separate
 four-bit cursor check uses key 31 and expects status -1 and cursor 15.
 See [associative evidence](../verification/m10/associative.json).
+
+## VSIM-M10-QUAL-021
+
+Repeat compiler_binary and compiler_codegen with the paired compiler.
+Use verification/m10/map-sweep.sv with the two-state host procedure
+above. Expect checked 256 pairs. The independent oracle compares masks
+rather than containers. In a private generated copy replace the equality
+of a0_a and a1_b with equality of their sizes. Recompile and require a
+stop at line 14. The class-key identity test is map_identity.
+[Evidence](../verification/m10/map-equality.json) includes the seven
+focused replays and measured coverage.

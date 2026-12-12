@@ -1,5 +1,10 @@
 # M10 checkpoint
 
+The [map comparison checkpoint](../verification/m10/map-equality.json)
+pairs f7f4937 with e0d0316. Generation stayed at 619 of 758.
+t_assoc_compare now executes its checks successfully. Two of seven
+associative replays completed and five remain failing.
+
 The [associative traversal checkpoint](../verification/m10/associative.json)
 pairs b912799 with 447e032. The 758-input generation screen now has 619
 generated and 139 rejected. Of seven focused associative cases, one

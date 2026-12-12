@@ -79,3 +79,12 @@ Arbitrary packed key types, unsigned 64-bit ordering, out-of-range folded
 indices, user-defined defaults and four-state traversal remain unqualified.
 t_assoc exposes a separate decimal versus hexadecimal key formatting
 difference in %p. Do not infer coverage of later assertions from that run.
+
+## Map comparison scope
+
+Two-state equality covers matching map representations. Class-key
+traversal, wide packed value comparison and mixed-domain equality remain
+unsupported. The frontend still collapses some integral key types to
+the same storage. No claim covers all incompatible source types.
+[Issue 4](https://github.com/jeffadickson/velosim-frontend/issues/4)
+tracks missing class-key lowering in C# and Rust.
