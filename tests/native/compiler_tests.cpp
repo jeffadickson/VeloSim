@@ -491,7 +491,7 @@ void name_resolution() {
         CHECK(r.ok(), "real parameter override and real arithmetic");
         CHECK(contains(r.header_source, "REAL") || contains(r.header_source, "std::bit_cast<double>"), "real operands are evaluated as doubles");
         CHECK(contains(r.header_source, "(std::bit_cast<double>(static_cast<uint64_t>(0x3ff4000000000000ULL)) * std::bit_cast<double>"), "real multiply is a double multiply on the overridden R = 1.25");
-        CHECK(contains(r.header_source, "std::llround("), "real -> int assignment rounds");
+        CHECK(contains(r.header_source, "vsim_rt::sv_real_to_u64("), "real -> int assignment rounds");
     }
     {
         auto r = emit_text("module t; function integer c; input n; real n; c = n; endfunction\n"
@@ -503,6 +503,16 @@ void name_resolution() {
         CHECK(contains(r.header_source, ".to_double(false)") && contains(r.header_source, "::from_double("), "wide <-> real conversions");
         CHECK(contains(r.header_source, "0x408f40147ae147aeULL"), "1_00_0.0_1 is 1000.01");
         CHECK(contains(r.header_source, "const double _old = "), "real post-increment yields the old value");
+    }
+    {
+        auto r = emit_text("module t; function real f(real x); f = x; endfunction\n"
+                           "localparam real C = $ceil((real'(20) - 14.0) / 2.0);\n"
+                           "real r; reg [31:0] v;\n"
+                           "initial begin r = f(2); r = $realtime; v = 1.0e22; r = C; end endmodule\n", "t");
+        CHECK(r.ok(), "real function args, $realtime, constant real math, out-of-range real->int");
+        CHECK(contains(r.header_source, "std::bit_cast<uint64_t>(static_cast<double>(static_cast<double>(vsim_sext("), "integral actual to a real formal converts by value");
+        CHECK(contains(r.header_source, "vsim_rt::sv_real_to_u64("), "real -> vector keeps the low bits of the integer");
+        CHECK(contains(r.header_source, "0x4008000000000000ULL"), "localparam real C = $ceil(3.0) folds to 3.0");
     }}
 int main() {    counter();
     name_resolution();

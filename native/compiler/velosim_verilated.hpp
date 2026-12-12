@@ -356,6 +356,12 @@ inline std::string sv_fmt_time(uint64_t now, int width) {
 }
 // %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
 inline std::string fmt_real(double dv, char sp, int width, int prec) {
+    if (std::isnan(dv) || std::isinf(dv)) {
+        // portable spelling (the MSVC CRT prints "-nan(ind)"): inf / -inf / nan / -nan, right-aligned in the width
+        std::string s = std::isnan(dv) ? (std::signbit(dv) ? "-nan" : "nan") : (dv < 0 ? "-inf" : "inf");
+        if (width > static_cast<int>(s.size())) s.insert(0, static_cast<size_t>(width) - s.size(), ' ');
+        return s;
+    }
     std::string spec = "%";
     if (width > 0) spec += std::to_string(width);
     if (prec >= 0) spec += "." + std::to_string(prec);
@@ -979,6 +985,16 @@ inline int64_t sv_dist_t(double dof) {
 inline uint64_t sv_rtoi(uint64_t bits) {
     const double d = std::bit_cast<double>(bits);
     return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL;
+}
+// real -> integral by value, rounding half away from zero; the low 64 bits of the two's-complement result even when
+// the value is outside int64 (IEEE 1800 6.12.2: the vector receives the integer, truncated to its width).
+inline uint64_t sv_real_to_u64(double d) {
+    if (std::isnan(d) || std::isinf(d)) return 0;
+    double a = std::round(std::fabs(d));
+    uint64_t m;
+    if (a < 9223372036854775808.0) m = static_cast<uint64_t>(a);
+    else m = static_cast<uint64_t>(std::fmod(a, 18446744073709551616.0));
+    return d < 0 ? (0ULL - m) : m;
 }
 inline uint64_t sv_itor(int64_t v) { return std::bit_cast<uint64_t>(static_cast<double>(v)); }
 

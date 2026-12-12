@@ -2652,7 +2652,7 @@ protected:
         if (t == V::VpiCastOp && !is_real_expr(n)) {
             // integral cast of a real operand rounds (IEEE 1800 6.24.1); then truncate/sign-extend to the cast width
             SW cw = self(n);
-            std::string v = "static_cast<uint64_t>(static_cast<int64_t>(std::llround(" + gen_real(op(0)) + ")))";
+            std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(op(0)) + ")";
             return cw.w < 64 ? and_mask(v, cw.w) : v;
         }
         if (is_real_expr(n)) return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(n) + "))";
@@ -3286,6 +3286,10 @@ protected:
                         call += gen_str_expr(args[i]);
                         continue;
                     }
+                    if (f->params[i]->vkind == 1) {
+                        call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
+                        continue;
+                    }
                     SW a = self(args[i]);
                     uint32_t W = std::max(a.w, f->params[i]->w);
                     call += fit(gen(args[i], W, a.s), W, false, f->params[i]->w);
@@ -3305,6 +3309,8 @@ protected:
                     }
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
                         if (!compat()) return std::string("0ULL");
+                        if (fnm == "$realtime") // IEEE 1800 20.3.3: the same time as a real
+                            return std::string("std::bit_cast<uint64_t>(static_cast<double>(") + (cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)") + "))";
                         return cur_cls_ ? std::string("(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)")
                                         : std::string("(_ctx ? _ctx->time() : 0ULL)");
                     }
@@ -3389,6 +3395,9 @@ protected:
                     if (fnm == "$shortrealtobits" && !args.empty())
                         return "static_cast<uint64_t>(std::bit_cast<uint32_t>(static_cast<float>(" + gen_real(args[0]) + ")))";
                     if (fnm == "$bitstoshortreal" && !args.empty()) {
+                        // shortreal is modeled as real (as Verilator does): the round trip is the identity
+                        if (args[0]->object_type() == OT::SysFuncCall && args[0]->name() == "$shortrealtobits" && !lst(args[0], "Tf_call_args").empty())
+                            return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(lst(args[0], "Tf_call_args")[0]) + "))";
                         SW a = self(args[0]);
                         return "std::bit_cast<uint64_t>(static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(" + to64(gen(args[0], std::max<uint32_t>(a.w, 1), false), std::max<uint32_t>(a.w, 1)) + "))))";
                     }
@@ -4287,7 +4296,7 @@ protected:
         }
         if (!lv.concat && lv.w <= 64 && is_real_expr(rhs)) {
             // real -> integral: round to nearest, ties away from zero (IEEE 1800 6.12.2)
-            std::string v = "static_cast<uint64_t>(static_cast<int64_t>(std::llround(" + gen_real(rhs) + ")))";
+            std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(rhs) + ")";
             if (lv.w < 64) v = and_mask(v, lv.w);
             cur_scope_ = lscope;
             emit_store(lv, v, !blocking, comb, o, in);
@@ -4525,6 +4534,7 @@ protected:
                         else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                         else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
+                        else if (f->params[i]->vkind == 1) call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
                         else {
                             SW a = self(args[i]);
                             uint32_t W = std::max(a.w, pw);
