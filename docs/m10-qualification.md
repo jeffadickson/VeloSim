@@ -946,3 +946,13 @@ the eighth predicate blocked until the source timeout. See
 verification/m10/conditional-wait-release.json. Two previously failing
 cases now fail generation with located diagnostics. No raw gains or
 qualification count are inferred from this replay.
+
+## Gate O on dbe3a04 and frontend 5434d8d
+
+The ID and driver hash pairs for all 2,238 cases match N. Original t/
+comparison clean. All 864 raw acceptances held, including 60 without
+simulation. No new acceptances. t_timing_wait1 now prints its expected
+line, consistent with the separate stage trace and mutation evidence in
+conditional-wait-release.json. t_event_class_fire and t_timing_wait2
+now fail at generation with located diagnostics. All six timeouts persist,
+including the three native compilation timeouts. No qualification credit.
