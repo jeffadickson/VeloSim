@@ -1,5 +1,15 @@
 # Continue M10
 
+## Current baseline — Gate D completed
+
+Use [Gate D](../verification/m10/python2238d.json) and the matching CSV.
+The isolated Ubuntu-24.04 campaign /tmp/m10dev1212/python2238d finished
+and was reconciled. No remaining collection work. Check current jobs
+and tips first. Continue from 4ad4990 and frontend cda67ed or newer.
+Prioritize the 306 adapter rejections and 748 generation failures by
+family. Keep nested shape checks and lexical scope tests as controls.
+See [current status](m10-development-status.md) for comparisons.
+
 ## Nested sequence checkpoint
 
 Use frontend cda67ed with the current simulator. Both previously false

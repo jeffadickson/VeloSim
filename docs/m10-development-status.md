@@ -307,3 +307,19 @@ Subtracting these two leaves 709 provisional simulation successes.
 No automatic semantic credit. Gate C gained both null cases and
 t_concat_string over B. The only lost pass was a t_assoc native
 timeout that passed separately. No retries replace a first result.
+
+## Gate D — nested sequences and lexical scopes
+
+[Ledger](../verification/m10/python2238d.csv) and [manifest](../verification/m10/python2238d.json).
+All 2,238 original drivers completed on 4ad4990 with frontend cda67ed.
+773 passed their scripts, 1,464 failed and one skipped. Of 1,090
+simulation invocations, 714 passed. The other 59 successes were
+compile-only. These counts do not certify semantic completeness.
+
+Compared with C, the scope correction satisfied the t_inst_tree_inl0_pub1
+clocked hierarchy check. Two previous timeouts passed on this run,
+t_assoc and t_reloop_local. No raw success was lost. The two known false
+positives t_class_name and t_dynarray_concat now pass without printing
+any mismatch under the stricter diagnostic guard. Source comparison was
+clean and driver hashes matched C. Four timeouts remain. The 38m25s
+elapsed time cannot be compared as a simulator speedup under variable load.
