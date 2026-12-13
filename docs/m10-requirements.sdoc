@@ -775,3 +775,17 @@ Trace to gen_fmt_list and monitor emission in cpp_codegen.cpp, sv_monitor_sample
 and sv_print_s in velosim_verilated.hpp, compiler_monitor and
 verification/m10/postponed-monitor.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-061
+STATUS: Draft
+TITLE: Static startup fork barrier
+STATEMENT: >>>
+For an anonymous plain join in a two-state timed initial process with
+independent straight-line children and literal delays, start all children
+at the same parent deadline. Resume the parent only after the latest
+child completes, including inactive iterations at that time, before NBA
+commit. Reject other join policies on this path. Require a frontend
+that preserves VpiJoinType. Trace to VFE-M10-FORK-020, lower_startup in
+cpp_codegen.cpp, compiler_fork_join and verification/m10/fork-join.json.
+<<<

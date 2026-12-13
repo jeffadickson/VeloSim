@@ -6661,7 +6661,7 @@ protected:
     void lower_startup(Item& it) {
         StartupSlot slot{};
         StartupSlot last_emitted{};
-        auto append = [&](Node* stmt) {
+        auto append = [&](Node* stmt, bool child) {
             while (stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
                 if (!advance_startup(stmt, slot)) {
@@ -6669,6 +6669,12 @@ protected:
                     return;
                 }
                 stmt = ref1(stmt, "Stmt");
+            }
+            if (child && stmt && stmt->object_type() != OT::Assignment &&
+                stmt->object_type() != OT::NullStmt && stmt->object_type() != OT::SysTaskCall &&
+                stmt->object_type() != OT::IfStmt && stmt->object_type() != OT::IfElse) {
+                unsupported(stmt, "fork child requires straight-line statements and constant delays");
+                return;
             }
             std::string body;
             // Keep time-zero clock initialization legal, but identify later
@@ -6691,9 +6697,39 @@ protected:
                 }
             }
         };
+        auto dispatch = [&](Node* stmt) {
+            if (!stmt || stmt->object_type() != OT::ForkStmt) {
+                append(stmt, false);
+                return;
+            }
+#ifndef VFE_UHDM_FORK_JOIN_MODES
+            // Older frontends silently default every join type to zero.
+            unsupported(stmt, "fork requires frontend with explicit join modes");
+#else
+            if (stmt->get_field_int("VpiJoinType") != V::VpiJoin || !lst(stmt, "Variables").empty()) {
+                unsupported(stmt, "only plain fork join without local storage is supported");
+                return;
+            }
+            // Each child inherits the same (tick, inactive iteration). The
+            // barrier is the latest child completion, not the sum of delays.
+            const auto entry = slot;
+            auto barrier = entry;
+            for (auto* branch : lst(stmt, "Stmts")) {
+                slot = entry;
+                last_emitted = {};
+                if (branch && branch->object_type() == OT::Begin && lst(branch, "Variables").empty()) {
+                    for (auto* part : lst(branch, "Stmts")) append(part, true);
+                } else append(branch, true);
+                barrier = std::max(barrier, slot);
+            }
+            // Resume after all children at the barrier, before the NBA commit.
+            slot = barrier;
+            last_emitted = {};
+#endif
+        };
         if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
-            for (Node* stmt : lst(it.body, "Stmts")) append(stmt);
-        } else append(it.body);
+            for (Node* stmt : lst(it.body, "Stmts")) dispatch(stmt);
+        } else dispatch(it.body);
     }
 
     // Drain inactive work before committing sampled assignments. Deadline
