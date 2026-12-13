@@ -683,3 +683,17 @@ forms and four-state scheduling. Trace to lower_oscillator,
 oscillator_members, gen_item4, compiler_oscillators and
 verification/m10/oscillators.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-055
+STATUS: Draft
+TITLE: Two-state direct indexed read-modify-write
+STATEMENT: >>>
+Evaluate the index of a direct fixed array element once for a prefix
+or postfix increment or decrement and for a compound assignment. Preserve
+the old postfix value and updated prefix value. Evaluate the RHS even
+when a fixed integer array store is out of bounds. Preserve bounds checks
+and separate calls in independently written selections. Trace to
+VFE-M10-INDEX-019, IndexBinding in cpp_codegen.cpp, compiler_indexed_updates,
+t_array_index_side and verification/m10/indexed-updates.json.
+<<<

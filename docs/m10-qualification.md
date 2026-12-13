@@ -766,3 +766,40 @@ the same instrumentation. No whole-compiler coverage claim.
 The DFG pair exercises the same simulation with Verilator-only optimizer
 checks inactive. The out-of-bounds test does not establish --x-assign
 equivalence. All gains are provisional.
+
+## Indexed update and out-of-bounds RHS checks
+
+VSIM-M10-QUAL-055 depends on VFE-M10-INDEX-019. Regenerate the UHDM
+graph with frontend e321424. Repeated spelling or coordinates cannot
+distinguish independent user calls from an implicit update read.
+IndexBinding scopes the evaluated key to the direct selection, including
+the returned pre/post value. For fixed integer arrays emit_store stages
+the RHS once before deciding whether to commit the write. An invalid
+destination still has an observable RHS. This work targets two-state
+code generation. Nested receiver evaluation, inout copyback and the
+four-state path have separate obligations.
+
+Run compiler_indexed_updates via CTest. For the upstream controls use
+the [focused manifest](../verification/m10/indexed-updates.json) and
+append each drivers entry as t/ID.py to python3 velosim_driver.py
+--velosim -j 4 in a fresh prepared v5.050 test_regress. Compare IDs to
+Gate I, keeping focused runs separate.
+
+Additional finite check in Bash 5.2.21 with RANDOM=2238 used the Counter
+class from indexed_updates.cmake, 64 int elements, and one distinct
+index per operation. For i from 0 through 63 initialize a[i] from
+RANDOM modulo 2000 minus 1000, then select postfix increment, prefix
+increment, postfix decrement or prefix decrement by RANDOM modulo 4.
+After each assignment to int y, check calls equals i+1, y equals the
+expected old or new integer and a[i] equals the updated value. Compile
+with --binary --top t --prefix Vrand. Changing the first expected count
+to two triggered fatal status 1. An incomplete += RHS returned parser
+status 1. No broad fuzz campaign or Rust/C# coverage ran.
+
+Local Verilator 5.020 stopped on warnings including SIDEEFFECT on the
+original stimulus. For the metamorphic reference replace the class with
+module-local calls initialized to zero and the same function, and stage
+idx = next_idx() before each update. Verilator --binary -j 2 --top-module t
+then ran all 64 checks. Icarus 12.0 compiled the module-function variants
+but vvp reported unresolved functor references. No direct differential
+pass or speed claim follows from these results.

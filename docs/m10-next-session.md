@@ -1,9 +1,31 @@
 # Continue M10
 
 Use the [failure-driven repair order](m10-repair-plan.md) and
-[per-driver queue](../verification/m10/repair-h.csv). After checking
-Gate I, start with the assume action crash and duplicate array index
-evaluation. The queue supersedes earlier suggested priorities.
+[per-driver queue](../verification/m10/repair-h.csv). Gate I is the
+latest full ledger. Use the focused results below separately.
+
+## Indexed updates complete for direct fixed-array tests
+
+Pair this checkout with frontend e321424. See the
+[12-driver replay](../verification/m10/indexed-updates.json).
+Ubuntu /tmp/m10dev1212/rhs19 contains the latest focused replay.
+t_select_bound_side_effect no longer fails simulation but the original
+driver checks --stats. Do not fake this artifact. The current two-state
+work does not address the separate four-state emitter.
+
+Next reproduce [assertion action NBA storage](../verification/m10/sva-action-red.sv).
+From an isolated build with the source available as action.sv, use
+velosim_cc --cc --verilator-compat --prefix Vt --top t --Mdir model action.sv
+then clang++-19 -std=c++20 -x c++ -fsyntax-only -Imodel model/Vt.h.
+Both n_s3_passes and n_s4_failures are undeclared. Baseline scratch
+is count01/sva-action-red. Discover action writes before finalize_parts
+and account for scheduling. _sva_tick currently runs before eval_p0,
+whose snap0 overwrites N0 with R0. Ensure the action survives and is
+visible after the event, even with no sequential design process.
+Drive reset, pass, fail and pass on four rising edges. Check passes,
+failures and sampled at falling edges for (0,0,0), (1,0,0), (1,1,0),
+(2,1,1). Include t_assert_bang_in_seq and t_property_disable_iff_held.
+Check live jobs before launching the next focused or full campaign.
 
 ## Gate I reconciled and frontend actions corrected
 
@@ -16,7 +38,7 @@ retains the loss and the two newly diagnosed unsupported assumptions.
 Frontend 940069b supersedes 458f7b4 for new work. See frontend
 M10-qualification.md for the three-port results and limitations.
 
-Next implement single evaluation of indexed updates. At 940069b
+Historical starting point for single evaluation of indexed updates. At 940069b
 lower_expr_as_stmt lowers the LHS twice for compound and ++/-- forms.
 Do not infer identity from matching text or source coordinates. Carry
 explicit update identity and cache the resolved index through the old

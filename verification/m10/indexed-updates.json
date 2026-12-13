@@ -1,0 +1,96 @@
+{
+  "requirement": "VSIM-M10-QUAL-055",
+  "base": "e1042f1ba4b4c4c3f6c5d2af7121b3a9accdcc35",
+  "codegen_git_blob": "19ab668ccf857b8fc439ed455121404a7db4919e",
+  "test_git_blob": "551e1fcdda502a6c0d01356b0a09bda8b58ece18",
+  "frontend": "e321424eb59f8f52018f35bff0864de9b0d00f1f",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "python2238i.json",
+  "mode": "two-state --verilator-compat --threads 1, Clang 19 -O3 -fvectorize -fslp-vectorize -pthread",
+  "scope": "focused original Python drivers, --velosim -j 4",
+  "qualified": 0,
+  "drivers": [
+    "t_array_index_side",
+    "t_array_index_increment",
+    "t_array_pattern_side_effect",
+    "t_case_incrdecr",
+    "t_math_postinc",
+    "t_math_shift_side",
+    "t_select_sideeffect",
+    "t_select_bound_side_effect",
+    "t_array_method",
+    "t_array_sel_short",
+    "t_array_in_struct",
+    "t_array_mda"
+  ],
+  "previous_raw": 8,
+  "intermediate_raw": 9,
+  "red": [
+    "A 8 61 60 79 80 0 0",
+    "E 1 0 after binding indices but before moving RHS evaluation"
+  ],
+  "expected": [
+    "A 4 51 59 69 81 70 81",
+    "B 5 51",
+    "C 1 54",
+    "D 3",
+    "E 2 1"
+  ],
+  "mutation": "Reversed implicit LHS identity check in scratch copy before RHS fix. Trace failed at A with six calls.",
+  "random": {
+    "seed": 2238,
+    "source_sha256": "28c92909390ea32adc6abf568e1d1416735622e887da5e9618d024102d3534bf",
+    "cases": 64,
+    "calls": 64,
+    "bad_expected_count_status": 1,
+    "malformed_rhs_status": 1,
+    "reference": "Verilator 5.020 explicit module function temporary variant passed. Direct expression rejected on warnings. Icarus 12.0 could not run module function variants."
+  },
+  "coverage": {
+    "scope": "Clang 19 -O0 cpp_codegen.cpp with final directed, randomized, corrupted expected count and malformed SV generation",
+    "lines": [
+      2025,
+      7190
+    ],
+    "branches": [
+      1415,
+      8022
+    ],
+    "binding_directed": {
+      "lines": [
+        13,
+        13
+      ],
+      "branches": [
+        8,
+        18
+      ]
+    }
+  },
+  "frontend_tests": {
+    "cpp": 120,
+    "rust_uhdm": 40,
+    "csharp_focused": 1
+  },
+  "limitations": "Direct two-state indexed access only. No new four-state, arbitrary nested lvalue, alias, inout or timing qualification. Regenerate serialized UHDM with the paired frontend.",
+  "driver_ok": 9,
+  "elapsed_seconds": 49,
+  "compiler_sha256": "a1c891a76a212d50209f5b2b90de4b4f0601d4d650e7940c4f7b2378e243cb93",
+  "lost_raw": [],
+  "gained_raw": [
+    "t_array_index_side"
+  ],
+  "outstanding": {
+    "t_array_in_struct": "simulate-failure",
+    "t_array_mda": "generate-failure",
+    "t_select_bound_side_effect": "simulate-failure -> driver-failure, simulation status 0 but missing required --stats Unknowns, else branches created"
+  },
+  "source_diff": "clean ignoring __pycache__",
+  "generated_get_index_calls": 4,
+  "compiler_ctest": {
+    "command": "ctest --test-dir build -j 3 -R ^compiler_ --timeout 300 --output-on-failure",
+    "passed": 16,
+    "failed": 0,
+    "seconds": 178.12
+  }
+}

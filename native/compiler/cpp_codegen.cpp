@@ -563,6 +563,7 @@ protected:
 
     // Reads, writes, membership and deletion must use the same key domain.
     std::string array_key(Arr* a, Node* index) {
+        if (auto it = bound_indices_.find(index); it != bound_indices_.end()) return it->second;
         if (a->key_cls) {
             if (!is_null_node(index) && !class_assignable(infer_cls(index), a->key_cls)) {
                 unsupported(index, "incompatible associative class key");
@@ -3210,6 +3211,7 @@ protected:
                         // real `r++` / `r = v` used as an expression: run the store, yield the old/new value
                         const bool post = (t == V::VpiPostIncOp || t == V::VpiPostDecOp);
                         std::string body;
+                        IndexBinding binding(*this, op(0), body, 0);
                         if (post) body += "const double _old = " + gen_real(op(0)) + ";\n";
                         gen_assign(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
                         body += std::string("return ") + (post ? std::string("_old") : gen_real(op(0))) + ";\n";
@@ -3640,7 +3642,31 @@ protected:
         return code + "return _valid ? " + value + " : " + invalid + "; }())";
     }
 
+    // A lowered update shares one LHS node between the implicit read and
+    // write. Keep its evaluated coordinate alive through expression result
+    // generation too. Distinct syntax nodes must still execute independently.
+    std::unordered_map<Node*, std::string> bound_indices_;
+    struct IndexBinding {
+        Gen& g;
+        Node* key = nullptr;
+        IndexBinding(Gen& gen, Node* lhs, std::string& out, int indent) : g(gen) {
+            if (!lhs || lhs->object_type() != OT::BitSelect) return;
+            Node* index = ref1(lhs, "VpiIndex");
+            if (!index || index->object_type() == OT::Constant || g.bound_indices_.contains(index)) return;
+            Ref base = g.base_of(lhs);
+            if (!base.arr && !base.sig) return;
+            const auto value = base.arr ? g.array_key(base.arr, index) : g.as_i64(index);
+            const auto name = g.tmp();
+            out += ind_s(indent) + "const auto " + name + " = " + value + ";\n";
+            g.bound_indices_.emplace(index, name);
+            key = index;
+        }
+        IndexBinding(const IndexBinding&) = delete;
+        ~IndexBinding() { if (key) g.bound_indices_.erase(key); }
+    };
+
     std::string as_i64(Node* n) {
+        if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
         SW s = self(n);
         std::string c = gen(n, s.w, s.s);
@@ -3844,6 +3870,7 @@ protected:
                     SW lw = self(op(0));
                     const bool post = (t == V::VpiPostIncOp || t == V::VpiPostDecOp);
                     std::string body;
+                    IndexBinding binding(*this, op(0), body, 0);
                     if (post) body += "const auto _old = " + gen(op(0), lw.w, lw.s) + ";\n";
                     gen_assign(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
                     body += std::string("return ") + (post ? "_old" : gen(op(0), lw.w, lw.s).c_str()) + ";\n";
@@ -4759,15 +4786,19 @@ protected:
             note_write(a->id);
             if (nba) a->nba = true;
             const std::string T = stype(a->ew);
+            // Invalid fixed-array coordinates suppress only the storage update.
+            // Evaluate calls and increments even when no element is selected.
+            const std::string staged = tmp();
             const std::string i = tmp();
             o += I + "{ const int64_t " + i + " = (" + lv.idx + ") - (" + std::to_string(a->lo) + "LL);\n";
+            o += I + "  const auto " + staged + " = " + val + ";\n";
             o += I + "  if (static_cast<uint64_t>(" + i + ") < " + std::to_string(a->depth) + "ULL) {\n";
             if (a->ew > 64) {
                 if (lv.slice) {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + acc_arr(a) + "[" + i + "];\n";
-                    if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + val + ");\n";
-                    else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + val + ");\n";
+                    if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + staged + ");\n";
+                    else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + staged + ");\n";
                     if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else {
                         if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
@@ -4775,7 +4806,7 @@ protected:
                     }
                 } else {
                     const std::string nt = tmp();
-                    o += I + "    const " + T + " " + nt + " = " + val + ";\n";
+                    o += I + "    const " + T + " " + nt + " = " + staged + ";\n";
                     if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
                     else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
@@ -4783,13 +4814,13 @@ protected:
                 o += I + "  }\n" + I + "}\n";
                 return;
             }
-            std::string mk = lit(maskv(a->ew)), vv = val;
+            std::string mk = lit(maskv(a->ew)), vv = staged;
             if (lv.slice) {
                 const std::string l = tmp();
                 o += I + "    const int64_t " + l + " = " + lv.lo + ";\n";
                 o += I + "    if (" + l + " >= 0 && " + l + " < " + std::to_string(a->ew) + ") {\n";
                 mk = "((" + lit(maskv(lv.w)) + " << " + l + ") & " + lit(maskv(a->ew)) + ")";
-                vv = "((" + val + " << " + l + ") & " + mk + ")";
+                vv = "((" + staged + " << " + l + ") & " + mk + ")";
             }
             const std::string mt = tmp(), vt = tmp();
             o += I + "    const uint64_t " + mt + " = " + mk + "; const uint64_t " + vt + " = " + vv + ";\n";
@@ -5464,9 +5495,22 @@ protected:
                 }
                 return;
             }
-            case OT::Assignment:
-                gen_assign(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
+            case OT::Assignment: {
+                Node* lhs = ref1(s, "Lhs");
+                Node* rhs = ref1(s, "Rhs");
+                if (lhs && lhs->object_type() == OT::BitSelect && rhs && rhs->object_type() == OT::Operation) {
+                    auto args = lst(rhs, "Operands");
+                    if (!args.empty() && args.front() == lhs) {
+                        o += I + "{\n";
+                        IndexBinding binding(*this, lhs, o, in + 1);
+                        gen_assign(lhs, rhs, s->get_field_bool("VpiBlocking"), comb, o, in + 1, cur_scope_, cur_scope_);
+                        o += I + "}\n";
+                        return;
+                    }
+                }
+                gen_assign(lhs, rhs, s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
+            }
             case OT::MethodTaskCall:
                 if (!resolve_scope_fn(s)) {
                     o += I + "(void)(" + gen_method_call_expr(s) + ");\n";
