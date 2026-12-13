@@ -1,5 +1,14 @@
 # Continue M10
 
+## Gate E launched
+
+Before any new campaign check Ubuntu-24.04 /tmp/m10dev1212/python2238e
+(pid, campaign.log, exit, run-e.log, summary.json and drivers.jsonl).
+The detached run-e.sh started with 8a5fb79, compiler 4ad4990 and
+frontend cda67ed at seven workers. Reconcile against D once all 2,238
+records exist. Check source-diff.txt, driver hashes and all gains and
+losses. Keep D as baseline until then.
+
 ## Timing adapter checkpoint
 
 See [310-driver replay](../verification/m10/timing-host.json).
