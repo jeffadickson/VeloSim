@@ -5,6 +5,29 @@ Use the [failure-driven repair order](m10-repair-plan.md) and
 Gate I, start with the assume action crash and duplicate array index
 evaluation. The queue supersedes earlier suggested priorities.
 
+## Gate I reconciled and frontend actions corrected
+
+[Gate I](../verification/m10/python2238i.json) has 2,238 unique first
+attempts matching H by ID and Python hash. 848 accepted including 59
+without simulation, 1,389 failed, one skipped, zero certified. Four
+gains and one loss (Clang crashed compiling t_concat_string). The
+[separate five-driver replay](../verification/m10/actions18.json)
+retains the loss and the two newly diagnosed unsupported assumptions.
+Frontend 940069b supersedes 458f7b4 for new work. See frontend
+M10-qualification.md for the three-port results and limitations.
+
+Next implement single evaluation of indexed updates. At 940069b
+lower_expr_as_stmt lowers the LHS twice for compound and ++/-- forms.
+Do not infer identity from matching text or source coordinates. Carry
+explicit update identity and cache the resolved index through the old
+value, write and result in cpp_codegen.cpp. Include an ordinary
+assignment with two distinct method calls as a negative control.
+Then address assertion NBA shadows. Inspect eval_p0 initialization
+before moving action discovery since _sva_tick runs before eval_p0.
+Check for live jobs before further work. Gate I is complete and its
+launch instructions below are historical. WSL replay root is
+/tmp/m10dev1212/actions18. Keep the next full campaign separate.
+
 ## Gate I launched
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238i before any new run.
