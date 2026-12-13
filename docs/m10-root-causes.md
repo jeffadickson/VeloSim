@@ -219,3 +219,16 @@ Limit scope to matching integral widths through 64 bits and signedness
 with one unpacked dimension. Multidimensional type information and
 container conversions need separate handling. The distinct member
 slice failure in t_array_in_struct remains open.
+
+## First 2,238-driver campaign
+
+Generation failed for 683 drivers, including 135 for forced top t.
+The adapter rejected 305 contracts, including 187 custom host, PLI
+or timing requests. Native compilation failed for 12. Six processes
+timed out, five native builds and one simulation. Of 252 simulation
+failures, 212 had status 1, 39 had status 3 and t_class_null_bad had
+status 11 instead of a diagnostic. Another 46 expectation or driver
+failures and 70 driver failures include file checks and missing
+external tools. These categories identify the observed stage, not a
+unique compiler cause. Of 125 skips, 123 lacked a solver, one lacked
+jq and one requested a Clang fix. See python2238a.csv for IDs.

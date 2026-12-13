@@ -260,3 +260,16 @@ elaboration 0.160 ms and generation 0.179 ms. Native build wall times were
 4.34 and 22.65 seconds respectively. See the feedback files under
 verification/m10. The benchmark measures one tiny synchronous recurrence.
 It does not demonstrate general performance superiority.
+
+## Python simulator gate A — 2,238 of 2,238 accounted for
+
+[Ledger](../verification/m10/python2238a.csv) and [provenance](../verification/m10/python2238a.json).
+The first original-framework campaign completed in 102m32s with 739 raw
+successes, 1,374 failures and 125 skips. Of 1,042 drivers reaching simulation,
+686 succeeded. The other 53 successes ended at native build. The driver
+executed 16 successful explicit run golden checks and one successful
+expected failure, counting drivers by collector category. Other scripts
+may perform additional custom checks. The host and translation limitations
+in m10-qualification.md preclude automatic semantic certification.
+There are no missing rows or observed test source edits. Reruns are
+separate. No claim of a speed advantage or four-state gate coverage.
