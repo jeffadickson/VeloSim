@@ -1,5 +1,24 @@
 # Continue M10
 
+## Gate O active on corrected wait implementation
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238o, pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json. Seven workers with
+Z3 and jq verified. Gate N and cond63final completed. Do not rerun those
+jobs or overlap the live campaign. See verification/m10/conditional-wait-release.json
+for the source pair, binary hash, 11 passing CTests, 122 C++ frontend tests
+and 23-driver replay. All ten t_timing_wait1 stages ran. The missing queue
+mutation reached the timeout stop. No new raw gain from this repair.
+
+Compare all 2,238 IDs and hashes to python2238n.json and python2238n.csv.
+N recorded 864 acceptances, including 60 with no simulation and one
+confirmed false acceptance. Check the actual O t_timing_wait1 output
+before assigning a disposition. Investigate prior native timeouts
+t_reloop_local, t_gate_chained and t_stream3 separately. The next
+conditional-wait case t_timing_wait2 requires pure indexed predicates
+and a delay relative to the actual wake time. Keep fork, edge and
+four-state limitations explicit. Earlier entries below are historical.
+
 ## Conditional wait correction pushed, release verification queued
 
 Gate N below uses the older binary. Check both jobs before starting any

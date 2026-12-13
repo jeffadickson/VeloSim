@@ -934,3 +934,15 @@ t_timing_wait1 was a confirmed false acceptance with empty output and
 803 remain unverified. No qualification credit or retries. See
 verification/m10/python2238n.json and python2238n.csv. The subsequent
 conditional wait correction must be assessed independently.
+
+## Conditional wait release on dbe3a04 and frontend 5434d8d
+
+The corrected pair passed 122 C++ frontend and 11 focused simulator tests.
+On 23 unchanged drivers the seven raw acceptances held, one without
+simulation. In t_timing_wait1 the previously empty log now contains the
+expected output. The generated model reached ten successive wait stages
+at the expected times. Removing the queue write in a scratch copy left
+the eighth predicate blocked until the source timeout. See
+verification/m10/conditional-wait-release.json. Two previously failing
+cases now fail generation with located diagnostics. No raw gains or
+qualification count are inferred from this replay.
