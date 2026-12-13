@@ -1,5 +1,17 @@
 # Continue M10
 
+## Gate F launched
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238f before any new campaign.
+Check pid, campaign.log, run-f.log, exit, source-diff.txt, drivers.jsonl
+and summary.json. This is 8dd625d with frontend cda67ed, seven workers.
+Reconcile against E including every driver digest and status 5 finish
+race. Do not count t_mod_param_class_typedef7 as a success.
+See [child delays](../verification/m10/child-delays.json) for focused
+evidence under /tmp/m10dev1212/childhost03. Next isolate the interface
+parameter and type width failures in m10-root-causes.md. Preserve
+three-port frontend parity or file an issue for outstanding ports.
+
 ## Gate E completed
 
 Use [Gate E](../verification/m10/python2238e.json) and its CSV as baseline.
