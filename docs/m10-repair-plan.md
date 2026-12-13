@@ -198,3 +198,17 @@ captured storage. Start with bounded independent children and a barrier
 before resuming their parent. Require negatives for disabled children,
 nested waits and join_any before expanding support. Preserve static
 scheduling for designs without suspended processes.
+
+## Gate M and child process controls
+
+Gate M is complete. In the 85 fork failures plus five controls, plain
+join alone gained zero drivers. The detached child replay gained three
+simulations and one compile-only acceptance. See verification/m10/detached.json.
+The remaining 81 still fail generation. Validate non-suspending compound
+statements (including do loops), fork-local storage and clocked NBA-only
+branches before adding a general cancellation scheduler. Use
+t_fork_join_none_stmt, t_fork_initial and t_timing_fork_nba to distinguish
+these cases. Check whether unsupported wait expressions are lowered as
+NullStmt before broadening the subset. No general task lifetime support.
+The consumer needs the frontend CMake target and freshly elaborated
+trees. Old serialized graphs can silently omit child controls.

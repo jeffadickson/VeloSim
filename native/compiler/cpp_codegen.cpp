@@ -6697,19 +6697,7 @@ protected:
                 }
             }
         };
-        auto dispatch = [&](Node* stmt) {
-            if (!stmt || stmt->object_type() != OT::ForkStmt) {
-                append(stmt, false);
-                return;
-            }
-#ifndef VFE_UHDM_FORK_JOIN_MODES
-            // Older frontends silently default every join type to zero.
-            unsupported(stmt, "fork requires frontend with explicit join modes");
-#else
-            if (stmt->get_field_int("VpiJoinType") != V::VpiJoin || !lst(stmt, "Variables").empty()) {
-                unsupported(stmt, "only plain fork join without local storage is supported");
-                return;
-            }
+        auto launch = [&](Node* stmt) {
             // Each child inherits the same (tick, inactive iteration). The
             // barrier is the latest child completion, not the sum of delays.
             const auto entry = slot;
@@ -6722,14 +6710,54 @@ protected:
                 } else append(branch, true);
                 barrier = std::max(barrier, slot);
             }
-            // Resume after all children at the barrier, before the NBA commit.
-            slot = barrier;
+            slot = entry;
             last_emitted = {};
+            return barrier;
+        };
+        // Detached children become runnable when the parent suspends or
+        // terminates. Keep their latest completion for a later wait fork.
+        std::vector<Node*> deferred;
+        StartupSlot children_done{};
+        auto release = [&]() {
+            for (auto* fork : deferred)
+                children_done = std::max(children_done, launch(fork));
+            deferred.clear();
+        };
+        auto dispatch = [&](Node* stmt) {
+            if (!stmt) return;
+            const auto kind = stmt->object_type();
+            if (kind == OT::DisableFork) {
+                unsupported(stmt, "disable fork requires cancellable children");
+                return;
+            }
+            if (kind == OT::WaitFork) {
+                release();
+                slot = std::max(slot, children_done);
+                return;
+            }
+            if (kind != OT::ForkStmt) {
+                if (kind == OT::DelayControl) release();
+                append(stmt, false);
+                return;
+            }
+#if defined(VFE_UHDM_FORK_JOIN_MODES) && defined(VFE_UHDM_FORK_CONTROLS)
+            const auto mode = stmt->get_field_int("VpiJoinType");
+            if (!lst(stmt, "Variables").empty() || (mode != V::VpiJoin && mode != V::VpiJoinNone)) {
+                unsupported(stmt, "fork requires join or join_none without local storage");
+            } else if (mode == V::VpiJoinNone) {
+                deferred.push_back(stmt);
+            } else {
+                release();
+                slot = launch(stmt);
+            }
+#else
+            unsupported(stmt, "fork requires frontend with join modes and child controls");
 #endif
         };
         if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
             for (Node* stmt : lst(it.body, "Stmts")) dispatch(stmt);
         } else dispatch(it.body);
+        release();
     }
 
     // Drain inactive work before committing sampled assignments. Deadline

@@ -789,3 +789,16 @@ commit. Reject other join policies on this path. Require a frontend
 that preserves VpiJoinType. Trace to VFE-M10-FORK-020, lower_startup in
 cpp_codegen.cpp, compiler_fork_join and verification/m10/fork-join.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-062
+STATUS: Draft
+TITLE: Static detached child launch and wait fork
+STATEMENT: >>>
+For straight-line timed initial processes with anonymous join_none
+branches, defer child launch until the parent suspends or terminates.
+At wait fork resume after all directly spawned children have completed,
+including children from earlier suspensions. Reject cancellation and
+first-completion joins explicitly. Trace to VFE-M10-FORK-021, lower_startup
+in cpp_codegen.cpp, compiler_fork_join and verification/m10/detached.json.
+<<<

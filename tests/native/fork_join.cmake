@@ -41,3 +41,66 @@ reject(any "fork #1 a=1; #2 a=0; join_any")
 reject(detached "fork #1 a=1; join_none disable fork;")
 reject(nested "fork begin @(posedge a) a=0; end join")
 reject(dynamic "fork #(a) a=1; join")
+
+# Detached children start only at the next parent suspension. A subsequent
+# wait fork must still account for a child launched before the first delay.
+file(WRITE "${root}/detach.sv" [=[
+module t;
+  int x, y;
+  initial begin
+    fork
+      begin x = 2; #4 x = 9; end
+    join_none
+    x = 1;
+    $display("%0d %0d", $time, x);
+    #1 $display("%0d %0d", $time, x);
+    fork #2 y = 7; join_none
+    wait fork;
+    $display("%0d %0d %0d", $time, x, y);
+    #1 $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/detach"
+  "${root}/detach.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "detached build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/detach/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0 1\n1 2\n4 9 7\n")
+  message(FATAL_ERROR "detached trace ${rc} [${out}]")
+endif()
+
+# Vary which child finishes last, including ties and a child that
+# finishes before its sibling is launched. Use absolute arithmetic as
+# the independent oracle for a sequence of barriers.
+set(seed 2238)
+set(now 0)
+set(expected "")
+set(source "module t; int x, y; initial begin\n")
+foreach(i RANGE 1 32)
+  foreach(param IN ITEMS a b gap)
+    math(EXPR seed "(1664525 * ${seed} + 1013904223) & 0xffffffff")
+    math(EXPR ${param} "1 + ((${seed} >> 16) % 9)")
+  endforeach()
+  string(APPEND source "fork #${a} x = ${i}; join_none\n#${gap};\nfork #${b} y = ${i}; join_none\nwait fork;\n"
+    "$display(\"%0d %0d %0d\", $time, x, y);\n")
+  math(EXPR second "${gap} + ${b}")
+  if(a GREATER second)
+    math(EXPR now "${now} + ${a}")
+  else()
+    math(EXPR now "${now} + ${second}")
+  endif()
+  string(APPEND expected "${now} ${i} ${i}\n")
+endforeach()
+file(WRITE "${root}/barriers.sv" "${source}#1 $finish; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/barriers"
+  "${root}/barriers.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "barriers build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/barriers/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 10)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected)
+  message(FATAL_ERROR "barriers seed 2238 ${rc} [${out}] expected [${expected}]")
+endif()
