@@ -1,5 +1,26 @@
 # Continue M10
 
+## Gate N launched after static fork changes
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238n pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json first. Do not overlap
+a running campaign. Started seven workers with Z3 and jq verified.
+Compiler 8491a341fd1b0bfd2081fcebd60244d5b4da8ed2 and frontend
+54bbd3e6ad141879557cbe9c75044397b178b7ac, same original v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c and adapter as M.
+See verification/m10/detached.json for binary hash and replay commands.
+Compare N to M by all 2,238 IDs and hashes. Review any newly exposed
+failures from wait fork and disable fork previously omitted by frontend.
+M finished at 861 acceptances, 1,376 failures and one skip, zero qualified.
+The separate 90-driver replay went from five to nine including one new
+compile-only acceptance. Do not add these to M.
+
+Continue from docs/m10-repair-plan.md. Preserve the distinction between
+static schedules and dynamic controls. All three frontend ports changed.
+Use the paired CMake target with its feature definitions and rebuild all
+old UHDM. Verify wait statements survive frontend lowering before enabling
+more fork child forms. Prior launch notes below are historical.
+
 ## Gate M launched after postponed monitor fix
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238m pid-active, active.log,
