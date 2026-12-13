@@ -326,3 +326,15 @@ instance before its values are available, expected 4, observed 0).
 General dependency ordering remains open. Gate G also recorded 105
 class randomization method rejections, 81 procedural delay and 53
 fork_stmt first diagnostics.
+
+## Periodic clock replay
+
+Of 88 Gate H generation failures mentioning procedural delay, 14 advanced
+past generation. Four produced provisional simulation successes. Five
+failed simulation including t_interface_nested_port with 06 instead of
+f8 at cycle 4. Four failed driver checks involving coverage. The native
+failure in t_property_disable_iff_held uses undeclared NBA shadows in
+assertion action blocks. Trace assertion target discovery before
+partition finalization and qualify the assertion action region before
+counting these tests. Eight generation failures now expose unsupported
+event controls. See the [oscillator report](../verification/m10/oscillators.json).

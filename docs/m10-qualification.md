@@ -723,3 +723,46 @@ python3 -u velosim_driver.py --velosim -j 6 "${ids[@]}" t/{t_class_name,t_concat
 All 111 hashes matched G, and the upstream test directory diff was empty
 excluding Python caches. The replay gained 20 provisional successes with
 no losses. This is a two-state run. No four-state result is inferred.
+
+## Periodic self-inversion replay (VSIM-M10-QUAL-054)
+
+[Focused evidence](../verification/m10/oscillators.json) covers the initial
+two-clock rejection and corrected CLI. Build velosim_cc and
+velosim_compiler_tests with CMake, then run ctest --output-on-failure
+-R '^compiler_(oscillators|codegen|child_delays|countbits_four|timescale)$'
+in the configured build. In a fresh prepared v5.050 test_regress
+directory with H_ROWS pointing at Gate H drivers.jsonl, run in Bash
+
+```bash
+test -f "$H_ROWS" && test -f velosim_driver.py || exit 2
+mapfile -t ids < <(python3 - "$H_ROWS" <<'PY'
+import json,sys
+for row in map(json.loads,open(sys.argv[1])):
+    if "procedural delay" in str(row["error"]) or row["id"] in (
+            "t_property_imply_delay","t_lparam_dep_iface7","t_class_name",
+            "t_dynarray_concat","t_inst_tree_inl0_pub1","t_EXAMPLE"):
+        print("t/" + row["id"] + ".py")
+PY
+)
+test "${#ids[@]}" = 94 || exit 2
+python3 -u velosim_driver.py --velosim -j 6 "${ids[@]}"
+```
+
+All driver hashes matched H. The upstream t directory diff excluding
+Python caches was empty. Earlier VeloSim rejected the clock declarations
+as procedural delays. The corrected model's first four output lines
+matched Icarus 12.0 (iverilog -g2012 -s t -o ref clocks.sv, vvp ref).
+The host checks every tick from 0 to 3000 inclusive with repeated
+evaluations using seed 2238. A disposable generated header with the
+second deadline increment changed from five to six failed at exit 3.
+The negative host check deliberately skips a deadline.
+
+For LLVM 19 coverage, compile cpp_codegen.cpp with -O0
+-fprofile-instr-generate -fcoverage-mapping. Merge profiles from
+compiler_codegen, oscillators.cmake and t_dynarray_concat generation.
+Use llvm-profdata-19 merge -sparse and llvm-cov-19 report -show-functions.
+Measure the generated Vapi.h separately by compiling api.cpp with
+the same instrumentation. No whole-compiler coverage claim.
+The DFG pair exercises the same simulation with Verilator-only optimizer
+checks inactive. The out-of-bounds test does not establish --x-assign
+equivalence. All gains are provisional.

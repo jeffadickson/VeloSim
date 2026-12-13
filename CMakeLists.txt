@@ -153,6 +153,9 @@ if(VELOSIM_BUILD_COMPILER)
         "-DMODE_FLAGS=$<$<STREQUAL:${contract},countbits_four>:--4state>"
         "-DCASE=${contract}" "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/model_contract.cmake")
     endforeach()
+    add_test(NAME compiler_oscillators COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/oscillators-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/oscillators.cmake")
     add_test(NAME compiler_child_delays COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/child-delays-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/child_delays.cmake")

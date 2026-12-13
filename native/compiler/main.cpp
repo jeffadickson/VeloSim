@@ -103,7 +103,7 @@ void usage() {
                  "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
-                 "  --timing supports literal two-state initial delays; --no-timing rejects delays.\n"
+                 "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
                  "  --assert | --no-assert    Enable (default) or omit two-state assertions\n"
                  "  Verilator warning and x-assign options are accepted and ignored.\n";

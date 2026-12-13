@@ -668,3 +668,18 @@ Trace to walk_scope, gen_item, gen_all and startup_members in cpp_codegen.cpp,
 child_delays.cmake, velosim_backend.py, upstream_host.cpp,
 velosim_contracts.py, host_contracts.py and verification/m10/child-delays.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-054
+STATUS: Draft
+TITLE: Two-state internal periodic clock deadlines
+STATEMENT: >>>
+For single-thread two-state models with uniform timing and independent
+one-bit blocking self-inversions at positive integer delays, expose
+the earliest precision tick, update coincident clocks before sampling
+edges, and reject late evaluation or time overflow. Repeated evaluation
+within one tick must not repeat a toggle. Reject unsupported periodic
+forms and four-state scheduling. Trace to lower_oscillator,
+oscillator_members, gen_item4, compiler_oscillators and
+verification/m10/oscillators.json.
+<<<

@@ -220,10 +220,20 @@ has been demonstrated.
 ## Hierarchical startup
 
 Static two-state initial calendars do not implement arbitrary procedural
-delays, internal oscillators, suspending calls, or a combined scheduler
+delays, suspending calls, or a combined scheduler
 for timed startup with edge-triggered processes. The mixed-clock guard
 uses the available UHDM exponents. Explicit one-second units and absent
 fields both read as zero, and combined unit/precision declarations can
 lose precision metadata. These cases remain unqualified. Driver
 verilator_flags2 entries now inform --binary scheduling, but this does
 not establish that other Verilator-specific flags have equivalent effects.
+
+## Periodic clocks (VSIM-M10-QUAL-054)
+
+The two-state periodic subset supports positive bare integer delays,
+one-bit blocking self-inversions and existing edge consumers. Unsupported
+combinations include delayed startup with a periodic process, VPI or
+trace emission, multiple workers, forced clocks, clock NBAs, arbitrary
+timed bodies and four-state periodic execution. A free-running clock
+without termination needs a bounded host. The qualification adapter
+retains its wall timeout. Earlier startup-only descriptions are historical.

@@ -204,7 +204,7 @@ struct LV {
     std::vector<LV> parts;
 };
 
-enum class IK { Cont, Bind, Comb, Seq, Initial, Final };
+enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
 
 struct Item {
     IK k = IK::Cont;
@@ -1414,6 +1414,13 @@ protected:
         if (p->object_type() != OT::Always) return;
         int64_t at = p->get_field_int("VpiAlwaysType");
         Node* st = ref1(p, "Stmt");
+        if (opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl &&
+            at == V::VpiAlways) {
+            it->k = IK::Periodic;
+            it->body = st;
+            items_.push_back(std::move(it));
+            return;
+        }
         if (at == V::VpiAlwaysComb || at == V::VpiAlwaysLatch) {
             it->k = IK::Comb;
             it->body = st;
@@ -6296,6 +6303,9 @@ protected:
                     it.code += "      }\n";
                 } else gen_stmt(it.body, it.code, 2, false);
                 break;
+            case IK::Periodic:
+                lower_oscillator(it);
+                break;
             case IK::Initial:
                 // gen_item already selected the instance's lexical scope.
                 // Share only the calendar, never the instance's storage.
@@ -6313,12 +6323,21 @@ protected:
 
     void gen_all() {
         startup_.clear();
+        oscillators_.clear();
         has_delay_ = false;
         for (auto& p : parts_) {
             p.edge_code.clear();
             p.edge_ids.clear();
         }
         for (auto& it : items_) gen_item(*it);
+        for (const auto& osc : oscillators_) {
+            if (has_delay_ || opts_.threads != 1 || vpi() || !opts_.allow_delays ||
+                mixed_clock_scope_ || !opts_.uniform_timescale || osc.target->forced || osc.target->nba)
+                unsupported(osc.item->body, "oscillator requires single-thread uniform timing without delayed startup, VPI, force or NBA clock writes");
+            for (const auto& other : items_)
+                if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
+                    unsupported(osc.item->body, "multiple oscillator drivers");
+        }
         if (has_delay_) {
             if (mixed_clock_scope_)
                 unsupported(mixed_clock_scope_, "mixed scope timescales");
@@ -6403,6 +6422,60 @@ protected:
         if (ticks >= UINT64_MAX - slot.first) return false;
         slot = {slot.first + ticks, 0};
         return true;
+    }
+
+    // A periodic self-inversion has one live deadline. Only accept forms
+    // whose target and operand resolve to the same one-bit storage.
+    struct Oscillator { Item* item; Sig* target; uint64_t period; };
+    std::vector<Oscillator> oscillators_;
+
+    void lower_oscillator(Item& it) {
+        StartupSlot slot{};
+        Node* stmt = ref1(it.body, "Stmt");
+        Node* lhs = stmt && stmt->object_type() == OT::Assignment ? ref1(stmt, "Lhs") : nullptr;
+        Node* rhs = lhs ? ref1(stmt, "Rhs") : nullptr;
+        Sig* target = lhs && lhs->object_type() == OT::RefObj ? resolve_ref(lhs).sig : nullptr;
+        Sig* source = nullptr;
+        if (rhs && rhs->object_type() == OT::Operation) {
+            const auto op = rhs->get_field_int("VpiOpType");
+            auto args = lst(rhs, "Operands");
+            if ((op == V::VpiBitNegOp || op == V::VpiNotOp) && args.size() == 1 &&
+                args[0] && args[0]->object_type() == OT::RefObj)
+                source = resolve_ref(args[0]).sig;
+        }
+        if (!target || target != source || target->w != 1 || target->vkind || target->is_net ||
+            target->dir == 1 || target->dir == 3 || !stmt->get_field_bool("VpiBlocking") ||
+            !advance_startup(it.body, slot) || !slot.first) {
+            unsupported(it.body, "periodic process requires positive literal delay and blocking scalar self-inversion");
+            return;
+        }
+        oscillators_.push_back({&it, target, slot.first});
+        gen_stmt(stmt, it.code, 3, false);
+    }
+
+    // Expose the earliest precision tick through the existing host API.
+    // Update coincident clocks together before combinational settling and
+    // edge sampling. No runtime allocation or polling on intervening ticks.
+    std::string oscillator_members() const {
+        std::string code, minimum, updates;
+        for (size_t i = 0; i < oscillators_.size(); ++i) {
+            const auto& osc = oscillators_[i];
+            const auto at = "_osc_at" + std::to_string(i);
+            const auto period = std::to_string(osc.period) + "ULL";
+            code += "  uint64_t " + at + " = " + period + ";\n";
+            minimum += "    if (" + at + " < next) next = " + at + ";\n";
+            updates += "    if (now == " + at + ") {\n" + osc.item->code +
+                       "      if (now >= ~0ULL - " + period + ") { _osc_error(); return; }\n"
+                       "      " + at + " += " + period + ";\n    }\n";
+        }
+        return code + "  bool eventsPending() const { return !_finished; }\n"
+               "  uint64_t nextTimeSlot() const {\n    if (_finished) return ~0ULL;\n"
+               "    uint64_t next = ~0ULL;\n" + minimum + "    return next;\n  }\n"
+               "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
+               "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true); }\n"
+               "  void _osc_tick() {\n    const auto now = _ctx->time(), due = nextTimeSlot();\n"
+               "    if (now < due) return;\n    if (now > due) { _osc_error(); return; }\n" +
+               updates + "    eval_comb0();\n  }\n";
     }
 
     void lower_startup(Item& it) {
@@ -7294,7 +7367,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
-        const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") + (sva_tick_.empty() ? "" : "_sva_tick(); ");
+        const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") +
+            (oscillators_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
+            (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
             if (has_delay_) o += "resume_initial(); ";
@@ -7355,6 +7430,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
         if (has_delay_) o += startup_members();
+        else if (!oscillators_.empty()) o += oscillator_members();
         else {
             o += "  bool eventsPending() const { return false; }\n";
             o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";

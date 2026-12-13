@@ -317,3 +317,18 @@ intact and distinguishes a race from an observed assertion failure.
 The guard cannot establish that every statement in the finishing process
 ran or that other scheduling regions are free of races. Self-driven
 binary runs consume model deadlines without synthesizing input edges.
+
+## Internal periodic clocks
+
+The two-state emitter now distinguishes a periodic process from
+combinational work. A direct always delay and a blocking self-inversion
+of the same resolved one-bit variable produce one deadline per process.
+The generated eventsPending and nextTimeSlot API exposes the minimum,
+in precision ticks. A host can evaluate early, repeatedly or exactly on
+time. Skipping a deadline terminates with VSIM_OSCILLATOR_DEADLINE.
+Coincident toggles settle through the existing combinational logic
+before assertion sampling and sequential dispatch. The directed test
+reads the second clock only away from its transitions. It establishes
+no ordering guarantee for racy active-region reads. This subset does
+not require a general process queue. Port clocks and standalone host
+scheduling retain their previous contracts.

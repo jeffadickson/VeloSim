@@ -758,6 +758,9 @@ private:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id4(e.second, it.lscope), e.first);
                 gen_stmt4(it.body, it.code, 2, false);
                 break;
+            case IK::Periodic:
+                unsupported(it.body, "four-state periodic process");
+                break;
             case IK::Final:
             case IK::Initial:
                 gen_stmt4(it.body, it.code, 2, false);
