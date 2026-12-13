@@ -530,3 +530,15 @@ in cpp_codegen.cpp, idx4 in cpp_codegen_4state.inc, checked_index.sv,
 binary.cmake, patterns.cmake, checked_index_fuzz.cpp and
 verification/m10/checked-indices.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-043
+STATUS: Draft
+TITLE: Checked literal coordinate folding
+STATEMENT: >>>
+Known integral literal coordinates may reduce to a constant offset only
+after checking every bound. Preserve the operand width of unary minus,
+X and Z semantics and side effects in nonliteral coordinates. Trace to
+flat_index in cpp_codegen.cpp, compiler_tests.cpp, binary.cmake,
+checked_index.sv and verification/m10/literal-coordinates.json.
+<<<

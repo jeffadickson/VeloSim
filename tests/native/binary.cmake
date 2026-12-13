@@ -308,3 +308,15 @@ build_model(axis_calls [=[int a[2][3];
   end
 ]=])
 run_model(axis_calls 0 "21 2\n")
+
+# Known coordinates fold directly, but literal X still uses the four-state oracle.
+build_model(literal_axis [=[logic [7:0] a[2][-2:0];
+  initial begin
+    a[1][-1] = 33;
+    a[0][1] = 44;
+    a[0][2] = 55;
+    $display("%0d %0h %0h", a[1][-1], a[0][2], a[1][2'bxx]);
+    $finish;
+  end
+]=] --4state)
+run_model(literal_axis 0 "33 xx xx\n")

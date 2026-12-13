@@ -357,6 +357,12 @@ void name_resolution() {
        "t", "whole-queue assignment");
     ok("module t; int a[2][3]; initial begin a = '{default: 0}; a[1][2] = 5; if (a[1][2] != 5) $stop; end endmodule\n",
        "t", "default pattern on multi-dim static array");
+    {
+        // Literal coordinates should not build a runtime bounds lambda.
+        auto r = emit_text("module t; int a[2][-2:0]; int x; initial x=a[1][-1]; endmodule\n", "t");
+        CHECK(r.errors.empty() && contains(r.header_source, "vsim_ard(a0_a, 4LL, 0)") &&
+              !contains(r.header_source, "bool _valid = true"), "checked constant coordinate folds to slot four");
+    }
     ok("module sub #(parameter int IN = 0); logic [3:0] v; endmodule\n"
        "module t; for (genvar g = 1; g < 3; ++g) begin : gblk sub #(.IN(g)) u (); end\n"
        "  initial begin t.gblk[1].u.v = 4'h1; if (t.gblk[2].u.IN != 2) $stop; if (gblk[1].u.v != 1) $stop; end endmodule\n",

@@ -3400,7 +3400,8 @@ protected:
             return invalid;
         }
         std::string code = "([&]{ uint64_t _flat = 0; bool _valid = true; ";
-        uint64_t depth = 1;
+        uint64_t depth = 1, folded = 0;
+        bool literal = true, in_range = true;
         for (size_t i = 0; i < args.size(); i += 3) {
             Node* selector = args[i];
             ConstVal low = parse_const(args[i + 1]), len = parse_const(args[i + 2]);
@@ -3414,12 +3415,43 @@ protected:
                 unsupported(selector, "wide multidimensional index");
                 return invalid;
             }
+            // A literal coordinate can be checked once at generation time.
+            // Apply unary minus in the operand width before sign extension.
+            // Leave X/Z to the selected mode and preserve all dynamic effects.
+            Node* atom = selector;
+            const bool negate = atom && atom->object_type() == OT::Operation &&
+                                atom->get_field_int("VpiOpType") == V::VpiMinusOp &&
+                                lst(atom, "Operands").size() == 1;
+            if (negate) atom = lst(atom, "Operands").front();
+            if (atom && atom->object_type() == OT::Constant && sw.w && sw.w <= 64) {
+                const auto cv = parse_const(atom);
+                if (cv.ok && !cv.fill && cv.w == sw.w &&
+                    std::all_of(cv.b4.begin(), cv.b4.end(), [](uint64_t word) { return !word; })) {
+                    uint64_t bits = (negate ? 0ULL - cv.v() : cv.v()) & maskv(sw.w);
+                    if (sw.s && (bits >> (sw.w - 1))) bits |= ~maskv(sw.w);
+                    const uint64_t pos = bits - low.v();
+                    if (pos >= len.v() || (!sw.s && bits > INT64_MAX)) {
+                        in_range = false;
+                        code += "_valid = false; ";
+                    } else {
+                        folded = folded * len.v() + pos;
+                        code += "_flat = _flat * " + lit(len.v()) + " + " + lit(pos) + "; ";
+                    }
+                    continue;
+                }
+            }
+            literal = false;
             code += "{ const auto _axis = " + emit_axis(selector) + "; ";
             if (four) code += "_valid &= !_axis.x; ";
             if (!sw.s && sw.w >= 64) code += four ? "_valid &= _axis.v >= 0; " : "_valid &= _axis >= 0; ";
             code += "const uint64_t _pos = static_cast<uint64_t>(" +
                     std::string(four ? "_axis.v" : "_axis") + ") - " + lit(low.v()) + "; ";
             code += "_valid &= _pos < " + lit(len.v()) + "; _flat = _flat * " + lit(len.v()) + " + _pos; } ";
+        }
+        if (literal) {
+            if (!in_range) return invalid;
+            const auto index = std::to_string(folded) + "LL";
+            return four ? "vsim_rt::lv_idx_const(" + index + ")" : index;
         }
         const std::string value = four ? "vsim_rt::lv_idx_const(static_cast<int64_t>(_flat))"
                                        : "static_cast<int64_t>(_flat)";
