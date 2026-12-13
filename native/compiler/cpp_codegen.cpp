@@ -7669,9 +7669,45 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 }
             }
             if (cyclic_) o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
-            for (int i : parts_[k].comb) o += items_[static_cast<size_t>(i)]->code;
+            // Keep the settle loop in the caller. Large straight-line bodies
+            // can dominate native optimization time (notably LLVM GVN).
+            // Each scheduled item owns its locals and ends at a complete
+            // statement. Never split an item or reorder a producer and reader.
+            const auto& order = parts_[k].comb;
+            auto body = [&](size_t j) -> const std::string& {
+                return items_[static_cast<size_t>(order[j])]->code;
+            };
+            constexpr size_t target = 32 * 1024;
+            size_t total = 0;
+            for (size_t j = 0; j < order.size(); ++j) total += body(j).size();
+            std::vector<size_t> ends;
+            if (total > 4 * target) {
+                size_t bytes = 0;
+                for (size_t j = 0; j < order.size(); ++j) {
+                    if (bytes >= target && !body(j).empty()) {
+                        ends.push_back(j);
+                        bytes = 0;
+                    }
+                    bytes += body(j).size();
+                }
+                if (!ends.empty()) ends.push_back(order.size());
+            }
+            const auto helper = [&](size_t n) {
+                return "_comb_part" + K + "_" + std::to_string(n) + "()";
+            };
+            if (ends.empty()) {
+                for (size_t j = 0; j < order.size(); ++j) o += body(j);
+            } else {
+                for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
+            }
             if (cyclic_) o += "    if (!_chg" + K + ") break;\n    }\n";
             o += "  }\n";
+            size_t first = 0;
+            for (size_t n = 0; n < ends.size(); ++n) {
+                o += "  void " + helper(n) + " {\n";
+                while (first < ends[n]) o += body(first++);
+                o += "  }\n";
+            }
         }
         if (any_force_) {
             o += "  void _force_settle() {\n    init_static();\n";

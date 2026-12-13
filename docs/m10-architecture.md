@@ -332,3 +332,13 @@ reads the second clock only away from its transitions. It establishes
 no ordering guarantee for racy active-region reads. This subset does
 not require a general process queue. Port clocks and standalone host
 scheduling retain their previous contracts.
+
+## Two-state combinational helper emission
+
+VSIM-M10-QUAL-065 keeps the existing partition and scheduling algorithm.
+Above 128 KiB of rendered item bodies, close a helper after reaching
+32 KiB at a complete item boundary. The thresholds are tuning heuristics.
+One very large item can exceed the target. Keep force sampling, settle
+iterations and the per-partition change flag in their original scopes.
+No runtime dispatch table or allocation. Four-state generation unchanged.
+See verification/m10/comb-chunks.json for timings and limitations.

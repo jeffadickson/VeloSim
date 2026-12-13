@@ -834,3 +834,16 @@ Trace to wait_predicate, lower_startup, wait_members and startup_members
 in cpp_codegen.cpp, compiler_relative_wait, compiler_conditional_wait
 and verification/m10/relative-wait.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-065
+STATUS: Draft
+TITLE: Preserve ordered two-state settling across generated helper calls
+STATEMENT: >>>
+When partitioning a large two-state combinational evaluation function,
+the compiler shall preserve complete scheduled items in dependency
+order and execute each once per settle iteration. Force sampling and
+convergence control shall remain in the caller. Small models shall
+retain direct emission. Trace to eval_comb emission in cpp_codegen.cpp,
+compiler_comb_chunks and verification/m10/comb-chunks.json.
+<<<
