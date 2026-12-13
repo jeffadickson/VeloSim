@@ -1,0 +1,759 @@
+id,exit,normalizedFirstDiagnostic
+t_EXAMPLE,0,generated
+t_alias_force,0,generated
+t_alias_simple,0,generated
+t_alias_sub_select,0,generated
+t_alias_transitive,0,generated
+t_always_chg_first,0,generated
+t_always_combdly,0,generated
+t_always_dly,0,generated
+t_array_compare,0,generated
+t_array_in_struct,0,generated
+t_array_index_increment,0,generated
+t_array_mda,1,unresolved assignment target <name>
+t_array_method,0,generated
+t_array_non_blocking_loop,0,generated
+t_array_packed_endian,1,unresolved assignment target <name>
+t_array_packed_sign,0,generated
+t_array_packed_sysfunct,0,generated
+t_array_packed_write_read,0,generated
+t_array_pattern_2d,1,unresolved select base <name> in assignment target
+t_array_pattern_concat,0,generated
+t_array_pattern_default_recursive,1,unresolved reference <name>
+t_array_pattern_packed,0,generated
+t_array_pattern_side_effect,0,generated
+t_array_pattern_unpacked,1,fixed array pattern length mismatch
+t_array_query,0,generated
+t_array_rev,0,generated
+t_array_type_methods,0,generated
+t_assert_assert,0,generated
+t_assert_elab,0,generated
+t_assert_pre,1,unsupported SVA clocking event (need @(posedge/negedge sig))
+t_assert_procedural,1,unsupported SVA clocking event (need @(posedge/negedge sig))
+t_assert_procedural_gated,1,unsupported SVA clocking event (need @(posedge/negedge sig))
+t_assert_property_unsized,1,unsupported operator (VpiOpType)
+t_assign_expr,1,unresolved assignment target <name>
+t_assign_func,0,generated
+t_assign_pattern_cmp,1,unresolved select base <name>
+t_assign_slice_overflow,0,generated
+t_assoc,0,generated
+t_assoc2,0,generated
+t_assoc_compare,0,generated
+t_assoc_enum,0,generated
+t_assoc_method,1,unsupported hierarchical reference <name>
+t_assoc_ref_type,0,generated
+t_assoc_wildcard,0,generated
+t_assoc_wildcard_method,0,generated
+t_attr_parenstar,0,generated
+t_bind,1,unresolved reference <name>
+t_bind2,0,generated
+t_bitsel_concat,1,expected one fixed return dimension
+t_bitsel_slice,0,generated
+t_bitsel_struct,0,generated
+t_bitsel_struct2,0,generated
+t_bitsel_struct3,0,generated
+t_blocking,0,generated
+t_case_66bits,0,generated
+t_case_auto1,0,generated
+t_case_dupitems,0,generated
+t_case_group,0,generated
+t_case_inside,1,only exact/casez/casex <name> statements are supported
+t_case_itemwidth,0,generated
+t_case_nest,0,generated
+t_case_onehot,0,generated
+t_case_orig,0,generated
+t_case_reducer,0,generated
+t_case_string,0,generated
+t_case_string2,0,generated
+t_case_wild,0,generated
+t_cast,0,generated
+t_cast_class,0,generated
+t_cast_param_type,0,generated
+t_cast_string,1,unresolved method size
+t_cast_types,0,generated
+t_castdyn,0,generated
+t_castdyn_enum,0,generated
+t_class2,1,unresolved reference <name>
+t_class_assign_cond,0,generated
+t_class_capitalization,0,generated
+t_class_class,0,generated
+t_class_compare,0,generated
+t_class_const,1,unresolved reference <name>
+t_class_copy,0,generated
+t_class_copy2,0,generated
+t_class_dict,0,generated
+t_class_dyn_cast_empty_if,0,generated
+t_class_enum,0,generated
+t_class_extends1,0,generated
+t_class_extends_alias,0,generated
+t_class_extends_arg,0,generated
+t_class_extends_param,1,unresolved function call <name>
+t_class_extends_param_scope,1,unresolved function call <name>
+t_class_extends_param_unused,0,generated
+t_class_extends_this,0,generated
+t_class_extends_this3,0,generated
+t_class_extern,0,generated
+t_class_extern2,0,generated
+t_class_extern_typeref,0,generated
+t_class_field_name,0,generated
+t_class_forward,0,generated
+t_class_func_arg_unused,0,generated
+t_class_func_dot,0,generated
+t_class_hier_construction,0,generated
+t_class_if_assign,0,generated
+t_class_imp2,0,generated
+t_class_inc,0,generated
+t_class_init_order,0,generated
+t_class_local,0,generated
+t_class_localparam_dotref,0,generated
+t_class_member_shadow_type,0,generated
+t_class_membersel_int,0,generated
+t_class_method,0,generated
+t_class_method_str_literal,0,generated
+t_class_method_struct,0,generated
+t_class_module,0,generated
+t_class_name,0,generated
+t_class_nested_link,1,unresolved assignment target <name>
+t_class_new,0,generated
+t_class_new_copy_polymorphism,0,generated
+t_class_new_noparen,0,generated
+t_class_new_return,0,generated
+t_class_new_this,0,generated
+t_class_new_typed,0,generated
+t_class_null_struct,0,generated
+t_class_override,0,generated
+t_class_package,0,generated
+t_class_packed,0,generated
+t_class_param,1,unresolved function call <name>
+t_class_param_enum,0,generated
+t_class_param_extends,0,generated
+t_class_param_extends2,0,generated
+t_class_param_extends3,0,generated
+t_class_param_extends_static_func,1,unresolved function call <name>
+t_class_param_extends_static_member_function_access,1,unresolved function call <name>
+t_class_param_func_return,0,generated
+t_class_param_mailbox,0,generated
+t_class_param_mod,1,unresolved function call <name>
+t_class_param_noinit,0,generated
+t_class_param_pkg,1,unresolved function call <name>
+t_class_param_static,0,generated
+t_class_param_subtype2,1,unresolved function call <name>
+t_class_param_type,1,unresolved function call <name>
+t_class_param_typedef,1,unresolved method get_x
+t_class_param_typedef2,1,member access <name> on a non-struct/union type
+t_class_param_unused_default,1,member access <name> on a non-struct/union type
+t_class_short_circuit,0,generated
+t_class_static,0,generated
+t_class_static_default_arg,0,generated
+t_class_static_member,0,generated
+t_class_static_member_pkg,0,generated
+t_class_static_member_sel,0,generated
+t_class_static_method,0,generated
+t_class_static_order,0,generated
+t_class_super_new,0,generated
+t_class_super_new2,0,generated
+t_class_super_new3,0,generated
+t_class_this_constructor,0,generated
+t_class_typedef,0,generated
+t_class_uses_this,1,unresolved method size
+t_class_virtual,0,generated
+t_class_virtual_pure,0,generated
+t_class_vparam,1,unresolved function call <name>
+t_class_wide,0,generated
+t_clk_concat2,1,expected identifier
+t_clk_concat3,0,generated
+t_clk_concat4,0,generated
+t_clk_concat5,1,expected identifier
+t_clk_concat6,1,expected identifier
+t_clk_condflop,0,generated
+t_clk_dpulse,0,generated
+t_clk_dsp,0,generated
+t_clk_gate_ext,0,generated
+t_clk_gated_1,0,generated
+t_clk_gen,0,generated
+t_clk_latch,0,generated
+t_clk_latchgate,0,generated
+t_clk_powerdn,0,generated
+t_clocked_release_combo,0,generated
+t_clocking_concat,1,unsupported hierarchical reference <name>
+t_concat_impure,1,unresolved assignment target <name>
+t_concat_init_array_functions,0,generated
+t_concat_opt,0,generated
+t_concat_sel,0,generated
+t_concat_unpack,1,unresolved select base <name> in assignment target
+t_const,0,generated
+t_const_handle,0,generated
+t_const_hi,0,generated
+t_const_op_red_scope,0,generated
+t_const_string_func,0,generated
+t_cpure,0,generated
+t_cuse_struct_pkg,0,generated
+t_dfg_3679,0,generated
+t_display_class,0,generated
+t_display_enum_format,0,generated
+t_display_io,0,generated
+t_display_l,0,generated
+t_display_realtime,0,generated
+t_do_while,0,generated
+t_dynarray,0,generated
+t_dynarray_cast_write,0,generated
+t_dynarray_concat,0,generated
+t_dynarray_init,0,generated
+t_dynarray_method,1,unresolved assignment target <name>
+t_dynarray_multid,1,unresolved function call <name>
+t_dynarray_param,0,generated
+t_dynarray_unpacked,0,generated
+t_enum,0,generated
+t_enum_base,0,generated
+t_enum_const_methods,0,generated
+t_enum_func,0,generated
+t_enum_huge_methods,0,generated
+t_enum_large_methods,0,generated
+t_enum_name2,0,generated
+t_enum_name_sformatf,0,generated
+t_enum_param_class,0,generated
+t_enum_param_class2,0,generated
+t_enum_signed_wrap,0,generated
+t_enum_size,0,generated
+t_enum_type_methods,1,unresolved method next
+t_enum_type_pins,1,unsupported statement forever_stmt
+t_enum_value_assign,0,generated
+t_enumeration,0,generated
+t_eq_wild,0,generated
+t_event,1,member access <name> on a non-struct/union type
+t_expr_shortcircuit,0,generated
+t_final,0,generated
+t_for_assign,0,generated
+t_for_break,0,generated
+t_for_comma,0,generated
+t_for_count,0,generated
+t_for_disable_dot,0,generated
+t_for_local,0,generated
+t_for_loop,0,generated
+t_force,1,unsupported force/release target
+t_force_forceable_rhs_ref,1,live force requires a whole integral target and literal or equal-width variable
+t_force_multi,0,generated
+t_force_release_net,0,generated
+t_force_release_var,0,generated
+t_force_struct_partial,0,generated
+t_force_subnet,0,generated
+t_force_subvar,0,generated
+t_force_unpacked,1,unsupported force/release target
+t_force_unpacked_bitsel,1,unsupported force/release target
+t_force_unpacked_struct,1,unsupported force/release target
+t_foreach_class,1,unresolved function call <name>
+t_foreach_const,0,generated
+t_foreach_nested,1,unresolved method size
+t_fourstate_assign,0,generated
+t_func,0,generated
+t_func_automatic_clear,0,generated
+t_func_call_order,0,generated
+t_func_call_super_arg,0,generated
+t_func_complex,0,generated
+t_func_cond,0,generated
+t_func_const,0,generated
+t_func_defaults,1,unresolved assignment target <name>
+t_func_endian,0,generated
+t_func_first,0,generated
+t_func_flip,0,generated
+t_func_gen,1,unresolved function call <name>
+t_func_graphcirc,0,generated
+t_func_grey,0,generated
+t_func_inconly,0,generated
+t_func_inout_bit_sel,0,generated
+t_func_io_order,0,generated
+t_func_mlog2,0,generated
+t_func_named,0,generated
+t_func_noinl,0,generated
+t_func_numones,0,generated
+t_func_outfirst,0,generated
+t_func_outp,0,generated
+t_func_paramed,0,generated
+t_func_plog,0,generated
+t_func_purification,0,generated
+t_func_range,0,generated
+t_func_real_abs,0,generated
+t_func_real_param,0,generated
+t_func_recurse,0,generated
+t_func_recurse2,0,generated
+t_func_recurse_param,0,generated
+t_func_ref,0,generated
+t_func_ref_arg,1,unresolved function call <name>
+t_func_regfirst,0,generated
+t_func_return,0,generated
+t_func_return_init,0,generated
+t_func_sel,0,generated
+t_func_sum,0,generated
+t_func_twocall,0,generated
+t_func_types,0,generated
+t_func_under,0,generated
+t_func_under2,0,generated
+t_func_uninit,0,generated
+t_func_unit,1,top-level port <name> has no resolvable signal (unpacked/aggregate ports are not supported)
+t_func_unit_recursive,0,generated
+t_func_v,0,generated
+t_func_void,0,generated
+t_func_wide,0,generated
+t_gate_array,0,generated
+t_gate_elim,0,generated
+t_gate_implicit,0,generated
+t_gate_lvalue_const,0,generated
+t_gate_opt,0,generated
+t_gen_alw,0,generated
+t_gen_cond_bitrange,0,generated
+t_gen_defparam,0,generated
+t_gen_div0,0,generated
+t_gen_for,0,generated
+t_gen_for0,0,generated
+t_gen_for1,0,generated
+t_gen_for_interface,0,generated
+t_gen_for_overlap,0,generated
+t_gen_for_shuffle,0,generated
+t_gen_ifelse,0,generated
+t_gen_inc,0,generated
+t_gen_intdot2,1,unsupported hierarchical reference <name>
+t_gen_local,0,generated
+t_gen_lsb,0,generated
+t_gen_mislevel,0,generated
+t_gen_self_return,0,generated
+t_genfor_hier,0,generated
+t_hierarchy_identifier,0,generated
+t_iff,0,generated
+t_implements_collision,0,generated
+t_impure_cond_empty_if,0,generated
+t_init_concat,0,generated
+t_initial_assign_sformatf,0,generated
+t_initial_dlyass,0,generated
+t_initialstatic_circ,1,unresolved reference <name>
+t_inline_varxref_inlineddots,0,generated
+t_inside,0,generated
+t_inside3,1,unresolved assignment target <name>
+t_inside_dyn,0,generated
+t_inside_impure_unsized,0,generated
+t_inside_nonint,0,generated
+t_inside_queue_elem,0,generated
+t_inside_unbounded,0,generated
+t_inside_unpacked,0,generated
+t_inside_wild,0,generated
+t_inst_array_connect,0,generated
+t_inst_array_partial,0,generated
+t_inst_array_slice,0,generated
+t_inst_array_struct,0,generated
+t_inst_ccall,0,generated
+t_inst_darray,0,generated
+t_inst_dearray_slice,0,generated
+t_inst_dff,0,generated
+t_inst_implicit,0,generated
+t_inst_mism,0,generated
+t_inst_mnpipe,0,generated
+t_inst_nansi,0,generated
+t_inst_port_array,1,unresolved select base <name>
+t_inst_signed,0,generated
+t_inst_signed1,0,generated
+t_inst_slice,0,generated
+t_inst_slice_part_select,0,generated
+t_inst_sv,0,generated
+t_interface,0,generated
+t_interface1,0,generated
+t_interface1_modport,0,generated
+t_interface_and_struct_pattern,0,generated
+t_interface_array,0,generated
+t_interface_array_modport,0,generated
+t_interface_array_nocolon,0,generated
+t_interface_derived_type,0,generated
+t_interface_down,0,generated
+t_interface_dups,0,generated
+t_interface_find,1,unknown module <name>
+t_interface_func_no_paren,1,unresolved reference <name>
+t_interface_gen,0,generated
+t_interface_gen10,0,generated
+t_interface_gen11,0,generated
+t_interface_gen12,0,generated
+t_interface_gen13,0,generated
+t_interface_gen2,0,generated
+t_interface_gen3,0,generated
+t_interface_gen4,0,generated
+t_interface_gen5,0,generated
+t_interface_gen6,0,generated
+t_interface_gen7,0,generated
+t_interface_gen8,0,generated
+t_interface_gen9,0,generated
+t_interface_hidden,0,generated
+t_interface_import_param,0,generated
+t_interface_localparam,0,generated
+t_interface_modport,0,generated
+t_interface_modport_hier,0,generated
+t_interface_modport_import,0,generated
+t_interface_mp_func,0,generated
+t_interface_nansi,0,generated
+t_interface_nest,0,generated
+t_interface_notpublic,0,generated
+t_interface_param2,1,member access <name> on a non-struct/union type
+t_interface_star,0,generated
+t_interface_twod,0,generated
+t_interface_type_ref_internal,0,generated
+t_interface_virtual_nocell,0,generated
+t_interface_virtual_opt,1,unresolved reference <name>
+t_interface_virtual_param,1,member access <name> on a non-struct/union type
+t_interface_virtual_sub_iface,1,unresolved reference <name>
+t_interface_virtual_sub_iface_method,1,unresolved reference <name>
+t_interface_virtual_unused,0,generated
+t_interface_virtual_unused2,1,member access <name> on a non-struct/union type
+t_lint_dtype_compare,0,generated
+t_lint_width_cast,0,generated
+t_math_arith,0,generated
+t_math_clog2,0,generated
+t_math_cmp,0,generated
+t_math_concat,0,generated
+t_math_concat0,0,generated
+t_math_concat64,0,generated
+t_math_cond_clean,0,generated
+t_math_cond_huge,0,generated
+t_math_cond_short_circuit,0,generated
+t_math_const,0,generated
+t_math_countbits,0,generated
+t_math_div,0,generated
+t_math_divw,0,generated
+t_math_eq,0,generated
+t_math_equal,0,generated
+t_math_insert_bound,0,generated
+t_math_mul,0,generated
+t_math_pick,0,generated
+t_math_postinc,0,generated
+t_math_pow2,0,generated
+t_math_pow3,0,generated
+t_math_pow4,0,generated
+t_math_pow5,0,generated
+t_math_pow6,0,generated
+t_math_precedence,0,generated
+t_math_real,0,generated
+t_math_real_random,0,generated
+t_math_real_round,0,generated
+t_math_red,0,generated
+t_math_repl,0,generated
+t_math_reverse,0,generated
+t_math_shift,0,generated
+t_math_shift_extend,0,generated
+t_math_shift_rep,0,generated
+t_math_shift_sel,0,generated
+t_math_shift_side,0,generated
+t_math_shiftrs,0,generated
+t_math_shortcircuit_assocsel,0,generated
+t_math_shortcircuit_dynsel,1,unsupported hierarchical reference <name>
+t_math_shortreal,0,generated
+t_math_sign_extend,0,generated
+t_math_signed,0,generated
+t_math_signed2,0,generated
+t_math_signed4,0,generated
+t_math_signed6,0,generated
+t_math_signed7,0,generated
+t_math_signed_calc,0,generated
+t_math_signed_wire,0,generated
+t_math_svl2,0,generated
+t_math_swap,0,generated
+t_math_tri,0,generated
+t_math_trig,0,generated
+t_math_vgen,0,generated
+t_math_vliw,0,generated
+t_math_wide_inc,0,generated
+t_math_width,0,generated
+t_math_yosys,0,generated
+t_mem,0,generated
+t_mem_banks,0,generated
+t_mem_cond,1,top-level port <name> has no resolvable signal (unpacked/aggregate ports are not supported)
+t_mem_fifo,0,generated
+t_mem_first,0,generated
+t_mem_func,0,generated
+t_mem_iforder,0,generated
+t_mem_multidim,0,generated
+t_mem_multiwire,0,generated
+t_mem_packed,0,generated
+t_mem_packed_assign,0,generated
+t_mem_slice,1,unresolved select base <name> in assignment target
+t_mem_twoedge,0,generated
+t_mod_interface_array0,0,generated
+t_mod_interface_array1,0,generated
+t_mod_interface_array2,0,generated
+t_mod_interface_array4,0,generated
+t_mod_interface_array5,1,unsupported hierarchical reference <name>
+t_mod_interface_array6,1,unsupported hierarchical reference <name>
+t_mod_longname,0,generated
+t_mod_recurse,0,generated
+t_mod_recurse1,0,generated
+t_modport_export_task,1,unresolved method send
+t_module_class_static_method,0,generated
+t_multitop_xref,1,unsupported hierarchical reference <name>
+t_opt_const_or,0,generated
+t_opt_dead_enumpkg,0,generated
+t_opt_merge_cond_motion_branch,0,generated
+t_opt_table_fsm,0,generated
+t_order_2d,0,generated
+t_order_first,0,generated
+t_order_multialways,0,generated
+t_package,0,generated
+t_package_abs,0,generated
+t_package_dot,1,unsupported hierarchical reference <name>
+t_package_enum,0,generated
+t_package_param,0,generated
+t_package_twodeep,0,generated
+t_package_using_dollar_unit,1,unresolved reference <name>
+t_package_verb,0,generated
+t_param,0,generated
+t_param_array,0,generated
+t_param_array2,0,generated
+t_param_array3,0,generated
+t_param_array4,0,generated
+t_param_array5,0,generated
+t_param_array6,0,generated
+t_param_array7,0,generated
+t_param_array8,1,unsupported hierarchical reference <name>
+t_param_avec,0,generated
+t_param_bit_sel,0,generated
+t_param_ceil,0,generated
+t_param_chain,0,generated
+t_param_const_part,0,generated
+t_param_default,0,generated
+t_param_first,1,unknown module <name>
+t_param_func2,1,unresolved reference <name>
+t_param_if_blk,0,generated
+t_param_implicit_string,0,generated
+t_param_local,0,generated
+t_param_long,0,generated
+t_param_mintypmax,0,generated
+t_param_module,0,generated
+t_param_named,0,generated
+t_param_named_2,0,generated
+t_param_no_parentheses,0,generated
+t_param_order,0,generated
+t_param_package,0,generated
+t_param_passed_to_port,1,unresolved assignment target <name>
+t_param_pattern2,0,generated
+t_param_pattern_init,0,generated
+t_param_pattern_init_scope,0,generated
+t_param_real,0,generated
+t_param_real2,0,generated
+t_param_repl,0,generated
+t_param_resolve_args,1,unresolved function call <name>
+t_param_seg,0,generated
+t_param_sel,0,generated
+t_param_shift,0,generated
+t_param_type,0,generated
+t_param_type4,0,generated
+t_param_type5,0,generated
+t_param_type6,0,generated
+t_param_type_chain,0,generated
+t_param_typedef2,1,expected <name>
+t_param_unreachable,0,generated
+t_param_value,0,generated
+t_param_while,0,generated
+t_param_width,0,generated
+t_preproc_ifdef,0,generated
+t_probdist,0,generated
+t_probdist_bad,0,generated
+t_prop_followed_by,1,unsupported operator (VpiOpType)
+t_pull_bitsel,0,generated
+t_pull_bitsel_whole,0,generated
+t_queue,1,unresolved method size
+t_queue_arg,1,unsupported hierarchical reference <name>
+t_queue_array,1,unresolved function call <name>
+t_queue_back,1,non-constant part-select bounds
+t_queue_bounded,0,generated
+t_queue_class,0,generated
+t_queue_compare,0,generated
+t_queue_concat_assign,0,generated
+t_queue_empty_pin,0,generated
+t_queue_inherit_call,0,generated
+t_queue_init,0,generated
+t_queue_insert_at_end,0,generated
+t_queue_method,1,unresolved assignment target <name>
+t_queue_output_func,0,generated
+t_queue_pushpop,0,generated
+t_queue_slice,1,unresolved assignment target <name>
+t_queue_slice_assign,1,unresolved select base <name> in assignment target
+t_queue_struct,1,unresolved method push_back
+t_queue_unpacked,1,unresolved assignment target <name>
+t_queue_var_slice,1,non-constant part-select bounds
+t_queue_void_ops,0,generated
+t_rand_member_mode_deriv,1,class randomization method randomize
+t_rand_stability_class,1,class randomization method srandom
+t_randc,1,class randomization method randomize
+t_randc_extends,1,unresolved function call <name>
+t_randcase,0,generated
+t_randomize_inline_funclocal,1,unresolved function call <name>
+t_randomize_method,1,class randomization method randomize
+t_randomize_method_param,1,unresolved function call <name>
+t_randomize_method_std,1,unresolved function call <name>
+t_randomize_prepost_super,0,generated
+t_randomize_rand_mode,1,unresolved method rand_mode
+t_randomize_rand_mode_funcarg,1,unresolved method rand_mode
+t_randomize_srandom,1,class randomization method srandom
+t_randomize_this,1,class randomization method randomize
+t_randsequence,0,generated
+t_randsequence_func,0,generated
+t_randsequence_randjoin,0,generated
+t_randsequence_svtests,0,generated
+t_randstate_func,1,unresolved function call <name>
+t_randstate_obj,1,class randomization method get_randstate
+t_real_param,0,generated
+t_recursive_definition,0,generated
+t_recursive_method,0,generated
+t_repeat,0,generated
+t_rnd,0,generated
+t_select_2d,0,generated
+t_select_ascending,0,generated
+t_select_bound1,0,generated
+t_select_bound2,0,generated
+t_select_bound3,0,generated
+t_select_crazy,0,generated
+t_select_index,0,generated
+t_select_lhs_oob,0,generated
+t_select_lhs_oob2,0,generated
+t_select_little,0,generated
+t_select_little_pack,0,generated
+t_select_loop,0,generated
+t_select_mul_extend,0,generated
+t_select_negative,0,generated
+t_select_param,0,generated
+t_select_plus,0,generated
+t_select_plus_mul_pow2,0,generated
+t_select_plusloop,0,generated
+t_select_runtime_range,0,generated
+t_select_set,0,generated
+t_select_sideeffect,0,generated
+t_sequence_unused,0,generated
+t_setuphold,0,generated
+t_slice_cmp,1,unresolved select base <name>
+t_slice_cond_2d_side_effect,1,fixed unpacked return from class method
+t_slice_cond_side_effect,1,fixed unpacked return from class method
+t_slice_init,1,fixed array pattern length mismatch
+t_static_elab,0,generated
+t_static_function_in_class,0,generated
+t_static_function_in_class_noparen,1,unresolved reference <name>
+t_static_init_pkg_order,1,unresolved function call <name>
+t_static_var_xref,0,generated
+t_stream,1,unresolved select base <name>
+t_stream2,0,generated
+t_stream3,0,generated
+t_stream4,0,generated
+t_stream_bitqueue,1,unresolved assignment target <name>
+t_stream_crc_example,1,unresolved assignment target <name>
+t_stream_dynamic,1,unresolved assignment target <name>
+t_stream_integer_type,1,unresolved select base <name>
+t_stream_string_array,0,generated
+t_stream_struct,0,generated
+t_stream_unpack,1,unresolved select base <name> in assignment target
+t_stream_unpack_wider,1,unresolved select base <name> in assignment target
+t_stream_unpacked_struct,1,unresolved select base <name>
+t_strength_equal_strength,0,generated
+t_strength_strongest_constant,0,generated
+t_strength_strongest_non_tristate,0,generated
+t_string,0,generated
+t_string_byte,0,generated
+t_string_convert2,0,generated
+t_string_octal,0,generated
+t_string_repl,0,generated
+t_string_to_bit,0,generated
+t_string_type_methods,1,member access <name> on a non-struct/union type
+t_struct_array,0,generated
+t_struct_clk,0,generated
+t_struct_cons_cast,1,unresolved reference <name>
+t_struct_contents,0,generated
+t_struct_init,1,expected <name>
+t_struct_negate,0,generated
+t_struct_nest_uarray,0,generated
+t_struct_packed_sysfunct,0,generated
+t_struct_packed_value_list,0,generated
+t_struct_packed_write_read,0,generated
+t_struct_param,0,generated
+t_struct_param_overflow,0,generated
+t_struct_pat,1,unresolved assignment target <name>
+t_struct_pat_width,0,generated
+t_struct_port,0,generated
+t_struct_portsel,0,generated
+t_struct_unpacked_init,0,generated
+t_struct_unpacked_init_param,0,generated
+t_sv_conditional,0,generated
+t_sys_file_eof,0,generated
+t_sys_file_scan2,0,generated
+t_sys_file_scan_delay,0,generated
+t_sys_file_zero,0,generated
+t_sys_random,0,generated
+t_sys_random_seed,1,system task $urandom
+t_sys_readmem,0,generated
+t_sys_sformat,0,generated
+t_sys_sscanf,0,generated
+t_sys_system,0,generated
+t_sys_time,0,generated
+t_time_literals,0,generated
+t_time_timeunit,0,generated
+t_timescale_udp,0,generated
+t_tri_array_bufif,0,generated
+t_tri_array_pull,0,generated
+t_tri_assigndly_nba,0,generated
+t_tri_clocking,0,generated
+t_tri_cond_eqcase_with_1,0,generated
+t_tri_eqcase,0,generated
+t_tri_eqcase_input,0,generated
+t_tri_gen,0,generated
+t_tri_inout2,0,generated
+t_tri_pull01,0,generated
+t_tri_pull_implicit,1,unresolved reference <name>
+t_tri_select_eqcase,0,generated
+t_tri_unconn,0,generated
+t_tri_various,0,generated
+t_type,0,generated
+t_type_array,0,generated
+t_type_compare,0,generated
+t_type_expression_compare,0,generated
+t_type_non_type,0,generated
+t_type_param,0,generated
+t_typedef_array,0,generated
+t_typedef_consistency_0,0,generated
+t_typedef_fwd_class,0,generated
+t_typedef_package,0,generated
+t_typedef_param,0,generated
+t_typedef_param_class,0,generated
+t_typedef_port,0,generated
+t_typedef_signed,0,generated
+t_typename_min,0,generated
+t_udp_noname,1,expected member
+t_udp_nonsequential,1,expected member
+t_unbounded,0,generated
+t_unconnected,0,generated
+t_union_unpacked,0,generated
+t_unpack_array_no_expand,0,generated
+t_unpacked_array_order,0,generated
+t_unpacked_concat,1,fixed array pattern length mismatch
+t_unpacked_init,0,generated
+t_unpacked_slice,1,unresolved select base <name> in assignment target
+t_unpacked_slice_range,1,unresolved select base <name> in assignment target
+t_unpacked_str_pair,0,generated
+t_unpacked_struct_redef,0,generated
+t_unpacked_struct_sel,0,generated
+t_unroll_complexcond,0,generated
+t_unroll_forfor,0,generated
+t_unroll_genf,0,generated
+t_unroll_signed,0,generated
+t_urandom,1,unresolved function call <name>
+t_user_type_xassign,0,generated
+t_vams_basic,1,unsupported keyword version specified for `begin_keywords
+t_vams_wreal,1,unsupported keyword version specified for `begin_keywords
+t_var_assign_landr,0,generated
+t_var_const,0,generated
+t_var_in_assign,0,generated
+t_var_init,0,generated
+t_var_local,0,generated
+t_var_outoforder,0,generated
+t_var_overcmp,0,generated
+t_var_pins_array_assign,1,top-level port <name> has no resolvable signal (unpacked/aggregate ports are not supported)
+t_var_ref,1,unsupported port direction on <name> (ref)
+t_var_rsvd,1,expected identifier
+t_var_set_link,0,generated
+t_var_static_param,0,generated
+t_var_tieout,0,generated
+t_virtual_interface_gen_for_ref,1,unsupported hierarchical reference <name>
+t_virtual_interface_param,1,member access <name> on a non-struct/union type
+t_virtual_interface_param_bind,1,member access <name> on a non-struct/union type
+t_while_cond_is_stmt,0,generated
+t_wired_net_test,0,generated
+t_with,1,unresolved method find

@@ -1,5 +1,17 @@
 # Open qualification limits
 
+The checked coordinate contract requires frontend cfafed7 or newer.
+Rebuild the native frontend and compiler together. Other consumers
+and older serialized arithmetic do not retain per-axis information.
+Two-state dynamic coordinates wider than 64 bits are rejected.
+Partial multidimensional slices and nested initializer direction
+remain open. A length mismatch now exposes t_slice_init at generation.
+See [issue 14](https://github.com/jeffadickson/velosim-frontend/issues/14)
+for indexed patterns and [issue 15](https://github.com/jeffadickson/velosim-frontend/issues/15)
+for checked indexing in C# and Rust. The scoped pattern implementation
+covers direct named assignments. Recheck declaration initializers and
+constant-only contexts separately.
+
 At 232b6fe the counter, eight-element row and loop initializer
 defects below have directed coverage. Fixed result support targets
 matching one-dimensional integer arrays in module functions. Class

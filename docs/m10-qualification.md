@@ -1,5 +1,31 @@
 # M10 qualification procedure
 
+For QUAL-041 through 043 use the libFuzzer commands below with
+indexed_pattern_clock.sv and indexed_pattern_fuzz.cpp at seed 531041,
+then checked_index_clock.sv and checked_index_fuzz.cpp at seed 531042.
+Run 20,000 inputs each. Replay 01 02 03 and 11 22 33 against a premature
+store and a nibble mask in separate disposable rotation headers. Replay
+03 0b 07 against a column comparison mutated from < to <=. For literal_axis
+change only the first lv_idx_const(4LL) to slot 3. Expect a changed
+transcript. Keep the unmodified controls.
+
+[The coordinate comparison](../verification/m10/literal-coordinates.json)
+uses the ten generated models containing the checked axis temporary on
+f3aa4c3. Compare Vt.h byte counts using the same input.v name and flags
+on all three pairs. Compile with clang++-19 -O0 -std=c++20 -pthread
+-Igen and upstream_host.cpp. Each simulation has a six-second timeout.
+For t_mem_multidim use the same clock schedule with Verilator 5.020,
+omitting the VeloSim-specific seed and abort fields. Build the reference
+with --cc --exe --build --top t --prefix Vt --Mdir reference -j 1
+-CFLAGS "-std=c++20" input.v and the adapted host. Compare the first
+two lines. Preserve the reference finish message separately.
+
+[Generation inventory](../verification/m10/generation-08e918b.csv)
+uses the same 758 IDs as generation-replay.csv. For exit 0 require a
+nonempty generated header. For exit 1 require no header and capture
+the first stderr line. Strip stage and input locations, replace quoted
+names with <name> and remove operator numbers. No runtime verdict follows.
+
 For QUAL-039 and 040 use the array_index_clock libFuzzer commands
 below with function_row_clock.sv, function_row_fuzz.cpp and seed
 531040. Run 20,000 inputs. Replay bytes 02 01 03 02 82 01 in a

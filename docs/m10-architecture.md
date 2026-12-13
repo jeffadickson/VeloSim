@@ -1,5 +1,21 @@
 # M10 compiler decisions
 
+The VeloSim CLI and native compiler tests request checked_multidim_indices
+from the C++ frontend. Older consumers retain arithmetic flattening.
+A synthetic unbound FuncCall named `$vfe$checked_index` carries a sequence
+of coordinate, signed low and extent triples. Two-state as_i64 and
+four-state idx4 share flat_index. Each coordinate is evaluated once.
+Use unsigned subtraction to check distance from the low bound before
+accepting the linear address. Invalid reads and writes use the existing
+mode-specific array helpers. Validate each literal axis before folding.
+A bad literal cannot short-circuit the evaluation of a later function call.
+The lowering assumes valid positive extents with representable total size.
+
+Indexed assignment patterns resolve keys against the outer declaration.
+A packed target sizes each element before concatenation. For fixed arrays
+nonliteral elements are evaluated into a temporary before replacement.
+Direct constant stores retain the existing fast path.
+
 Register the class owner before interpreting function lifetime.
 Bind an explicit static scalar inside an automatic module function
 to model storage and its initialization list. Keep automatic arrays

@@ -1,5 +1,19 @@
 # M10 root causes
 
+At 08e918b the [758-source inventory](../verification/m10/generation-08e918b.csv)
+contains 142 rejections. These counts use the first diagnostic per input.
+Function calls account for 23, assignment targets for 16, references for
+14, select bases for 14 and hierarchy for 11. Class parameters, intrinsic
+operations and randomization appear in the same call group. Establish
+the receiver and type environment before choosing a shared correction.
+
+| Defect | Observed | Example | Dependency and remedy | Complexity | Evidence |
+|---|---:|---|---|---|---|
+| Numeric keys collapsed to last value | 1 | t_array_pattern_side_effect | Resolve declared indices and stage nonliteral values | medium | focused marker and swap oracle |
+| Cross-row aliases | 1 confirmed directed family | checked_index.sv | Retain axes before linearization | medium | both modes, 20,000 two-state fuzz inputs |
+| Multi-axis runtime disagreement | 1 | t_mem_multidim | Check each coordinate in the native index path | medium | cycle 99 now matches Verilator 5.020 |
+| Shape mismatches | 3 | t_slice_init, t_array_pattern_unpacked, t_unpacked_concat | Preserve nested shape and handle slices | high | generation rejects, prior t_slice_init stopped at line 36 |
+
 The 232b6fe release exposes three former runtime failures at generation.
 One keyed unpacked assignment in t_array_pattern_side_effect needs
 index-aware lowering and staged writes (medium). Two class slice

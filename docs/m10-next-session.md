@@ -1,5 +1,17 @@
 # Continue M10
 
+Resume from [literal coordinates](../verification/m10/literal-coordinates.json)
+using 08e918b and frontend cfafed7. Verify both development tips and jobs
+before reusing the independent clones. Rebuild the C++ frontend and compiler
+together because the options layout changed. Review [checked indices](../verification/m10/checked-indices.json)
+and [indexed patterns](../verification/m10/indexed-patterns.json). The
+[per-ID screen](../verification/m10/generation-08e918b.csv) covers 758
+diagnostic inputs. The 1,112 historical contracts remain unavailable.
+Deferred C# and Rust work is in frontend issues
+[14](https://github.com/jeffadickson/velosim-frontend/issues/14) and
+[15](https://github.com/jeffadickson/velosim-frontend/issues/15).
+The earlier checkpoints follow.
+
 Start with [fixed results](../verification/m10/fixed-results.json)
 using 232b6fe and b1fbb4a, then [sequence effects](../verification/m10/sequence-effects.json).
 The upstream set of 758 sources is a generation screen only.
@@ -47,10 +59,15 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Recover t_array_pattern_side_effect starting with explicit numeric
-   keys in unpacked patterns and packed function results. Before the
-   typedef change it stopped at line 38. Do not silently use operand
-   order for keyed patterns. Next implement fixed class method returns
+1. Start with t_slice_init. The old model stopped at line 36 after
+   losing dimension direction. The new length guard rejects lines
+   24 and 27. Preserve original unflattened dimensions for nested
+   initializer traversal, whole assignments and partial row writes.
+   Use mixed ascending and descending ranges and explicit out-of-range
+   coordinates. Keep t_array_pattern_side_effect, t_mem_multidim,
+   checked_index and indexed_pattern as controls. Test declaration
+   initializers separately from direct indexed assignments.
+   Next implement fixed class method returns
    and conditional array selection for t_slice_cond_side_effect and
    t_slice_cond_2d_side_effect. Recheck the t_class_new_this clone.
    For t_func_automatic_clear require the counter, row and two-model
