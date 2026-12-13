@@ -1916,12 +1916,11 @@ protected:
         return e->name();
     }
 
-    // Resolves `sub.sub2.sig.member...` across module/generate hierarchy and packed structs/unions.
-    Slice resolve_hier(Node* hp) {
-        Slice s;
-        auto elems = path_elems(hp);
-        if (elems.empty()) return s;
-        size_t start_i = 1;
+    // Bind the static prefix once per lookup. The first unconsumed
+    // element is interpreted by the caller as a packed or class member.
+    // A failed speculative class lookup must not diagnose a valid struct.
+    Ref hierarchy_root(std::span<Node* const> elems, size_t& start_i) {
+        start_i = 1;
         Ref root = resolve_ref(elems[0]);
         if (!root.sig) {
             // Walk module/generate child scopes from cur_scope_ (or enclosing scopes / top_node_).
@@ -1973,13 +1972,23 @@ protected:
                     ok = try_walk(top_node_, 1);
                 if (!ok) ok = try_walk(top_node_, 0);
             }
-            if (!ok) {
-                std::string nm = hp->name();
-                if (nm.empty())
-                    for (Node* e : elems) nm += (nm.empty() ? "" : ".") + (e->name().empty() ? "<" + std::string(e->class_name()) + ">" : e->name());
-                err("unsupported hierarchical reference '" + nm + "' at line " + std::to_string(hp->line_no));
-                return s;
-            }
+            if (!ok) return {};
+        }
+        return root;
+    }
+
+    Slice resolve_hier(Node* hp) {
+        Slice s;
+        auto elems = path_elems(hp);
+        if (elems.empty()) return s;
+        size_t start_i;
+        Ref root = hierarchy_root(elems, start_i);
+        if (!root.sig && !root.param) {
+            std::string nm = hp->name();
+            if (nm.empty())
+                for (Node* e : elems) nm += (nm.empty() ? "" : ".") + (e->name().empty() ? "<" + std::string(e->class_name()) + ">" : e->name());
+            err("unsupported hierarchical reference '" + nm + "' at line " + std::to_string(hp->line_no));
+            return s;
         }
         if (!root.sig && root.param) {
             ConstVal cv = parse_const(root.param);
@@ -2047,6 +2056,23 @@ protected:
         return n && n->object_type() == OT::Constant && n->get_field_string("VpiDecompile") == "null";
     }
 
+    // Preserve expression roots (this, super, calls and indexed handles).
+    // For scope-qualified handles use the same storage and member boundary
+    // during type inference, reads, writes and method dispatch.
+    struct ClassRoot {
+        Cls* type = nullptr;
+        Sig* storage = nullptr;
+        size_t next = 1;
+    };
+
+    ClassRoot class_root(std::span<Node* const> elems) {
+        if (auto* type = infer_cls(elems.front())) return {type};
+        size_t next;
+        auto* sig = hierarchy_root(elems, next).sig;
+        if (sig && sig->vkind == 3 && next > 1) return {sig->cls, sig, next};
+        return {};
+    }
+
     Cls* infer_cls(Node* n) {
         if (!n) return nullptr;
         switch (n->object_type()) {
@@ -2065,8 +2091,9 @@ protected:
             case OT::HierPath: {
                 auto elems = path_elems(n);
                 if (elems.size() < 2) return nullptr;
-                Cls* c = infer_cls(elems[0]);
-                for (size_t i = 1; c && i < elems.size(); ++i) {
+                const auto root = class_root(elems);
+                Cls* c = root.type;
+                for (size_t i = root.next; c && i < elems.size(); ++i) {
                     Sig* f = c->find_field(elems[i]->name());
                     if (!f || f->vkind != 3) return nullptr;
                     c = f->cls;
@@ -2281,11 +2308,18 @@ protected:
                 }
             }
         }
-        Cls* c = infer_cls(elems[0]);
+        const auto root = class_root(elems);
+        Cls* c = root.type;
         if (!c) return out;
         bool is_super = (elems[0]->object_type() == OT::RefObj && elems[0]->name() == "super");
-        std::string acc = gen_cls_expr(elems[0]);
-        for (size_t i = 1; i < elems.size(); ++i) {
+        std::string acc = root.storage ? rd_raw(root.storage) : gen_cls_expr(elems[0]);
+        if (root.next == elems.size()) {
+            out.ok = true;
+            out.field_sig = root.storage;
+            out.expr = acc;
+            return out;
+        }
+        for (size_t i = root.next; i < elems.size(); ++i) {
             std::string fn = elems[i]->name();
             if (Sig* f = c->find_field(fn)) {
                 if (i == 1 && is_super) acc = c->cpp + "::" + f->cpp;
@@ -2493,7 +2527,13 @@ protected:
             }
             case OT::HierPath: {
                 ClsAccess ca = resolve_cls_hier(n);
+                if (ca.ok && ca.field_sig && ca.field_sig->cls && expected_cls &&
+                    !class_assignable(ca.field_sig->cls, expected_cls)) {
+                    unsupported(n, "incompatible hierarchical class handle conversion");
+                    return "nullptr";
+                }
                 if (ca.ok) return ca.expr;
+                unsupported(n, "unresolved hierarchical class handle");
                 return "nullptr";
             }
             case OT::BitSelect: {

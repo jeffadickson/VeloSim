@@ -342,3 +342,12 @@ One very large item can exceed the target. Keep force sampling, settle
 iterations and the per-partition change flag in their original scopes.
 No runtime dispatch table or allocation. Four-state generation unchanged.
 See verification/m10/comb-chunks.json for timings and limitations.
+
+## Scope-qualified handles
+
+VSIM-M10-QUAL-067 shares hierarchy_root across packed and class paths.
+The static prefix returns storage and the first unconsumed path element.
+Type inference and expression generation then follow the same class
+member chain. Null checks occur at dereference. Scope qualification
+alone does not dereference an object. Static class-qualified paths
+through parameterized classes still need dedicated resolution.
