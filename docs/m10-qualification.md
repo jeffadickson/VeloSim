@@ -919,3 +919,18 @@ empty. The monitor, monitor_changes, fmonitor and strobe gains held with
 no raw losses. Of 861 accepted, 802 simulated and 59 did not. There were
 1,376 failures including three timeouts, one additional skip and zero
 qualified results. See verification/m10/python2238m.json and python2238m.csv.
+
+## Gate N on 8491a34 and frontend 54bbd3e
+
+All 2,238 ID and driver hash pairs matched M. The t/ diff was clean.
+The four focused fork gains held, including one compile-only acceptance.
+t_reloop_local lost acceptance at the native compiler timeout. t_stream3
+and t_gate_chained also timed out compiling. These three cases join
+the prior three timeouts. Concurrent builds ran during this campaign,
+so the 60m39s wall time is unsuitable for throughput comparisons.
+
+Of 864 raw acceptances, 60 did not simulate. Of the other 804,
+t_timing_wait1 was a confirmed false acceptance with empty output and
+803 remain unverified. No qualification credit or retries. See
+verification/m10/python2238n.json and python2238n.csv. The subsequent
+conditional wait correction must be assessed independently.
