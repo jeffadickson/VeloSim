@@ -613,3 +613,16 @@ and reports completion. Preserve original expected failures and golden
 checks. Trace to velosim_backend.py, velosim_contracts.py and
 verification/m10/python2238c-replays.csv.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-050
+STATUS: Draft
+TITLE: Lexical scope of literal format strings
+STATEMENT: >>>
+For native two-state display and string formatting, %m shall identify
+the elaborated instance, class and subroutine containing the literal.
+Preserve escaped percent signs and complete hierarchical string results.
+Trace to format_scope, resolve_fn and gen_fmt_list in cpp_codegen.cpp,
+FmtArg in velosim_verilated.hpp, tests/native/display_scope.cmake and
+verification/m10/display-scope.json.
+<<<

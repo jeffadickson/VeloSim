@@ -1,5 +1,14 @@
 # Continue M10
 
+## Post-C scope correction
+
+[Scope evidence](../verification/m10/display-scope.json) covers a
+70-driver focused group using the stricter oracle. t_class_name now
+passes without diagnostics. Address t_dynarray_concat next. Trace
+nested shape and element typing from the frontend through storage
+and %p formatting. Keep counts separate from C and retain the
+diagnostic check. No full run followed this focused change.
+
 ## Latest handoff — Python simulator gate C
 
 Three campaigns completed. Check the branch and active jobs before

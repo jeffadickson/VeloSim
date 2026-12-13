@@ -3243,6 +3243,24 @@ protected:
             return r;
     }
 
+    // %m denotes the definition's elaborated hierarchy, not the caller's
+    // stack. Keep the immutable path with the format so deferred output and
+    // concurrent model evaluations do not depend on global scope changes.
+    std::string format_scope() const {
+        std::string suffix;
+        bool rooted = false;
+        for (Node* p = cur_scope_; p; p = p->parent) {
+            const auto type = p->object_type();
+            if (type == OT::Design) break;
+            if (type == OT::ModuleInst || type == OT::Package) rooted = true;
+            else if (type != OT::Function && type != OT::Task && type != OT::ClassDefn && type != OT::GenScope) continue;
+            const auto name = tail_name(p->name());
+            if (!name.empty()) suffix = "." + name + suffix;
+        }
+        if (!rooted && suffix.empty()) return "top." + top_def_name_;
+        return (rooted ? "top" : "top.$unit") + suffix;
+    }
+
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
         std::string list;
         int k = 0;
@@ -3251,7 +3269,13 @@ protected:
             if (!list.empty()) list += ", ";
             if (a->object_type() == OT::Constant) {
                 std::string v = a->get_field_string("VpiValue");
-                if (v.rfind("STRING:", 0) == 0) { list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\")"; continue; }
+                if (v.rfind("STRING:", 0) == 0) {
+                    list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\"";
+                    if (i == first && v.find('%') != std::string::npos && v.find_first_of("mM") != std::string::npos)
+                        list += ", \"" + cstr(format_scope()) + "\"";
+                    list += ")";
+                    continue;
+                }
             }
             if (a->object_type() == OT::RefObj) {
                 // Whole unpacked array as an argument (implied %p): '{'h1, 'h2}
@@ -3400,7 +3424,10 @@ protected:
                 }
             }
         }
-        if (n->object_type() == OT::FuncCall) {
+        // Hierarchical functions use MethodFuncCall too. Preserve the
+        // string result instead of packing it into a single 64-bit word.
+        if (n->object_type() == OT::FuncCall ||
+            (n->object_type() == OT::MethodFuncCall && resolve_scope_fn(n))) {
             Fn* f = resolve_fn(n);
             if (f && f->ret_str) {
                 bool prev = str_ret_raw_;
@@ -3572,7 +3599,54 @@ protected:
             std::string nm = call->name();
             if (auto pos = nm.rfind("::"); pos != std::string::npos) {
                 std::string cn = nm.substr(0, pos), mn = nm.substr(pos + 2);
-                if (auto pos2 = cn.rfind("::"); pos2 != std::string::npos) cn = cn.substr(pos2 + 2);
+                // The same simple class name may occur in several modules,
+                // packages and the compilation unit. Prefer lexical ownership
+                // over the declaration order of the global fallback table.
+                if (auto pos2 = cn.rfind("::"); pos2 != std::string::npos) {
+                    // Qualifiers can be nested classes as well as a package.
+                    // Match the entire path, including its lexical root.
+                    const auto prefix = cn.substr(0, pos2);
+                    cn = cn.substr(pos2 + 2);
+                    Fn* unit = nullptr;
+                    for (const auto& cls : classes_) {
+                        if (cls->sv_name != cn) continue;
+                        Fn* method = cls->find_method(mn);
+                        if (!method) continue;
+                        Node* owner = cls->node->parent;
+                        std::string path;
+                        while (owner && owner->object_type() == OT::ClassDefn) {
+                            path = owner->name() + (path.empty() ? "" : "::" + path);
+                            owner = owner->parent;
+                        }
+                        if (!owner) continue;
+                        if (owner->object_type() == OT::Package) {
+                            if (tail_name(owner->name()) + (path.empty() ? "" : "::" + path) == prefix)
+                                return method;
+                        }
+                        if (path != prefix) continue;
+                        if (owner->object_type() == OT::Design) unit = method;
+                        for (Node* scope = cur_scope_; scope; scope = scope->parent) {
+                            if (scope == owner) return method;
+                            if (scope->object_type() == OT::ModuleInst) break;
+                        }
+                    }
+                    if (unit) return unit;
+                    unsupported(call, "unresolved qualified static method " + nm);
+                    return nullptr;
+                } else {
+                    for (Node* scope = cur_scope_; scope; scope = scope->parent) {
+                        for (const auto& cls : classes_)
+                            if (cls->sv_name == cn && cls->node->parent == scope)
+                                if (Fn* m = cls->find_method(mn)) return m;
+                        // A parent instance is not a lexical enclosing module.
+                        if (scope->object_type() == OT::ModuleInst || scope->object_type() == OT::Package) {
+                            for (const auto& cls : classes_)
+                                if (cls->sv_name == cn && cls->node->parent && cls->node->parent->object_type() == OT::Design)
+                                    if (Fn* m = cls->find_method(mn)) return m;
+                            break;
+                        }
+                    }
+                }
                 if (auto cit = cls_by_name_.find(cn); cit != cls_by_name_.end()) {
                     if (Fn* m = cit->second->find_method(mn)) return m;
                 }

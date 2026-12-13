@@ -258,3 +258,14 @@ The 1,467 failures exclude the Clang skip and two newly identified
 false successes. The two-driver timeout replay concurrency reproduced
 five timeouts. t_assoc passed, and t_stream3 reached a mismatch at
 line 101. Treat these as distinct follow-up observations.
+
+## Lexical scope and string results
+
+The model-wide %m fallback obscured the actual source of each call.
+Static method lookup also selected a same-named class by insertion order,
+and hierarchical string results passed through a 64-bit conversion.
+The compiler now attaches an immutable scope to literal format arguments,
+resolves qualified static calls using their owners and retains hierarchical
+strings. See [focused evidence](../verification/m10/display-scope.json).
+The focused group recovered the previously false t_class_name success.
+Nested container %p remains incorrect and is rejected by the oracle.
