@@ -606,3 +606,18 @@ require an unambiguous root. Use a compiler with VSIM_AMBIGUOUS_TOP
 support. Keep Z3 and jq available on the run PATH for dependency checks. Verilator-only options do not apply to
 this scenario. Report unsupported contracts, skips and missing evidence
 within the fixed denominator. Four-state and performance checks are separate.
+
+## Post-C oracle verification
+
+Scan positive simulation logs without explicit golden contracts for
+unexpected %Error: and %Fatal: lines. Preserve the raw C ledger.
+The new check runs after upstream exit and log checks. Both known
+conflicts were rejected on a six-driver focused run. Both expected
+null errors, t_array_compare and t_assoc passed. Removing the line
+check caused Contracts.test_diagnostic_before_finish to fail.
+Six contracts passed, including 100 malformed inputs seeded with 2238.
+Coverage.py 7.18.0 measured 134/161 lines and 52/68 branches for
+velosim_backend.py and velosim_results.py. These measurements exclude
+the original Python framework and the generated C++.
+The new guard was verified by focused replay and a scan of all C
+simulation successes. There is no fourth full campaign in these results.

@@ -1,0 +1,59 @@
+{
+  "selected": 2238,
+  "qualified": 0,
+  "driver_ok": 770,
+  "simulated": 1088,
+  "counts": {
+    "driver-failure": 74,
+    "driver-ok-golden": 16,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 692,
+    "expectation-or-driver-failure": 46,
+    "generate-failure": 747,
+    "native-failure": 15,
+    "no-simulation": 59,
+    "simulate-failure": 272,
+    "skip": 1,
+    "timeout-or-kill": 7,
+    "unsupported-failure": 306
+  },
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "cd66a4263d00a2e771627d3a08de2f7284a7a9d7a5c471cdc834b270974b33c2",
+    "upstream_host.cpp": "b341910fe166ace452a1cf66506da37a668d14a438368229c3895ec86c2bd56f",
+    "velosim_cc": "e67c2b016101127a1841c2fdf6aaae48d04c6f515b0a0b7814c8290ec370e027",
+    "velosim_driver.py": "fce0ef077e972f49c347c21657f8273c01fccc1d11ba8d0f8cd4183d9ecf3d8f",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "cfafed7066fd3534fcd399896c9260d23ea6a380",
+  "compiler": "0d5b0d89850a8013b8f2453d6188d9e9c2a61f01",
+  "adapter": "ca694138583cd0963814f942c538534228e4dc70",
+  "driver_exit": 10,
+  "wall_seconds": 5157,
+  "failed": 1467,
+  "skipped": 1,
+  "missing": 0,
+  "simulated_driver_ok": 711,
+  "confirmed_false_raw_successes": {
+    "t_class_name": 9,
+    "t_dynarray_concat": 16
+  },
+  "remaining_simulated_successes_unverified": 709,
+  "flaky_or_load_sensitive": [
+    "t_assoc"
+  ],
+  "gained_raw": [
+    "t_class_null_bad",
+    "t_class_new_copy_null_bad",
+    "t_concat_string"
+  ],
+  "lost_raw": [
+    "t_assoc"
+  ],
+  "first_run": true,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "dependencies": "Z3 4.8.12 and jq 1.7, one clang-specific skip",
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "next": "Use diagnostic guard in next full run. Address unsupported harness and generation failures."
+}

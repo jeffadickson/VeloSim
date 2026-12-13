@@ -1,5 +1,21 @@
 # Continue M10
 
+## Latest handoff — Python simulator gate C
+
+Three campaigns completed. Check the branch and active jobs before
+starting another. See [ledger C](../verification/m10/python2238c.csv),
+[replay](m10-qualification.md) and [failure matrix](m10-root-causes.md).
+Preserve A, B and C separately. All use the same 2,238 IDs. The latest
+adapter adds VSIM_ORACLE after C. Run the next complete gate after a
+meaningful correction. Prioritize remaining silent errors, especially
+%m scope names and nested container %p formatting. Use t_class_name
+and t_dynarray_concat as negative controls until corrected. Review
+the 187 host/PLI/timing rejections and 121 randomization diagnostics
+as groups. Keep four-state checks independent. No pending collection
+is required for campaigns A through C.
+
+## Historical startup notes
+
 The gate is now the 2,238 original v5.050 Python simulator drivers.
 See [replay](m10-qualification.md#current-gate--2238-original-python-simulator-drivers).
 First check Ubuntu-24.04 /tmp/m10dev1212/python2238a/campaign.log,

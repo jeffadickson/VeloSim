@@ -116,6 +116,20 @@ class Contracts(unittest.TestCase):
         row["forced"] = True
         self.assertEqual(classify(row), "forced")
 
+    def test_diagnostic_before_finish(self):
+        t = self.test
+        t.compile()
+        log = Path(t.obj_dir, "sim.log")
+        t.run_log_filename = str(log)
+        for prefix in (b"%Error:", b"  %Fatal:"):
+            log.write_bytes(prefix + b" mismatch\n*-* All Finished *-*\n")
+            with self.assertRaisesRegex(RuntimeError, "VSIM_ORACLE"):
+                t.execute()
+            self.assertIn("mismatch", t.events[-1]["unexpected_diagnostic"])
+        log.write_bytes(b"*-* All Finished *-*\n")
+        t.execute()
+        self.assertNotIn("unexpected_diagnostic", t.events[-1])
+
     def test_provenance(self):
         t = self.test
         expected = {t.name: backend.digest(t.py_filename)}

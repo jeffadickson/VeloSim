@@ -293,3 +293,13 @@ of the current map pair. Ordinary value-only reductions do not need
 a position counter. The frontend currently represents the hidden
 index as int. Extending this to wider or nonintegral domains requires
 preserving a typed index across all ports and generated consumers.
+
+## Simulator adapter boundary
+
+The original v5.050 scheduler selects scenarios and runs upstream
+Python bodies. The project-owned backend binds compile and execute
+to fresh native models, preserving the original checking routines.
+Use an independent class prefix so root discovery stays in elaboration.
+Reject ambiguous roots. Keep raw verdict, invocation status and
+qualification evidence distinct. Never replace the Python scenario
+with the older source-only inventory for promotion.

@@ -241,3 +241,20 @@ match their original golden files on the focused two-state build.
 [Evidence](../verification/m10/null-handles.json). The distinct null
 struct and interface trigger failures remain open. Gate B predates this
 change. Do not add replay successes to its total.
+
+## Gate C observed failure stages
+
+| Stage | IDs | Next investigation |
+| --- | ---: | --- |
+| Generation | 747 | 659 start with codegen errors. 121 generation logs mention unsupported randomization methods. |
+| Adapter | 306 | 187 custom host, timing or PLI contracts. Separate the timing and VPI requirements. |
+| Native | 15 | Check generated types and compiler errors. |
+| Simulation | 272 | 216 status 1 and 56 status 3. Preserve stop locations and no-finish outcomes. |
+| Expected output or driver | 46 | Inspect actual and expected bytes per driver. |
+| Other driver failures | 74 | Includes coverage tool and missing artifact errors. |
+| Timeout or kill | 7 | Four native, two generation, one simulation. |
+
+The 1,467 failures exclude the Clang skip and two newly identified
+false successes. The two-driver timeout replay concurrency reproduced
+five timeouts. t_assoc passed, and t_stream3 reached a mismatch at
+line 101. Treat these as distinct follow-up observations.

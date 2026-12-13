@@ -49,6 +49,15 @@ def install(namespace):
                              seconds=round(time.monotonic() - start, 3))
             if self.velosim_status not in ([1] if checks.get("fails") else [0]):
                 self.error(f"Unexpected {phase} status {self.velosim_status}")
+            # Some upstream checks always print an error but conditionally
+            # compile out $stop outside Verilator. A later finish is insufficient.
+            # Preserve explicit expected failures and matched golden contracts.
+            if phase == "simulate" and not checks.get("fails") and not checks.get("expect_filename"):
+                with open(log, "rb") as stream:
+                    for line in stream:
+                        if line.lstrip().startswith((b"%Error:", b"%Fatal:")):
+                            event["unexpected_diagnostic"] = line[:512].decode("latin-1").strip()
+                            self.error("VSIM_ORACLE: " + event["unexpected_diagnostic"])
             self.phase = "driver"
 
         def unsupported(self, reason):

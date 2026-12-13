@@ -601,3 +601,15 @@ build directory. Retain a failed invocation's result independently of
 later attempts. Trace to velosim_backend.py, velosim_contracts.py and
 verification/m10/python2238b.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-049
+STATUS: Draft
+TITLE: Reject unexpected simulator diagnostics after a successful exit
+STATEMENT: >>>
+When a positive simulation has no explicit golden file, reject an
+unexpected %Error: or %Fatal: line even if the model exits normally
+and reports completion. Preserve original expected failures and golden
+checks. Trace to velosim_backend.py, velosim_contracts.py and
+verification/m10/python2238c-replays.csv.
+<<<

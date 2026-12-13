@@ -292,3 +292,18 @@ t_concat_string and both null checks while retaining the ambiguity.
 Five adapter tests passed on that change. Coverage.py measured 128/155
 lines and 46/62 branches across the backend and collector.
 The active gate remains all 2,238 regardless of the single Clang skip.
+
+## Python simulator gate C — checked null access
+
+[Latest full ledger](../verification/m10/python2238c.csv),
+[manifest](../verification/m10/python2238c.json) and
+[separate replays](../verification/m10/python2238c-replays.csv).
+The scheduler finished all 2,238 IDs in 85m57s. 770 raw successes,
+1,467 failures and one Clang skip. 1,088 invoked simulation and
+711 of those succeeded under the original driver. 59 successes
+were compile-only. t_class_name reported nine mismatches, and
+t_dynarray_concat reported sixteen, despite successful exits.
+Subtracting these two leaves 709 provisional simulation successes.
+No automatic semantic credit. Gate C gained both null cases and
+t_concat_string over B. The only lost pass was a t_assoc native
+timeout that passed separately. No retries replace a first result.

@@ -206,3 +206,13 @@ implemented here. Function-returned map initializers in
 t_func_automatic_clear now report unsupported behavior. This is one
 new generation rejection. The older model failed at line 107 on queue
 size before reaching those initializers.
+
+## Gate C
+
+The native host covers the default clock schedule. PLI, custom timing,
+library search and diagnostic equivalence remain incomplete. Driver
+success can coexist with ignored checks and missing functionality.
+The diagnostic guard catches two observed patterns and cannot establish
+assertion coverage. Only two-state compatibility was exercised across
+the full gate. Neither a performance lead nor full language conformance
+has been demonstrated.

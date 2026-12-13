@@ -1,0 +1,14 @@
+campaign,id,phase,status,driver_ok,qualified
+"timeout2238c","t_assoc","driver",0,true,false
+"timeout2238c","t_constraint_global_randmode_subobj","generate",124,false,false
+"timeout2238c","t_constraint_operators","generate",124,false,false
+"timeout2238c","t_flag_runtime_timeout_bad","simulate",124,false,false
+"timeout2238c","t_gate_chained","native",124,false,false
+"timeout2238c","t_reloop_local","native",124,false,false
+"timeout2238c","t_stream3","simulate",1,false,false
+"oracle2238a","t_array_compare","driver",0,true,false
+"oracle2238a","t_assoc","driver",0,true,false
+"oracle2238a","t_class_name","simulate",0,false,false
+"oracle2238a","t_class_new_copy_null_bad","driver",1,true,false
+"oracle2238a","t_class_null_bad","driver",1,true,false
+"oracle2238a","t_dynarray_concat","simulate",0,false,false
