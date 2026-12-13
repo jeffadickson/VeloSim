@@ -1227,6 +1227,15 @@ protected:
             scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
         }
+        // Generated blocks inherit the enclosing module's clock. Child
+        // modules without declarations use the compilation default.
+        if (parent_scope && scope->object_type() == OT::ModuleInst) {
+            const auto unit = scope->get_field_int("VpiTimeUnit");
+            const auto precision = scope->get_field_int("VpiTimePrecision");
+            if ((unit ? unit : opts_.time_unit_exponent) != top_tunit_ ||
+                (precision ? precision : opts_.time_precision_exponent) != top_tprec_)
+                mixed_clock_scope_ = scope;
+        }
         if (parent_scope) alias_iface_port_members(scope, parent_scope);
         for (Node* v : lst(scope, "Variables")) register_var(v, scope, false, nullptr);
         for (Node* n : lst(scope, "Nets")) {
@@ -6288,7 +6297,9 @@ protected:
                 } else gen_stmt(it.body, it.code, 2, false);
                 break;
             case IK::Initial:
-                if (opts_.require_executable_timing && compat() && it.lscope == top_node_) {
+                // gen_item already selected the instance's lexical scope.
+                // Share only the calendar, never the instance's storage.
+                if (opts_.require_executable_timing && compat()) {
                     lower_startup(it);
                     break;
                 }
@@ -6309,6 +6320,8 @@ protected:
         }
         for (auto& it : items_) gen_item(*it);
         if (has_delay_) {
+            if (mixed_clock_scope_)
+                unsupported(mixed_clock_scope_, "mixed scope timescales");
             if (!opts_.allow_delays || !opts_.uniform_timescale)
                 unsupported(top_node_, "disabled timing or mixed source timescales");
             if (opts_.threads != 1 || vpi() || res_.stats.seq_procs != 0)
@@ -6359,7 +6372,10 @@ protected:
     // statements by precision tick and inactive iteration at compile time.
     // Runtime-dependent branches and calls retain the ordinary rejection path.
     using StartupSlot = std::pair<uint64_t, size_t>;
-    std::map<StartupSlot, std::string> startup_;
+    // Preserve process boundaries so the qualification host can distinguish
+    // a normal finish from a same-region race with another ready process.
+    std::map<StartupSlot, std::vector<std::string>> startup_;
+    Node* mixed_clock_scope_ = nullptr;
     bool has_delay_ = false;
     bool timed_masks_ = false; // Fixed after discovery, before emitting any method.
 
@@ -6391,6 +6407,7 @@ protected:
 
     void lower_startup(Item& it) {
         StartupSlot slot{};
+        StartupSlot last_emitted{};
         auto append = [&](Node* stmt) {
             while (stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
@@ -6403,7 +6420,14 @@ protected:
             std::string body;
             gen_stmt(stmt, body, 3, false);
             if (slot == StartupSlot{}) it.code += body;
-            else startup_[slot] += "      {\n" + body + "      }\n";
+            else {
+                auto& ready = startup_[slot];
+                if (!body.empty()) {
+                    if (last_emitted != slot) ready.emplace_back();
+                    ready.back() += "      {\n" + body + "      }\n";
+                    last_emitted = slot;
+                }
+            }
         };
         if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
             for (Node* stmt : lst(it.body, "Stmts")) append(stmt);
@@ -6416,6 +6440,7 @@ protected:
         std::string code;
         for (Sig* s : parts_[0].nba_sigs)
             code += "  uint64_t _pending" + std::to_string(s->id) + " = 0;\n";
+        code += "  bool _startup_peer_pending = false;\n";
         code += "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
         uint64_t previous = 0;
         for (const auto& [key, body] : startup_) {
@@ -6428,8 +6453,16 @@ protected:
                 "    if (_ctx->time() != nextTimeSlot()) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
                 "    snap0();\n    try {\n    switch (_slot++) {\n    case 0: {\n";
+        // ModelExit leaves the flag set only when a later peer in the
+        // same active/inactive iteration has not had its turn.
+        size_t pending = 0;
         for (const auto& item : items_)
-            if (item->k == IK::Initial) code += "    {\n" + item->code + "    }\n";
+            if (item->k == IK::Initial && !item->code.empty()) ++pending;
+        for (const auto& item : items_) {
+            if (item->k != IK::Initial || item->code.empty()) continue;
+            code += --pending ? "    _startup_peer_pending = true;\n" : "    _startup_peer_pending = false;\n";
+            code += "    {\n" + item->code + "    }\n";
+        }
         unsigned index = 0;
         previous = 0;
         for (const auto& [key, body] : startup_) {
@@ -6437,7 +6470,11 @@ protected:
                 code += "    break; }\n    case " + std::to_string(++index) + ": {\n";
                 previous = key.first;
             } else code += "      eval_comb0();\n";
-            code += body;
+            for (size_t i = 0; i < body.size(); ++i) {
+                code += i + 1 < body.size() ? "      _startup_peer_pending = true;\n" :
+                                              "      _startup_peer_pending = false;\n";
+                code += body[i];
+            }
         }
         return code + "    break; }\n    }\n    } catch (const ModelExit&) {}\n"
                       "    if (!_finished) { commit0(); eval_comb0(); }\n  }\n";

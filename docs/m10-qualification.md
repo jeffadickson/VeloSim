@@ -649,3 +649,40 @@ native coverage add -fprofile-instr-generate -fcoverage-mapping to the
 host test compiler command and keep each executable and profile separate.
 Merged LLVM data across preprocessor variants had mismatched functions
 and was discarded.
+
+## Hierarchical delay replay (VSIM-M10-QUAL-053)
+
+Use the v5.050 setup above with host_contracts.py copied to test_regress
+and the matching compiler alongside it. Run python3 host_contracts.py
+and python3 velosim_contracts.py. In the configured native build run
+ctest -R '^compiler_(child_delays|codegen)$' --output-on-failure.
+For the focused Python run, set E_ROWS to the absolute Gate E drivers.jsonl
+path and run from a newly prepared test_regress in Bash.
+
+```bash
+test -f "$E_ROWS" && test -f velosim_driver.py || exit 2
+mapfile -t ids < <(python3 - "$E_ROWS" <<'PY'
+import json, pathlib, sys
+for row in map(json.loads, open(sys.argv[1])):
+    name = row["id"]
+    script = pathlib.Path("t", name + ".py")
+    err = str(row["error"])
+    if (("VSIM_UNSUPPORTED" in err and "procedural delay" in err)
+            or (row["driver_ok"] and "--binary" in script.read_text())
+            or name in ("t_class_name", "t_dynarray_concat", "t_inst_tree_inl0_pub1", "t_EXAMPLE")):
+        print(script)
+PY
+)
+test "${#ids[@]}" = 172 || exit 2
+python3 -u velosim_driver.py --velosim -j 6 "${ids[@]}"
+```
+
+The [evidence](../verification/m10/child-delays.json) includes code
+coverage by function and host variant. Collect compiler profiles by
+instrumenting cpp_codegen.cpp with Clang 19 at -O0 using
+-fprofile-instr-generate -fcoverage-mapping. Combine compiler_codegen,
+child_delays.cmake and generation of t_dynarray_concat and
+t_mod_param_class_typedef7 with llvm-profdata-19. Read function counts
+with llvm-cov-19 report -show-functions. These are focused metrics,
+not whole-product coverage. Host exit 5 indicates a possible skipped
+peer at finish and is counted as a failed run for the gate.

@@ -281,3 +281,23 @@ runtime formats their actual contents. Both prior false successes now
 pass the focused oracle without diagnostics. See [evidence](../verification/m10/nested-sequences.json).
 t_dynarray_multid still needs indexed reads, writes and row allocation.
 Do not generalize the declaration result to arbitrary container methods.
+
+## Gate E hierarchical delay investigation
+
+[Focused evidence](../verification/m10/child-delays.json) covers 139
+generation failures with delay-related text and 33 prior successes.
+The broader substring selection includes five outside the exact 134
+procedural-delay first diagnostics. Generation failures fell to 106.
+Of 33 newly generated cases, three simulated successfully, one failed
+the driver's log comparison and 29 failed at simulation. Sixteen
+t_lparam_dep_iface cases and five t_mod_param_class_typedef cases exposed
+wrong parameter or type widths. Trace elaborated type overrides through
+interface bindings and constant folding before changing emission. Generic
+interface member resolution still blocks generation in 11 cases with
+member v. Another 88 reports still mention procedural delay.
+
+In t_mod_param_class_typedef7 the parent finishes at tick 1 before
+a child can check its parameter at tick 1. Generated code contains an
+unconditional failure after the finish. The check is order-dependent.
+The guard rejected this apparent success without changing the scheduler
+to run work after termination.

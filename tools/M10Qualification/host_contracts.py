@@ -59,10 +59,45 @@ class Host(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             self.assertEqual(result.stdout.strip(), expected)
 
+    def test_finish_with_ready_peer(self):
+        # The marker cannot certify a check in another process that is
+        # still runnable at finish. A later deadline is not such a race.
+        for delay, status in ((1, 5), (2, 0)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "race.sv"
+                source.write_text(f"""
+module child;
+  initial #{delay} $stop;
+endmodule
+module t;
+  child u();
+  initial begin
+    #1;
+    $display("*-* All Finished *-*");
+    $finish;
+  end
+endmodule
+""")
+                subprocess.run(["./velosim_cc", "--cc", "--verilator-compat", "--top", "t",
+                                "--prefix", "Vt", "--Mdir", tmp, str(source)],
+                               check=True, timeout=30)
+                exe = root / "race"
+                subprocess.run(["clang++-19", "-std=c++20", "-I", tmp, "-pthread",
+                                "-DVS_TIMING_LOOP=1", "-DVS_SELF_DRIVEN=1",
+                                "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL",
+                                "upstream_host.cpp", "-o", exe], check=True, timeout=90)
+                result = subprocess.run([exe], capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout.strip(), "*-* All Finished *-*")
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual("VSIM_ORACLE" in result.stderr, status == 5)
+
     def test_schedules(self):
         timed = ("VS_TIMING_LOOP=1", "VS_SIM_TIME=3ULL", "VS_MULT=10ULL")
         self.trace("0/0 3/0 10/1 20/0 final", *timed, "CLOCK", "FINISH=20")
         self.trace("0/0 3/0 10/0 20/0 final", *timed, "FINISH=20")
+        # --binary must not inject clock edges even if the port exists.
+        self.trace("0/0 3/0 10/0 20/0 final", *timed, "CLOCK", "VS_SELF_DRIVEN=1", "FINISH=20")
         self.trace("0/0 3/0 10/1 20/0", *timed, "CLOCK", "FINISH=30", status=3)
         self.trace("0/0 3/0 10/0 20/0", *timed, "FINISH=30", status=3)
         self.trace("0/0", *timed, "STUCK", "FINISH=30", status=4)

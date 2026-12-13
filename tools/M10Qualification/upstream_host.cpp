@@ -10,6 +10,10 @@
 #define VS_MULT 1ULL
 #endif
 
+#ifndef VS_SELF_DRIVEN
+#define VS_SELF_DRIVEN 0
+#endif
+
 template<class Model>
 int exercise(Model& model, VerilatedContext& context) {
     if constexpr (requires { model.clk; }) model.clk = false;
@@ -19,7 +23,7 @@ int exercise(Model& model, VerilatedContext& context) {
         // v5.050 _make_main bounds clocked runs only. Unclocked runs
         // drain model deadlines and remain subject to the wall timeout.
         while (!context.gotFinish()) {
-            if constexpr (requires { model.clk; })
+            if constexpr (!VS_SELF_DRIVEN && requires { model.clk; })
                 if (context.time() >= limit) break;
             model.eval();
             if (context.gotFinish()) break;
@@ -29,7 +33,7 @@ int exercise(Model& model, VerilatedContext& context) {
                 std::fputs("NONADVANCING_DEADLINE\n", stderr);
                 return 4;
             }
-            if constexpr (requires { model.clk; }) {
+            if constexpr (!VS_SELF_DRIVEN && requires { model.clk; }) {
                 // A coincident model deadline sees the new clock level.
                 const auto edge = (context.time() / VS_MULT + 1) * VS_MULT;
                 if (!pending || edge <= next) {
@@ -67,6 +71,12 @@ int exercise(Model& model, VerilatedContext& context) {
         return 3;
     }
     model.final();
+    if constexpr (requires { model._startup_peer_pending; }) {
+        if (!model._aborted && model._startup_peer_pending) {
+            std::fputs("VSIM_ORACLE: finish preempted a ready startup process\n", stderr);
+            return 5;
+        }
+    }
     return model._aborted ? 1 : 0;
 }
 

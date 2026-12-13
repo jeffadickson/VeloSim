@@ -216,3 +216,14 @@ The diagnostic guard catches two observed patterns and cannot establish
 assertion coverage. Only two-state compatibility was exercised across
 the full gate. Neither a performance lead nor full language conformance
 has been demonstrated.
+
+## Hierarchical startup
+
+Static two-state initial calendars do not implement arbitrary procedural
+delays, internal oscillators, suspending calls, or a combined scheduler
+for timed startup with edge-triggered processes. The mixed-clock guard
+uses the available UHDM exponents. Explicit one-second units and absent
+fields both read as zero, and combined unit/precision declarations can
+lose precision metadata. These cases remain unqualified. Driver
+verilator_flags2 entries now inform --binary scheduling, but this does
+not establish that other Verilator-specific flags have equivalent effects.

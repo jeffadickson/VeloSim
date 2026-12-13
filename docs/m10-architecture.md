@@ -303,3 +303,17 @@ Use an independent class prefix so root discovery stays in elaboration.
 Reject ambiguous roots. Keep raw verdict, invocation status and
 qualification evidence distinct. Never replace the Python scenario
 with the older source-only inventory for promotion.
+
+## Hierarchical startup and same-time termination
+
+Two-state straight-line initial processes share an ordered map keyed by
+precision tick and inactive iteration. The existing instance context
+resolves signals before emitting the body. Each key retains one entry
+per nonempty process, in traversal order. Time zero uses the original
+initial item list. The emitter records whether a peer remains when
+ModelExit unwinds. The qualification host reports status 5 for a normal
+finish with a ready peer. This leaves simulator termination semantics
+intact and distinguishes a race from an observed assertion failure.
+The guard cannot establish that every statement in the finishing process
+ran or that other scheduling regions are free of races. Self-driven
+binary runs consume model deadlines without synthesizing input edges.

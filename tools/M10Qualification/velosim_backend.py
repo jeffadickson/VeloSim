@@ -91,8 +91,14 @@ def install(namespace):
             for arg in flags:
                 if not arg.startswith(("+incdir+", "+define+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
                     self.unsupported("compile argument " + arg)
-            if timed:
-                flags.append("--timing")
+            # A generated binary owns its deadlines. Unlike the Python
+            # wrapper it never toggles an input just because it is named clk.
+            options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
+            self_driven = "--binary" in options
+            if self_driven and timed:
+                self.unsupported("conflicting binary and wrapper schedules")
+            if self_driven or timed:
+                flags.append("--no-timing" if "--no-timing" in options else "--timing")
             if not any("TEST_DUMPFILE=" in arg for arg in flags):
                 flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
             out = Path(self.obj_dir, f"build{len(self.events)}")
@@ -107,7 +113,8 @@ def install(namespace):
             self.step("native", 90, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
                       "-fslp-vectorize", "-pthread", "-I" + str(out),
-                      f"-DVS_TIMING_LOOP={int(timed)}", f"-DVS_SIM_TIME={limit}ULL",
+                      f"-DVS_TIMING_LOOP={int(timed or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
+                      f"-DVS_SIM_TIME={limit}ULL",
                       f"-DVS_MULT={scale}ULL", "upstream_host.cpp",
                       "-o", binary], str(out / "native.log"))
             self.binary = binary

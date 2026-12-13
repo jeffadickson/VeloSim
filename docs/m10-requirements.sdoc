@@ -652,3 +652,19 @@ nonadvancing deadlines and exhaustion without finish. Trace to
 velosim_backend.py, upstream_host.cpp, velosim_contracts.py,
 host_contracts.py and verification/m10/timing-host.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-053
+STATUS: Draft
+TITLE: Hierarchical two-state startup deadlines
+STATEMENT: >>>
+Schedule straight-line literal delays in module instances on the shared
+precision calendar while retaining instance-specific storage. Reject
+inconsistent module clock metadata. A self-driven --binary contract
+shall advance through model deadlines without injecting clock edges.
+When normal finish preempts a different ready process in the same
+timed startup region, report an inconclusive qualification outcome.
+Trace to walk_scope, gen_item, gen_all and startup_members in cpp_codegen.cpp,
+child_delays.cmake, velosim_backend.py, upstream_host.cpp,
+velosim_contracts.py, host_contracts.py and verification/m10/child-delays.json.
+<<<

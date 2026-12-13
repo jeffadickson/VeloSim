@@ -96,8 +96,17 @@ class Contracts(unittest.TestCase):
         for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
             self.assertIn(flag, native["argv"])
 
+    def test_self_driven_binary(self):
+        self.test.compile(verilator_flags2=["--binary --assert"])
+        gen, native = self.test.events
+        self.assertIn("--timing", gen["argv"])
+        self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
+        self.test.compile(verilator_flags2=["--binary --no-timing"])
+        self.assertIn("--no-timing", self.test.events[2]["argv"])
+
     def test_rejected(self):
         for options in (dict(v_flags2=["--ignored"]), dict(fails=True),
+                        dict(timing_loop=True, verilator_flags2=["--binary"]),
                         dict(make_pli=True), dict(sim_time=0), dict(sim_time=True),
                         dict(main_time_multiplier=0.25), dict(main_time_multiplier=float("nan")),
                         dict(sim_time=2**63, main_time_multiplier=2), dict(timing_loop="no")):
