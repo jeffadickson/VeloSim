@@ -1,5 +1,17 @@
 # M10 checkpoint
 
+## Conditional wait correction
+
+Gate M accepted t_timing_wait1 without executing the waits. Gate N
+predates the correction too. Preserve both historical ledgers.
+[Directed evidence](../verification/m10/conditional-wait.json) covers
+the paired frontend 5434d8d and instrumented two-state compiler. Tests
+include inactive observations, wakeups after NBA, independent inputs,
+repeated host evaluation and a 24-step schedule. No qualification
+credit has been awarded from these probes.
+
+## Historical coordinate checkpoint
+
 [Literal coordinates](../verification/m10/literal-coordinates.json)
 pairs VeloSim 08e918b with frontend cfafed7. Both branches are
 codex/m10-completion. Release passed 17 native CTests in 239.06 s

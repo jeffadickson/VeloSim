@@ -1,5 +1,12 @@
 # Open qualification limits
 
+Conditional waits require frontend 5434d8d or newer and fresh elaboration.
+Earlier graphs can omit the entire wait and controlled statement. The
+two-state startup path handles finite straight-line conditional waits.
+Periodic clocks combined with this path, suspension inside control flow,
+delays following a wait and mixed fork controls remain unsupported. This
+does not establish general event-region or four-state conformance.
+
 The checked coordinate contract requires frontend cfafed7 or newer.
 Rebuild the native frontend and compiler together. Other consumers
 and older serialized arithmetic do not retain per-axis information.

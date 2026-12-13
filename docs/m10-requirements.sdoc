@@ -814,4 +814,8 @@ If support is unavailable reject the construct at its source location.
 Trace to lower_stmt in the frontend and lower_startup in cpp_codegen.cpp.
 Open failure evidence and positive contract in verification/m10/wait-condition.json,
 wait-condition.sv and wait-condition.cmake. Rejection does not qualify support.
+Implementation evidence for the straight-line two-state subset is in
+verification/m10/conditional-wait.json. Trace to VFE-M10-WAIT-022,
+lower_startup, wait_members, startup_members and compiler_conditional_wait.
+Keep the historical failure record separate from the new measurements.
 <<<

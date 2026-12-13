@@ -5780,6 +5780,9 @@ protected:
                 o += "\n" + I + "}\n";
                 return;
             }
+            case OT::WaitStmt:
+                unsupported(s, "conditional wait requires a straight-line timed initial process");
+                return;
             case OT::DelayControl:
                 if (active_block_arrays_) {
                     unsupported(s, "delay across automatic map lifetime or sequence lifetime");
@@ -6500,6 +6503,7 @@ protected:
 
     void gen_all() {
         startup_.clear();
+        conditional_.clear();
         delayed_writes_.clear();
         oscillators_.clear();
         has_delay_ = false;
@@ -6516,6 +6520,8 @@ protected:
                 if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
                     unsupported(osc.item->body, "multiple oscillator drivers");
         }
+        if (!conditional_.empty() && (!oscillators_.empty() || opts_.four_state))
+            unsupported(conditional_.front().front().node, "conditional wait with periodic clocks or four-state scheduling");
         if (has_delay_) {
             if (mixed_clock_scope_)
                 unsupported(mixed_clock_scope_, "mixed scope timescales");
@@ -6658,10 +6664,62 @@ protected:
                updates + "    eval_comb0();\n  }\n";
     }
 
+    // A finite initial continuation advances monotonically. A blocked
+    // predicate must not consume its statement or restart earlier stages.
+    struct WaitStage { Node* node; std::string predicate, body; };
+    std::vector<std::vector<WaitStage>> conditional_;
+
+    bool wait_predicate(Node* n) {
+        if (!n) return false;
+        switch (n->object_type()) {
+            case OT::Constant:
+            case OT::RefObj: return true;
+            case OT::Operation:
+                for (auto* operand : lst(n, "Operands"))
+                    if (!wait_predicate(operand)) return false;
+                return true;
+            case OT::MethodFuncCall:
+                return n->name() == "size" && lst(n, "Tf_call_args").empty() &&
+                       wait_predicate(ref1(n, "Prefix"));
+            default: return false;
+        }
+    }
+
+    std::string wait_members() const {
+        std::string code, calls;
+        for (size_t i = 0; i < conditional_.size(); ++i) {
+            const auto id = std::to_string(i);
+            const auto pc = "_condition_pc" + id;
+            code += "  unsigned " + pc + " = 0;\n  bool _resume_condition" + id +
+                    "() {\n    bool advanced = false;\n";
+            unsigned step = 0;
+            for (const auto& stage : conditional_[i]) {
+                code += "    if (" + pc + " == " + std::to_string(++step) + ") {\n"
+                        "      if (!(" + stage.predicate + ")) return advanced;\n"
+                        "      ++" + pc + "; advanced = true;\n" + stage.body + "    }\n";
+            }
+            code += "    return advanced;\n  }\n";
+            calls += "      if (_resume_condition" + id + "()) { progressed = true; eval_comb0(); }\n";
+        }
+        // Revisit earlier processes if a later one released them. Every
+        // successful pass permanently consumes at least one wait.
+        return code + "  bool _wake_conditions() {\n    bool any = false;\n"
+                      "    eval_comb0();\n    for (;;) {\n      bool progressed = false;\n" +
+               calls + "      if (!progressed) return any;\n      any = true;\n    }\n  }\n"
+                       "  void _settle_conditions() {\n    snap0();\n"
+                       "    while (_wake_conditions()) { commit0(); snap0(); }\n  }\n";
+    }
+
     void lower_startup(Item& it) {
         StartupSlot slot{};
         StartupSlot last_emitted{};
+        std::vector<WaitStage>* stages = nullptr;
+        bool saw_fork = false;
         auto append = [&](Node* stmt, bool child) {
+            if (stages && stmt && stmt->object_type() == OT::DelayControl) {
+                unsupported(stmt, "delay after conditional wait requires dynamic scheduling");
+                return;
+            }
             while (stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
                 if (!advance_startup(stmt, slot)) {
@@ -6682,7 +6740,25 @@ protected:
             RW delayed;
             auto* process = cur_rw_;
             if (slot != StartupSlot{}) cur_rw_ = &delayed;
-            gen_stmt(stmt, body, 3, false);
+            if (!child && stmt && stmt->object_type() == OT::WaitStmt) {
+                auto* condition = ref1(stmt, "VpiCondition");
+                if (saw_fork || !wait_predicate(condition)) {
+                    unsupported(stmt, "conditional wait requires a pure predicate and no fork in this process");
+                    cur_rw_ = process;
+                    return;
+                }
+                if (!stages) {
+                    const auto id = std::to_string(conditional_.size());
+                    stages = &conditional_.emplace_back();
+                    has_delay_ = true;
+                    body = "      _condition_pc" + id + " = 1; _resume_condition" + id + "();\n";
+                }
+                const auto width = self(condition).w;
+                stages->push_back({stmt, nz(gen(condition, width, false), width), {}});
+                gen_stmt(ref1(stmt, "VpiStmt"), stages->back().body, 3, false);
+            } else if (stages) {
+                gen_stmt(stmt, stages->back().body, 3, false);
+            } else gen_stmt(stmt, body, 3, false);
             cur_rw_ = process;
             delayed_writes_.insert(delayed.writes.begin(), delayed.writes.end());
             process->writes.merge(delayed.writes);
@@ -6726,6 +6802,13 @@ protected:
         auto dispatch = [&](Node* stmt) {
             if (!stmt) return;
             const auto kind = stmt->object_type();
+            if (kind == OT::ForkStmt || kind == OT::WaitFork) {
+                saw_fork = true;
+                if (stages) {
+                    unsupported(stmt, "fork control after conditional wait");
+                    return;
+                }
+            }
             if (kind == OT::DisableFork) {
                 unsupported(stmt, "disable fork requires cancellable children");
                 return;
@@ -6777,12 +6860,25 @@ protected:
         if (oscillators_.empty())
             code += "  bool eventsPending() const { return !_finished && _deadlines[_slot] != ~0ULL; }\n"
                     "  uint64_t nextTimeSlot() const { return eventsPending() ? _deadlines[_slot] : ~0ULL; }\n";
-        code += "  void resume_initial() {\n    const auto due = _deadlines[_slot];\n"
-                "    if (_finished || due == ~0ULL || _ctx->time() < due) return;\n"
-                "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
+        const bool waiting = !conditional_.empty();
+        if (waiting) code += wait_members();
+        code += "  void resume_initial() {\n    if (_finished) return;\n"
+                "    const auto due = _deadlines[_slot];\n";
+        // Host pin changes may release a wait between deadlines, or when
+        // every timed process is exhausted. No calendar slot is consumed.
+        if (waiting)
+            code += "    if (due == ~0ULL || _ctx->time() < due) { _settle_conditions(); return; }\n";
+        else code += "    if (due == ~0ULL || _ctx->time() < due) return;\n";
+        code += "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
-                "    snap0();\n    try { _run_startup_slot(); } catch (const ModelExit&) {}\n"
-                "    if (!_finished) { commit0(); eval_comb0(); }\n  }\n"
+                "    snap0();\n    try { _run_startup_slot();\n";
+        if (waiting) {
+            // Active wakeups precede NBA. A commit may in turn release
+            // another blocked process, requiring a fresh NBA snapshot.
+            code += "      _wake_conditions();\n"
+                    "      commit0(); _settle_conditions();\n";
+        } else code += "      if (!_finished) { commit0(); eval_comb0(); }\n";
+        code += "    } catch (const ModelExit&) {}\n  }\n"
                 "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
         // ModelExit leaves the flag set only when a later peer in the
         // same active/inactive iteration has not had its turn.
@@ -6800,7 +6896,7 @@ protected:
             if (key.first != previous) {
                 code += "    break; }\n    case " + std::to_string(++index) + ": {\n";
                 previous = key.first;
-            } else code += "      eval_comb0();\n";
+            } else code += waiting ? "      _wake_conditions();\n" : "      eval_comb0();\n";
             for (size_t i = 0; i < body.size(); ++i) {
                 code += i + 1 < body.size() ? "      _startup_peer_pending = true;\n" :
                                               "      _startup_peer_pending = false;\n";
