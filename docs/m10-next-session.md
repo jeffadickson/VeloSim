@@ -1,5 +1,16 @@
 # Continue M10
 
+## P0 conditional wait is silently erased
+
+After checking the live Gate N job below, prioritize VSIM-M10-QUAL-063.
+See verification/m10/wait-condition.json. Gate M accepted t_timing_wait1
+after omitting the wait bodies and finishing at tick 1 with no output.
+Preserve raw ledgers and withhold credit. Both M and N binaries reproduce
+the minimal failure. Conditional wait is distinct from wait fork.
+Preserve WaitStmt, condition and controlled statement in all three ports,
+verify round trips, and fail closed with a located diagnostic until
+suspension and re-evaluation work. Keep the positive checker strict.
+
 ## Gate N launched after static fork changes
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238n pid-active, active.log,

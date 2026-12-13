@@ -1,0 +1,32 @@
+{
+  "requirement": "VSIM-M10-QUAL-063",
+  "severity": "P0",
+  "status": "open",
+  "driver": "t_timing_wait1",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "python2238m",
+  "raw_driver_ok": true,
+  "qualified": false,
+  "log_bytes": 0,
+  "generated_evidence": "Vt.h case 1 calls _record_task(false, true) at tick 1. No All Finished string. Only timeout $stop at tick 12 remains.",
+  "reproducer": "wait-condition.sv",
+  "reference": "Icarus 12.0 iverilog -g2012 -o iv wait-condition.sv && vvp iv",
+  "expected": "RESUMED 5",
+  "command": "cmake -DCC_MODEL=<absolute compiler path> -DOUT=<fresh path> -P verification/m10/wait-condition.cmake",
+  "standalone_check": "failed as expected on N",
+  "two_state_binary_results": [
+    {
+      "gate": "M",
+      "sha256": "0fccece2a90d55f3d0ba0896de2d8766c9b4409eebf7633047986a88b305fef9",
+      "actual": "RESUMED 0",
+      "exit": 0
+    },
+    {
+      "gate": "N",
+      "sha256": "b28a3ef31eeda8a43bb7053e197e6d7e7d657a79d0a6e5a1ffb506b3982a72a8",
+      "actual": "RESUMED 0",
+      "exit": 0
+    }
+  ],
+  "limitations": "Directed failure evidence only. No new production code or coverage, fuzz or mutation campaign. Gate N in progress."
+}

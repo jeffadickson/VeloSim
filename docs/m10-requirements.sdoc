@@ -802,3 +802,16 @@ including children from earlier suspensions. Reject cancellation and
 first-completion joins explicitly. Trace to VFE-M10-FORK-021, lower_startup
 in cpp_codegen.cpp, compiler_fork_join and verification/m10/detached.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-063
+STATUS: Draft
+TITLE: Preserve conditional wait semantics
+STATEMENT: >>>
+A wait expression initially false shall suspend the process until true.
+Preserve the condition, controlled statement and subsequent continuation.
+If support is unavailable reject the construct at its source location.
+Trace to lower_stmt in the frontend and lower_startup in cpp_codegen.cpp.
+Open failure evidence and positive contract in verification/m10/wait-condition.json,
+wait-condition.sv and wait-condition.cmake. Rejection does not qualify support.
+<<<
