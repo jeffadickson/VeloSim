@@ -212,3 +212,16 @@ these cases. Check whether unsupported wait expressions are lowered as
 NullStmt before broadening the subset. No general task lifetime support.
 The consumer needs the frontend CMake target and freshly elaborated
 trees. Old serialized graphs can silently omit child controls.
+
+## Gate O native compiler profiles
+
+The native compiler timed out on the same three cases as N. See
+verification/m10/native-timeouts-o.json. Clang 19 completed a separate
+t_stream3 profile under the same 90-second limit. GVN on eval_comb0
+alone took 31.7 seconds. No complete profiles for the other two.
+Do a bounded comparison using the existing parts_[k].comb list in
+cpp_codegen.cpp. Keep whole items in topological order. Preserve the
+force prelude and cyclic convergence loop in the caller. Compare generated
+size, compiler wall time, outputs and runtime throughput on large and
+small cases. Keep the original deadline and do not infer a speedup
+from compilation alone.
