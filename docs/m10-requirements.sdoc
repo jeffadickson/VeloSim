@@ -872,3 +872,14 @@ unresolved hierarchical handle expressions and incompatible conversions.
 Trace to hierarchy_root, class_root, resolve_cls_hier and gen_cls_expr in
 cpp_codegen.cpp, compiler_scoped_handle and verification/m10/scoped-handle.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-068
+STATUS: Draft
+TITLE: Package alias width and handle identity
+STATEMENT: >>>
+The two-state simulator shall preserve packed width and value through
+transitive package aliases and object identity through self-qualified
+nonparameterized class aliases. Trace to VFE-M10-PKG-024,
+compiler_package_self_type and verification/m10/package-self-type.json.
+<<<

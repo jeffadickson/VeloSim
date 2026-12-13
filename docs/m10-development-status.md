@@ -384,3 +384,13 @@ and one skip. All 27 new provisional simulation successes came from
 24 previous simulation failures and three generation failures. No pass
 was lost. t_constraint_operators timed out during generation. No status
 5 was observed. No retry substitutions or performance claims.
+
+## Gate R and Gate S launch
+
+Gate R reached 868 raw driver successes, 1,369 failures and one skip.
+60 successes had no simulation. No qualification promotion. The two
+streaming gains matched cycle 99 CRC and sums. Gate S tests scope-qualified
+class handles and package-local aliases. See docs/m10-next-session.md
+and verification/m10/package-self-type.json for the exact source pair.
+[C# and Rust class alias support](https://github.com/jeffadickson/velosim-frontend/issues/19)
+remains open.

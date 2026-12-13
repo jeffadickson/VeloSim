@@ -1,5 +1,27 @@
 # Continue M10
 
+## Gate S running after scoped handles and package aliases
+
+Check Ubuntu-24.04 /tmp/m10dev1212/python2238s pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json. Do not overlap.
+Seven workers, Z3 and jq preflight passed. Compiler
+285fb5e2f1a0f7391836b48e27ce7331160fba86, frontend
+2079bf3ad908e8980c1445a40b59c84bd4f389ac. Compare S with python2238r.csv
+by all 2,238 IDs and hashes. R had 868 raw, 1,369 failed and one skip,
+zero qualified. Focused runs gained t_foreach_class and lost
+t_class_param_extends3 on a previously fabricated null in an uncalled
+static method. Check for other losses. See verification/m10/scoped-handle.json
+and package-self-type.json for binaries, commands and mutation evidence.
+
+Next resolve qualified class static properties in t_class_param_extends3,
+with a permanent live read/write test. Investigate distinct specialization
+storage before accepting default parameters. See docs/m10-root-causes.md
+for remaining constructor groups. Scratch count01/ctor67debug has the
+pre-fix diagnostic compiler and logs. Current release count01/build has
+both fixes. [Frontend issue 19](https://github.com/jeffadickson/velosim-frontend/issues/19)
+tracks missing nonparameterized class aliases in C# and Rust. All three
+ports passed packed package alias tests. Prior launches are historical.
+
 ## Gate R running after three-port streaming repair
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238r pid-active, active.log,

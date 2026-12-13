@@ -392,3 +392,23 @@ See class66 and ctor66 in partial-stream.json for exact queries.
 Reverse streaming now passes both t_stream2 and t_stream3 in the
 22-driver focused run. Both checksums and CRCs verified. No promotion.
 See VFE-M10-STREAM-023 and VSIM-M10-QUAL-066 for test scope.
+
+## Gate R constructor investigation
+
+A diagnostic compiler copy traced inferred storage before emission.
+t_class_param_mod loses src_int and src10 (new at 85 and 88) because
+the self type aliases are not resolved. t_class_param_pkg loses c8 at
+70 through Pkg::Cls#(8). These also need static parameter and enum
+binding. Never substitute defaults for explicit arguments.
+t_class_param_upcast loses local T obj in factory::create. In
+t_class_extends_dot, compilation-unit imports lose compat_packer.
+t_gen_class loses generated ChildAgent. t_class_vparam loses the
+specialized member type. These require distinct elaboration fixes.
+
+In contrast t_foreach_class preserved Cls in the generated scope.
+VSIM-M10-QUAL-067 resolves that storage and reaches its checksum test.
+The stricter conversion exposed t_class_param_extends3 line 41.
+Gate R emitted lv2_qr = nullptr in an uncalled method where a qualified
+static property was required. Retain that failure until the property
+chain resolves. VSIM-M10-QUAL-068 fixes earlier nonparameterized
+package aliases. See scoped-handle.json and package-self-type.json.
