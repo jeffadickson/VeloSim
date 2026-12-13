@@ -1,5 +1,17 @@
 # Continue M10
 
+## Gate I launched
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238i before any new run.
+Check pid, campaign.log, run-i.log, exit, source-diff.txt, summary.json
+and drivers.jsonl. Reconcile all IDs, hashes, gains, losses and
+timeouts against Gate H. VeloSim 9622e5e and frontend 458f7b4 ran
+the [94-driver replay](../verification/m10/oscillators.json) before
+the full launch. Raw focused evidence is in /tmp/m10dev1212/oschost01.
+Prioritize event controls and suspended initial processes, or isolate
+the missing assertion-action NBA shadows in t_property_disable_iff_held.
+Keep four-state periodic scheduling explicitly unsupported until tested.
+
 ## Gate H completed
 
 Use [Gate H](../verification/m10/python2238h.json) and matching CSV.
