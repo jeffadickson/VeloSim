@@ -911,3 +911,11 @@ losses. See verification/m10/python2238l.json and python2238l.csv. Of 857
 accepted, 798 simulated and 59 did not. None received qualification credit.
 The four timeouts include t_gate_chained, which previously reached missing
 statistics. Its outcome remains load sensitive. No retries added.
+
+## Gate M on 476e3a8
+
+All 2,238 ID and driver hash pairs matched L. The upstream t/ diff was
+empty. The monitor, monitor_changes, fmonitor and strobe gains held with
+no raw losses. Of 861 accepted, 802 simulated and 59 did not. There were
+1,376 failures including three timeouts, one additional skip and zero
+qualified results. See verification/m10/python2238m.json and python2238m.csv.
