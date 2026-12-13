@@ -361,3 +361,14 @@ new provisional successes were previous generation or simulation failures.
 Two more recovered from a Clang crash and timeout (t_concat_string and
 t_reloop_local). No status 5 was observed. t_mod_param_class_typedef7
 now fails in elaboration. No retry credit.
+
+## Gate H — nested interface parameters
+
+[Summary](../verification/m10/python2238h.json) and [ledger](../verification/m10/python2238h.csv)
+cover all 2,238 first attempts in 33m45s. IDs and script digests matched G.
+Of 845 raw successes, 786 ran simulations and 59 did not. None are
+certified. There were 1,392 failures including four timeouts or kills,
+and one skip. All 27 new provisional simulation successes came from
+24 previous simulation failures and three generation failures. No pass
+was lost. t_constraint_operators timed out during generation. No status
+5 was observed. No retry substitutions or performance claims.

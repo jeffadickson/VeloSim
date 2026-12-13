@@ -1,5 +1,10 @@
 # Continue M10
 
+## Gate H completed
+
+Use [Gate H](../verification/m10/python2238h.json) and matching CSV.
+Reconciliation complete. Earlier launch details are historical.
+
 ## Gate H launched
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238h first. Check pid,
