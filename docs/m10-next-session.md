@@ -1,5 +1,26 @@
 # Continue M10
 
+## Gate M launched after postponed monitor fix
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238m pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json first. Do not overlap
+a running campaign. Original 2,238 v5.050 drivers, same frontend, adapter,
+seven workers and Z3/jq environment as L. Compiler 476e3a82d8462ab8ee162f10ebe4a3b2691eb307,
+binary SHA256 0fccece2a90d55f3d0ba0896de2d8766c9b4409eebf7633047986a88b305fef9.
+Reconcile all IDs and hashes against L and review gains and losses.
+L is complete at 857 raw acceptances, 1,380 failures, one skip, zero
+qualified. See verification/m10/python2238l.json and postponed-monitor.json.
+The four focused recoveries are separate until M finishes.
+
+For the next scheduler group, 143 distinct L drivers reported fork_stmt,
+event_control or forever_stmt. Find their sorted IDs in monitor60/*.ids
+under the same WSL root or grep the L vlt_compile.log files for
+^codegen error: unsupported statement followed by each kind. Thirteen
+drivers have both fork and event controls, five fork and forever, seven
+forever and event controls. Inspect actual join and delay shapes before
+implementation. See docs/m10-repair-plan.md. Previous launch notes below
+are historical.
+
 ## Gate L launched after two-state calendar repair
 
 First inspect Ubuntu-24.04 /tmp/m10dev1212/python2238l, pid-active,
