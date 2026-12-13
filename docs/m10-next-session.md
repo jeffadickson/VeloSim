@@ -137,3 +137,17 @@ used the audit DLL and r2/r3 used the development DLL. The independent
 raw batches were checked before rebuilding each compiler. Compact records
 retain fingerprints, terminal output and timing. The r1 binary is identified
 by hash only. Rebuild from committed r2 or r3 sources for fresh verification.
+
+## Root selection and dependencies
+
+[Focused evidence](../verification/m10/root-selection.json) records the
+two timed-out CTest scripts and separate replays. The initial Python
+campaign remains on 08e918b with adapter 0246c4f. Its completion watcher
+creates drivers.csv, drivers.jsonl, source-diff.txt and summary.json
+after exit. Check for these before invoking the exclusive collector.
+Keep focused-drivers.csv separate. The dependencies replay selected the
+first 57 solver/jq skips. Root selection replay included the first 38
+name failures and 16 more from dependencies. Check for later failures
+by ID. The Ubuntu tools are under /tmp/m10dev1212/tools2238/pkg/usr
+in bin and lib/x86_64-linux-gnu. Scope PATH and LD_LIBRARY_PATH to
+the replay only.

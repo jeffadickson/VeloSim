@@ -77,6 +77,8 @@ class Contracts(unittest.TestCase):
         self.assertIn("+define+TEST=2", gen["argv"])
         self.assertIn("t/custom.v", gen["argv"])
         self.assertIn("+incdir+t", gen["argv"])
+        self.assertNotIn("--top", gen["argv"])
+        self.assertEqual(gen["argv"][gen["argv"].index("--prefix") + 1], "Vt")
         self.assertIn("-O3", native["argv"])
         self.assertEqual(run["argv"], [native["argv"][-1], "+seed=1"])
         self.assertEqual(run["checks"]["expect_filename"], "reference.out")

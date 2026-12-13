@@ -600,6 +600,9 @@ all language constructs. Expected simulation failures require status 1.
 Custom timing, PLI and expected compiler diagnostics remain unsupported.
 The adapter translates the include directory in input.vc and lacks
 library rescanning, library extension and timing-check controls. The
-two-state host drives t directly. Verilator-only options do not apply to
+two-state host drives the selected module directly. The initial
+08e918b campaign forced --top t. Current runs specify --prefix Vt and
+require an unambiguous root. Use a compiler with VSIM_AMBIGUOUS_TOP
+support. Keep Z3 and jq available on the run PATH for dependency checks. Verilator-only options do not apply to
 this scenario. Report unsupported contracts, skips and missing evidence
 within the fixed denominator. Four-state and performance checks are separate.

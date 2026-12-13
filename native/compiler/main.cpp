@@ -468,6 +468,20 @@ int main(int argc, char** argv) {
     auto elab = UhdmElaborator::elaborate(ptrs, eo);
     for (const auto& e : elab.errors) std::cerr << "elaboration error: " << e << "\n";
     if (!elab.ok()) return 1;
+    // The native model represents one root. Silently emitting TopModules[0]
+    // can run a different testbench and discard another root's assertions.
+    if (top.empty()) {
+        const auto designs = elab.database.designs();
+        if (!designs.empty()) {
+            const auto roots = designs.front()->get_field_list("TopModules");
+            if (roots.size() > 1) {
+                std::cerr << "VSIM_AMBIGUOUS_TOP: specify --top to choose one of";
+                for (const auto* root : roots) std::cerr << " " << root->name();
+                std::cerr << "\n";
+                return 1;
+            }
+        }
+    }
     auto t2 = clk::now();
 
     velosim::compiler::EmitOptions eopt;

@@ -567,3 +567,14 @@ distinguishes X and Z. Reject incompatible depths. Trace to fixed_comparison
 in cpp_codegen.cpp, cpp_codegen_4state.inc, compiler_tests.cpp and
 verification/m10/fixed-compare.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-046
+STATUS: Draft
+TITLE: Unambiguous native simulation root
+STATEMENT: >>>
+When the CLI infers the top module, reject multiple elaborated roots
+before emission. Keep explicit selection available and independent of
+model class naming. Trace to main.cpp, root_selection.cmake,
+velosim_backend.py and verification/m10/root-selection.json.
+<<<

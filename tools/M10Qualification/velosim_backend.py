@@ -77,7 +77,7 @@ def install(namespace):
             out = Path(self.obj_dir, f"build{len(self.events)}")
             out.mkdir()  # Refuse stale artifacts, including after a failed compile.
             self.step("generate", 30, ["./velosim_cc", "--cc", "--verilator-compat",
-                      "--threads", "1", "--top", "t", "--Mdir", str(out),
+                      "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
                       *flags, p["top_filename"]], self.compile_log_filename,
                       expect_filename=p.get("expect_filename"))
             binary = str(out / "Vt")
