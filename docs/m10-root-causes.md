@@ -312,3 +312,17 @@ remain outside the tested integer and type subset. The former finish race
 in t_mod_param_class_typedef7 now encounters an elaboration diagnostic.
 Next examine interface parameter transport, especially constant struct
 members and interface arrays in t_lparam_dep_iface0 and 1.
+
+## Interface member transport
+
+VFE-M10-TYPE-017 binds the elaborated instance's types before consumer
+typedef registration. Nested localparams now survive named, positional
+and forwarded connections. The [focused replay](../verification/m10/interface-type-widths.json)
+reports 53 provisional simulation successes, one compile-only success,
+53 generation failures and four simulation failures. Two remaining
+reproducers are t_lparam_dep_iface0 (unpacked member element expected
+8, observed 0) and t_lparam_dep_iface13 (localparam referencing an
+instance before its values are available, expected 4, observed 0).
+General dependency ordering remains open. Gate G also recorded 105
+class randomization method rejections, 81 procedural delay and 53
+fork_stmt first diagnostics.

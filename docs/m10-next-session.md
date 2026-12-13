@@ -1,5 +1,19 @@
 # Continue M10
 
+## Gate H launched
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238h first. Check pid,
+campaign.log, run-h.log, exit, source-diff.txt, summary.json and
+drivers.jsonl before any new campaign. Compare all hashes, gains,
+losses, timeouts, native crashes and finish races against Gate G.
+This run pairs VeloSim a43bf86 with frontend 458f7b4, seven workers.
+[Interface replay](../verification/m10/interface-type-widths.json)
+is in /tmp/m10dev1212/ifacehost01. C# and Rust parity remains
+[issue 18](https://github.com/jeffadickson/velosim-frontend/issues/18).
+Inspect remaining interface failures and prioritize large families
+such as internal oscillator scheduling and randomization. Preserve
+the first-run evidence and two-state/four-state separation.
+
 ## Gate G reconciled
 
 Use [Gate G](../verification/m10/python2238g.json) and the matching CSV

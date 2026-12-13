@@ -706,3 +706,20 @@ All 50 driver hashes matched F. The upstream test directory diff was
 empty excluding Python caches. Seven prior simulation failures advanced
 to provisional driver successes. The eighth change was a successful
 native rebuild of t_concat_string. Gate F retains its Clang failure.
+
+## Nested interface replay
+
+[Evidence](../verification/m10/interface-type-widths.json) pairs VeloSim
+a43bf86 with frontend 458f7b4. In a fresh v5.050 run prepared as above
+use G_CSV pointing to the absolute Gate G ledger and run in Bash
+
+```bash
+test -f "$G_CSV" && test -f velosim_driver.py || exit 2
+mapfile -t ids < <(awk -F, '$1 ~ /^t_(mod_param_class_typedef|class_param_typedef|lparam_dep_iface|param_type_|iface_param|lparam_assign_iface|paramgraph_iface|interface_generic)/ {print "t/"$1".py"}' "$G_CSV")
+test "${#ids[@]}" = 106 || exit 2
+python3 -u velosim_driver.py --velosim -j 6 "${ids[@]}" t/{t_class_name,t_concat_string,t_dynarray_concat,t_inst_tree_inl0_pub1,t_EXAMPLE}.py
+```
+
+All 111 hashes matched G, and the upstream test directory diff was empty
+excluding Python caches. The replay gained 20 provisional successes with
+no losses. This is a two-state run. No four-state result is inferred.
