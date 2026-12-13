@@ -742,3 +742,19 @@ host. Report preempted ready peers to the qualification oracle.
 Trace to split_initial_waits, gen_item, assemble, compiler_initial_edges,
 test_wrapper_timing_flags and verification/m10/initial-edges.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-059
+STATUS: Draft
+TITLE: Independent periodic clocks and startup delays
+STATEMENT: >>>
+In single-thread two-state executable timing mode with uniform time units,
+select the earliest pending periodic clock or independent startup deadline.
+Dispatch coincident clocked processes and timed startup work once each.
+For direct clock edges, defer the nonblocking commit until the active
+and zero-delay inactive startup observations have completed. Diagnose
+delayed competing writes to a periodic clock before generating a model.
+Trace to oscillator_members, startup_members, lower_startup and assemble
+in cpp_codegen.cpp, compiler_clock_calendar, compiler_oscillators and
+verification/m10/clock-calendar.json.
+<<<

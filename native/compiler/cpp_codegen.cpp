@@ -6489,6 +6489,7 @@ protected:
 
     void gen_all() {
         startup_.clear();
+        delayed_writes_.clear();
         oscillators_.clear();
         has_delay_ = false;
         for (auto& p : parts_) {
@@ -6497,9 +6498,9 @@ protected:
         }
         for (auto& it : items_) gen_item(*it);
         for (const auto& osc : oscillators_) {
-            if (has_delay_ || opts_.threads != 1 || vpi() || !opts_.allow_delays ||
+            if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || vpi() || !opts_.allow_delays ||
                 mixed_clock_scope_ || !opts_.uniform_timescale || osc.target->forced || osc.target->nba)
-                unsupported(osc.item->body, "oscillator requires single-thread uniform timing without delayed startup, VPI, force or NBA clock writes");
+                unsupported(osc.item->body, "oscillator requires single-thread uniform timing without VPI, force, delayed or NBA clock writes");
             for (const auto& other : items_)
                 if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
                     unsupported(osc.item->body, "multiple oscillator drivers");
@@ -6509,8 +6510,8 @@ protected:
                 unsupported(mixed_clock_scope_, "mixed scope timescales");
             if (!opts_.allow_delays || !opts_.uniform_timescale)
                 unsupported(top_node_, "disabled timing or mixed source timescales");
-            if (opts_.threads != 1 || vpi() || res_.stats.seq_procs != 0)
-                unsupported(top_node_, "timed startup with workers, VPI or edge processes");
+            if (opts_.threads != 1 || vpi() || (res_.stats.seq_procs != 0 && oscillators_.empty()))
+                unsupported(top_node_, "timed startup with workers, VPI or external-only edge processes");
         }
         if (has_delay_ || !force_links_.empty()) {
             if (!force_links_.empty() && opts_.threads != 1)
@@ -6560,6 +6561,7 @@ protected:
     // Preserve process boundaries so the qualification host can distinguish
     // a normal finish from a same-region race with another ready process.
     std::map<StartupSlot, std::vector<std::string>> startup_;
+    std::set<int> delayed_writes_;
     Node* mixed_clock_scope_ = nullptr;
     bool has_delay_ = false;
     bool timed_masks_ = false; // Fixed after discovery, before emitting any method.
@@ -6624,6 +6626,7 @@ protected:
     // edge sampling. No runtime allocation or polling on intervening ticks.
     std::string oscillator_members() const {
         std::string code, minimum, updates;
+        if (has_delay_) minimum = "    if (_deadlines[_slot] < next) next = _deadlines[_slot];\n";
         for (size_t i = 0; i < oscillators_.size(); ++i) {
             const auto& osc = oscillators_[i];
             const auto at = "_osc_at" + std::to_string(i);
@@ -6657,7 +6660,16 @@ protected:
                 stmt = ref1(stmt, "Stmt");
             }
             std::string body;
+            // Keep time-zero clock initialization legal, but identify later
+            // drivers even if that signal was already written at time zero.
+            RW delayed;
+            auto* process = cur_rw_;
+            if (slot != StartupSlot{}) cur_rw_ = &delayed;
             gen_stmt(stmt, body, 3, false);
+            cur_rw_ = process;
+            delayed_writes_.insert(delayed.writes.begin(), delayed.writes.end());
+            process->writes.merge(delayed.writes);
+            process->reads.merge(delayed.reads);
             if (slot == StartupSlot{}) it.code += body;
             else {
                 auto& ready = startup_[slot];
@@ -6686,12 +6698,17 @@ protected:
             if (key.first != previous) code += ", " + std::to_string(key.first) + "ULL";
             previous = key.first;
         }
-        code += ", ~0ULL};\n  bool eventsPending() const { return !_finished && _deadlines[_slot] != ~0ULL; }\n"
-                "  uint64_t nextTimeSlot() const { return eventsPending() ? _deadlines[_slot] : ~0ULL; }\n"
-                "  void resume_initial() {\n    if (!eventsPending() || _ctx->time() < nextTimeSlot()) return;\n"
-                "    if (_ctx->time() != nextTimeSlot()) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
+        code += ", ~0ULL};\n";
+        if (oscillators_.empty())
+            code += "  bool eventsPending() const { return !_finished && _deadlines[_slot] != ~0ULL; }\n"
+                    "  uint64_t nextTimeSlot() const { return eventsPending() ? _deadlines[_slot] : ~0ULL; }\n";
+        code += "  void resume_initial() {\n    const auto due = _deadlines[_slot];\n"
+                "    if (_finished || due == ~0ULL || _ctx->time() < due) return;\n"
+                "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
-                "    snap0();\n    try {\n    switch (_slot++) {\n    case 0: {\n";
+                "    snap0();\n    try { _run_startup_slot(); } catch (const ModelExit&) {}\n"
+                "    if (!_finished) { commit0(); eval_comb0(); }\n  }\n"
+                "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
         // ModelExit leaves the flag set only when a later peer in the
         // same active/inactive iteration has not had its turn.
         size_t pending = 0;
@@ -6715,8 +6732,7 @@ protected:
                 code += body[i];
             }
         }
-        return code + "    break; }\n    }\n    } catch (const ModelExit&) {}\n"
-                      "    if (!_finished) { commit0(); eval_comb0(); }\n  }\n";
+        return code + "    break; }\n    }\n  }\n";
     }
 
     // Initial calls may nest through functions and class methods. Unwind only
@@ -7389,7 +7405,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += " }\n    if (halt) { _finished = true;";
         if (compat()) o += " _ctx->gotFinish(true);";
         o += " throw ModelExit{}; }\n  }\n";
-        if (wait_processes_) o += "  bool _startup_peer_pending = false;\n";
+        if (wait_processes_ && !has_delay_) o += "  bool _startup_peer_pending = false;\n";
         for (int i = 0; i < wait_processes_; ++i)
             o += "  uint64_t _wait_pc" + std::to_string(i) + " = 0, _wait_n" + std::to_string(i) + " = 0;\n";
         o += sva_decl_;
@@ -7540,19 +7556,28 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     ++j;
                 }
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
+                // Snapshot once for coincident edges and timed continuations.
+                // The slot advances before dispatch so delta cycles cannot replay it.
+                const bool calendar = has_delay_ && !oscillators_.empty();
+                if (calendar) {
+                    o += "      const bool slot_due = _deadlines[_slot] != ~0ULL && _ctx->time() == _deadlines[_slot];\n";
+                    if (!any.empty()) any += " || ";
+                    any += "slot_due";
+                }
                 o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap" + K + "();\n";
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
-                if (wait_processes_) {
-                    o += "      unsigned ready = 0";
+                if (wait_processes_ || calendar) {
+                    o += calendar ? "      unsigned ready = slot_due" : "      unsigned ready = 0";
                     for (const auto& pair : run) o += " + t" + std::to_string(pair.first);
                     o += ";\n";
                 }
                 for (auto& [lj, sq] : run) {
                     o += "      if (t" + std::to_string(lj) + ") { ";
-                    if (wait_processes_) o += "_startup_peer_pending = --ready != 0; ";
+                    if (wait_processes_ || calendar) o += "_startup_peer_pending = --ready != 0; ";
                     o += "seq" + std::to_string(sq) + "(); }\n";
                 }
+                if (calendar) o += "      if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 o += "      commit" + K + "();\n      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
@@ -7568,7 +7593,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
-            if (has_delay_) o += "resume_initial(); ";
+            if (has_delay_ && (oscillators_.empty() || parts_[0].edge_code.empty())) o += "resume_initial(); ";
             o += "if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
             o += "  }\n";
@@ -7626,8 +7651,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
         if (has_delay_) o += startup_members();
-        else if (!oscillators_.empty()) o += oscillator_members();
-        else {
+        if (!oscillators_.empty()) o += oscillator_members();
+        else if (!has_delay_) {
             o += "  bool eventsPending() const { return false; }\n";
             o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
         }

@@ -168,3 +168,17 @@ separately. If a slice advances generation without improving end-to-end
 results, fix the newly exposed common blocker before expanding syntax.
 Run a full gate after meaningful groups, never concurrently. Preserve
 first attempts and report isolated retries separately.
+
+## Gate K and independent clock deadlines
+
+Use [K](../verification/m10/python2238k.csv) for current driver status.
+At K, 29 compile logs mention oscillator restrictions or timed startup.
+The [38-driver replay](../verification/m10/clock-calendar.json) includes
+nine controls. Two newly accepted clock cases detect injected wrong NBAs.
+The monitor case now reaches output comparison but still fails. Isolate
+postponed output changes separately from process scheduling. Investigate
+the remaining event controls and forever loops before generalizing static
+startup slots. Mixed waits within one process need resumable state and
+explicit region ordering. The current direct clock path shares one snapshot
+and one commit for simultaneous startup and edge work. It does not establish
+general delta-cycle ordering for cascaded events or race resolution.

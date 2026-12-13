@@ -47,7 +47,7 @@ reject(nba "always #2 a <= ~a;")
 reject(overflow "always #18446744073709551615 a = ~a;")
 
 reject(four "always #2 a = ~a;" --4state)
-reject(mixed "always #2 a = ~a; initial #5 $finish;")
+reject(mixed_driver "always #2 a = ~a; initial #5 a = 0;")
 
 # Exercise the model API at deadlines and between them. Floor division
 # determines both free-running levels independently of event selection.
