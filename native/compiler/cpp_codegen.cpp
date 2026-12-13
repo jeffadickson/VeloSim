@@ -6117,7 +6117,18 @@ protected:
             o += I + "vsim_rt::sv_strobe([=, this]() {\n" + pre_decl + I + "  vsim_rt::sv_fwrite(" + fd + ", " + mk(ct) + ");\n" + I + "});\n";
         } else {
             uses_post_ = true;
-            o += I + "vsim_rt::sv_monitor(" + fd + ", [=, this](uint64_t _now) -> std::string {\n" + pre_decl + I + "  return " + mk("_now") + ";\n" + I + "});\n";
+            // Direct time arguments participate in output but never trigger
+            // a monitor. Keep expressions and ordinary data arguments live.
+            std::string time_args;
+            for (size_t i = first; i < args.size(); ++i) {
+                if (args[i]->object_type() != OT::SysFuncCall) continue;
+                const auto name = args[i]->name();
+                if (name == "$time" || name == "$stime" || name == "$realtime")
+                    time_args += std::to_string(i - first) + ",";
+            }
+            o += I + "vsim_rt::sv_monitor(" + fd + ", [=, this](vsim_rt::SvMon& _mon, uint64_t _now) {\n" +
+                 pre_decl + I + "  vsim_rt::sv_monitor_sample(_mon, _now, " + std::to_string(ticks_per_unit()) +
+                 "ULL, '" + std::string(1, rad) + "', {" + list + "}, {" + time_args + "});\n" + I + "});\n";
         }
         return true;
     }

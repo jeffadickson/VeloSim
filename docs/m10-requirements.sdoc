@@ -758,3 +758,20 @@ Trace to oscillator_members, startup_members, lower_startup and assemble
 in cpp_codegen.cpp, compiler_clock_calendar, compiler_oscillators and
 verification/m10/clock-calendar.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-060
+STATUS: Draft
+TITLE: Postponed monitor sensitivity and bare radix output
+STATEMENT: >>>
+For single-model two-state execution, sample monitor operands after NBA
+commit. Direct time arguments alone shall not retrigger output. Emit the
+initial sample and the first enabled sample after monitoroff. Compare
+integral values before lossy formatting and retain an independent snapshot
+of borrowed wide operands. Bare binary, octal and hexadecimal output shall
+retain the digits required by declared width. Explicit minimal formats
+shall remain minimal.
+Trace to gen_fmt_list and monitor emission in cpp_codegen.cpp, sv_monitor_sample
+and sv_print_s in velosim_verilated.hpp, compiler_monitor and
+verification/m10/postponed-monitor.json.
+<<<

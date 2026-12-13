@@ -533,7 +533,9 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
     auto bare = [&](const FmtArg& a) {
         if (a.k == FmtArg::S) out += fmt_unescape(a.s);
         else if (a.k == FmtArg::R) out += a.r;
-        else out += fmt_digits(a, radix, radix != 'd', 0);
+        // Bare operands use their declared width. Only explicit %0
+        // conversions request minimal digits.
+        else out += fmt_digits(a, radix, false, 0);
     };
     if (!args.empty() && args[0].k == FmtArg::S) {
         const std::string f = fmt_unescape(args[0].s);
@@ -970,7 +972,45 @@ inline int64_t sv_system(const std::string& cmd) {
 }
 
 // ---- $strobe / $monitor (postponed region, flushed at the end of each eval) ----
-struct SvMon { uint32_t fd; std::function<std::string(uint64_t)> f; std::string last; bool first = true; };
+struct SvMon {
+    uint32_t fd;
+    std::function<void(SvMon&, uint64_t)> sample;
+    std::vector<FmtArg> last;
+    bool first = true;
+};
+
+// Compare argument values before formatting. A conversion such as %c can
+// conceal changes, and a borrowed wide signal may change in place.
+inline void sv_monitor_sample(SvMon& m, uint64_t now, uint64_t scale, char radix,
+                              std::initializer_list<FmtArg> args,
+                              std::initializer_list<size_t> time_args) {
+    bool changed = m.first;
+    size_t i = 0;
+    for (const auto& a : args) {
+        const auto index = i++;
+        if (std::find(time_args.begin(), time_args.end(), index) != time_args.end()) continue;
+        if (m.last.size() <= index) m.last.resize(index + 1);
+        auto& old = m.last[index];
+        // Constant format strings cannot change within a registration.
+        if (a.k == FmtArg::S) continue;
+        if (a.k == FmtArg::W || a.k == FmtArg::LogicBits) {
+            const size_t words = ((a.w + 63) / 64) * (a.k == FmtArg::LogicBits ? 2 : 1);
+            if (old.k == a.k && old.own.size() == words &&
+                std::equal(old.own.begin(), old.own.end(), a.p)) continue;
+            old = a;
+            if (old.own.empty()) {
+                old.own.assign(a.p, a.p + words);
+                old.p = old.own.data();
+            }
+        } else {
+            if (old.k == a.k && old.u == a.u && old.r == a.r) continue;
+            old = a;
+        }
+        changed = true;
+    }
+    m.first = false;
+    if (changed) sv_fwrite(m.fd, sv_print_s(true, radix, args, now, scale));
+}
 struct SvPost {
     std::vector<std::function<void()>> strobes;
     std::vector<SvMon> mons;
@@ -978,12 +1018,19 @@ struct SvPost {
 };
 inline SvPost& sv_post() { static SvPost p; return p; }
 inline void sv_strobe(std::function<void()> f) { sv_post().strobes.push_back(std::move(f)); }
-inline void sv_monitor(uint32_t fd, std::function<std::string(uint64_t)> f) {
+inline void sv_monitor(uint32_t fd, std::function<void(SvMon&, uint64_t)> sample) {
     auto& P = sv_post();
-    for (auto& m : P.mons) if (m.fd == fd) { m.f = std::move(f); m.first = true; return; }
-    P.mons.push_back(SvMon{fd, std::move(f), {}, true});
+    for (auto& m : P.mons) if (m.fd == fd) {
+        m = SvMon{fd, std::move(sample), {}, true};
+        return;
+    }
+    P.mons.push_back(SvMon{fd, std::move(sample), {}, true});
 }
-inline void sv_monitor_on(bool on) { sv_post().mon_on = on; }
+inline void sv_monitor_on(bool on) {
+    auto& P = sv_post();
+    if (on && !P.mon_on) for (auto& m : P.mons) m.first = true;
+    P.mon_on = on;
+}
 inline void sv_post_flush(uint64_t now) {
     auto& P = sv_post();
     if (!P.strobes.empty()) {
@@ -992,14 +1039,7 @@ inline void sv_post_flush(uint64_t now) {
         for (auto& f : s) f();
     }
     if (!P.mon_on) return;
-    for (size_t i = 0; i < P.mons.size(); ++i) {
-        const std::string key = P.mons[i].f(0);
-        if (P.mons[i].first || key != P.mons[i].last) {
-            P.mons[i].first = false;
-            P.mons[i].last = key;
-            sv_fwrite(P.mons[i].fd, P.mons[i].f(now));
-        }
-    }
+    for (auto& m : P.mons) m.sample(m, now);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

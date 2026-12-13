@@ -182,3 +182,19 @@ startup slots. Mixed waits within one process need resumable state and
 explicit region ordering. The current direct clock path shares one snapshot
 and one commit for simultaneous startup and edge work. It does not establish
 general delta-cycle ordering for cascaded events or race resolution.
+
+## Gate L and postponed output
+
+L is the current complete ledger. The focused monitor replay recovered
+four output contracts, verified by byte comparison, including open.log.
+See verification/m10/postponed-monitor.json. The display test still
+disagrees on lexical block paths, module identity and real conversions.
+Do not infer general formatting support from these four cases.
+
+L compile logs containing an unsupported statement diagnostic include
+85 drivers for fork_stmt, 49 for event_control and 31 for forever_stmt.
+These sets overlap. Split fork children by suspension, join kind and
+captured storage. Start with bounded independent children and a barrier
+before resuming their parent. Require negatives for disabled children,
+nested waits and join_any before expanding support. Preserve static
+scheduling for designs without suspended processes.
