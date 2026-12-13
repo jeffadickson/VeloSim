@@ -335,3 +335,17 @@ There were 717 provisional simulation successes and 59 without simulation,
 certification. Adapter failures fell from 306 to 237. Of 802 generation
 failures, 134 reported procedural delay, 105 class randomization and 53
 fork_stmt. These are first diagnostics and can mask further failures.
+
+## Gate F — hierarchical delays and binary schedule
+
+[Summary](../verification/m10/python2238f.json) and [ledger](../verification/m10/python2238f.csv)
+cover 2,238 first attempts in 47m09s. All driver digests and IDs matched E.
+Of 804 raw successes, 745 ran a simulation and 59 did not. All remain
+unverified. There were 1,433 failures and one skip. The 29 gains include
+26 previous simulation failures and three generation failures. The one
+lost success, t_concat_string, crashed Clang during native compilation.
+Six cases timed out or were killed, including t_stream3. A separate
+frontend build overlapped the tail of this campaign, so wall time and
+timeout counts should not be used for performance claims. A single
+status 5 rejected the t_mod_param_class_typedef7 finish race.
+No retry substitutions.

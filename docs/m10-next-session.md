@@ -1,5 +1,13 @@
 # Continue M10
 
+## Gate F completed
+
+Use [Gate F](../verification/m10/python2238f.json) and its CSV as baseline.
+All 2,238 drivers have been reconciled. The native Clang crash for
+t_concat_string has a preprocessed reproducer under
+python2238f/test_regress/obj_velosim/t_concat_string/build0.
+The following launch details are historical.
+
 ## Gate F launched
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238f before any new campaign.
