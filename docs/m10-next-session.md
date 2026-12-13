@@ -1,5 +1,27 @@
 # Continue M10
 
+## Gate L launched after two-state calendar repair
+
+First inspect Ubuntu-24.04 /tmp/m10dev1212/python2238l, pid-active,
+active.log, campaign.log, exit, summary.json and source-diff.txt.
+Do not overlap a live campaign. Started with seven workers and successful
+Z3 and jq preflight on dd646314f2333c95933993f7c2373cc2dcf40be4,
+frontend e321424eb59f8f52018f35bff0864de9b0d00f1f, original v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. The tested compiler binary
+is identical to calendar59/test_regress/velosim_cc. Adapter and binary
+both changed since K. Compare L against K by driver ID and hash,
+review gains, losses, skips and native failures, and publish a separate
+ledger. Preserve all 2,238 IDs. No qualified total yet.
+
+See verification/m10/clock-calendar.json and docs/m10-repair-plan.md.
+Eight focused CTests passed plus the expanded calendar API replay.
+To reproduce after checking the build directory, run the ctest options
+in that JSON from the count01 source/build parent. The focused replay
+gained two clock cases beyond the three earlier wait gains. Next isolate
+t_sys_monitor_changes and group remaining mixed delay/event controls
+by process shape. Keep the fast two-state scheduler and four-state
+semantics separate. Older sections below are historical.
+
 ## Gate K reconciled and scalar waits replayed
 
 K repeated J with Z3 and jq available. Across 2,238 original drivers K
