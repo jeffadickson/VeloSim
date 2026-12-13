@@ -1,5 +1,23 @@
 # Continue M10
 
+## Gate R running after three-port streaming repair
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238r pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json. Seven workers,
+Z3 and jq preflight verified. Do not overlap. Compare all 2,238 IDs and
+driver hashes with Q. Q had 866 raw successes, 1,371 failures, one skip,
+zero qualified. Recheck t_stream2 and t_stream3 cycle, CRC and sums and
+watch t_reloop_local native time (86.7 seconds on Q, deadline 90).
+Compiler 8422c89361a752e3e595f55843444fb90495be0d with frontend
+69f0994fd138d377f80ad83a2fb664ca7c01cd6c. See partial-stream.json
+in verification/m10 for commands, hashes and measured scope. Release
+build under count01 includes compiler_partial_stream.
+
+Next investigate the 23 unresolved new calls using docs/m10-root-causes.md.
+Start with t_class_param_mod and t_class_param_pkg. Separate constructor
+resolution from missing library behavior. Keep all ports aligned.
+Previous launch notes are historical.
+
 ## Gate Q running after compiler partitioning
 
 Check Ubuntu-24.04 /tmp/m10dev1212/python2238q pid-active, active.log,

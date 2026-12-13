@@ -246,3 +246,13 @@ trace emission, multiple workers, forced clocks, clock NBAs, arbitrary
 timed bodies and four-state periodic execution. A free-running clock
 without termination needs a bounded host. The qualification adapter
 retains its wall timeout. Earlier startup-only descriptions are historical.
+
+## Reversed streaming scope
+
+A single packed identifier supports a short high group within 64 groups.
+Single-source reversals with unknown source widths, nonpositive constant
+sizes, over 64 groups or unsupported partial expressions now fail
+elaboration. Multiple operands, negative indices, nonconstant or unresolved
+slice sizes, unpacked and multidimensional storage, effectful expressions
+and four-state execution remain outside this qualification. Audit remaining
+fallbacks before accepting successes for those constructs.

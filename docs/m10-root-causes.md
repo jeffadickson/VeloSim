@@ -377,3 +377,18 @@ Cap the last high bound without overflow. Test all widths and slice sizes
 through 16 against an independent bit mapping and rerun t_stream3.
 Guard nonzero and ascending ranges and avoid duplicating side effects.
 Larger groups, multiple operands and invalid slices need separate review.
+
+## Gate Q first diagnostics and streaming repair
+
+The first matching error line per generate-failure compile log gives
+105 class randomization diagnostics, 63 unresolved calls, 51 hierarchical
+references and 37 procedural delays. These are symptoms, not disjoint
+semantic causes. Of 63 calls, 23 name new. Split parameterized class
+construction (t_class_param_mod, t_class_param_pkg) from built-in
+mailbox and semaphore behavior before implementing changes. Trace
+specialization, constructor resolution, arguments and handle identity.
+See class66 and ctor66 in partial-stream.json for exact queries.
+
+Reverse streaming now passes both t_stream2 and t_stream3 in the
+22-driver focused run. Both checksums and CRCs verified. No promotion.
+See VFE-M10-STREAM-023 and VSIM-M10-QUAL-066 for test scope.

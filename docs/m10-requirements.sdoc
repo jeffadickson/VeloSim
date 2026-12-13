@@ -847,3 +847,15 @@ convergence control shall remain in the caller. Small models shall
 retain direct emission. Trace to eval_comb emission in cpp_codegen.cpp,
 compiler_comb_chunks and verification/m10/comb-chunks.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-066
+STATUS: Draft
+TITLE: Two-state reverse streaming of packed vectors
+STATEMENT: >>>
+For widths and slice sizes 1 through 16, preserve every bit and order
+within each slice, including a short high group. The same bit pattern
+shall produce the same result for ascending, descending and shifted
+declarations. Trace to VFE-M10-STREAM-023, PartSelect and concat emission
+in cpp_codegen.cpp, compiler_partial_stream and verification/m10/partial-stream.json.
+<<<
