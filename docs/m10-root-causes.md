@@ -342,3 +342,38 @@ assertion action blocks. Trace assertion target discovery before
 partition finalization and qualify the assertion action region before
 counting these tests. Eight generation failures now expose unsupported
 event controls. See the [oscillator report](../verification/m10/oscillators.json).
+
+## Gate P and focused compiler replay
+
+Two native timeouts reached execution after ordered partitioning
+(VSIM-M10-QUAL-065). One still failed for missing optimizer statistics.
+No synthetic stats or extra credit. See verification/m10/comb-chunks.json.
+
+One confirmed streaming failure, t_stream3. On compiler f4718d8 with
+frontend 5434d8d, the following two-state input printed 7 and stopped
+at line 8 with exit 1 using velosim_cc --binary --top t --Mdir model partial.sv
+then model/Vt.
+
+```systemverilog
+module t;
+ bit [3:0] x;
+ bit [3:0] y;
+ initial begin
+   x = 4'h7;
+   y = {<<3{x}};
+   $display("actual=%h expected=e", y);
+   if (y !== 4'he) $stop;
+   $finish;
+ end
+endmodule
+```
+
+C++ uhdm/elaborator.cpp around 11406, Rust uhdm/elaborator.rs around
+13052 and C# UhdmElaborator.Expressions.cs around 591 only reverse
+evenly divisible streams. For a descending zero-based packed identifier,
+emit low groups first in concat order with a short high group last.
+Compute group count as 1 + (width - 1) / slice for positive widths.
+Cap the last high bound without overflow. Test all widths and slice sizes
+through 16 against an independent bit mapping and rerun t_stream3.
+Guard nonzero and ascending ranges and avoid duplicating side effects.
+Larger groups, multiple operands and invalid slices need separate review.

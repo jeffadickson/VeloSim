@@ -1,5 +1,22 @@
 # Continue M10
 
+## Gate Q running after compiler partitioning
+
+Check Ubuntu-24.04 /tmp/m10dev1212/python2238q pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json. Avoid overlap.
+Seven workers, Z3 and jq preflight passed, original v5.050. Compiler
+f4718d8960fef4c712e20b946735c0f4f57c070b and frontend
+5434d8d45578d7387a01b486275b0bd01c2f124a. See verification/m10/comb-chunks.json
+for binary hash and replay. Reconcile Q with python2238p.csv on all 2,238
+IDs and hashes. P had 865 raw, 1,372 failures and one skip. No promotion.
+Inspect stage times for t_reloop_local, t_gate_chained and t_stream3.
+The focused reloop run only emitted the completion marker.
+
+Next fix partial reversed streaming slices across C++, Rust and C#.
+See docs/m10-root-causes.md. Red example in stream66red/partial.sv
+under the WSL root. Keep fresh builds separate from the frozen gate.
+Previous launch notes are historical.
+
 ## Gate P launched after relative wait implementation
 
 Check Ubuntu-24.04 /tmp/m10dev1212/python2238p pid-active, active.log,
