@@ -1,5 +1,23 @@
 # Continue M10
 
+## Directed initial waits implemented after Gate K launch
+
+Check Gate K below first. After K finishes, reconcile it against I.
+The active Linux count01/build/bin/velosim_cc has since been rebuilt
+with [direct scalar initial waits](../verification/m10/initial-edges.json).
+Run a focused original driver replay using this binary in a fresh copy
+of v5.050. Copy current tools/M10Qualification velosim_backend.py,
+velosim_results.py and upstream_host.cpp, run python3 velosim_backend.py
+from test_regress and use python3 velosim_driver.py --velosim -j 4 with
+explicit t/ID.py paths. Export the tools2238 paths from run-k.sh
+and VERILATOR_BIN=/usr/bin/verilator_bin. Compare against K, including
+t_case_priority_overlap, t_assert_preponed_nba, t_event_control,
+t_event_control_timing, t_interface_array3, t_nba_hier and positive
+clock controls. Verify checks still reach failure when outputs are
+corrupted. No focused replay yet because K is in progress. Extend
+continuations to mixed deadlines and inactive regions with evidence.
+Historical instructions to sync the old incremental build are obsolete.
+
 ## Gate K launched after a dependency failure in J
 
 Check Ubuntu-24.04 /tmp/m10dev1212/python2238k pid-active, active.log,

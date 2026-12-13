@@ -86,6 +86,11 @@ class Contracts(unittest.TestCase):
         with patch.object(backend, "digest", return_value="wrong"), self.assertRaises(ValueError):
             backend.prepare()
 
+    def test_wrapper_timing_flags(self):
+        for option in ("--timing", "--no-timing"):
+            self.test.compile(verilator_flags2=[option])
+            self.assertIn(option, self.test.events[-2]["argv"])
+
     def test_contract(self):
         t = self.test
         t.compile()

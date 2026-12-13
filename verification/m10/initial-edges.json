@@ -1,0 +1,74 @@
+{
+  "requirement": "VSIM-M10-QUAL-058",
+  "base": "f9b94d25e5eaec98b9b47769984fc5dceacd6bcd",
+  "frontend": "e321424eb59f8f52018f35bff0864de9b0d00f1f",
+  "codegen_git_blob": "a99564c5db456c900e2637a985ad642e38bbfe4a",
+  "test_git_blob": "c92016de7f08a55d0c93bcc2e93566602d1d2ac5",
+  "compiler_sha256": "01aadcc42cdc331f5840172ba0a3047e27f76755abc726234cea827ca23fd5d3",
+  "mode": "Ubuntu 24.04 Clang 19 Release, single-thread two-state executable timing",
+  "scope": "Directed only. Gate K uses d44969c. No original driver result credited here.",
+  "qualified": 0,
+  "red": "unsupported statement event_control",
+  "trace": [
+    "D 4 3",
+    "A 6 5 3",
+    "B 12 5",
+    "C 14"
+  ],
+  "reference": "Icarus 12.0 -g2012 same data trace, finish at 16",
+  "seed": 2238,
+  "generator": "std::mt19937",
+  "models": 32,
+  "samples_per_model": 256,
+  "eval_per_sample": 2,
+  "rejections": [
+    "timing disabled",
+    "vector change",
+    "iff",
+    "dynamic repeat",
+    "mixed delay",
+    "workers",
+    "prefix NBA",
+    "malformed edge",
+    "four-state"
+  ],
+  "race_control": "finish before another ready process returned host status 5",
+  "mutation": "Changed repeat threshold seven to six, trial 0 sample 27 failed with 3 expected 2",
+  "adapter_tests": 10,
+  "coverage": {
+    "compiler_scope": "Clang 19 -O0 cpp_codegen.cpp, directed and negative models including malformed, race and four-state controls",
+    "lines": [
+      1550,
+      7329
+    ],
+    "branches": [
+      1130,
+      8152
+    ],
+    "split_initial_waits": {
+      "lines": [
+        62,
+        65
+      ],
+      "branches": [
+        50,
+        74
+      ]
+    },
+    "adapter_scope": "coverage.py --branch velosim_backend.py, velosim_contracts suite",
+    "statements": [
+      111,
+      119
+    ],
+    "adapter_branches": [
+      42,
+      46
+    ]
+  },
+  "ctest": {
+    "passed": 7,
+    "failed": 0,
+    "seconds": 65.33,
+    "selection": "^compiler_(codegen|initial_edges|child_delays|oscillators|sva_actions|countbits_four|timescale)$"
+  }
+}

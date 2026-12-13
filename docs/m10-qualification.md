@@ -864,3 +864,39 @@ Nine tests passed. Coverage was 109/117 statements and 40/44 branches
 in velosim_backend.py. A scratch mutation bypassing the missing-tool
 condition failed four checks. Tests include invalid output, nonzero
 exit, timeout and missing executable. No general input fuzzing ran.
+
+## Initial waits on scalar signals
+
+VSIM-M10-QUAL-058 covers straight-line initial processes in the
+single-thread two-state executable backend. Each direct wait becomes a
+guarded sequential segment. The instance owns a program counter and a
+repeat counter. Sample all edge guards before dispatch, then advance
+only the ready segment and use the design's normal NBA commit. This
+avoids consuming a coincident transition twice. The host sees a pending
+peer if normal finish cuts off a later ready process. That is an
+inconclusive result. No wait polling is inserted between model deadlines.
+
+Run compiler_initial_edges via CTest. The linked binary trace matches
+Icarus 12.0 with -g2012 on the same wait.sv, ignoring Icarus's separate
+finish notice at 16. The public-port oracle in the test drives 32 fresh
+models with 256 samples per model using mt19937 seed 2238. The first
+sample raises both clocks, and each sample is evaluated twice. Reject
+a dynamic repeat, a vector change wait, an iff condition, disabled timing,
+workers, an initial NBA preceding the wait and a delay after suspension.
+The adapter passes explicit timing options for wrapper-driven models.
+Regenerate the adapter entry point before focused driver replay.
+
+For a mutation, replace the generated comparison ++_wait_n0 < 7ULL
+with ++_wait_n0 < 6ULL in a scratch copy of the ports header. Rebuild
+ports.cpp with that include directory first. The oracle rejected trial
+0 sample 27. For the race control, drive two initial processes waiting
+on posedge clk with $finish followed by $stop in source order through
+upstream_host.cpp with VS_TIMING_LOOP and VS_SELF_DRIVEN zero,
+VS_SIM_TIME 1100 and VS_MULT 1. The host returned 5. A malformed posedge
+without an operand failed parsing. Four-state ports.sv still failed at
+event_control and receives no credit.
+
+This is not a general coroutine implementation. Mixed delay and edge
+continuations, dynamic wait lists, named events, nested procedural
+control flow and four-state edges remain open. Avoid inferring any
+full-suite change from this directed evidence.

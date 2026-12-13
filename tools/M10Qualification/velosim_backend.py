@@ -116,8 +116,11 @@ def install(namespace):
             self_driven = "--binary" in options
             if self_driven and timed:
                 self.unsupported("conflicting binary and wrapper schedules")
-            if self_driven or timed:
-                flags.append("--no-timing" if "--no-timing" in options else "--timing")
+            # A wrapper-driven model can suspend on input edges too.
+            if "--no-timing" in options:
+                flags.append("--no-timing")
+            elif self_driven or timed or "--timing" in options:
+                flags.append("--timing")
             if not any("TEST_DUMPFILE=" in arg for arg in flags):
                 flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
             out = Path(self.obj_dir, f"build{len(self.events)}")

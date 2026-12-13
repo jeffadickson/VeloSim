@@ -726,3 +726,19 @@ probes. Keep focused driver selection available. Trace to prepare and
 require_gate_dependencies in velosim_backend.py, test_gate_dependencies,
 python2238j.json and m10-qualification.md.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-058
+STATUS: Draft
+TITLE: Single-thread two-state initial process edge waits
+STATEMENT: >>>
+An executable initial process with a finite straight-line sequence of
+direct scalar waits shall resume on the requested change, rising edge
+or falling edge. Evaluate eligibility before dispatch so a newly armed
+wait cannot consume the same sample. Retain process-local progress across
+evaluations and repeated waits, with design nonblocking assignments
+committed after dispatch. Honor explicit timing options with a wrapper
+host. Report preempted ready peers to the qualification oracle.
+Trace to split_initial_waits, gen_item, assemble, compiler_initial_edges,
+test_wrapper_timing_flags and verification/m10/initial-edges.json.
+<<<

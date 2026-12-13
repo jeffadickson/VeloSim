@@ -222,6 +222,11 @@ struct Item {
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
     std::vector<std::pair<int, bool>> edge_use;
+    // Straight-line initial segments share one process counter per instance.
+    int wait_process = -1;
+    size_t wait_stage = 0;
+    uint64_t wait_count = 1;
+    std::vector<Node*> segment;
 };
 
 struct PartInfo {
@@ -1402,6 +1407,78 @@ protected:
         level = true;
     }
 
+    int wait_processes_ = 0;
+    bool wait_prefix_ = false;
+
+    // Lower a finite chain of direct waits to guarded edge processes. The
+    // trigger vector is sampled before any segment changes the program counter.
+    bool split_initial_waits(Item& initial, Node* scope) {
+        if (!initial.body || opts_.four_state || !compat() || !opts_.require_executable_timing)
+            return false;
+        std::vector<Node*> statements;
+        if (initial.body->object_type() == OT::Begin && lst(initial.body, "Variables").empty()) {
+            auto body = lst(initial.body, "Stmts");
+            statements.assign(body.begin(), body.end());
+        } else statements.push_back(initial.body);
+
+        Item* current = &initial;
+        size_t stage = 0;
+        for (Node* stmt : statements) {
+            if (!stmt) continue;
+            const bool repeat = stmt->object_type() == OT::Repeat;
+            Node* control = repeat ? ref1(stmt, "VpiStmt") : stmt;
+            if (!control || control->object_type() != OT::EventControl) {
+                current->segment.push_back(stmt);
+                continue;
+            }
+            if (!opts_.allow_delays || opts_.threads != 1 || vpi()) {
+                unsupported(control, "initial edge wait requires single-thread timing without VPI");
+                return true;
+            }
+            auto seq = std::make_unique<Item>();
+            seq->lscope = seq->rscope = scope;
+            seq->k = IK::Seq;
+            seq->body = control;
+            seq->wait_process = wait_processes_;
+            seq->wait_stage = stage++;
+            Node* action = ref1(control, "Stmt");
+            if (repeat) {
+                Node* count = ref1(stmt, "VpiCondition");
+                ConstVal cv;
+                if (count && count->object_type() == OT::Constant) cv = parse_const(count);
+                if (!cv.ok || cv.fill || !cv.w || cv.w > 64 || !cv.v() ||
+                    (cv.sgn && (cv.v() >> (cv.w - 1))) ||
+                    std::any_of(cv.b4.begin(), cv.b4.end(), [](uint64_t x) { return x != 0; }) ||
+                    (action && action->object_type() != OT::NullStmt)) {
+                    unsupported(control, "repeat wait requires a positive constant and empty action");
+                    return true;
+                }
+                seq->wait_count = cv.v();
+            }
+            Node* cond = ref1(control, "VpiCondition");
+            bool level = false;
+            Node* guard = nullptr;
+            collect_edges(cond, seq->edges, level, &guard);
+            if (cond && cond->object_type() == OT::RefObj) {
+                seq->edges = {{true, cond}, {false, cond}};
+            } else if (level || guard || seq->edges.size() != 1 ||
+                       !seq->edges.front().second || seq->edges.front().second->object_type() != OT::RefObj) {
+                unsupported(control, "initial wait requires one direct scalar edge");
+                return true;
+            }
+            if (action) seq->segment.push_back(action);
+            current = seq.get();
+            items_.push_back(std::move(seq));
+        }
+        if (!stage) {
+            initial.segment.clear();
+            return false;
+        }
+        initial.wait_process = wait_processes_++;
+        ++res_.stats.seq_procs;
+        return true;
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -1409,6 +1486,7 @@ protected:
             it->k = p->object_type() == OT::Initial ? IK::Initial : IK::Final;
             it->body = ref1(p, "Stmt");
             collect_block_vars(it->body, scope, false, nullptr);
+            if (it->k == IK::Initial) split_initial_waits(*it, scope);
             items_.push_back(std::move(it));
             return;
         }
@@ -5496,6 +5574,10 @@ protected:
                 return;
             }
             case OT::Assignment: {
+                if (wait_prefix_ && !s->get_field_bool("VpiBlocking")) {
+                    unsupported(s, "initial NBA before first edge wait requires a time-zero commit");
+                    return;
+                }
                 Node* lhs = ref1(s, "Lhs");
                 Node* rhs = ref1(s, "Rhs");
                 if (lhs && lhs->object_type() == OT::BitSelect && rhs && rhs->object_type() == OT::Operation) {
@@ -6362,6 +6444,20 @@ protected:
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
+                if (it.wait_process >= 0) {
+                    Sig* signal = resolve_ref(it.edges.front().second).sig;
+                    if (!signal || signal->w != 1 || signal->vkind) {
+                        unsupported(it.body, "initial wait requires a one-bit signal");
+                        break;
+                    }
+                    const auto id = std::to_string(it.wait_process);
+                    if (it.wait_count > 1)
+                        it.code += "    if (++_wait_n" + id + " < " + std::to_string(it.wait_count) +
+                                   "ULL) return;\n    _wait_n" + id + " = 0;\n";
+                    it.code += "    ++_wait_pc" + id + ";\n";
+                    for (auto* stmt : it.segment) gen_stmt(stmt, it.code, 2, false);
+                    break;
+                }
                 if (it.iff) {
                     SW gs = self(it.iff);
                     it.code += "      if (" + nz(gen(it.iff, std::max<uint32_t>(gs.w, 1), false), std::max<uint32_t>(gs.w, 1)) + ") {\n";
@@ -6376,7 +6472,11 @@ protected:
                 // gen_item already selected the instance's lexical scope.
                 // Share only the calendar, never the instance's storage.
                 if (opts_.require_executable_timing && compat()) {
-                    lower_startup(it);
+                    if (it.wait_process >= 0) {
+                        wait_prefix_ = true;
+                        for (auto* stmt : it.segment) gen_stmt(stmt, it.code, 2, false);
+                        wait_prefix_ = false;
+                    } else lower_startup(it);
                     break;
                 }
                 [[fallthrough]];
@@ -7289,6 +7389,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += " }\n    if (halt) { _finished = true;";
         if (compat()) o += " _ctx->gotFinish(true);";
         o += " throw ModelExit{}; }\n  }\n";
+        if (wait_processes_) o += "  bool _startup_peer_pending = false;\n";
+        for (int i = 0; i < wait_processes_; ++i)
+            o += "  uint64_t _wait_pc" + std::to_string(i) + " = 0, _wait_n" + std::to_string(i) + " = 0;\n";
         o += sva_decl_;
         if (!sva_actions_.empty()) {
             // One reactive NBA batch after all design workers have finished.
@@ -7428,6 +7531,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                         t += pos ? "(c" + std::to_string(id) + " && !prev_e" + K + "_" + std::to_string(id) + ")"
                                  : "(!c" + std::to_string(id) + " && prev_e" + K + "_" + std::to_string(id) + ")";
                     }
+                    if (it.wait_process >= 0)
+                        t = "_wait_pc" + std::to_string(it.wait_process) + " == " +
+                            std::to_string(it.wait_stage) + "ULL && (" + t + ")";
                     o += "      const bool t" + std::to_string(j) + " = " + (t.empty() ? "false" : t) + ";\n";
                     any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
                     run.emplace_back(j, seq_id[ii]);
@@ -7435,7 +7541,18 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 }
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
                 o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap" + K + "();\n";
-                for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
+                // A finish that unwinds before another ready process runs is
+                // inconclusive for the qualification host, even on a later edge.
+                if (wait_processes_) {
+                    o += "      unsigned ready = 0";
+                    for (const auto& pair : run) o += " + t" + std::to_string(pair.first);
+                    o += ";\n";
+                }
+                for (auto& [lj, sq] : run) {
+                    o += "      if (t" + std::to_string(lj) + ") { ";
+                    if (wait_processes_) o += "_startup_peer_pending = --ready != 0; ";
+                    o += "seq" + std::to_string(sq) + "(); }\n";
+                }
                 o += "      commit" + K + "();\n      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
