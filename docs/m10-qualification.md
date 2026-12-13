@@ -977,3 +977,12 @@ Only gain was t_reloop_local (86.700 s native, completion marker only).
 t_gate_chained compiled in 33.110 s and failed the stats check. t_stream3
 compiled in 24.559 s and stopped at line 101. No native timeouts or
 raw losses. Both timing wait outputs reconfirmed.
+
+## Gate R
+
+See verification/m10/python2238r.{json,csv}. All 2,238 driver ID/hash
+pairs matched Q. Clean t/ diff. 868 raw successes (60 without simulation),
+1,369 failures and one skip in 1,560 seconds. Zero promoted. Only gains
+were t_stream2 and t_stream3. At cycle 99 both emitted CRC c77bb9b3784ea091
+and sums 0da01049b480c38a and 0000000000000000 respectively. Both timing
+wait outputs reconfirmed. t_reloop_local compiled in 46.761 seconds.
