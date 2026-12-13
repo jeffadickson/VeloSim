@@ -504,3 +504,15 @@ incompatible result dimensions. Trace to VFE-M10-INDEX-012,
 emit_array_call in cpp_codegen.cpp, function_row.sv, patterns.cmake,
 function_row_clock.sv, function_row_fuzz.cpp and verification/m10/fixed-results.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-041
+STATUS: Draft
+TITLE: Indexed fixed array replacement
+STATEMENT: >>>
+For a complete fixed array pattern assignment, evaluate elements before
+replacing the destination. Preserve declaration order for ascending
+and descending bounds, default fill and packed element sizing. Reject
+duplicate indices. Trace to VFE-M10-INDEX-013, cpp_codegen.cpp,
+indexed_pattern.sv, patterns.cmake and verification/m10/indexed-patterns.json.
+<<<

@@ -4804,23 +4804,41 @@ protected:
                 if (rhs && rhs->object_type() == OT::Operation &&
                     (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                     auto ops = lst(rhs, "Operands");
+                    // Evaluate the complete RHS before replacing any element.
+                    // A swap or permutation can read the same array on the RHS.
+                    if (ops.size() != static_cast<size_t>(la->depth)) {
+                        unsupported(rhs, "fixed array pattern length mismatch");
+                        cur_scope_ = save;
+                        return;
+                    }
                     if (cur_rw_) cur_rw_->writes.insert(la->id);
-                    for (size_t idx_i = 0; idx_i < ops.size() && static_cast<int64_t>(idx_i) < la->depth; ++idx_i) {
+                    // Literal-only patterns cannot alias or carry side effects.
+                    const bool stage = !std::all_of(ops.begin(), ops.end(), [](Node* item) {
+                        return item && item->object_type() == OT::Constant;
+                    });
+                    const std::string target = stage ? "  _next" : ac;
+                    if (stage) {
+                        o += I + "{ std::remove_cvref_t<decltype(" + ac + ")> _next";
+                        if (la->depth > 65536) o += "(" + std::to_string(la->depth) + ")";
+                        o += ";\n";
+                    }
+                    for (size_t idx_i = 0; idx_i < ops.size(); ++idx_i) {
                         // items run left to right in declared order: `a[3:0] = '{w,x,y,z}` puts w in a[3] (storage slot 3)
                         const std::string slot = std::to_string(la->left >= la->right && la->left != la->right
                                                                     ? la->depth - 1 - static_cast<int64_t>(idx_i)
                                                                     : static_cast<int64_t>(idx_i));
                         if (la->elem_is_str) {
-                            o += I + ac + "[" + slot + "] = " + gen_str_expr(ops[idx_i]) + ";\n";
+                            o += I + target + "[" + slot + "] = " + gen_str_expr(ops[idx_i]) + ";\n";
                         } else if (la->elem_cls) {
-                            o += I + ac + "[" + slot + "] = " + gen_cls_expr(ops[idx_i], la->elem_cls) + ";\n";
+                            o += I + target + "[" + slot + "] = " + gen_cls_expr(ops[idx_i], la->elem_cls) + ";\n";
                         } else {
                             SW rs = self(ops[idx_i]);
                             uint32_t W = std::max(la->ew, rs.w);
                             std::string ev = fit(gen(ops[idx_i], W, rs.s), W, false, la->ew);
-                            o += I + ac + "[" + slot + "] = " + (la->ew > 64 ? ev : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + ev + ")")) + ";\n";
+                            o += I + target + "[" + slot + "] = " + (la->ew > 64 ? ev : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + ev + ")")) + ";\n";
                         }
                     }
+                    if (stage) o += I + "  " + ac + " = std::move(_next); }\n";
                     cur_scope_ = save;
                     return;
                 }

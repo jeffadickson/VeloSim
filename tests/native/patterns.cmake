@@ -271,3 +271,23 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*row_domain.sv:8:[0-9]+ incompatible fixed array result")
   message(FATAL_ERROR "Expected fixed domain mismatch, received ${rc} [${err}]")
 endif()
+
+check_index_model(indexed_pattern [=[
+10203
+20 30
+30 20
+1 2 3
+]=])
+
+file(WRITE "${root}/duplicate_index.sv" [=[
+module t;
+  int d[1:2];
+  initial d = '{1:5,1:6};
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/duplicate_index" "${root}/duplicate_index.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_PATTERN_INDEX .*duplicate_index.sv:3 duplicate index")
+  message(FATAL_ERROR "Expected duplicate pattern index rejection, received ${rc} [${err}]")
+endif()
