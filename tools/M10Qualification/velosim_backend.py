@@ -1,0 +1,126 @@
+"""VeloSim two-state scenario for the pinned Verilator v5.050 Python driver."""
+import hashlib
+import json
+from pathlib import Path
+import shlex
+import time
+import traceback
+
+
+def install(namespace):
+    """Register a simulator in both the scheduler and its forkserver workers."""
+    namespace["All_Scenarios"]["velosim"] = ["simulator", "simulator_st"]
+    base = namespace["VlTest"]
+
+    class Simulator(base):
+        def _read(self):
+            self.events = []
+            self.trace_format = "vcd-c"
+            self.binary = None
+            self.phase = "driver"
+            try:
+                super()._read()
+            except Exception as exc:
+                traceback.print_exc()
+                self.errors = f"{type(exc).__name__}: {exc}"
+                self._ok = False
+
+        def _write_status(self):
+            row = dict(id=self.name, driver_sha256=digest(self.py_filename),
+                       seconds=round(time.time() - self._start_time, 3),
+                       events=self.events, phase=self.phase, error=self.errors,
+                       skip=self._skips, forced=self._force_pass,
+                       driver_ok=bool(self.ok), qualified=False)
+            Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
+            super()._write_status()
+
+        def step(self, phase, seconds, args, log, **checks):
+            # Let upstream own the PTY, exit checks and golden-file comparisons.
+            self.phase = phase
+            event = dict(phase=phase, argv=args, log=log, checks=checks)
+            self.events.append(event)
+            self.velosim_status = None
+            start = time.monotonic()
+            try:
+                self.run(cmd=[shlex.join(["timeout", "-k", "3", str(seconds), *args])],
+                         logfile=log, **checks)
+            finally:
+                event.update(status=self.velosim_status,
+                             seconds=round(time.monotonic() - start, 3))
+            if self.velosim_status not in ([1] if checks.get("fails") else [0]):
+                self.error(f"Unexpected {phase} status {self.velosim_status}")
+            self.phase = "driver"
+
+        def unsupported(self, reason):
+            self.phase = "unsupported"
+            self.error("VSIM-ADAPTER: " + reason)
+
+        def compile(self, **kwargs):
+            p = {**vars(self), **kwargs}
+            self.binary = None
+            if (not p["make_main"] or p["make_pli"] or not p["make_top_shell"]
+                    or p.get("make_flags") or p.get("timing_loop") or p.get("save_time")
+                    or p["sim_time"] != 1100 or p["main_time_multiplier"] != 1):
+                self.unsupported("custom host, PLI or timing")
+            if p.get("fails"):
+                self.unsupported("expected compilation error requires diagnostic mapping")
+            # input.vc also requests library rescanning and disabled timing checks.
+            # VeloSim lacks these controls. Record the gap, never certify these runs.
+            flags = []
+            for group in p["v_flags"] + p["v_flags2"] + p["v_other_filenames"]:
+                flags.extend(["+incdir+t"] if group == "-f input.vc" else shlex.split(group))
+            for arg in flags:
+                if not arg.startswith(("+incdir+", "+define+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
+                    self.unsupported("compile argument " + arg)
+            if not any("TEST_DUMPFILE=" in arg for arg in flags):
+                flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
+            out = Path(self.obj_dir, f"build{len(self.events)}")
+            out.mkdir()  # Refuse stale artifacts, including after a failed compile.
+            self.step("generate", 30, ["./velosim_cc", "--cc", "--verilator-compat",
+                      "--threads", "1", "--top", "t", "--Mdir", str(out),
+                      *flags, p["top_filename"]], self.compile_log_filename,
+                      expect_filename=p.get("expect_filename"))
+            binary = str(out / "Vt")
+            self.step("native", 90, ["clang++-19", "-std=c++20", "-O3", "-fvectorize",
+                      "-fslp-vectorize", "-pthread", "-I" + str(out), "upstream_host.cpp",
+                      "-o", binary], str(out / "native.log"))
+            self.binary = binary
+
+        def execute(self, **kwargs):
+            p = {**vars(self), **kwargs}
+            if not self.binary or p.get("use_libvpi") or p.get("run_env") or p.get("executable"):
+                self.unsupported("custom execution environment or missing binary")
+            flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
+            fails = p.get("fails", False)
+            check = p.get("check_finished", False)
+            self.step("simulate", 10, [self.binary, *flags], p.get("logfile", self.run_log_filename),
+                      check_finished=not fails if check is None else check,
+                      expect_filename=p.get("expect_filename"), fails=fails,
+                      aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
+
+    namespace["VlTest"] = Simulator
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def prepare():
+    """Create a sibling entry point without editing driver.py or any tests."""
+    if digest("driver.py") != "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73":
+        raise ValueError("expected v5.050 driver.py")
+    if digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00":
+        raise ValueError("unexpected defaults")
+    src = Path("driver.py").read_text()
+    for anchor, addition in [
+        ("if __name__ == '__main__':", "import velosim_backend\nvelosim_backend.install(globals())\n\n"),
+        ("        if entering:\n            print(\"driver: Leaving", "        self.velosim_status = status\n")]:
+        if src.count(anchor) != 1:
+            raise ValueError(anchor)
+        src = src.replace(anchor, addition + anchor)
+    with open("velosim_driver.py", "x") as dest:
+        dest.write(src)
+
+
+if __name__ == "__main__":
+    prepare()

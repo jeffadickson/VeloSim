@@ -1,0 +1,139 @@
+"""Exercise registration, original contracts and deliberately corrupted evidence."""
+import json
+from pathlib import Path
+import random
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import velosim_backend as backend
+from velosim_results import classify, inventory, reconcile
+
+
+class Stub:
+    """Emulate only the upstream call boundary for deterministic fault injection."""
+    def __init__(self, directory):
+        self.obj_dir = directory
+        self.py_filename = "t/t_assoc.py"
+        self.name = "t_assoc"
+        self.make_main = self.make_top_shell = self.main_time_multiplier = 1
+        self.make_pli = self._force_pass = False
+        self.sim_time = 1100
+        self.v_flags = ["-f input.vc"]
+        self.v_flags2 = ["+define+TEST=2"]
+        self.v_other_filenames = []
+        self.all_run_flags = ["+seed=1"]
+        self.top_filename = "t/custom.v"
+        self.trace_filename = "trace.vcd"
+        self.compile_log_filename = "compile.log"
+        self.run_log_filename = "run.log"
+        self.errors = self._skips = None
+        self.ok = True
+        self._start_time = 0
+        self.rc = 0
+        self._read()
+
+    def _read(self):
+        pass
+
+    def _write_status(self):
+        pass
+
+    def error(self, message):
+        raise RuntimeError(message)
+
+    def run(self, **kwargs):
+        self.velosim_status = self.rc
+
+
+class Contracts(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        scope = dict(All_Scenarios={}, VlTest=Stub)
+        backend.install(scope)
+        self.assertEqual(scope["All_Scenarios"]["velosim"], ["simulator", "simulator_st"])
+        directory = self.root / "t_assoc"
+        directory.mkdir()
+        self.test = scope["VlTest"](str(directory))
+
+    def test_inventory(self):
+        self.assertEqual(len(inventory()), 2238)
+        with self.assertRaises(FileExistsError):
+            backend.prepare()
+        with patch.object(backend, "digest", return_value="wrong"), self.assertRaises(ValueError):
+            backend.prepare()
+
+    def test_contract(self):
+        t = self.test
+        t.compile()
+        t.execute(expect_filename="reference.out", check_finished=True)
+        t._write_status()
+        row, = reconcile({t.name: backend.digest(t.py_filename)}, self.root)
+        self.assertEqual(row["kind"], "driver-ok-golden")
+        self.assertFalse(row["qualified"])
+        gen, native, run = row["events"]
+        self.assertIn("+define+TEST=2", gen["argv"])
+        self.assertIn("t/custom.v", gen["argv"])
+        self.assertIn("+incdir+t", gen["argv"])
+        self.assertIn("-O3", native["argv"])
+        self.assertEqual(run["argv"], [native["argv"][-1], "+seed=1"])
+        self.assertEqual(run["checks"]["expect_filename"], "reference.out")
+        self.assertTrue(run["checks"]["check_finished"])
+        with self.assertRaises(RuntimeError):
+            t.compile(make_main=False)
+        with self.assertRaises(RuntimeError):
+            t.execute()
+
+    def test_rejected(self):
+        for options in (dict(v_flags2=["--ignored"]), dict(fails=True),
+                        dict(make_pli=True), dict(sim_time=10)):
+            with self.assertRaises(RuntimeError):
+                self.test.compile(**options)
+        Path(self.test.obj_dir, "build0").mkdir()
+        with self.assertRaises(FileExistsError):
+            self.test.compile()
+
+    def test_negative(self):
+        t = self.test
+        t.compile()
+        for t.rc in (0, 2, 3, 124, 137, 139):
+            with self.assertRaises(RuntimeError):
+                t.execute(fails=True)
+        t.rc = 1
+        t.execute(fails=True)
+        t._write_status()
+        row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
+        self.assertEqual(classify(row), "timeout-or-kill")
+        row["events"] = row["events"][-1:]
+        self.assertEqual(classify(row), "driver-ok-negative")
+        row["events"][0]["status"] = 0
+        self.assertEqual(classify(row), "unexpected-status")
+        row["forced"] = True
+        self.assertEqual(classify(row), "forced")
+
+    def test_provenance(self):
+        t = self.test
+        expected = {t.name: backend.digest(t.py_filename)}
+        def result():
+            row, = reconcile(expected, self.root)
+            return row["kind"]
+        self.assertEqual(result(), "missing")
+        t._write_status()
+        self.assertEqual(result(), "no-simulation")
+        with self.assertRaises(ValueError):
+            list(reconcile({}, self.root))
+        path = Path(t.obj_dir, "velosim.json")
+        data = json.loads(path.read_text())
+        for key, value in (("id", "other"), ("driver_sha256", ""), ("qualified", True)):
+            path.write_text(json.dumps({**data, key: value}))
+            self.assertEqual(result(), "invalid")
+        rng = random.Random(2238)
+        for _ in range(100):
+            path.write_bytes(rng.randbytes(rng.randrange(64)))
+            self.assertEqual(result(), "invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()

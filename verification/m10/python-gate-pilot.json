@@ -1,0 +1,36 @@
+{
+  "gate": 2238,
+  "compiler": "08e918b4add4f0a34f5cbc74799afa064fb02420",
+  "frontend": "cfafed7066fd3534fcd399896c9260d23ea6a380",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler_sha256": "1c0b1305dc1a5a90d6a3c10823003f895e1ad40b9e5f8ddc565057d8af81a4ce",
+  "mode": "two-state --verilator-compat --threads 1",
+  "pilot_only": true,
+  "initial_adapter_failure": "missing trace_format, corrected before four-driver pilot",
+  "raw_success": [
+    "t_assoc",
+    "t_mem_multidim",
+    "t_array_pattern_side_effect"
+  ],
+  "raw_failure": {
+    "t_assert_basic_fail": "$fatal t/t_assert_basic.v:77"
+  },
+  "qualified": 0,
+  "contracts": {
+    "passed": 5,
+    "random_bytes": {
+      "seed": 2238,
+      "cases": 100
+    },
+    "coverage": "coverage.py 7.18.0 run --branch velosim_contracts.py, report restricted to velosim_backend.py and velosim_results.py",
+    "lines": [
+      128,
+      155
+    ],
+    "branches": [
+      46,
+      62
+    ],
+    "mutation": "Replacing the velosim_status guard with if False caused Contracts.test_negative to fail. No compiler coverage measured here."
+  }
+}

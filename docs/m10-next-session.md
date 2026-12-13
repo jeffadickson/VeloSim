@@ -1,13 +1,17 @@
 # Continue M10
 
-Jeff clarified that the Verilator tests already in use are the working
-gate. Run the full pinned v5.050 inventory with @all. Track each of the
-758 current attempts through generation, compilation, linking and
-execution. Retain the other 3,310 driver dispositions and extend driver
-support. Keep directed tests separate. Do not wait for the remote r56
-files or infer a pass from a finish marker. The historical 1,112 remains
-a separate comparison target. Check for an active screen before starting
-another. Compare a validated screen-summary with release-5050.csv by ID.
+The gate is now the 2,238 original v5.050 Python simulator drivers.
+See [replay](m10-qualification.md#current-gate--2238-original-python-simulator-drivers).
+First check Ubuntu-24.04 /tmp/m10dev1212/python2238a/campaign.log,
+exit and active jobs. Do not overlap the first run or modify its inputs.
+After exit copy tools/M10Qualification/velosim_results.py into that
+run's test_regress and run python3 velosim_results.py there once.
+Reconcile against scheduler counts and compare original t/ file hashes.
+Publish the CSV and summary. Investigate t_array_compare (two arrays
+became constant zero) separately. Keep directed tests, the 758-source
+screen and the old 1,112 inventory separate.
+
+## Prior diagnostic screen
 
 Resume from [literal coordinates](../verification/m10/literal-coordinates.json)
 using 08e918b and frontend cfafed7. Verify both development tips and jobs

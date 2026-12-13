@@ -542,3 +542,15 @@ X and Z semantics and side effects in nonliteral coordinates. Trace to
 flat_index in cpp_codegen.cpp, compiler_tests.cpp, binary.cmake,
 checked_index.sv and verification/m10/literal-coordinates.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-044
+STATUS: Draft
+TITLE: Original simulator driver gate
+STATEMENT: >>>
+Run all 2,238 pinned v5.050 simulator and simulator_st drivers with
+their original Python checks. Preserve individual failures, skips and
+missing evidence. Never infer semantic credit from process exit alone.
+Trace to tools/M10Qualification/velosim_backend.py, velosim_results.py,
+velosim_contracts.py and verification/m10/python-gate-pilot.json.
+<<<

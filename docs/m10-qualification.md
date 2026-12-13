@@ -551,3 +551,55 @@ only observable is size, which starts at zero either way. Use a fresh
 Mdir for both simulators. Compare the three displayed rows before
 the reference finish line. Keep the differing uninitialized map sizes
 visible until another independent reference is available.
+
+## Current gate — 2,238 original Python simulator drivers
+
+VSIM-M10-QUAL-044 supersedes the 758-source diagnostic screen and the
+historical 1,112 target. Use the unmodified Verilator v5.050 archive at
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Reproduce on Linux from
+the VeloSim root with absolute paths to that extracted tree, the built
+velosim_cc executable and a new run directory in UPSTREAM, CC_PATH and RUN.
+Requires Python 3.12 with distro and psutil, GNU timeout, Clang 19 and
+/usr/bin/verilator_bin (installed 5.020 for framework capability probes).
+No Verilator simulation is substituted. Do not reuse output directories.
+
+```bash
+set -eu
+q=tools/M10Qualification
+test -d "$q" && test -d "$UPSTREAM/test_regress" && test -x "$CC_PATH" || exit 2
+test -d "$(dirname "$RUN")" && test ! -e "$RUN" || exit 2
+cp -a "$UPSTREAM" "$RUN"
+test -d "$RUN/test_regress"
+cp "$q"/velosim_{backend,results,contracts}.py "$q/upstream_host.cpp" "$RUN/test_regress/"
+cp "$CC_PATH" "$RUN/test_regress/velosim_cc"
+cd "$RUN/test_regress"
+python3 velosim_backend.py
+python3 velosim_contracts.py
+export VERILATOR_BIN=/usr/bin/verilator_bin
+ulimit -c 0
+rc=0
+timeout -k 15 28800 python3 -u velosim_driver.py --velosim -j 7 >../campaign.log 2>&1 || rc=$?
+echo "$rc" >../exit
+python3 velosim_results.py >../summary.json
+exit "$rc"
+```
+
+The adapter writes a sibling driver with two insertions, scenario
+registration and observation of the command status. Upstream performs
+selection, scheduling, script execution, exit checks, golden comparisons
+and final verdicts. Never invoke the generated sibling for other scenarios.
+Each build gets a new directory. Generation, native build and simulation
+limits are 30, 90 and 10 seconds with a three-second escalation.
+Per-driver velosim.json includes arguments, checks, elapsed seconds and
+observed statuses. Keep raw logs and JSONL outside Git. Reconcile the
+CSV with the scheduler and original sources before publishing results.
+
+A raw success is provisional. Upstream check_finished defaults to false.
+The native host requires finish and checks abortion but cannot validate
+all language constructs. Expected simulation failures require status 1.
+Custom timing, PLI and expected compiler diagnostics remain unsupported.
+The adapter translates the include directory in input.vc and lacks
+library rescanning, library extension and timing-check controls. The
+two-state host drives t directly. Verilator-only options do not apply to
+this scenario. Report unsupported contracts, skips and missing evidence
+within the fixed denominator. Four-state and performance checks are separate.
