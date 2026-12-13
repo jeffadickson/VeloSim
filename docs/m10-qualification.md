@@ -621,3 +621,31 @@ velosim_backend.py and velosim_results.py. These measurements exclude
 the original Python framework and the generated C++.
 The new guard was verified by focused replay and a scan of all C
 simulation successes. There is no fourth full campaign in these results.
+
+## Timing host focused replay (VSIM-M10-QUAL-052)
+
+Follow the v5.050 setup above with a fresh run directory. Copy
+host_contracts.py alongside upstream_host.cpp. In test_regress after
+preparation, run python3 host_contracts.py and python3 velosim_contracts.py.
+Use the Gate D CSV absolute path in D_CSV and run in Bash
+
+```bash
+test -f "$D_CSV" && test -f velosim_driver.py || exit 1
+mapfile -t ids < <(awk -F, '$2=="unsupported-failure" {print "t/"$1".py"}' "$D_CSV")
+test "${#ids[@]}" = 306 || exit 1
+python3 -u velosim_driver.py --velosim -j 6 "${ids[@]}" t/{t_class_name,t_dynarray_concat,t_inst_tree_inl0_pub1,t_EXAMPLE}.py
+```
+
+[Results](../verification/m10/timing-host.json) cover 310 drivers with
+four new provisional successes. Of 69 former adapter rejections now
+reaching generation, 54 fail generation and ten fail simulation.
+The remaining failure is the original Python diversity check in
+t_x_rand_scoped_is_random (one distinct string across five seeds).
+These counts do not replace Gate D. Clock scheduling follows the pinned
+driver's _make_main. This does not implement arbitrary delayed HDL,
+custom PLI hosts, random initialization or four-state scheduling.
+Measure Python with coverage run --branch velosim_contracts.py. For
+native coverage add -fprofile-instr-generate -fcoverage-mapping to the
+host test compiler command and keep each executable and profile separate.
+Merged LLVM data across preprocessor variants had mismatched functions
+and was discarded.

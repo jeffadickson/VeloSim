@@ -1,15 +1,51 @@
 // Diagnostic host for plain simulator drivers only. Mirror the default v5.050
-// clock schedule. No exit status or printed marker grants M10 credit.
+// fixed-step and event-driven schedules. No exit status or printed marker grants M10 credit.
 #include "Vt.h"
 #include <cstdio>
+
+// Standalone screening callers retain the original defaults.
+#ifndef VS_TIMING_LOOP
+#define VS_TIMING_LOOP 0
+#define VS_SIM_TIME 1100ULL
+#define VS_MULT 1ULL
+#endif
 
 template<class Model>
 int exercise(Model& model, VerilatedContext& context) {
     if constexpr (requires { model.clk; }) model.clk = false;
     if constexpr (requires { model.fastclk; }) model.fastclk = false;
-    model.eval();
-    context.timeInc(10);
-    while (!context.gotFinish() && context.time() < 1100) {
+    constexpr auto limit = VS_SIM_TIME * VS_MULT;
+    if constexpr (VS_TIMING_LOOP) {
+        // v5.050 _make_main bounds clocked runs only. Unclocked runs
+        // drain model deadlines and remain subject to the wall timeout.
+        while (!context.gotFinish()) {
+            if constexpr (requires { model.clk; })
+                if (context.time() >= limit) break;
+            model.eval();
+            if (context.gotFinish()) break;
+            const bool pending = model.eventsPending();
+            auto next = pending ? model.nextTimeSlot() : ~0ULL;
+            if (pending && next <= context.time()) {
+                std::fputs("NONADVANCING_DEADLINE\n", stderr);
+                return 4;
+            }
+            if constexpr (requires { model.clk; }) {
+                // A coincident model deadline sees the new clock level.
+                const auto edge = (context.time() / VS_MULT + 1) * VS_MULT;
+                if (!pending || edge <= next) {
+                    next = edge;
+                    model.clk = !model.clk;
+                }
+            } else if (!pending) {
+                break;
+            }
+            context.time(next);
+        }
+    } else {
+        model.eval();
+        context.timeInc(10 * VS_MULT);
+    }
+    while (!VS_TIMING_LOOP && !context.gotFinish() && context.time() < limit) {
         for (unsigned phase = 0; phase < 5; ++phase) {
             bool edge = false;
             if constexpr (requires { model.fastclk; }) {
@@ -23,7 +59,7 @@ int exercise(Model& model, VerilatedContext& context) {
                 }
             }
             if (edge) model.eval();
-            context.timeInc(1);
+            context.timeInc(VS_MULT);
         }
     }
     if (!context.gotFinish()) {

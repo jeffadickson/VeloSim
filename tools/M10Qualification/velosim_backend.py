@@ -1,6 +1,7 @@
 """VeloSim two-state scenario for the pinned Verilator v5.050 Python driver."""
 import hashlib
 import json
+import math
 from pathlib import Path
 import shlex
 import time
@@ -68,9 +69,18 @@ def install(namespace):
             p = {**vars(self), **kwargs}
             self.binary = None
             if (not p["make_main"] or p["make_pli"] or not p["make_top_shell"]
-                    or p.get("make_flags") or p.get("timing_loop") or p.get("save_time")
-                    or p["sim_time"] != 1100 or p["main_time_multiplier"] != 1):
-                self.unsupported("custom host, PLI or timing")
+                    or p.get("make_flags") or p.get("save_time")):
+                self.unsupported("custom host or PLI")
+            timed = p.get("timing_loop", False)
+            limit, scale = p["sim_time"], p["main_time_multiplier"]
+            # Accept rounding noise from decimal unit ratios. Reserve room
+            # for ten startup ticks and the final five-phase step.
+            if (type(timed) is not bool or type(limit) is not int or limit <= 0
+                    or type(scale) not in (int, float) or not 0 < scale < 2**64
+                    or not math.isclose(round(scale), scale, rel_tol=1e-15)
+                    or max(10, limit + 5) * round(scale) >= 2**64):
+                self.unsupported("invalid host timing parameters")
+            scale = round(scale)
             if p.get("fails"):
                 self.unsupported("expected compilation error requires diagnostic mapping")
             # input.vc also requests library rescanning and disabled timing checks.
@@ -81,6 +91,8 @@ def install(namespace):
             for arg in flags:
                 if not arg.startswith(("+incdir+", "+define+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
                     self.unsupported("compile argument " + arg)
+            if timed:
+                flags.append("--timing")
             if not any("TEST_DUMPFILE=" in arg for arg in flags):
                 flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
             out = Path(self.obj_dir, f"build{len(self.events)}")
@@ -94,7 +106,9 @@ def install(namespace):
             # Keep compiler scratch files inside this invocation's fresh build.
             self.step("native", 90, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
-                      "-fslp-vectorize", "-pthread", "-I" + str(out), "upstream_host.cpp",
+                      "-fslp-vectorize", "-pthread", "-I" + str(out),
+                      f"-DVS_TIMING_LOOP={int(timed)}", f"-DVS_SIM_TIME={limit}ULL",
+                      f"-DVS_MULT={scale}ULL", "upstream_host.cpp",
                       "-o", binary], str(out / "native.log"))
             self.binary = binary
 

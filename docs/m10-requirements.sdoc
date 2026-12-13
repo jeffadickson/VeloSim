@@ -639,3 +639,16 @@ row lengths and use runtime outer extents. Trace to VFE-M10-INDEX-015,
 sequence_type, sequence_value, sequence_pattern, nested_sequences.cmake
 and verification/m10/nested-sequences.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-052
+STATUS: Draft
+TITLE: Two-state Python driver host timing
+STATEMENT: >>>
+Implement the v5.050 fixed-step and timing_loop schedules for positive
+integer time limits and integral clock multipliers. Combine coincident
+deadlines and clock changes before evaluation. Reject invalid parameters,
+nonadvancing deadlines and exhaustion without finish. Trace to
+velosim_backend.py, upstream_host.cpp, velosim_contracts.py,
+host_contracts.py and verification/m10/timing-host.json.
+<<<

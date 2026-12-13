@@ -89,9 +89,18 @@ class Contracts(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             t.execute()
 
+    def test_timing_contract(self):
+        self.test.compile(timing_loop=True, sim_time=2100, main_time_multiplier=1e-6 / 1e-9)
+        gen, native = self.test.events
+        self.assertIn("--timing", gen["argv"])
+        for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
+            self.assertIn(flag, native["argv"])
+
     def test_rejected(self):
         for options in (dict(v_flags2=["--ignored"]), dict(fails=True),
-                        dict(make_pli=True), dict(sim_time=10)):
+                        dict(make_pli=True), dict(sim_time=0), dict(sim_time=True),
+                        dict(main_time_multiplier=0.25), dict(main_time_multiplier=float("nan")),
+                        dict(sim_time=2**63, main_time_multiplier=2), dict(timing_loop="no")):
             with self.assertRaises(RuntimeError):
                 self.test.compile(**options)
         Path(self.test.obj_dir, "build0").mkdir()

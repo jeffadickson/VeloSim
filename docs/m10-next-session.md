@@ -1,5 +1,14 @@
 # Continue M10
 
+## Timing adapter checkpoint
+
+See [310-driver replay](../verification/m10/timing-host.json).
+Gate D remains the full baseline. The timing host reduced focused adapter
+rejections from 306 to 237. Inspect the 54 newly reached generation
+failures and the seed diversity failure under Ubuntu-24.04
+/tmp/m10dev1212/timinghost03/test_regress. Check for active jobs before
+a new full campaign. No frontend change required for host scheduling.
+
 ## Current baseline — Gate D completed
 
 Use [Gate D](../verification/m10/python2238d.json) and the matching CSV.
