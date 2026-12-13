@@ -578,3 +578,15 @@ before emission. Keep explicit selection available and independent of
 model class naming. Trace to main.cpp, root_selection.cmake,
 velosim_backend.py and verification/m10/root-selection.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-047
+STATUS: Draft
+TITLE: Checked class instance access
+STATEMENT: >>>
+A null instance dereference or shallow copy from a null source must
+stop the model, record failure and report the source location before
+any subsequent success marker. Preserve static access and handle
+comparisons. Trace to checked_instance in cpp_codegen.cpp,
+tests/native/class_handle.cmake and verification/m10/null-handles.json.
+<<<

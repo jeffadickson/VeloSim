@@ -2036,6 +2036,18 @@ protected:
         return r;
     }
 
+    // Apply the check at use, not when evaluating a handle for assignment,
+    // comparison or a static member. Synthetic paths may inherit a location.
+    std::string checked_instance(Node* n, const std::string& handle) {
+        Node* loc = n;
+        for (unsigned depth = 0; loc && depth < 64 && (!loc->line_no || loc->file.empty()); ++depth)
+            loc = loc->parent;
+        if (!loc || !loc->line_no || loc->file.empty()) loc = top_node_;
+        return std::string(cur_cls_ ? "_g_top->" : "") + "_checked_instance(" + handle +
+               ", \"" + cstr(loc ? loc->file : "<unknown>") + "\", " +
+               std::to_string(loc ? loc->line_no : 0) + ")";
+    }
+
     ClsAccess resolve_cls_hier(Node* n) {
         ClsAccess out;
         auto elems = path_elems(n);
@@ -2105,7 +2117,8 @@ protected:
             std::string fn = elems[i]->name();
             if (Sig* f = c->find_field(fn)) {
                 if (i == 1 && is_super) acc = c->cpp + "::" + f->cpp;
-                else acc = "(" + acc + ")->" + f->cpp;
+                else if (f->static_prop) acc = f->cpp;
+                else acc = checked_instance(n, acc) + "->" + f->cpp;
                 if (i + 1 == elems.size()) {
                     out.ok = true;
                     out.expr = acc;
@@ -2126,7 +2139,7 @@ protected:
             } else if (Arr* af = c->find_arr_field(fn)) {
                 if (i + 1 == elems.size()) {
                     out.ok = true;
-                    out.expr = (i == 1 && is_super) ? (c->cpp + "::" + af->cpp) : ("(" + acc + ")->" + af->cpp);
+                    out.expr = (i == 1 && is_super) ? (c->cpp + "::" + af->cpp) : (af->static_prop ? af->cpp : checked_instance(n, acc) + "->" + af->cpp);
                     out.field_arr = af;
                     return out;
                 }
@@ -2134,7 +2147,7 @@ protected:
             } else if (Fn* m = c->find_method(fn); m && i + 1 == elems.size()) {
                 out.ok = true;
                 out.zero_method = m;
-                out.expr = (i == 1 && is_super) ? (c->cpp + "::" + m->cpp + "()") : ("(" + acc + ")->" + m->cpp + "()");
+                out.expr = (i == 1 && is_super) ? (c->cpp + "::" + m->cpp + "()") : (m->is_static ? c->cpp + "::" + m->cpp + "()" : checked_instance(n, acc) + "->" + m->cpp + "()");
                 return out;
             } else {
                 uint64_t pval = 0;
@@ -2329,7 +2342,7 @@ protected:
                     Cls* sc = expected_cls ? expected_cls : infer_cls(args[0]);
                     if (sc) {
                         std::string src = gen_cls_expr(args[0], sc);
-                        return "[&]{ auto _s = (" + src + "); return _s ? std::make_shared<" + sc->cpp + ">(*_s) : std::shared_ptr<" + sc->cpp + ">{}; }()";
+                        return "std::make_shared<" + sc->cpp + ">(*" + checked_instance(n, src) + ")";
                     }
                 }
                 if (Fn* f = resolve_fn(n)) {
@@ -2520,7 +2533,8 @@ protected:
             }
             std::string call;
             if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
-            else call = "(" + gen_cls_expr(pfx) + ")->" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
+            else if (m && m->is_static) call = pc->cpp + "::" + m->cpp + "(";
+            else call = checked_instance(n, gen_cls_expr(pfx)) + "->" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             if (m) {
                 bool m_out = false;
                 for (int d : m->param_dirs) if (d != 1) m_out = true;
@@ -6681,6 +6695,17 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "\n";
         o += "struct " + cls + " {\n";
         o += "  static inline " + cls + "* _g_top = nullptr;\n";
+        // Preserve the handle's lifetime for the enclosing full expression.
+        // Route a failed dereference through normal model termination.
+        if (any_oop_) {
+            o += "  template<class H> const H& _checked_instance(const H& h, const char* file, unsigned line) {\n"
+                 "    if (!h) {\n"
+                 "      std::fprintf(stderr, \"%%Error: %s:%u: Null pointer dereferenced\\nAborting...\\n\", file, line);\n"
+                 "      _record_task(true, true);\n"
+                 "    }\n"
+                 "    return h;\n"
+                 "  }\n";
+        }
         o += "  using Nba = vsim_rt::Nba;\n";
         o += "  static inline int64_t vsim_sext(uint64_t v, unsigned w) { return vsim_rt::vsim_sext_c(v, w); }\n";
         o += "  static inline uint64_t vsim_shl(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a << s); }\n";

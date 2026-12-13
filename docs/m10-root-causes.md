@@ -232,3 +232,12 @@ failures and 70 driver failures include file checks and missing
 external tools. These categories identify the observed stage, not a
 unique compiler cause. Of 125 skips, 123 lacked a solver, one lacked
 jq and one requested a Clang fix. See python2238a.csv for IDs.
+
+## Null instance access
+
+C++ instance access lacked a null guard, and copy construction returned
+an empty handle on a null source. Both negative driver contracts now
+match their original golden files on the focused two-state build.
+[Evidence](../verification/m10/null-handles.json). The distinct null
+struct and interface trigger failures remain open. Gate B predates this
+change. Do not add replay successes to its total.
