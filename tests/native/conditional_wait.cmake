@@ -40,16 +40,19 @@ endif()
 
 # Dynamic suspension needs a different continuation than the static calendar.
 function(reject name body)
-  file(WRITE "${root}/${name}.sv" "module t; bit a; initial begin ${body} end endmodule\n")
+  file(WRITE "${root}/${name}.sv" "module t; bit a; bit flags[2]; int i; initial begin ${body} end endmodule\n")
   execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")
   endif()
 endfunction()
-reject(delay "wait(a); #1 $finish;")
+reject(zero "wait(a); #0 $finish;")
+reject(variable "wait(a); #(a) $finish;")
 reject(nested "if(a) wait(!a) $finish;")
 reject(effect "wait($urandom()) $finish;")
+reject(index_effect "wait(flags[i++]) $finish;")
+reject(compound_effect "wait((a = 1)) $finish;")
 
 # Each wait must release at the first matching change. Vary the gap
 # and alternate active and NBA updates without changing the time oracle.

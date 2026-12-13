@@ -819,3 +819,18 @@ verification/m10/conditional-wait.json. Trace to VFE-M10-WAIT-022,
 lower_startup, wait_members, startup_members and compiler_conditional_wait.
 Keep the historical failure record separate from the new measurements.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-064
+STATUS: Draft
+TITLE: Indexed wait predicates and relative wake deadlines
+STATEMENT: >>>
+In straight-line two-state initial processes, a pure indexed predicate
+shall observe the selected value on re-evaluation. Start each following
+positive literal delay when control reaches it. Preserve the deadline
+across host evaluations and report skipped or overflowing deadlines.
+Reject assignments and increment or decrement operations in predicates.
+Trace to wait_predicate, lower_startup, wait_members and startup_members
+in cpp_codegen.cpp, compiler_relative_wait, compiler_conditional_wait
+and verification/m10/relative-wait.json.
+<<<

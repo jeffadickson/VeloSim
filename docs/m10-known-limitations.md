@@ -4,7 +4,9 @@ Conditional waits require frontend 5434d8d or newer and fresh elaboration.
 Earlier graphs can omit the entire wait and controlled statement. The
 two-state startup path handles finite straight-line conditional waits.
 Periodic clocks combined with this path, suspension inside control flow,
-delays following a wait and mixed fork controls remain unsupported. This
+zero or variable delays following a wait and mixed fork controls remain
+unsupported. Positive literal delays are relative to the wake time.
+Assignments and increment or decrement in predicates are rejected. This
 does not establish general event-region or four-state conformance.
 
 The checked coordinate contract requires frontend cfafed7 or newer.

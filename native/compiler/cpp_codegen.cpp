@@ -6666,7 +6666,11 @@ protected:
 
     // A finite initial continuation advances monotonically. A blocked
     // predicate must not consume its statement or restart earlier stages.
-    struct WaitStage { Node* node; std::string predicate, body; };
+    struct WaitStage {
+        Node* node;
+        std::string predicate, body;
+        uint64_t delay = 0; // Positive precision ticks for a timed continuation.
+    };
     std::vector<std::vector<WaitStage>> conditional_;
 
     bool wait_predicate(Node* n) {
@@ -6674,10 +6678,20 @@ protected:
         switch (n->object_type()) {
             case OT::Constant:
             case OT::RefObj: return true;
-            case OT::Operation:
+            case OT::BitSelect: {
+                const Ref base = base_of(n);
+                return (base.sig || base.arr) && wait_predicate(ref1(n, "VpiIndex"));
+            }
+            case OT::Operation: {
+                // Polling a predicate must not perform a write, including
+                // one hidden in a select index or a nested expression.
+                const auto op = n->get_field_int("VpiOpType");
+                if (op == V::VpiAssignmentOp || op == V::VpiPostIncOp || op == V::VpiPostDecOp ||
+                    op == V::VpiPreIncOp || op == V::VpiPreDecOp) return false;
                 for (auto* operand : lst(n, "Operands"))
                     if (!wait_predicate(operand)) return false;
                 return true;
+            }
             case OT::MethodFuncCall:
                 return n->name() == "size" && lst(n, "Tf_call_args").empty() &&
                        wait_predicate(ref1(n, "Prefix"));
@@ -6686,23 +6700,42 @@ protected:
     }
 
     std::string wait_members() const {
-        std::string code, calls;
+        std::string code, calls, minimum;
         for (size_t i = 0; i < conditional_.size(); ++i) {
             const auto id = std::to_string(i);
             const auto pc = "_condition_pc" + id;
+            const auto due = "_condition_due" + id;
+            if (std::any_of(conditional_[i].begin(), conditional_[i].end(),
+                            [](const WaitStage& s) { return s.delay != 0; })) {
+                code += "  uint64_t " + due + " = ~0ULL;\n";
+                minimum += "    if (" + due + " < next) next = " + due + ";\n";
+            }
             code += "  unsigned " + pc + " = 0;\n  bool _resume_condition" + id +
                     "() {\n    bool advanced = false;\n";
             unsigned step = 0;
             for (const auto& stage : conditional_[i]) {
-                code += "    if (" + pc + " == " + std::to_string(++step) + ") {\n"
-                        "      if (!(" + stage.predicate + ")) return advanced;\n"
-                        "      ++" + pc + "; advanced = true;\n" + stage.body + "    }\n";
+                code += "    if (" + pc + " == " + std::to_string(++step) + ") {\n";
+                if (stage.delay) {
+                    // Arm exactly once on arrival, not at elaboration or on
+                    // subsequent polls. The all-ones tick is reserved.
+                    const auto ticks = std::to_string(stage.delay) + "ULL";
+                    code += "      if (" + due + " == ~0ULL) {\n"
+                            "        if (_ctx->time() >= ~0ULL - " + ticks + ") {\n"
+                            "          std::fputs(\"VSIM_WAIT_DEADLINE_OVERFLOW\\n\", stderr);\n"
+                            "          _record_task(true, true);\n        }\n"
+                            "        " + due + " = _ctx->time() + " + ticks + ";\n      }\n"
+                            "      if (_ctx->time() < " + due + ") return advanced;\n"
+                            "      " + due + " = ~0ULL;\n";
+                } else code += "      if (!(" + stage.predicate + ")) return advanced;\n";
+                code += "      ++" + pc + "; advanced = true;\n" + stage.body + "    }\n";
             }
             code += "    return advanced;\n  }\n";
             calls += "      if (_resume_condition" + id + "()) { progressed = true; eval_comb0(); }\n";
         }
         // Revisit earlier processes if a later one released them. Every
         // successful pass permanently consumes at least one wait.
+        code += "  uint64_t _next_condition_slot() const {\n    uint64_t next = _deadlines[_slot];\n" +
+                minimum + "    return next;\n  }\n";
         return code + "  bool _wake_conditions() {\n    bool any = false;\n"
                       "    eval_comb0();\n    for (;;) {\n      bool progressed = false;\n" +
                calls + "      if (!progressed) return any;\n      any = true;\n    }\n  }\n"
@@ -6716,11 +6749,7 @@ protected:
         std::vector<WaitStage>* stages = nullptr;
         bool saw_fork = false;
         auto append = [&](Node* stmt, bool child) {
-            if (stages && stmt && stmt->object_type() == OT::DelayControl) {
-                unsupported(stmt, "delay after conditional wait requires dynamic scheduling");
-                return;
-            }
-            while (stmt && stmt->object_type() == OT::DelayControl) {
+            while (!stages && stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
                 if (!advance_startup(stmt, slot)) {
                     unsupported(stmt, "nonliteral or overflowing procedural delay");
@@ -6755,8 +6784,19 @@ protected:
                 }
                 const auto width = self(condition).w;
                 stages->push_back({stmt, nz(gen(condition, width, false), width), {}});
-                gen_stmt(ref1(stmt, "VpiStmt"), stages->back().body, 3, false);
-            } else if (stages) {
+                stmt = ref1(stmt, "VpiStmt");
+            }
+            if (stages) {
+                while (stmt && stmt->object_type() == OT::DelayControl) {
+                    StartupSlot relative{};
+                    if (!advance_startup(stmt, relative) || !relative.first) {
+                        unsupported(stmt, "delay after wait requires a positive literal tick interval");
+                        cur_rw_ = process;
+                        return;
+                    }
+                    stages->push_back({stmt, {}, {}, relative.first});
+                    stmt = ref1(stmt, "Stmt");
+                }
                 gen_stmt(stmt, stages->back().body, 3, false);
             } else gen_stmt(stmt, body, 3, false);
             cur_rw_ = process;
@@ -6857,17 +6897,21 @@ protected:
             previous = key.first;
         }
         code += ", ~0ULL};\n";
-        if (oscillators_.empty())
-            code += "  bool eventsPending() const { return !_finished && _deadlines[_slot] != ~0ULL; }\n"
-                    "  uint64_t nextTimeSlot() const { return eventsPending() ? _deadlines[_slot] : ~0ULL; }\n";
         const bool waiting = !conditional_.empty();
+        if (oscillators_.empty()) {
+            const std::string next = waiting ? "_next_condition_slot()" : "_deadlines[_slot]";
+            code += "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n"
+                    "  uint64_t nextTimeSlot() const { return _finished ? ~0ULL : " + next + "; }\n";
+        }
         if (waiting) code += wait_members();
         code += "  void resume_initial() {\n    if (_finished) return;\n"
                 "    const auto due = _deadlines[_slot];\n";
         // Host pin changes may release a wait between deadlines, or when
         // every timed process is exhausted. No calendar slot is consumed.
         if (waiting)
-            code += "    if (due == ~0ULL || _ctx->time() < due) { _settle_conditions(); return; }\n";
+            code += "    if (_ctx->time() > _next_condition_slot()) {\n"
+                    "      std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); _record_task(true, true);\n    }\n"
+                    "    if (due == ~0ULL || _ctx->time() < due) { _settle_conditions(); return; }\n";
         else code += "    if (due == ~0ULL || _ctx->time() < due) return;\n";
         code += "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
