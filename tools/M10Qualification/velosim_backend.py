@@ -3,9 +3,28 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shlex
+import subprocess
 import time
 import traceback
+
+
+def require_gate_dependencies():
+    """Check the Z3 and jq probes used by the pinned gate before scheduling."""
+    missing = []
+    for program, option, pattern in (("z3", "--help", r"\busage\b"),
+                                     ("jq", "--version", r"jq-[0-9]+\.[0-9]+")):
+        try:
+            output = subprocess.check_output([program, option], timeout=5, text=True,
+                                             errors="replace", stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            output = ""
+        if not re.search(pattern, output, re.IGNORECASE):
+            missing.append(program)
+    if missing:
+        raise SystemExit("VSIM_INFRA_DEPENDENCY " + ", ".join(missing)
+                         + " unavailable in the full-gate process environment")
 
 
 def install(namespace):
@@ -146,6 +165,9 @@ def prepare():
         raise ValueError("unexpected defaults")
     src = Path("driver.py").read_text()
     for anchor, addition in [
+        ("    if not Arg_Tests:  # Run everything",
+         "    if not Arg_Tests and 'velosim' in Args.scenarios:\n"
+         "        velosim_backend.require_gate_dependencies()\n"),
         ("if __name__ == '__main__':", "import velosim_backend\nvelosim_backend.install(globals())\n\n"),
         ("        if entering:\n            print(\"driver: Leaving", "        self.velosim_status = status\n")]:
         if src.count(anchor) != 1:

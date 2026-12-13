@@ -837,3 +837,30 @@ This leaves clock edges created by reactive writes, full observed-region
 disable semantics, sampled-value functions inside actions and competing
 writers unqualified. Four-state concurrent actions remain outside this
 contract.
+
+## Gate J dependency incident and guard
+
+Gate J ran all 2,238 original IDs but skipped 123 for a missing solver
+and one for jq in addition to the clang skip. The Windows-held WSL
+launcher lacked the private tools directory in PATH and the local jq
+libraries in LD_LIBRARY_PATH. Compare replacement campaigns with I.
+Never treat this decline in observed failures as semantic progress.
+Gate K repeats the full selection in a fresh directory with the same
+binary and adapter as J. Its launcher explicitly probes Z3 4.8.12 and
+jq 1.7 before invoking Python. Keep K separate from first attempts.
+
+VSIM-M10-QUAL-057 inserts a dependency check in newly generated
+velosim_driver.py at the pinned scheduler's unfiltered selection point.
+Regenerate in a fresh copy with python3 velosim_backend.py. Both
+z3 --help and jq --version must run within five seconds with expected
+output. PATH=/usr/bin:/bin python3 velosim_driver.py --velosim -j 2
+on the original missing-tool environment returned 1 with both names
+before creating obj_velosim. The real probes passed after restoring
+the environment. This checks availability only, not solver semantics.
+
+Run coverage run --branch --source=velosim_backend -m unittest
+velosim_contracts in the prepared test_regress with distro available.
+Nine tests passed. Coverage was 109/117 statements and 40/44 branches
+in velosim_backend.py. A scratch mutation bypassing the missing-tool
+condition failed four checks. Tests include invalid output, nonzero
+exit, timeout and missing executable. No general input fuzzing ran.

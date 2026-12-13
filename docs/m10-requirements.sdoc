@@ -713,3 +713,16 @@ Trace to discover_sva_writes, gen_sva, _sva_react in cpp_codegen.cpp,
 compiler_sva_actions, t_assert_bang_in_seq, t_property_disable_iff_held
 and verification/m10/sva-actions.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-057
+STATUS: Draft
+TITLE: Full Python gate dependency checks
+STATEMENT: >>>
+Before the unfiltered VeloSim driver run schedules work, check that
+Z3 help and jq version probes succeed in the running process environment.
+Report VSIM_INFRA_DEPENDENCY for missing, nonresponsive or malformed
+probes. Keep focused driver selection available. Trace to prepare and
+require_gate_dependencies in velosim_backend.py, test_gate_dependencies,
+python2238j.json and m10-qualification.md.
+<<<

@@ -1,5 +1,16 @@
 # Continue M10
 
+## Gate K launched after a dependency failure in J
+
+Check Ubuntu-24.04 /tmp/m10dev1212/python2238k pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json. PID 1820479 began
+with verified Z3 and jq from tools2238/pkg/usr/bin and libraries in
+tools2238/pkg/usr/lib/x86_64-linux-gnu. Same compiler, frontend and
+adapter as J. Compare to I by ID and driver hash. Preserve J separately
+as infrastructure-affected (124 missing dependency skips). The new
+adapter preflight is for subsequent runs. No overlapping campaigns.
+Gate J launch instructions below are historical.
+
 Use the [failure-driven repair order](m10-repair-plan.md) and
 [per-driver queue](../verification/m10/repair-h.csv). Gate I is the
 latest full ledger. Use the focused results below separately.

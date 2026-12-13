@@ -58,6 +58,27 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_gate_dependencies(self):
+        # Both programs must actually run in the scheduler's environment.
+        for solver, jq, missing in [
+            ("Usage: z3", "jq-1.7", None),
+            ("", "jq-1.7", "z3"),
+            ("Usage: z3", "missing", "jq"),
+            ("broken", "jq-.", "z3, jq"),
+        ]:
+            with self.subTest(solver=solver, jq=jq), patch.object(
+                    backend.subprocess, "check_output", side_effect=[solver, jq]):
+                if missing:
+                    with self.assertRaisesRegex(SystemExit, "VSIM_INFRA_DEPENDENCY " + missing):
+                        backend.require_gate_dependencies()
+                else:
+                    backend.require_gate_dependencies()
+        for failure in [FileNotFoundError(), backend.subprocess.TimeoutExpired("z3", 5),
+                        backend.subprocess.CalledProcessError(1, "jq")]:
+            with patch.object(backend.subprocess, "check_output", side_effect=failure):
+                with self.assertRaisesRegex(SystemExit, "VSIM_INFRA_DEPENDENCY z3, jq"):
+                    backend.require_gate_dependencies()
+
     def test_inventory(self):
         self.assertEqual(len(inventory()), 2238)
         with self.assertRaises(FileExistsError):
