@@ -349,3 +349,15 @@ frontend build overlapped the tail of this campaign, so wall time and
 timeout counts should not be used for performance claims. A single
 status 5 rejected the t_mod_param_class_typedef7 finish race.
 No retry substitutions.
+
+## Gate G — parameterized class member types
+
+[Summary](../verification/m10/python2238g.json) and [ledger](../verification/m10/python2238g.csv)
+cover 2,238 first attempts in 62m50s. IDs and script hashes matched F.
+Of 818 raw successes, 759 ran simulations and 59 did not. None are
+certified. There were 1,419 failures and one skip, including three
+timeouts or kills among failures. No earlier success was lost. Twelve
+new provisional successes were previous generation or simulation failures.
+Two more recovered from a Clang crash and timeout (t_concat_string and
+t_reloop_local). No status 5 was observed. t_mod_param_class_typedef7
+now fails in elaboration. No retry credit.

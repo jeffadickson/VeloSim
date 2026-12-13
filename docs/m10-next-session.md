@@ -1,5 +1,10 @@
 # Continue M10
 
+## Gate G reconciled
+
+Use [Gate G](../verification/m10/python2238g.json) and the matching CSV
+as baseline. The following launch entries are historical.
+
 ## Gate G launched
 
 Read Ubuntu-24.04 /tmp/m10dev1212/python2238g first. Check pid, campaign.log,
