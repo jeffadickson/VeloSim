@@ -1,0 +1,69 @@
+{
+  "requirement": "VSIM-M10-QUAL-051",
+  "base": "294ed0039e076db5ffaa075d66ac531d1f2c3aa2",
+  "frontend": "cda67ed6e42d0104ef399dab41353abb2257ebc8",
+  "port_issue": "https://github.com/jeffadickson/velosim-frontend/issues/16",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler_sha256": "3c72abc417e7e909aae643a896330f9a17a5475971b40cc1646539a6b012617b",
+  "mode": "two-state --verilator-compat, Clang 19 release -O3 -march=native",
+  "before": "t_dynarray_concat had 16 mismatches and exited successfully. Stricter oracle rejected it. Separate probe saw $size=0 for three elements and an empty queue became one zero.",
+  "after": "t_dynarray_concat and t_class_name printed completion without mismatches and passed under VSIM_ORACLE. Directed test exercises empty, singleton, ragged and fixed rows, narrowing, outer extent changes and malformed fixed row.",
+  "native": "ctest -R '^compiler_(codegen|nested_sequences|display_scope|class_handle)$' -j2 passed 4/4. Frontend passed 112/112.",
+  "focused": {
+    "selection": "C driver IDs starting t_dynarray, t_queue, t_array_pattern plus t_class_name",
+    "command": "python3 -u velosim_driver.py --velosim -j 4 <IDs with t/ prefix and .py suffix from nested-sequences.csv>",
+    "drivers": 41,
+    "passed": 12,
+    "failed": 28,
+    "skipped": 1,
+    "wall_seconds": 74,
+    "gained_vs_raw_C": [],
+    "lost_vs_raw_C": []
+  },
+  "coverage": {
+    "tool": "Clang/LLVM 19 -O0 -fprofile-instr-generate -fcoverage-mapping, llvm-profdata merge -sparse, llvm-cov report -show-functions",
+    "scope": "t_dynarray_concat generation and nested_sequences.cmake including short row. Runtime template instantiations summed across the directed model only. [covered,total]",
+    "sequence_type": {
+      "lines": [
+        10,
+        10
+      ],
+      "branches": [
+        6,
+        6
+      ]
+    },
+    "sequence_value": {
+      "lines": [
+        19,
+        22
+      ],
+      "branches": [
+        11,
+        14
+      ]
+    },
+    "register_var": {
+      "lines": [
+        101,
+        200
+      ],
+      "branches": [
+        66,
+        232
+      ]
+    },
+    "sequence_pattern_instances": {
+      "lines": [
+        72,
+        87
+      ],
+      "branches": [
+        21,
+        28
+      ]
+    }
+  },
+  "mutation": "Removing separators in the generated runtime broke three directed output lines. Removing singleton-row preservation failed the frontend graph test.",
+  "limitations": "No new fuzz campaign. No four-state support for nested storage. Nested indexing and reassignment remain unsupported. The compatibility gate is separate."
+}

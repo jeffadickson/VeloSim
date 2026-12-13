@@ -500,6 +500,23 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
 inline std::string pattern_hex(const FmtArg& value) {
     return "'h" + fmt_digits(value, 'h', true, 0);
 }
+// Recurse on actual container storage, preserving empty and singleton
+// boundaries. The generator supplies the packed width of integral leaves.
+template<class T>
+std::string sequence_pattern(const T& value, uint32_t width) {
+    if constexpr (requires { value.begin(); }) {
+        std::string text = "'{";
+        bool first = true;
+        for (const auto& item : value) {
+            if (!first) text += ", ";
+            text += sequence_pattern(item, width);
+            first = false;
+        }
+        return text + "}";
+    } else {
+        return pattern_hex(FmtArg::u64(static_cast<uint64_t>(value), width, false));
+    }
+}
 inline std::string pattern_string(const std::string& value) {
     return "\"" + value + "\"";
 }

@@ -153,6 +153,9 @@ if(VELOSIM_BUILD_COMPILER)
         "-DMODE_FLAGS=$<$<STREQUAL:${contract},countbits_four>:--4state>"
         "-DCASE=${contract}" "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/model_contract.cmake")
     endforeach()
+    add_test(NAME compiler_nested_sequences COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/nested-sequences-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/nested_sequences.cmake")
     add_test(NAME compiler_display_scope COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/display-scope-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/display_scope.cmake")

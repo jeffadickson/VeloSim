@@ -1,5 +1,15 @@
 # Continue M10
 
+## Nested sequence checkpoint
+
+Use frontend cda67ed with the current simulator. Both previously false
+successes passed the corrected oracle in [focused testing](../verification/m10/nested-sequences.json).
+C# and Rust parity remains [issue 16](https://github.com/jeffadickson/velosim-frontend/issues/16).
+Check Ubuntu-24.04 /tmp/m10dev1212/python2238d for an active or completed
+campaign before scheduling more work. Keep replays separate. Next review
+the shared t_dynarray and queue failure families and timing rejections.
+Nested indexed access and four-state sequence support remain open.
+
 ## Post-C scope correction
 
 [Scope evidence](../verification/m10/display-scope.json) covers a

@@ -626,3 +626,16 @@ Trace to format_scope, resolve_fn and gen_fmt_list in cpp_codegen.cpp,
 FmtArg in velosim_verilated.hpp, tests/native/display_scope.cmake and
 verification/m10/display-scope.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-051
+STATUS: Draft
+TITLE: Shape-preserving nested sequence declarations
+STATEMENT: >>>
+Preserve nested dynamic, queue and fixed dimensions for module-scope
+two-state positional integral sequence declarations. Retain empty
+rows, element widths and row order in %p output. Reject wrong fixed
+row lengths and use runtime outer extents. Trace to VFE-M10-INDEX-015,
+sequence_type, sequence_value, sequence_pattern, nested_sequences.cmake
+and verification/m10/nested-sequences.json.
+<<<

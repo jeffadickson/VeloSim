@@ -269,3 +269,15 @@ resolves qualified static calls using their owners and retains hierarchical
 strings. See [focused evidence](../verification/m10/display-scope.json).
 The focused group recovered the previously false t_class_name success.
 Nested container %p remains incorrect and is rejected by the oracle.
+
+## Nested sequence declaration shape
+
+t_dynarray_concat exposed two losses of information. The frontend
+retained only the outer domain and collapsed empty and singleton
+patterns. Storage and formatting then treated every row as an integer.
+Nested ArrayVar children and positional operation nodes now describe
+the container recursively. The emitter constructs typed rows and the
+runtime formats their actual contents. Both prior false successes now
+pass the focused oracle without diagnostics. See [evidence](../verification/m10/nested-sequences.json).
+t_dynarray_multid still needs indexed reads, writes and row allocation.
+Do not generalize the declaration result to arbitrary container methods.

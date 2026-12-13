@@ -75,6 +75,8 @@ struct Arr {
     int64_t left = 0, right = 0; // declared range
     int64_t depth = 0;
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
+    struct Axis { int64_t kind; uint64_t count; };
+    std::vector<Axis> axes; // Nested sequences only, including the outer dimension.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
@@ -593,7 +595,45 @@ protected:
         return "static_cast<uint64_t>(" + value + ")";
     }
 
+    // Inner dimensions are stored in declaration order. Build the C++
+    // type from the leaf out so a queue of arrays is distinct from an
+    // array of queues, including when the outer container is empty.
+    std::string sequence_type(const Arr* a, size_t first) const {
+        std::string type = stype(a->ew);
+        for (size_t i = a->axes.size(); i > first; --i) {
+            const auto& axis = a->axes[i - 1];
+            if (axis.kind == V::VpiStaticArray)
+                type = "std::array<" + type + ", " + std::to_string(axis.count) + ">";
+            else type = (axis.kind == V::VpiQueueArray ? "std::deque<" : "std::vector<") + type + ">";
+        }
+        return type;
+    }
+
+    std::string sequence_value(Arr* a, Node* n, size_t level) {
+        if (level == a->axes.size()) {
+            const SW sw = self(n);
+            const auto width = std::max(a->ew, sw.w);
+            return "static_cast<" + stype(a->ew) + ">(" +
+                   fit(gen(n, width, sw.s), width, false, a->ew) + ")";
+        }
+        if (!n || n->object_type() != OT::Operation ||
+            n->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp) {
+            unsupported(n, "expected a positional nested sequence pattern");
+            return "{}";
+        }
+        const auto items = lst(n, "Operands");
+        const auto& axis = a->axes[level];
+        if (axis.kind == V::VpiStaticArray && items.size() != axis.count) {
+            unsupported(n, "nested fixed row length mismatch");
+            return "{}";
+        }
+        std::string value = sequence_type(a, level) + "{";
+        for (Node* item : items) value += sequence_value(a, item, level + 1) + ", ";
+        return value + "}";
+    }
+
     std::string arr_elem_cpp_type(const Arr* a) const {
+        if (a && !a->axes.empty()) return sequence_type(a, 1);
         if (a && a->elem_cls) return "std::shared_ptr<" + a->elem_cls->cpp + ">";
         if (a && a->elem_is_str) return "std::string";
         return stype(a ? a->ew : 1);
@@ -799,11 +839,48 @@ protected:
             auto a = std::make_unique<Arr>();
             a->id = next_id_++;
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
-            int64_t ew = elems[0]->get_field_int("VpiSize");
+            Node* leaf = elems[0];
+            if (leaf->object_type() == OT::ArrayVar) {
+                if (opts_.four_state || local || fn || (atype != V::VpiDynamicArray && atype != V::VpiQueueArray)) {
+                    unsupported(v, "nested sequence storage outside two-state module scope");
+                    return;
+                }
+                a->axes.push_back({atype, 0});
+                while (leaf->object_type() == OT::ArrayVar) {
+                    const auto kind = leaf->get_field_int("VpiArrayType");
+                    uint64_t count = 0;
+                    if (kind == V::VpiStaticArray) {
+                        const auto bounds = lst(leaf, "Ranges");
+                        if (bounds.size() != 1) { unsupported(leaf, "nested fixed row bounds"); return; }
+                        const auto l = parse_const(ref1(bounds[0], "Left_expr"));
+                        const auto r = parse_const(ref1(bounds[0], "Right_expr"));
+                        if (!l.ok || !r.ok || l.w > 64 || r.w > 64) {
+                            unsupported(leaf, "nonconstant nested row bounds"); return;
+                        }
+                        const auto left = static_cast<int64_t>(l.v()), right = static_cast<int64_t>(r.v());
+                        const auto span = static_cast<uint64_t>(std::max(left, right)) -
+                                          static_cast<uint64_t>(std::min(left, right));
+                        if (span >= 65536) { unsupported(leaf, "large fixed row"); return; }
+                        count = span + 1;
+                    } else if (kind != V::VpiDynamicArray && kind != V::VpiQueueArray) {
+                        unsupported(leaf, "nested associative sequence"); return;
+                    }
+                    a->axes.push_back({kind, count});
+                    const auto children = lst(leaf, "Variables");
+                    if (children.size() != 1) { unsupported(leaf, "nested element type"); return; }
+                    leaf = children[0];
+                }
+                if (leaf->get_field_int("VpiSize") <= 0 || leaf->get_field_int("VpiSize") > 64 ||
+                    leaf->object_type() == OT::StringVar || leaf->object_type() == OT::ClassVar ||
+                    leaf->object_type() == OT::RealVar) {
+                    unsupported(leaf, "nested sequence requires integral elements through 64 bits"); return;
+                }
+            }
+            int64_t ew = leaf->get_field_int("VpiSize");
             a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew <= 0 ? 1 : ew, 1, kMaxWidth));
             if (a->ew > 64) any_wide_ = true;
-            a->esgn = is_signed_var(elems[0]);
-            a->ets = unwrap_ts(ref1(elems[0], "Typespec"));
+            a->esgn = is_signed_var(leaf);
+            a->ets = unwrap_ts(ref1(leaf, "Typespec"));
             if (elems[0]->object_type() == OT::ClassVar) {
                 a->elem_cls = resolve_class_of_var(elems[0]);
                 any_oop_ = true;
@@ -2614,6 +2691,10 @@ protected:
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
             std::string ac = arr_expr_cpp(pfx);
+            if (!a->axes.empty() && mname != "size") {
+                unsupported(n, "nested sequence method " + mname);
+                return "0ULL";
+            }
             if (a->akind == 3 && (mname == "first" || mname == "last" || mname == "next" || mname == "prev"))
                 return gen_assoc_step(n, a, ac);
             // `with` forms (IEEE 1800 7.12): sort/rsort by key, reductions over the key
@@ -3306,6 +3387,12 @@ protected:
                             ") { if (!_f) _s += \", \"; _f = false; _s += " + key + " + \":\" + " + value + "; } return _s + \"}\"; }())";
                     continue;
                 }
+                if (ar.arr && !ar.arr->axes.empty()) {
+                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
+                    list += "vsim_rt::FmtArg::raw_str(vsim_rt::sequence_pattern(" + acc_arr(ar.arr) +
+                            ", " + std::to_string(ar.arr->ew) + "))";
+                    continue;
+                }
                 if (ar.arr && ar.arr->akind <= 2 && !ar.arr->elem_is_str) {
                     const std::string el = ar.arr->ew > 64
                         ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
@@ -3810,6 +3897,10 @@ protected:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
+                    if (!b.arr->axes.empty()) {
+                        unsupported(n, "nested sequence indexed read");
+                        return "0ULL";
+                    }
                     std::string k = array_key(b.arr, idx);
                     if (b.arr->elem_is_str) {
                         std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
@@ -4135,6 +4226,21 @@ protected:
                         Ref r = args[0]->object_type() == OT::RefObj ? resolve_ref(args[0]) : Ref{};
                         if (r.arr) {
                             int64_t v = 0;
+                            if (r.arr->akind == 1 || r.arr->akind == 2) {
+                                // A dynamic axis has no compile-time depth. Its high
+                                // bound is -1 for an empty sequence (32-bit result).
+                                if (args.size() != 1) {
+                                    unsupported(n, "explicit sequence dimension query " + fnm);
+                                    return "0ULL";
+                                }
+                                if (cur_rw_) cur_rw_->reads.insert(r.arr->id);
+                                const auto rank = std::max<size_t>(1, r.arr->axes.size());
+                                if (fnm == "$unpacked_dimensions") return lit(rank);
+                                if (fnm == "$dimensions") return lit(rank + 1);
+                                if (fnm == "$left" || fnm == "$low") return "0ULL";
+                                const std::string count = acc_arr(r.arr) + ".size()";
+                                return "static_cast<uint32_t>(" + count + (fnm == "$size" ? ")" : " - 1u)");
+                            }
                             if (fnm == "$left") v = r.arr->left;
                             else if (fnm == "$right") v = r.arr->right;
                             else if (fnm == "$low") v = r.arr->lo;
@@ -4822,6 +4928,11 @@ protected:
         }
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
+            if (!la->axes.empty()) {
+                unsupported(lhs, "nested sequence reassignment");
+                cur_scope_ = save;
+                return;
+            }
             if (la->block_array && !blocking) unsupported(lhs, "nonblocking assignment to automatic map or sequence");
             std::string ac = arr_expr_cpp(lhs);
             cur_scope_ = rscope;
@@ -5056,6 +5167,11 @@ protected:
         if (lhs && lhs->object_type() == OT::BitSelect) {
             Ref b = base_of(lhs);
             if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls)) {
+                if (!b.arr->axes.empty()) {
+                    unsupported(lhs, "nested sequence indexed write");
+                    cur_scope_ = save;
+                    return;
+                }
                 if (b.arr->block_array && !blocking) unsupported(lhs, "nonblocking assignment to automatic map or sequence");
                 Node* idx = ref1(lhs, "VpiIndex");
                 std::string ix = array_key(b.arr, idx);
@@ -7295,6 +7411,13 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         for (auto [la, scope] : arr_inits_) {
             Node* rhs = la->init;
+            if (!la->axes.empty()) {
+                Node* saved = cur_scope_;
+                cur_scope_ = scope;
+                o += "    " + acc_arr(la) + " = " + sequence_value(la, rhs, 0) + ";\n";
+                cur_scope_ = saved;
+                continue;
+            }
             if (la->akind == 3) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
