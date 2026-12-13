@@ -590,3 +590,14 @@ any subsequent success marker. Preserve static access and handle
 comparisons. Trace to checked_instance in cpp_codegen.cpp,
 tests/native/class_handle.cmake and verification/m10/null-handles.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-048
+STATUS: Draft
+TITLE: Isolate simulator native build intermediates
+STATEMENT: >>>
+Direct temporary objects for each native invocation into its own new
+build directory. Retain a failed invocation's result independently of
+later attempts. Trace to velosim_backend.py, velosim_contracts.py and
+verification/m10/python2238b.json.
+<<<

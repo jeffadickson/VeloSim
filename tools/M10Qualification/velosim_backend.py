@@ -81,7 +81,10 @@ def install(namespace):
                       *flags, p["top_filename"]], self.compile_log_filename,
                       expect_filename=p.get("expect_filename"))
             binary = str(out / "Vt")
-            self.step("native", 90, ["clang++-19", "-std=c++20", "-O3", "-fvectorize",
+            # A shared /tmp made temporary-object failures hard to attribute.
+            # Keep compiler scratch files inside this invocation's fresh build.
+            self.step("native", 90, ["env", "TMPDIR=" + str(out.resolve()),
+                      "clang++-19", "-std=c++20", "-O3", "-fvectorize",
                       "-fslp-vectorize", "-pthread", "-I" + str(out), "upstream_host.cpp",
                       "-o", binary], str(out / "native.log"))
             self.binary = binary

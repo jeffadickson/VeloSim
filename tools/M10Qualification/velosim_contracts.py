@@ -80,6 +80,7 @@ class Contracts(unittest.TestCase):
         self.assertNotIn("--top", gen["argv"])
         self.assertEqual(gen["argv"][gen["argv"].index("--prefix") + 1], "Vt")
         self.assertIn("-O3", native["argv"])
+        self.assertIn("TMPDIR=" + str(Path(t.obj_dir, "build0").resolve()), native["argv"])
         self.assertEqual(run["argv"], [native["argv"][-1], "+seed=1"])
         self.assertEqual(run["checks"]["expect_filename"], "reference.out")
         self.assertTrue(run["checks"]["check_finished"])

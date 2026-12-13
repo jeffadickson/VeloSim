@@ -273,3 +273,22 @@ may perform additional custom checks. The host and translation limitations
 in m10-qualification.md preclude automatic semantic certification.
 There are no missing rows or observed test source edits. Reruns are
 separate. No claim of a speed advantage or four-state gate coverage.
+
+## Python simulator gate B — unique roots and solver dependencies
+
+[Per-driver ledger](../verification/m10/python2238b.csv) and
+[provenance](../verification/m10/python2238b.json). Commit 846c07d
+ran the identical 2,238 driver IDs and hashes in 61m36s. The framework
+reported 768 raw successes, 1,469 failures and one skip. Of 1,088 drivers
+that invoked simulation, 709 passed. The other 59 successes were
+compile-only. No automatic semantic credit. Different machine loads,
+dependencies and selected roots preclude inferring a speedup.
+
+There were 31 new successes and two losses. t_timescale_udp now rejects
+roots t and c_not instead of silently choosing one. t_concat_string
+failed in Clang 19 during object renaming in /tmp. The exact cause is
+unconfirmed. A subsequent four-driver pilot with private TMPDIR passed
+t_concat_string and both null checks while retaining the ambiguity.
+Five adapter tests passed on that change. Coverage.py measured 128/155
+lines and 46/62 branches across the backend and collector.
+The active gate remains all 2,238 regardless of the single Clang skip.
