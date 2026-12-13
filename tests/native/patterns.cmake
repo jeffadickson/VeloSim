@@ -241,3 +241,33 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*concat_domain.sv:4:[0-9]+ unsupported unpacked concatenation domain")
   message(FATAL_ERROR "Expected concatenation domain rejection, received ${rc} [${err}]")
 endif()
+
+check_index_model(function_counter [=[
+5
+6
+7
+]=])
+
+check_index_model(function_row [=[
+7 11 0 0
+7 0 12 0
+7 0 0 13
+]=])
+
+file(WRITE "${root}/row_domain.sv" [=[
+module t;
+  typedef int row_t[8];
+  function automatic row_t make();
+    row_t tmp;
+    return tmp;
+  endfunction
+  int wrong[4];
+  initial wrong = make();
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/row_domain" "${root}/row_domain.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*row_domain.sv:8:[0-9]+ incompatible fixed array result")
+  message(FATAL_ERROR "Expected fixed domain mismatch, received ${rc} [${err}]")
+endif()

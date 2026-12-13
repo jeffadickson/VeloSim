@@ -480,3 +480,27 @@ including empty and repeated destination operands. Reject unsupported
 element domains with source location. Trace to cpp_codegen.cpp,
 sequence_concat.sv, patterns.cmake and verification/m10/sequence-effects.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-039
+STATUS: Draft
+TITLE: Model-local function state
+STATEMENT: >>>
+Explicit static integral locals of an automatic module function shall
+retain their values across calls and start independently in each model.
+Trace to VFE-M10-INDEX-011, register_var in cpp_codegen.cpp,
+function_counter.sv, function_row_fuzz.cpp and verification/m10/fixed-results.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-040
+STATUS: Draft
+TITLE: Automatic fixed array results
+STATEMENT: >>>
+A one-dimensional fixed unpacked array of integers in an automatic
+module function shall use fresh storage and return a value snapshot.
+Re-evaluate a block-local call initializer on each entry. Diagnose
+incompatible result dimensions. Trace to VFE-M10-INDEX-012,
+emit_array_call in cpp_codegen.cpp, function_row.sv, patterns.cmake,
+function_row_clock.sv, function_row_fuzz.cpp and verification/m10/fixed-results.json.
+<<<

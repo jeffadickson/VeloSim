@@ -75,7 +75,7 @@ struct Arr {
     int64_t left = 0, right = 0; // declared range
     int64_t depth = 0;
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
-    bool block_map = false; // Automatic storage declared inside the generated C++ block.
+    bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
     bool function_local = false; // Storage belongs to the invocation, not the model.
@@ -109,7 +109,8 @@ struct Fn {
     Cls* owner_cls = nullptr;
     Cls* ret_cls = nullptr;
     bool ret_str = false;
-    int ret_akind = 0; // 1 dynamic / 2 queue / 3 associative
+    int ret_akind = 0; // 1 dynamic / 2 queue / 3 associative / 4 fixed unpacked
+    Arr* fixed_result = nullptr;
     Arr* return_map = nullptr;
     std::vector<Arr*> automatic_containers;
     uint32_t ret_ew = 1;
@@ -539,6 +540,20 @@ protected:
         return a->key_width > 64 || (a->key_width && !a->key_signed) ? ty(a->key_width) : "int64_t";
     }
 
+    // Fixed storage uses ascending physical indices. Refuse implicit reversal
+    // until a declaration-order conversion is available.
+    static bool same_fixed_domain(const Arr* a, const Arr* b) {
+        return a && b && !a->akind && !b->akind && a->depth == b->depth &&
+               a->left == b->left && a->right == b->right && a->ew == b->ew &&
+               a->esgn == b->esgn && a->elem_is_str == b->elem_is_str && !a->elem_cls && !b->elem_cls;
+    }
+
+    std::string local_storage(const Arr* a) const {
+        if (a->akind == 3) return map_storage(a);
+        if (!a->akind) return "std::array<" + arr_elem_cpp_type(a) + ", " + std::to_string(a->depth) + ">";
+        return (a->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(a) + ">";
+    }
+
     std::string map_storage(const Arr* a) const {
         return "VsimMap<" + map_key_type(a) + ", " + arr_elem_cpp_type(a) +
                (a->key_width > 64 && a->key_signed ? ", true>" : ">");
@@ -690,10 +705,9 @@ protected:
                 cp->field_map[vn] = s;
             }
             for (Node* f : lst(cp->node, "Task_funcs")) {
-                register_fn(f, cp->node, false);
+                register_fn(f, cp->node, false, cp);
                 if (auto it = fn_by_node_.find(f); it != fn_by_node_.end()) {
                     Fn* fp = it->second;
-                    fp->owner_cls = cp;
                     fp->is_virtual = f->get_field_bool("VpiVirtual");
                     fp->is_static = !f->get_field_bool("VpiAutomatic") && (f->name() != "new");
                     fp->is_ctor = (f->name() == "new");
@@ -851,11 +865,15 @@ protected:
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
-            if (p->akind == 3 && v->get_field_bool("VpiAutomatic") && scope &&
+            const bool call_init = ref1(v, "Expr") && ref1(v, "Expr")->object_type() == OT::FuncCall &&
+                                   ref1(v, "Expr")->name().rfind("__", 0) != 0;
+            if ((p->akind == 3 || call_init) && v->get_field_bool("VpiAutomatic") && scope &&
                 (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin)) {
-                p->block_map = true;
+                p->block_array = true;
                 p->init = ref1(v, "Expr");
-            } else if (fn && scope == fn->node && p->akind != 0 && v->get_field_bool("VpiAutomatic")) {
+                if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
+            } else if (fn && scope == fn->node && v->get_field_bool("VpiAutomatic")) {
+                if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
                 p->function_local = true;
                 p->init = ref1(v, "Expr");
                 fn->automatic_containers.push_back(p);
@@ -882,6 +900,11 @@ protected:
             err("signal '" + name + "' is too wide");
             sz = kMaxWidth;
         }
+        // Explicit static data in an automatic module function belongs to
+        // this model instance, never to a process-wide C++ static.
+        if (local && fn && !fn->owner_cls && scope == fn->node &&
+            scope->get_field_bool("VpiAutomatic") && !v->get_field_bool("VpiAutomatic"))
+            local = false;
         std::string cpp = local ? ("lv" + std::to_string(next_name_++) + "_" + sanitize(name))
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
         Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
@@ -958,12 +981,16 @@ protected:
         Node* rts = unwrap_ts(ref1(rv, "Typespec"));
         if (!rts || rts->object_type() != OT::ArrayTypespec) return;
         const int64_t rat = rts->get_field_int("VpiArrayType");
-        if (rat != V::VpiDynamicArray && rat != V::VpiQueueArray && rat != V::VpiAssocArray) return;
+        if (rat != V::VpiDynamicArray && rat != V::VpiQueueArray && rat != V::VpiAssocArray && rat != V::VpiStaticArray) return;
+        if (rat == V::VpiStaticArray && p->owner_cls) {
+            unsupported(rv, "fixed unpacked return from class method");
+            return;
+        }
         if (rat == V::VpiAssocArray && p->owner_cls) {
             unsupported(rv, "associative return from class method");
             return;
         }
-        p->ret_akind = rat == V::VpiDynamicArray ? 1 : rat == V::VpiQueueArray ? 2 : 3;
+        p->ret_akind = rat == V::VpiDynamicArray ? 1 : rat == V::VpiQueueArray ? 2 : rat == V::VpiAssocArray ? 3 : 4;
         int64_t sz = rv->get_field_int("VpiSize");
         p->ret_ew = static_cast<uint32_t>(std::clamp<int64_t>(sz <= 0 ? 1 : sz, 1, kMaxWidth));
         p->ret_estr = rv->object_type() == OT::StringVar;
@@ -972,7 +999,7 @@ protected:
         any_container_ = true;
     }
 
-    void register_fn(Node* f, Node* scope, bool is_pkg) {
+    void register_fn(Node* f, Node* scope, bool is_pkg, Cls* owner = nullptr) {
         if (!f || fn_by_node_.count(f) || (f->object_type() != OT::Function && f->object_type() != OT::Task)) return;
         auto fp = std::make_unique<Fn>();
         fp->id = next_id_++;
@@ -980,6 +1007,9 @@ protected:
         const std::string name = f->name();
         fp->cpp = "fn" + std::to_string(next_name_++) + "_" + sanitize(name);
         fp->node = f;
+        // Class methods use VpiAutomatic for the method qualifier. Bind
+        // the owner before classifying locals and result storage.
+        fp->owner_cls = owner;
         int64_t rw = fp->is_task ? 1 : f->get_field_int("VpiSize");
         fp->rw = static_cast<uint32_t>(std::clamp<int64_t>(rw <= 0 ? 1 : rw, 1, kMaxWidth));
         fp->rsgn = !fp->is_task && f->get_field_bool("VpiSigned");
@@ -1019,7 +1049,24 @@ protected:
                     a->id = next_id_++;
                     a->cpp = "f_retarr";
                     a->ew = p->ret_ew; a->esgn = p->rsgn;
-                    a->akind = p->ret_akind;
+                    a->akind = p->ret_akind == 4 ? 0 : p->ret_akind;
+                    if (p->ret_akind == 4) {
+                        Node* ts = unwrap_ts(ref1(rv, "Typespec"));
+                        int32_t left, right;
+                        if (lst(ts, "Ranges").size() != 1 || !extract_range(ts, left, right)) {
+                            unsupported(rv, "expected one fixed return dimension");
+                            return;
+                        }
+                        a->left = left;
+                        a->right = right;
+                        a->lo = std::min(left, right);
+                        a->depth = std::max(left, right) - a->lo + 1;
+                        if (a->depth > 65536) {
+                            unsupported(rv, "large automatic fixed return");
+                            return;
+                        }
+                        p->fixed_result = a.get();
+                    }
                     a->elem_is_str = p->ret_estr;
                     if (p->ret_akind == 3) {
                         Node* ts = unwrap_ts(ref1(rv, "Typespec"));
@@ -1433,7 +1480,7 @@ protected:
     std::string ov_expr_;
     std::string acc_arr(const Arr* a) const {
         if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
-        if (cur_cls_ && !a->function_local && !a->block_map && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
+        if (cur_cls_ && !a->function_local && !a->block_array && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
     }
 
@@ -4433,6 +4480,22 @@ protected:
         }
     }
 
+    // Resolve before emitting any call. A fixed result is copied by value,
+    // while sequence destinations can accept either vector or deque results.
+    bool emit_array_call(Arr* dst, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+        if (!rhs || rhs->object_type() != OT::FuncCall || rhs->name().starts_with("__")) return false;
+        Fn* rf = resolve_fn(rhs);
+        if (!rf || !rf->ret_akind) return false;
+        if (!dst->akind) {
+            if (!same_fixed_domain(dst, rf->fixed_result)) unsupported(rhs, "incompatible fixed array result");
+            else o += I + ac + " = " + gen_self(rhs, self(rhs)) + ";\n";
+        } else if (rf->ret_akind <= 2 && dst->akind <= 2) {
+            gen_fn(rf);
+            o += I + "{ auto _rv = " + gen(rhs, 64, false) + "; " + ac + ".assign(_rv.begin(), _rv.end()); }\n";
+        } else unsupported(rhs, "incompatible sequence result");
+        return true;
+    }
+
     bool emit_map_value(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
         if (la->akind == 3 && rhs && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0) {
             Fn* callee = resolve_fn(rhs);
@@ -4551,7 +4614,7 @@ protected:
         }
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
-            if (la->block_map && !blocking) unsupported(lhs, "nonblocking assignment to automatic map");
+            if (la->block_array && !blocking) unsupported(lhs, "nonblocking assignment to automatic map or sequence");
             std::string ac = arr_expr_cpp(lhs);
             cur_scope_ = rscope;
             if (la->akind != 0) {
@@ -4580,14 +4643,9 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
-                if (rhs && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0 && (la->akind == 1 || la->akind == 2)) {
-                    if (Fn* rf = resolve_fn(rhs); rf && rf->ret_akind) {
-                        gen_fn(rf);
-                        std::string call = gen(rhs, 64, false);
-                        o += I + "{ auto _rv = " + call + "; " + ac + ".assign(_rv.begin(), _rv.end()); }\n";
-                        cur_scope_ = save;
-                        return;
-                    }
+                if ((la->akind == 1 || la->akind == 2) && emit_array_call(la, rhs, ac, o, I)) {
+                    cur_scope_ = save;
+                    return;
                 }
                 // single-element `q = '{x}` collapsed to a scalar by the frontend
                 if (rhs && (la->akind == 1 || la->akind == 2) && !la->elem_is_str && !la->elem_cls &&
@@ -4722,6 +4780,10 @@ protected:
                     }
                 }
             } else {
+                if (emit_array_call(la, rhs, ac, o, I)) {
+                    cur_scope_ = save;
+                    return;
+                }
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == 0 && ra->depth == la->depth) {
                     // whole-array copy (`o = sub.o`): record both sides so a continuous copy is comb, not static
                     if (cur_rw_) { cur_rw_->reads.insert(ra->id); cur_rw_->writes.insert(la->id); }
@@ -4768,7 +4830,7 @@ protected:
         if (lhs && lhs->object_type() == OT::BitSelect) {
             Ref b = base_of(lhs);
             if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls)) {
-                if (b.arr->block_map && !blocking) unsupported(lhs, "nonblocking assignment to automatic map");
+                if (b.arr->block_array && !blocking) unsupported(lhs, "nonblocking assignment to automatic map or sequence");
                 Node* idx = ref1(lhs, "VpiIndex");
                 std::string ix = array_key(b.arr, idx);
                 cur_scope_ = rscope;
@@ -4823,7 +4885,7 @@ protected:
     }
 
     // Stack-local maps cannot cross a suspended procedural activation.
-    unsigned active_block_maps_ = 0;
+    unsigned active_block_arrays_ = 0;
 
     // ---------------- statements ----------------
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
@@ -4834,17 +4896,20 @@ protected:
                 return;
             case OT::Begin:
             case OT::NamedBegin: {
-                const auto outer_maps = active_block_maps_;
+                const auto outer_arrays = active_block_arrays_;
                 o += I + "{\n";
                 for (Node* bv : lst(s, "Variables")) {
-                    if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && it->second->block_map) {
+                    if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && it->second->block_array) {
                         // C++ scope handles normal exit, continue, break and unwinding.
                         Arr* map = it->second;
-                        ++active_block_maps_;
-                        o += I + "  " + map_storage(map) + " " + map->cpp + ";\n";
+                        ++active_block_arrays_;
+                        o += I + "  " + local_storage(map) + " " + map->cpp + "{};\n";
                         Node* saved = cur_scope_;
                         cur_scope_ = s;
-                        if (map->init && !emit_map_value(map, map->init, map->cpp, o, I + "  "))
+                        if (map->akind != 3) {
+                            if (!emit_array_call(map, map->init, map->cpp, o, I + "  "))
+                                unsupported(map->init, "automatic array initializer");
+                        } else if (map->init && !emit_map_value(map, map->init, map->cpp, o, I + "  "))
                             unsupported(map->init, "automatic map requires an assignment pattern");
                         cur_scope_ = saved;
                         continue;
@@ -4863,7 +4928,7 @@ protected:
                     }
                 }
                 for (Node* c : lst(s, "Stmts")) gen_stmt(c, o, in + 1, comb);
-                active_block_maps_ = outer_maps;
+                active_block_arrays_ = outer_arrays;
                 o += I + "}\n";
                 return;
             }
@@ -5014,7 +5079,11 @@ protected:
                     return;
                 }
                 if (Node* v = ref1(s, "VpiCondition")) {
-                    if (cur_fn_->return_map) {
+                    if (cur_fn_->fixed_result) {
+                        if (!same_fixed_domain(cur_fn_->fixed_result, resolve_arr_expr(v)))
+                            unsupported(v, "incompatible fixed array return expression");
+                        else o += I + "return " + arr_expr_cpp(v) + ";\n";
+                    } else if (cur_fn_->return_map) {
                         // A range constructor would discard the missing-key default.
                         if (!same_map_domain(cur_fn_->return_map, resolve_arr_expr(v)))
                             unsupported(v, "incompatible associative return expression");
@@ -5228,8 +5297,8 @@ protected:
                 return;
             }
             case OT::DelayControl:
-                if (active_block_maps_) {
-                    unsupported(s, "delay across automatic map lifetime");
+                if (active_block_arrays_) {
+                    unsupported(s, "delay across automatic map lifetime or sequence lifetime");
                     return;
                 }
                 if (opts_.require_executable_timing) {
@@ -5765,6 +5834,7 @@ protected:
         std::string body;
         gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
         std::string rtype = f->is_task ? std::string("void")
+                          : f->fixed_result ? local_storage(f->fixed_result)
                           : f->return_map ? map_storage(f->return_map)
                           : f->ret_akind ? ((f->ret_akind == 1 ? std::string("std::vector<") : std::string("std::deque<")) + (f->ret_estr ? std::string("std::string") : stype(f->ret_ew)) + ">")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
@@ -5789,9 +5859,7 @@ protected:
         if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";
         else if (!f->is_task) c += "    " + rtype + " _ret{};\n";
         for (Arr* a : f->automatic_containers) {
-            const std::string type = a->akind == 3 ? map_storage(a) :
-                (a->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(a) + ">";
-            c += "    " + type + " " + a->cpp + ";\n";
+            c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
         }
         for (Sig* l : f->locals) {
             if (l->blk_init) {
@@ -5815,10 +5883,8 @@ protected:
                 unsupported(a->init, "automatic map initializer");
         }
         for (Arr* la : f->local_arr_inits) {
-            if (Fn* rf = resolve_fn(la->init); rf && rf->ret_akind) {
-                gen_fn(rf);
-                c += "    { auto _rv = " + gen(la->init, 64, false) + "; " + acc_arr(la) + ".assign(_rv.begin(), _rv.end()); }\n";
-            }
+            if (!emit_array_call(la, la->init, acc_arr(la), c, "    "))
+                unsupported(la->init, "automatic array initializer");
         }
         c += body;
         if (!f->is_task) c += "    return _ret;\n";
@@ -6649,7 +6715,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "  " + (s->vkind == 2 ? std::string("std::string ") + s->shadow + ";\n" : (stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n")));
         }
         for (auto& a : arrs_) {
-            if (a->function_local || a->block_map || a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
+            if (a->function_local || a->block_array || a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
             if (a->akind == 1) {
                 o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
@@ -7008,13 +7074,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                           as_i64(args[0]) + ")));\n";
                 continue;
             }
-            if (rhs && !la->elem_cls && (la->akind == 1 || la->akind == 2) && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0) {
-                if (Fn* rf = resolve_fn(rhs); rf && rf->ret_akind) {
-                    gen_fn(rf);
-                    o += "    { auto _rv = " + gen(rhs, 64, false) + "; " + acc_arr(la) + ".assign(_rv.begin(), _rv.end()); }\n";
-                    continue;
-                }
-            }
+            if (la->akind != 3 && emit_array_call(la, rhs, acc_arr(la), o, "    ")) continue;
             if (!rhs || la->elem_is_str || la->elem_cls) continue;
             const std::string ac = acc_arr(la);
             if (la->akind != 0) {
