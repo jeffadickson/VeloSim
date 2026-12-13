@@ -956,3 +956,14 @@ line, consistent with the separate stage trace and mutation evidence in
 conditional-wait-release.json. t_event_class_fire and t_timing_wait2
 now fail at generation with located diagnostics. All six timeouts persist,
 including the three native compilation timeouts. No qualification credit.
+
+## Gate P
+
+verification/m10/python2238p.{json,csv} records 865 raw successes,
+1,372 failures and one skip in 2,987 seconds. Same 2,238 ID and driver
+hash pairs as O, clean upstream t/ diff. Only gain was t_timing_wait2,
+with output identical to t/t_timing_wait2.out. t_timing_wait1 printed
+the expected line. No raw losses. t_stream3 advanced to simulation
+failure. Two native timeouts remained. Separate experimental builds
+shared the machine late in the run, so wall time is descriptive only.
+60 successes had no simulation. Zero successes promoted to qualified.
