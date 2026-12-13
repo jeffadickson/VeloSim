@@ -1,6 +1,34 @@
 # Continue M10
 
-## P0 conditional wait is silently erased
+## Conditional wait correction pushed, release verification queued
+
+Gate N below uses the older binary. Check both jobs before starting any
+campaign. In Ubuntu-24.04 /tmp/m10dev1212/count01, cond63final.pid
+and cond63final.log identify the queued release job (script cond63final.sh).
+It waits for Gate N summary.json and the earlier cond63-test.log summary.
+The first cond63 build **predates the pin correction**. Its conditional
+test can fail on the added input transition. Do not publish it as the
+final result. The queued job checks hashes, copies wait63final/cpp_codegen.cpp
+into the release tree, rebuilds, runs frontend and focused CTests, then
+replays original wait drivers and controls in ../wait63replay. Check
+cond63final-build.log, cond63final-fe.log, cond63final-test.log,
+../wait63replay/campaign.log, and COMPLETE in cond63final.log. Never
+launch an overlapping replay. Inspect failures and preserve all outputs.
+If the job fails before starting the build, inspect the guard and logs
+before restarting from the workspace root. Use fresh output paths.
+
+Pair VeloSim dbe3a042f4199511df8129a45ee593bf4243bbf2 and frontend
+5434d8d45578d7387a01b486275b0bd01c2f124a. See conditional-wait.json
+under verification/m10 for instrumented evidence. The 24 seeded transitions
+matched Icarus including the last at time 147. Reconcile N against M
+separately, retain the t_timing_wait1 historical false acceptance and
+review timeouts under concurrent load. Verify the new binary on the
+original driver including the actual completion text and failure path.
+Run a fresh full gate only after both jobs and focused checks finish.
+Further work includes dynamic delays following a wait, mixed edge and
+level controls, predicate side effects and four-state semantics.
+
+## Historical P0 conditional wait finding
 
 After checking the live Gate N job below, prioritize VSIM-M10-QUAL-063.
 See verification/m10/wait-condition.json. Gate M accepted t_timing_wait1
