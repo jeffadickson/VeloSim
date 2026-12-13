@@ -1,5 +1,14 @@
 # Continue M10
 
+Jeff clarified that the Verilator tests already in use are the working
+gate. Run the full pinned v5.050 inventory with @all. Track each of the
+758 current attempts through generation, compilation, linking and
+execution. Retain the other 3,310 driver dispositions and extend driver
+support. Keep directed tests separate. Do not wait for the remote r56
+files or infer a pass from a finish marker. The historical 1,112 remains
+a separate comparison target. Check for an active screen before starting
+another. Compare a validated screen-summary with release-5050.csv by ID.
+
 Resume from [literal coordinates](../verification/m10/literal-coordinates.json)
 using 08e918b and frontend cfafed7. Verify both development tips and jobs
 before reusing the independent clones. Rebuild the C++ frontend and compiler

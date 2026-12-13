@@ -143,6 +143,12 @@ against both candidates before using the importer. Never select by count.
 
 ## Release-wide screen
 
+Use this pinned suite as the working compatibility gate. Retain the
+complete driver inventory, separate missing adapters from simulator
+failures, and check the applicable oracle before granting semantic
+credit. A generation-only replay is a development check. Missing r56
+artifacts do not block this gate.
+
 Use the pinned v5.050 archive and fresh directories from the procedure
 above. After building the .NET tool, run these commands from the independent
 development checkout. Use the same tree in both slots to select that exact
