@@ -1,5 +1,24 @@
 # Continue M10
 
+## Gate P launched after relative wait implementation
+
+Check Ubuntu-24.04 /tmp/m10dev1212/python2238p pid-active, active.log,
+campaign.log, exit, source-diff.txt and summary.json first. Do not
+overlap campaigns. Seven workers and the original v5.050 suite with
+Z3 and jq preflight. Compiler 76d2d02814d220a55b8d650d8235c8cdb2cb6e24,
+frontend 5434d8d45578d7387a01b486275b0bd01c2f124a. See relative-wait.json
+in verification/m10 for binary and suite hashes, focused results and
+the Icarus limitation. Compare P against python2238o.json and .csv on
+all 2,238 ID and hash pairs. Verify t_timing_wait2 output against its
+golden file and retain the t_timing_wait1 check. O finished with 864
+raw acceptances, 1,373 failures and one skip, zero qualified.
+
+Next investigate compiler timeouts using native-timeouts-o.json and
+docs/m10-repair-plan.md. Profile data in compile64/t_stream3/profile.json
+under the same WSL root. Prototype combinational item partitioning in
+isolation. Preserve scheduling order and measure both compile cost and
+simulation throughput before promotion. Prior launch notes are historical.
+
 ## Gate O active on corrected wait implementation
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238o, pid-active, active.log,
