@@ -1,5 +1,21 @@
 # M10 checkpoint
 
+[Fixed results](../verification/m10/fixed-results.json) pairs 232b6fe
+with b1fbb4a. Release passed 17 CTests and 106 frontend tests.
+A 20,000-run two-model fuzzer detected no mismatch. Two mutants
+were detected on a six-byte input. Of 758 sources, 616 generated
+and 142 were rejected. The three new rejections had all stopped on
+the prior host. The scoped lifetime and class clone probes now
+reach their markers. No historical credit is assigned.
+
+[Function containers](../verification/m10/function-containers.json)
+pairs 8e7e162 with 576ed0e. [Sequence effects](../verification/m10/sequence-effects.json)
+pairs 068a356 with cd61573. Both passed 17 native tests, respectively
+103 and 104 C++ frontend tests and retained all 46 directed verdicts.
+Generation moved from 618 to 620 then 619 of 758. The newly rejected
+queue method had been silently skipped. All 1,112 historical dispositions
+remain unknown.
+
 The [automatic map checkpoint](../verification/m10/assoc-auto.json)
 pairs 570aca2 with frontend 843c222. The release pair passed 17/17
 native CTests and 101/101 C++ frontend tests. The 46 directed

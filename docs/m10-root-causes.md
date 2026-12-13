@@ -1,5 +1,21 @@
 # M10 root causes
 
+The 232b6fe release exposes three former runtime failures at generation.
+One keyed unpacked assignment in t_array_pattern_side_effect needs
+index-aware lowering and staged writes (medium). Two class slice
+tests require conditional array results and recursive method execution
+(high). For t_func_automatic_clear per-model static locals, block
+entry and fixed-array storage now have focused behavioral checks.
+
+Focused two-state observations at 068a356. Counts overlap.
+
+| Defect | Observed | Example | Dependency and remedy | Complexity | Evidence |
+|---|---:|---|---|---|---|
+| Wildcard formatting | 1 | t_assoc_wildcard_method | Preserve key domain at formatting | low | host marker |
+| Dropped effects | 2 | t_queue_struct, t_func_automatic_clear | Decline scalar folding, lower struct fields | high | queue method rejected, member increment executes |
+| Container aliasing | 1 | t_func_automatic_clear | Per-call storage and staged splice | medium | directed transcripts pass, upstream credit withheld |
+| String struct storage | 1 | t_unpacked_str_pair | Typed aggregate return | high | stops at 42 |
+
 Counts below identify directed cases. Upstream impact is unknown for each row.
 The r56 scripts and identities remain unavailable. Avoid summing overlapping
 causes. A compiler rejection keeps its original positive contract unsatisfied.

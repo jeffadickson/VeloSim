@@ -1,5 +1,21 @@
 # Open qualification limits
 
+At 232b6fe the counter, eight-element row and loop initializer
+defects below have directed coverage. Fixed result support targets
+matching one-dimensional integer arrays in module functions. Class
+methods, multidimensional returns, very large automatic arrays and
+general implicit lifetime semantics remain open. Port tracking is
+[issue 13](https://github.com/jeffadickson/velosim-frontend/issues/13).
+
+At 068a356, t_func_automatic_clear prints a marker despite incorrect
+fixed array shape and counter lifetime. Withhold credit. Nested maps,
+class map returns, mixed sequence conversions, full wildcard string
+conversion and structs containing strings or queues need independent
+qualification. Frontend C# and Rust follow-ups are
+[10](https://github.com/jeffadickson/velosim-frontend/issues/10),
+[11](https://github.com/jeffadickson/velosim-frontend/issues/11) and
+[12](https://github.com/jeffadickson/velosim-frontend/issues/12).
+
 No exact r56 Verilator Git tree, eligible list, per-test contracts, original
 drivers, classifier, feature CSV or raw runs were recovered. An unrelated
 older scratch classifier did not establish r56 identity. The audit importer

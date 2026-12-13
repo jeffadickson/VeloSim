@@ -1,5 +1,26 @@
 # M10 qualification procedure
 
+For QUAL-039 and 040 use the array_index_clock libFuzzer commands
+below with function_row_clock.sv, function_row_fuzz.cpp and seed
+531040. Run 20,000 inputs. Replay bytes 02 01 03 02 82 01 in a
+disposable header build with each of two changes separately. Make
+the local row static or replace the counter increment with assignment
+of one. The original exits zero, each mutation aborts in the oracle.
+Use the same two-state screen host for counter and row tests with
+two successive fresh contexts and models in one process. Compare
+both transcripts to patterns.cmake.
+
+For QUAL-034 through 038 run compiler_patterns and the frontend tests
+on the pairs in [function containers](../verification/m10/function-containers.json)
+and [sequence effects](../verification/m10/sequence-effects.json).
+Run the screen procedures below with the listed compiler hashes.
+For sanitizer checks use the generated host with Clang 19 -O1
+-fsanitize=address,undefined -fno-sanitize-recover=all. Mutation checks
+in disposable headers cleared the returned fallback and replaced
+range insertion with one default element. Compare complete stdout.
+Verilator 5.020 --binary --top t retained automatic containers across
+calls. Keep this disagreement separate from pinned 5.050 source tests.
+
 For candidate Verilator releases and the diagnostic screen see
 [upstream recovery](m10-upstream.md). The historical denominator stays fixed.
 

@@ -1,5 +1,20 @@
 # M10 compiler decisions
 
+Register the class owner before interpreting function lifetime.
+Bind an explicit static scalar inside an automatic module function
+to model storage and its initialization list. Keep automatic arrays
+in function or block scope, with initializer calls inside the block.
+Use std::array snapshots for matching fixed bounds. Validate shape
+before emission. An opposite direction requires element reordering
+and remains unsupported.
+
+Map declarations and function results share a key domain. Return
+the whole map by value to retain missing-key defaults. Wildcard
+presentation converts packed keys only when formatting in compatibility
+mode. Stage concatenation into separate storage and splice references
+before replacing the destination. An unmodeled statement effect prevents
+constant evaluation. Retain the call for runtime or an explicit rejection.
+
 The direct path is syntax → frontend elaboration → in-memory UHDM → Gen or
 Gen4 → embedded C++ headers → host. Keep scalar native two-state operations on
 the performance path. Benchmark them against single-threaded Verilator with the

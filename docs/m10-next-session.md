@@ -1,5 +1,10 @@
 # Continue M10
 
+Start with [fixed results](../verification/m10/fixed-results.json)
+using 232b6fe and b1fbb4a, then [sequence effects](../verification/m10/sequence-effects.json).
+The upstream set of 758 sources is a generation screen only.
+Keep the three newly exposed rejections visible. Earlier history follows.
+
 Start with [the automatic map manifest](../verification/m10/assoc-auto.json)
 using 570aca2 and frontend 843c222. Rebuild in an independent directory
 as in m10-qualification.md. The previous [reduction manifest](../verification/m10/array-index.json)
@@ -42,17 +47,15 @@ Retain generated headers and run the sanitizer procedure in m10-qualification.md
 
 Immediate work in priority order
 
-1. Start with t_assoc_wildcard_method line 31. The line 23 declaration
-   now generates. The first printed pattern uses numeric hex keys
-   where quoted strings are expected. Preserve cross-width wildcard
-   equality when recovering presentation metadata. Test string and
-   numeric key aliases, overwrite and delete. Check struct iterators
-   separately. Keep the delay and NBA lifetime rejections until
-   scheduling supports them.
-   t_assoc and t_assoc_wildcard now exit zero on the screen host.
-   For t_func_automatic_clear isolate the stale queue at line 107
-   and map-returning calls at lines 136 and 141 in separate probes.
-   A successful generation alone previously hid the failure.
+1. Recover t_array_pattern_side_effect starting with explicit numeric
+   keys in unpacked patterns and packed function results. Before the
+   typedef change it stopped at line 38. Do not silently use operand
+   order for keyed patterns. Next implement fixed class method returns
+   and conditional array selection for t_slice_cond_side_effect and
+   t_slice_cond_2d_side_effect. Recheck the t_class_new_this clone.
+   For t_func_automatic_clear require the counter, row and two-model
+   probes in addition to the screen marker. Keep delay and NBA
+   lifetime rejections until scheduling supports them.
    Recheck signed key order with another reference before counting
    the differential result.
    Resume t_math_shortcircuit_dynsel with the nested map work. Preserve
