@@ -686,3 +686,23 @@ t_mod_param_class_typedef7 with llvm-profdata-19. Read function counts
 with llvm-cov-19 report -show-functions. These are focused metrics,
 not whole-product coverage. Host exit 5 indicates a possible skipped
 peer at finish and is counted as a failed run for the gate.
+
+## Parameterized class width replay
+
+[Results](../verification/m10/class-type-widths.json) use frontend b17dbc8
+with VeloSim 6f9e614 and the original v5.050 suite. Follow the Gate E
+setup in a new directory. From the prepared test_regress directory
+with the original scenario adapter installed and F_CSV set to the absolute
+Gate F ledger path, run in Bash
+
+```bash
+test -f "$F_CSV" && test -f velosim_driver.py || exit 2
+mapfile -t ids < <(awk -F, '$1 ~ /^t_(mod_param_class_typedef|class_param_typedef|lparam_dep_iface|param_type_)/ {print "t/"$1".py"}' "$F_CSV")
+test "${#ids[@]}" = 45 || exit 2
+python3 -u velosim_driver.py --velosim -j 6 "${ids[@]}" t/{t_class_name,t_concat_string,t_dynarray_concat,t_inst_tree_inl0_pub1,t_EXAMPLE}.py
+```
+
+All 50 driver hashes matched F. The upstream test directory diff was
+empty excluding Python caches. Seven prior simulation failures advanced
+to provisional driver successes. The eighth change was a successful
+native rebuild of t_concat_string. Gate F retains its Clang failure.

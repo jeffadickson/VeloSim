@@ -1,5 +1,17 @@
 # Continue M10
 
+## Gate G launched
+
+Read Ubuntu-24.04 /tmp/m10dev1212/python2238g first. Check pid, campaign.log,
+run-g.log, exit, summary.json, drivers.jsonl and source-diff.txt. Reconcile
+all 2,238 records against F, including all gains, native crashes and any
+status 5. The compiler uses VeloSim 6f9e614 and frontend b17dbc8. See
+[focused results](../verification/m10/class-type-widths.json) and
+[open C# and Rust parity](https://github.com/jeffadickson/velosim-frontend/issues/17).
+Avoid overlapping runs. Next trace interface localparams through
+resolve_actual_iface_params and eval_const_struct_param. Preserve the
+mixed argument and alias regressions and keep two-state results separate.
+
 ## Gate F completed
 
 Use [Gate F](../verification/m10/python2238f.json) and its CSV as baseline.

@@ -301,3 +301,14 @@ a child can check its parameter at tick 1. Generated code contains an
 unconditional failure after the finish. The check is order-dependent.
 The guard rejected this apparent success without changing the scheduler
 to run work after termination.
+
+## Parameterized class member types
+
+VFE-M10-TYPE-016 binds the class arguments before resolving dependent
+member typedefs. The new table follows class aliases through module
+parameter overrides. The [50-driver replay](../verification/m10/class-type-widths.json)
+gained seven class-width successes and lost none. Struct-valued arguments
+remain outside the tested integer and type subset. The former finish race
+in t_mod_param_class_typedef7 now encounters an elaboration diagnostic.
+Next examine interface parameter transport, especially constant struct
+members and interface arrays in t_lparam_dep_iface0 and 1.
