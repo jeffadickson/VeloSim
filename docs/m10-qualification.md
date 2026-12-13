@@ -803,3 +803,37 @@ idx = next_idx() before each update. Verilator --binary -j 2 --top-module t
 then ran all 64 checks. Icarus 12.0 compiled the module-function variants
 but vvp reported unresolved functor references. No direct differential
 pass or speed claim follows from these results.
+
+## Assertion action storage and ordering
+
+VSIM-M10-QUAL-056 uses the two-state compatibility host. Run CTest
+with -R '^compiler_sva_actions$' after building velosim_cc. Each model
+gets 100 rising edges with reset, pass, fail, pass repeated. It sees
+each rising level twice. The checks cover an assertion-only clock, a
+clock shared with design processes and a two-worker model. Check a
+design register sampling the old failure count, an action sampling a
+new design value, and an output continuously driven by an action target.
+The worker control requires an actual run_bucket in the emitted model.
+
+At 9d2d69a the standalone host failed to compile with undeclared
+n_failures and n_s8_pass_count. The smaller sva-action-red.sv reproducer
+also lacked both shadows. Discover action writes during the initial
+emission pass. Capture property outcomes before design evaluation,
+then consume new completion counts after design commit in a separate
+snapshot and commit batch. Initial worker testing observed zero passes
+on edge 1 because the serial epilogue had already run. Refresh that
+epilogue after reactive writes. Models without actions omit the batch.
+
+For a targeted mutation move _sva_react before eval_p0 in the generated
+design header. The host rejects edge 0 with observed zero instead of
+one. For additional input variation replace the periodic host inputs
+with std::mt19937 seed 2238, ok = rng() % 2 followed by reset = rng() % 5
+== 0. Use 900 cycles and update the expected final other count to 900.
+Both design and worker checks passed. A malformed action RHS was
+rejected at line 1 and --no-assert generated no reactive batch. No
+general fuzz campaign ran.
+
+This leaves clock edges created by reactive writes, full observed-region
+disable semantics, sampled-value functions inside actions and competing
+writers unqualified. Four-state concurrent actions remain outside this
+contract.

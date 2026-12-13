@@ -697,3 +697,19 @@ and separate calls in independently written selections. Trace to
 VFE-M10-INDEX-019, IndexBinding in cpp_codegen.cpp, compiler_indexed_updates,
 t_array_index_side and verification/m10/indexed-updates.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-056
+STATUS: Draft
+TITLE: Two-state concurrent assertion action updates
+STATEMENT: >>>
+For simple clocked two-state properties with pass and fail actions,
+sample the property before design updates. Run the selected action
+after design commit and commit its nonblocking updates even if no
+design process uses the assertion clock. Preserve disabled behavior,
+prevent duplicate action execution on repeated evaluation, and refresh
+combinational outputs after the action in serial and worker models.
+Trace to discover_sva_writes, gen_sva, _sva_react in cpp_codegen.cpp,
+compiler_sva_actions, t_assert_bang_in_seq, t_property_disable_iff_held
+and verification/m10/sva-actions.json.
+<<<

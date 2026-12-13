@@ -6053,7 +6053,22 @@ protected:
     struct SvaHist { int depth; std::string expr; };
     struct SvaCtx { int idx = 0; std::vector<std::string> leaves; std::vector<SvaStep> ante, cons; std::vector<SvaHist> hist; bool ok = true; };
     std::vector<std::pair<Node*, Node*>> sva_items_;
-    std::string sva_decl_, sva_init_, sva_tick_;
+    std::string sva_decl_, sva_init_, sva_tick_, sva_actions_;
+
+    // Action-only NBA targets must be known before partition storage is named.
+    // Discard preliminary code just as for the design's first emission pass.
+    void discover_sva_writes() {
+        if (!opts_.assertions || !compat()) return;
+        Node* saved = cur_scope_;
+        for (size_t i = 0; i < sva_items_.size(); ++i) {
+            auto [a, scope] = sva_items_[i];
+            cur_scope_ = scope;
+            std::string scratch;
+            if (auto* s = ref1(a, "Stmt")) gen_stmt(s, scratch, 0, false);
+            if (auto* s = ref1(a, "Else_stmt")) gen_stmt(s, scratch, 0, false);
+        }
+        cur_scope_ = saved;
+    }
     SvaCtx* sva_ctx_ = nullptr;
 
     int sva_const(Node* n, int dflt) {
@@ -6169,16 +6184,23 @@ protected:
                 std::string pass_code, fail_code;
                 if (Node* ps = ref1(a, "Stmt")) gen_stmt(ps, pass_code, 5, false);
                 if (Node* es = ref1(a, "Else_stmt")) gen_stmt(es, fail_code, 5, false);
-                sva_decl_ += "  uint64_t _svapp" + I + " = 0;\n";
+                // Property matching samples the pre-design state. Consume each completed
+                // attempt once after the design commits, including overlapping attempts.
+                auto defer = [&](const std::string& field, const std::string& code) {
+                    const auto done = "_sva_done_" + field + I;
+                    const auto count = "_sva" + I + "." + field;
+                    sva_decl_ += "  uint64_t " + done + " = 0;\n";
+                    sva_tick_ += "        if (" + done + " != " + count + ") _sva_pending = true;\n";
+                    sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n";
+                };
                 if (kind != 2) {
                     if (fail_code.empty())
                         sva_tick_ += "        if (f) {\n          ++_sva_fail_count;\n          vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: SVA assertion '" + cstr(name) + "' failed\")}, _ctx ? _ctx->time() : 0ULL);\n          _aborted = true; _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n        }\n";
-                    else sva_tick_ += "        if (f) {\n          ++_sva_fail_count;\n" + fail_code + "        }\n";
+                    else defer("fails", "      ++_sva_fail_count;\n" + fail_code);
                 } else {
                     sva_tick_ += "        _sva_cover_count = _sva" + I + ".passes;\n";
                 }
-                if (!pass_code.empty())
-                    sva_tick_ += "        if (_sva" + I + ".passes != _svapp" + I + ") { _svapp" + I + " = _sva" + I + ".passes;\n" + pass_code + "        }\n";
+                if (!pass_code.empty()) defer("passes", pass_code);
             }
             sva_tick_ += "      }\n    }\n";
             ++idx;
@@ -7268,6 +7290,18 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (compat()) o += " _ctx->gotFinish(true);";
         o += " throw ModelExit{}; }\n  }\n";
         o += sva_decl_;
+        if (!sva_actions_.empty()) {
+            // One reactive NBA batch after all design workers have finished.
+            // A design edge need not exist for an assertion clock to fire.
+            o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
+            o += sva_actions_;
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+            // Cross-partition consumers are emitted in the serial epilogue.
+            if (mt) o += "    eval_epi();\n";
+            o += "  }\n";
+        }
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
         o += "\n";
         if (compat()) o += compat_members();
@@ -7411,13 +7445,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
+        const std::string react = sva_actions_.empty() ? "" : " if (!_finished && _sva_pending) _sva_react();";
         const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") +
             (oscillators_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
             if (has_delay_) o += "resume_initial(); ";
-            o += "if (!_finished) eval_p0();\n    } catch (const ModelExit&) {}\n";
+            o += "if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
             o += "  }\n";
         } else {
@@ -7453,7 +7488,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  ~" + cls + "() { " + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
             o += "  void eval() {\n    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
-            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi(); } catch (const ModelExit&) {} }\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
+            o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi();" + react + " } catch (const ModelExit&) {} }\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
         o += final_code() + "};\n";
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
@@ -7756,6 +7791,7 @@ EmitResult Gen::run() {
     // Pass A: discover NBA targets and read/write sets; derive evaluation order and partitions.
     parts_.assign(1, PartInfo{});
     gen_all();
+    discover_sva_writes();
     topo_order();
     res_.stats.comb_cyclic = cyclic_;
     partition_items();
