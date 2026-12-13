@@ -323,3 +323,15 @@ positives t_class_name and t_dynarray_concat now pass without printing
 any mismatch under the stricter diagnostic guard. Source comparison was
 clean and driver hashes matched C. Four timeouts remain. The 38m25s
 elapsed time cannot be compared as a simulator speedup under variable load.
+
+## Gate E — driver timing
+
+[Summary](../verification/m10/python2238e.json) and [ledger](../verification/m10/python2238e.csv)
+cover the original 2,238 drivers in 41m26s. All IDs and Python hashes
+matched D. Four new provisional successes reproduced the focused replay.
+t_reloop_local hit the native build timeout again. No retry credit.
+There were 717 provisional simulation successes and 59 without simulation,
+1,461 failures including five timeouts or kills, and one skip. No semantic
+certification. Adapter failures fell from 306 to 237. Of 802 generation
+failures, 134 reported procedural delay, 105 class randomization and 53
+fork_stmt. These are first diagnostics and can mask further failures.
