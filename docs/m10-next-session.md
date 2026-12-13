@@ -4,6 +4,32 @@ Use the [failure-driven repair order](m10-repair-plan.md) and
 [per-driver queue](../verification/m10/repair-h.csv). Gate I is the
 latest full ledger. Use the focused results below separately.
 
+## Gate J running after assertion action changes
+
+First check Ubuntu-24.04 /tmp/m10dev1212/python2238j. Use pid-active
+and active.log. The initial detached launch exited before creating
+campaign.log or test_regress/obj_velosim. The Windows-held WSL run
+started as PID 1799727. Check campaign.log, exit, source-diff.txt,
+drivers.jsonl and summary.json. Reconcile every ID and driver hash
+against I. Report gains, losses, timeouts, aborts and any missing rows.
+No concurrent campaigns. Compiler d44969ca66426ee4d8f891534d39a207a6c06048
+and frontend e321424eb59f8f52018f35bff0864de9b0d00f1f. The binary is
+count01/sva56final/velosim_cc. This uses the final release codegen object
+linked before the static compiler archive. The incremental count01/src
+and build still have the earlier single-worker correction. Sync the
+current compiler source and tests/native/sva_actions.cmake into that
+isolated build before further changes and rebuild with CMake.
+
+[Assertion replay](../verification/m10/sva-actions.json) advanced both
+previous native failures. Removing each generated counter update in
+scratch models produced the expected failures of 0 versus 26 and 66.
+No unverified driver credit. t_assert_sampled still fails on default
+assertion termination and final hit counts. Check sampled-value and
+failure policy separately. Move to scheduling and event controls in
+the repair plan, starting with the suspended initial and periodic edge
+pair, zero delay and repeated evaluation controls. Check the current
+Gate J distribution before sizing the group.
+
 ## Indexed updates complete for direct fixed-array tests
 
 Pair this checkout with frontend e321424. See the
@@ -13,7 +39,7 @@ t_select_bound_side_effect no longer fails simulation but the original
 driver checks --stats. Do not fake this artifact. The current two-state
 work does not address the separate four-state emitter.
 
-Next reproduce [assertion action NBA storage](../verification/m10/sva-action-red.sv).
+Historical reproducer for [assertion action NBA storage](../verification/m10/sva-action-red.sv).
 From an isolated build with the source available as action.sv, use
 velosim_cc --cc --verilator-compat --prefix Vt --top t --Mdir model action.sv
 then clang++-19 -std=c++20 -x c++ -fsyntax-only -Imodel model/Vt.h.
