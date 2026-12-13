@@ -900,3 +900,14 @@ This is not a general coroutine implementation. Mixed delay and edge
 continuations, dynamic wait lists, named events, nested procedural
 control flow and four-state edges remain open. Avoid inferring any
 full-suite change from this directed evidence.
+
+## Gate L on dd64631
+
+The 2,238 unique ID and driver SHA256 pairs matched K. Sorting the output
+of `cut -d'"' -f4,8 drivers.jsonl` before sha256sum produced the same digest
+in both runs. The original t/ tree comparison was clean. L gained the five
+drivers predicted by the separate edge and calendar replays with no raw
+losses. See verification/m10/python2238l.json and python2238l.csv. Of 857
+accepted, 798 simulated and 59 did not. None received qualification credit.
+The four timeouts include t_gate_chained, which previously reached missing
+statistics. Its outcome remains load sensitive. No retries added.
