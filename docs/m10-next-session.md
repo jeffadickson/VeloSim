@@ -1,5 +1,15 @@
 # Continue M10
 
+## Gate K reconciled and scalar waits replayed
+
+K repeated J with Z3 and jq available. Across 2,238 original drivers K
+recorded 852 acceptances (793 simulated, 59 without simulation), 1,385
+failures and one skip. Zero qualified. Four gains and no losses against I.
+Treat t_concat_string as unstable after an earlier compiler crash.
+See verification/m10/python2238k.{json,csv} and edge-replay.json.
+The separate 67-driver replay on 3bc264d gained three acceptances over K.
+Keep these results separate. Older instructions about waiting for K are obsolete.
+
 ## Directed initial waits implemented after Gate K launch
 
 Check Gate K below first. After K finishes, reconcile it against I.

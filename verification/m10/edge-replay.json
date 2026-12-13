@@ -1,0 +1,35 @@
+{
+  "gate": "python2238k",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler": "3bc264daff12309207e142b3e6942cf7bed06c70",
+  "frontend": "e321424eb59f8f52018f35bff0864de9b0d00f1f",
+  "sha256": "01aadcc42cdc331f5840172ba0a3047e27f76755abc726234cea827ca23fd5d3",
+  "selection": "K vlt_compile.log matching ^codegen error: unsupported statement event_control plus six controls",
+  "controls": [
+    "t_assert_bang_in_seq",
+    "t_property_disable_iff_held",
+    "t_interface_input_port_assign",
+    "t_dfg_push_sel",
+    "t_oob_2state_array",
+    "t_delay_incr_timing"
+  ],
+  "command": "python3 -u velosim_driver.py --velosim -j 4 <sorted unique t/ID.py paths>",
+  "mode": "two-state",
+  "selected": 67,
+  "baseline_driver_ok": 6,
+  "driver_ok": 9,
+  "generation_failures": 58,
+  "qualified": 0,
+  "gained": [
+    "t_case_priority_overlap",
+    "t_assert_preponed_nba",
+    "t_event_control_timing"
+  ],
+  "lost": [],
+  "mutations": [
+    "case 2 to 3 exited 1 with mismatch at line 47",
+    "preponed cnt==0 to cnt==1 exited 1 at line 22",
+    "Got to Wrong exited 0 retaining marker with different golden text"
+  ],
+  "source_check": "Pinned t/ diff excluding __pycache__ clean and driver SHA256 matched K"
+}
