@@ -967,3 +967,13 @@ the expected line. No raw losses. t_stream3 advanced to simulation
 failure. Two native timeouts remained. Separate experimental builds
 shared the machine late in the run, so wall time is descriptive only.
 60 successes had no simulation. Zero successes promoted to qualified.
+
+## Gate Q
+
+See verification/m10/python2238q.{csv,json}. All 2,238 ID/hash pairs
+matched P with clean upstream source diff. 866 raw successes (60 without
+simulation), 1,371 failures and one skip in 2,136 seconds. Zero promoted.
+Only gain was t_reloop_local (86.700 s native, completion marker only).
+t_gate_chained compiled in 33.110 s and failed the stats check. t_stream3
+compiled in 24.559 s and stopped at line 101. No native timeouts or
+raw losses. Both timing wait outputs reconfirmed.
