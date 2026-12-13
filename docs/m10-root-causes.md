@@ -1,5 +1,9 @@
 # M10 root causes
 
+See the [Gate H repair plan](m10-repair-plan.md) and
+[all 2,238 original driver outcomes by queue](../verification/m10/repair-h.csv).
+The older inventories below cover different scopes.
+
 At 08e918b the [758-source inventory](../verification/m10/generation-08e918b.csv)
 contains 142 rejections. These counts use the first diagnostic per input.
 Function calls account for 23, assignment targets for 16, references for

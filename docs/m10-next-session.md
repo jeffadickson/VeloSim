@@ -1,5 +1,10 @@
 # Continue M10
 
+Use the [failure-driven repair order](m10-repair-plan.md) and
+[per-driver queue](../verification/m10/repair-h.csv). After checking
+Gate I, start with the assume action crash and duplicate array index
+evaluation. The queue supersedes earlier suggested priorities.
+
 ## Gate I launched
 
 Inspect Ubuntu-24.04 /tmp/m10dev1212/python2238i before any new run.
