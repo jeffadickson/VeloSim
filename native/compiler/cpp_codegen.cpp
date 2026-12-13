@@ -2372,6 +2372,44 @@ protected:
         return nullptr;
     }
 
+    // Physical storage starts at the numeric low bound. Array equality pairs
+    // elements by declaration position even when bounds and directions differ.
+    std::string fixed_comparison(Node* n, Node* lhs, Node* rhs, bool four, bool valid, bool ne, bool exact) {
+        Arr* a = resolve_arr_expr(lhs);
+        Arr* b = resolve_arr_expr(rhs);
+        if ((!a || a->akind) && (!b || b->akind)) return {};
+        auto supported = [](const Arr* x) {
+            if (!x || x->akind || x->elem_cls || x->elem_is_str || x->depth <= 0 || x->ew > 64) return false;
+            const uint64_t span = static_cast<uint64_t>(std::max(x->left, x->right)) -
+                                  static_cast<uint64_t>(std::min(x->left, x->right));
+            return span == static_cast<uint64_t>(x->depth - 1);
+        };
+        if (!valid || !supported(a) || !supported(b) || a->depth != b->depth ||
+            a->ew != b->ew || a->esgn != b->esgn) {
+            unsupported(n, "unsupported or incompatible fixed array comparison");
+            return four ? "vsim_rt::lv_x1()" : "0ULL";
+        }
+        if (cur_rw_) {
+            cur_rw_->reads.insert(a->id);
+            cur_rw_->reads.insert(b->id);
+        }
+        const bool reverse = (a->left > a->right) != (b->left > b->right);
+        const std::string args = "(" + arr_expr_cpp(lhs) + ", " + arr_expr_cpp(rhs) + ")";
+        const std::string pair = reverse ? "_a[_i], _b[_a.size()-1-_i]" : "_a[_i], _b[_i]";
+        // Bind each operand once. A known mismatch dominates unknown bits
+        // anywhere in the remaining elements of a logical comparison.
+        if (four) {
+            const std::string cmp = exact ? "vsim_rt::lv_ceq" : "vsim_rt::lv_eq";
+            return "([](const auto& _a, const auto& _b){ auto _eq = vsim_rt::lv_true(); "
+                   "for (size_t _i=0; _i<_a.size(); ++_i) _eq = vsim_rt::lv_and(_eq, " +
+                   cmp + "(" + pair + ")); return " + (ne ? "vsim_rt::lv_not(_eq)" : "_eq") + "; })" + args;
+        }
+        const std::string end = reverse ? "_b.rbegin()" : "_b.begin()";
+        return std::string("static_cast<uint64_t>(") + (ne ? "!" : "") +
+               "([](const auto& _a, const auto& _b){ return std::equal(_a.begin(), _a.end(), " +
+               end + "); })" + args + ")";
+    }
+
     std::string arr_expr_cpp(Node* n) {
         if (!n) return "";
         if (n->object_type() == OT::RefObj) {
@@ -4158,6 +4196,11 @@ protected:
             case V::VpiGeOp:
             case V::VpiLtOp:
             case V::VpiLeOp: {
+                if (auto comparison = fixed_comparison(n, op(0), op(1), false,
+                        t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp,
+                        t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
+                        t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())
+                    return comparison;
                 // Compare the whole mapping before scalar, string or class
                 // lowering can substitute a scalar for a container operand.
                 Arr* left = resolve_arr_expr(op(0));

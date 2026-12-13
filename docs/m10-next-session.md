@@ -7,8 +7,9 @@ exit and active jobs. Do not overlap the first run or modify its inputs.
 After exit copy tools/M10Qualification/velosim_results.py into that
 run's test_regress and run python3 velosim_results.py there once.
 Reconcile against scheduler counts and compare original t/ file hashes.
-Publish the CSV and summary. Investigate t_array_compare (two arrays
-became constant zero) separately. Keep directed tests, the 758-source
+Publish the CSV and summary. The [fixed-array replay](../verification/m10/fixed-compare.json)
+passed after the fix. Preserve the original failure. Check member slices
+in t_array_in_struct next. Keep directed tests, the 758-source
 screen and the old 1,112 inventory separate.
 
 ## Prior diagnostic screen

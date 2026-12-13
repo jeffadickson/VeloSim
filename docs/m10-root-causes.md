@@ -206,3 +206,16 @@ The 758-input screen also exposed function-returned map initializers
 in t_func_automatic_clear lines 136 and 141. The earlier generated model
 already stopped at line 107 on stale queue contents. Diagnose the queue
 lifetime and the return type independently. Keep this case unqualified.
+
+## Fixed unpacked comparison
+
+One confirmed upstream failure, t_array_compare. Both array references
+became scalar zero before comparison. The shared lowering now checks
+fixed domains, records reads and pairs elements in declaration order.
+The two-state path uses std::equal and the four-state path folds
+lv_eq or lv_ceq with lv_and. The focused replay passed. See
+[coverage and replays](../verification/m10/fixed-compare.json).
+Limit scope to matching integral widths through 64 bits and signedness
+with one unpacked dimension. Multidimensional type information and
+container conversions need separate handling. The distinct member
+slice failure in t_array_in_struct remains open.

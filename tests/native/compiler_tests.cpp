@@ -589,6 +589,15 @@ void name_resolution() {
     }}
 // Unsupported semantics must fail before a fresh model can be published.
 void qualification_boundaries() {
+    for (bool four : {false, true}) {
+        velosim::compiler::EmitOptions mode;
+        mode.four_state = four;
+        auto equal = emit_text("module top; logic [3:0] a[2:0], b[1:3]; initial if (a == b) $stop; endmodule", "top", mode);
+        CHECK(equal.ok() && contains(equal.header_source, four ? "_b[_a.size()-1-_i]" : "_b.rbegin()"),
+              "fixed equality pairs elements by declaration position");
+        auto bad = emit_text("module top; logic [3:0] a[2:0], b[1:2]; initial if (a != b) $stop; endmodule", "top", mode);
+        CHECK(!bad.ok(), "incompatible fixed depths must not become scalar comparisons");
+    }
     velosim::compiler::EmitOptions opts;
     opts.verilator_compat = true;
     opts.require_executable_timing = true;

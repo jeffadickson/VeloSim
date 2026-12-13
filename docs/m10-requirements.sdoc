@@ -554,3 +554,16 @@ missing evidence. Never infer semantic credit from process exit alone.
 Trace to tools/M10Qualification/velosim_backend.py, velosim_results.py,
 velosim_contracts.py and verification/m10/python-gate-pilot.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-045
+STATUS: Draft
+TITLE: Positional equality of fixed unpacked arrays
+STATEMENT: >>>
+Compare compatible one-dimensional fixed integral arrays element by
+element in declaration order in both modes. Logical equality propagates
+unknowns unless a known mismatch determines the result. Case equality
+distinguishes X and Z. Reject incompatible depths. Trace to fixed_comparison
+in cpp_codegen.cpp, cpp_codegen_4state.inc, compiler_tests.cpp and
+verification/m10/fixed-compare.json.
+<<<
