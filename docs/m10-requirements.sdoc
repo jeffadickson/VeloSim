@@ -516,3 +516,17 @@ and descending bounds, default fill and packed element sizing. Reject
 duplicate indices. Trace to VFE-M10-INDEX-013, cpp_codegen.cpp,
 indexed_pattern.sv, patterns.cmake and verification/m10/indexed-patterns.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-042
+STATUS: Draft
+TITLE: Per-dimension index validation
+STATEMENT: >>>
+Check every coordinate of a flattened multidimensional unpacked array.
+Invalid writes shall leave adjacent rows unchanged. Invalid reads of
+logic elements yield zero in two-state mode and X in four-state mode.
+Evaluate each selector once. Trace to VFE-M10-INDEX-014, flat_index
+in cpp_codegen.cpp, idx4 in cpp_codegen_4state.inc, checked_index.sv,
+binary.cmake, patterns.cmake, checked_index_fuzz.cpp and
+verification/m10/checked-indices.json.
+<<<

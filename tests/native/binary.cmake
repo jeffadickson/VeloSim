@@ -276,3 +276,35 @@ foreach(id IN ITEMS diag_fatal diag_stop diag_error)
     message(FATAL_ERROR "${id} unexpected result: ${result} [${out}] [${err}]")
   endif()
 endforeach()
+
+# VSIM-M10-QUAL-042. Unknowns cannot alias address zero. Evaluate
+# selectors exactly once even when another dimension is out of bounds.
+build_model(unknown_axis [=[logic [7:0] a[2][3];
+  logic [3:0] key;
+  initial begin
+    a[0][0]=21;
+    key='x;
+    a[0][key]=4;
+    $display("%0h %0d", a[0][key], a[0][0]);
+    key='z;
+    a[key][0]=6;
+    $display("%0h %0d", a[key][0], a[0][0]);
+    $finish;
+  end
+]=] --4state)
+run_model(unknown_axis 0 "xx 21\nxx 21\n")
+build_model(axis_calls [=[int a[2][3];
+  int calls;
+  function automatic int col();
+    ++calls;
+    return 1;
+  endfunction
+  initial begin
+    calls=0;
+    a[0][col()]=21;
+    a[3][col()]=4;
+    $display("%0d %0d",a[0][1],calls);
+    $finish;
+  end
+]=])
+run_model(axis_calls 0 "21 2\n")

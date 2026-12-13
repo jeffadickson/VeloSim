@@ -2768,6 +2768,7 @@ protected:
                 return {static_cast<uint32_t>(w.v()), false};
             }
             case OT::FuncCall: {
+                if (checked_index(n)) return {64, true};
                 if (n->name() == "new" || n->name() == "__copy_new__" || n->name() == "__new_array__" || n->name() == "__empty_queue__")
                     return {64, false};
                 if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize")) return {32, true};
@@ -3382,7 +3383,51 @@ protected:
         return "vsim_rt::sv_u64_to_str(" + to64(gen(n, W, false), W) + ")";
     }
 
+    static bool checked_index(Node* n) {
+        return n && n->object_type() == OT::FuncCall && n->name() == "$vfe$checked_index" &&
+               !ref1(n, "Function");
+    }
+
+    // The frontend supplies (selector, low, length) triples in declaration
+    // order. Evaluate each selector once even if an earlier one is invalid.
+    // Unsigned differences avoid overflow at negative lower bounds.
+    template<class EmitAxis>
+    std::string flat_index(Node* n, bool four, EmitAxis emit_axis) {
+        auto args = lst(n, "Tf_call_args");
+        const std::string invalid = four ? "vsim_rt::Idx{0,true}" : "int64_t{-1}";
+        if (args.size() < 6 || args.size() % 3 != 0) {
+            unsupported(n, "malformed multidimensional index");
+            return invalid;
+        }
+        std::string code = "([&]{ uint64_t _flat = 0; bool _valid = true; ";
+        uint64_t depth = 1;
+        for (size_t i = 0; i < args.size(); i += 3) {
+            Node* selector = args[i];
+            ConstVal low = parse_const(args[i + 1]), len = parse_const(args[i + 2]);
+            if (!low.ok || !len.ok || !len.v() || len.v() > INT64_MAX / depth) {
+                unsupported(n, "invalid multidimensional index domain");
+                return invalid;
+            }
+            depth *= len.v();
+            SW sw = self(selector);
+            if (!four && sw.w > 64) {
+                unsupported(selector, "wide multidimensional index");
+                return invalid;
+            }
+            code += "{ const auto _axis = " + emit_axis(selector) + "; ";
+            if (four) code += "_valid &= !_axis.x; ";
+            if (!sw.s && sw.w >= 64) code += four ? "_valid &= _axis.v >= 0; " : "_valid &= _axis >= 0; ";
+            code += "const uint64_t _pos = static_cast<uint64_t>(" +
+                    std::string(four ? "_axis.v" : "_axis") + ") - " + lit(low.v()) + "; ";
+            code += "_valid &= _pos < " + lit(len.v()) + "; _flat = _flat * " + lit(len.v()) + " + _pos; } ";
+        }
+        const std::string value = four ? "vsim_rt::lv_idx_const(static_cast<int64_t>(_flat))"
+                                       : "static_cast<int64_t>(_flat)";
+        return code + "return _valid ? " + value + " : " + invalid + "; }())";
+    }
+
     std::string as_i64(Node* n) {
+        if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
         SW s = self(n);
         std::string c = gen(n, s.w, s.s);
         if (s.w > 64) return "static_cast<int64_t>((" + c + ").low64())";

@@ -464,6 +464,7 @@ int main(int argc, char** argv) {
     ElaborationOptions eo;
     eo.top_module = top;
     eo.param_overrides = params;
+    eo.checked_multidim_indices = true;
     auto elab = UhdmElaborator::elaborate(ptrs, eo);
     for (const auto& e : elab.errors) std::cerr << "elaboration error: " << e << "\n";
     if (!elab.ok()) return 1;

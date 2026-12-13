@@ -33,6 +33,7 @@ velosim::compiler::EmitResult emit_text(const std::string& text, const std::stri
     SyntaxTree tree = SyntaxTree::from_buffer(buf, sm, ParseOptions::with_language_version(vfe::parsing::LanguageVersion::V1800_2017));
     ElaborationOptions eo;
     eo.top_module = top;
+    eo.checked_multidim_indices = true;
     auto elab = UhdmElaborator::elaborate(tree, eo);
     velosim::compiler::EmitResult r;
     if (!elab.ok()) {

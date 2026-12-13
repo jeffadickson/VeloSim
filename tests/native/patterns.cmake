@@ -63,7 +63,7 @@ endif()
 
 # VSIM-M10-QUAL-029. Check every line and require normal termination.
 function(check_index_model name expected)
-  execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/${name}"
+  execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/${name}" ${ARGN}
     "${CMAKE_CURRENT_LIST_DIR}/${name}.sv" RESULT_VARIABLE rc TIMEOUT 90)
   if(NOT rc STREQUAL "0")
     message(FATAL_ERROR "${name} model build failed with ${rc}")
@@ -291,3 +291,10 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_PATTERN_INDEX .*duplicate_index.sv:3 duplicate index")
   message(FATAL_ERROR "Expected duplicate pattern index rejection, received ${rc} [${err}]")
 endif()
+
+# VSIM-M10-QUAL-042. The same invalid coordinate reads zero or X
+# according to the selected mode. Both modes must ignore the write.
+check_index_model(checked_index "0 0\n55 66\n55 0\n77 0\n")
+set(root "${root}/four")
+file(MAKE_DIRECTORY "${root}")
+check_index_model(checked_index "xx xx\n55 66\n55 xx\n77 xx\n" --4state)
