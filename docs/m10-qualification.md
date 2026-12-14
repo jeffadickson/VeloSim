@@ -1010,3 +1010,19 @@ is independent of the v5.050 driver inventory. The focused class campaign
 checks driver hashes against S. See verification/m10/static-identity.json
 for command sequences, coverage and scope. Raw driver acceptance includes
 no-simulation results and supplies no automatic semantic credit.
+
+## Gate T, two-state v5.050
+
+All 2,238 unique ID and driver hash pairs match Gate S. The upstream
+source comparison was clean. The original Python drivers reported 873
+successes, 1,364 failures and one skip in 1,424 seconds. Sixty successes
+did not simulate. None receives automatic semantic credit. See
+verification/m10/python2238t.json and python2238t.csv.
+
+Ten gains include t_class_static and t_class_param_extends3. The latter
+now reads the declaring model slot cs8_m_tw_cb_q in generated code.
+All five losses report VFE_STATIC_TYPE. They span extern methods with
+a string specialization, a module-local type argument in t_display_class,
+and module-local integral formals in the three t_uvm_return_type drivers.
+Only the string counterexample independently establishes prior narrowing.
+The comparison includes no retries.
