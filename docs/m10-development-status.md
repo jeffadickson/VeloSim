@@ -629,3 +629,13 @@ randomization group on the instrumented compiler. Release frontend
 t_constraint_assoc_arr_basic still failed generation. AL started
 17:52 UTC on that release, compiler SHA256
 e2c1507c564744b3835416bcc56bcb21fe2d526ca9b76533cd5a07304d9f1931.
+
+## Indexed reductions on 2026-12-14
+
+The VeloSim commit containing verification/m10/indexed-folds.json
+pairs with frontend 0990751. The instrumented frontend passed 151
+tests. Five focused checks passed, including a signed-byte cast
+regression. One of three previously blocked original iterator drivers
+simulated. All 13 stored arrays passed external checks. A corrupted
+draw failed the independent check. Release build and broader replay
+are separate from these observations. AL predates iterator support.

@@ -5,7 +5,8 @@
         RandDomain each;
         std::map<int64_t, RandDomain> indexed;
         Sig* length_field = nullptr;
-        std::string reduction;
+        std::string reduction, projection, comparison, location;
+        bool reads_value = false;
         Sig* result = nullptr;
         uint64_t constant = 0;
         bool nonzero = false;
@@ -63,6 +64,92 @@
         return field;
     }
 
+    // Projected folds currently admit signed int expressions only. Carry
+    // their bits as uint32_t so C++ overflow never changes SV arithmetic.
+    static std::string iterator_word(Node* n, Arr* a, bool& reads_value, unsigned depth = 0) {
+        if (!n || depth>48) return {};
+        if (n->object_type()==OT::Constant) {
+            auto v = interval_bound(n);
+            return v ? std::to_string(*v)+"U" : "";
+        }
+        if (n->object_type()==OT::RefObj) {
+            if (n->name()=="item.index") return "_index";
+            if (n->name()!="item" || a->ew!=32 || !a->esgn) return {};
+            reads_value = true;
+            return "_word";
+        }
+        if (n->object_type()!=OT::Operation) return {};
+        auto args = lst(n, "Operands");
+        auto code = n->get_field_int("VpiOpType");
+        if (code==V::VpiCastOp) {
+            if (args.size()!=1 || args.front()->object_type()!=OT::RefObj || args.front()->name()!="item") return {};
+            reads_value = true;
+            // Storage holds the truncated pattern, while int' extends a
+            // narrow signed operand from its original sign bit.
+            if (a->esgn && a->ew<32)
+                return "static_cast<uint32_t>(vsim_sext(_word,"+std::to_string(a->ew)+"))";
+            return "_word";
+        }
+        if (code==V::VpiConditionOp) {
+            if (args.size()!=3 || args[0]->object_type()!=OT::Operation) return {};
+            auto cond = lst(args[0], "Operands");
+            auto cmp = comparison_symbol(args[0]->get_field_int("VpiOpType"));
+            if (cond.size()!=2 || cmp.empty()) return {};
+            auto left = iterator_word(cond[0], a, reads_value, depth+1);
+            auto right = iterator_word(cond[1], a, reads_value, depth+1);
+            auto yes = iterator_word(args[1], a, reads_value, depth+1);
+            auto no = iterator_word(args[2], a, reads_value, depth+1);
+            if (left.empty() || right.empty() || yes.empty() || no.empty()) return {};
+            return "(vsim_sext("+left+",32) "+cmp+" vsim_sext("+right+",32) ? "+yes+" : "+no+")";
+        }
+        if (args.size()!=2) return {};
+        auto left = iterator_word(args[0], a, reads_value, depth+1);
+        auto right = iterator_word(args[1], a, reads_value, depth+1);
+        if (left.empty() || right.empty()) return {};
+        std::string op;
+        switch (code) {
+            case V::VpiAddOp: op="+"; break;
+            case V::VpiSubOp: op="-"; break;
+            case V::VpiMultOp: op="*"; break;
+            case V::VpiBitXorOp: op="^"; break;
+            case V::VpiBitAndOp: op="&"; break;
+            case V::VpiBitOrOp: op="|"; break;
+            case V::VpiModOp:
+                if (left!="_index" || !interval_bound(args[1]).value_or(0)) return {};
+                op="%"; break;
+            default: return {};
+        }
+        return "("+left+" "+op+" "+right+")";
+    }
+
+    static std::string comparison_symbol(int64_t code) {
+        switch (code) {
+            case V::VpiEqOp: return "==";
+            case V::VpiNeqOp: return "!=";
+            case V::VpiLtOp: return "<";
+            case V::VpiGtOp: return ">";
+            case V::VpiLeOp: return "<=";
+            case V::VpiGeOp: return ">=";
+            default: return {};
+        }
+    }
+
+    // Sample from the existing element domains and test the entire fold.
+    // Exhaustion of a bounded search cannot establish unsatisfiability.
+    static std::string projected_check(const SequenceDomain& s, const std::string& data, bool reverse) {
+        const auto& op = s.reduction;
+        const std::string identity = op=="product" ? "1U" : op=="and" ? "~0U" : "0U";
+        const std::string symbol = op=="sum" ? "+" : op=="product" ? "*" :
+                                   op=="xor" ? "^" : op=="and" ? "&" : "|";
+        return "[&]() { const auto& _data = "+data+"; uint32_t _fold = "+identity+";\n"
+               "          for (size_t _j=0; _j<_data.size(); ++_j) {\n"
+               "            const auto _index = static_cast<uint32_t>(" +
+               std::string(reverse ? "_data.size()-1-_j" : "_j") + ");\n"
+               "            const auto _word = static_cast<uint32_t>(_data[_index]);\n"
+               "            _fold "+symbol+"= "+s.projection+";\n"
+               "          }\n          return vsim_sext(_fold,32) "+s.comparison+" "+std::to_string(s.constant)+"LL; }()";
+    }
+
     static bool array_term(Node* op, Cls* scope, Cls* dynamic, Domains& domains,
                            RandDomain*& domain, int& hex_width) {
         auto args = lst(op, "Operands");
@@ -75,6 +162,19 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
+        if (kind.starts_with("vfe.array.index.")) {
+            if (parts.size()!=2 || args.size()!=2 || !seq.reduction.empty()) return false;
+            seq.reduction = kind.substr(16);
+            if (seq.reduction!="sum" && seq.reduction!="product" && seq.reduction!="and" &&
+                seq.reduction!="or" && seq.reduction!="xor") return false;
+            auto limit = interval_bound(args[1]);
+            if (!limit) return false;
+            seq.constant = *limit;
+            seq.comparison = comparison_symbol(code);
+            seq.location = cstr(op->file)+":"+std::to_string(op->line_no);
+            seq.projection = iterator_word(parts[1], a, seq.reads_value);
+            return !seq.projection.empty() && !seq.comparison.empty();
+        }
         if (kind=="vfe.array.sum" || kind=="vfe.array.xor" || kind=="vfe.array.and" ||
             kind=="vfe.array.or" || kind=="vfe.array.product") {
             if (parts.size()!=1 || args.size()!=2 || !seq.reduction.empty()) return false;
@@ -226,7 +326,14 @@
             }
             if (s.length_field) s.length = d.scalars.at(s.length_field);
             auto sizes = allowed_intervals(s.length);
-            if (!s.reduction.empty()) {
+            if (!s.projection.empty()) {
+                // A variable length would couple feasibility to another draw.
+                // Only zero-based fixed axes or a single known length qualify.
+                if (!s.indexed.empty() || s.distinct_ends || s.dst>=0 ||
+                    (!a->akind && a->lo!=0) || (a->akind && !s.resize) ||
+                    (!sizes.empty() && (sizes.size()!=1 || sizes.front().first<1 ||
+                      sizes.front().first!=sizes.front().second))) return false;
+            } else if (!s.reduction.empty()) {
                 // A constrained result or a second writer would require
                 // solving a coupled system rather than a single fold.
                 if (s.result && (d.scalars.contains(s.result) || !outputs.insert(s.result).second)) return false;
@@ -333,6 +440,8 @@
                 sample += "        for (auto& _entry : " + temp + ") _entry.second = static_cast<uint64_t>(" +
                           sequence_draw(values) + ") & " + lit(maskv(a->ew)) + ";\n";
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
+        const bool search = !s.projection.empty() && s.reads_value;
+        if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
         if (a->akind != 3 && !values.empty()) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = sequence_draw(values);
@@ -347,13 +456,23 @@
                 sample += "        " + temp + "[" + number(s.dst) + "] = static_cast<uint32_t>(" +
                           temp + "[" + number(s.src) + "] + " + number(s.offset) + ");\n";
         }
+        if (search) {
+            sample += "          if ("+projected_check(s, temp, false)+") break;\n"
+                      "          if (_trial==1023) {\n"
+                      "            std::fputs(\"VSIM_CONSTRAINT_SEARCH_EXHAUSTED "+s.location+
+                      " indexed reduction after 1024 draws\\n\", stderr);\n"
+                      "            _g_top->_record_task(true, true);\n"
+                      "            return false;\n          }\n        }\n";
+        }
         sample += "      }\n";
         // Re-read the actual truncated candidate (or frozen storage), not
         // the rank or the pre-conversion intermediate used to generate it.
         verify += "      { const auto& _arr = " + enabled + " ? " + temp + " : " + a->cpp + ";\n"
                   "        const auto _size = static_cast<int64_t>(_arr.size());\n"
                   "        if (_size != " + length + ") return false;\n" + predicates(s.length, "_size");
-        if (!s.reduction.empty()) reduction_code(a, s, sample, verify);
+        if (!s.projection.empty())
+            verify += "        if (!"+projected_check(s, "_arr", true)+") return false;\n";
+        else if (!s.reduction.empty()) reduction_code(a, s, sample, verify);
         if (s.length_field)
             verify += "        if (_size != _next_" + s.length_field->cpp + ") return false;\n";
         const auto each = predicates(s.each, read(a->akind == 3 ? "_item.second" : "_item"));

@@ -1289,3 +1289,16 @@ leave all fields unchanged when no draw is feasible.
 Trace cpp_codegen_sequence_random.inc and cpp_codegen_random.inc to
 object_random.cmake and verification/m10/associative-random.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-101
+STATUS: Draft
+TITLE: Check signed index-dependent iterator reductions
+STATEMENT: >>>
+For supported fixed-length two-state arrays, evaluate index-dependent
+integer expressions at 32 bits and validate each fold against the final
+stored elements before publishing a draw. Exhausted bounded search
+shall issue a located error and cannot establish unsatisfiability.
+Trace cpp_codegen_sequence_random.inc to object_random.cmake and
+verification/m10/indexed-folds.json.
+<<<

@@ -1,42 +1,40 @@
 # Continue M10
 
-## Gate AK running on array sizes and reductions
+## Gate AL running on associative maps
 
-Gate AJ reconciled at edaf2fe on 2026-12-14. All 2,238 v5.050 driver
-IDs and hashes matched AI. 943 framework successes, 885 simulated,
-58 without simulation, 1,294 failures and one skip. Preserve all
-withholds including ignored -fno-inline and the t_reloop_local timeout.
-No retries or marker-only credit. Keep four-state qualification separate.
+Gate AK reconciled at 46880e2 on 2026-12-14. All 2,238 v5.050
+driver IDs and hashes matched AJ. 947 framework successes, 889
+simulated, 58 without simulation, 1,290 failures and one skip.
+Four array gains, no losses and three timeouts. Preserve previous
+withholds including ignored -fno-inline. No retries or marker-only
+credit. Keep four-state qualification separate.
 
-In Ubuntu-24.04 compare /tmp/m10dev1212/python2238ak with python2238aj
-on every ID, hash and outcome. AK started 17:02 UTC with VeloSim 57f127a
-and frontend 57c97d4. Check four array driver gains in array-reductions.json
-and report all native timeouts separately. The machine was busy during AK.
-Never overlap full campaigns.
+In Ubuntu-24.04 compare /tmp/m10dev1212/python2238al with python2238ak
+on every ID, hash and outcome. AL started 17:52 UTC with VeloSim 7c0b502
+and frontend 05bf92f. Check the two gains in associative-random.json.
+Report native timeouts separately. Never overlap full campaigns.
 
-The next pair adds verification/m10/associative-random.json and frontend
-05bf92f. Instrumented tests advanced t_randomize_assoc_size and
-t_constraint_assoc_arr_others. For release check count01/map106/release.log,
-units.log and finalct.log. The nine-driver replay in maps106release
-is scheduled after the build. If it has not run, inspect the build and
-use repRelease106 from the evidence. Check staged compiler against
-count01/build/bin/velosim_cc and the committed sources in count01/map106.
-After AK, stage AL from a fresh v5.050 copy with the verified maps106release
-adapter and compiler. Preserve #28, #29 and #30 for C# and Rust.
+The next pair adds verification/m10/indexed-folds.json and frontend
+0990751. Check count01/fold107/release.log and release-units.log.
+After 151 release tests a guarded command waits up to 45 minutes for
+the build, then stages fold107release with twelve original drivers
+and runs three focused CTests logged to count01/fold107/ctest-final.log.
+If the guard expired check for active jobs and run prep107 and ctest
+from the evidence as needed. Compare the compiler binary to
+count01/build/bin/velosim_cc and committed sources with count01/fold107.
+After AL stage AM in a new v5.050 copy using the verified fold107release
+compiler and adapter. Check t_constraint_array_index separately with
+probe107 which verifies actual values and corrupts the second draw.
+Keep frontend issues #28 through #31 open for C# and Rust.
 
-Continue broad constraint families using the 39-driver focused set
-and original deck. Extend target binding to symbolic indices and
-foreach iterator values. Treat iterator reductions, existing associative
-keys and dependent field constraints as separate semantic tasks.
-Do not enable a partially modeled conjunction. Recheck the original
-checks with negative mutations and record all losses.
-
-Two iterator drivers, t_constraint_array_index and
-t_constraint_array_index_simple, check randomize() return values on
-13 and 24 objects respectively. Require independent folds over actual
-post-draw elements and a mutation of element or index before credit.
-The item.index iterator differs from a variable subscript into an
-array. Preserve declared index ranges and expression widths.
+The next major feature is multiple iterator predicates over one array.
+t_constraint_array_index_simple has six unsupported calls at lines
+320, 345, 360, 365, 380 and 395. Support signed bounds, plain item,
+paired projections, index-dependent foreach ranges and compound
+conditions. Preserve rejection of unsupported filters. Cross-check
+all 24 draws independently. Then address occurrence counts in
+t_constraint_array_sum_with and coupled map arithmetic. Track bounded
+search exhaustion as a diagnostic, never an unsatisfiability proof.
 
 ## Gate AG and major deck features
 

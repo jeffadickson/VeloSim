@@ -702,3 +702,22 @@ cursor and a distinct validity variable. This reuses existing associative
 navigation, preserves the increment edge on continue and never assumes
 a dense integer range. The serialized graph includes the new loop
 structure without a database format change.
+
+## Index-dependent iterator folds (VSIM-M10-QUAL-101)
+
+The C++ frontend preserves a projection tree as a second operand on
+a distinct vfe.array.index selector. Plain reduction consumers cannot
+silently discard this expression. The emitter checks supported signed
+32-bit operands, uses uint32_t for modular arithmetic and interprets
+the sign for comparisons. Explicit int casts sign-extend narrow signed
+storage. Index-only expressions need no search.
+
+For a value-dependent fold the solver samples a complete candidate
+from the element domains, checks the fold and tries up to 1,024 times.
+Recompute in reverse traversal with original indices before publication.
+Disabled arrays use stored values. Search exhaustion reports a located
+VSIM_CONSTRAINT_SEARCH_EXHAUSTED error. A failed search cannot prove
+infeasibility. This approach reuses the discrete interval sampler and
+the existing UHDM operation vocabulary. It is suitable for modest
+acceptance rates. Sparse equalities require a constructive or joint
+solver before relying on this path.

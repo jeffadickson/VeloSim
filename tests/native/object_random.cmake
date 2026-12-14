@@ -621,3 +621,92 @@ module t;
 endmodule
 ]=])
 simulate(signed_keys 0 "^keys 2\n$")
+
+# Check actual emitted values independently of the randomize return code.
+# Exhaustion is a diagnostic and cannot be treated as proven infeasibility.
+file(WRITE "${root}/indexed.sv" [=[
+class C;
+  rand int data[5];
+  rand bit [2:0] bits[4];
+  rand int dyn[];
+  rand int mask[4];
+  constraint c {
+    foreach(data[i]) data[i] inside {[1:10]};
+    data.sum() with ((item.index % 2 == 0) ? item : item * 2) <= 30;
+    bits.product() with (int'(item) + item.index + 1) <= 1000;
+    dyn.size()==5;
+    dyn.sum() with (item.index * 2) == 20;
+    mask.and() with (item | item.index) != 0;
+  }
+endclass
+class Impossible;
+  rand int a[3];
+  constraint c { a.sum() with (item.index) == 4; }
+endclass
+module t;
+  C c;
+  Impossible nope;
+  int i, total, prod, word, prior, varied;
+  initial begin
+    nope=new; nope.a[1]=31;
+    if(nope.randomize() || nope.a[1]!=31) $stop;
+    c=new; c.srandom(2238);
+    repeat(128) begin
+      if(!c.randomize() || c.dyn.size()!=5) $stop;
+      total=0; prod=1; word=-1;
+      for(i=0;i<5;i++) begin
+        if(c.data[i]<1 || c.data[i]>10) $stop;
+        total+=c.data[i];
+        if(i%2) total+=c.data[i];
+        if(i<4) prod*=c.bits[i]+i+1;
+        if(i<4) word=word & (c.mask[i] | i);
+      end
+      if(total>30 || prod>1000 || word==0) $stop;
+      if(prior!=total) varied++;
+      prior=total;
+    end
+    if(varied<2) $stop;
+    c.data.rand_mode(0);
+    c.data[0]=100;
+    if(c.randomize() || c.data[0]!=100) $stop;
+    $display("indexed 128");
+    $finish;
+  end
+endmodule
+]=])
+simulate(indexed 0 "^indexed 128\n$")
+file(WRITE "${root}/signed_iterator.sv" [=[
+class C;
+  rand byte a[2];
+  constraint check_signed { a.sum() with (int'(item)+item.index) == 0; }
+endclass
+module t;
+  C c;
+  initial begin
+    c=new; c.a[0]=-1; c.a[1]=0; c.a.rand_mode(0);
+    if(!c.randomize()) $stop;
+    $display("signed cast");
+    $finish;
+  end
+endmodule
+]=])
+simulate(signed_iterator 0 "^signed cast\n$")
+file(WRITE "${root}/limited_search.sv" [=[
+class C;
+  rand int a[3];
+  constraint impossible { foreach(a[i]) a[i] inside {[1:2]}; a.sum() with (item + item.index) == 100; }
+endclass
+module t;
+  C c;
+  initial begin
+    c=new;
+    if(c.randomize()) $stop;
+    $finish;
+  end
+endmodule
+]=])
+simulate(limited_search 1 "VSIM_CONSTRAINT_SEARCH_EXHAUSTED .*limited_search.sv:3")
+reject(bad_iterator "class C; rand int a[4]; constraint k {a.sum() with (item.index%0)==3;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(variable_iterator "class C; rand int a[]; constraint k {a.size() inside {[1:4]}; a.sum() with (item.index)==3;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")

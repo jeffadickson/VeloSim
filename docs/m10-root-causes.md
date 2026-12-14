@@ -729,3 +729,15 @@ the independent value checks. t_constraint_assoc_arr_basic still
 requires constant string and numeric keys and coupled arithmetic
 across entries. This is a high-complexity joint solve.
 See verification/m10/associative-random.json.
+
+## Iterator reductions
+
+The original t_constraint_array_index driver advanced in an instrumented
+three-driver replay. It checks 13 return values. An independent C++
+observer validated all 13 stored arrays and rejected an injected
+corruption. t_constraint_array_index_simple still has six rejected
+calls, including dependent foreach bounds and a comparison between
+folds. t_constraint_array_sum_with needs occurrence counts and predicates
+over other elements. Both remain generation failures. Generalizing the
+projection to multiple clauses on one candidate is the next dependency.
+See verification/m10/indexed-folds.json.

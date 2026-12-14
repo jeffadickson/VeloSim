@@ -472,3 +472,13 @@ procedural foreach here covers named arrays. Nested maps, wildcard
 and class keys, arbitrary member expressions and four-state solving
 remain outside the demonstrated subset. C# and Rust traversal parity
 is tracked in [frontend #30](https://github.com/jeffadickson/velosim-frontend/issues/30).
+
+## Indexed with clauses
+
+One signed 32-bit index-dependent fold is supported per nonempty,
+zero-based array of known length in two-state compatibility mode.
+Arithmetic and conditional expressions are restricted. Item-only
+filters, dependent foreach bounds, paired folds and symbolic element
+access remain unsupported. Bounded rejection can exhaust on rare valid
+solutions. No distribution claim is made. [Frontend #31](https://github.com/jeffadickson/velosim-frontend/issues/31)
+tracks C# and Rust.
