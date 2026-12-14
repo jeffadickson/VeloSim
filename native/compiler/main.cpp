@@ -15,6 +15,8 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
+#include "vfe/syntax/all_syntax.g.hpp"
 #include <vector>
 
 #include "cpp_codegen.hpp"
@@ -87,6 +89,7 @@ bool parse_param(std::string_view spec, std::unordered_map<std::string, int64_t>
 
 void usage() {
     std::cerr << "Usage: velosim_cc [options] <file.sv>... [main.cpp...]\n"
+                 "  -y <dir> | -v <file> | +libext+.v+.sv   Search libraries for missing modules\n"
                  "  --top <module> | --top-module <module>   Top module\n"
                  "  -I <dir> | +incdir+<dir>  -D <m[=v]> | +define+<m[=v]>  -U <m>\n"
                  "  -G <NAME=VAL> | -P<NAME=VAL> | -pvalue+<NAME=VAL>   Override a top-level integer parameter\n"
@@ -267,6 +270,117 @@ struct BuildOutput {
     }
 };
 
+// Index declarations with VFE's preprocessed syntax, never by scanning raw
+// HDL. Explicit -v files may contain unrelated modules and arbitrary names.
+using Names = std::unordered_set<std::string>;
+Names library_names(const SyntaxTree& tree) {
+    Names names;
+    if (tree.root().kind != SyntaxKind::CompilationUnit) return names;
+    for (auto* member : static_cast<const CompilationUnitSyntax&>(tree.root()).members) {
+        if (member->kind == SyntaxKind::ModuleDeclaration || member->kind == SyntaxKind::InterfaceDeclaration ||
+            member->kind == SyntaxKind::ProgramDeclaration || member->kind == SyntaxKind::PackageDeclaration) {
+            const auto* decl = static_cast<const ModuleDeclarationSyntax*>(member);
+            names.emplace(decl->header->name.value_text());
+        }
+    }
+    return names;
+}
+
+struct LibraryDeck {
+    struct Entry { bool directory; fs::path path; };
+    std::vector<Entry> entries;
+    std::vector<std::string> extensions;
+
+    bool add_extensions(std::string_view list) {
+        for (;;) {
+            const auto end = list.find('+');
+            const auto ext = list.substr(0, end);
+            if (ext.size() < 2 || ext.front() != '.' || ext.find_first_of("/\\:") != ext.npos) return false;
+            extensions.emplace_back(ext);
+            if (end == list.npos) return true;
+            list.remove_prefix(end + 1);
+        }
+    }
+
+    // Only expand missing instance types reported by the actual elaborator.
+    // This respects generate choices and parameter overrides. A changed VFE
+    // diagnostic fails closed, since we always keep the final error list.
+    bool resolve(std::vector<SyntaxTree>& trees, const ParseOptions& options,
+                 const std::vector<std::string>& incs, ElaborationOptions eo, ElaborationResult& result) {
+        if (entries.empty()) return true;
+        if (extensions.empty()) extensions = {".v", ".sv"};
+        struct Unit { SyntaxTree tree; Names names; };
+        std::unordered_map<std::string, Unit> units;
+        auto read = [&](const fs::path& path) -> Unit* {
+            const auto key = path.lexically_normal().string();
+            if (auto it = units.find(key); it != units.end()) return &it->second;
+            auto sm = std::make_shared<SourceManager>();
+            for (const auto& d : incs) sm->add_user_directory(d);
+            auto tree = SyntaxTree::from_file(path.string(), sm, options);
+            if (!tree) { std::cerr << "error: cannot read library " << path << "\n"; return nullptr; }
+            if (!tree->diagnostics().empty()) std::cerr << tree->format_diagnostics();
+            if (tree->diagnostics().has_errors()) return nullptr;
+            auto names = library_names(*tree);
+            return &units.emplace(key, Unit{std::move(*tree), std::move(names)}).first->second;
+        };
+        for (const auto& e : entries) if (!e.directory && !read(e.path)) return false;
+        if (result.ok()) return true;
+        // Freeze the original unique root before loading any library. Never
+        // guess between multiple user roots, or promote an unused helper.
+        if (eo.top_module.empty()) {
+            const auto designs = result.database.designs();
+            if (designs.empty()) return true;
+            const auto roots = designs.front()->get_field_list("TopModules");
+            if (roots.size() != 1) return true;
+            eo.top_module = roots.front()->name();
+        }
+        Names known;
+        for (const auto& tree : trees) known.merge(library_names(tree));
+        while (!result.ok()) {
+            const auto before = trees.size();
+            const std::string prefix = "unknown module '";
+            for (const auto& error : result.errors) {
+                if (!error.starts_with(prefix) || !error.ends_with("'")) continue;
+                const auto name = error.substr(prefix.size(), error.size() - prefix.size() - 1);
+                if (name.empty() || known.contains(name) || name.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$") != name.npos) continue;
+                for (const auto& entry : entries) {
+                    auto path = entry.path;
+                    if (entry.directory) {
+                        std::error_code ec;
+                        for (const auto& ext : extensions) {
+                            auto candidate = entry.path / (name + ext);
+                            if (fs::is_regular_file(candidate, ec)) { path = candidate; break; }
+                        }
+                        if (path == entry.path) continue;
+                    }
+                    auto* unit = read(path);
+                    if (!unit) return false;
+                    if (!unit->names.contains(name)) {
+                        if (!entry.directory) continue;
+                        std::cerr << "error: library " << path << " does not define " << name << "\n";
+                        return false;
+                    }
+                    for (const auto& def : unit->names) {
+                        if (!known.insert(def).second) {
+                            std::cerr << "error: duplicate library definition " << def << " in " << path << "\n";
+                            return false;
+                        }
+                    }
+                    trees.push_back(std::move(unit->tree));
+                    break;
+                }
+            }
+            if (trees.size() == before) break;
+            // Appending trees can invalidate every old pointer.
+            std::vector<const SyntaxTree*> ptrs;
+            for (const auto& tree : trees) ptrs.push_back(&tree);
+            result = UhdmElaborator::elaborate(ptrs, eo);
+        }
+        return true;
+    }
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -275,6 +389,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> args;
     if (!expand_args(raw, args)) return 2;
 
+    LibraryDeck libraries;
     std::vector<std::string> hdl_files, cpp_files, incs, defs, undefs;
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
@@ -378,8 +493,17 @@ int main(int argc, char** argv) {
             return 2;
         }
         else if (a == "--x-assign" || a == "--x-initial" || a == "--x-initial-edge" ||
-                 a == "--max-num-width" || a == "--converge-limit" || a == "--unroll-count" || a == "--unroll-stmts" || a == "-y" || a == "-v" ||
+                 a == "--max-num-width" || a == "--converge-limit" || a == "--unroll-count" || a == "--unroll-stmts" ||
                  a == "--exe-name" || a == "--error-limit" || a == "--output-split" || a == "--output-split-cfuncs") need(i, a.c_str());
+        else if (a == "-y" || a == "-v") libraries.entries.push_back({a == "-y", need(i, a.c_str())});
+        else if (a.starts_with("+libext+")) {
+            if (!libraries.add_extensions(a.substr(8))) {
+                std::cerr << "error: invalid library extension " << a << "\n";
+                return 2;
+            }
+        }
+        // Lookup always rescans. Specify timing checks are not modeled.
+        else if (a == "+librescan" || a == "+notimingchecks") {}
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
         else if (a == "--assert" || a == "--no-assert") assertions = a == "--assert";
         else if (a == "--coverage" || a == "--stats" ||
@@ -466,6 +590,7 @@ int main(int argc, char** argv) {
     eo.param_overrides = params;
     eo.checked_multidim_indices = true;
     auto elab = UhdmElaborator::elaborate(ptrs, eo);
+    if (!libraries.resolve(trees, options, incs, eo, elab)) return 1;
     for (const auto& e : elab.errors) std::cerr << "elaboration error: " << e << "\n";
     if (!elab.ok()) return 1;
     // The native model represents one root. Silently emitting TopModules[0]

@@ -535,3 +535,36 @@ The existing detached-child queue now permits task calls and a literal
 false do/while wrapper. The ordinary statement generator checks the task
 body. A named event occurrence requires identity and scheduling by region.
 Frontend 1f7a253 diagnoses both trigger forms while that support is absent.
+
+## Multi-file simulation decks
+
+The original simulator drivers pass their pinned `-f input.vc` through
+tools/M10Qualification/velosim_backend.py. VeloSim now reads the actual
+library controls. For a standalone deck with a unique top, use
+`velosim_cc --binary --timing -F design/files.f` where files.f can contain
+
+```text
++librescan +libext+.v+.sv
+-y rtl
+-v cells.v
+top.sv
+```
+
+Paths in this example resolve relative to files.f. Explicit HDL defines
+the root. After elaboration the CLI requests missing instance types from
+the libraries in command order. A -y lookup probes only matching file
+names in extension order. A -v file is indexed by parsed declarations.
+The same parser, defines and include directories apply. The CLI keeps
+the original top and elaborates again after each batch of discoveries.
+A fixed point with unresolved dependencies fails. Directories can contain
+unrelated invalid files. A selected file enters as a whole, so a duplicate
+definition is rejected, even if a separate cell in that file was desired.
+
+This uses the existing C++ VFE interface without changing any frontend
+port. A future typed missing-definition result should replace matching
+the exact VFE unknown-module diagnostic. Unrecognized errors remain
+errors. Package imports, arbitrary escaped identifiers, config/libmap
+selection, cross-file macro state and library-only tops are outside this
+contract. Specify timing checks are unmodeled. Repeated elaboration can
+be costly on deep hierarchies. The directed test covers two-state native
+execution only. See VSIM-M10-QUAL-092 and verification/m10/library-deck.json.

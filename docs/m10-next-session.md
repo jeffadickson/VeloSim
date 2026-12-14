@@ -1,5 +1,31 @@
 # Continue M10
 
+## Library decks and priority change
+
+Jeff wants major feature families across decks ahead of isolated fixes
+or micro-optimizations. See verification/m10/library-deck.json and
+VSIM-M10-QUAL-092. Frontend remains 1f7a253. The compiler and adapter
+now pass the complete pinned input.vc through module lookup. The
+40-driver replay deck98replay moved from 11 to 15 framework successes
+against AE with unchanged upstream hashes. No semantic credit yet.
+Check t_inst_first, t_interface_find and t_math_wallace with mutations.
+t_func_lib has no functional oracle. All 14 adapter checks passed.
+
+AF was already running on the previous binary and adapter. Reconcile
+it as described below. Check count01/deck98/test.log before reusing
+count01/build. The 37 compiler groups were launched during AF and
+compiler_binary and compiler_patterns already timed out. Rerun timeout
+groups separately after AF and record both results. Do not overlap
+another heavy job with the next full gate. Stage a fresh copy of v5.050
+with current tools/M10Qualification sources and count01/build/bin/velosim_cc
+as in the replay recipe, regenerate velosim_driver.py and verify hashes.
+The AF adapter is stale for this purpose. Keep the 2238 original IDs.
+Investigate the remaining deck families by feature including interface
+binding, configuration library maps and constrained randomization.
+Named events remain pending. Leave optimization and individual test
+tuning for later.
+
+
 ## Gate AF running after scalar wait and fork work
 
 Started 2026-12-14 12:50 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238af

@@ -58,6 +58,16 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_library_deck(self):
+        flags = ["-y", "rtl", "-v", "cells.v", "+libext+.vi+.v"]
+        self.test.compile(v_flags2=flags)
+        argv = self.test.events[-2]["argv"]
+        start = argv.index("-y")
+        self.assertEqual(argv[start:start + len(flags)], flags)
+        for group in ("-v", "-y --timing", "-f unpinned.f"):
+            with self.assertRaisesRegex(RuntimeError, "compile argument"):
+                self.test.compile(v_flags2=[group])
+
     def test_gate_dependencies(self):
         # Both programs must actually run in the scheduler's environment.
         for solver, jq, missing in [
@@ -116,7 +126,8 @@ class Contracts(unittest.TestCase):
         gen, native, run = row["events"]
         self.assertIn("+define+TEST=2", gen["argv"])
         self.assertIn("t/custom.v", gen["argv"])
-        self.assertIn("+incdir+t", gen["argv"])
+        self.assertIn("-f", gen["argv"])
+        self.assertEqual(gen["argv"][gen["argv"].index("-f") + 1], "input.vc")
         self.assertNotIn("--top", gen["argv"])
         self.assertEqual(gen["argv"][gen["argv"].index("--prefix") + 1], "Vt")
         self.assertIn("-O3", native["argv"])

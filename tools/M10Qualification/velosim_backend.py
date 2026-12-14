@@ -105,13 +105,18 @@ def install(namespace):
             scale = round(scale)
             if p.get("fails"):
                 self.unsupported("expected compilation error requires diagnostic mapping")
-            # input.vc also requests library rescanning and disabled timing checks.
-            # VeloSim lacks these controls. Record the gap, never certify these runs.
-            flags = []
-            for group in p["v_flags"] + p["v_flags2"] + p["v_other_filenames"]:
-                flags.extend(["+incdir+t"] if group == "-f input.vc" else shlex.split(group))
-            for arg in flags:
-                if not arg.startswith(("+incdir+", "+define+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
+            # Forward the pinned file list intact. Never consume a following
+            # switch or the top filename as a missing library operand.
+            flags = [arg for group in p["v_flags"] + p["v_flags2"] + p["v_other_filenames"]
+                     for arg in shlex.split(group)]
+            remaining = iter(flags)
+            for arg in remaining:
+                if arg in ("-f", "-v", "-y"):
+                    operand = next(remaining, "")
+                    if not operand or operand.startswith(("-", "+")) or (
+                            arg == "-f" and operand != "input.vc"):
+                        self.unsupported("compile argument " + arg + " " + operand)
+                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
                     self.unsupported("compile argument " + arg)
             # A generated binary owns its deadlines. Unlike the Python
             # wrapper it never toggles an input just because it is named clk.

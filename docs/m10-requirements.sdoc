@@ -1167,3 +1167,18 @@ named event trigger shall prevent executable generation. Trace
 cpp_codegen.cpp and VFE-M10-EVENT-038 to initial_edges.cmake,
 armed_waits.sv and verification/m10/armed-waits.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-092
+STATUS: Draft
+TITLE: Load dependencies of multi-file simulation decks
+STATEMENT: >>>
+For an explicit or uniquely inferred top, VeloSim shall resolve missing
+module and interface instances transitively using ordered -y directories,
+-v library files and accumulated +libext+ suffixes. A library shall not
+replace an existing definition or promote an unused module to a new root.
+The original driver adapter shall forward the pinned input.vc intact.
+Trace native/compiler/main.cpp and tools/M10Qualification/velosim_backend.py
+to tests/native/library_deck.cmake, velosim_contracts.py and
+verification/m10/library-deck.json.
+<<<
