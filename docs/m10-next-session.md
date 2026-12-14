@@ -19,8 +19,8 @@ Check the compiler against count01/build/bin/velosim_cc and SHA256
 See verification/m10/singleton-sequence.json and sequence-values.json.
 Use frontend 93ee21c. Track C# and Rust parity on frontend #25–27.
 Never overlap full campaigns. Keep the two-state gate separate from
-four-state qualification. Check count01/eq103/full-patterns.log for
-the complete compiler_patterns CTest launched after the focused checks.
+four-state qualification. The complete compiler_patterns CTest
+passed in 238.37 seconds on 0ca3df1 (count01/eq103/full-patterns.log).
 The two focused gains vs AH, t_randomize_complex_queue and t_queue_compare,
 both detected mutations. Confirm them in AJ. t_unpacked_concat still fails
 on fixed-array splicing and slice assignments.

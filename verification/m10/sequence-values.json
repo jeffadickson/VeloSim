@@ -200,7 +200,7 @@
     ]
   },
   "compilerSha256": "63a3d7116a2ff184adde964ebc92c3991d196187c7ac7c240413e1f27cafa627",
-  "release": "compiler_codegen and compiler_nested_sequences passed (14.03 seconds). Extracted QUAL-096 and QUAL-097 CMake checks passed. Full compiler_patterns launched separately. Existing unused variable warning at cpp_codegen.cpp:4630.",
+  "release": "compiler_codegen and compiler_nested_sequences passed (14.03 seconds). Extracted QUAL-096 and QUAL-097 CMake checks passed. Full compiler_patterns passed separately in 238.37 seconds on 0ca3df1. Existing unused variable warning at cpp_codegen.cpp:4630.",
   "focused": {
     "seconds": 71,
     "matchingAHHashes": 7,
