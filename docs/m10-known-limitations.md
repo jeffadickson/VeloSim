@@ -288,3 +288,12 @@ destinations. A string field or indexed string destination can still
 be rejected. General ref aliasing, access control and destinations
 with side effects need independent testing. No four-state extension
 was exercised by this directed case.
+
+## Dependent defaults
+
+Scalar real and virtual interface arguments are supported as specialization
+keys only. Do not infer runtime field support. The interface key covers
+no parameters or one int with a constant actual or default. Named actuals,
+modports, more complex formal lists and general package extern signature
+validation remain open. C# and Rust work is tracked by
+[frontend issue 22](https://github.com/jeffadickson/velosim-frontend/issues/22).

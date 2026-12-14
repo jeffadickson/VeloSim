@@ -445,3 +445,14 @@ and t_class_type_param_upcast_all. Two newly executable cases now fail
 at runtime. t_multidriven_class dereferences null at line 104 and
 t_resize_lvalue reaches $stop at line 63. Inspect the object lifetime
 and lvalue conversion independently. Neither receives success credit.
+
+## VSIM-M10-QUAL-072
+
+Two partial argument lists were rejected before default substitution.
+Two other classes used real and virtual interface arguments solely for
+specialization identity. Binding defaults in declaration order and
+retaining canonical keys restored the four U losses in focused tests.
+Package method definitions previously lowered as unrelated functions
+left the derived read method empty in t_resize_lvalue. Binding to the
+class prototype restored both output assignments and the driver passed.
+The child handle direction problem in t_multidriven_class remains open.

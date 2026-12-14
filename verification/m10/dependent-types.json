@@ -1,0 +1,230 @@
+{
+  "requirement": "VSIM-M10-QUAL-072",
+  "frontend_requirement": "VFE-M10-DEFAULTS-027",
+  "frontend": "2fbbdd609478e235488a946820a59835b83771ec",
+  "compiler_parent": "bcb07a37d225aea16a3a67d558209a3be0e7384c",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "Ubuntu 24.04 x86_64 Clang 19.1.1 CMake Ninja Release -O3 -march=native, two-state",
+  "sha256": {
+    "velosim_cc": "fd50c795dc4936d2e5588f5ac0ce4e27797626bfc30f922fd9df3b25ddc09872",
+    "cpp_codegen": "edd5c204b7f78aba1e6ad940d857901bdcae31188af381c390b57c7b0c1a2966",
+    "elaborator": "9fefde9a604c217da63be750934bed5efb17676d51b0f9f2f870a38d4f61ec0a"
+  },
+  "frontend_tests": [
+    129,
+    129
+  ],
+  "compiler_tests": {
+    "passed": 31,
+    "total": 31,
+    "seconds": 191.66
+  },
+  "before": "Gate U rejects partial type arguments, real and virtual interface identity. Package read generated an empty body.",
+  "after": [
+    "3 81",
+    1,
+    2,
+    1,
+    1,
+    2,
+    1,
+    2,
+    1,
+    1,
+    2
+  ],
+  "mutation": "Merged Bus#(16) into Bus#(8) in generated calls. Last two counts changed from 1 2 to 2 3.",
+  "negative": {
+    "argument_screen": {
+      "generation_success": [
+        6,
+        7,
+        8
+      ],
+      "no_header_VFE_STATIC_TYPE": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "no_header_parse_error": [
+        4
+      ]
+    },
+    "permanent": [
+      "VFE_EXTERN missing package method",
+      "VFE_STATIC_TYPE unknown interface"
+    ]
+  },
+  "coverage": {
+    "scope": "LLVM 19 -O0 compiler_dependent_types only, covered/total",
+    "elaborator": {
+      "lines": [
+        1538,
+        12758
+      ],
+      "branches": [
+        1066,
+        10038
+      ]
+    }
+  },
+  "focused": {
+    "eligible": 157,
+    "matching_hashes": 157,
+    "baseline_U_raw": 88,
+    "raw": 93,
+    "failed": 64,
+    "qualified": 0,
+    "seconds": 236,
+    "counts": {
+      "other": 87,
+      "negative": 2,
+      "golden": 1,
+      "no_simulation": 3,
+      "generation": 43,
+      "simulation": 14,
+      "unsupported": 4,
+      "native": 2,
+      "expectation_or_driver": 1
+    },
+    "gains": [
+      "t_class_param_typedef_extends",
+      "t_class_new_noparen",
+      "t_interface_virtual_nocell",
+      "t_recursive_definition",
+      "t_resize_lvalue"
+    ],
+    "losses": []
+  },
+  "limitations": [
+    "No new four-state, sanitizer or general fuzz result",
+    "Identity only for real and limited virtual interface arguments",
+    "C# and Rust deferred to jeffadickson/velosim-frontend#22"
+  ],
+  "commands": {
+    "build72": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cp velosim-frontend-development/cpp/CMakeLists.txt \"$r/cpp/\";test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cmp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/cpp_codegen.cpp\";cp VeloSim-Development/tests/native/dependent_types.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc vfe_cpp_tests >defs72-build.log 2>&1 || { tail -12 defs72-build.log;exit 1; };build/bin/vfe_cpp_tests >defs72-fe.log 2>&1 || { grep FAIL defs72-fe.log; exit 1; };sha256sum build/bin/velosim_cc ../cpp/src/uhdm/elaborator.cpp src/native/compiler/cpp_codegen.cpp;tail -2 defs72-fe.log"
+    ],
+    "testnative72": [
+      "cd \"$r/count01\";ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >defs72-test.log 2>&1 || { tail -25 defs72-test.log;exit 1; };tail -6 defs72-test.log"
+    ],
+    "q72c": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/defs72\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/defs72/\";cd \"$r/count01/defs72\"",
+      "flags=\"-I$r/cpp/include -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >fe.log 2>&1 || { head -16 fe.log;exit 1; }",
+      "clang++-19 $flags -fprofile-instr-generate test_main.cpp fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o test >test-build.log 2>&1 || { head -12 test-build.log;exit 1; }",
+      "LLVM_PROFILE_FILE=fe.profraw ./test >test.log 2>&1 || { grep FAIL test.log|head;exit 1; };tail -2 test.log",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "for n in t_class_new_noparen t_interface_virtual_nocell t_class_param_typedef_extends t_recursive_definition t_resize_lvalue t_class_extends_param_scope;do",
+      "echo \"$n\";timeout 15 ./cc --cc --verilator-compat --prefix Vt --Mdir \"$n\" \"$r/python2238u/test_regress/t/$n.v\" 2>&1|head -4;done",
+      "grep -A4 'virtual void m_read' t_resize_lvalue/Vt.h|head -12"
+    ],
+    "live72": [
+      "cd \"$r/count01/defs72\";cat >ident.sv <<'SV'",
+      "interface Bus #(int unsigned W=16); endinterface",
+      "package lib;",
+      " class Reader;",
+      "   int data;",
+      "   extern virtual task read(output int status,output longint value);",
+      " endclass",
+      " task Reader::read(output int status,output longint value);",
+      "   status=3;",
+      "   value=data;",
+      " endtask",
+      "endpackage",
+      "class Item; endclass",
+      "class Tag #(type T=int); endclass",
+      "class Pool #(type T=int,type U=T);",
+      " static int n;",
+      " static function int inc(); return ++n; endfunction",
+      "endclass",
+      "class Nested #(type T=int,type V=Tag#(T));",
+      " static int n;",
+      " static function int inc(); return ++n; endfunction",
+      "endclass",
+      "module t;",
+      " import lib::*;",
+      " initial begin",
+      "   Reader r;",
+      "   int status, value;",
+      "   r=new;",
+      "   r.data=81;",
+      "   r.read(status,value);",
+      "   $display(\"%0d %0d\",status,value);",
+      "   $display(\"%0d\",Pool#(Item)::inc());",
+      "   $display(\"%0d\",Pool#(Item,Item)::inc());",
+      "   $display(\"%0d\",Pool#(Item,int)::inc());",
+      "   $display(\"%0d\",Nested#(Item)::inc());",
+      "   $display(\"%0d\",Nested#(Item,Tag#(Item))::inc());",
+      "   $display(\"%0d\",Pool#(real,real)::inc());",
+      "   $display(\"%0d\",Pool#(real,real)::inc());",
+      "   $display(\"%0d\",Pool#(virtual Bus#(8),int)::inc());",
+      "   $display(\"%0d\",Pool#(virtual Bus#(),int)::inc());",
+      "   $display(\"%0d\",Pool#(virtual Bus#(16),int)::inc());",
+      " end",
+      "endmodule",
+      "SV",
+      "for cc in \"$r/python2238u/test_regress/velosim_cc\" ./cc;do",
+      "if test \"$cc\" = ./cc;then dir=after;else dir=before;fi",
+      "timeout 80 \"$cc\" --binary --top t --Mdir \"$dir\" ident.sv >\"$dir.log\" 2>&1 && timeout 10 \"$dir/Vt\" || head -8 \"$dir.log\";done"
+    ],
+    "test72cmd": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/defs72\";cp VeloSim-Development/tests/native/dependent_types.cmake \"$r/count01/defs72/\";cd \"$r/count01/defs72\";LLVM_PROFILE_FILE=live-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/live\" -P dependent_types.cmake"
+    ],
+    "cov72": [
+      "cd \"$r/count01/defs72\";llvm-profdata-19 merge -sparse live-*.profraw -o live.profdata",
+      "llvm-cov-19 report ./cc -instr-profile=live.profdata \"$PWD/cpp_codegen.cpp\" \"$PWD/elaborator.cpp\"|tail -4",
+      "llvm-cov-19 export ./cc -instr-profile=live.profdata \"$PWD/elaborator.cpp\" -format=lcov >fe.info",
+      "awk -F'[:,]' '$2>=5754 && $2<=5940{if($1==\"DA\"){l++;h+=($3>0)}if($1==\"BRDA\"){b++;c+=($5>0)}}END{print h,l,c,b}' fe.info"
+    ],
+    "mutation72": [
+      "cd \"$r/count01/defs72\";test ! -e mutant;cp -r live/DPp8QpIONLI8/build mutant;cd mutant",
+      "sed -i 's/cls_11_Pool__type6_::m_inc()/cls_10_Pool__type5_::m_inc()/g' Vt.h",
+      "timeout 90 clang++-19 -std=c++20 -pthread -O0 -I. Vt__main.cpp -o changed >build.log 2>&1 || { head -4 build.log;exit 1; }",
+      "timeout 5 ./changed >changed.out;timeout 5 ./Vt >original.out;diff -u original.out changed.out || true;! cmp -s original.out changed.out"
+    ],
+    "bad72": [
+      "cd \"$r/count01/defs72\";test ! -e malformed;mkdir malformed;cd malformed",
+      "n=0",
+      "for arg in 'virtual Unknown' 'virtual Bus#(missing)' 'virtual Bus#(1,2)' 'virtual Bus#(1+' 'real,real,real' 'real' 'virtual Bus#(7)' 'virtual Bus#()';do",
+      "n=$((n+1));cat >case$n.sv <<SV",
+      "interface Bus #(int W=5); endinterface",
+      "class Pool #(type T=int,type U=T); static int n; endclass",
+      "module t; initial Pool#($arg)::n=1; endmodule",
+      "SV",
+      "rc=0;timeout 10 ../cc --cc --top t --Mdir \"m$n\" \"case$n.sv\" >\"case$n.log\" 2>&1 || rc=$?",
+      "echo \"$arg $rc\";head -1 \"case$n.log\";if test \"$rc\" != 0;then test ! -e \"m$n/Vt.h\";fi;done"
+    ],
+    "replay72": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/defs72replay\";cp -a \"$r/v5.050\" \"$r/defs72replay\"",
+      "cd \"$r/defs72replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238u/drivers.csv |grep -E '^t_(class|interface_virtual|recursive_definition$|resize_lvalue$|multidriven_class$|display_class$|uvm_return_type[23]?$|foreach_class$|timing_wait[12]$)'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238u/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "triage72": [
+      "cd \"$r/python2238u/test_regress\";awk -F, '$2==\"generate-failure\"{print \"obj_velosim/\" $1 \"/vlt_compile.log\"}' ../drivers.csv|while read -r f;do if test -s \"$f\";then head -1 \"$f\";fi;done|sed -E 's!t/[^ :]+(:[0-9]+)*!!g;s/[0-9]+/N/g' |cut -c1-60 |sort|uniq -c|sort -rn|head -17;grep -l 'VSIM_UNSUPPORTED .*procedural delay$' obj_velosim/*/vlt_compile.log|cut -d/ -f2|head -32"
+    ]
+  },
+  "notes": "Bash fragments with r pointing at the existing Linux run root. For instrumentation use defs72 with cg.o and cpp_codegen.cpp from copy71b. The baseline live72 probe predates the final implicit real default test. Replace DPp8QpIONLI8 with the unique generated directory."
+}

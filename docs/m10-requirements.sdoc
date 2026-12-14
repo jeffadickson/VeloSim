@@ -921,3 +921,15 @@ destinations covered by compiler_task_copyback shall be rejected with
 a located VSIM_UNSUPPORTED diagnostic. Trace to copy_object_output in
 cpp_codegen.cpp and verification/m10/task-copyback.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-072
+STATUS: Draft
+TITLE: Runtime effects of dependent specialization and extern definitions
+STATEMENT: >>>
+Two-state simulation shall preserve static count identity across omitted
+and equivalent explicit class arguments, distinguish interface widths
+and execute the package class method body including its output writes.
+Trace to VFE-M10-DEFAULTS-027, compiler_dependent_types and
+verification/m10/dependent-types.json.
+<<<

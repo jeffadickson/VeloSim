@@ -1072,3 +1072,13 @@ t_resize_lvalue virtual read methods are empty despite a package-scope
 definition. In t_multidriven_class the child port c drives its parent
 c2 with a null handle after c2 was initialized. Inspect port direction
 before changing scheduling.
+
+## VSIM-M10-QUAL-072
+
+Run compiler_dependent_types with the matching C++ frontend. Package
+extern dispatch produced status 3 and value 81. The remaining ten lines
+check static counters across type aliases, nested defaults and different
+interface widths. Merging two widths in the generated header changed
+the final pair from 1 and 2 to 2 and 3. The negative cases reject an
+unknown interface and a missing package prototype. See
+verification/m10/dependent-types.json for the 157-driver comparison.
