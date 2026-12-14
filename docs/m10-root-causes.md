@@ -456,3 +456,18 @@ Package method definitions previously lowered as unrelated functions
 left the derived read method empty in t_resize_lvalue. Binding to the
 class prototype restored both output assignments and the driver passed.
 The child handle direction problem in t_multidriven_class remains open.
+
+## VSIM-M10-QUAL-073
+
+Gate U first generation diagnostics included 106 class randomization
+methods, 36 procedural delays, 28 fork statements, 23 forever statements
+and 18 unresolved calls to new. These groups record the first error.
+Twelve generic forever errors disappeared in a 54-driver replay.
+Four s_eventually drivers still report operator 92, t_timing_clkgen3
+needs fractional delays inside edge bodies, and t_clocking_out_on_change
+requires procedural delays. No driver changed classification.
+
+A separate reduced port probe reproduces t_multidriven_class with an
+implicit class port following an output. Explicit input works. Local
+Verilator 5.020 prints 1 for both variants. Check port collapsing and
+direction in the pinned reference before deciding the language rule.

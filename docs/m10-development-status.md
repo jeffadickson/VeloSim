@@ -418,3 +418,12 @@ Six focused CTests passed on the paired release. Of 14 selected drivers,
 10 succeeded compared with five on Gate T. Two failures remain in
 generation and two now reach simulation. See task-copyback.json.
 The 14 overlap the earlier 131 and cannot be added to that count.
+
+## Dependent class defaults and clock recognition
+
+U remains the last reconciled full gate with 878 raw successes and
+zero automatic qualification credit. Frontend 2fbbdd6 and compiler
+28f854a recovered five drivers in the 157-driver group. Free-running
+initial clocks passed nine focused compiler tests with no change to
+the 54 selected driver classifications. See dependent-types.json and
+initial-clocks.json. The two subsets do not predict the next gate.

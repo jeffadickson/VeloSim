@@ -297,3 +297,11 @@ no parameters or one int with a constant actual or default. Named actuals,
 modports, more complex formal lists and general package extern signature
 validation remain open. C# and Rust work is tracked by
 [frontend issue 22](https://github.com/jeffadickson/velosim-frontend/issues/22).
+
+## Free-running clocks
+
+VSIM-M10-QUAL-073 covers the single-worker two-state timing path only.
+It does not cover clocks started after a wait, fractional periods,
+multiple loop statements, variable periods, nonblocking clock writes
+or suspension inside edge-triggered bodies. No new raw driver success
+is attributed to clock recognition alone.

@@ -1082,3 +1082,17 @@ interface widths. Merging two widths in the generated header changed
 the final pair from 1 and 2 to 2 and 3. The negative cases reject an
 unknown interface and a missing package prototype. See
 verification/m10/dependent-types.json for the 157-driver comparison.
+
+## VSIM-M10-QUAL-073
+
+The original clock regression and the initial forever variant both run
+the host against an independent integer-division oracle for 3,001 ticks
+with MT19937 seed 2238. The second clock starts high and drives an
+inverted output. A mutated deadline increment of six instead of five
+was detected by the nextTimeSlot check. A separate two-clock program
+matched four numeric trace lines from Verilator 5.020.
+
+The 54-driver subset contained two successful controls and 52 generation
+failures before and after the change. Twelve drivers no longer emitted
+the generic forever statement error. Other diagnostics still block
+those drivers. See verification/m10/initial-clocks.json.

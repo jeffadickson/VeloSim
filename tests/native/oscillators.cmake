@@ -95,3 +95,37 @@ execute_process(COMMAND "${root}/api/Vapi${EXT}" RESULT_VARIABLE rc
 if(NOT rc STREQUAL "0" OR NOT err STREQUAL "VSIM_OSCILLATOR_DEADLINE\n")
   message(FATAL_ERROR "clock API result: ${rc} [${out}] [${err}]")
 endif()
+
+# Equivalent initial-forever clocks exercise the same host contract.
+# Start b high to make a lost or repeated initializer visible.
+file(WRITE "${root}/loops.sv" [=[
+module t(output wire x, output wire y);
+  bit a, b;
+  initial forever #3 a = !a;
+  initial begin
+    b = 1;
+    forever begin
+      #(5) b = ~b;
+    end
+  end
+  assign x = a;
+  assign y = !b;
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vapi
+  --verilator-compat --timing --Mdir "${root}/loops" "${root}/loops.sv" "${root}/api.cpp"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "forever API build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/loops/Vapi${EXT}" RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+if(NOT rc STREQUAL "0" OR NOT err STREQUAL "VSIM_OSCILLATOR_DEADLINE\n")
+  message(FATAL_ERROR "forever API result ${rc} [${out}] [${err}]")
+endif()
+reject(loop_zero "initial forever #(0) a = ~a;")
+reject(loop_other "initial forever #2 a = ~b;")
+reject(loop_nba "initial forever #2 a <= ~a;")
+reject(loop_disabled "initial forever #2 a = ~a;" --no-timing)
+reject(loop_duplicate "initial forever #2 a = ~a; always #3 a = ~a;")
+reject(loop_dynamic "initial forever #(b) a = ~a;")

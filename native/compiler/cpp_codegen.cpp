@@ -1488,6 +1488,44 @@ protected:
         return true;
     }
 
+    // A free-running initial clock has the same periodic body as an
+    // always clock. Only a single non-suspending constant assignment
+    // may precede it. Keep that prefix in the time-zero process list.
+    bool initial_clock(Item& initial, Node* scope) {
+        if (!initial.body || opts_.four_state || !compat() || !opts_.require_executable_timing)
+            return false;
+        Node* loop = initial.body;
+        Node* prefix = nullptr;
+        if (loop->object_type() == OT::Begin && lst(loop, "Variables").empty()) {
+            auto body = lst(loop, "Stmts");
+            if (body.size() != 1 && body.size() != 2) return false;
+            loop = body[body.size() - 1];
+            if (body.size() == 2) {
+                prefix = body[0];
+                if (!prefix || prefix->object_type() != OT::Assignment || !prefix->get_field_bool("VpiBlocking") ||
+                    !ref1(prefix, "Lhs") || ref1(prefix, "Lhs")->object_type() != OT::RefObj ||
+                    !ref1(prefix, "Rhs") || ref1(prefix, "Rhs")->object_type() != OT::Constant) return false;
+            }
+        }
+        if (!loop || loop->object_type() != OT::ForeverStmt) return false;
+        Node* delay = ref1(loop, "VpiStmt");
+        if (delay && delay->object_type() == OT::Begin && lst(delay, "Variables").empty()) {
+            auto body = lst(delay, "Stmts");
+            if (body.size() == 1) delay = body[0];
+        }
+        if (!delay || delay->object_type() != OT::DelayControl) return false;
+        if (prefix) {
+            auto once = std::make_unique<Item>();
+            once->lscope = once->rscope = scope;
+            once->k = IK::Initial;
+            once->body = prefix;
+            items_.push_back(std::move(once));
+        }
+        initial.k = IK::Periodic;
+        initial.body = delay;
+        return true;
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -1495,7 +1533,7 @@ protected:
             it->k = p->object_type() == OT::Initial ? IK::Initial : IK::Final;
             it->body = ref1(p, "Stmt");
             collect_block_vars(it->body, scope, false, nullptr);
-            if (it->k == IK::Initial) split_initial_waits(*it, scope);
+            if (it->k == IK::Initial && !initial_clock(*it, scope)) split_initial_waits(*it, scope);
             items_.push_back(std::move(it));
             return;
         }
@@ -6659,9 +6697,12 @@ protected:
     bool advance_startup(Node* delay, StartupSlot& slot) {
         std::string text = delay->get_field_string("VpiDelay");
         if (text.empty() || text.front() != '#') return false;
+        const char* first = text.data() + 1;
         const char* end = text.data() + text.size();
+        // Parentheses around a decimal literal do not change the delay.
+        if (end - first >= 2 && *first == '(' && end[-1] == ')') { ++first; --end; }
         uint64_t ticks = 0;
-        auto parsed = std::from_chars(text.data() + 1, end, ticks);
+        auto parsed = std::from_chars(first, end, ticks);
         if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
         if (ticks == 0) {
             ++slot.second;

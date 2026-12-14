@@ -388,3 +388,15 @@ value converted to the formal width and signedness. A byte formal maps
 255 and -1 to the same instance. Both parameter metadata and constant
 evaluation must use that width. The graph is registered before lowering
 self-referential return types.
+
+## Initial clock processes
+
+The existing event calendar can represent a free-running scalar clock
+with a single live deadline. During process registration, initial_clock
+recognizes a direct forever loop or a simple block ending in that loop.
+One optional blocking constant assignment stays in the startup list.
+The periodic item reuses the same lexical scope, driver checks and
+deadline logic as the equivalent always process. No per-tick allocation
+or general coroutine transformation is needed. Decimal literal delays
+may be enclosed in parentheses. The parser still requires full numeric
+consumption and checks overflow.

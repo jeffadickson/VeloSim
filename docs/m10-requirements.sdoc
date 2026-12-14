@@ -933,3 +933,16 @@ and execute the package class method body including its output writes.
 Trace to VFE-M10-DEFAULTS-027, compiler_dependent_types and
 verification/m10/dependent-types.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-073
+STATUS: Draft
+TITLE: Free-running initial clock processes
+STATEMENT: >>>
+In two-state executable timing mode, a supported initial forever clock
+shall execute its optional blocking constant initializer once, then
+invert its scalar target at each positive literal deadline. Repeated
+evaluation at the same time shall not advance phase. Trace to
+initial_clock, lower_oscillator, compiler_oscillators and
+verification/m10/initial-clocks.json.
+<<<
