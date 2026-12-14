@@ -1066,3 +1066,17 @@ avoid rerunning constructors. Null sources shall fail with location and
 incompatible types shall fail before emission. Trace cpp_codegen.cpp
 to class_handle.cmake and verification/m10/dynamic-copy.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-084
+STATUS: Draft
+TITLE: Construct each superclass before its derived properties
+STATEMENT: >>>
+Every allocation shall initialize each concrete class level once.
+An explicit first super.new or positional extends arguments shall
+bind to the immediate base. Otherwise the compiler shall invoke the
+base with its defaults. Each level shall initialize its properties in
+declaration order after its base returns and before its user body.
+Trace VFE-M10-CTOR-033 and cpp_codegen.cpp to compiler_tests.cpp,
+class_handle.cmake and verification/m10/constructors.json.
+<<<

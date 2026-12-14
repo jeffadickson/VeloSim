@@ -141,7 +141,8 @@ struct Cls {
     std::vector<Arr*> arr_fields;
     std::vector<Fn*> methods;
     Fn* ctor = nullptr;
-    std::string finit_code;   // non-constant property initializers, run before new() (IEEE 1800 8.8)
+    std::string finit_code;   // own instance initializers, in declaration order
+    std::string implicit_ctor; // synthesized only when this class declares no new
     std::unordered_map<std::string, Sig*> field_map;
     std::unordered_map<std::string, Arr*> arr_field_map;
     std::unordered_map<std::string, Fn*> method_map;
@@ -2553,9 +2554,14 @@ protected:
             unsupported(n, "unresolved or incompatible constructor target");
             return "nullptr";
         }
-        Fn* ctor = nullptr;
-        for (Cls* c = type; c && !ctor; c = c->base) ctor = c->ctor;
-        auto args = lst(n, "Tf_call_args");
+        const auto actuals = constructor_args(n, type, lst(n, "Tf_call_args"));
+        return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_new(" + actuals + "); return _o; }()";
+    }
+
+    // The default constructor has no formals. Base arguments belong to
+    // the inheritance edge and must not be supplied by the allocator.
+    std::string constructor_args(Node* n, Cls* type, std::span<Node* const> args) {
+        Fn* ctor = type->ctor;
         if (args.size() > (ctor ? ctor->params.size() : 0)) {
             unsupported(n, "too many constructor arguments for " + type->sv_name);
             return "nullptr";
@@ -2578,8 +2584,40 @@ protected:
                 al += fit(gen(arg, w, a.s), w, false, p->w);
             }
         }
-        return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_finit(); " +
-               (ctor ? ("_o->__sv_new(" + al + "); ") : "") + "return _o; }()";
+        return al;
+    }
+
+    // Only a direct first statement can supply the superclass call.
+    // It is emitted in the prologue, before this level's properties.
+    static bool super_new(Node* n) {
+        if (!n || n->object_type() != OT::MethodTaskCall || n->name() != "new") return false;
+        Node* prefix = ref1(n, "Prefix");
+        return prefix && prefix->object_type() == OT::RefObj && prefix->name() == "super";
+    }
+    static Node* first_super(Fn* ctor) {
+        if (!ctor || !ctor->is_ctor) return nullptr;
+        Node* first = ref1(ctor->node, "Stmt");
+        if (first && first->object_type() == OT::Begin) {
+            auto stmts = lst(first, "Stmts");
+            first = stmts.empty() ? nullptr : stmts.front();
+        }
+        return super_new(first) ? first : nullptr;
+    }
+
+    std::string constructor_prologue(Cls* type) {
+        Node* call = first_super(type->ctor);
+        std::string code;
+        if (type->base) {
+            Node* ext = ref1(type->node, "Extends");
+            auto args = lst(ext, "Arguments");
+            if (call && !args.empty()) unsupported(call, "both extends arguments and explicit super.new");
+            if (call) args = lst(call, "Tf_call_args");
+            const auto actuals = constructor_args(call ? call : type->node, type->base, args);
+            code = "    " + type->base->cpp + "::__sv_new(" + actuals + ");\n";
+        } else if (call) {
+            unsupported(call, "super.new without a concrete base");
+        }
+        return code + "    __sv_finit();\n";
     }
 
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
@@ -5839,6 +5877,10 @@ protected:
                 return;
             }
             case OT::MethodTaskCall:
+                if (super_new(s)) {
+                    if (first_super(cur_fn_) != s) unsupported(s, "super.new must be the first constructor statement");
+                    return;
+                }
                 if (!resolve_scope_fn(s)) {
                     o += I + "(void)(" + gen_method_call_expr(s) + ");\n";
                     return;
@@ -6605,13 +6647,6 @@ protected:
         sva_ctx_ = nullptr;
     }
 
-    // True when a property initializer is emitted as a C++ default member initializer (see the class emitter).
-    bool const_field_init(const Sig* f) {
-        if (!f->init || f->init->object_type() != OT::Constant) return false;
-        if (f->vkind == 0) { ConstVal cv = parse_const(f->init); return f->w <= 64 && cv.ok && !cv.fill; }  // '1 fills: via gen()
-        if (f->vkind == 2) return f->init->get_field_string("VpiValue").rfind("STRING:", 0) == 0;
-        return false;
-    }
     void gen_finit(Cls* c) {
         c->finit_code.clear();
         Cls* save_cls = cur_cls_;
@@ -6621,7 +6656,7 @@ protected:
         cur_rw_ = nullptr;
         std::string o;
         for (Sig* f : c->fields) {
-            if (f->static_prop || !f->init || const_field_init(f)) continue;
+            if (f->static_prop || !f->init) continue;
             cur_scope_ = f->node ? f->node->parent : c->node;
             if (f->vkind == 3 && f->cls) o += "    " + f->cpp + " = " + gen_cls_expr(f->init, f->cls) + ";\n";
             else if (f->vkind == 2) o += "    " + f->cpp + " = " + gen_str_expr(f->init) + ";\n";
@@ -6634,6 +6669,8 @@ protected:
             }
         }
         c->finit_code = std::move(o);
+        cur_scope_ = c->node;
+        if (!c->ctor && !c->is_interface) c->implicit_ctor = constructor_prologue(c);
         cur_cls_ = save_cls;
         cur_rw_ = save_rw;
         cur_scope_ = save_scope;
@@ -6652,6 +6689,7 @@ protected:
         cur_cls_ = f->owner_cls;
         cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
         cur_scope_ = f->node;
+        const auto prologue = f->is_ctor ? constructor_prologue(cur_cls_) : std::string{};
         std::string body;
         gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
         std::string rtype = f->is_task ? std::string("void")
@@ -6679,6 +6717,7 @@ protected:
         c += ") {\n";
         if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";
         else if (!f->is_task) c += "    " + rtype + " _ret{};\n";
+        c += prologue;
         for (Arr* a : f->automatic_containers) {
             c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
         }
@@ -8022,22 +8061,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 for (Sig* f : c->fields) {
                     if (f->static_prop) continue; // emitted in the model state below
                     const std::string& nm = f->cpp;
-                    // Property initializer (`int x = 1;`, IEEE 1800 8.8): a constant one becomes a C++ default
-                    // member initializer, so every construction path (with or without an explicit new) sees it.
-                    std::string iv;
-                    if (const_field_init(f) && f->vkind == 0) {
-                        ConstVal cv = parse_const(f->init);
-                        if (cv.ok && !cv.words.empty()) {
-                            const uint64_t m = f->w >= 64 ? ~0ULL : ((1ULL << f->w) - 1ULL);
-                            iv = "static_cast<" + stype(f->w) + ">(" + std::to_string(cv.words[0] & m) + "ULL)";
-                        }
-                    } else if (f->init && f->init->object_type() == OT::Constant && f->vkind == 2) {
-                        const std::string sv = f->init->get_field_string("VpiValue");
-                        if (sv.rfind("STRING:", 0) == 0) iv = "std::string(\"" + cstr(sv.substr(7)) + "\")";
-                    }
+                    // Even literal initializers belong to the declaring
+                    // class's initialization phase, after its base returns.
                     if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
-                    else if (f->vkind == 2) o += "    std::string " + nm + (iv.empty() ? "" : " = " + iv) + ";\n";
-                    else o += "    " + stype(f->w) + " " + nm + (!iv.empty() ? " = " + iv + ";\n" : f->w > 64 ? "{};\n" : " = 0;\n");
+                    else if (f->vkind == 2) o += "    std::string " + nm + ";\n";
+                    else o += "    " + stype(f->w) + " " + nm + "{};\n";
                 }
                 for (Arr* af : c->arr_fields) {
                     if (af->static_prop) continue; // model-owned, like scalar statics
@@ -8051,8 +8079,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     if (m->generated) o += m->code;
                 }
                 o += "    void __sv_finit() {\n";
-                if (c->base) o += "    " + c->base->cpp + "::__sv_finit();\n";
                 o += c->finit_code + "    }\n";
+                if (!c->ctor) o += "    void __sv_new() {\n" + c->implicit_ctor + "    }\n";
                 o += "  };\n";
             }
         }

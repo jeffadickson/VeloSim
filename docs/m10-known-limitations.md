@@ -355,3 +355,11 @@ Single-thread two-state compatibility only, integral weights through
 64 bits. No process-local random stability or bitstream parity claim.
 Four-state weights and randsequence remain unsupported. The upstream
 fork variant still fails generation on fork_stmt.
+
+## Constructor binding
+
+Only ordered arguments and trailing literal defaults are qualified in
+these probes. Named arguments, holes and super.new(default) are rejected
+to avoid lossy positional rebinding. Full default-expression scope,
+non-input formal directions and constructor argument evaluation order
+remain unqualified. See frontend issue 2 for port parity.

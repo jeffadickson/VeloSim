@@ -454,3 +454,13 @@ the root. Each override allocates its own dynamic type with the C++ copy
 constructor. The call site checks the receiver once and recovers the
 static source type before assignment. This preserves nested handles and
 avoids running SV constructors. Interface sources remain unsupported.
+
+## Constructor order
+
+Each concrete level has a constructor, synthesized with zero formals if
+missing. A common positional binder handles allocation, explicit super
+calls and extends arguments. Emit the direct first super call exactly
+once and qualify it with the immediate base type. After it returns, run
+only this class's field initializers in declaration order, then the user
+body. C++ storage starts value-initialized. Shallow copy bypasses this
+path. See [IEEE 1800-2017 §8.15](https://rfsoc.mit.edu/6S965/_static/F24/documentation/1800-2017.pdf#page=183).

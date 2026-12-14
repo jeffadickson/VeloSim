@@ -484,7 +484,8 @@ void name_resolution() {
     }    {
         auto r = emit_text("module t; class Foo; int x = 1; string s = \"hi\"; endclass Foo f; initial f = new; endmodule\n", "t");
         CHECK(r.ok(), "class with property initializers and no explicit new");
-        CHECK(contains(r.header_source, "f_x = static_cast<uint32_t>(1ULL);"), "constant property initializer becomes a default member initializer");
+        CHECK(contains(r.header_source, "void __sv_finit() {\n    f_x = static_cast<uint32_t>(0x1ULL);"),
+              "constant property initialization runs in the declaring class phase");
     }
     ok("module t; class Foo; int x = 1; function int get_3; return 3; endfunction endclass\n"
        "  class Bar #(type T = Foo) extends T; endclass\n"
@@ -495,10 +496,10 @@ void name_resolution() {
                            "  class Foo; int x = 1; int z = x + 4; In foo = new; logic [3:0] p = '1; endclass\n"
                            "  Foo f; initial f = new; endmodule\n", "t");
         CHECK(r.ok(), "class with non-constant property initializers");
-        CHECK(contains(r.header_source, "f_foo = [&]{ auto _o = std::make_shared<cls_0_In>(); _o->__sv_finit(); return _o; }();"),
+        CHECK(contains(r.header_source, "f_foo = [&]{ auto _o = std::make_shared<cls_0_In>(); _o->__sv_new(); return _o; }();"),
               "handle property initialized with new in __sv_finit");
         CHECK(contains(r.header_source, "f_p = static_cast<uint8_t>(0xfULL);"), "'1 property initializer fills the width");
-        CHECK(contains(r.header_source, "_o->__sv_finit(); return _o; }();\n"), "construction runs property initializers");
+        CHECK(contains(r.header_source, "void __sv_new() {\n    __sv_finit();"), "implicit new runs own property initializers");
     }    {
         auto r = emit_text("module t; int q[$]; int qv[$]; int m[int]; int s;\n"
                            "  initial begin q.sort; qv = q.min; qv = q.max; s = m.sum; end endmodule\n", "t");

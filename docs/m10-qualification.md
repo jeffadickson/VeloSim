@@ -1284,3 +1284,17 @@ runtime statements. Five randsequence failures report source locations.
 t_randomize_null_object reaches the null diagnostic at line 26.
 t_flag_runtime_timeout_bad still returned 124. See verification/m10/python2238z.json
 and python2238z.csv.
+
+## VSIM-M10-QUAL-084
+
+Frontend 6ea7046 and Clang 19. The 128 selected original drivers matched
+Z by ID and hash. Framework successes rose from 83 to 85, including
+two without simulation in both builds. Gains were t_class_extends_arg
+and t_class_super_new. No losses. The initial compiler run passed 35/36.
+The remaining test asserted C++ default member syntax. Its replacement
+requires the literal assignment in the class initialization routine and
+passed separately. The generated executable also checks initializer
+order across three levels. A wrong base argument mutation stopped at
+line 27. Verilator 5.050 and VeloSim both reported four calls. A signed
+256-input sweep checked derived values and side effects. See
+verification/m10/constructors.json for commands, coverage and limitations.
