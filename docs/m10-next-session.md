@@ -1,5 +1,34 @@
 # Continue M10
 
+## Gate V running after dependent defaults and clock recognition
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238v started 2026-12-14 02:39 UTC.
+Check pid-active, active.log, campaign.log, exit, source-diff.txt and
+summary.json. Avoid overlapping campaigns. Seven workers, Z3 and jq
+preflight passed. Compiler 0d4f6f8688d37d6fcf22170a3ebe57b68f06ebff
+and frontend 2fbbdd609478e235488a946820a59835b83771ec. Suite v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Check the binary against
+verification/m10/initial-clocks.json. Reconcile all 2,238 ID and driver
+hash pairs against U. U reported 878 raw, 1,359 failures, one skip,
+60 successes without simulation and zero automatic qualification credit.
+
+The focused class comparison restored all four U losses and gained
+t_resize_lvalue. Check every loss in V. See dependent-types.json and
+https://github.com/jeffadickson/velosim-frontend/issues/22 for deferred
+C# and Rust work. The port73 command in initial-clocks.json isolates
+t_multidriven_class. Implicit port after an output loses the initialized
+handle. Explicit input works. Verify against pinned Verilator 5.050
+and distinguish direction from aliasing before changing port semantics.
+
+Clock recognition passed timed API tests but changed no driver outcome
+in the 54-case subset. Inspect t_timing_clkgen3, t_clocking_out_on_change
+and four s_eventually drivers with operator 92. Prioritize the measured
+remaining family with live positive and negative probes. For delayed
+edge bodies account for precision rounding, NBA visibility and ignored
+reentrant edges while suspended. Keep two-state and four-state separate.
+
+## Previous handoffs
+
 ## Gate U running after extern binding and method copy-back
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238u started 2026-12-14 01:47 UTC.
