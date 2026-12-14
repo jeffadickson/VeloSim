@@ -445,3 +445,12 @@ existing sv_urandom_range and subtract preceding weights in source order.
 This uses the existing runtime stream. See [IEEE 1800-2017 §18.16](https://rfsoc.mit.edu/6S965/_static/F24/documentation/1800-2017.pdf#page=544).
 Unsupported statements now stop speculative constant function evaluation
 instead of silently contributing no effect.
+
+## Class copy construction
+
+The source handle controls copy dispatch. For a hierarchy referenced
+by a shallow copy, emit a virtual member returning a shared pointer to
+the root. Each override allocates its own dynamic type with the C++ copy
+constructor. The call site checks the receiver once and recovers the
+static source type before assignment. This preserves nested handles and
+avoids running SV constructors. Interface sources remain unsupported.

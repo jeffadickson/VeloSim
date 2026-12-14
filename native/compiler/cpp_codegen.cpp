@@ -2542,6 +2542,9 @@ protected:
         return match;
     }
 
+    // Only families used by a shallow copy need a virtual copy operation.
+    std::unordered_set<Cls*> copy_roots_;
+
     // Allocate the explicitly selected subtype even through a base handle.
     // Literal defaults need no caller scope. Other defaults require binding
     // in the declaration environment and must not capture caller locals.
@@ -2656,11 +2659,18 @@ protected:
                 auto args = lst(n, "Tf_call_args");
                 if (fn == "new") return construct_class(n, expected_cls, expected_cls);
                 if (fn == "__copy_new__" && !args.empty()) {
-                    Cls* sc = expected_cls ? expected_cls : infer_cls(args[0]);
-                    if (sc) {
-                        std::string src = gen_cls_expr(args[0], sc);
-                        return "std::make_shared<" + sc->cpp + ">(*" + checked_instance(n, src) + ")";
+                    Cls* source = infer_cls(args[0]);
+                    if (!source || source->is_interface || (expected_cls && !class_assignable(source, expected_cls))) {
+                        unsupported(n, "unresolved or incompatible class copy");
+                        return "nullptr";
                     }
+                    auto* root = source;
+                    while (root->base) root = root->base;
+                    copy_roots_.insert(root);
+                    // The virtual operation preserves the runtime type. The
+                    // result is always at least as derived as the source.
+                    const auto src = checked_instance(n, gen_cls_expr(args[0], source));
+                    return "std::static_pointer_cast<" + source->cpp + ">(" + src + "->__sv_copy())";
                 }
                 if (Fn* f = resolve_fn(n)) {
                     gen_fn(f);
@@ -7997,6 +8007,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     for (Fn* m : c->methods) o += m->code;
                     o += "  };\n";
                     continue;
+                }
+                auto* root = c;
+                while (root->base) root = root->base;
+                if (copy_roots_.contains(root)) {
+                    // C++ memberwise copy gives separate data and shared
+                    // nested handles. Do not execute SV initializers or new.
+                    o += "    virtual std::shared_ptr<" + root->cpp + "> __sv_copy() const" +
+                         (c->base ? " override" : "") + " { return std::make_shared<" + c->cpp + ">(*this); }\n";
                 }
                 o += random_members(c);
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";

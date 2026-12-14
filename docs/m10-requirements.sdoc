@@ -1054,3 +1054,15 @@ unsupported production scheduling shall report diagnostics. Trace
 VFE-M10-RAND-032, cpp_codegen.cpp, cpp_codegen_4state.inc and
 object_random.cmake to verification/m10/weighted-choice.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-083
+STATUS: Draft
+TITLE: Dynamic class copy
+STATEMENT: >>>
+A shallow copy through a concrete class handle shall preserve the runtime
+subtype, copy scalar state independently, share nested class handles and
+avoid rerunning constructors. Null sources shall fail with location and
+incompatible types shall fail before emission. Trace cpp_codegen.cpp
+to class_handle.cmake and verification/m10/dynamic-copy.json.
+<<<

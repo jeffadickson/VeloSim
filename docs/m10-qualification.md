@@ -1260,3 +1260,15 @@ on side-effecting weights, so the reference comparison used the unchanged
 t_randcase source. Both ran to completion. A separate exhaustive sweep
 checked 256 pairs of four-bit fields and 256 weight pairs, including zeros.
 Commands, seeds, coverage and limitations are in verification/m10/weighted-choice.json.
+
+## VSIM-M10-QUAL-083
+
+Using frontend 0cea6c7, 36/36 compiler CTests passed in 173.78 seconds.
+The selected 36 original Python drivers had 23 framework successes
+compared with 20 on Y, including the expected null-copy negative.
+The new dynamic copy case failed before the fix and with a sliced-type
+mutation. VeloSim and Verilator 5.050 both printed copy checked after
+the fix. An unrelated class assignment was rejected before header
+generation. LLVM 19 covered 2246/8122 cpp_codegen.cpp lines and
+1629/8838 branches on the focused instrumentation run. See
+verification/m10/dynamic-copy.json for scope and commands.
