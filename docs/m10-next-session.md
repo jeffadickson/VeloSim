@@ -1,5 +1,38 @@
 # Continue M10
 
+## Gate X running after inertial delays and host contract fixes
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238x started 2026-12-14 04:48 UTC
+using run-x.sh with seven workers and Z3/jq preflight. Inspect pid-active,
+active.log, campaign.log, exit, source-diff.txt, summary.json and drivers.jsonl.
+Avoid overlapping campaigns. Compiler 45b3e3c63923ef05543851175170c35989c2caff,
+adapter 78eda4eaf3211b8d2e036f8659e3d35d4494c44a, frontend
+faa768e66674b0d32958a85f8927968ade7adb2a, v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Check hashes against
+verification/m10/inertial.json and host-contract.json. Linux build in
+count01/build, final directed runs in count01/net79 and net79replay.
+The earlier net78 replay exposed two array exceptions. Both should now
+produce VFE_UNSUPPORTED_NET_DELAY at line 9.
+
+Reconcile every ID and driver hash against W. Separate framework successes
+from simulated successes. W had 889 framework, 829 simulated successes,
+60 without simulation, 1348 failures and one skip. Verify both gains
+t_net_delay_timing and t_timing_nested_assignment_on_lhs. Both use
+t_net_delay.v. Check withdrawals t_trace_string_fst_sc and t_trace_scstruct
+and inspect every further change. Never grant credit based on driver status.
+
+Prioritize the class randomization family. First identify what survives
+elaboration of rand, randc, constraint blocks and inline with in C++,
+C# and Rust. Probe packed reload. Start with a simple rand byte next to
+a non-random field, inherited fields, a disabled field, an unsatisfiable
+constraint and same-seed replay. Missing constraint metadata must block
+generation before unrestricted randomization is enabled. Keep unsupported
+diagnostics for unresolved cases. Inspect t_process_rand_state for RNG
+ownership and t_randomize_method for aggregate scope. A separate open
+timing group is t_risefall_delay including primitive buf delays.
+Keep four-state qualification separate. See M10-qualification.md in the
+frontend checkout for all three port commands and evidence references.
+
 ## Gate W running after assertion and output handle fixes
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238w started 2026-12-14 03:54 UTC

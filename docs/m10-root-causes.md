@@ -486,3 +486,18 @@ parent replacements then one child replacement. Reuse the parent slot
 before child variable registration. Preserve normal bindings for inputs,
 conversions, expressions and non-compatibility modes. This is a narrow
 storage rule, with multiple drivers and general alias resolution open.
+
+## Gate W and VSIM-M10-QUAL-078 through 079
+
+| Cause | Affected | Representative | Dependency and status |
+|---|---:|---|---|
+| Missing inertial delay | 3 drivers sharing one design | t_net_delay_timing | Two recovered in focused replay, third needs SystemC |
+| Unsupported SystemC host | 5 changed classifications | t_trace_string_fst_sc | Explicitly rejected pending real host integration |
+| Unpacked delayed net | 2 observed exceptions during development | t_timing_intra_assign | All ports now diagnose, array scheduling open |
+| Class randomization | 101 first codegen errors, 119 logs with a matching error | t_process_rand_state | High complexity, preserve field and constraint metadata before enabling a native path |
+| Procedural delay | 33 first codegen errors | t_clocking_out_on_change | Extend continuation support after timing review |
+| Unsupported fork statement | 29 first codegen errors | fork_stmt | Needs suspension and process ownership |
+
+Counts for code generation use the first line matching codegen error
+per W compilation log. Groups overlap with the focused replay and
+are not additive. A first diagnostic need not be the only cause.

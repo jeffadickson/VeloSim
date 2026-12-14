@@ -437,3 +437,13 @@ group gained six simulator successes with no losses. See class-output.json,
 strong-eventually.json, delayed-edges.json and wait-status.json. The
 new signal field distinguishes killed processes from normal exit codes.
 Gate W totals are pending.
+
+## Gate W complete and Gate X running
+
+W preserved all six gains, 829 simulator successes, no losses versus V.
+The 78-driver timing and host comparison against W gained two and
+withdrew one simulated success, plus one compile-only success. Gate X
+runs the complete set with compiler 45b3e3c, adapter 78eda4e and frontend
+faa768e. No automatic qualification credit. The final binary passed
+ten focused compiler tests. All three frontend test groups passed.
+See inertial.json and host-contract.json for coverage and limits.
