@@ -125,3 +125,15 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_MODPORT_INPUT_WRITE .*denied.sv:2 " OR EXISTS "${root}/denied/Vt.h")
   message(FATAL_ERROR "modport input write ${rc} [${err}]")
 endif()
+
+# The parent must observe every delayed reader. Leaving a child
+# unexecuted must fail even if its own local checks never run.
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/readers"
+  "${CMAKE_CURRENT_LIST_DIR}/interface_readers.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "delayed reader build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/readers/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "readers 113 3719 79\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "delayed reader checks ${rc} [${out}] [${err}]")
+endif()

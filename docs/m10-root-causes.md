@@ -539,3 +539,17 @@ already carries Arguments. Review binding and initialization order before
 adding implicit calls. t_class_new_copy_polymorphism sliced a derived
 instance using make_shared of its static base. t_randomize_null_object
 requests a null method result and still fails the runtime null check.
+
+## Gate Z and paired interface replay
+
+| Cause or observable symptom | Count | Example | Action | State |
+|---|---:|---|---|---|
+| Implicit base calls or extends actuals | 2 | t_class_super_new | per-level initialization, medium | focused gains |
+| Generic interface actual binding | 20 | t_interface_generic | specialize before expansion, medium | 14 framework gains |
+| Upstream finish precedes delayed checks | 10 of 14 | t_interface_generic2 | independent acknowledgement probes | withheld |
+| Missing interface methods | 4 | t_interface_generic_function | bind callable scope and receiver, large | open |
+| Multi-dimensional interface array | 1 | t_interface_generic_array2 | preserve all axes, large | open |
+| Child parameter value | 1 | t_interface_generic_submod_param | trace package constant and class member width, medium | simulation failure |
+
+Counts overlap. The final three rows describe failures after binding,
+with five generation diagnostics and one simulation failure. See verification/m10/generic-interfaces.json.

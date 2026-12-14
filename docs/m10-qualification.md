@@ -1315,3 +1315,15 @@ Slot entry alone also cannot certify a check. See
 verification/m10/generic-interfaces.json for all IDs, mutation commands,
 coverage and negative probes. The independent forwarded.sv probe waits
 for child checks and verifies returned data. Both tools passed it.
+
+## Delayed-reader companion for VSIM-M10-QUAL-085
+
+tests/native/interface_readers.sv requires three distinct acknowledgements
+before finishing. It combines task-driven data, forwarded parameters, an
+input modport, array elements, reordered named connections and mixed
+typed and generic formals. Perturbing each input separately stopped at
+the intended child assertion. Verilator 5.050 rejected the reordered
+named list. Both tools printed readers 113 3719 79 with declaration-order
+named connections. The extended compiler_dependent_types test passed
+separately. See verification/m10/interface-readers.json. This companion
+does not retroactively validate any upstream driver.
