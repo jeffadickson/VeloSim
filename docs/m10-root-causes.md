@@ -770,3 +770,15 @@ also requires ordered readback and sized decimal ranges.
 t_randomize_queue_constraints also needs replicated queue initialization
 and signed offset inversion. Medium complexity with existing interval
 domains. Both passed focused instrumented simulation. Full gate pending.
+
+## Packed typespecs and common UVM failures
+
+Two of six focused designs reproduced lost packed dimensions on all
+three ports. The C++ variable retained them separately. Three-port
+typespec correction verified on six probes and 256 model inputs.
+No upstream driver count assigned. The earlier 13/14 release focused
+run still rejects t_constraint_assoc_arr_basic. The sv-tests baseline
+also shows UVM class type specialization errors and unknown streaming
+source width in uvm_reg_map.svh. These dependencies recur across many
+tests. Separate library elaboration from actual test-body behavior.
+The procedural wire negative is tracked in frontend issue 36.

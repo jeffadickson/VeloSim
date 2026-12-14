@@ -1,0 +1,72 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-105",
+    "VFE-M10-SVTESTS-001",
+    "VFE-M10-UHDM-AXES-001"
+  ],
+  "base": "01d170dce565a78e589435cffab2ef3b11f541e9",
+  "frontend": "25755094d824a65bef06df3939f154ccb6d4083d",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "railwayForge": "13cd00e3342683d21f19229c272b2dfc9bebfd7d",
+  "svTests": "cbdc38b61af0cfb86d8f572c41d60ebc7eb1d8e8",
+  "svTestsBaseline": "7e152d300c9f327dd76f3dc3acd34a5c0023a207",
+  "gate": "2238 original Verilator v5.050 simulator and simulator_st drivers. AM in progress on previous pair. No credit from secondary tests.",
+  "environment": "WSL Ubuntu-24.04, clang 19.1.1, .NET SDKs 10.0.402 and 11.0.101, cargo 1.99.1. See frontend scripts/svtests/README.md for fresh run instructions.",
+  "previousRelease": {
+    "compiler": "912e8e54603a2f5c4de9a2859eaa6b6717ff950491cc3672e2ef488a2c186849",
+    "frontend": "7e152d3",
+    "focused": {
+      "passed": 13,
+      "failed": 1,
+      "failure": "t_constraint_assoc_arr_basic",
+      "seconds": 651
+    },
+    "ctest": {
+      "passed": 3,
+      "failed": 0,
+      "seconds": 618.31
+    },
+    "observedArrays": 40,
+    "mutantsKilled": 2
+  },
+  "current": {
+    "compiler": "846e3ef8598398b96c260395b2144e397211a87c77964ec6c2c027179c2b8246",
+    "configuration": "existing optimized backend linked with instrumented C++ frontend object -O0. Two-state --verilator-compat",
+    "frontendTests": {
+      "cpp": 154,
+      "cs": 95,
+      "rustUhdm": 47,
+      "failed": 0
+    },
+    "beforeMatches": 12,
+    "afterMatches": 18,
+    "comparisons": 18,
+    "negative": "Single-port rollback detected. All three rejected malformed input, Surelog exited 139, no reference match.",
+    "packedAxes": {
+      "inputs": 256,
+      "exit": 0,
+      "expected": "packed axes 256"
+    },
+    "fuzz": {
+      "seed": 2238,
+      "runs": 4096,
+      "maxBytes": 4
+    },
+    "coverage": "See frontend M10-qualification.md. Rust unmeasured. No full gate or performance claims."
+  },
+  "replay": "Historical commands in separate Ubuntu-24.04 set -eu shells. r is the existing Linux scratch root with count01 and sv111 as in docs/m10-next-session.md. w is the parent of both independent checkouts. Start in $r/sv111 except sd112 and releaseObs112 which start at $w. Use fresh run names for replays.",
+  "commands": {
+    "rsbuild112": "test ! -e \"$r/sv112\";mkdir \"$r/sv112\";test -d \"$w/velosim-frontend-development\";git -C \"$w/velosim-frontend-development\" archive HEAD rust data cpp csharp |tar xf - -C \"$r/sv112\";cd \"$r/sv112\";test -d rust/src/uhdm;cp \"$w/velosim-frontend-development/rust/src/uhdm/elaborator.rs\" rust/src/uhdm/;nice -n 10 \"$HOME/.cargo/bin/cargo\" build --offline -j 2 --manifest-path rust/Cargo.toml --bin vfe-rs >rust.log 2>&1 || { head -14 rust.log;exit 1; };tail -2 rust.log",
+    "csbuild112": "test -d \"$r/sv112/csharp/src/Vfe/Uhdm\";cd \"$r/sv112\";cp \"$w/velosim-frontend-development/csharp/src/Vfe/Uhdm/UhdmElaborator.Types.cs\" csharp/src/Vfe/Uhdm/;export DOTNET_PROCESSOR_COUNT=2;nice -n 10 ../sv111/sdk/dotnet build csharp/src/Vfe.Cli -m:1 -c Release >cs.log 2>&1 || { grep 'error ' cs.log|head -6;exit 1; };tail -4 cs.log",
+    "cppbuild112": "test -d \"$r/sv112/cpp/src/uhdm\";cd \"$r/sv112\";cp \"$w/velosim-frontend-development/cpp/src/uhdm/elaborator.cpp\" cpp/src/uhdm/;test -d cpp/include;test -d \"$r/count01/build/vfe_cpp_build\";nice -n 10 clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -Icpp/include -fprofile-instr-generate -fcoverage-mapping -c cpp/src/uhdm/elaborator.cpp -o fe.o >fe.log 2>&1 || { head -9 fe.log;exit 1; }\nclang++-19 -std=c++26 -O0 -DNDEBUG -march=native -Icpp/include -fprofile-instr-generate cpp/src/cli/main.cpp fe.o ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o vfe-cpp\nclang++-19 -fprofile-instr-generate ../count01/select110/tests.o fe.o ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o tests;LLVM_PROFILE_FILE=units.profraw ./tests >units.log 2>&1 || { grep FAIL units.log;exit 1; };tail -2 units.log",
+    "verify112": "export DOTNET_ROOT=\"$PWD/sdk\" DOTNET_PROCESSOR_COUNT=2 LLVM_PROFILE_FILE=\"$r/sv112/prof-%p.profraw\"\ntest -d \"$r/sv112\";timeout 900 bash -c 'until test -x ../sv112/vfe-cpp && grep -qs \"Finished\" ../sv112/rust.log && grep -qs \"0 Error(s)\" ../sv112/cs.log;do sleep 12;done'\ncoverage-tool/dotnet-coverage collect --output-format cobertura -o diffcoverage.xml -- dotnet diffbin/Differential.dll scripts/svtests run2 ./ports ./ref/slang ../sv112/vfe-cpp ../sv112/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs ../sv112/rust/target/debug/vfe-rs >verified.log 2>&1 || { tail -12 verified.log;exit 1; };tail -10 verified.log;grep -m1 'filename=.*Differential.cs' diffcoverage.xml",
+    "units112": "test -d ../sv112/rust/tests;cd ../sv112;export DOTNET_PROCESSOR_COUNT=2 DOTNET_ROOT=\"$r/sv111/sdk\"\nnice -n 12 \"$HOME/.cargo/bin/cargo\" test --manifest-path rust/Cargo.toml --offline -j 1 --test uhdm_tests >rust-tests.log 2>&1 || tail -9 rust-tests.log\ntail -4 rust-tests.log\ntest -d csharp/tests/Vfe.Tests\nnice -n 12 \"$DOTNET_ROOT/dotnet\" build csharp/tests/Vfe.Tests -c Release -m:1 >cs-tests-build.log 2>&1 || { tail -8 cs-tests-build.log;exit 1; }\ntimeout 280 \"$DOTNET_ROOT/dotnet\" csharp/tests/Vfe.Tests/bin/Release/net11.0/Vfe.Tests.dll >cs-tests.log 2>&1 || { tail -8 cs-tests.log;exit 1; };tail -5 cs-tests.log",
+    "model112": "test -d \"$r/sv112\";test -d \"$w/VeloSim-Development/verification/m10\";cd \"$r/sv112\";cp \"$w/VeloSim-Development/verification/m10/packed_axes.sv\" .;test -d ../count01/build\nclang++-19 -fprofile-instr-generate ../count01/build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o fe.o ../count01/build/libvelosim_compiler.a ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o velosim_cc\nexport LLVM_PROFILE_FILE=deck-%p.profraw\ntimeout 200 ./velosim_cc --binary --top t --Mdir axes --verilator-compat packed_axes.sv >deck.log 2>&1 || { head -9 deck.log;exit 1; }\ntimeout 10 axes/Vt >model.log 2>&1 || { tail model.log;exit 1; };cat model.log;grep -Fx 'packed axes 256' model.log",
+    "mutate112": "test -d ../sv112;test ! -e mutate;mkdir mutate;cp scripts/svtests/packed.sv mutate/\nexport DOTNET_ROOT=\"$PWD/sdk\" DOTNET_PROCESSOR_COUNT=2 LLVM_PROFILE_FILE=\"$PWD/mut-%p.profraw\";rc=0\ndotnet diffbin/Differential.dll mutate rollback ./ports ./ref/slang ./vfe-cpp ../sv112/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs ../sv112/rust/target/debug/vfe-rs || rc=$?\ntest \"$rc\" = 1;grep -q '\"cpp\":\"mismatch\",\"cs\":\"match\",\"rs\":\"match\"' rollback/diff.jsonl\ntest ! -e invalid;mkdir invalid;echo 'module top(input logic [5:0 a); endmodule' >invalid/broken.sv\nrc=0;dotnet diffbin/Differential.dll invalid malformed ./ports ./ref/slang ../sv112/vfe-cpp ../sv112/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs ../sv112/rust/target/debug/vfe-rs || rc=$?\ntest \"$rc\" = 1;cat malformed/diff.jsonl;test -d \"$w/velosim-frontend-development/scripts/svtests\";cat rollback/diff.jsonl malformed/diff.jsonl >\"$w/velosim-frontend-development/scripts/svtests/negative.jsonl\";date -u",
+    "fuzz112": "test -d \"$r/sv112\";cd \"$r/sv112\";test -d \"$w/velosim-frontend-development/scripts/svtests\";cp \"$w/velosim-frontend-development/scripts/svtests/packed_fuzz.cpp\" .;test ! -e packed-corpus;mkdir packed-corpus;printf '\\020\\060' >packed-corpus/matrix\nnice -n 10 clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -Icpp/include -fsanitize=fuzzer -fprofile-instr-generate packed_fuzz.cpp fe.o ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o packed-fuzz >fuzzbuild.log 2>&1 || { head -9 fuzzbuild.log;exit 1; }\nLLVM_PROFILE_FILE=fuzz.profraw timeout 200 ./packed-fuzz -seed=2238 -runs=4096 -max_len=4 -timeout=10 packed-corpus >fuzz.log 2>&1 || { tail -12 fuzz.log;exit 1; };tail -6 fuzz.log",
+    "releaseObs112": "test -d \"$r/select110release/test_regress\";cd \"$r/select110release/test_regress\"\nexport PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"\nfor id in t_constraint_rand_array_index t_randomize_queue_constraints;do\nsrc=obj_velosim/$id/build0;test -d \"$src\";dst=\"$r/count01/select110/release-check-$id\";test ! -e \"$dst\";mkdir \"$dst\"\ncat >\"$dst/check.hpp\" <<'CPP'\n// Validate every stored element independently, then corrupt the\n// relationship in a separate run to test the upstream assertions.\n#include <cstdio>\n#include <cstdlib>\ntemplate<class A, class I, class V>\nvoid check_read(A& a, I idx, V& result) {\n    if(a.size()!=4 || idx>=4 || a[idx]!=result) std::exit(91);\n    for(auto x : a) if(x<10 || x>50) std::exit(92);\n    std::fprintf(stderr,\"verified %u\\n\",unsigned(idx));\n    if(std::getenv(\"CORRUPT_DRAW\")) result ^= 1;\n}\ntemplate<class A, class I>\nvoid check_queue(A& a, I idx) {\n    if(a.size()!=10 || idx>=10 || a[idx]!=idx+1) std::exit(93);\n    for(auto x : a) if(unsigned(x)>127) std::exit(94);\n    std::fprintf(stderr,\"verified %u\\n\",unsigned(idx));\n    if(std::getenv(\"CORRUPT_DRAW\")) a[idx]=0;\n}\nCPP\nawk '{print} / = std::move\\(_next_f_data\\);/ {++n;print \"      check_read(f_data,f_idx,f_selected_value);\"} / = std::move\\(_next_f_m_intQueue\\);/ {++n;print \"      check_queue(f_m_intQueue,f_m_idx);\"} END {if(n!=1)exit 1}' \"$src/Vt.h\" >\"$dst/Vt.h\"\nmapfile -t flags < <(jq -r '.events[1].argv[9:13][]' \"$src/../velosim.json\")\ntest \"${#flags[@]}\" = 4\ntimeout 300 clang++-19 -std=c++20 -O1 -pthread -include \"$dst/check.hpp\" -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1 || { head -6 \"$dst/build.log\";exit 1; }\nulimit -c 0\ntimeout 12 \"$dst/Vt\" >\"$dst/good.log\" 2>&1 || { tail -6 \"$dst/good.log\";exit 1; };grep verified \"$dst/good.log\"|sort|uniq -c;test \"$(grep -c verified \"$dst/good.log\")\" = 20\nrc=0;CORRUPT_DRAW=1 timeout 12 \"$dst/Vt\" >\"$dst/mut.log\" 2>&1 || rc=$?;echo \"$id rc=$rc\";test \"$rc\" = 1;grep -m1 -F '$stop' \"$dst/mut.log\"\ndone",
+    "sd112": "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/sv112\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/sv112/\";cd \"$r/sv112\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10 M10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-sv112-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'UHDM-AXES-001' \"$r/sdoc-sv112-$i\"|head -1;done",
+    "cov112": "test -d \"$w/velosim-frontend-development/scripts/svtests\";cp run2/diff.jsonl \"$w/velosim-frontend-development/scripts/svtests/verified.jsonl\";test -d ../sv112;date -u\ngrep -m1 '<coverage ' diffcoverage.xml|cut -c1-260\ngrep -E '<package ' diffcoverage.xml|head -4|cut -c1-190\ngrep -E '<class .*Differential.cs' diffcoverage.xml |wc -l\nexport PYTHONPATH=\"$PWD/sv-tests/tools\" PYTHONDONTWRITEBYTECODE=1 DOTNET_ROOT=\"$PWD/sdk\" DOTNET_PROCESSOR_COUNT=2\ncov/bin/python -m coverage run --branch runners/test_matrix.py;cov/bin/python -m coverage run --append --branch runners/matrix.py sv-tests tiny --chapter 26 --jobs 1 --cpp ../sv112/vfe-cpp --cs ../sv112/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs --rs ../sv112/rust/target/debug/vfe-rs\ncov/bin/python -m coverage report runners/{matrix,Vfe}.py\ncd ../sv112;llvm-profdata-19 merge -sparse units.profraw deck-*.profraw prof-*.profraw -o combined.profdata;llvm-cov-19 report ./vfe-cpp -instr-profile=combined.profdata \"$PWD/cpp/src/uhdm/elaborator.cpp\" |tail -3;date -u;tail -3 ../count01/select110/ctest-final.log",
+    "clean112": "test -d ../sv112;test -d runners;cov/bin/python -m coverage json -o adapter.json runners/matrix.py runners/Vfe.py;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";jq .totals adapter.json;cd ../sv112;llvm-profdata-19 merge -sparse units.profraw -o clean.profdata;llvm-cov-19 report ./tests -instr-profile=clean.profdata \"$PWD/cpp/src/uhdm/elaborator.cpp\"|tail -3;test -d cpp/tests;head -24 cpp/tests/array_constraint_fuzz.cpp;ls -l \"$HOME/.cargo/bin/cargo-llvm-cov\" || :;date -u"
+  }
+}

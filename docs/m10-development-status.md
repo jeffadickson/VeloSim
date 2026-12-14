@@ -688,3 +688,12 @@ observers verified 40 published arrays and detected both mutations.
 LLVM coverage across four instrumented compiler files was 58.55% lines
 and 38.33% branches. See verification/m10/symbolic-select.json for
 scope and reproduction. Release results and full gate pending.
+
+## 2026-12-14 three-port qualification
+
+Frontend 2575509 matched both independent references on 18/18 focused
+comparisons, previously 12/18. C++ 154/154, C# 95/95 and Rust UHDM
+47/47 passed. The two-state model passed the packed-axis sweep. See
+verification/m10/packed-axes.json. The separate original-driver gate AM
+and the baseline sv-tests inventory are in progress. The earlier
+selector release passed 13/14 focused drivers and 3/3 CTests.

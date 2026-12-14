@@ -1341,3 +1341,15 @@ Reject unsupported dependencies and out-of-range index domains.
 Trace VFE-M10-CONSTRAINT-049 through cpp_codegen_sequence_random.inc,
 object_random.cmake selection and verification/m10/symbolic-select.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-105
+STATUS: Draft
+TITLE: Separate three-port frontend evidence from the simulator gate
+STATEMENT: >>>
+Retain all 2238 original Verilator v5.050 simulator and simulator_st
+drivers. Supplement them with VFE-M10-SVTESTS-001 and
+VFE-M10-UHDM-AXES-001. A successful frontend check shall never
+supply a missing simulator verdict. Trace to tools/M10Qualification,
+docs/m10-qualification.md and the frontend scripts/svtests directory.
+<<<

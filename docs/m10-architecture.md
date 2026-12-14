@@ -774,3 +774,13 @@ additional storage. Verify the candidate before publishing any field.
 A replicated single-item assignment pattern carries a UHDM attribute
 so that a queue constructor can initialize the correct number of
 elements without reinterpreting packed replication.
+
+## Packed type boundaries
+
+The frontend stores an ordered range per declared packed axis on the
+typespec. A flattened numerical width still controls C++ storage.
+extract_range prefers ranges on variables before consulting the type,
+and ts_width multiplies extents. A simulator-only check can therefore
+miss a malformed public type. Read the serialized typespec independently
+and compare with both Surelog and Slang. Preserve nonzero origins,
+ascending axes and singleton axes even if storage is unchanged.

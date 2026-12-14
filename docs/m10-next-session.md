@@ -17,21 +17,34 @@ The count109 release passed 153 frontend tests, 3 CTests, 11/12
 focused drivers, all 137 observed arrays and seven mutation checks.
 t_constraint_assoc_arr_basic still needs correlated keys and wide indices.
 
-The next compiler pair uses frontend 7e152d3. See
-verification/m10/symbolic-select.json for exact replay commands.
-Both symbolic selector drivers passed focused replay. Check jobs
-before any build. A serial release was launched after count109 CTest.
-Check count01/select110/release.log, release-units.log,
-select110release/campaign.log and count01/select110/ctest-final.log.
-Recheck both observers on separate copies of release outputs.
-The 14-driver group should include both new drivers. Inspect any
-loss separately. Never overlap gates or mutate the shared build
-during a release or CTest. After AM completes, stage AN from the
-verified select110 release on a fresh copy of the pinned suite.
+The following pair 01d170d with 7e152d3 is staged in select110release.
+It passed 154 frontend tests, 13/14 original focused drivers (only
+t_constraint_assoc_arr_basic failed), 3/3 CTest groups, 40 independent
+array checks and two mutation checks. After AM stage AN from this
+verified release on a fresh pinned checkout. Keep all 2,238 drivers.
+No overlapping gates. Preserve parity issues 28 through 35.
 
-Preserve frontend parity issues 28 through 35. Regroup remaining
-class solver and inline failures by shape, including correlated
-associative keys. Keep focused results separate from full gates.
+The latest frontend 2575509 adds scripts/svtests, fixes packed types
+on all three ports and passed 18/18 comparisons. See
+verification/m10/packed-axes.json. The isolated sv112 build links an
+instrumented frontend with the 01d170d backend and passed 256 inputs.
+It is not a release. Build a separate release before promotion.
+
+In /tmp/m10dev1212/sv111 the original binaries (7e152d3) drive
+chapters/results.jsonl and extras/results.jsonl using the pinned
+sv-tests checkout and both UVM submodules. Check matrix.log and
+chapters/summary.json before restarting. The extra 197 fixtures
+completed on all ports. Await all 831 chapter cases per port.
+Review rejection reasons against raw logs by port. Do not treat
+negative rejections as diagnostic matches. The C# apphost hash alone
+does not identify its implementation. Also hash Vfe.dll and vfe-cs.dll.
+Use scripts/svtests/README.md with the three new sv112 CLIs for
+rechecks. Keep generated third-party projects separate.
+
+Prioritize repeated UVM class specialization and streaming problems,
+including uvm_reg_map.svh line 2160, and correlated associative keys.
+Check missing procedural net diagnostic in frontend issue 36.
+Record first-failure causes separately from test-body coverage.
 
 ## Gate AG and major deck features
 

@@ -1476,3 +1476,31 @@ Framework successes rose from 27 to 30 with no losses. Mutating each
 new success broke execution. No full-gate inference. Reproduction blocks,
 coverage scopes and the 32 rejected trigger cases are recorded in
 verification/m10/armed-waits.json.
+
+## Three-port secondary checks (VSIM-M10-QUAL-105)
+
+Keep the 2,238 original simulator drivers as the gate. Frontend commit
+2575509 adds scripts/svtests/README.md, the pinned runner plugin, six
+SystemVerilog designs, a libUHDM reader and a Slang semantic comparison.
+The native matrix has 1,028 source fixtures across three ports. It is
+separate from simulation and excludes generated external cores.
+The initial baseline uses frontend 7e152d3. Distinguish the producer
+revision from the harness revision. Record crashes, missing dependencies,
+skips, rejected negatives and diagnostic reasons separately.
+
+The corrected C++ frontend was linked to the unchanged backend at
+01d170d. From the repository root in Bash with CC pointing at that
+velosim_cc and WORK an existing Linux scratch directory, run
+
+```bash
+set -eu
+test -d verification/m10 && test -d "${WORK:?}" && test -x "${CC:?}" || exit 1
+dest=$(mktemp -d "$WORK/axes.XXXXXXXX")
+test -d "$dest" || exit 1
+timeout 200 "$CC" --binary --top t --Mdir "$dest" --verilator-compat verification/m10/packed_axes.sv
+timeout 10 "$dest/Vt" >"$dest/log"
+grep -Fx 'packed axes 256' "$dest/log"
+```
+
+See verification/m10/packed-axes.json for exact development commands
+and coverage scope. No four-state evidence or full-suite gain is inferred.
