@@ -165,8 +165,13 @@
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
             if (it == domains.scalars.end()) {
-                sample += "      const auto " + temp + " = " + enabled + " ? (_rng() & " +
-                          lit(maskv(f->w)) + ") : " + f->cpp + ";\n";
+                const bool reduced = std::any_of(domains.arrays.begin(), domains.arrays.end(),
+                    [f](const auto& pair) { return pair.second.result == f; });
+                if (reduced)
+                    sample += "      uint64_t " + temp + " = " + f->cpp + ";\n";
+                else
+                    sample += "      const auto " + temp + " = " + enabled + " ? (_rng() & " +
+                              lit(maskv(f->w)) + ") : " + f->cpp + ";\n";
             } else {
                 const auto& d = it->second;
                 const auto allowed = allowed_intervals(d);

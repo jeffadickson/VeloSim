@@ -698,11 +698,21 @@ instrumented object_random.cmake group. See array-constraints.json.
 
 | Remaining family | Source candidates | Dependency | Effort | Status |
 | --- | ---: | --- | --- | --- |
-| Reduction expressions | 5 | Width-aware folds and iterator semantics | High | Open |
+| Reduction expressions | 5 | Width-aware folds and iterator semantics | High | Two simulated, three open |
 | Existing associative keys | 3 | Map candidate values, preserve keys | Medium | Open |
 | Symbolic array indices | At least 2 | Resolve index and value jointly | High | Open |
 
 Counts overlap. The reduction candidates are AF source files containing
-calls to sum, product, and, or or xor. The map candidates are
-t_randomize_assoc_size and t_constraint_assoc_arr_basic and others
-(the paired t_constraint_assoc_arr_others driver).
+calls to `sum`, `product`, `and`, `or` or `xor`. The map candidates are
+t_randomize_assoc_size, t_constraint_assoc_arr_basic and
+t_constraint_assoc_arr_others.
+
+## Array reductions
+
+On the same 39 drivers, t_constraint_dyn_array_reduction and
+t_constraint_array_reduction_inherit joined the nine prior successes.
+Both tests stopped when generated values were corrupted. Of the 28
+generation failures, t_constraint_array_index, t_constraint_array_index_simple
+and t_constraint_array_sum_with still need joint index or iterator support.
+These counts precede the fixed-depth contradiction correction. See
+verification/m10/array-reductions.json for the separate final checks.

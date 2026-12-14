@@ -573,3 +573,18 @@ frontend f56f1ee produced 942 framework successes (884 simulations,
 Five nested membership cases and one mode query improved, with no losses.
 Retain all withholds. See verification/m10/python2238ai.json and CSV.
 AJ is running on 0ca3df1 with 93ee21c before array constraints.
+
+## Array constraint checkpoint on 2026-12-14
+
+The paired releases are 144b2d3 with frontend cd2dcc6 for sizes and
+elements, then the commit containing verification/m10/array-reductions.json
+with frontend 57c97d4 for integral folds. Against AI, the same 39 drivers
+went from five simulated successes to nine and then eleven. Two gains
+came from prior queue work and four from array constraints. Injected
+faults triggered the four array drivers. A final correction rejects
+impossible fixed-array foreach domains before sampling. All six gains
+ran and passed on this final build in 89 seconds.
+
+AJ predates array solving. Keep full-suite totals unchanged pending AK.
+The independent checks cover two-state behavior. Iterator expressions,
+existing associative keys, statistical quality and port parity remain open.

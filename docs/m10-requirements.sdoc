@@ -1262,3 +1262,16 @@ VFE-M10-CONSTRAINT-043 through cpp_codegen_random.inc and
 cpp_codegen_sequence_random.inc to object_random.cmake and
 verification/m10/array-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-099
+STATUS: Draft
+TITLE: Verify reduction results on the final array candidates
+STATEMENT: >>>
+For supported nonempty integral arrays the solver shall compute the
+specified unfiltered reduction at the element width. It shall honor
+frozen results and frozen arrays, verify the final candidate before
+publication and reject unsupported coupling. Trace VFE-M10-CONSTRAINT-044
+through cpp_codegen_sequence_random.inc to object_random.cmake and
+verification/m10/array-reductions.json.
+<<<

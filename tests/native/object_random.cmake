@@ -420,3 +420,129 @@ module t;
 endmodule
 ]=])
 simulate(frozen 0 "^frozen 24\n$")
+
+# VSIM-M10-QUAL-099. Exercise inherited fixed and dynamic reductions,
+# the full 8-bit product target domain and frozen contradictory operands.
+file(WRITE "${root}/reduce.sv" [=[
+class Base;
+  rand int payload[];
+  constraint shape { payload.size()==5; payload.sum()==200; }
+endclass
+class Frame extends Base;
+  rand bit [7:0] flags[3];
+  rand bit [7:0] data[];
+  rand bit [7:0] product;
+  constraint bits { flags.or()!=0; data.size()==4; product==data.product(); }
+  int calls;
+  function void post_randomize(); calls++; endfunction
+endclass
+module t;
+  Frame f;
+  int i,j,acc;
+  bit [7:0] prod;
+  initial begin
+    f=new; f.srandom(2238);
+    for(i=0;i<64;i++) begin
+      if(!f.randomize()) $stop;
+      if(f.payload.size()!=5 || f.data.size()!=4) $stop;
+      acc=0;
+      for(j=0;j<5;j++) acc+=f.payload[j];
+      if(acc!=200 || (f.flags[0]|f.flags[1]|f.flags[2])==0) $stop;
+      prod=1;
+      for(j=0;j<4;j++) prod*=f.data[j];
+      if(f.product!=prod) $stop;
+    end
+    f.product.rand_mode(0);
+    for(i=0;i<256;i++) begin
+      f.product=i;
+      if(!f.randomize()) $stop;
+      prod=1;
+      for(j=0;j<4;j++) prod*=f.data[j];
+      if(prod!=i || f.product!=i) $stop;
+    end
+    f.data.rand_mode(0);
+    f.product=0;
+    if(f.randomize() || f.calls!=320) $stop;
+    $display("reductions %0d",f.calls);
+    $finish;
+  end
+endmodule
+]=])
+simulate(reduce 0 "^reductions 320\n$")
+reject(coupled "class C; rand int a[]; rand int r; constraint c {a.size()==3; r==a.sum(); r<4;} endclass" "if(c.randomize()) $stop;" "unsupported dependent or unbounded")
+reject(filtered "class C; rand int a[]; constraint c {a.size()==3; a.sum() with (item*2)==6;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(two_folds "class C; rand int a[]; constraint c {a.size()==3; a.sum()==6; a.product()==6;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+
+file(WRITE "${root}/targets.sv" [=[
+// Check the complete set of fixed 8-bit targets against procedural folds.
+class C;
+  rand bit [7:0] a0[3];
+  rand bit [7:0] r0;
+  constraint c0 { a0.sum()==r0; }
+  rand bit [7:0] a1[3];
+  rand bit [7:0] r1;
+  constraint c1 { a1.xor()==r1; }
+  rand bit [7:0] a2[3];
+  rand bit [7:0] r2;
+  constraint c2 { a2.and()==r2; }
+  rand bit [7:0] a3[3];
+  rand bit [7:0] r3;
+  constraint c3 { a3.or()==r3; }
+  rand bit [7:0] a4[3];
+  rand bit [7:0] r4;
+  constraint c4 { a4.product()==r4; }
+endclass
+module t;
+  C c;
+  int i;
+  bit [7:0] v;
+  initial begin
+    c=new; c.srandom(2238);
+    c.r0.rand_mode(0);
+    c.r1.rand_mode(0);
+    c.r2.rand_mode(0);
+    c.r3.rand_mode(0);
+    c.r4.rand_mode(0);
+    for(i=0;i<256;i++) begin
+      c.r0=i;
+      c.r1=i;
+      c.r2=i;
+      c.r3=i;
+      c.r4=i;
+      if(!c.randomize()) $stop;
+      v=c.a0[0] + c.a0[1] + c.a0[2];
+      if(v!=i || c.r0!=i) $stop;
+      v=c.a1[0] ^ c.a1[1] ^ c.a1[2];
+      if(v!=i || c.r1!=i) $stop;
+      v=c.a2[0] & c.a2[1] & c.a2[2];
+      if(v!=i || c.r2!=i) $stop;
+      v=c.a3[0] | c.a3[1] | c.a3[2];
+      if(v!=i || c.r3!=i) $stop;
+      v=c.a4[0] * c.a4[1] * c.a4[2];
+      if(v!=i || c.r4!=i) $stop;
+    end
+    $display("targets %0d",i);
+    $finish;
+  end
+endmodule
+]=])
+simulate(targets 0 "^targets 256\n$")
+
+# A positive fixed extent cannot satisfy an empty element domain.
+# Reject before checking any uninitialized candidate elements.
+file(WRITE "${root}/empty_fixed.sv" [=[
+class C;
+  rand bit [2:0] a[3];
+  constraint k { foreach(a[i]) a[i] > 7; }
+endclass
+module t;
+  C c;
+  initial begin
+    c=new;
+    if(c.randomize()) $stop;
+    $display("empty rejected");
+    $finish;
+  end
+endmodule
+]=])
+simulate(empty_fixed 0 "^empty rejected\n$")

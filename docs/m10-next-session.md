@@ -1,39 +1,42 @@
 # Continue M10
 
-## Gate AI running on the pre-sequence pair
+## Gate AJ running on the pre-array pair
 
-Gate AH reconciled at a2ebf60. Of 2,238 original v5.050 drivers, 936
-framework successes include 878 simulated and 58 without simulation.
-1,301 failures and one skip. Two inline constraint gains, no raw losses.
-Carry forward earlier withholds. Do not count marker output or retries.
+Gate AI reconciled at 1e4c60f. Of 2,238 original v5.050 drivers, 942
+framework successes include 884 simulated and 58 without simulation.
+1,295 failures and one skip. Six membership-era gains, no losses vs AH.
+Preserve previous withholds. No retries or marker-only credit.
 
-In Ubuntu-24.04 check /tmp/m10dev1212/python2238ai against AH on every ID
-and driver hash. AI launched 15:44 UTC on Dec 14 with 27e5c86 and f56f1ee,
-compiler d5fc7218b31649ebc8959b6c27df0029d68d25128ea406093792aa87e3c2c772.
-AI includes constant membership sets and predates the sequence fixes.
+In Ubuntu-24.04 check /tmp/m10dev1212/python2238aj against AI on all
+driver IDs and hashes. AJ started 16:13 UTC on Dec 14 using 0ca3df1
+and frontend 93ee21c. Confirm t_queue_compare and t_randomize_complex_queue.
+AJ predates array solving. Never overlap full campaigns.
 
-After AI stage a fresh v5.050 copy with the eq103replay/test_regress
-compiler, generated Python driver, backend, results and host for AJ.
-Check the compiler against count01/build/bin/velosim_cc and SHA256
-63a3d7116a2ff184adde964ebc92c3991d196187c7ac7c240413e1f27cafa627.
-See verification/m10/singleton-sequence.json and sequence-values.json.
-Use frontend 93ee21c. Track C# and Rust parity on frontend #25–27.
-Never overlap full campaigns. Keep the two-state gate separate from
-four-state qualification. The complete compiler_patterns CTest
-passed in 238.37 seconds on 0ca3df1 (count01/eq103/full-patterns.log).
-The two focused gains vs AH, t_randomize_complex_queue and t_queue_compare,
-both detected mutations. Confirm them in AJ. t_unpacked_concat still fails
-on fixed-array splicing and slice assignments.
+After AJ stage AK in a fresh v5.050 copy with fixed105replay/test_regress
+compiler, generated driver, backend, results and host. Compare staged
+compiler to count01/build/bin/velosim_cc. Expected SHA256
+39854792a93dff2568699a4508b9777f4b1c7f3af7e1b2a1108482c436d567db.
+Use frontend 57c97d4 and the VeloSim commit adding array-reductions.json.
+The paired source hashes are in that evidence file. See also
+verification/m10/array-constraints.json. Verify the two length and two
+reduction driver gains independently of the earlier queue gains.
+Keep four-state qualification separate. C# and Rust parity is pending
+on frontend issues #28 and #29. Fixed-result witness distributions
+are unqualified.
 
-Continue array constraints from docs/m10-root-causes.md. Of 32 AF
-constraint candidates mentioning foreach or size calls, 12 files declare
-rand variable-length sequences by the documented search. Trace
-t_randomize_queue_size_element from frontend through simulation.
-The current frontend retains opaque unsupported terms. The backend
-uses scalar Sig domains and explicitly rejects randomized Arr fields.
-Model sizes and element domains together before committing candidate
-storage. Preserve object identity and reject partial conjunctions.
+Continue broad constraint families using the 39-driver focused set
+and original deck. Extend target binding to symbolic indices and
+foreach iterator values. Treat iterator reductions, existing associative
+keys and dependent field constraints as separate semantic tasks.
+Do not enable a partially modeled conjunction. Recheck the original
+checks with negative mutations and record all losses.
 
+Two iterator drivers, t_constraint_array_index and
+t_constraint_array_index_simple, check randomize() return values on
+13 and 24 objects respectively. Require independent folds over actual
+post-draw elements and a mutation of element or index before credit.
+The item.index iterator differs from a variable subscript into an
+array. Preserve declared index ranges and expression widths.
 
 ## Gate AG and major deck features
 

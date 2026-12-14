@@ -5,6 +5,10 @@
         RandDomain each;
         std::map<int64_t, RandDomain> indexed;
         Sig* length_field = nullptr;
+        std::string reduction;
+        Sig* result = nullptr;
+        uint64_t constant = 0;
+        bool nonzero = false;
         bool resize = false;
         bool distinct_ends = false;
         int64_t dst = -1, src = -1, offset = 0;
@@ -34,12 +38,14 @@
     }
 
     static bool random_sequence(Node* v, Arr* a) {
-        if (!a || a->static_prop || (a->akind != 1 && a->akind != 2) || !a->axes.empty() ||
+        if (!a || a->static_prop || (a->akind != 0 && a->akind != 1 && a->akind != 2) || !a->axes.empty() ||
             a->ew == 0 || a->ew > 32 || !v->get_field_bool("VpiIsRandomized")) return false;
         auto leaves = lst(v, "Variables");
         if (leaves.size()!=1 || !integral_leaf(leaves.front())) return false;
-        for (auto* attr : lst(v, "Attributes"))
-            if (attr->name() == "vfe.unbounded_sequence.1") return true;
+        for (auto* attr : lst(v, "Attributes")) {
+            if (a->akind && attr->name() == "vfe.unbounded_sequence.1") return true;
+            if (!a->akind && attr->name()=="vfe.fixed_sequence.1" && a->depth>0) return true;
+        }
         return false;
     }
 
@@ -63,6 +69,24 @@
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
+        if (kind=="vfe.array.sum" || kind=="vfe.array.xor" || kind=="vfe.array.and" ||
+            kind=="vfe.array.or" || kind=="vfe.array.product") {
+            if (parts.size()!=1 || args.size()!=2 || !seq.reduction.empty()) return false;
+            seq.reduction = kind.substr(10);
+            if (args[1]->object_type()==OT::RefObj) {
+                auto* f = scalar_target(scope, dynamic, args[1]->name());
+                if (!f || f->w!=a->ew || code!=V::VpiEqOp) return false;
+                seq.result = f;
+            } else {
+                auto value = interval_bound(args[1]);
+                if (!value || static_cast<uint64_t>(*value)>maskv(a->ew)) return false;
+                seq.constant = *value;
+                seq.nonzero = code==V::VpiNeqOp && !*value && seq.reduction=="or";
+                if (!seq.nonzero && code!=V::VpiEqOp) return false;
+                if (a->esgn && *value >= (int64_t{1} << (a->ew-1))) return false;
+            }
+            return true;
+        }
         if (kind == "vfe.array.each") {
             if (parts.size()==2) {
                 auto width = interval_bound(parts[1]);
@@ -72,6 +96,7 @@
             domain = &seq.each;
             return true;
         }
+        if (!a->akind) return false; // Fixed axes support only index-independent predicates.
         if (kind == "vfe.array.size" && parts.size()==1) {
             seq.resize = true;
             if (args[1]->object_type()!=OT::RefObj) {
@@ -185,9 +210,24 @@
                 intersect_domain(length, s.length);
             }
         }
+        std::unordered_set<Sig*> outputs;
         for (auto& [a, s] : d.arrays) {
+            if (!a->akind) {
+                // A contradictory foreach domain permits only an empty
+                // array. Intersect with the fixed depth, never overwrite it.
+                s.length.lo = std::max<int64_t>(s.length.lo, a->depth);
+                s.length.hi = std::min<int64_t>(s.length.hi, a->depth);
+            }
             if (s.length_field) s.length = d.scalars.at(s.length_field);
             auto sizes = allowed_intervals(s.length);
+            if (!s.reduction.empty()) {
+                // A constrained result or a second writer would require
+                // solving a coupled system rather than a single fold.
+                if (s.result && (d.scalars.contains(s.result) || !outputs.insert(s.result).second)) return false;
+                if (!s.indexed.empty() || s.distinct_ends || s.dst>=0 ||
+                    !s.each.memberships.empty() || !s.each.comparisons.empty() ||
+                    (a->akind && !s.resize) || (!sizes.empty() && sizes.front().first<1)) return false;
+            }
             if (sizes.empty()) continue;
             // Do not manufacture an arbitrary bound on open-ended resizing.
             if (s.resize && sizes.back().second >= 2147483647) return false;
@@ -195,6 +235,65 @@
                 s.indexed.rbegin()->first>=0 && sizes.front().first<=s.indexed.rbegin()->first+1) return false;
         }
         return true;
+    }
+
+    // Satisfy one unfiltered reduction on a positive-length array.
+    // With a free result, reduce the independently sampled elements.
+    // With a fixed target, construct a witness in storage width. This
+    // path guarantees satisfaction, not uniform conditional sampling.
+    static void reduction_code(Arr* a, const SequenceDomain& s, std::string& sample, std::string& verify) {
+        const auto& op = s.reduction;
+        const auto tmp = "_next_" + a->cpp;
+        const auto enabled = "_rand_enabled_" + a->cpp;
+        const auto mask = lit(maskv(a->ew));
+        const auto output = s.result ? "_next_" + s.result->cpp : lit(s.constant);
+        const auto locked = s.result ? "!_rand_enabled_" + s.result->cpp : std::string("true");
+        const std::string identity = op=="product" ? "1ULL" : op=="and" ? mask : "0ULL";
+        const std::string symbol = op=="sum" ? "+" : op=="product" ? "*" :
+                                   op=="and" ? "&" : op=="or" ? "|" : "^";
+        const auto fold = [&](const std::string& seq, const std::string& name, bool reverse) {
+            const std::string iter = reverse ? "r" : "";
+            return "        uint64_t " + name + " = " + identity + ";\n"
+                   "        for (auto _it = " + seq + "." + iter + "begin(); _it != " + seq +
+                   "." + iter + "end(); ++_it) " + name + " = (" + name + " " + symbol + " *_it) & " + mask + ";\n";
+        };
+        sample += "      if (" + enabled + " && " + locked + ") {\n"
+                  "        auto& _data = " + tmp + ";\n";
+        if (s.nonzero) {
+            sample += fold("_data", "_bits", false);
+            sample += "        if (!_bits) _data.back() = std::uniform_int_distribution<uint64_t>(1, " + mask + ")(_rng);\n";
+        } else {
+            sample += "        const uint64_t _goal = " + output + ";\n";
+            if (op=="and" || op=="or") {
+                // No element may set a forbidden OR bit or clear a
+                // required AND bit. The final element enforces equality.
+                sample += "        for (auto& _x : _data) _x " + std::string(op=="and" ? "|=" : "&=") +
+                          " _goal;\n        _data.back() = _goal;\n";
+            } else {
+                sample += "        uint64_t _prefix = " + identity + ";\n"
+                          "        for (size_t _j=0; _j+1<_data.size(); ++_j) {\n";
+                if (op=="product") sample += "          _data[_j] |= 1;\n";
+                sample += "          _prefix = (_prefix " + symbol + " _data[_j]) & " + mask + ";\n        }\n";
+                if (op=="product") {
+                    // An odd prefix is invertible modulo 2^w. Each
+                    // Newton step doubles the correct low bits (w <= 32).
+                    sample += "        uint64_t _inv=1;\n"
+                              "        for (unsigned _k=0; _k<5; ++_k) _inv *= 2ULL - _prefix*_inv;\n"
+                              "        _data.back() = (_goal * _inv) & " + mask + ";\n";
+                } else sample += "        _data.back() = (_goal " + std::string(op=="sum" ? "-" : "^") +
+                                 " _prefix) & " + mask + ";\n";
+            }
+        }
+        sample += "      }\n";
+        if (s.result) {
+            sample += "      if (_rand_enabled_" + s.result->cpp + ") {\n"
+                      "        const auto& _data = " + enabled + " ? " + tmp + " : " + a->cpp + ";\n" +
+                      fold("_data", "_computed", false) +
+                      "        " + output + " = _computed;\n      }\n";
+        }
+        // Recompute from the final elements in the opposite order.
+        verify += fold("_arr", "_actual", true);
+        verify += "        if (_actual " + std::string(s.nonzero ? "==" : "!=") + " " + output + ") return false;\n";
     }
 
     static void sequence_code(Arr* a, const SequenceDomain& s, std::string& check,
@@ -213,9 +312,9 @@
         const auto fixed = s.resize ? "!" + enabled : std::string("true");
         check += "      if (" + fixed + " && !" + contains_value(sizes, size) + ") return false;\n";
         sample += "      const int64_t " + length + " = " + enabled + " ? " + candidate + " : " + size + ";\n"
-                  "      decltype(" + a->cpp + ") " + temp + ";\n"
-                  "      if (" + enabled + ") {\n"
-                  "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
+                  "      decltype(" + a->cpp + ") " + temp + "{};\n"
+                  "      if (" + enabled + ") {\n";
+        if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
         if (!values.empty()) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = sequence_draw(values);
@@ -236,6 +335,7 @@
         verify += "      { const auto& _arr = " + enabled + " ? " + temp + " : " + a->cpp + ";\n"
                   "        const auto _size = static_cast<int64_t>(_arr.size());\n"
                   "        if (_size != " + length + ") return false;\n" + predicates(s.length, "_size");
+        if (!s.reduction.empty()) reduction_code(a, s, sample, verify);
         if (s.length_field)
             verify += "        if (_size != _next_" + s.length_field->cpp + ") return false;\n";
         const auto each = predicates(s.each, read("_item"));

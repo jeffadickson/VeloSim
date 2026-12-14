@@ -451,3 +451,14 @@ symbolic indices, nested arrays, general dependent equations, reduction
 constraints and four-state solving. The supported offset relation needs
 an unrestricted 32-bit destination. Sampling legal values does not qualify
 a joint distribution. C# and Rust parity remains on [frontend #28](https://github.com/jeffadickson/velosim-frontend/issues/28).
+
+## Reduction subset superseding the earlier blanket exclusion
+
+VSIM-M10-QUAL-099 supports one unfiltered reduction per nonempty array.
+Array and result must be independent of other element or result predicates.
+OR inequality is restricted to a zero right-hand side. Avoid relying on
+conditional distribution quality for fixed-result products, AND or OR.
+Fixed axes support index-independent draws. General symbolic indices,
+with-clauses, multidimensional reductions, empty reduction constraints and
+four-state solving remain unqualified. [Issue 29](https://github.com/jeffadickson/velosim-frontend/issues/29)
+tracks the other ports.

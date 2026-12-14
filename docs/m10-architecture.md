@@ -666,3 +666,22 @@ This subset needs no SMT dependency. Continue to reject ambiguous
 index aliases, unsupported relations and unbounded resize requests.
 Future reduction or general dependency support must either construct
 a feasible tuple directly or validate a complete solver result.
+
+## Reduction constraints (VSIM-M10-QUAL-099)
+
+Normalize the array operand to the left, bind the result to a scalar
+of equal width or a supported constant, and reject coupled writers.
+The input is a single resolved fixed dimension or an explicitly sized,
+nonempty dynamic array or queue. Compute all arithmetic modulo 2^w,
+where w is the element width. A free output follows the generated array.
+If the array is frozen, the result follows the actual stored elements.
+
+For an enabled array with a fixed result, sum and XOR solve the last
+element from the remaining prefix. Product uses an odd prefix and five
+Newton inverse iterations, sufficient for at most 32 bits. AND and OR
+constrain each word before completing the last word. These constructions
+produce witnesses. They can exclude other valid tuples and do not
+establish uniform or statistically representative conditional sampling.
+A reverse fold checks the stored candidate before publication. The
+unfiltered operations are associative at fixed width. Independent
+SystemVerilog checks and injected faults challenge the emitted checks.
