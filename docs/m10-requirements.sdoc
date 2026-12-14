@@ -1080,3 +1080,16 @@ declaration order after its base returns and before its user body.
 Trace VFE-M10-CTOR-033 and cpp_codegen.cpp to compiler_tests.cpp,
 class_handle.cmake and verification/m10/constructors.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-085
+STATUS: Draft
+TITLE: Generic interface execution and observable checks
+STATEMENT: >>>
+Two-state compatibility simulations shall preserve actual parameters
+and read and write identity through explicit named and ordered generic
+interface connections. Illegal direct input writes shall be diagnosed.
+Unreached delayed checks shall not receive semantic credit. Trace
+VFE-M10-IFACE-034 to dependent_types.cmake and
+verification/m10/generic-interfaces.json.
+<<<

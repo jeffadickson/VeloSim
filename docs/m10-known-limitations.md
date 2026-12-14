@@ -363,3 +363,11 @@ these probes. Named arguments, holes and super.new(default) are rejected
 to avoid lossy positional rebinding. Full default-expression scope,
 non-input formal directions and constructor argument evaluation order
 remain unqualified. See frontend issue 2 for port parity.
+
+## Generic interface qualification
+
+The current subset does not establish indirect modport write protection,
+implicit or wildcard connections, multidimensional interface arrays or
+general forwarded method calls. Ten upstream tests terminate before
+delayed checks. Use independent probes for those contracts. C# and Rust
+parity remains open in frontend issue 18.

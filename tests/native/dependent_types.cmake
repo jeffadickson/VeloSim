@@ -73,3 +73,55 @@ foreach(mode IN ITEMS undeclared unknown_interface)
     message(FATAL_ERROR "invalid binding ${mode} ${rc} ${err}")
   endif()
 endforeach()
+
+# Pass two different interface types through a relay. An ordinary port
+# precedes the generic ports. Both reads and writes must reach the caller.
+file(WRITE "${root}/forwarded.sv" [=[
+interface Bus #(parameter int W=1);
+  int value;
+endinterface
+interface Other;
+  int result;
+endinterface
+module Leaf(input logic en, interface a, interface b);
+  initial begin
+    #1;
+    if(!en || a.value!=17 || a.W!=5) $stop;
+    b.result=a.value+3;
+  end
+endmodule
+module Relay(interface x, interface y);
+  Leaf l(1'b1,x,y);
+endmodule
+module t;
+  Bus #(5) inst(); Other result();
+  Relay r(.x(inst),.y(result));
+  initial begin
+    inst.value=17;
+    #2;
+    if(result.result!=20) $stop;
+    $display("interface checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/forwarded"
+  "${root}/forwarded.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "interface build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/forwarded/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "interface checked\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "interface forwarding ${rc} [${out}] [${err}]")
+endif()
+
+file(WRITE "${root}/denied.sv" [=[
+interface Bus; int word; modport view(input word); endinterface
+module Writer(interface.view p); initial p.word=3; endmodule
+module t; Bus b(); Writer w(b); endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/denied"
+  "${root}/denied.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_MODPORT_INPUT_WRITE .*denied.sv:2 " OR EXISTS "${root}/denied/Vt.h")
+  message(FATAL_ERROR "modport input write ${rc} [${err}]")
+endif()

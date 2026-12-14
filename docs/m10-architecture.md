@@ -464,3 +464,11 @@ once and qualify it with the immediate base type. After it returns, run
 only this class's field initializers in declaration order, then the user
 body. C++ storage starts value-initialized. Shallow copy bypasses this
 path. See [IEEE 1800-2017 §8.15](https://rfsoc.mit.edu/6S965/_static/F24/documentation/1800-2017.pdf#page=183).
+
+## Generic ANSI interface ports
+
+Resolve the actual interface definition per instance before expanding
+the child ports. Preserve ordinary positional slots and route parameters
+and types through the typed interface path. Direct input modport writes
+are checked by declaration identity. No changes to simulator timing or
+test completion are needed.

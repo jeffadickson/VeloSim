@@ -1298,3 +1298,20 @@ order across three levels. A wrong base argument mutation stopped at
 line 27. Verilator 5.050 and VeloSim both reported four calls. A signed
 256-input sweep checked derived values and side effects. See
 verification/m10/constructors.json for commands, coverage and limitations.
+
+## VSIM-M10-QUAL-085
+
+Frontend b8c0a0a and compiler source 0a04d93. All 36 compiler tests
+passed in 208.64 seconds. The 100-driver group had 49 framework successes
+versus 33 on Z, with one without simulation each. No losses. Two gains
+were constructor cases and 14 were generic interfaces.
+
+For each generic gain we inserted a forced failure at entry to delayed
+startup slot 1 in a separate generated header, then rebuilt the original
+host with its recorded timing flags. Four failed as expected. Ten still
+printed completion and exited zero because the upstream design finished
+before its delayed checks. Do not count these ten as semantic evidence.
+Slot entry alone also cannot certify a check. See
+verification/m10/generic-interfaces.json for all IDs, mutation commands,
+coverage and negative probes. The independent forwarded.sv probe waits
+for child checks and verifies returned data. Both tools passed it.
