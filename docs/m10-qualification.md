@@ -1272,3 +1272,15 @@ the fix. An unrelated class assignment was rejected before header
 generation. LLVM 19 covered 2246/8122 cpp_codegen.cpp lines and
 1629/8838 branches on the focused instrumentation run. See
 verification/m10/dynamic-copy.json for scope and commands.
+
+## Gate Z
+
+All 2238 IDs and SHA256s matched Y and pinned driver files. Empty
+source diff. 892 framework successes include 834 with simulation and
+58 without. 1345 failures and one skip, zero automatic credit. All three
+focused gains reproduced. The sole loss t_timing_func_fork is compile-only.
+It now rejects fork_stmt after the constant evaluator stopped skipping
+runtime statements. Five randsequence failures report source locations.
+t_randomize_null_object reaches the null diagnostic at line 26.
+t_flag_runtime_timeout_bad still returned 124. See verification/m10/python2238z.json
+and python2238z.csv.
