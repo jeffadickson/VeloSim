@@ -958,3 +958,14 @@ rounded precision deadline, ignore triggers during suspension and
 resume using current storage. Trace to edge_ticks, lower_delayed_edge,
 compiler_delayed_edges and verification/m10/delayed-edges.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-075
+STATUS: Draft
+TITLE: Preserve PTY termination evidence
+STATEMENT: >>>
+The original Python driver adapter shall preserve the waitpid signal
+separately from exit status and reject signal termination even for
+expected failures. Trace to velosim_backend.py, velosim_results.py,
+test_wait_word_through_driver and verification/m10/wait-status.json.
+<<<

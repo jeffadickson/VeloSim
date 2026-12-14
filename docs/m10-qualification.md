@@ -1121,3 +1121,12 @@ tick 10. The host checks nextTimeSlot directly. Local Verilator 5.020
 printed 30 and 70 for the two half-unit slow samples where VeloSim
 printed 40 and 80. Count values matched. Keep the display disagreement
 open. See verification/m10/delayed-edges.json.
+
+## VSIM-M10-QUAL-075
+
+The generated driver records the PTY termination signal before upstream
+normalizes its return value. An actual SIGHUP and exit 1 both produced
+numeric status 1. Only the latter can satisfy an expected failure.
+SIGKILL and exit 9 were also distinguished. Keep V's ambiguous status
+unchanged. Replay velosim_contracts.py beside the freshly generated
+driver. All 12 tests passed. See verification/m10/wait-status.json.

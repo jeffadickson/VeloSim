@@ -142,6 +142,47 @@ class Contracts(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.test.compile()
 
+    def test_wait_word_through_driver(self):
+        # Exercise the generated sibling driver's actual PTY and waitpid.
+        # Signal only its disposable bash child, never the test runner.
+        import types
+        import velosim_driver as driver
+        t = self.test
+        t._uses_asan = False
+        t._run_output = lambda *_: None
+        args = types.SimpleNamespace(benchmark=False, interactive_debugger=False)
+        with patch.object(driver, "Args", args, create=True):
+            for command, status, sig in [("exit 1", 1, None), ("kill -HUP $$", 1, 1),
+                                         ("kill -KILL $$", 9, 9), ("exit 9", 9, None)]:
+                driver.VlTest.run(t, cmd=[command], fails=True)
+                self.assertEqual((t.velosim_status, t.velosim_signal), (status, sig))
+
+    def test_wait_signal(self):
+        # The PTY wait word for SIGHUP is 1, the same integer as the
+        # upstream normalized status of an ordinary expected failure.
+        t = self.test
+        t.compile()
+        t.rc = 1
+        t.execute(fails=True)
+        event = t.events[-1]
+        row = dict(events=[event], forced=False, driver_ok=True, error=None, skip=None)
+        self.assertEqual(classify(row), "driver-ok-negative")
+        for signal, expected in [(1, "signal-termination"), (9, "timeout-or-kill")]:
+            event.update(status=signal, signal=signal)
+            self.assertEqual(classify(row), expected)
+        event.update(status=9, signal=None)
+        row["phase"], row["error"] = "simulate", "exit 9"
+        self.assertEqual(classify(row), "simulate-failure")
+
+        def signalled(**kwargs):
+            t.velosim_status = t.velosim_signal = 1
+
+        with patch.object(t, "run", side_effect=signalled), self.assertRaisesRegex(RuntimeError, "signal"):
+            t.execute(fails=True)
+        self.assertEqual(t.events[-1]["signal"], 1)
+        t.execute(fails=True)
+        self.assertIsNone(t.events[-1]["signal"])
+
     def test_negative(self):
         t = self.test
         t.compile()

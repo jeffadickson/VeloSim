@@ -25,8 +25,10 @@ def classify(row):
     events = row["events"]
     if row["forced"]:
         return "forced"
-    if any(event["status"] in (124, 137) for event in events):
+    if any(event["status"] in (124, 137) or event.get("signal") == 9 for event in events):
         return "timeout-or-kill"
+    if any(event.get("signal") is not None for event in events):
+        return "signal-termination"
     if row["error"]:
         if events and events[-1]["status"] == 0 and events[-1]["checks"].get("expect_filename"):
             return "expectation-or-driver-failure"

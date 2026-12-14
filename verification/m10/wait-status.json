@@ -1,0 +1,83 @@
+{
+  "requirement": "VSIM-M10-QUAL-075",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler_parent": "d1e81a816605ac4655ee1fb3919469292d9e699f",
+  "python": "3.12.3",
+  "sha256": {
+    "backend": "4564b192fe995f715eda35a98fbcf17edae77714acf64a0e0465e0ee2501295f",
+    "results": "1effd09d03eeb9af983b5c75c697a5d093483574f94927bf61d793817b46b9f7",
+    "contracts": "07febb3c95e629e6952bdb7dfaaf27f34425875936aa9c09386ce2e40ad9c5c9",
+    "driver": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c"
+  },
+  "before": "driver-ok-negative for injected SIGHUP",
+  "contracts": [
+    12,
+    12
+  ],
+  "real_pty": [
+    [
+      "exit 1",
+      1,
+      null
+    ],
+    [
+      "SIGHUP",
+      1,
+      1
+    ],
+    [
+      "SIGKILL",
+      9,
+      9
+    ],
+    [
+      "exit 9",
+      9,
+      null
+    ]
+  ],
+  "coverage": {
+    "scope": "Coverage.py 7.18.0, 12 contract tests, covered/total",
+    "backend": {
+      "lines": [
+        114,
+        122
+      ],
+      "branches": [
+        44,
+        48
+      ]
+    },
+    "results": {
+      "lines": [
+        54,
+        71
+      ],
+      "branches": [
+        28,
+        38
+      ]
+    }
+  },
+  "mutation": "Disabling signal classification restored the false acceptance. test_wait_signal failed.",
+  "limitations": [
+    "Historical wait signals cannot be recovered from old status alone",
+    "SIGKILL alone cannot establish what caused the kill",
+    "No standalone fuzzing"
+  ],
+  "commands": {
+    "ct75": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\";test -d \"$r/v5.050/test_regress\";test ! -e \"$r/wait75b\";cp -a \"$r/v5.050\" \"$r/wait75b\"",
+      "cd \"$r/wait75b/test_regress\";cp \"$src\"/{velosim_backend.py,velosim_results.py,velosim_contracts.py} .;python3 velosim_backend.py;grep -C2 'self.velosim_signal' velosim_driver.py;test -d \"$r/cov2238/bin\";cov=\"$r/cov2238/bin/coverage\";\"$cov\" run --branch velosim_contracts.py >contracts.log 2>&1 || { tail -16 contracts.log;exit 1; };tail -4 contracts.log;\"$cov\" report velosim_backend.py velosim_results.py"
+    ],
+    "cov75b": [
+      "test -d VeloSim-Development/tools/M10Qualification;test -d \"$r/wait75b/test_regress\";cp VeloSim-Development/tools/M10Qualification/velosim_contracts.py \"$r/wait75b/test_regress/\";export LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";cd \"$r/wait75b/test_regress\";test -d /usr/lib/python3/dist-packages;export PYTHONPATH=/usr/lib/python3/dist-packages;test -d \"$r/cov2238/bin\";cov=\"$r/cov2238/bin/coverage\";\"$cov\" run --branch velosim_contracts.py >contracts.log 2>&1 || { tail -16 contracts.log;exit 1; };tail -4 contracts.log;\"$cov\" report velosim_backend.py velosim_results.py; \"$cov\" json -o cov.json; \"$r/tools2238/pkg/usr/bin/jq\" '.files|to_entries[]|select(.key==\"velosim_backend.py\" or .key==\"velosim_results.py\")|.value.summary' cov.json"
+    ],
+    "mut75": [
+      "cd \"$r/wait75b/test_regress\";test ! -e ../mutation;mkdir ../mutation;cp velosim_{backend,results,contracts}.py ../mutation/",
+      "cd ../mutation;sed -i 's/if any(event.get(\"signal\") is not None for event in events):/if False:/' velosim_results.py",
+      "rc=0;python3 velosim_contracts.py Contracts.test_wait_signal >mutation.log 2>&1 || rc=$?;grep 'AssertionError' mutation.log;test $rc = 1;cd ../test_regress;sha256sum velosim_{backend,results,contracts,driver}.py;python3 --version;\"$r/cov2238/bin/coverage\" --version"
+    ]
+  },
+  "notes": "Use the setup portion of ct75 through python3 velosim_backend.py followed by cov75b for distro access."
+}

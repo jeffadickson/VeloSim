@@ -60,13 +60,16 @@ def install(namespace):
             event = dict(phase=phase, argv=args, log=log, checks=checks)
             self.events.append(event)
             self.velosim_status = None
+            self.velosim_signal = None
             start = time.monotonic()
             try:
                 self.run(cmd=[shlex.join(["timeout", "-k", "3", str(seconds), *args])],
                          logfile=log, **checks)
             finally:
-                event.update(status=self.velosim_status,
+                event.update(status=self.velosim_status, signal=self.velosim_signal,
                              seconds=round(time.monotonic() - start, 3))
+            if self.velosim_signal is not None:
+                self.error(f"Unexpected {phase} signal {self.velosim_signal}")
             if self.velosim_status not in ([1] if checks.get("fails") else [0]):
                 self.error(f"Unexpected {phase} status {self.velosim_status}")
             # Some upstream checks always print an error but conditionally
@@ -171,6 +174,10 @@ def prepare():
         ("    if not Arg_Tests:  # Run everything",
          "    if not Arg_Tests and 'velosim' in Args.scenarios:\n"
          "        velosim_backend.require_gate_dependencies()\n"),
+        # Capture the waitpid signal before the driver conflates low wait
+        # words with normal exit statuses. Keep its original checks intact.
+        ("\n        else:\n            # Do not redirect output when using an interactive debugger",
+         "                self.velosim_signal = os.WTERMSIG(rc) if os.WIFSIGNALED(rc) else None\n"),
         ("if __name__ == '__main__':", "import velosim_backend\nvelosim_backend.install(globals())\n\n"),
         ("        if entering:\n            print(\"driver: Leaving", "        self.velosim_status = status\n")]:
         if src.count(anchor) != 1:
