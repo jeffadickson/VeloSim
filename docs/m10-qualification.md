@@ -1096,3 +1096,18 @@ The 54-driver subset contained two successful controls and 52 generation
 failures before and after the change. Twelve drivers no longer emitted
 the generic forever statement error. Other diagnostics still block
 those drivers. See verification/m10/initial-clocks.json.
+
+## Gate V, two-state v5.050
+
+All 2,238 ID and driver hash pairs matched U. The upstream source
+comparison was clean. First run in 1,633 seconds recorded 883 raw
+successes, 1,354 failures and one skip. Of the successes 60 did not
+simulate, and 823 remain unverified. No retries counted. See
+verification/m10/python2238v.json and python2238v.csv.
+
+The five gains match the focused class group including t_resize_lvalue.
+No raw success was lost. t_constraint_global_randmode_subobj changed
+from timeout-or-kill to generate-failure in the original classifier.
+Its status 9 after 33.058 seconds with a 30-second timeout and 3-second
+kill grace is consistent with termination. The driver did not preserve
+enough information to prove the cause. Treat it as unresolved.
