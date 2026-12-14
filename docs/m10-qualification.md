@@ -1055,3 +1055,20 @@ its separate return value. Removing the counter write-back produced
 generated calls without the corresponding writes. An implicit downcast
 failed late in native compilation. These three inputs now fail during
 generation with locations and no header. See verification/m10/task-copyback.json.
+
+## Gate U, two-state v5.050
+
+All 2,238 driver ID and hash pairs matched Gate T. The upstream t tree
+comparison was clean. In 1,578 seconds the original drivers reported
+878 successes, 1,359 failures and one skip. Sixty successes did not
+simulate. The 818 remaining successes are unverified. No retries counted.
+See verification/m10/python2238u.json and python2238u.csv.
+
+All four losses report VFE_STATIC_TYPE. Two involve trailing dependent
+defaults, one real types and one virtual interfaces. The latter two
+exercise declarations without reading data of the type argument.
+Of the nine gains, two upcast drivers now execute. The generated
+t_resize_lvalue virtual read methods are empty despite a package-scope
+definition. In t_multidriven_class the child port c drives its parent
+c2 with a null handle after c2 was initialized. Inspect port direction
+before changing scheduling.
