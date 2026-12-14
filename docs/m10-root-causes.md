@@ -686,3 +686,23 @@ per-element range checks, first/last restrictions and relations across
 elements. A resize-only implementation would leave required checks unsolved.
 Keep complete-block rejection until candidate storage, disabled fields
 and independent postconditions cover the implemented conjunction.
+
+## Array constraint checkpoint
+
+The 39-driver release replay on frontend cd2dcc6 ran all 32 AF candidates
+and seven controls. Nine simulated successfully, including the prior
+queue gains. Two new gains (t_constraint_dyn_size_inline and
+t_randomize_queue_size_element) detected corrupted generated values.
+Thirty failed generation. The subsequent diagnostic-only fix passed the
+instrumented object_random.cmake group. See array-constraints.json.
+
+| Remaining family | Source candidates | Dependency | Effort | Status |
+| --- | ---: | --- | --- | --- |
+| Reduction expressions | 5 | Width-aware folds and iterator semantics | High | Open |
+| Existing associative keys | 3 | Map candidate values, preserve keys | Medium | Open |
+| Symbolic array indices | At least 2 | Resolve index and value jointly | High | Open |
+
+Counts overlap. The reduction candidates are AF source files containing
+calls to sum, product, and, or or xor. The map candidates are
+t_randomize_assoc_size and t_constraint_assoc_arr_basic and others
+(the paired t_constraint_assoc_arr_others driver).

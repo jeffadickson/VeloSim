@@ -1248,3 +1248,17 @@ same staging as procedural assignments. Trace cpp_codegen.cpp and
 cpp_codegen_4state.inc through patterns.cmake, sequence_equal.sv and
 sequence_declaration.sv to verification/m10/sequence-values.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-098
+STATUS: Draft
+TITLE: Commit scalar and sequence candidates together
+STATEMENT: >>>
+Supported two-state random draws shall intersect shared length domains
+before sampling, check frozen lengths and values, verify each enabled
+sequence after element conversion and publish only a complete satisfying
+candidate. Unsupported dependencies shall issue a diagnostic. Trace
+VFE-M10-CONSTRAINT-043 through cpp_codegen_random.inc and
+cpp_codegen_sequence_random.inc to object_random.cmake and
+verification/m10/array-constraints.json.
+<<<

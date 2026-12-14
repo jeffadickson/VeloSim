@@ -641,3 +641,28 @@ operands bind once and use the four-iterator std::equal overload.
 This compares lengths, order and element values without copying either
 container. Shared pointers compare by identity. Incompatible domains
 and four-state sequence comparisons issue an unsupported diagnostic.
+
+## Array constraint domains (VSIM-M10-QUAL-098)
+
+The compiler consumes frontend version 3 target nodes. Domain collection
+resolves each field through the declaring scope and verifies identity in
+the dynamic class. The scalar path and its fast unconstrained generator
+stay in place. A separate sequence domain represents length, a scalar
+length alias, all elements, constant indices, the last element and the
+supported same-array relationships.
+
+The native implementation reuses interval normalization and the existing
+C++ random engine. Shape constraints are intersected before sampling any
+field. A disabled array can fix a shared length. Without size constraints
+an array keeps its current length. Indexed restrictions narrow element
+domains. For distinct ends, the final draw skips the selected first value
+in rank space. A 32-bit offset equality with an unrestricted destination
+uses modulo arithmetic. Candidates are checked after storage conversion.
+All enabled values are published together and only a successful draw
+runs post_randomize. Side effects of pre_randomize and random engine
+advancement are outside this publication guarantee.
+
+This subset needs no SMT dependency. Continue to reject ambiguous
+index aliases, unsupported relations and unbounded resize requests.
+Future reduction or general dependency support must either construct
+a feasible tuple directly or validate a complete solver result.

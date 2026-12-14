@@ -440,3 +440,14 @@ The subsequent VSIM-M10-QUAL-097 change handles the declaration
 patterns in this driver. It does not establish support for arbitrary
 initializer expressions, fixed-array splices, nested sequence equality,
 or four-state queue comparisons. See verification/m10/sequence-values.json.
+
+## Two-state random arrays
+
+VSIM-M10-QUAL-098 covers one unbounded queue or dynamic axis per field
+with integral elements up to 32 bits, optionally sharing a scalar length
+with other fields. Selected same-width unsigned hexadecimal singleton
+sets preserve signed bit patterns. It excludes bounded queues, arbitrary
+symbolic indices, nested arrays, general dependent equations, reduction
+constraints and four-state solving. The supported offset relation needs
+an unrestricted 32-bit destination. Sampling legal values does not qualify
+a joint distribution. C# and Rust parity remains on [frontend #28](https://github.com/jeffadickson/velosim-frontend/issues/28).

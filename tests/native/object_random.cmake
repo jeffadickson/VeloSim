@@ -294,3 +294,129 @@ execute_process(COMMAND "${CC_MODEL}" --cc --4state --verilator-compat --top t -
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "four-state randcase weights" OR EXISTS "${root}/weighted_four/Vt.h")
   message(FATAL_ERROR "four-state choice silently accepted ${rc} [${err}]")
 endif()
+
+# VSIM-M10-QUAL-098. Shared length aliases, signed byte patterns, loop
+# constraints, frozen arrays and unsuccessful draws with no publication.
+file(WRITE "${root}/arrays.sv" [=[
+class Packet;
+  rand int n;
+  rand byte data[];
+  rand int q[$];
+  int posts;
+  constraint lengths { n inside {[2:6]}; data.size == n; q.size() == n; }
+  constraint ranges {
+    foreach (q[i]) q[i] inside {[10:20]};
+    q[0] != q[q.size()-1];
+    foreach (data[j]) data[j] inside {8'h00,8'hff};
+  }
+  function void post_randomize(); posts++; endfunction
+endclass
+module t;
+  Packet p;
+  int i,j,seen;
+  initial begin
+    p=new; p.srandom(2238);
+    repeat (128) begin
+      if (!p.randomize()) $stop;
+      if (p.n<2 || p.n>6 || p.q.size()!=p.n || p.data.size()!=p.n) $stop;
+      if (p.q[0]==p.q[p.n-1]) $stop;
+      for (j=0;j<p.n;j++) begin
+        if (p.q[j]<10 || p.q[j]>20) $stop;
+        if (p.data[j]!==8'h00 && p.data[j]!==8'hff) $stop;
+      end
+      seen |= 1 << p.n;
+    end
+    if (!p.randomize() with {q.size()==3; q[0]==11;}) $stop;
+    if (p.n!=3 || p.q[0]!=11 || p.data.size()!=3) $stop;
+    i=p.q[1];
+    if (p.randomize() with {q.size()==8;}) $stop;
+    if (p.n!=3 || p.q.size()!=3 || p.q[1]!=i || p.posts!=129) $stop;
+    $display("arrays %0d %0d",seen,p.posts);
+    $finish;
+  end
+endmodule
+]=])
+simulate(arrays 0 "^arrays 124 129\n$")
+file(WRITE "${root}/pairs.sv" [=[
+class Pair;
+  rand int q[$];
+  rand int a[];
+  int post;
+  constraint c {
+    q.size()>1; q.size()<6;
+    q[0]>100; q[1]==q[0]+1;
+    a.size() inside {[3:5]};
+    foreach(a[i]) { a[i] inside {[1:100]}; }
+    a[0]<50; a[a.size()-1]>50;
+  }
+  function void post_randomize(); post++; endfunction
+endclass
+module t;
+  Pair p;
+  int i, j, mask, old;
+  initial begin
+    p=new; p.srandom(2238);
+    for(i=0;i<128;i++) begin
+      if(!p.randomize()) $stop;
+      if(p.q.size()<2 || p.q.size()>5 || p.q[0]<=100 || p.q[1]!=p.q[0]+1) $stop;
+      if(p.a.size()<3 || p.a.size()>5 || p.a[0]>=50 || p.a[p.a.size()-1]<=50) $stop;
+      for(j=0;j<p.a.size();j++) if(p.a[j]<1 || p.a[j]>100) $stop;
+      mask |= 1 << p.q.size();
+    end
+    p.a.rand_mode(0);
+    old=p.a[0];
+    if(!p.randomize() || p.a[0]!=old || p.a.rand_mode()) $stop;
+    p.a[0]=99;
+    old=p.q[0];
+    if(p.randomize() || p.a[0]!=99 || p.q[0]!=old || p.post!=129) $stop;
+    p.a.rand_mode(1);
+    if(!p.randomize()) $stop;
+    $display("pairs %0d %0d",mask,p.post);
+    $finish;
+  end
+endmodule
+]=])
+simulate(pairs 0 "^pairs 60 130\n$")
+reject(bounded "class C; rand int a[$:3]; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(binder "class C; rand int a[]; constraint k {a.size()==4; foreach(a[i]) a[j]<5;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(open_length "class C; rand int a[]; constraint k {a.size()>2;} endclass" "if(c.randomize()) $stop;" "unsupported dependent or unbounded")
+reject(dependent "class C; rand int a[]; constraint k {a.size()==4; a[0]==a[1]+1; a[0]>3;} endclass" "if(c.randomize()) $stop;" "unsupported dependent or unbounded")
+
+file(WRITE "${root}/frozen.sv" [=[
+class Frame;
+  rand int count;
+  rand int a[];
+  rand int b[$];
+  int calls;
+  constraint shape { count inside {0,2,4}; b.size()==count; a.size()==count; }
+  constraint elems { foreach(a[i]) a[i] inside {1,7,11}; }
+  function void post_randomize(); calls++; endfunction
+endclass
+module t;
+  Frame f;
+  int i,old;
+  initial begin
+    f=new;
+    if(!f.randomize() with {count==0;}) $stop;
+    if(f.a.size()!=0 || f.b.size()!=0) $stop;
+    if(!f.randomize() with {b.size()==2;}) $stop;
+    old=f.a[0];
+    f.a.rand_mode(0);
+    repeat(20) begin
+      if(!f.randomize() || f.count!=2 || f.b.size()!=2 || f.a[0]!=old) $stop;
+    end
+    if(f.randomize() with {b.size()==4;}) $stop;
+    f.a.rand_mode(1);
+    f.count.rand_mode(0);
+    if(f.randomize() with {a.size()==4;}) $stop;
+    f.count.rand_mode(1);
+    if(!f.randomize() with {a.size()==4;}) $stop;
+    f.rand_mode(0);
+    if(!f.randomize()) $stop;
+    if(f.count!=4 || f.a.size()!=4 || f.b.size()!=4 || f.calls!=24) $stop;
+    $display("frozen %0d",f.calls);
+    $finish;
+  end
+endmodule
+]=])
+simulate(frozen 0 "^frozen 24\n$")

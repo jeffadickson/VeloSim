@@ -2466,6 +2466,8 @@ protected:
                     out.expr = af->static_prop ? (cur_cls_ ? "_g_top->" + af->cpp : af->cpp) :
                         (i == 1 && is_super) ? (c->cpp + "::" + af->cpp) : checked_instance(n, acc) + "->" + af->cpp;
                     out.field_arr = af;
+                    out.field_owner = c;
+                    out.field_receiver = (i == 1 && is_super) ? "this->" : checked_instance(n, acc) + "->";
                     return out;
                 }
                 return out;
@@ -2961,15 +2963,22 @@ protected:
         if (mname == "rand_mode" && pfx && !infer_cls(pfx)) {
             Cls* owner = nullptr;
             Sig* field = nullptr;
+            Arr* sequence = nullptr;
             std::string receiver;
             if (pfx->object_type() == OT::HierPath) {
                 auto access = resolve_cls_hier(pfx);
                 if (access.ok && !access.is_slice) {
                     field = access.field_sig;
+                    sequence = access.field_arr;
                     owner = access.field_owner;
                     receiver = access.field_receiver;
                 }
             } else if (cur_cls_ && pfx->object_type() == OT::RefObj) {
+                if (auto* a = cur_cls_->find_arr_field(pfx->name()); a && resolve_ref(pfx).arr == a) {
+                    sequence = a;
+                    owner = cur_cls_;
+                    receiver = "this->";
+                }
                 auto* candidate = cur_cls_->find_field(pfx->name());
                 if (candidate && resolve_ref(pfx).sig == candidate) {
                     field = candidate;
@@ -2977,13 +2986,19 @@ protected:
                     receiver = "this->";
                 }
             }
-            if (!owner || !field || field->static_prop || field->node->get_field_int("VpiRandType") != 2 ||
+            bool random_array = false;
+            if (owner && sequence && !sequence->static_prop) {
+                for (auto* v : lst(owner->node, "Variables"))
+                    if (v->name()==sequence->sv_name && v->get_field_int("VpiRandType")==2 &&
+                        random_sequence(v, sequence)) random_array = true;
+            }
+            if (!owner || (!random_array && (!field || field->static_prop || field->node->get_field_int("VpiRandType") != 2)) ||
                 args.size() > 1) {
                 unsupported(n, "rand_mode needs an instance rand field");
                 return "0ULL";
             }
             if (!prepare_random(owner, n)) return "0ULL";
-            auto enabled = receiver + "_rand_enabled_" + field->cpp;
+            auto enabled = receiver + "_rand_enabled_" + (random_array ? sequence->cpp : field->cpp);
             if (args.empty()) return "static_cast<uint64_t>(" + enabled + ")";
             if (n->object_type() != OT::MethodTaskCall) {
                 unsupported(n, "rand_mode setter used as a value");

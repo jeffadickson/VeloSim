@@ -65,35 +65,47 @@
         return "(" + test + ")";
     }
 
-    using Domains = std::unordered_map<Sig*, RandDomain>;
+#include "cpp_codegen_sequence_random.inc"
     std::unordered_map<Cls*, Domains> random_domains_;
 
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
-                                  attrs[0]->name() != "vfe.hard_intervals.2") ||
+                                  attrs[0]->name() != "vfe.hard_intervals.2" &&
+                                  attrs[0]->name() != "vfe.hard_intervals.3") ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
         for (auto* op : lst(block, "Constraint_items")) {
             if (op->object_type() != OT::Operation) return false;
             auto operands = lst(op, "Operands");
-            if (operands.size() < 2 || operands[0]->object_type() != OT::RefObj) return false;
-            auto* field = scope->find_field(operands[0]->name());
-            if (!field || field->node->get_field_int("VpiRandType") != 2 ||
-                field->w == 0 || field->w > 32 ||
-                field != dynamic->find_field(operands[0]->name())) return false;
+            if (operands.size() < 2) return false;
             const bool inside = op->get_field_int("VpiOpType") == V::VpiInsideOp;
-            const bool sign = field->node->get_field_bool("VpiSigned");
-            const int64_t limit = int64_t{1} << (field->w - (sign ? 1 : 0));
-            auto& domain = domains.try_emplace(field, RandDomain{sign ? -limit : 0, limit - 1, sign, {}, {}}).first->second;
+            RandDomain* target = nullptr;
+            int hex_width = 0;
+            if (operands[0]->object_type()==OT::RefObj) {
+                auto* field = scalar_target(scope, dynamic, operands[0]->name());
+                if (!field) return false;
+                target = &domains.scalars.try_emplace(field,
+                    integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
+            } else if (attrs[0]->name()=="vfe.hard_intervals.3" &&
+                       operands[0]->object_type()==OT::SysFuncCall &&
+                       array_term(op, scope, dynamic, domains, target, hex_width)) {
+                if (!target) continue;
+            } else return false;
+            auto& domain = *target;
             if (inside) {
-                if (attrs[0]->name() != "vfe.hard_intervals.2") return false;
+                if (attrs[0]->name() == "vfe.hard_intervals.1") return false;
                 RandSet set;
                 for (size_t i = 1; i < operands.size(); ++i) {
                     if (operands[i]->object_type() != OT::Range) return false;
                     const auto lo = interval_bound(ref1(operands[i], "Left_expr"));
                     const auto hi = interval_bound(ref1(operands[i], "Right_expr"));
                     if (!lo || !hi || *lo > *hi) return false;
-                    set.emplace_back(*lo, *hi);
+                    if (hex_width) {
+                        const int64_t span = int64_t{1} << hex_width;
+                        if (*lo!=*hi || *lo>=span) return false;
+                        const auto x = domain.signed_field && *lo>=span/2 ? *lo-span : *lo;
+                        set.emplace_back(x, x);
+                    } else set.emplace_back(*lo, *hi);
                 }
                 domain.memberships.push_back(std::move(set));
                 continue;
@@ -119,6 +131,15 @@
     }
 
     bool collect_domains(Cls* dynamic, Domains& domains) {
+        for (auto* c = dynamic; c; c = c->base) {
+            for (auto* v : lst(c->node, "Variables")) {
+                if (v->object_type()!=OT::ArrayVar || v->get_field_int("VpiRandType")!=2) continue;
+                auto* a = c->find_arr_field(v->name());
+                if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a) return false;
+                auto& seq = domains.arrays[a];
+                seq.each = integral_domain(a->ew, a->esgn);
+            }
+        }
         std::unordered_set<std::string> names;
         for (auto* scope = dynamic; scope; scope = scope->base) {
             for (auto* block : lst(scope->node, "Constraints")) {
@@ -130,14 +151,20 @@
 
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
-    std::string interval_draw(Cls* c, const Domains& domains) const {
+    std::string interval_draw(Cls* c, Domains domains) {
+        if (!shape_domains(domains)) {
+            unsupported(domains.invocation, "unsupported dependent or unbounded array constraint");
+            return {};
+        }
         std::string check, sample, verify, commit;
+        for (const auto& [a, seq] : domains.arrays)
+            if (allowed_intervals(seq.length).empty()) return "      return false;\n";
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
             if (f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
             const auto temp = "_next_" + f->cpp;
-            auto it = domains.find(f);
-            if (it == domains.end()) {
+            auto it = domains.scalars.find(f);
+            if (it == domains.scalars.end()) {
                 sample += "      const auto " + temp + " = " + enabled + " ? (_rng() & " +
                           lit(maskv(f->w)) + ") : " + f->cpp + ";\n";
             } else {
@@ -147,7 +174,24 @@
                 const auto old = d.signed_field ? "vsim_sext(" + f->cpp + ", " + std::to_string(f->w) + ")"
                                                 : "static_cast<int64_t>(" + f->cpp + ")";
                 check += "      if (!" + enabled + " && !" + contains_value(allowed, old) + ") return false;\n";
-                if (allowed.size() == 1) {
+                // A frozen array fixes the common scalar length even
+                // when the scalar itself remains enabled.
+                std::string fixed;
+                for (const auto& [a, seq] : domains.arrays) {
+                    if (seq.length_field != f) continue;
+                    if (fixed.empty()) {
+                        fixed = "_fixed_" + f->cpp;
+                        check += "      int64_t " + fixed + " = -1;\n";
+                    }
+                    const auto size = "static_cast<int64_t>(" + a->cpp + ".size())";
+                    check += "      if (!_rand_enabled_" + a->cpp + ") {\n"
+                             "        if (" + fixed + " >= 0 && " + fixed + " != " + size + ") return false;\n"
+                             "        " + fixed + " = " + size + ";\n      }\n";
+                }
+                if (!fixed.empty()) {
+                    sample += "      const int64_t " + temp + " = !" + enabled + " ? " + old + " : " +
+                              fixed + " >= 0 ? " + fixed + " : " + sequence_draw(allowed) + ";\n";
+                } else if (allowed.size() == 1) {
                     const auto [lo, hi] = allowed.front();
                     sample += "      const int64_t " + temp + " = " + enabled +
                               " ? std::uniform_int_distribution<int64_t>(" + std::to_string(lo) + "LL, " +
@@ -180,6 +224,10 @@
             commit += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
                       ">(static_cast<uint64_t>(" + temp + ") & " + lit(maskv(f->w)) + ");\n";
         }
+        for (auto* scope = c; scope; scope = scope->base)
+            for (auto* a : scope->arr_fields)
+                if (auto it = domains.arrays.find(a); it != domains.arrays.end())
+                    sequence_code(a, it->second, check, sample, verify, commit);
         return check + sample + verify + commit + "      return true;\n";
     }
     std::unordered_set<Cls*> random_classes_;
@@ -200,12 +248,13 @@
                 if (tag->name() == "vfe.random_fields" && tag->get_field_string("VpiValue") == "1")
                     marked = true;
             Domains domains;
+            domains.invocation = call;
             if (!marked || !collect_domains(c, domains)) {
                 unsupported(call, marked ? "class randomization requires constraint solving" :
                                            "random field metadata missing, rebuild with VFE-M10-RAND-029");
                 return false;
             }
-            if (!domains.empty()) {
+            if (!domains.scalars.empty() || !domains.arrays.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
@@ -217,6 +266,8 @@
             for (auto* v : lst(c->node, "Variables")) {
                 const auto kind = v->get_field_int("VpiRandType");
                 if (kind == 1) continue;
+                if (kind==2 && v->object_type()==OT::ArrayVar &&
+                    random_sequence(v, c->find_arr_field(v->name()))) continue;
                 const auto field = c->field_map.find(v->name());
                 const auto t = v->object_type();
                 const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
@@ -255,6 +306,7 @@
             Domains domains;
             if (auto found = random_domains_.find(dynamic); found != random_domains_.end())
                 domains = found->second;
+            domains.invocation = call;
             for (auto* scope = dynamic; scope; scope = scope->base)
                 for (auto* f : scope->fields)
                     if (dynamic->find_field(f->sv_name) != f) {
@@ -309,7 +361,7 @@
 
     // Emit only for referenced class families. One generator belongs to
     // the root subobject, including when accessed through a base handle.
-    std::string random_members(Cls* c) const {
+    std::string random_members(Cls* c) {
         if (!random_classes_.contains(c)) return {};
         std::string code;
         // Save and restore use the standard engine stream format within
@@ -351,6 +403,12 @@
             mode += "      " + enabled + " = on;\n";
             draw += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
                     ">(_rng() & " + lit(maskv(f->w)) + ");\n";
+        }
+        for (auto* a : c->arr_fields) {
+            auto it = random_domains_.find(c);
+            if (it == random_domains_.end() || !it->second.arrays.contains(a)) continue;
+            code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
+            mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }
         if (auto it = random_domains_.find(c); it != random_domains_.end())
             draw = interval_draw(c, it->second);
