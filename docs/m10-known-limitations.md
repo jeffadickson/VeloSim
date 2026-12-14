@@ -314,3 +314,11 @@ suspension, retained block locals, zero delay and four-state scheduling
 are outside this slice. Three newly executable net delay drivers still
 fail. In particular, passing this scheduling probe does not demonstrate
 inertial net delay semantics.
+
+The negative-edge strong eventually reset probe cancels pending attempts
+when reset asserts. Pinned 5.050 retains a prior attempt in this probe.
+It also displays a final counter of 8 where VeloSim unwinds at $finish
+before committing the last NBA and displays 7. Keep both differences
+open. No claim for arbitrary temporal nesting, action ordering across
+properties, or four-state evaluation. Separately, 5.050 matched every
+numeric line of the delayed-edge probe that differed under 5.020.

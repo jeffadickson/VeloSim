@@ -969,3 +969,15 @@ separately from exit status and reject signal termination even for
 expected failures. Trace to velosim_backend.py, velosim_results.py,
 test_wait_word_through_driver and verification/m10/wait-status.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-076
+STATUS: Draft
+TITLE: Strong eventually attempt accounting
+STATEMENT: >>>
+For two-state unbounded s_eventually over a Boolean sample, each active
+clock shall start an attempt, a true sample shall complete all outstanding
+attempts, disable iff shall cancel them, and finalization shall fail each
+remaining attempt once. Trace gen_eventually in cpp_codegen.cpp to
+tests/native/strong_eventually.cmake and verification/m10/strong-eventually.json.
+<<<

@@ -1130,3 +1130,15 @@ numeric status 1. Only the latter can satisfy an expected failure.
 SIGKILL and exit 9 were also distinguished. Keep V's ambiguous status
 unchanged. Replay velosim_contracts.py beside the freshly generated
 driver. All 12 tests passed. See verification/m10/wait-status.json.
+
+### VSIM-M10-QUAL-076
+
+The two-state strong eventually compiler passed all 33 compiler CTests
+in 201.77 seconds. The independent host tracked live attempts by sample
+index across 4096 ticks with mt19937 seed 7601. It detected a collapsed
+action count at tick 23. Bounded syntax was rejected and three unfinished
+attempts produced three diagnostics and a failing exit. The 38-driver
+subset moved from 6 to 11 raw with one no-simulation and 26 failures.
+The base s_eventually trace matched the golden file, the second checked
+999 completions and both interface variants ran. No automatic credit.
+See verification/m10/strong-eventually.json for commands and coverage.

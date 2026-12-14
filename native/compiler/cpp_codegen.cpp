@@ -6255,7 +6255,7 @@ protected:
     struct SvaHist { int depth; std::string expr; };
     struct SvaCtx { int idx = 0; std::vector<std::string> leaves; std::vector<SvaStep> ante, cons; std::vector<SvaHist> hist; bool ok = true; };
     std::vector<std::pair<Node*, Node*>> sva_items_;
-    std::string sva_decl_, sva_init_, sva_tick_, sva_actions_;
+    std::string sva_decl_, sva_init_, sva_tick_, sva_actions_, sva_observe_, sva_final_;
 
     // Action-only NBA targets must be known before partition storage is named.
     // Discard preliminary code just as for the design's first emission pass.
@@ -6312,6 +6312,58 @@ protected:
         }
         steps.push_back({pmin, pmax, sva_leaf(n), 1, 1});
     }
+    // For unbounded strong eventually of a single Boolean sample,
+    // every outstanding attempt has the same future success condition.
+    // Store the multiplicity so each attempt still runs its own action.
+    bool gen_eventually(Node* a, Node* pe, const std::string& clk, int edge,
+                        const std::string& dis, int idx) {
+        if (!pe || pe->object_type() != OT::Operation ||
+            pe->get_field_int("VpiOpType") != V::VpiSEventuallyOp) return false;
+        auto args = lst(pe, "Operands");
+        if (args.size() != 1 || !args[0] || opts_.four_state ||
+            a->object_type() == OT::Cover || a->object_type() == OT::Assume) {
+            unsupported(pe, "strong eventually needs an unbounded two-state assertion");
+            return true;
+        }
+        const auto I = std::to_string(idx);
+        const auto p = "_eventual" + I;
+        const auto prev = p + "_prev";
+        const auto sample = p + "_sample";
+        const auto hit = p + "_hit";
+        const auto ready = p + "_ready";
+        const auto disabled = dis == "nullptr" ? std::string("false") : "(" + dis + ")()";
+        const auto sw = self(args[0]);
+        const auto expr = nz(gen(args[0], std::max(1u, sw.w), false), std::max(1u, sw.w));
+        if (!sva_ctx_->hist.empty()) {
+            unsupported(pe, "sample history inside strong eventually");
+            return true;
+        }
+        std::string pass, fail;
+        if (auto* stmt = ref1(a, "Stmt")) gen_stmt(stmt, pass, 4, false);
+        if (auto* stmt = ref1(a, "Else_stmt")) gen_stmt(stmt, fail, 4, false);
+        else {
+            const auto label = a->name().empty() ? "assert" + I : a->name();
+            fail = "        std::fputs(\"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\", stderr); "
+                   "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true);\n";
+        }
+        sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0; bool " + prev +
+                     " = false, " + sample + " = false, " + hit + " = false;\n";
+        sva_init_ += "    " + prev + " = " + clk + ";\n";
+        const auto transition = edge == 1 ? "!" + prev + " && c" : prev + " && !c";
+        sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
+                     transition + "; " + prev + " = c; " + hit + " = " + sample + " && (" + expr + "); }\n";
+        // disable iff is unsampled. Observe it after the design NBA batch,
+        // including evaluations at which no property clock fired.
+        sva_observe_ += "    if (" + disabled + ") " + p + " = 0; else if (" + sample + ") {\n"
+                        "      ++" + p + "; if (" + hit + ") { " + ready + " = " + p +
+                        "; " + p + " = 0; _sva_pending = true; }\n    }\n";
+        sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n";
+        // A finish is not another sample. Outstanding strong attempts fail
+        // even when the final value would have satisfied the expression.
+        sva_final_ += "    while (" + p + ") { --" + p + "; ++_sva_fail_count;\n" + fail + "    }\n";
+        return true;
+    }
+
     void gen_sva() {
         if (!opts_.assertions) return;
         if (!compat()) {
@@ -6348,6 +6400,7 @@ protected:
             }
             Node* pe = ref1(pspec, "VpiPropertyExpr");
             while (pe && pe->object_type() == OT::ClockedProperty) pe = ref1(pe, "VpiPropertyExpr");
+            if (gen_eventually(a, pe, clk, edge, dis, idx)) { ++idx; continue; }
             bool has_ante = false, nonov = false, neg = false;
             if (pe && pe->object_type() == OT::Operation) {
                 const int64_t t = pe->get_field_int("VpiOpType");
@@ -7165,7 +7218,7 @@ protected:
                            "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
         if (any_oop_) code += "    _Owner _owner(this);\n";
         // Termination tasks can also be called from final.
-        code += "    try {\n";
+        code += "    try {\n" + sva_final_;
         for (const auto& it : items_)
             if (it->k == IK::Final) code += "    {\n" + it->code + "    }\n";
         code += "    } catch (const ModelExit&) {}\n";
@@ -7844,6 +7897,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  }\n";
         }
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
+        if (!sva_observe_.empty()) o += "  void _sva_observe() {\n" + sva_observe_ + "  }\n";
         o += "\n";
         if (compat()) o += compat_members();
         for (auto& f : fns_)
@@ -8049,7 +8103,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
-        const std::string react = sva_actions_.empty() ? "" : " if (!_finished && _sva_pending) _sva_react();";
+        const std::string react = sva_actions_.empty() ? "" :
+            (sva_observe_.empty() ? std::string() : " _sva_observe();") +
+            " if (!_finished && _sva_pending) _sva_react();";
         const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
             (vpi() ? "_vpi_sync(); " : "") +
             (oscillators_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
