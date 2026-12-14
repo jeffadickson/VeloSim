@@ -58,6 +58,17 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_busy_host_timeouts(self):
+        # Check both the enforced shell deadline and the recorded evidence.
+        log = self.root / "simulation.log"
+        log.write_text("clean run\n")
+        with patch.object(self.test, "run", wraps=self.test.run) as calls:
+            self.test.compile()
+            self.test.execute(logfile=str(log))
+        self.assertEqual([e["timeout_seconds"] for e in self.test.events], [300, 900, 120])
+        self.assertEqual([c.kwargs["cmd"][0].split()[:4] for c in calls.call_args_list],
+                         [["timeout", "-k", "3", s] for s in ("300", "900", "120")])
+
     def test_library_deck(self):
         flags = ["-y", "rtl", "-v", "cells.v", "+libext+.vi+.v"]
         self.test.compile(v_flags2=flags)

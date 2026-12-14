@@ -48,11 +48,11 @@ module t;
 endmodule
 ]=])
 execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/build"
-  "${root}/ident.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${root}/ident.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "dependent types build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/build/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/build/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "3 81\n1\n2\n1\n1\n2\n1\n2\n1\n1\n2\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "dependent types output ${rc} [${out}] [${err}]")
@@ -68,7 +68,7 @@ foreach(mode IN ITEMS undeclared unknown_interface)
   endif()
   file(WRITE "${root}/${mode}.sv" "${source}\n")
   execute_process(COMMAND "${CC_MODEL}" --cc --top t --Mdir "${root}/${mode}" "${root}/${mode}.sv"
-    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "${code} .*${mode}.sv:1 " OR EXISTS "${root}/${mode}/Vt.h")
     message(FATAL_ERROR "invalid binding ${mode} ${rc} ${err}")
   endif()
@@ -106,11 +106,11 @@ module t;
 endmodule
 ]=])
 execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/forwarded"
-  "${root}/forwarded.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${root}/forwarded.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "interface build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/forwarded/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/forwarded/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "interface checked\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "interface forwarding ${rc} [${out}] [${err}]")
 endif()
@@ -121,7 +121,7 @@ module Writer(interface.view p); initial p.word=3; endmodule
 module t; Bus b(); Writer w(b); endmodule
 ]=])
 execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/denied"
-  "${root}/denied.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+  "${root}/denied.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_MODPORT_INPUT_WRITE .*denied.sv:2 " OR EXISTS "${root}/denied/Vt.h")
   message(FATAL_ERROR "modport input write ${rc} [${err}]")
 endif()
@@ -129,44 +129,44 @@ endif()
 # The parent must observe every delayed reader. Leaving a child
 # unexecuted must fail even if its own local checks never run.
 execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/readers"
-  "${CMAKE_CURRENT_LIST_DIR}/interface_readers.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${CMAKE_CURRENT_LIST_DIR}/interface_readers.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "delayed reader build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/readers/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/readers/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "readers 113 3719 79\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "delayed reader checks ${rc} [${out}] [${err}]")
 endif()
 
 # Require separate side effects and function results on both forwarded instances.
 execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/calls"
-  "${CMAKE_CURRENT_LIST_DIR}/interface_calls.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${CMAKE_CURRENT_LIST_DIR}/interface_calls.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "interface call build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/calls/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/calls/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "readback 12 25\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "interface call checks ${rc} [${out}] [${err}]")
 endif()
 
 # Width queries use declared class properties without evaluating the null handle.
 execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/class_widths"
-  "${CMAKE_CURRENT_LIST_DIR}/class_property_bits.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${CMAKE_CURRENT_LIST_DIR}/class_property_bits.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "class property width build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/class_widths/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/class_widths/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "widths 35 13 71\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "class property width checks ${rc} [${out}] [${err}]")
 endif()
 
 # Aliases must write the selected interface and survive repeated calls.
 execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/vif"
-  "${CMAKE_CURRENT_LIST_DIR}/virtual_inputs.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${CMAKE_CURRENT_LIST_DIR}/virtual_inputs.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "virtual input build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/vif/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/vif/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "banks 17 19\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "virtual input checks ${rc} [${out}] [${err}]")
 endif()
@@ -196,7 +196,7 @@ foreach(kind IN ITEMS bounds dynamic wrong view rebind param)
   file(WRITE "${root}/${kind}.sv" "${input}")
   execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t
     --Mdir "${root}/vif_${kind}" "${root}/${kind}.sv"
-    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${kind}.sv:[0-9]+:[0-9]+ .*virtual interface input")
     message(FATAL_ERROR "virtual input ${kind} ${rc} [${err}]")
   endif()

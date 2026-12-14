@@ -38,11 +38,11 @@ module t;
 endmodule
 ]=])
 execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/chain"
-  "${root}/chain.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  "${root}/chain.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "type specialization build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/chain/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/chain/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "12\n27\n45\n27\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "static handle chain ${rc} [${out}] [${err}]")
@@ -97,11 +97,11 @@ int main() {
 ]=])
 execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --exe --build --top t
   --prefix Vbanks --Mdir "${root}/banks" "${root}/banks.sv" "${root}/banks.cpp"
-  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "bank build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/banks/Vbanks${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/banks/Vbanks${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "bank isolation ${rc} ${err}")
 endif()
@@ -109,7 +109,7 @@ endif()
 # A class scope cannot supply an instance receiver.
 file(WRITE "${root}/bad.sv" "class C; int x; endclass\nmodule t; initial C::x=4; endmodule\n")
 execute_process(COMMAND "${CC_MODEL}" --cc --top t --Mdir "${root}/bad" "${root}/bad.sv"
-  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_STATIC_TYPE .*bad.sv:1 instance property requires an object"
    OR EXISTS "${root}/bad/Vt.h")
   message(FATAL_ERROR "instance property ${rc} ${err}")

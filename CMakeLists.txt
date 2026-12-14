@@ -243,7 +243,7 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_binary COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/binary-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/binary.cmake")
-    set_tests_properties(compiler_binary PROPERTIES TIMEOUT 240)
+    set_tests_properties(compiler_binary PROPERTIES TIMEOUT 7200)
     add_test(NAME compiler_patterns COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/patterns-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/patterns.cmake")

@@ -782,3 +782,11 @@ also shows UVM class type specialization errors and unknown streaming
 source width in uvm_reg_map.svh. These dependencies recur across many
 tests. Separate library elaboration from actual test-body behavior.
 The procedural wire negative is tracked in frontend issue 36.
+
+## 2026-12-14 — Separate identity failures from host contention
+
+|Observation|Scope|Dependency and next check|
+|---|---|---|
+|Packed class argument collisions|One directed reproducer, six checks, upstream impact unknown|C++ key now preserves ordered bounds, rank, sign and state. Medium effort to port and verify in C# and Rust, issue 37.|
+|UVM class elaboration|uvm_agent_env.sv still rejected|Inspect uvm_resource_db.svh line 66 and recursion before attributing further failures to identity. High complexity.|
+|Native timeout or kill|2 of 8 packed replay drivers, both successful on isolated retry|Low implementation complexity. Compare fresh AN phase times under three workers. No semantic recovery credited.|

@@ -16,7 +16,7 @@ def require_gate_dependencies():
     for program, option, pattern in (("z3", "--help", r"\busage\b"),
                                      ("jq", "--version", r"jq-[0-9]+\.[0-9]+")):
         try:
-            output = subprocess.check_output([program, option], timeout=5, text=True,
+            output = subprocess.check_output([program, option], timeout=60, text=True,
                                              errors="replace", stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             output = ""
@@ -57,7 +57,9 @@ def install(namespace):
         def step(self, phase, seconds, args, log, **checks):
             # Let upstream own the PTY, exit checks and golden-file comparisons.
             self.phase = phase
-            event = dict(phase=phase, argv=args, log=log, checks=checks)
+            # Record wall-clock budgets separately from the model's simulated
+            # time limit. Preserve the upstream checks and expected exit codes.
+            event = dict(phase=phase, argv=args, log=log, checks=checks, timeout_seconds=seconds)
             self.events.append(event)
             self.velosim_status = None
             self.velosim_signal = None
@@ -153,14 +155,14 @@ def install(namespace):
                 flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
             out = Path(self.obj_dir, f"build{len(self.events)}")
             out.mkdir()  # Refuse stale artifacts, including after a failed compile.
-            self.step("generate", 30, ["./velosim_cc", "--cc", "--verilator-compat",
+            self.step("generate", 300, ["./velosim_cc", "--cc", "--verilator-compat",
                       "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
                       *flags, p["top_filename"]], self.compile_log_filename,
                       expect_filename=p.get("expect_filename"))
             binary = str(out / "Vt")
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
-            self.step("native", 90, ["env", "TMPDIR=" + str(out.resolve()),
+            self.step("native", 900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
                       "-fslp-vectorize", "-pthread", "-I" + str(out),
                       f"-DVS_TIMING_LOOP={int(timed or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
@@ -176,7 +178,7 @@ def install(namespace):
             flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
             fails = p.get("fails", False)
             check = p.get("check_finished", False)
-            self.step("simulate", 10, [self.binary, *flags], p.get("logfile", self.run_log_filename),
+            self.step("simulate", 120, [self.binary, *flags], p.get("logfile", self.run_log_filename),
                       check_finished=not fails if check is None else check,
                       expect_filename=p.get("expect_filename"), fails=fails,
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))

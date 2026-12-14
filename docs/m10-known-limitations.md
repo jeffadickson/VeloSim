@@ -516,3 +516,14 @@ writers and arbitrary offsets need additional modeling. Sequence
 replication here covers a constant integral item and constant count
 greater than one. The frontend changes target C++ with parity tracked
 in velosim-frontend issues 34 and 35. No four-state qualification.
+
+## Busy-host evidence limits
+
+Changes to scheduling and deadlines confound cross-run timing comparisons.
+Keep timeout, signal, unsupported operation and simulation mismatch separate.
+The packed class fix covers explicit packed types in C++ only. It does
+not establish general type equivalence or UVM support. Frontend issues
+36 and 37 track procedural net diagnostics and class specialization parity.
+The differential comparison covers single-top ANSI logic port shapes.
+Slang supplies AST facts and Surelog supplies UHDM. Agreement on these
+facts cannot qualify arbitrary UHDM nodes or four-state execution.

@@ -6,14 +6,14 @@ function(build_model id source)
   file(WRITE "${root}/${id}.sv" "module t; ${source} endmodule\n")
   execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe -O3
     --Mdir "${root}/${id}" ${ARGN} "${root}/${id}.sv"
-    RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 90)
+    RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 1200)
   if(NOT result STREQUAL "0" OR NOT EXISTS "${root}/${id}/Vprobe${EXT}")
     message(FATAL_ERROR "${id} did not build a binary: ${result} ${err}")
   endif()
 endfunction()
 
 function(run_model id exit_code expected)
-  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" ${ARGN} TIMEOUT 5
+  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" ${ARGN} TIMEOUT 120
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT result STREQUAL "${exit_code}" OR NOT out STREQUAL "${expected}" OR NOT err STREQUAL "")
     message(FATAL_ERROR "${id} unexpected result: ${result} [${out}] [${err}]")
@@ -135,7 +135,7 @@ if(UNIX AND EXISTS "/usr/bin/true")
   file(SHA256 "${root}/timed/Vprobe${EXT}" previous)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env VELOSIM_CXX=/usr/bin/true
     "${CC_MODEL}" --binary --top t --prefix Vprobe --Mdir "${root}/timed" "${root}/timed.sv"
-    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   file(SHA256 "${root}/timed/Vprobe${EXT}" retained)
   if(NOT result STREQUAL "1" OR NOT err MATCHES "VSIM_BUILD_OUTPUT" OR
       NOT out STREQUAL "" OR NOT previous STREQUAL retained)
@@ -156,7 +156,7 @@ run_model(checks 1 "%Error: Assertion failed\n")
 build_model(disabled "${checks}" --no-assert)
 run_model(disabled 0 "after\n")
 execute_process(COMMAND "${CC_MODEL}" --main --top t --Mdir "${root}/emit" "${root}/timed.sv"
-  RESULT_VARIABLE result TIMEOUT 10)
+  RESULT_VARIABLE result TIMEOUT 120)
 if(NOT result STREQUAL "0" OR NOT EXISTS "${root}/emit/Vt__main.cpp" OR EXISTS "${root}/emit/Vt${EXT}")
   message(FATAL_ERROR "--main must emit source only")
 endif()
@@ -195,14 +195,14 @@ run_model(reductions 0 "bare=7,1,6,8,15\ncall=7,1,6,8,15\n")
 foreach(id handles copyout)
   execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe -O3
     --Mdir "${root}/${id}" "${CMAKE_CURRENT_LIST_DIR}/class_${id}.sv"
-    RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 90)
+    RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 1200)
   if(NOT result STREQUAL "0")
     message(FATAL_ERROR "${id} build failed: ${result} ${err}")
   endif()
 endforeach()
 run_model(handles 0 "alias=42,42\nright=23\nleft=42\nnull\narray=10,11\n")
 run_model(copyout 0 "stored=13,13,57,57\n")
-execute_process(COMMAND "${root}/copyout/Vprobe${EXT}" +badcast TIMEOUT 5
+execute_process(COMMAND "${root}/copyout/Vprobe${EXT}" +badcast TIMEOUT 120
   RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT result STREQUAL "1" OR NOT err MATCHES "VSIM_CAST_FAILED .*class_copyout.sv:[0-9]+" OR
    NOT out STREQUAL "stored=13,13,57,57\n")
@@ -266,7 +266,7 @@ end
 
 # Match only the variable directory prefix, keeping the source line exact.
 foreach(id IN ITEMS diag_fatal diag_stop diag_error)
-  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 5
+  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 120
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
   string(REGEX REPLACE ": [^\n]*[/\\\\]${id}\\.sv:" ": ${id}.sv:" out "${out}")
   set(diag_fatal "skipped=0\nbad=10xz\n%Fatal: diag_fatal.sv:2: Verilog $fatal\n")

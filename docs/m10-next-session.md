@@ -20,11 +20,18 @@ t_constraint_assoc_arr_basic still needs correlated keys and wide indices.
 The following pair 01d170d with 7e152d3 is staged in select110release.
 It passed 154 frontend tests, 13/14 original focused drivers (only
 t_constraint_assoc_arr_basic failed), 3/3 CTest groups, 40 independent
-array checks and two mutation checks. After AM stage AN from this
-verified release on a fresh pinned checkout. Keep all 2,238 drivers.
-No overlapping gates. Preserve parity issues 28 through 35.
+array checks and two mutation checks. After AM stage AN on a fresh pinned v5.050 checkout.
+Copy ONLY select110release/test_regress/velosim_cc from the release
+(SHA256 912e8e54603a2f5c4de9a2859eaa6b6717ff950491cc3672e2ef488a2c186849).
+Copy the current tools/M10Qualification velosim_backend.py,
+velosim_results.py and upstream_host.cpp into disposable test_regress.
+Run python3 velosim_backend.py there to generate the sibling driver.
+Use three workers, timeout -k 15 86400 and the expanded adapter limits
+300/900/120 seconds. Verify timeout_seconds in events. Keep all 2,238
+drivers and withholds. No overlapping gates or edits to AM. Preserve
+parity issues 28 through 35. See verification/m10/busy-host.json.
 
-The latest frontend 2575509 adds scripts/svtests, fixes packed types
+Frontend 2575509 adds scripts/svtests, fixes packed types
 on all three ports and passed 18/18 comparisons. See
 verification/m10/packed-axes.json. The isolated sv112 build links an
 instrumented frontend with the 01d170d backend and passed 256 inputs.
@@ -45,6 +52,15 @@ Prioritize repeated UVM class specialization and streaming problems,
 including uvm_reg_map.svh line 2160, and correlated associative keys.
 Check missing procedural net diagnostic in frontend issue 36.
 Record first-failure causes separately from test-body coverage.
+
+Frontend 4a7bf29 includes timeout changes, first-error reporting and
+2d1c848 packed specialization. Check issue 37 for C# and Rust parity.
+See verification/m10/packed-identity.json for the six simulator checks.
+Check wall115/dependent.retry.exit and dependent.retry.log before
+starting another class run. The two successful packed112replay retries
+under wall115 are separate evidence only. Chapter limits changed
+during baseline collection. Split by recorded timeout policy and
+preserve the pre-fix binary identities.
 
 ## Gate AG and major deck features
 

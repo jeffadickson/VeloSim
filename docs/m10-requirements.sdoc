@@ -1353,3 +1353,25 @@ VFE-M10-UHDM-AXES-001. A successful frontend check shall never
 supply a missing simulator verdict. Trace to tools/M10Qualification,
 docs/m10-qualification.md and the frontend scripts/svtests directory.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-106
+STATUS: Draft
+TITLE: Verify packed class parameter storage
+STATEMENT: >>>
+For VFE-M10-CLASS-PACKED-001 the compiled model shall share static
+properties for matching typedefs and isolate different ordered bounds,
+rank and signedness. Verify with verification/m10/packed_identity.sv.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-107
+STATUS: Draft
+TITLE: Retain bounded qualification on a busy host
+STATEMENT: >>>
+Provide separate wall-clock budgets for generation, native compilation
+and simulation. Preserve the original model limits, input contracts,
+timeout classification and first-run verdicts. Record the effective
+timeout per event. Trace velosim_backend.py to velosim_contracts.py
+test_busy_host_timeouts and verification/m10/busy-host.json.
+<<<

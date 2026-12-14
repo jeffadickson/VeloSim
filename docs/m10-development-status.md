@@ -697,3 +697,17 @@ comparisons, previously 12/18. C++ 154/154, C# 95/95 and Rust UHDM
 verification/m10/packed-axes.json. The separate original-driver gate AM
 and the baseline sv-tests inventory are in progress. The earlier
 selector release passed 13/14 focused drivers and 3/3 CTests.
+
+## 2026-12-14 — Packed class identity and busy host
+
+Frontend 2d1c848 distinguished explicitly packed class arguments by
+state domain, sign and ordered bounds. The previously failing fixture
+passed six simulation checks and the C++ suite passed 155/155.
+Frontend 4a7bf29 includes that change and expanded frontend deadlines.
+See verification/m10/packed-identity.json and busy-host.json.
+
+AM at 21:31 UTC had 591 framework successes, 762 failures, one skip
+and 884 outstanding of 2,238. All remain unqualified pending review.
+AL is still the last reconciled gate. The 921 chapter rows collected
+so far out of 2,493 expected are separate frontend observations.
+Neither campaign should be restarted to apply deadlines.

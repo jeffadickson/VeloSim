@@ -1504,3 +1504,36 @@ grep -Fx 'packed axes 256' "$dest/log"
 
 See verification/m10/packed-axes.json for exact development commands
 and coverage scope. No four-state evidence or full-suite gain is inferred.
+
+## Busy-host execution (VSIM-M10-QUAL-107)
+
+For future campaigns copy the current adapter alongside a fresh copy
+of the pinned suite before starting the scheduler. Historical timeouts
+in older command transcripts document earlier runs. The current
+generation, native compilation and simulation wall limits are 300,
+900 and 120 seconds. Dependency probes have 60 seconds. Each event
+records timeout_seconds. GNU timeout retains the three-second kill
+grace. None of these changes modifies simulated time, completion,
+expected exit status, expected output or the 2,238-driver denominator.
+
+Run from the prepared test_regress directory after dependency checks.
+Use a new campaign directory, keep the exit code and reconcile even
+on failure. The longer outer deadline allows for a busy host.
+
+```bash
+test -d ../test_regress && test -f velosim_driver.py && test -x ./velosim_cc || exit 1
+test ! -e ../campaign.log || exit 1
+rc=0
+timeout -k 15 86400 python3 -u velosim_driver.py --velosim -j 3 >../campaign.log 2>&1 || rc=$?
+printf '%s\n' "$rc" >../exit
+```
+
+For the six local native CMake fixtures updated with the adapter,
+allow 1,200 seconds per binary build and at least 120 per execution.
+The compiler_binary CTest ceiling is 7,200 seconds. No upstream tests
+were edited. The active AM run retains its original deadlines.
+Re-executions use separate directories and cannot replace failures.
+The two packed112replay native timeouts both passed isolated wall115
+replay in 143 seconds. Native times of 62.836 and 74.065 seconds were
+below the previous 90-second limit, so the evidence cannot separate
+the effect of the deadline from changes in host load.
