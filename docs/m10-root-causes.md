@@ -412,3 +412,16 @@ Gate R emitted lv2_qr = nullptr in an uncalled method where a qualified
 static property was required. Retain that failure until the property
 chain resolves. VSIM-M10-QUAL-068 fixes earlier nonparameterized
 package aliases. See scoped-handle.json and package-self-type.json.
+
+## VSIM-M10-QUAL-069 focused replay
+
+| Family | Observed cases | Dependency and solution | Status |
+| --- | --- | --- | --- |
+| Class lifetime and property identity | Six newly successful drivers including t_class_static and t_class_param_extends3 | High complexity. Resolve declaring class in UHDM and allocate per model. | Directed tests passed. Individual driver causes still need review. |
+| Primitive type specialization with extern methods | One lost raw success, t_class_extern2 | High complexity. Canonical primitive type keys and out-of-line method binding in the specialized scope. | S narrowed Atail and Btail to the same integer. Now rejected. |
+| Type-parameter upcasts | One stage change, t_class_type_param_upcast_all | Inspect generated void parameter and method signature before C++ emission. | Generation now reaches native failure. |
+
+The 127-driver subset moved from 75 to 80 raw successes. The 47 failures
+comprise 25 generation, 14 simulation, four unsupported, three native
+and one expectation or driver failure. These are pipeline stages. See
+verification/m10/static-identity.json for exact transitions.

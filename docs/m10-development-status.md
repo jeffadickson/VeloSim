@@ -394,3 +394,12 @@ class handles and package-local aliases. See docs/m10-next-session.md
 and verification/m10/package-self-type.json for the exact source pair.
 [C# and Rust class alias support](https://github.com/jeffadickson/velosim-frontend/issues/19)
 remains open.
+
+## Class identity checkpoint
+
+Paired frontend 61720efd721a9cbbd4a8dbd4083cd178295ceb6f and the
+generator identified in verification/m10/static-identity.json passed
+127 frontend tests and 28 compiler tests. The 127-driver subset gained
+six raw successes and lost t_class_extern2. Two of the 80 successes
+did not simulate. No qualification credit or full-suite projection.
+Gate S remains the latest reconciled baseline at 868/2238 raw.

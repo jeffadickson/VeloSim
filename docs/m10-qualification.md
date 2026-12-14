@@ -996,3 +996,17 @@ Zero promoted. t_foreach_class reached its completion marker. The
 single loss t_class_param_extends3 now rejects an unresolved handle at
 line 41 where R generated a null assignment in an uncalled method.
 Both timing wait outputs reconfirmed.
+
+## VSIM-M10-QUAL-069
+
+Run compiler_static_identity via CTest in a paired build. Its live handle
+chain has four exact outputs, including a write through a second derived
+specialization. A generated host checks 4,096 clocked observations with
+MT19937 seed 6901, across two models and two banks. An invalid reference
+must fail at the declaration and produce no header. The host killed a
+generated-code mutation aliasing the counters at step 3. Three separate
+numeric traces agreed with Verilator 5.020. That differential reference
+is independent of the v5.050 driver inventory. The focused class campaign
+checks driver hashes against S. See verification/m10/static-identity.json
+for command sequences, coverage and scope. Raw driver acceptance includes
+no-simulation results and supplies no automatic semantic credit.

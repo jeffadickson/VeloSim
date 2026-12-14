@@ -883,3 +883,16 @@ transitive package aliases and object identity through self-qualified
 nonparameterized class aliases. Trace to VFE-M10-PKG-024,
 compiler_package_self_type and verification/m10/package-self-type.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-069
+STATUS: Draft
+TITLE: Class static storage per declaring specialization and simulation
+STATEMENT: >>>
+Two-state generated models shall share static properties within the
+declaring specialization across inherited references, isolate distinct
+specializations and model instances, and preserve explicit static method
+locals while resetting automatic locals on each invocation. Trace to
+VFE-M10-STATIC-025, cpp_codegen.cpp, compiler_static_identity and
+verification/m10/static-identity.json.
+<<<

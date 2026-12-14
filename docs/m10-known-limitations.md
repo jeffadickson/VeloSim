@@ -256,3 +256,18 @@ elaboration. Multiple operands, negative indices, nonconstant or unresolved
 slice sizes, unpacked and multidimensional storage, effectful expressions
 and four-state execution remain outside this qualification. Audit remaining
 fallbacks before accepting successes for those constructs.
+
+## Class specialization limits (VSIM-M10-QUAL-069)
+
+The two-state tests cover a subset of class-valued positional arguments
+and single signed 32-bit integral specialization. Primitive types such
+as string, extern method replay, recursive specialization, mixed formal
+lists, fully general inferred types and inherited parameter overrides
+remain open. Unsupported explicit static lookups can report VFE_STATIC_TYPE
+at the declaration. This does not establish that all unsupported class
+uses are diagnosed. The previous t_class_extern2 header stored "one"
+and "two" as packed integers in uint32_t fields, masking missing string
+specialization. Keep the loss visible. Test longer unequal strings with
+matching low bytes before restoring credit. Frontend C# and Rust follow-up
+is tracked in [issue 20](https://github.com/jeffadickson/velosim-frontend/issues/20).
+No four-state qualification is inferred.

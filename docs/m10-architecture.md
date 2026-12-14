@@ -351,3 +351,25 @@ Type inference and expression generation then follow the same class
 member chain. Null checks occur at dereference. Scope qualification
 alone does not dereference an object. Static class-qualified paths
 through parameterized classes still need dedicated resolution.
+
+## Declaring class and simulation ownership (VSIM-M10-QUAL-069)
+
+A class name alone loses specialization and shadowing information.
+The frontend uses the class declaration plus the evaluated argument
+or ordered class declaration identities to cache eligible graphs.
+An inherited property resolves to its declaring class. Derivations
+with the same specialized base therefore share the base property.
+The resolved declaration survives in UHDM Actual_group.
+
+In cpp_codegen.cpp the model owns static scalar, handle and array
+storage. A scoped thread-local pointer selects the model during
+construction, evaluation, worker execution and finalization. Its
+previous value is restored on exit. This avoids passing a hidden
+receiver through every static call. Instance fields still belong to
+objects. Method local lifetime comes from VpiAutomatic on the variable,
+independent of method dispatch. The frontend capability flag protects
+against older graphs that conflate those semantics.
+
+The two-model test exercises interleaving on one thread. Concurrent
+access to one model, nested callbacks and external invocations of
+internal generated methods remain unqualified.

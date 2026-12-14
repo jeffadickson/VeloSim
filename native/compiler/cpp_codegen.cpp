@@ -46,7 +46,7 @@ struct Sig {
     bool nba = false;
     bool local = false;
     bool top_port = false;
-    bool static_prop = false; // SV `static` class property -> C++ `static inline` member
+    bool static_prop = false; // Scalar class statics belong to the enclosing simulation model.
     bool forced = false; // target of a procedural `force` (stores are suppressed while fz<id> is set)
     bool is_net = false;
     Node* node = nullptr;
@@ -721,7 +721,7 @@ protected:
                         Arr* a = it->second;
                         a->cpp = "f_" + sanitize(vn);
                         a->static_prop = !v->get_field_bool("VpiAutomatic");
-                        if (a->static_prop) a->cpp = cp->cpp + "::" + a->cpp;
+                        if (a->static_prop) a->cpp = "ca" + std::to_string(cp->id) + "_" + sanitize(vn);
                         cp->arr_fields.push_back(a);
                         cp->arr_field_map[vn] = a;
                     }
@@ -730,11 +730,15 @@ protected:
                 int64_t sz = v->get_field_int("VpiSize");
                 if (sz <= 0) sz = 1;
                 if (sz > static_cast<int64_t>(kMaxWidth)) sz = kMaxWidth;
-                Sig* s = new_sig(v, "f_" + sanitize(vn), static_cast<uint32_t>(sz), is_signed_var(v), true);
+                // The declaring specialization owns one slot per simulation.
+                // Derived objects share that slot, independent models do not.
+                const bool shared = !v->get_field_bool("VpiAutomatic");
+                const auto storage = (shared ? "cs" + std::to_string(cp->id) + "_" : "f_") + sanitize(vn);
+                Sig* s = new_sig(v, storage, static_cast<uint32_t>(sz), is_signed_var(v), !shared);
                 s->init = ref1(v, "Expr");
                 s->sv_name = vn;
-                s->static_prop = !v->get_field_bool("VpiAutomatic");
-                if (s->static_prop) s->cpp = cp->cpp + "::" + s->cpp; // qualified: usable from nested classes / other methods
+                s->static_prop = shared;
+                if (shared && s->init) init_exprs_.push_back(v);
                 s->is_2state = is_2state_var(v);
                 if (v->object_type() == OT::RealVar) s->vkind = 1;
                 else if (v->object_type() == OT::StringVar) s->vkind = 2;
@@ -983,11 +987,16 @@ protected:
             err("signal '" + name + "' is too wide");
             sz = kMaxWidth;
         }
-        // Explicit static data in an automatic module function belongs to
-        // this model instance, never to a process-wide C++ static.
-        if (local && fn && !fn->owner_cls && scope == fn->node &&
-            scope->get_field_bool("VpiAutomatic") && !v->get_field_bool("VpiAutomatic"))
-            local = false;
+        // Method receivers and data lifetime are independent. Only newer
+        // frontends distinguish an implicit automatic local from a static.
+        if (local && fn && scope == fn->node && !v->get_field_bool("VpiAutomatic")) {
+            if (!fn->owner_cls && scope->get_field_bool("VpiAutomatic")) local = false;
+#ifdef VFE_UHDM_METHOD_LOCAL_LIFETIME
+            if (fn->owner_cls) local = false;
+#else
+            if (fn->owner_cls) unsupported(v, "class local lifetime requires updated frontend");
+#endif
+        }
         std::string cpp = local ? ("lv" + std::to_string(next_name_++) + "_" + sanitize(name))
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
         Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
@@ -1652,7 +1661,7 @@ protected:
     std::string ov_expr_;
     std::string acc_arr(const Arr* a) const {
         if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
-        if (cur_cls_ && !a->function_local && !a->block_array && !a->static_prop && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
+        if (cur_cls_ && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
     }
 
@@ -2322,8 +2331,8 @@ protected:
         for (size_t i = root.next; i < elems.size(); ++i) {
             std::string fn = elems[i]->name();
             if (Sig* f = c->find_field(fn)) {
-                if (i == 1 && is_super) acc = c->cpp + "::" + f->cpp;
-                else if (f->static_prop) acc = f->cpp;
+                if (f->static_prop) acc = rd_raw(f);
+                else if (i == 1 && is_super) acc = c->cpp + "::" + f->cpp;
                 else acc = checked_instance(n, acc) + "->" + f->cpp;
                 if (i + 1 == elems.size()) {
                     out.ok = true;
@@ -2345,7 +2354,8 @@ protected:
             } else if (Arr* af = c->find_arr_field(fn)) {
                 if (i + 1 == elems.size()) {
                     out.ok = true;
-                    out.expr = (i == 1 && is_super) ? (c->cpp + "::" + af->cpp) : (af->static_prop ? af->cpp : checked_instance(n, acc) + "->" + af->cpp);
+                    out.expr = af->static_prop ? (cur_cls_ ? "_g_top->" + af->cpp : af->cpp) :
+                        (i == 1 && is_super) ? (c->cpp + "::" + af->cpp) : checked_instance(n, acc) + "->" + af->cpp;
                     out.field_arr = af;
                     return out;
                 }
@@ -7002,6 +7012,7 @@ protected:
     std::string final_code() const {
         std::string code = "  struct ModelExit {};\n  bool _finalized = false;\n"
                            "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
+        if (any_oop_) code += "    _Owner _owner(this);\n";
         // Termination tasks can also be called from final.
         code += "    try {\n";
         for (const auto& it : items_)
@@ -7431,7 +7442,12 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         const size_t wide_insert_pos = o.size();
         o += "\n";
         o += "struct " + cls + " {\n";
-        o += "  static inline " + cls + "* _g_top = nullptr;\n";
+        if (any_oop_) o += "  static inline thread_local " + cls + "* _g_top = nullptr;\n";
+        const std::string bind_owner = any_oop_ ? "    _Owner _owner(this);\n" : "";
+        // Restore the caller after nested host evaluations. Worker threads
+        // enter independently and must see the same owning model.
+        if (any_oop_) o += "  struct _Owner { " + cls + "* prev = _g_top; explicit _Owner(" + cls +
+            "* now) { _g_top = now; } ~_Owner() { _g_top = prev; } };\n";
         // Preserve the handle's lifetime for the enclosing full expression.
         // Route a failed dereference through normal model termination.
         if (any_oop_) {
@@ -7543,8 +7559,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
                 for (Sig* f : c->fields) {
-                    const std::string sk = f->static_prop ? "static inline " : "";
-                    const std::string nm = f->static_prop ? f->cpp.substr(f->cpp.rfind("::") + 2) : f->cpp;
+                    if (f->static_prop) continue; // emitted in the model state below
+                    const std::string& nm = f->cpp;
                     // Property initializer (`int x = 1;`, IEEE 1800 8.8): a constant one becomes a C++ default
                     // member initializer, so every construction path (with or without an explicit new) sees it.
                     std::string iv;
@@ -7558,17 +7574,17 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                         const std::string sv = f->init->get_field_string("VpiValue");
                         if (sv.rfind("STRING:", 0) == 0) iv = "std::string(\"" + cstr(sv.substr(7)) + "\")";
                     }
-                    if (f->vkind == 3 && f->cls) o += "    " + sk + "std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
-                    else if (f->vkind == 2) o += "    " + sk + "std::string " + nm + (iv.empty() ? "" : " = " + iv) + ";\n";
-                    else o += "    " + sk + stype(f->w) + " " + nm + (!iv.empty() ? " = " + iv + ";\n" : f->w > 64 ? "{};\n" : " = 0;\n");
+                    if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
+                    else if (f->vkind == 2) o += "    std::string " + nm + (iv.empty() ? "" : " = " + iv) + ";\n";
+                    else o += "    " + stype(f->w) + " " + nm + (!iv.empty() ? " = " + iv + ";\n" : f->w > 64 ? "{};\n" : " = 0;\n");
                 }
                 for (Arr* af : c->arr_fields) {
-                    const std::string sk = af->static_prop ? "static inline " : "";
-                    const std::string nm = af->static_prop ? af->cpp.substr(af->cpp.rfind("::") + 2) : af->cpp;
-                    if (af->akind == 1) o += "    " + sk + "std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 2) o += "    " + sk + "std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 3) o += "    " + sk + map_storage(af) + " " + nm + ";\n";
-                    else o += "    " + sk + "std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
+                    if (af->static_prop) continue; // model-owned, like scalar statics
+                    const auto& nm = af->cpp;
+                    if (af->akind == 1) o += "    std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 2) o += "    std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                    else if (af->akind == 3) o += "    " + map_storage(af) + " " + nm + ";\n";
+                    else o += "    std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
                 }
                 for (Fn* m : c->methods) {
                     if (m->generated) o += m->code;
@@ -7615,7 +7631,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 if (s->top_port) o += "  " + (s->vkind == 2 ? std::string("std::string ") + s->shadow + ";\n" : (stype(s->w) + " " + s->shadow + (s->w > 64 ? "{};\n" : " = 0;\n")));
         }
         for (auto& a : arrs_) {
-            if (a->function_local || a->block_array || a->static_prop || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
+            if (a->function_local || a->block_array || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
             if (a->akind == 1) {
                 o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
@@ -7761,10 +7777,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    _g_top = this;\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n" + bind_owner + "    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
             o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
-            o += "  " + cls + "() {\n    _g_top = this;\n";
+            o += "  " + cls + "() {\n" + bind_owner;
         }
         for (auto& a : arrs_)
             if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
@@ -7879,7 +7895,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "    }\n  }\n";
         }
         const std::string react = sva_actions_.empty() ? "" : " if (!_finished && _sva_pending) _sva_react();";
-        const std::string vsync = std::string(vpi() ? "_vpi_sync(); " : "") +
+        const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
+            (vpi() ? "_vpi_sync(); " : "") +
             (oscillators_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
@@ -7913,7 +7930,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 o += " break;\n";
             }
             o += "      default: break;\n    }\n    } catch (const ModelExit&) {}\n  }\n";
-            o += "  void worker(unsigned b) {\n    uint64_t seen = 0;\n    for (;;) {\n      unsigned spins = 0; uint64_t g;\n";
+            o += "  void worker(unsigned b) {\n";
+            if (any_oop_) o += "    _Owner _owner(this);\n";
+            o += "    uint64_t seen = 0;\n    for (;;) {\n      unsigned spins = 0; uint64_t g;\n";
             o += "      while ((g = _gen.load(std::memory_order_acquire)) == seen) {\n        if (_stop.load(std::memory_order_relaxed)) return;\n";
             o += "        if (++spins < 4096u) relax(); else std::this_thread::yield();\n      }\n";
             o += "      seen = g;\n      if (_stop.load(std::memory_order_relaxed)) return;\n      run_bucket(b);\n      _done.fetch_add(1, std::memory_order_release);\n    }\n  }\n";
