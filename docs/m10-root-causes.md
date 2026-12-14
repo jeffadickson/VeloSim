@@ -563,3 +563,12 @@ t_interface_generic_submod_param isolates a constant-evaluation failure.
 The seven reduced cases in interface-calls.json emit zero for both
 class member widths and for the sum using one. Next trace the member's
 declared type and prevent unevaluated overrides from becoming zero.
+
+## AB class member width failure
+
+t_interface_generic_submod_param reduced to $bits(b.x) in a parameter
+override. The frontend handled struct ranges but missed class properties.
+The unresolved expression became zero, also losing the package addend.
+Frontend a604020 resolves the member or reports VFE_CLASS_BITS for the
+tested cases. One confirmed upstream recovery in focused execution.
+Other unevaluated overrides still need a general diagnostic policy.

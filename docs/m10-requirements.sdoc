@@ -1105,3 +1105,15 @@ Parent checks shall observe each delayed update independently. Trace
 VFE-M10-IFACE-035 and tests/native/interface_calls.sv via
 dependent_types.cmake to verification/m10/interface-calls.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-087
+STATUS: Draft
+TITLE: Null handle property widths in parameter overrides
+STATEMENT: >>>
+Two-state compatibility compilation shall preserve integral property
+widths through class inheritance and package arithmetic in parameter
+overrides without evaluating the handle. Missing properties shall
+produce a diagnostic. Trace VFE-M10-BITS-036 to dependent_types.cmake,
+class_property_bits.sv and verification/m10/class-widths.json.
+<<<

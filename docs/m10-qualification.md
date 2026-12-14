@@ -1363,3 +1363,17 @@ t_interface2, t_interface2_noinl and t_multidriven_iface. Withhold the
 12 missed delayed checks listed in verification/m10/python2238ab.json.
 All other simulated successes also require semantic review. No automatic
 qualification. See the companion CSV for all driver outcomes.
+
+## VSIM-M10-QUAL-087 — constant class property widths
+
+With frontend a6040209567b9d7ca15eaa027a19c98df7da06c1, compiler CTest
+passed 36/36 and frontend tests passed 140/140. Frontend LLVM 19
+elaborator.cpp coverage measured 73.34% lines and 53.65% branches.
+The directed null-handle test changed from 0 0 0 to 35 13 71. Verilator
+5.050 and VeloSim matched the expected values for all 32 mirrored
+ascending and descending range pairs (FsCheck 3.6.0 seed 9401).
+The frontend test caught a one-bit width error. Restoring the zero
+override triggered the upstream stop at line 35. The 137-driver replay
+matched AB IDs and hashes, with 71 framework successes including three
+without simulation. One gain, no losses. See verification/m10/
+class-widths.json for exact commands, scope, and mutation results.

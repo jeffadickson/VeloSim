@@ -481,3 +481,11 @@ each view and stores the exact Task or Function reference on calls.
 The existing backend node lookup consumes these references without
 a runtime method search. The packed round-trip regression checks both
 owners, and the execution test checks distinct parameterized effects.
+
+## Constant class property widths
+
+The C++ frontend uses the declared handle's Class_defn and follows
+Extends in derived-first order. Fixed integral properties carry VpiSize
+on the existing variable node. This avoids runtime dereferences and
+keeps the constant evaluator independent of backend storage. Reject a
+parameterized class layout until specialization identity is available.

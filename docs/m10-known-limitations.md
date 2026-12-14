@@ -379,3 +379,11 @@ Do not infer support for suspending tasks, array receivers, default
 arguments or ref/output copyback. Named arguments are diagnosed.
 Frontend issue #18 tracks C# and Rust. Withhold the two generic function
 drivers listed in interface-calls.json because their checks never ran.
+
+## VFE_CLASS_BITS
+
+Simple fixed integral properties are covered. The diagnostic points to
+the handle declaration. Parameterized layouts, string properties and
+other unsupported property types require additional resolution. Nested
+member chains remain unverified. C# and Rust follow-up is on frontend
+issue #18. No four-state scope expansion.

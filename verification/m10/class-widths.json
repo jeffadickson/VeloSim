@@ -1,0 +1,217 @@
+{
+  "requirement": "VSIM-M10-QUAL-087",
+  "frontendRequirement": "VFE-M10-BITS-036",
+  "frontend": "a6040209567b9d7ca15eaa027a19c98df7da06c1",
+  "frontendBefore": "050844fb88e100783cb9777bf6e18b08c79eace9",
+  "velosimBase": "ad9432b575f938ded5806cfbe04006b45bf8954c",
+  "compilerSource": "0a04d93cae63dacc2c03de9855e1746aecedae6a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "adapter": "78eda4eaf3211b8d2e036f8659e3d35d4494c44a",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "compilerSha256": "eece3a22eec20a274fdd4aac8b250aead5308348a6d863db30ef1eb20a461e7b",
+  "elaboratorSha256": "adc6be124a74ba83cb1a4bfd595ef709aa6509f0e507d766be80e3eaeb24ccbb",
+  "before": "widths 0 0 0, stop line 17 exit 1. Nonexistent property accepted.",
+  "after": "widths 35 13 71, matching Verilator 5.050. VFE_CLASS_BITS bad.sv:11:9 handle declaration c.missing unresolved property",
+  "sevenCases": {
+    "before": [
+      35,
+      3,
+      0,
+      0,
+      32,
+      32,
+      0
+    ],
+    "after": [
+      35,
+      3,
+      32,
+      35,
+      32,
+      32,
+      13
+    ]
+  },
+  "property": {
+    "generator": "class-widths.fsx, .NET 10.0.402, FsCheck 3.6.0",
+    "seed": 9401,
+    "fixed": 4,
+    "sampled": 28,
+    "comparison": "64 compile-time width queries across 32 mirrored pairs. VeloSim and pinned Verilator 5.050 matched all expected rows.",
+    "sha256": "47e3d90c2438577220fdf13f7d62d340192c06b6028b639f559cfff5ee8fb291"
+  },
+  "frontendTests": 140,
+  "coverage": {
+    "scope": "LLVM 19 frontend tests -O0 elaborator.cpp",
+    "lines": [
+      9633,
+      13135
+    ],
+    "branches": [
+      5543,
+      10332
+    ],
+    "class_property_bits_excludingLambda": {
+      "lines": [
+        33,
+        34
+      ],
+      "branches": [
+        30,
+        40
+      ]
+    }
+  },
+  "mutations": [
+    "width minus one: 139 passed, only class_property_bits failed",
+    "replace generated override 35 with 0: t_interface_generic_submod_param $stop line 35 exit 1"
+  ],
+  "focused": {
+    "driverHashesAndIds": 137,
+    "baseline": "python2238ab",
+    "baselineFramework": 70,
+    "framework": 71,
+    "simulatedSuccess": 68,
+    "noSimulation": 3,
+    "generateFailure": 45,
+    "simulateFailure": 12,
+    "unsupported": 8,
+    "nativeFailure": 1,
+    "sourceDiff": false,
+    "seconds": 191,
+    "gained": [
+      "t_interface_generic_submod_param"
+    ],
+    "losses": []
+  },
+  "limitations": "No full gate inference. No Windows, four-state class widths, F# generator coverage, malformed syntax fuzz or C#/Rust parity results. See frontend issue #18. Parameterized classes and non-integral properties outside tested scope.",
+  "replay": "Bash set -eu from workspace, r=/tmp/m10dev1212. Requires staged AB baseline and clean output names. Run before94 against AB. Then switch frontend, stage test sources and run remaining steps. FsCheck DLL from existing local package cache.",
+  "commands": {
+    "before94": [
+      "test -d \"$r/count01\";cd \"$r/count01\";test ! -e widths94;mkdir widths94;cd widths94",
+      "cat > widths.sv <<'SV'",
+      "package dims; parameter OFFSET=3; endpackage",
+      "class Base;",
+      "  int data;",
+      "  bit [0:12] tag;",
+      "endclass",
+      "class Child extends Base;",
+      "  logic [70:0] payload;",
+      "endclass",
+      "module Sink #(parameter P); endmodule",
+      "module t;",
+      "  Child c;",
+      "  Sink #(.P(dims::OFFSET+$bits(c.data))) a();",
+      "  Sink #(.P($bits(c.tag))) b();",
+      "  Sink #(.P($bits(c.payload))) d();",
+      "  initial begin",
+      "    $display(\"widths %0d %0d %0d\",a.P,b.P,d.P);",
+      "    if (a.P!=35 || b.P!=13 || d.P!=71) $stop;",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "sed 's/c.payload/c.missing/' widths.sv >bad.sv",
+      "../build/bin/velosim_cc --cc --top t --timing --verilator-compat --Mdir missing bad.sv",
+      "timeout 60 ../build/bin/velosim_cc --binary --top t --timing --verilator-compat --Mdir before widths.sv",
+      "rc=0;timeout 5 before/Vt || rc=$?;echo \"before=$rc\""
+    ],
+    "pin94": [
+      "test -d \"$r/count01/widths94\";cd \"$r/count01/widths94\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 widths.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "probe94": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/count01/widths94\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/count01/widths94/\";cd \"$r/count01/widths94\";test -d \"$r/cpp/include\";clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >fe.log 2>&1 || { head -8 fe.log;exit 1; };clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;export LLVM_PROFILE_FILE=direct-%p.profraw;timeout 90 ./cc --binary --timing --verilator-compat --top t --Mdir after widths.sv;timeout 5 after/Vt;rc=0;./cc --cc --timing --top t --verilator-compat --Mdir neg bad.sv || rc=$?;test \"$rc\" != 0"
+    ],
+    "fe94": [
+      "test -d \"$r/count01\";test -d \"$r/count01/widths94\";test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests >widths94/fe.log 2>&1 || { grep 'error:' widths94/fe.log|head;exit 1; };timeout 180 build/bin/vfe_cpp_tests >widths94/fet.log 2>&1 || { grep -i 'fail' widths94/fet.log|tail;exit 1; };tail -3 widths94/fet.log"
+    ],
+    "build94": [
+      "test -d \"$r/count01/src/tests/native\";test -d VeloSim-Development/tests/native;cp VeloSim-Development/tests/native/{dependent_types.cmake,class_property_bits.sv} \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp build/bin/velosim_cc \"$r/python2238ab/test_regress/velosim_cc\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >widths94-build.log 2>&1;sha256sum build/bin/velosim_cc src/tests/native/dependent_types.cmake;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >widths94-test.log 2>&1 || { grep -A8 Failed widths94-test.log|head -16;exit 1; };tail -5 widths94-test.log"
+    ],
+    "fecov94": [
+      "cd \"$r/count01/widths94\";test -d \"$r/cpp/src/uhdm\";cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >covfe.log 2>&1 || { head -5 covfe.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o ftest;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./ftest >feout 2>&1;tail -2 feout;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./ftest -instr-profile=fe.profdata \"$PWD/elaborator.cpp\"|tail -5"
+    ],
+    "mut94": [
+      "test -d \"$r/count01/widths94\";cd \"$r/count01/widths94\";test ! -e mutant.cpp",
+      "sed '/auto width = var->get_field_int(\"VpiSize\"); width > 0/s/return width;/return width - 1;/' elaborator.cpp >mutant.cpp",
+      "test \"$(grep -c 'VpiSize.*return width - 1;' mutant.cpp)\" = 1",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -c mutant.cpp -o mutant.o >mutbuild.log 2>&1",
+      "clang++-19 ../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o mutant.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o mutant",
+      "rc=0;timeout 90 ./mutant >mutant.log 2>&1 || rc=$?;echo \"$rc\";test \"$rc\" != 0;grep -E 'FAIL|Summary:' mutant.log|head"
+    ],
+    "bits94": [
+      "test -d \"$r/count01/widths94\";cd \"$r/count01/widths94\";test ! -e widths;mkdir widths;cd widths",
+      "for expr in '35' 'pkg::A' '$bits(b.x)' 'pkg::A + $bits(b.x)' '$bits(int)' '$bits(v)' '$bits(b.z)';do",
+      "i=$((${i:-0}+1))",
+      "cat >\"p$i.sv\" <<SV",
+      "module sub #(parameter P); endmodule",
+      "package pkg; parameter A=3; endpackage",
+      "class B; int x; logic [12:0] z; endclass",
+      "module t;",
+      " B b; int v;",
+      " sub #(.P($expr)) s();",
+      " initial begin v=s.P; \\$display(\"%0d\", v); \\$finish; end",
+      "endmodule",
+      "SV",
+      "echo \"$expr\";timeout 5 ../../build/bin/velosim_cc --cc --timing --top t --verilator-compat --Mdir \"p$i\" \"p$i.sv\" && grep -E 's[0-9]+_v = static' \"p$i/Vt.h\" || :",
+      "done"
+    ],
+    "gen94": [
+      "test -d \"$r/count01/widths94\";test -d VeloSim-Development/verification/m10;test -d \"$HOME/.nuget/packages/fscheck/3.6.0/lib/net8.0\";dotnet fsi --lib:\"$HOME/.nuget/packages/fscheck/3.6.0/lib/net8.0\" VeloSim-Development/verification/m10/class-widths.fsx \"$r/count01/widths94\""
+    ],
+    "vel94": [
+      "test -d \"$r/count01/widths94\";cd \"$r/count01/widths94\";timeout 120 ../build/bin/velosim_cc --binary --timing --top t --verilator-compat --Mdir ranges ranges.sv;timeout 10 ranges/Vt >ranges.out;wc -l ranges.out;diff -u ranges.expected ranges.out"
+    ],
+    "pinstrict94": [
+      "test -d \"$r/count01/widths94\";cd \"$r/count01/widths94\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir strict_ranges --build-jobs 2 ranges.sv >strict_ranges.log 2>&1 || { head -12 strict_ranges.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 strict_ranges/Vt >strict_ranges.out 2>&1 || { tail -8 strict_ranges.out;exit 1; };tail -5 strict_ranges.out;grep -E '^[0-9]+ [0-9]+$' strict_ranges.out >strict_values;wc -l strict_values;diff -u ranges.expected strict_values"
+    ],
+    "replay94": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/widths94replay\";cp -a \"$r/v5.050\" \"$r/widths94replay\"",
+      "cd \"$r/widths94replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ab/drivers.csv |grep -E '^t_(bits|class_param|class_inherit|interface_generic|lparam_dep_iface|class_(extends_arg|super_new|new_base_call|new_copy_polymorphism)|interface_(array|modport|nested)|iface_)'|sort -u >../ids",
+      "grep -q '^t_class_new_copy_polymorphism$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ab/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "drop94": [
+      "test -d \"$r/widths94replay/test_regress\";cd \"$r/widths94replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/widths94/drop\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_interface_generic_submod_param/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "test \"$(grep -c \"^      s0_v = static_cast<uint32_t>(0x23ULL);\" \"$src/Vt.h\")\" = 1",
+      "sed \"/^      s0_v = static_cast<uint32_t>(0x23ULL);/s/0x23ULL/0x0ULL/\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "test \"$rc\" = 1 && grep -Fq \"Verilog \\$stop\" \"$dst/log\" || exit 1",
+      "echo \"$id detected zero override\"",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ]
+  },
+  "compilerTests": {
+    "passed": 36,
+    "failed": 0,
+    "seconds": 234.89
+  }
+}
