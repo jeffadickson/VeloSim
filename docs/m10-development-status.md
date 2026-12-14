@@ -649,3 +649,13 @@ observer checked all 24 arrays. One companion driver timed out during
 native compilation. One remains unsupported. The previous indexed
 release passed 9/12 focused drivers and three CTest groups. AL uses
 the earlier associative release. No full-suite change is claimed.
+
+## Occurrence and masked reduction checkpoint on 2026-12-14
+
+Frontend 8edd12f pairs with the commit containing
+verification/m10/occurrence-counts.json. 153 frontend tests and four
+focused simulator checks passed. The original t_constraint_array_sum_with
+driver advanced in the instrumented replay. Independent checks confirmed
+100 array draws and all five mutations triggered the original SV tests.
+The full AL campaign uses the earlier associative pair. The count109
+release build is queued behind iter108 verification.

@@ -752,3 +752,12 @@ and the independent observer rejected a deliberately inverted half-sum
 comparison. t_constraint_array_sum_with still requires correlated
 occurrence counts. The native timeout in t_constraint_array_index
 is a separate unresolved observation. See coupled-folds.json.
+
+## Occurrence counts and masked folds
+
+All five previously rejected randomize calls in t_constraint_array_sum_with
+generated and simulated. The independent observer checked each stored
+array on 20 draws per class. The supported shapes now cover multiplicity,
+uniqueness except one value, products over nonzero values, masked bitwise
+aggregates and nonzero counts. General implications, multiple coupled
+targets and cross-array arithmetic remain open. See occurrence-counts.json.

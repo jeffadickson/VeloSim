@@ -765,3 +765,78 @@ reject(other_fold "class C; rand int a[3], b[3]; constraint k {a.sum() with (ite
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
 reject(bound_overflow "class C; rand int a[4]; constraint k {foreach(a[i]) a[i] inside {[0:i*1000000000]};} endclass"
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+
+# Construct multiplicities over small domains. Verify the resulting
+# histogram independently, including frozen arrays and exhausted keys.
+file(WRITE "${root}/occurrences.sv" [=[
+class Count;
+  rand bit [2:0] a[6];
+  rand bit [2:0] target;
+  constraint c {
+    a.sum() with (int'(item == target)) == 2;
+    foreach(a[i]) a[i] != target -> a.sum() with (int'(item == a[i])) == 1;
+  }
+endclass
+class TooMany;
+  rand bit [1:0] a[6];
+  rand bit [1:0] target;
+  constraint c {
+    a.sum() with (int'(item == target)) == 2;
+    foreach(a[i]) a[i] != target -> a.sum() with (int'(item == a[i])) == 1;
+  }
+endclass
+class Masked;
+  rand bit [7:0] a[5];
+  rand bit [7:0] b[4];
+  rand bit [3:0] c[3];
+  constraint k {
+    a.and() with (item & 8'hF0) == 8'h50;
+    (b.or() with (item & 8'h0F)) == 8'h06;
+    b.sum() with (int'((item & 8'h02) != 0)) >= 1;
+    c.product() with (item != 0 ? int'(item) : 1) <= 50;
+    c.sum() with (int'(item != 0)) >= 2;
+  }
+endclass
+module t;
+  Count x;
+  TooMany y;
+  Masked z;
+  int i, j, hits, prior, changes, p, nz, aa, bb;
+  initial begin
+    x=new; y=new; z=new;
+    x.srandom(2238); z.srandom(938);
+    y.target=3; y.a[0]=2;
+    if(y.randomize() || y.target!=3 || y.a[0]!=2) $stop;
+    repeat (256) begin
+      if(!x.randomize() || !z.randomize()) $stop;
+      hits=0; aa=255; bb=0; p=1; nz=0;
+      for(i=0;i<6;i++) begin
+        if(x.a[i]==x.target) hits++;
+        else for(j=0;j<i;j++) if(x.a[j]==x.a[i]) $stop;
+        if(i<5) aa=aa & z.a[i];
+        if(i<4) bb=bb | z.b[i];
+        if(i<3 && z.c[i]!=0) begin p*=z.c[i]; nz++; end
+      end
+      if(hits!=2 || (aa&240)!=80 || (bb&15)!=6 || p>50 || nz<2) $stop;
+      if(prior!=x.target) changes++;
+      prior=x.target;
+    end
+    if(changes<2) $stop;
+    x.target.rand_mode(0); x.target=7;
+    if(!x.randomize() || x.target!=7) $stop;
+    x.a.rand_mode(0); x.target.rand_mode(1); x.target=0;
+    if(!x.randomize() || x.target!=7) $stop;
+    x.target.rand_mode(0); x.target=0;
+    if(x.randomize() || x.target!=0) $stop;
+    $display("occurrences 256");
+    $finish;
+  end
+endmodule
+]=])
+simulate(occurrences 0 "^occurrences 256\n$")
+reject(unbound_count "class C; rand byte a[4]; rand byte x; constraint k {foreach(a[i]) a[i]!=x -> a.sum() with (int'(item==a[j]))==1;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(mismatched_mask "class C; rand bit [7:0] a[4]; constraint k {a.and() with (item & 4'h3)==4'h1;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(unknown_mask "class C; rand bit [7:0] a[4]; constraint k {a.or() with (item & 8'hx1)==8'h01;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")

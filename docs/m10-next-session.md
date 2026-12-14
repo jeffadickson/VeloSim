@@ -18,30 +18,35 @@ The prior indexed release 324ee66 and 0990751 passed 9 of 12
 focused drivers in 440 seconds. The three CTest groups passed in
 1,383.37 seconds. Keep that release snapshot separate.
 
-The latest pair contains verification/m10/coupled-folds.json and
-frontend e05dd1c. The instrumented t_constraint_array_index_simple
-simulation passed. An external observer verified 24 arrays and
-caught corruption on draw 20. t_constraint_array_index timed out
-during native compilation and t_constraint_array_sum_with still
-failed generation. No retry credit.
+The coupled iterator pair b7b58c3 and e05dd1c advanced
+t_constraint_array_index_simple on instrumented replay. Both 24- and
+13-array observers detected mutations. Preserve the earlier native
+timeout. Check count01/iter108/release.log, release-units.log,
+iter108release/campaign.log and count01/iter108/ctest-final.log.
 
-Check count01/iter108/release.log, release-units.log and
-ctest-final.log plus iter108release/campaign.log. A guarded build
-waits for the prior CTest job and verifies source copies, then
-runs the 12 drivers and three release tests. Inspect active jobs
-before repeating any command. See the release workflow in
-coupled-folds.json. Check both index drivers and run the 13- and
-24-draw observers in separate disposable directories. For AM
-use a fresh v5.050 copy after AL finishes, with the verified
-iter108release compiler and adapter. Preserve parity issues #28
-through #32 for the separate C# and Rust ports.
+The latest pair adds verification/m10/occurrence-counts.json with
+frontend 8edd12f. The instrumented t_constraint_array_sum_with passed
+and all 100 stored arrays passed external checks. Five mutations
+triggered the five original SV checks. The guarded count109 build
+waits up to two hours for iter108 CTest completion, verifies source
+copies, then starts a serial release build, twelve focused drivers
+and three native tests. Check count01/count109 release.log,
+release-units.log, count109release/campaign.log and
+count01/count109/ctest-final.log. Inspect current jobs before using
+saferelease109 from occurrence-counts.json. Avoid concurrent changes
+to the shared count01 build. Preserve parity issues #28 through #33.
 
-Next tackle occurrence counts and per-value uniqueness in
-t_constraint_array_sum_with. The driver has dependent conditions,
-including an implication with a bound indexed element and
-comparisons to a shared random byte. Avoid partial lowering.
-Check the busy-host native timeout distribution before attributing
-any speed or correctness change to the compiler.
+After AL completes and the count109 release is verified, stage AM
+in a fresh v5.050 copy with count109release/test_regress binaries and
+adapter. Confirm both iterator drivers and t_constraint_array_sum_with.
+Compare native timeout losses carefully under the busy host conditions.
+Use separate disposable copies to replay the two coupled-fold observers
+and the occurrence observer against release output.
+
+Next regroup remaining failures on actual AL evidence. Investigate
+correlated associative keys in t_constraint_assoc_arr_basic and
+variable array indices, plus the next largest unsolved feature groups.
+Keep the directed subset distinct from the full campaign.
 
 ## Gate AG and major deck features
 

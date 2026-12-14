@@ -740,3 +740,21 @@ replaced by another variable with an unrelated name.
 Logical AND and OR apply to conditions and retain short-circuit
 evaluation. Unary negation uses modular subtraction. These changes
 reuse the projection graph and the existing C++ interval sampler.
+
+## Positive exact counts and masked aggregates (VSIM-M10-QUAL-103)
+
+Treat a fixed array and a random scalar of equal width as one draw.
+Choose the target pattern or read it from the disabled field. Reserve
+the requested number of copies. Draw other elements by rank over the
+complement of that pattern. A sparse partial Fisher-Yates permutation
+samples without replacement when all other values must be distinct.
+Shuffle the resulting array. This avoids allocating a table of 2^w
+entries. Reject impossible capacity before sampling. A frozen array
+instead supplies a histogram for target selection. Recount actual
+candidate values and check distinctness before publication.
+
+For unsigned masked folds, set the required bits on every word and
+use the last word to witness the remaining mask bits. Preserve unmasked
+bits. Reuse the projection evaluator for final verification, nonzero
+counts and products that map zero to one. Mask construction can bias
+the distribution of witnesses. No statistical guarantee is made.

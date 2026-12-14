@@ -15,7 +15,9 @@
         Sig* length_field = nullptr;
         std::string reduction, location;
         std::vector<FoldPredicate> predicates;
-        int64_t index_scale = -1;
+        int64_t index_scale = -1, occurrences = -1;
+        bool unique_others = false, masked = false, mask_and = false;
+        uint64_t mask_bits = 0, mask_goal = 0;
         bool reads_value = false;
         Sig* result = nullptr;
         uint64_t constant = 0;
@@ -201,6 +203,55 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
+        if (kind=="vfe.array.count" || kind=="vfe.array.unique_except") {
+            if (parts.size()!=2 || parts[1]->object_type()!=OT::RefObj || args.size()!=2 ||
+                a->akind || code!=V::VpiEqOp || !seq.reduction.empty()) return false;
+            auto* field = scalar_target(scope,dynamic,parts[1]->name());
+            auto count = interval_bound(args[1]);
+            if (!field || field->w!=a->ew || (seq.result && seq.result!=field) || !count) return false;
+            if (kind=="vfe.array.count") {
+                if (seq.occurrences>=0 || !*count) return false;
+                seq.occurrences = *count;
+            } else {
+                if (*count!=1 || seq.unique_others) return false;
+                seq.unique_others = true;
+            }
+            seq.result = field;
+            return true;
+        }
+        if (kind=="vfe.array.nonzero" || kind=="vfe.array.nonzero_product" ||
+            kind=="vfe.array.mask.and" || kind=="vfe.array.mask.or") {
+            if (args.size()!=2 || !seq.reduction.empty() || a->esgn || a->ew>31) return false;
+            auto limit = interval_bound(args[1]);
+            auto cmp = comparison_symbol(code);
+            if (!limit || cmp.empty()) return false;
+            uint64_t bits = maskv(a->ew);
+            if (parts.size()==3) {
+                auto width = interval_bound(parts[1]), mask = interval_bound(parts[2]);
+                if (width!=a->ew || !mask || static_cast<uint64_t>(*mask)>bits) return false;
+                bits = *mask;
+            } else if (parts.size()!=1 || kind.starts_with("vfe.array.mask.")) return false;
+            FoldPredicate p;
+            p.limit = *limit;
+            p.comparison = cmp;
+            auto masked = "(_word & "+std::to_string(bits)+"U)";
+            if (kind=="vfe.array.nonzero") p.left = {"sum","("+masked+" != 0U ? 1U : 0U)"};
+            else if (kind=="vfe.array.nonzero_product") {
+                if (parts.size()!=1) return false;
+                p.left = {"product","(_word ? _word : 1U)"};
+            } else {
+                if (code!=V::VpiEqOp || seq.masked || static_cast<uint64_t>(*limit)>maskv(a->ew)) return false;
+                seq.masked = true;
+                seq.mask_bits = bits;
+                seq.mask_goal = *limit;
+                seq.mask_and = kind=="vfe.array.mask.and";
+                p.left = {seq.mask_and ? "and" : "or", masked};
+            }
+            if (seq.predicates.empty()) seq.location = cstr(op->file)+":"+std::to_string(op->line_no);
+            seq.reads_value = true;
+            seq.predicates.push_back(std::move(p));
+            return true;
+        }
         if (kind=="vfe.array.each_scaled") {
             if (parts.size()!=1 || args.size()!=2 || code!=V::VpiInsideOp ||
                 args[1]->object_type()!=OT::Range || seq.index_scale>=0) return false;
@@ -219,7 +270,13 @@
                 out.reduction = node->name().substr(16);
                 const auto& name = out.reduction;
                 if (name!="sum" && name!="product" && name!="and" && name!="or" && name!="xor") return false;
-                out.projection = iterator_word(operands[1], a, seq.reads_value);
+                // For narrow unsigned XOR, the zero-extended fold is
+                // identical to the original width and remains nonnegative.
+                if (name=="xor" && a->ew<32 && !a->esgn && operands[1]->object_type()==OT::RefObj &&
+                    operands[1]->name()=="item") {
+                    out.projection = "_word";
+                    seq.reads_value = true;
+                } else out.projection = iterator_word(operands[1], a, seq.reads_value);
                 return !out.projection.empty();
             };
             FoldPredicate p;
@@ -388,6 +445,18 @@
             }
             if (s.length_field) s.length = d.scalars.at(s.length_field);
             auto sizes = allowed_intervals(s.length);
+            if (s.occurrences>=0 || s.unique_others) {
+                if (s.occurrences<=0 || !s.result || a->akind || !s.predicates.empty() ||
+                    s.index_scale>=0 || !s.reduction.empty() || !s.each.comparisons.empty() ||
+                    !s.each.memberships.empty() || d.scalars.contains(s.result) ||
+                    !outputs.insert(s.result).second) return false;
+                if (s.occurrences>a->depth || (s.unique_others &&
+                    static_cast<uint64_t>(a->depth-s.occurrences)>maskv(a->ew))) s.length.hi=-1;
+            }
+            if (s.masked) {
+                if (!s.each.memberships.empty() || !s.each.comparisons.empty()) return false;
+                if (s.mask_goal & ~s.mask_bits) s.length.hi=-1;
+            }
             if (s.index_scale>=0) {
                 // Generate directly from each [0:i*k] range. Exclude
                 // overflowing bounds and intersections not yet modeled.
@@ -484,6 +553,44 @@
         verify += "        if (_actual " + std::string(s.nonzero ? "==" : "!=") + " " + output + ") return false;\n";
     }
 
+    // A target and its occurrences form one draw. Sample the complement
+    // by rank, using a sparse partial Fisher-Yates permutation only when
+    // other values must be distinct. The domain may contain 2^32 values.
+    static void occurrence_code(Arr* a, const SequenceDomain& s, std::string& sample, std::string& verify) {
+        const auto temp = "_next_"+a->cpp, target = "_next_"+s.result->cpp;
+        const auto enabled = "_rand_enabled_"+a->cpp;
+        const auto field_on = "_rand_enabled_"+s.result->cpp;
+        const auto count = std::to_string(s.occurrences)+"ULL";
+        const auto mask = lit(maskv(a->ew));
+        sample += "      if ("+enabled+") {\n"
+                  "        auto& _data = "+temp+";\n"
+                  "        if ("+field_on+") "+target+" = _rng() & "+mask+";\n"
+                  "        std::fill_n(_data.begin(), "+count+", "+target+");\n";
+        if (s.unique_others)
+            sample += "        std::map<uint64_t,uint64_t> _permutation;\n"
+                      "        auto _lookup = [&](uint64_t k) { auto it=_permutation.find(k); return it==_permutation.end()?k:it->second; };\n";
+        sample += "        uint64_t _remaining = "+mask+";\n"
+                  "        for (size_t j="+count+"; j<_data.size(); ++j) {\n"
+                  "          auto rank=std::uniform_int_distribution<uint64_t>(0,_remaining-1)(_rng);\n";
+        if (s.unique_others)
+            sample += "          auto pick=_lookup(rank); --_remaining; _permutation[rank]=_lookup(_remaining); rank=pick;\n";
+        sample += "          _data[j]=rank+(rank>="+target+");\n"
+                  "        }\n        std::shuffle(_data.begin(),_data.end(),_rng);\n"
+                  "      } else if ("+field_on+") {\n"
+                  "        std::map<uint64_t,size_t> _hist;\n"
+                  "        for (auto x : "+a->cpp+") ++_hist[x];\n"
+                  "        size_t _eligible=0;\n"
+                  "        for (const auto& [value,n] : _hist) if (n=="+count+") {\n"
+                  "          if (!std::uniform_int_distribution<size_t>(0,_eligible++)(_rng)) "+target+"=value;\n"
+                  "        }\n        if (!_eligible) return false;\n      }\n";
+        verify += "        size_t _matches=0;\n";
+        if (s.unique_others) verify += "        std::map<uint64_t,bool> _seen;\n";
+        verify += "        for (auto x : _arr) {\n"
+                  "          if (x=="+target+") ++_matches;\n";
+        if (s.unique_others) verify += "          else if (!_seen.emplace(x,true).second) return false;\n";
+        verify += "        }\n        if (_matches!="+count+") return false;\n";
+    }
+
     static void sequence_code(Arr* a, const SequenceDomain& s, std::string& check,
                               std::string& sample, std::string& verify, std::string& commit) {
         const auto enabled = "_rand_enabled_" + a->cpp, temp = "_next_" + a->cpp;
@@ -512,7 +619,7 @@
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
         const bool search = !s.predicates.empty() && s.reads_value;
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
-        if (a->akind != 3 && !values.empty()) {
+        if (a->akind != 3 && !values.empty() && s.occurrences<0) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = s.index_scale>=0
                 ? "std::uniform_int_distribution<int64_t>(0, _i * "+number(s.index_scale)+")(_rng)"
@@ -527,6 +634,14 @@
             if (s.dst>=0)
                 sample += "        " + temp + "[" + number(s.dst) + "] = static_cast<uint32_t>(" +
                           temp + "[" + number(s.src) + "] + " + number(s.offset) + ");\n";
+        }
+        if (s.masked) {
+            // Enforce required bits on every element and provide one
+            // witness per remaining bit. Leave unmasked bits untouched.
+            auto goal = lit(s.mask_goal), bits = lit(s.mask_bits);
+            sample += "        for (auto& _x : "+temp+") _x " +
+                      (s.mask_and ? "|= "+goal : "&= "+lit(maskv(a->ew) & ~(s.mask_bits & ~s.mask_goal)))+";\n"
+                      "        "+temp+".back() = ("+temp+".back() & ~"+bits+") | "+goal+";\n";
         }
         if (search) {
             sample += "          if ("+projected_check(s, temp, false)+") break;\n"
@@ -547,6 +662,7 @@
             verify += "        for (int64_t _j=0; _j<_size; ++_j) if ("+value+
                       " < 0 || "+value+" > _j * "+number(s.index_scale)+") return false;\n";
         }
+        if (s.occurrences>=0) occurrence_code(a, s, sample, verify);
         if (!s.predicates.empty())
             verify += "        if (!"+projected_check(s, "_arr", true)+") return false;\n";
         else if (!s.reduction.empty()) reduction_code(a, s, sample, verify);

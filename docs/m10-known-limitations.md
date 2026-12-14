@@ -495,3 +495,14 @@ with additional element filters remain unsupported. The 1,024-draw
 search can exhaust on rare feasible solutions. No distribution claim
 is made. [Frontend #32](https://github.com/jeffadickson/velosim-frontend/issues/32)
 tracks C# and Rust parity.
+
+## Aggregate constraints
+
+Exact positive occurrence counts require an independent random scalar
+of the same width and a fixed integral array. The unique-except
+implication is limited to the same iterator and target. Zero targets
+are legal values, but requesting zero occurrences is unsupported.
+Masked AND and OR use exact-width unsigned hexadecimal patterns up to
+31 bits. Arbitrary captures and general implications remain open.
+[Frontend #33](https://github.com/jeffadickson/velosim-frontend/issues/33)
+tracks C# and Rust. These checks cover two-state operation.
