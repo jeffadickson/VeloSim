@@ -1223,3 +1223,14 @@ commands, five gains, failure counts, hashes, seeded tests and intermediate
 differential and mutation checks. LLVM coverage for cpp_codegen_random.inc
 was 102/108 lines and 98/130 branches on the directed test. Generated model
 coverage was not measured.
+
+## Gate Y
+
+All 2238 v5.050 IDs and hashes matched X and pinned driver files. Empty
+source diff. The five object-random.json gains simulated successfully,
+t_srandom_class_dep only compiled, no losses. 890 framework successes
+include 59 without simulation and 831 with simulation. 1347 failures,
+one skip. Both constraint parser timeouts became explicit generation
+failures, as did the earlier t_randomize_local_paramed simulation failure.
+t_flag_runtime_timeout_bad still returned 124. No automatic credit.
+See verification/m10/python2238y.csv and python2238y.json.
