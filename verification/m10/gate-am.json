@@ -1,0 +1,826 @@
+{
+  "gate": "AM",
+  "velosim": "ba25c48",
+  "frontend": "8edd12f",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "workers": 5,
+  "phaseLimits": [
+    30,
+    90,
+    10
+  ],
+  "elapsed": "168:44",
+  "framework": {
+    "passed": 874,
+    "failed": 1363,
+    "skipped": 1,
+    "simulatedSuccess": 823,
+    "noSimulationSuccess": 51
+  },
+  "summary": {
+    "selected": 2238,
+    "qualified": 0,
+    "driver_ok": 874,
+    "simulated": 1146,
+    "counts": {
+      "driver-failure": 78,
+      "driver-ok-golden": 19,
+      "driver-ok-negative": 3,
+      "driver-ok-other": 801,
+      "expectation-or-driver-failure": 44,
+      "generate-failure": 663,
+      "native-failure": 10,
+      "no-simulation": 51,
+      "simulate-failure": 213,
+      "skip": 1,
+      "timeout-or-kill": 108,
+      "unsupported-failure": 247
+    },
+    "hashes": {
+      "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+      "velosim_backend.py": "727987d95ea9f01e04711cd3cc834a9f6bb43e95cf72a63c1ce3b2e5ff7bbffa",
+      "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+      "velosim_cc": "5a3901a867b05ca4af4e5a7ee87f14716dce0cf8374e14f334593a2a81eccc7f",
+      "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+      "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+    }
+  },
+  "versusAL": {
+    "identicalIdsAndHashes": 2238,
+    "verdictChanges": [
+      [
+        "t_constraint_array_index",
+        "generate-failure",
+        "driver-ok-other"
+      ],
+      [
+        "t_constraint_array_index_simple",
+        "generate-failure",
+        "driver-ok-other"
+      ],
+      [
+        "t_constraint_array_sum_with",
+        "generate-failure",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_comma_inl1",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_darray",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_dtree_inlad",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_first",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_mism",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_notunsized",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_inst_tree_inl0_pub1",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_interface1_modport",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_interface1_modport_nansi",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_interface1_modport_trace",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_interface2",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_interface2_noinl",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_interface_ar2a",
+        "timeout-or-kill",
+        "no-simulation"
+      ],
+      [
+        "t_lparam_dep_iface12",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_lparam_dep_iface14",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_lparam_dep_iface16",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_clog2",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_cmp",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_concat0",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_concat64",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_cond_clean",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_mul",
+        "timeout-or-kill",
+        "driver-ok-other"
+      ],
+      [
+        "t_math_real_round",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_red",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_reverse",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_shiftrs2",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_tri",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_math_wallace",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_fifo",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_iforder",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_multidim",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_multidim_Ox",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_multidim_trace",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_multiwire",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_packed",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_packed_assign",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_shift",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_trace_split",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mem_twoedge",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mod_empty",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mod_interface_array0",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mod_interface_array1",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mod_param_class_typedef5",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_mod_recurse1",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_module_class_static_method",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_module_input_default_value",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_multidriven_class",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_multidriven_funcret0",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_multidriven_iface",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_nba_struct_array",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_net_delay_timing",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_oob_2state_array",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_const_cov",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_const_or",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_const_red",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_dead_enumpkg",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_dedupe_seq_logic",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_life",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_life_off",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_localize_deep",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_merge_cond_bug_3409",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_subst",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_subst_off",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_table_display",
+        "driver-ok-golden",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_table_enum",
+        "driver-ok-golden",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_table_fsm",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_table_real_off",
+        "driver-ok-golden",
+        "timeout-or-kill"
+      ],
+      [
+        "t_opt_table_string",
+        "driver-ok-golden",
+        "timeout-or-kill"
+      ],
+      [
+        "t_package_dimport",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_package_enum",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_package_export",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_package_param",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_package_using_dollar_unit",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_array",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_array4",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_array6",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_array6_noslice",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_array9",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_localparam_recompute",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_long",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_pattern",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_real",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_real2",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_real2_collision",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_repl",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_shift",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_type",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_param_type2",
+        "no-simulation",
+        "timeout-or-kill"
+      ],
+      [
+        "t_property_s_eventually_iface",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_property_s_eventually_iface_param",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ],
+      [
+        "t_trace_string",
+        "driver-ok-other",
+        "timeout-or-kill"
+      ]
+    ],
+    "kindTransitions": [
+      [
+        [
+          "driver-failure",
+          "timeout-or-kill"
+        ],
+        8
+      ],
+      [
+        [
+          "driver-ok-golden",
+          "timeout-or-kill"
+        ],
+        4
+      ],
+      [
+        [
+          "driver-ok-other",
+          "timeout-or-kill"
+        ],
+        66
+      ],
+      [
+        [
+          "expectation-or-driver-failure",
+          "timeout-or-kill"
+        ],
+        1
+      ],
+      [
+        [
+          "generate-failure",
+          "driver-ok-other"
+        ],
+        3
+      ],
+      [
+        [
+          "no-simulation",
+          "timeout-or-kill"
+        ],
+        7
+      ],
+      [
+        [
+          "simulate-failure",
+          "timeout-or-kill"
+        ],
+        18
+      ],
+      [
+        [
+          "timeout-or-kill",
+          "driver-failure"
+        ],
+        1
+      ],
+      [
+        [
+          "timeout-or-kill",
+          "driver-ok-other"
+        ],
+        13
+      ],
+      [
+        [
+          "timeout-or-kill",
+          "no-simulation"
+        ],
+        1
+      ],
+      [
+        [
+          "timeout-or-kill",
+          "simulate-failure"
+        ],
+        4
+      ]
+    ]
+  },
+  "chapter18": {
+    "baseline": "7e152d3",
+    "intermediate": {
+      "revision": "cbdc38b61af0cfb86d8f572c41d60ebc7eb1d8e8",
+      "cases": 134,
+      "counts": {
+        "cpp/rejected": 80,
+        "cs/accepted": 119,
+        "rs/accepted": 119,
+        "cpp/accepted": 39,
+        "cpp/rejected-review": 7,
+        "cs/missed-negative": 15,
+        "rs/missed-negative": 15,
+        "cpp/missed-negative": 8
+      },
+      "scope": "all",
+      "chapters": [
+        18
+      ],
+      "sha256": {
+        "cpp": "ea5854f86603ae0816564d6cf8df53267b2035935e99c8ec5c1532650549debf",
+        "cs": "f261dbe9f3f0adb6d069eb860ac270c56267b51c89253ab3d0199c3452c697ff",
+        "rs": "4d42ab84b98213b99f64829d2d8889a5b148aa266499d8f224213655583b2fc4",
+        "vfe-cs.dll": "d5ce55d3cc2117ef7d7c1ad4cf8676c8154d8d4ff8583177b06aeea974bf32a0",
+        "Vfe.dll": "17203b94fb79cf823201c93835a12bde3a9756f853d07dfbf047402f8481e500"
+      }
+    },
+    "intermediateOutcomeChanges": 0,
+    "finalFrontend": "b91d890",
+    "final": {
+      "revision": "cbdc38b61af0cfb86d8f572c41d60ebc7eb1d8e8",
+      "cases": 134,
+      "counts": {
+        "cpp/rejected": 74,
+        "cs/accepted": 113,
+        "rs/accepted": 113,
+        "cpp/accepted": 45,
+        "cpp/rejected-review": 7,
+        "cs/rejected-review": 4,
+        "rs/rejected-review": 4,
+        "cs/rejected": 6,
+        "rs/rejected": 6,
+        "cpp/missed-negative": 8,
+        "cs/missed-negative": 11,
+        "rs/missed-negative": 11
+      },
+      "scope": "all",
+      "chapters": [
+        18
+      ],
+      "sha256": {
+        "cpp": "428048ac3b100b2810b129fbf30442bf2036e26ee0e9afea8501ed3f1fde63d7",
+        "cs": "6beaaf9e0357fdbe0aa163d28f382a542e731c09e27f16e6a40458066dbf2962",
+        "rs": "43d22606b71c66ea69f5888d9d8095796da7635caf23ebb81c2780f55ecff3a7",
+        "vfe-cs.dll": "8c735a004b7d2f98d69228a8f628e7fcc97fe1dfbdf5e5d5791f978c8c5f61cb",
+        "Vfe.dll": "6cdbb7bee9e9d27909ae0c934a38c8a24789bcd20190598a7497f5f79be77659"
+      }
+    },
+    "changes": [
+      [
+        "cpp",
+        "rejected",
+        "accepted",
+        "chapter-18/18.17--random-sequence-generation-randsequence_0.sv"
+      ],
+      [
+        "cpp",
+        "rejected",
+        "accepted",
+        "chapter-18/18.17--random-sequence-generation-randsequence_2.sv"
+      ],
+      [
+        "cpp",
+        "rejected",
+        "accepted",
+        "chapter-18/18.17.1--random-production-weights_0.sv"
+      ],
+      [
+        "cpp",
+        "rejected",
+        "accepted",
+        "chapter-18/18.17.2--if-else-production-statements_0.sv"
+      ],
+      [
+        "cs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.2--if-else-production-statements_0_fail.sv"
+      ],
+      [
+        "rs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.2--if-else-production-statements_0_fail.sv"
+      ],
+      [
+        "cpp",
+        "rejected",
+        "accepted",
+        "chapter-18/18.17.2--if-else-production-statements_2.sv"
+      ],
+      [
+        "cs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.2--if-else-production-statements_2_fail.sv"
+      ],
+      [
+        "rs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.2--if-else-production-statements_2_fail.sv"
+      ],
+      [
+        "cs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.3--case-production-statements_0.sv"
+      ],
+      [
+        "rs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.3--case-production-statements_0.sv"
+      ],
+      [
+        "cs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.3--case-production-statements_0_fail.sv"
+      ],
+      [
+        "rs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.3--case-production-statements_0_fail.sv"
+      ],
+      [
+        "cpp",
+        "rejected",
+        "accepted",
+        "chapter-18/18.17.4--repeat-production-statements_0.sv"
+      ],
+      [
+        "cs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.5--interleaving-productions-rand-join_0.sv"
+      ],
+      [
+        "rs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.5--interleaving-productions-rand-join_0.sv"
+      ],
+      [
+        "cs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.5--interleaving-productions-rand-join_2.sv"
+      ],
+      [
+        "rs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.5--interleaving-productions-rand-join_2.sv"
+      ],
+      [
+        "cs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.6--aborting-productions-break-and-return_0.sv"
+      ],
+      [
+        "rs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.6--aborting-productions-break-and-return_0.sv"
+      ],
+      [
+        "cs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.6--aborting-productions-break-and-return_2.sv"
+      ],
+      [
+        "rs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.6--aborting-productions-break-and-return_2.sv"
+      ],
+      [
+        "cs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.6--aborting-productions-break-and-return_2_fail.sv"
+      ],
+      [
+        "rs",
+        "missed-negative",
+        "rejected-review",
+        "chapter-18/18.17.6--aborting-productions-break-and-return_2_fail.sv"
+      ],
+      [
+        "cs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.7--value-passing-between-productions_0.sv"
+      ],
+      [
+        "rs",
+        "accepted",
+        "rejected",
+        "chapter-18/18.17.7--value-passing-between-productions_0.sv"
+      ]
+    ],
+    "positiveAgreement": 45,
+    "rejectedPositiveAll": 6,
+    "positiveDisagreements": 68,
+    "negativeAllMissed": 8,
+    "negativeAllRejectedReview": 4,
+    "negativeDisagreements": 3
+  },
+  "qualification": "No semantic credit from driver or frontend acceptance alone."
+}

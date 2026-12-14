@@ -1,63 +1,31 @@
 # Continue M10
 
-## Gate AM running on coupled iterator and occurrence constraints
+## AN running on selector release with expanded budgets
 
-Gate AL reconciled at 8ff4fc1 on 2026-12-14. All 2,238 v5.050 IDs
-and hashes matched AK. 934 framework successes, 877 simulated, 57
-without simulation, 1,303 failures and one skip. Two map gains and
-15 previous successes lost to native timeout or kill. Keep all
-withholds including ignored -fno-inline. No retries, marker-only
-credit or mixed modes.
+AM on ba25c48 and 8edd12f finished with 874 framework successes,
+823 simulated and 51 without simulation. 1,363 failures and one skip.
+See verification/m10/gate-am.json. All 2,238 AL and AM driver IDs
+and hashes matched. Keep all withholds including ignored -fno-inline.
+No retries, marker-only credit or mixed modes.
 
-In Ubuntu-24.04 compare /tmp/m10dev1212/python2238am with python2238al
-on every ID, hash and outcome. AM started 19:55 UTC with VeloSim
-ba25c48 and frontend 8edd12f on five workers with unchanged timeouts.
-Check the three iterator and occurrence gains and native timeout losses.
-The count109 release passed 153 frontend tests, 3 CTests, 11/12
-focused drivers, all 137 observed arrays and seven mutation checks.
-t_constraint_assoc_arr_basic still needs correlated keys and wide indices.
+In Ubuntu-24.04 /tmp/m10dev1212/python2238an is active. Do not launch
+another gate. Compiler SHA256 912e8e54603a2f5c4de9a2859eaa6b6717ff950491cc3672e2ef488a2c186849
+from select110release (01d170d and 7e152d3) with adapter from 8227c06.
+Verified 300/900/120 second phase events with three workers. Once
+exit exists, check for existing summary.json and drivers.jsonl. If
+absent run python3 velosim_results.py from test_regress and redirect
+output to ../summary.json. Compare all driver IDs, hashes and outcomes
+against python2238am, separating timeout recoveries from semantics.
 
-The following pair 01d170d with 7e152d3 is staged in select110release.
-It passed 154 frontend tests, 13/14 original focused drivers (only
-t_constraint_assoc_arr_basic failed), 3/3 CTest groups, 40 independent
-array checks and two mutation checks. After AM stage AN on a fresh pinned v5.050 checkout.
-Copy ONLY select110release/test_regress/velosim_cc from the release
-(SHA256 912e8e54603a2f5c4de9a2859eaa6b6717ff950491cc3672e2ef488a2c186849).
-Copy the current tools/M10Qualification velosim_backend.py,
-velosim_results.py and upstream_host.cpp into disposable test_regress.
-Run python3 velosim_backend.py there to generate the sibling driver.
-Use three workers, timeout -k 15 86400 and the expanded adapter limits
-300/900/120 seconds. Verify timeout_seconds in events. Keep all 2,238
-drivers and withholds. No overlapping gates or edits to AM. Preserve
-parity issues 28 through 35. See verification/m10/busy-host.json.
-
-Frontend 2575509 adds scripts/svtests, fixes packed types
-on all three ports and passed 18/18 comparisons. See
-verification/m10/packed-axes.json. The isolated sv112 build links an
-instrumented frontend with the 01d170d backend and passed 256 inputs.
-It is not a release. Build a separate release before promotion.
-
-The sv111 baseline 7e152d3 completed all 831 chapters and 197 extras
-on all three ports. Declared timeouts changed mid-baseline. See
-verification/m10/chapter18.json for the 80 C++ positive rejections,
-the six 18.17 recoveries and their separate Vtop execution evidence.
-
-Frontend b91d890 and backend library 01d170d are instrumented in
-/tmp/m10dev1212/rand118. No release promotion or gate credit. Inspect
-rand116/chapter/results.jsonl (scalar-only intermediate C++ experiment
-using older managed and Rust ports) and rand118/chapter/results.jsonl
-(final candidate queued automatically after rand116/chapter/summary.json).
-Check logs and running processes before launching anything. Expect
-134 fixtures x 3 ports each. Preserve all outcomes, compare per ID and
-log mismatches. Do not replace the campaign with the 16 focused cases.
-
-Prioritize UVM callback recursive class specialization, named event
-triggers and inline constraints. The remaining six 18.17 positives need
-production case, rand join, break/return and parameter passing. Parity
-issues [37](https://github.com/jeffadickson/velosim-frontend/issues/37)
-and [38](https://github.com/jeffadickson/velosim-frontend/issues/38)
-remain open. Both C# and Rust wrote zero resolved scalar step calls.
-Check procedural net diagnostics in issue 36.
+The sv111 baseline, rand116 and rand118 chapter 18 matrices reconciled
+at 134 fixtures x three ports. b91d890 resolved six positives. 68
+positive disagreements remain and six positives now fail on all ports.
+Frontend 12eb503 resolves sibling type replay in C++ on two UVM probes.
+Both still fail. Inspect callback119/chapter/results.jsonl and matrix.log
+for the new campaign before restarting. Compare against rand118/chapter.
+Check uvm_queue arguments, named event scheduling, constructor arguments
+and inline constraints. C# and Rust parity [issue 39](https://github.com/jeffadickson/velosim-frontend/issues/39)
+covers callback targets. Preserve issues 28 through 38.
 
 ## Gate AG and major deck features
 

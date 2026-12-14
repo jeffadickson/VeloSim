@@ -802,3 +802,14 @@ The procedural wire negative is tracked in frontend issue 36.
 Counts describe the first observable failure, not the number of
 constraints that a solver would need to handle. Preserve the 15
 chapter negatives and independently review their diagnostics.
+
+## 2026-12-14 — Chapter 18 reconciliation
+
+The intermediate scalar fix changed no outcomes. b91d890 yielded 45
+positive agreements, 68 positive disagreements, six unsupported positives
+across all ports and 15 negatives. Of the negatives, eight were missed
+by all ports, four rejected by all and three rejected by C++ only.
+Across 66 UVM logs the callback specialization diagnostic appeared
+1,188 times. These are repeated messages, not additional tests.
+Frontend 12eb503 removed that diagnostic in two focused reruns.
+Other errors still prevent qualification. See frontend issue 39.

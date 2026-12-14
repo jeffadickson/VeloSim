@@ -719,3 +719,19 @@ accepted original sequence models and two directed simulations in
 compatibility mode. All 16 upstream sequence fixtures agreed across
 the ports on elaboration exit status. See verification/m10/chapter18.json.
 The original 2,238-driver gate remains separate and unchanged.
+
+## 2026-12-14 — AM complete and AN active
+
+AM matched all 2,238 AL IDs and hashes. 874 framework successes include
+823 simulated and 51 without simulation. 1,363 failures and one skip.
+The three gains from generation failures are t_constraint_array_index,
+t_constraint_array_index_simple and t_constraint_array_sum_with.
+14 other recoveries and all 77 lost successes involved timeout or kill.
+The net drop of 60 does not demonstrate 60 semantic regressions.
+Preserve all withholds and no automatic qualification credit.
+
+AN uses the verified selector release and three workers. At 23:36 UTC
+the snapshot recorded 787 generation, 531 native and 498 simulation
+events with respective budgets of 300, 900 and 120 seconds. None had
+exit 124 or 137 at that point. See verification/m10/gate-am.json for
+per-driver verdict changes and the separate chapter comparisons.
