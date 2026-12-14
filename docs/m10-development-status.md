@@ -538,3 +538,17 @@ All 36 named-event rejections were previous failures. Keep 13 missed
 checks and t_math_cv_bitop withheld. See verification/m10/python2238af.json
 and the matching CSV. No semantic qualification or retry credit.
 This run predates 91181f4 and ee83dd1.
+
+## Gate AG reconciled on 2026-12-14
+
+VeloSim efa1216 (compiler and adapter 91181f4) with frontend ee83dd1
+ran all 2238 original two-state drivers in 1712 seconds. 934 framework
+successes include 876 simulated and 58 without simulation. There were
+1303 failures and one skip. All driver hashes match AF. The 11 gains
+include three ignored no-inline variants, the marker-only t_func_lib
+and recovery of t_reloop_local after a native timeout. No raw losses.
+Keep previous withholds. No automatic qualification credit. See
+verification/m10/python2238ag.json and the matching CSV.
+
+AH launched at 14:42 UTC using a969ed9 and 0079f4a in python2238ah.
+This is the first full gate with inline hard intervals.
