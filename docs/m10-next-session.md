@@ -1,5 +1,34 @@
 # Continue M10
 
+## Gate W running after assertion and output handle fixes
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238w started 2026-12-14 03:54 UTC
+with run-w.sh and seven workers. Check pid-active, active.log, campaign.log,
+exit, source-diff.txt, drivers.jsonl and summary.json. Avoid concurrent
+campaigns. Compiler a97c68c4c5b9cfab306c6594ec01fc9960fad6c1 and frontend
+2fbbdd609478e235488a946820a59835b83771ec, suite v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Compare compiler SHA256 with
+verification/m10/class-output.json. Check the adapter against wait-status.json.
+The count01/build and port77 executables were identical. Z3 and jq passed
+preflight. No changes to frontend or upstream test sources.
+
+Reconcile each ID and driver hash against python2238v. Separate driver_ok
+from driver-ok-* classifications. V had 883 framework successes including
+60 without simulation, 823 simulator successes, 1354 failures and one skip.
+Investigate every loss and all six gains listed in class-output.json.
+Inspect wait signals on timeouts and t_constraint_global_randmode_subobj.
+Preserve raw first run. No qualification by marker or retry.
+
+Next reproduce inertial delay cancellation in t_net_delay_timing and
+t_net_delay_timing_sc and distinguish t_timing_nested_assignment_on_lhs.
+Compare rapid pulses and delayed updates against the separate pinned
+reference under ref5050 with VERILATOR_ROOT set to that directory and
+VERILATOR_BIN unset for reference work only. Add a failing short pulse
+test before changing scheduling. Also revisit the reset and final NBA
+disagreement recorded in strong-eventually.json. Keep compatibility
+and four-state modes separate. The class randomization backlog remains
+large and needs constraint representation and validation across ports.
+
 ## Gate V running after dependent defaults and clock recognition
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238v started 2026-12-14 02:39 UTC.

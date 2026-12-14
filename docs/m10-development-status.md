@@ -427,3 +427,13 @@ zero automatic qualification credit. Frontend 2fbbdd6 and compiler
 initial clocks passed nine focused compiler tests with no change to
 the 54 selected driver classifications. See dependent-types.json and
 initial-clocks.json. The two subsets do not predict the next gate.
+
+## Gate V complete and Gate W launched
+
+Gate V gained five framework successes without losses over U. Of 883,
+823 ran simulations. No automatic qualification credit. Gate W pairs
+a97c68c with frontend 2fbbdd6 on the same 2238 drivers. The 90-driver
+group gained six simulator successes with no losses. See class-output.json,
+strong-eventually.json, delayed-edges.json and wait-status.json. The
+new signal field distinguishes killed processes from normal exit codes.
+Gate W totals are pending.
