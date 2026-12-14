@@ -1,5 +1,36 @@
 # Continue M10
 
+## Gate AA running after constructors and generic interface binding
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238aa started 2026-12-14 07:48 UTC
+with run-aa.sh, seven workers and Z3/jq preflight. Inspect pid-active,
+active.log, campaign.log, exit, source-diff.txt, summary.json and drivers.jsonl.
+Do not overlap gates. Compiler source 0a04d93cae63dacc2c03de9855e1746aecedae6a,
+paired testing commit 30663e1b36d962024c3d9f63fc0bf019faa45702,
+frontend b8c0a0ac691bccb956bc2f54d84580fce17df37a, adapter
+78eda4eaf3211b8d2e036f8659e3d35d4494c44a, v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Build count01/build,
+focused ctor90replay, iface91replay and count01/iface91/slots.
+See verification/m10/{constructors,generic-interfaces,interface-readers}.json.
+Companion test 8074cba did not change the gate binary.
+
+Compare every ID and hash with completed Z. Z had 892 framework
+successes including 834 simulated and 58 without simulation, 1345
+failures and one skip. Inspect every loss, signal and timeout. Check
+the 16 focused gains, including both constructor cases. Withhold the
+ten missed delayed checks in generic-interfaces.json. Do not pool retries
+or equate slot entry with semantic success. Keep four-state distinct.
+
+Next bind interface task and function calls to their actual instance
+scope (four generic generation failures), preserving receiver identity
+and modport access restrictions. Investigate t_interface_generic_submod_param
+and the missing second array axis. Then address resumable fork execution
+including the compile-only t_timing_func_fork withdrawal. Extend the
+delayed-check reachability analysis beyond generic interfaces. Track
+port parity in frontend issues 2 and 18.
+
+## Historical handoff
+
 ## Gate Z running after interval, weighted statement and class copy changes
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238z started 2026-12-14 07:00 UTC

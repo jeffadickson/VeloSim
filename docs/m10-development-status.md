@@ -474,3 +474,17 @@ intervals, weighted cases and dynamic shallow copy in focused tests.
 All 36 compiler CTests passed. The final 36-driver subset gained three
 successes on Y. This subset is distinct from the native compiler tests.
 Gate Z is running. Next investigate base constructor binding.
+
+## Gate Z closed and AA started 2026-12-14 UTC
+
+Gate Z matched all 2238 IDs and hashes against Y. 892 framework
+successes, 834 simulated, 58 without simulation, 1345 failures and one
+skip. Three gains and one compile-only loss. No automatic qualification.
+The frontend and compiler now execute positional base construction
+and explicit generic interface bindings. The paired 100-driver replay
+gained 16 successes without losses. Ten of those terminate before
+delayed checks. Independent reader probes detected all three input
+mutations. The final paired compiler CTests passed 36/36, frontend
+136/136. The extended reader test passed separately. No performance
+conclusion. Gate AA remains in progress. Semantic, infrastructure and
+flaky counts remain unverified where phase evidence is insufficient.
