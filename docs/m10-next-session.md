@@ -1,5 +1,29 @@
 # Continue M10
 
+## Gate AF running after scalar wait and fork work
+
+Started 2026-12-14 12:50 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238af
+via run-af.sh with seven workers. Check pid-active, active.log, campaign.log,
+exit, source-diff.txt, summary.json and drivers.jsonl. Avoid overlapping
+campaigns. Compare all 2238 IDs and hashes against python2238ae.
+AF pairs b2496a136f3c6657abb08767e71880e3a5e36ca8 with frontend
+1f7a253f12783b83d9202806eae3c6ff3d39b766. Use count01/build,
+count01/waits97 and waits97replay. See verification/m10/armed-waits.json.
+
+AE reconciled at 921 framework successes including 863 simulated, 58
+without simulation, 1316 failures and one skip. Inspect all losses,
+new VFE_UNSUPPORTED_EVENT_TRIGGER diagnostics, signals and timeouts.
+Check the three mutation-sensitive gains and t_wait_order phase change.
+Withhold the 13 missed checks in python2238ae.json and t_math_cv_bitop.
+
+Next trace named event syntax through UHDM NamedEvent and EventStmt
+and target direct module-local event triggers and waiters. Study
+t_timing_pong, t_event and t_event_copy. Use actual occurrence identity
+and region-aware scheduling. Test late subscribers, repeated triggers
+in one tick, triggered lifetime and blocking versus NBA timing. Keep
+the explicit rejection for unimplemented cases including array/class
+aliasing. Track frontend parity on #18. Earlier running notes are historical.
+
 ## Gate AE running after finite edge scheduling and decimal widths
 
 Started 2026-12-14 11:55 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238ae
