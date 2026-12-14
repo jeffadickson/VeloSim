@@ -1350,3 +1350,16 @@ caught a wrong receiver. Compiler CTest passed 36/36 and frontend tests
 138/138. LLVM frontend tests covered 73.13% of elaborator.cpp lines and
 53.29% of branches. See verification/m10/interface-calls.json for scope,
 commands and provenance. No inference to four-state behavior.
+
+## Gate AB — forwarded calls
+
+All 2,238 v5.050 driver IDs and hashes matched AA and the pinned source
+tree was unchanged. First run completed in 1,253 seconds with exit 10.
+915 framework successes include 857 simulated and 58 without simulation.
+1,322 failed and one skipped. The same t_flag_runtime_timeout_bad ended
+with simulation status 124. No losses or new signals. Seven generation
+failures became simulated successes, including all four focused gains,
+t_interface2, t_interface2_noinl and t_multidriven_iface. Withhold the
+12 missed delayed checks listed in verification/m10/python2238ab.json.
+All other simulated successes also require semantic review. No automatic
+qualification. See the companion CSV for all driver outcomes.
