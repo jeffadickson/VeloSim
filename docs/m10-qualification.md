@@ -1327,3 +1327,13 @@ named list. Both tools printed readers 113 3719 79 with declaration-order
 named connections. The extended compiler_dependent_types test passed
 separately. See verification/m10/interface-readers.json. This companion
 does not retroactively validate any upstream driver.
+
+## Gate AA
+
+All 2238 driver IDs and hashes matched Z and the pinned files. The
+source comparison was clean. Framework successes rose to 908, including
+850 with simulation and 58 without. All 16 focused gains reproduced
+with no losses. Ten generic gains still lack evidence that delayed
+checks executed. Their IDs are explicitly withheld in python2238aa.json.
+There were 1329 failures and one skip. t_flag_runtime_timeout_bad
+returned 124. No automatic semantic credit.
