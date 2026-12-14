@@ -5604,6 +5604,53 @@ protected:
             }
             case OT::CaseStmt: {
                 const int64_t ct = s->get_field_int("VpiCaseType");
+                if (s->get_field_int("VpiRandType") == 2) {
+                    // IEEE 1800 18.16: each weight is self-determined,
+                    // evaluated once and zero-extended for unsigned addition.
+                    auto items = lst(s, "Case_items");
+                    if (!compat() || opts_.threads != 1 || items.empty()) {
+                        unsupported(s, "randcase requires single-thread compatibility mode and weighted branches");
+                        return;
+                    }
+                    uint32_t width = 0;
+                    std::vector<std::string> weights;
+                    o += I + "{\n";
+                    for (auto* item : items) {
+                        auto exprs = lst(item, "VpiExprs");
+                        if (exprs.size() != 1 || !ref1(item, "Stmt") || is_real_expr(exprs[0]) || is_str_expr(exprs[0])) {
+                            unsupported(item, "randcase requires one integral weight and one action");
+                            return;
+                        }
+                        auto* expr = exprs[0];
+                        auto sw = self(expr);
+                        if (!sw.w || sw.w > 64) {
+                            unsupported(item, "randcase weight exceeds 64 bits");
+                            return;
+                        }
+                        width = std::max(width, sw.w);
+                        weights.push_back(tmp());
+                        o += I + "  const uint64_t " + weights.back() + " = static_cast<uint64_t>(" +
+                             gen(expr, sw.w, sw.s) + ") & " + lit(maskv(sw.w)) + ";\n";
+                    }
+                    const auto sum = tmp(), pick = tmp();
+                    o += I + "  uint64_t " + sum + " = 0;\n";
+                    for (const auto& weight : weights)
+                        o += I + "  " + sum + " = (" + sum + " + " + weight + ") & " + lit(maskv(width)) + ";\n";
+                    // Avoid a draw (and an underflow) for zero total weight.
+                    o += I + "  if (" + sum + ") {\n";
+                    o += I + "    auto " + pick + " = vsim_rt::sv_urandom_range(" + sum + " - 1, 0);\n";
+                    size_t index = 0;
+                    for (auto* item : items) {
+                        const auto& weight = weights[index];
+                        const auto test = index ? "(" + pick + " -= " + weights[index - 1] + ")" : pick;
+                        o += I + "    " + (index ? "else " : "") + "if (" + test + " < " + weight + ") {\n";
+                        gen_stmt(ref1(item, "Stmt"), o, in + 3, comb);
+                        o += I + "    }\n";
+                        ++index;
+                    }
+                    o += I + "  }\n" + I + "}\n";
+                    return;
+                }
                 const bool is_z = (ct == V::VpiCaseZ);
                 const bool is_x = (ct == V::VpiCaseX);
                 if (ct != V::VpiCaseExact && !is_z && !is_x) {

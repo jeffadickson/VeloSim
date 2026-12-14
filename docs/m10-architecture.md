@@ -434,3 +434,14 @@ The existing standard uniform distribution selects candidates, then
 original comparisons check them before writeback. No SMT library is
 needed for independent intervals. Mixed or opaque blocks still fail.
 No inference about cross-field constraints follows from this subset.
+
+## Weighted statements
+
+The frontend emits ordered UHDM case items tagged VpiRandType 2 and no
+selector. Ordinary case statements retain their existing path. Generate
+each weight once at its own precision. Add the unsigned values at the
+maximum weight width. For nonzero totals draw in [0,total) using the
+existing sv_urandom_range and subtract preceding weights in source order.
+This uses the existing runtime stream. See [IEEE 1800-2017 §18.16](https://rfsoc.mit.edu/6S965/_static/F24/documentation/1800-2017.pdf#page=544).
+Unsupported statements now stop speculative constant function evaluation
+instead of silently contributing no effect.

@@ -348,3 +348,10 @@ Named hard blocks now support simple field comparisons against decimal
 0 through INT_MAX, joined by && or separate items. Constrained fields
 must be integral rand fields up to 32 bits. Overrides, soft constraints,
 inline blocks, coupled fields and constraint_mode remain unsupported.
+
+## Weighted statements
+
+Single-thread two-state compatibility only, integral weights through
+64 bits. No process-local random stability or bitstream parity claim.
+Four-state weights and randsequence remain unsupported. The upstream
+fork variant still fails generation on fork_stmt.

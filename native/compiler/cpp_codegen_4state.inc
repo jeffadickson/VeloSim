@@ -538,6 +538,10 @@ private:
             }
             case OT::CaseStmt: {
                 const int64_t ct = s->get_field_int("VpiCaseType");
+                if (s->get_field_int("VpiRandType") == 2) {
+                    unsupported(s, "four-state randcase weights");
+                    return;
+                }
                 const int kind = ct == V::VpiCaseExact ? 0 : ct == V::VpiCaseZ ? 1 : ct == V::VpiCaseX ? 2 : -1;
                 if (kind < 0) { err("unsupported case statement kind (inside / pattern)"); return; }
                 Node* c = ref1(s, "VpiCondition");

@@ -1041,3 +1041,16 @@ values, validate candidates before publishing and return failure without
 post_randomize or draw writes when infeasible. Trace VFE-M10-CONSTRAINT-031
 to cpp_codegen_random.inc, object_random.cmake and verification/m10/intervals.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-082
+STATUS: Draft
+TITLE: Weighted random statement execution
+STATEMENT: >>>
+Single-thread compatibility models shall evaluate each supported randcase
+weight once at self-determined width, select one action proportionally
+to positive weights and take no action for zero total. Four-state and
+unsupported production scheduling shall report diagnostics. Trace
+VFE-M10-RAND-032, cpp_codegen.cpp, cpp_codegen_4state.inc and
+object_random.cmake to verification/m10/weighted-choice.json.
+<<<

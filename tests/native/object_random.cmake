@@ -157,3 +157,42 @@ reject(mixed "class C; rand int x;constraint k { x==1; x!=1; } endclass" "if(c.r
 reject(soft_block "class C; rand int x;constraint k { soft x==1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(shadow "class P;rand int x;constraint k {x==1;} endclass class C extends P;rand int x;endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(oversize "class C;rand int x;constraint k {x==2147483648;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+
+# A constant interpreter must not turn a function containing a
+# weighted choice into its zero-initialized local result.
+file(WRITE "${root}/weighted.sv" [=[
+module t;
+  int calls, light, heavy, zero, i;
+  function automatic int weight(input int w);
+    calls++;
+    return w;
+  endfunction
+  function automatic int chosen();
+    int x;
+    randcase 0: x=1; 1: x=42; endcase
+    return x;
+  endfunction
+  initial begin
+    if(chosen()!=42) $stop;
+    randcase 0: zero++; 0: zero++; endcase
+    for(i=0;i<4096;i++) begin
+      randcase
+        weight(0): zero++;
+        weight(1): light++;
+        weight(3): heavy++;
+      endcase
+    end
+    if(zero!=0 || calls!=12288 || light+heavy!=4096 || light<800 || light>1250) $stop;
+    $display("weighted checks");
+    $finish;
+  end
+endmodule
+]=])
+simulate(weighted 0 "^weighted checks\n$")
+reject(sequence_stmt "${plain}" "randsequence (a) a : { $stop; }; endsequence" "VFE_UNSUPPORTED_RANDSEQUENCE")
+reject(real_weight "${plain}" "randcase 1.5: ; endcase" "integral weight")
+execute_process(COMMAND "${CC_MODEL}" --cc --4state --verilator-compat --top t --Mdir "${root}/weighted_four"
+  "${root}/weighted.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "four-state randcase weights" OR EXISTS "${root}/weighted_four/Vt.h")
+  message(FATAL_ERROR "four-state choice silently accepted ${rc} [${err}]")
+endif()

@@ -1248,3 +1248,15 @@ but Verilator executed post_randomize after failure. Retain the VeloSim
 behavior per [IEEE 1800-2017 §18.6.3](https://fpga.mit.edu/6205/_static/F25/documentation/1800-2017.pdf#page=531).
 See verification/m10/intervals.json for coverage, commands and traces.
 No generated-model coverage or exhaustive statistical claim.
+
+## VSIM-M10-QUAL-082
+
+Use frontend 0cea6c7 and compiler_object_random. The original driver group
+rose from 24/171 successes on Y to 26/171 with t_constraint and t_randcase.
+Five randsequence failures now give explicit generation errors. The
+null-object test now fails at simulation. No losses or automatic credit.
+The weighted probe caught a forced-zero selection. Verilator 5.050 warned
+on side-effecting weights, so the reference comparison used the unchanged
+t_randcase source. Both ran to completion. A separate exhaustive sweep
+checked 256 pairs of four-bit fields and 256 weight pairs, including zeros.
+Commands, seeds, coverage and limitations are in verification/m10/weighted-choice.json.
