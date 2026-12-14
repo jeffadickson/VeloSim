@@ -523,3 +523,18 @@ AE reconciled 921/2238 framework successes, 863 simulated. AF launched
 on b2496a1 / 1f7a253. Focused replay reached 30/148, up three. All
 three detected mutations. Unsupported named triggers now fail during
 elaboration. See m10-next-session.md.
+
+## Gate AF reconciled on 2026-12-14
+
+VeloSim b2496a1 and frontend 1f7a253 completed the 2238-driver
+two-state gate in 2809 s with 923 framework successes (865 simulated,
+58 without simulation), 1314 failures and one skip. AE matched every
+driver ID and SHA256. Three new scheduling successes, one lost native
+compile (t_reloop_local, 90.167 s timeout). Its generated Vt.h was
+byte-identical to AE, SHA256
+7d61f454b4e0688d7cb25dfb8e8179842836da320fcf12ab8a89512da7cea5ef.
+This was a contended run and cannot support a performance comparison.
+All 36 named-event rejections were previous failures. Keep 13 missed
+checks and t_math_cv_bitop withheld. See verification/m10/python2238af.json
+and the matching CSV. No semantic qualification or retry credit.
+This run predates 91181f4 and ee83dd1.
