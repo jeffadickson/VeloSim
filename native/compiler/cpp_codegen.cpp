@@ -2925,6 +2925,15 @@ protected:
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
         auto args = lst(n, "Tf_call_args");
+        // Never route an inline constraint to an unrelated method or
+        // container fallback that would ignore its With field.
+        if (mname == "randomize" && ref1(n, "With")) {
+            auto* type = infer_cls(pfx);
+            if (!type || type->find_method(mname) || !args.empty()) {
+                unsupported(n, "inline randomization requires a built-in object randomize call");
+                return "0ULL";
+            }
+        }
         // A random variable's mode belongs to its containing object.
         // Resolve the receiver before integral methods or array lookups.
         if (mname == "rand_mode" && pfx && !infer_cls(pfx)) {
@@ -4031,6 +4040,8 @@ protected:
     // `inst.fn(...)` / `ifc[i].task(...)` / `a.b.fn(...)`: a MethodFuncCall/MethodTaskCall whose prefix names a module,
     // interface or generate scope; returns the Fn registered in that scope (Phase 1d hierarchical calls).
     Fn* resolve_scope_fn(Node* call) {
+        // A hierarchical user function must not swallow a constrained call.
+        if (call->name() == "randomize" && ref1(call, "With")) return nullptr;
         Node* pfx = ref1(call, "Prefix");
         if (!pfx) return nullptr;
         std::vector<std::string> names;

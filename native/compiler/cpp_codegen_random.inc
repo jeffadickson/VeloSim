@@ -12,48 +12,52 @@
     using Domains = std::unordered_map<Sig*, RandDomain>;
     std::unordered_map<Cls*, Domains> random_domains_;
 
+    bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
+        auto attrs = lst(block, "Attributes");
+        if (attrs.size() != 1 || attrs[0]->name() != "vfe.hard_intervals.1" ||
+            !block->get_field_bool("VpiIsConstraintEnabled")) return false;
+        for (auto* op : lst(block, "Constraint_items")) {
+            if (op->object_type() != OT::Operation) return false;
+            auto operands = lst(op, "Operands");
+            if (operands.size() != 2 || operands[0]->object_type() != OT::RefObj ||
+                operands[1]->object_type() != OT::Constant ||
+                operands[1]->get_field_int("VpiSize") != 32) return false;
+            auto* field = scope->find_field(operands[0]->name());
+            if (!field || field->node->get_field_int("VpiRandType") != 2 ||
+                field->w == 0 || field->w > 32 ||
+                field != dynamic->find_field(operands[0]->name())) return false;
+            const auto text = operands[1]->get_field_string("VpiValue");
+            if (!text.starts_with("INT:")) return false;
+            int32_t n = 0;
+            const auto end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data() + 4, end, n);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || n < 0) return false;
+            const int64_t value = n;
+            const bool sign = field->node->get_field_bool("VpiSigned");
+            const int64_t limit = int64_t{1} << (field->w - (sign ? 1 : 0));
+            auto& domain = domains.try_emplace(field, RandDomain{sign ? -limit : 0, limit - 1, sign, {}}).first->second;
+            std::string cmp;
+            switch (op->get_field_int("VpiOpType")) {
+                case V::VpiEqOp:
+                    domain.lo = std::max(domain.lo, value);
+                    domain.hi = std::min(domain.hi, value);
+                    cmp = "=="; break;
+                case V::VpiLtOp: domain.hi = std::min(domain.hi, value - 1); cmp = "<"; break;
+                case V::VpiLeOp: domain.hi = std::min(domain.hi, value); cmp = "<="; break;
+                case V::VpiGtOp: domain.lo = std::max(domain.lo, value + 1); cmp = ">"; break;
+                case V::VpiGeOp: domain.lo = std::max(domain.lo, value); cmp = ">="; break;
+                default: return false;
+            }
+            domain.comparisons.push_back(cmp + std::to_string(value) + "LL");
+        }
+        return true;
+    }
+
     bool collect_domains(Cls* dynamic, Domains& domains) {
         std::unordered_set<std::string> names;
         for (auto* scope = dynamic; scope; scope = scope->base) {
             for (auto* block : lst(scope->node, "Constraints")) {
-                auto attrs = lst(block, "Attributes");
-                if (attrs.size() != 1 || attrs[0]->name() != "vfe.hard_intervals.1" ||
-                    !block->get_field_bool("VpiIsConstraintEnabled") ||
-                    !names.insert(block->name()).second) return false;
-                for (auto* op : lst(block, "Constraint_items")) {
-                    if (op->object_type() != OT::Operation) return false;
-                    auto operands = lst(op, "Operands");
-                    if (operands.size() != 2 || operands[0]->object_type() != OT::RefObj ||
-                        operands[1]->object_type() != OT::Constant ||
-                        operands[1]->get_field_int("VpiSize") != 32) return false;
-                    auto* field = scope->find_field(operands[0]->name());
-                    if (!field || field->node->get_field_int("VpiRandType") != 2 ||
-                        field->w == 0 || field->w > 32 ||
-                        field != dynamic->find_field(operands[0]->name())) return false;
-                    const auto text = operands[1]->get_field_string("VpiValue");
-                    if (!text.starts_with("INT:")) return false;
-                    int32_t n = 0;
-                    const auto end = text.data() + text.size();
-                    const auto parsed = std::from_chars(text.data() + 4, end, n);
-                    if (parsed.ec != std::errc{} || parsed.ptr != end || n < 0) return false;
-                    const int64_t value = n;
-                    const bool sign = field->node->get_field_bool("VpiSigned");
-                    const int64_t limit = int64_t{1} << (field->w - (sign ? 1 : 0));
-                    auto& domain = domains.try_emplace(field, RandDomain{sign ? -limit : 0, limit - 1, sign, {}}).first->second;
-                    std::string cmp;
-                    switch (op->get_field_int("VpiOpType")) {
-                        case V::VpiEqOp:
-                            domain.lo = std::max(domain.lo, value);
-                            domain.hi = std::min(domain.hi, value);
-                            cmp = "=="; break;
-                        case V::VpiLtOp: domain.hi = std::min(domain.hi, value - 1); cmp = "<"; break;
-                        case V::VpiLeOp: domain.hi = std::min(domain.hi, value); cmp = "<="; break;
-                        case V::VpiGtOp: domain.lo = std::max(domain.lo, value + 1); cmp = ">"; break;
-                        case V::VpiGeOp: domain.lo = std::max(domain.lo, value); cmp = ">="; break;
-                        default: return false;
-                    }
-                    domain.comparisons.push_back(cmp + std::to_string(value) + "LL");
-                }
+                if (!names.insert(block->name()).second || !collect_block(block, scope, dynamic, domains)) return false;
             }
         }
         return true;
@@ -143,11 +147,56 @@
                name == "set_randstate" || name == "rand_mode";
     }
 
+    // Compile one virtual draw per call site. The static receiver controls
+    // name visibility. Each possible dynamic class contributes its own
+    // inherited hard bounds, with no mutation of the ordinary draw plan.
+    std::unordered_map<Cls*, std::string> inline_draws_;
+    std::unordered_map<Cls*, std::unordered_map<Node*, std::string>> inline_methods_;
+    size_t inline_serial_ = 0;
+    std::string inline_random_call(Node* call, Cls* type, const std::string& receiver, Node* block) {
+        // Sizing and expression emission may visit the same call twice.
+        // Scope the cache to the concrete static specialization.
+        auto& methods = inline_methods_[type];
+        if (auto it = methods.find(block); it != methods.end()) return receiver + it->second + "()";
+        const auto method = "_inline_random_" + std::to_string(inline_serial_++);
+        for (auto& entry : classes_) {
+            auto* dynamic = entry.get();
+            if (!class_assignable(dynamic, type)) continue;
+            Domains domains;
+            if (auto found = random_domains_.find(dynamic); found != random_domains_.end())
+                domains = found->second;
+            for (auto* scope = dynamic; scope; scope = scope->base)
+                for (auto* f : scope->fields)
+                    if (dynamic->find_field(f->sv_name) != f) {
+                        unsupported(call, "shadowed fields in inline randomization");
+                        return "0ULL";
+                    }
+            if (block->object_type() != OT::Constraint || !collect_block(block, type, dynamic, domains)) {
+                unsupported(call, "inline constraint requires visible nonstatic rand integral fields up to 32 bits");
+                return "0ULL";
+            }
+            inline_draws_[dynamic] += "    virtual int " + method + "()" +
+                (dynamic == type ? "" : " override") + " {\n"
+                "      m_pre_randomize();\n"
+                "      const bool solved = [&]() -> bool {\n" + interval_draw(dynamic, domains) +
+                "      }();\n"
+                "      if (!solved) return 0;\n"
+                "      m_post_randomize();\n"
+                "      return 1;\n"
+                "    }\n";
+        }
+        methods.emplace(block, method);
+        return receiver + method + "()";
+    }
+
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {
         auto args = lst(call, "Tf_call_args");
         const auto name = call->name();
         if (!prepare_random(cls, call)) return "0ULL";
-        if (args.empty() && name == "randomize") return receiver + "_randomize()";
+        if (args.empty() && name == "randomize") {
+            if (auto* block = ref1(call, "With")) return inline_random_call(call, cls, receiver, block);
+            return receiver + "_randomize()";
+        }
         // Setter tasks cannot be used to fabricate a numeric result.
         const bool task = call->object_type() == OT::MethodTaskCall || call->object_type() == OT::TaskCall;
         if (!task && (name == "srandom" || name == "set_randstate" || name == "rand_mode")) {
@@ -199,6 +248,7 @@
       return 1;
     }
 )CPP";
+        if (auto it = inline_draws_.find(c); it != inline_draws_.end()) code += it->second;
         std::string draw, mode;
         if (c->base) {
             draw = "      " + c->base->cpp + "::_draw_fields();\n";

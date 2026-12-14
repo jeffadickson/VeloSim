@@ -587,3 +587,23 @@ views are unsupported. An invalid view that is never bound may escape
 validation. Tests cover two-state native execution. C# and Rust work is
 tracked on [frontend #24](https://github.com/jeffadickson/velosim-frontend/issues/24).
 See verification/m10/modport-alias.json for exact evidence.
+
+## Call-local object randomization
+
+VSIM-M10-QUAL-094 reuses the existing hard interval collector, standard
+uniform integer distribution and per-object random engine. No solver
+dependency is needed for independent comparisons against constants.
+VFE-M10-CONSTRAINT-040 attaches a complete block to the call. The backend
+resolves each field on the static receiver, checks for hiding, and copies
+the dynamic class domain before intersecting with the additional bounds.
+It emits a virtual method per distinct call and reachable class, cached
+across repeated emitter visits. Models without inline draws get no new
+randomization dispatch. Generated size grows with the product of call
+sites and derived classes. Measure this before expanding to large families.
+
+After pre_randomize the method checks feasibility and disabled fields.
+It samples into temporaries and evaluates each original comparison before
+publishing any field. Only success calls post_randomize. This does not
+roll back user side effects of pre_randomize. The normal draw method
+retains its original domains. A future coupled solver must preserve
+the same boundary between candidate selection, validation and publication.

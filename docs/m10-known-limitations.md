@@ -347,7 +347,12 @@ C# and Rust metadata parity remains open in frontend issue 23.
 Named hard blocks now support simple field comparisons against decimal
 0 through INT_MAX, joined by && or separate items. Constrained fields
 must be integral rand fields up to 32 bits. Overrides, soft constraints,
-inline blocks, coupled fields and constraint_mode remain unsupported.
+coupled fields and constraint_mode remain unsupported. Object inline
+blocks now accept the same hard interval subset with no explicit field
+or scope list. Excluded forms include local:: references, signed negative
+bounds, distributions, std::randomize and inline arithmetic. Use only
+the paired frontend and backend in verification/m10/inline-intervals.json.
+The earlier backend did not interpret constraints on method calls.
 
 ## Weighted statements
 

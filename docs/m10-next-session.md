@@ -1,5 +1,29 @@
 # Continue M10
 
+## Gate AG running on the pre-inline pair
+
+On Ubuntu-24.04 check /tmp/m10dev1212/python2238ag (launched 13:42:59 UTC
+on 2026-12-14). The staged compiler hash begins 103eb00a. Reconcile with
+AF as below, retaining the withheld checks. Do not overlap full campaigns.
+
+The independent current build count01/build now uses frontend 0079f4a
+and the call-local constraint implementation. Verify the complete hash
+8dcef18ea4fca1e4b974c3135485c45da3c5fab85090e519d62420da8438c621.
+See verification/m10/inline-intervals.json, count01/inline100 and
+inline100replay. After AG use a fresh v5.050 snapshot and stage the
+inline100replay/test_regress compiler, generated Python driver, backend,
+results and host for the next gate. Check every hash. Two new focused
+successes need full-run confirmation. Never credit retries.
+
+Prioritize the next family of constraints. 51 of 100 AF blocked driver
+sources in verification/m10/constraint-families-af.csv mention inside.
+Use typed sets and ranges with overlap elimination, unbiased sampling,
+disabled-field checks, failed-draw preservation and independent membership
+validation. Retain explicit rejection of unsupported terms. Keep metadata
+versioned and check all ports. Track the current C# and Rust gap on
+[frontend #25](https://github.com/jeffadickson/velosim-frontend/issues/25).
+
+
 ## Gate AG and major deck features
 
 AF is reconciled in verification/m10/python2238af.json. Its 923

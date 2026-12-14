@@ -631,3 +631,26 @@ The explicit trigger diagnostic appears in 32 focused drivers including
 t_array_event. All 32 previously failed, 31 during generation and
 t_wait_order in the driver. These are overlapping feature dependencies,
 not an estimate of how many would pass after named event support.
+
+## AF constrained randomization inventory
+
+Of the randomize and constraint driver logs, 59 first failed on class
+solving and 41 on inline lowering. See the per-driver
+[AF sample](../verification/m10/constraint-families-af.csv). Source
+paths come from the first diagnostic. The counts below are overlapping
+text matches, including comments or code outside constraint bodies.
+They are indicators for engineering prioritization, not projected gains.
+
+| Source feature | Matches | Example or next step |
+| --- | ---: | --- |
+| inside | 51 | Normalize constant sets and closed ranges to disjoint intervals before sampling |
+| foreach | 27 | Elaborate array sizes before iteration and preserve element identity |
+| .size | 14 | Separate size feasibility from allocation and publish on success |
+| dist | 8 | Keep per-item and per-range weighting distinct |
+| soft | 6 | Preserve priority and distinguish relaxation from inconsistent hard terms |
+| solve before on one line | 4 | Separate selection order from satisfaction |
+
+The first vertical slice reuses independent hard intervals at object
+call sites. It does not address all 41 inline drivers. A field compared
+to a changing argument, as in t_constraint_unsat, needs typed runtime
+operands and lexical resolution before extending the solver.

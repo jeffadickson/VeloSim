@@ -1194,3 +1194,16 @@ source changes. Trace VFE-M10-MODPORT-039 and cpp_codegen.cpp interface
 alias resolution to tests/native/modport_alias.cmake, modport_alias.sv
 and verification/m10/modport-alias.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-094
+STATUS: Draft
+TITLE: Intersect inline constraints with dynamic class bounds
+STATEMENT: >>>
+The two-state native backend shall apply supported call-local integral
+constraints using the static receiver field names and dynamic class
+constraints. It shall check frozen fields and candidate values, publish
+atomically on success, skip post_randomize on failure and leave subsequent
+draw plans unchanged. Trace VFE-M10-CONSTRAINT-040 to cpp_codegen_random.inc,
+object_random.cmake and verification/m10/inline-intervals.json.
+<<<

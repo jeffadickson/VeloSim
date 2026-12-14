@@ -77,8 +77,61 @@ function(reject name decl body pattern)
   endif()
 endfunction()
 set(plain "class C; rand byte x; endclass")
-reject(inline "${plain}" "c.randomize() with {x==1; x==2;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
-reject(inline_expr "${plain}" "if(c.randomize() with {x==1;}) $stop;" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+# An inline hard conjunction constrains only the current draw. This
+# exercises statement and expression calls through a base handle.
+file(WRITE "${root}/inline.sv" [=[
+class Base;
+  rand int x;
+  rand bit [3:0] y;
+  int posts, pres;
+  constraint floor_c {x >= 2;}
+  function void pre_randomize(); pres++; endfunction
+  function void post_randomize(); posts++; endfunction
+endclass
+class Derived extends Base;
+  constraint ceiling_c {x <= 5;}
+endclass
+module t;
+  Base p;
+  Derived d;
+  int i,seen;
+  initial begin
+    d=new; p=d; p.srandom(2238);
+    for(i=0;i<256;i++) begin
+      if(p.randomize() with {x>2 && x<=8; y==6;} != 1) $stop;
+      if(d.x<3 || d.x>5 || d.y!=6) $stop;
+      seen=seen | (1 << d.x);
+    end
+    if(seen!=56 || d.posts!=256) $stop;
+    p.randomize() with {x==4; y==7;};
+    if(d.x!=4 || d.y!=7 || d.posts!=257) $stop;
+    if(p.randomize() with {x==6;} != 0) $stop;
+    if(d.x!=4 || d.y!=7 || d.posts!=257) $stop;
+    p.y.rand_mode(0);
+    if(p.randomize() with {x==2; y==1;} != 0) $stop;
+    if(d.x!=4 || d.y!=7 || d.posts!=257) $stop;
+    if(p.randomize() with {x==2; y==7;} != 1) $stop;
+    if(d.x!=2 || d.y!=7 || d.posts!=258) $stop;
+    if(p.randomize() with {x==1; x==3;}) $stop;
+    if(d.x!=2 || d.posts!=258 || d.pres!=261) $stop;
+    d.y.rand_mode(1);
+    repeat(64) begin
+      if(p.randomize()!=1) $stop;
+      if(d.x<2 || d.x>5) $stop;
+      seen=seen | (1 << d.x);
+    end
+    if(seen!=60 || d.posts!=322 || d.pres!=325) $stop;
+    $display("inline %0d %0d %0d", seen, d.posts, d.pres);
+    $finish;
+  end
+endmodule
+]=])
+simulate(inline 0 "^inline 60 322 325\n$")
+reject(inline_mixed "${plain}" "c.randomize() with {x==1; x!=2;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(inline_expr "${plain}" "if(c.randomize() with {soft x==1;}) $stop;" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(inline_unknown "${plain}" "if(c.randomize() with {z==1;}) $stop;" "inline constraint requires visible")
+reject(inline_select "${plain}" "c.randomize(x) with {x==1;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(inline_method "class C; rand int x; function int randomize(); return 1; endfunction endclass" "c.randomize() with {x==1;};" "inline randomization requires a built-in object randomize call")
 reject(base "class P;rand byte x;constraint bad {x==1;x!=2;} endclass class C extends P; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(derived "${plain} class D extends C; constraint bad {x!=2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(cyclic "class C; randc byte x; endclass" "if(c.randomize()) $stop;" "rand integral")
