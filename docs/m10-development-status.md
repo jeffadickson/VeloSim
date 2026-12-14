@@ -588,3 +588,17 @@ ran and passed on this final build in 89 seconds.
 AJ predates array solving. Keep full-suite totals unchanged pending AK.
 The independent checks cover two-state behavior. Iterator expressions,
 existing associative keys, statistical quality and port parity remain open.
+
+## Gate AJ reconciled on 2026-12-14
+
+All 2,238 IDs and Python driver hashes matched AI. VeloSim 0ca3df1
+and frontend 93ee21c had 943 framework successes (885 simulated,
+58 without simulation), 1,294 failures and one skip in 2,915 seconds.
+t_queue_compare and t_randomize_complex_queue gained. t_reloop_local
+lost its prior success to a 90-second native compiler timeout. Keep
+the loss and all prior withholds. t_inside_dyn and t_inside_queue_elem
+changed from simulation failure to generation failure. See
+verification/m10/python2238aj.json and CSV.
+
+AK started 17:02 UTC with 57f127a and frontend 57c97d4 for the
+array constraints. Its compiler hash matches array-reductions.json.
