@@ -614,3 +614,18 @@ transaction checks and sparse signed cursor traversal. The initial
 object_random group passed on the map solver. Combined group, release
 build and follow-up driver replay are tracked separately in the
 handoff. AK remains on the earlier array pair.
+
+## Gate AK reconciled on 2026-12-14
+
+All 2,238 IDs and hashes matched AJ. In 2,481 seconds VeloSim 57f127a
+with frontend 57c97d4 produced 947 framework successes (889 simulated,
+58 without simulation), 1,290 failures and one skip. All four array
+gains reproduced with no losses. Three timeouts remain. See
+verification/m10/python2238ak.json and CSV. No automatic credit.
+
+The associative pair 7c0b502 and 05bf92f passed the combined object
+randomization group on the instrumented compiler. Release frontend
+150/150, nine-driver replay 8/9 in 81 seconds. Only
+t_constraint_assoc_arr_basic still failed generation. AL started
+17:52 UTC on that release, compiler SHA256
+e2c1507c564744b3835416bcc56bcb21fe2d526ca9b76533cd5a07304d9f1931.
