@@ -711,3 +711,11 @@ and 884 outstanding of 2,238. All remain unqualified pending review.
 AL is still the last reconciled gate. The 921 chapter rows collected
 so far out of 2,493 expected are separate frontend observations.
 Neither campaign should be restarted to apply deadlines.
+
+## 2026-12-14 — Chapter 18.17
+
+Frontend b91d890 and the 01d170d native library ran the six newly
+accepted original sequence models and two directed simulations in
+compatibility mode. All 16 upstream sequence fixtures agreed across
+the ports on elaboration exit status. See verification/m10/chapter18.json.
+The original 2,238-driver gate remains separate and unchanged.

@@ -37,30 +37,27 @@ verification/m10/packed-axes.json. The isolated sv112 build links an
 instrumented frontend with the 01d170d backend and passed 256 inputs.
 It is not a release. Build a separate release before promotion.
 
-In /tmp/m10dev1212/sv111 the original binaries (7e152d3) drive
-chapters/results.jsonl and extras/results.jsonl using the pinned
-sv-tests checkout and both UVM submodules. Check matrix.log and
-chapters/summary.json before restarting. The extra 197 fixtures
-completed on all ports. Await all 831 chapter cases per port.
-Review rejection reasons against raw logs by port. Do not treat
-negative rejections as diagnostic matches. The C# apphost hash alone
-does not identify its implementation. Also hash Vfe.dll and vfe-cs.dll.
-Use scripts/svtests/README.md with the three new sv112 CLIs for
-rechecks. Keep generated third-party projects separate.
+The sv111 baseline 7e152d3 completed all 831 chapters and 197 extras
+on all three ports. Declared timeouts changed mid-baseline. See
+verification/m10/chapter18.json for the 80 C++ positive rejections,
+the six 18.17 recoveries and their separate Vtop execution evidence.
 
-Prioritize repeated UVM class specialization and streaming problems,
-including uvm_reg_map.svh line 2160, and correlated associative keys.
-Check missing procedural net diagnostic in frontend issue 36.
-Record first-failure causes separately from test-body coverage.
+Frontend b91d890 and backend library 01d170d are instrumented in
+/tmp/m10dev1212/rand118. No release promotion or gate credit. Inspect
+rand116/chapter/results.jsonl (scalar-only intermediate C++ experiment
+using older managed and Rust ports) and rand118/chapter/results.jsonl
+(final candidate queued automatically after rand116/chapter/summary.json).
+Check logs and running processes before launching anything. Expect
+134 fixtures x 3 ports each. Preserve all outcomes, compare per ID and
+log mismatches. Do not replace the campaign with the 16 focused cases.
 
-Frontend 4a7bf29 includes timeout changes, first-error reporting and
-2d1c848 packed specialization. Check issue 37 for C# and Rust parity.
-See verification/m10/packed-identity.json for the six simulator checks.
-Check wall115/dependent.retry.exit and dependent.retry.log before
-starting another class run. The two successful packed112replay retries
-under wall115 are separate evidence only. Chapter limits changed
-during baseline collection. Split by recorded timeout policy and
-preserve the pre-fix binary identities.
+Prioritize UVM callback recursive class specialization, named event
+triggers and inline constraints. The remaining six 18.17 positives need
+production case, rand join, break/return and parameter passing. Parity
+issues [37](https://github.com/jeffadickson/velosim-frontend/issues/37)
+and [38](https://github.com/jeffadickson/velosim-frontend/issues/38)
+remain open. Both C# and Rust wrote zero resolved scalar step calls.
+Check procedural net diagnostics in issue 36.
 
 ## Gate AG and major deck features
 

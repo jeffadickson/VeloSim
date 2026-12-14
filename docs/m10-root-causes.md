@@ -790,3 +790,15 @@ The procedural wire negative is tracked in frontend issue 36.
 |Packed class argument collisions|One directed reproducer, six checks, upstream impact unknown|C++ key now preserves ordered bounds, rank, sign and state. Medium effort to port and verify in C# and Rust, issue 37.|
 |UVM class elaboration|uvm_agent_env.sv still rejected|Inspect uvm_resource_db.svh line 66 and recursion before attributing further failures to identity. High complexity.|
 |Native timeout or kill|2 of 8 packed replay drivers, both successful on isolated retry|Low implementation complexity. Compare fresh AN phase times under three workers. No semantic recovery credited.|
+
+## Chapter 18 baseline on 7e152d3
+
+|Positive C++ rejection group|Count|Evidence and disposition|
+|---|---:|---|
+|UVM dependencies|63|61 first report uvm_misc.svh:308. Scalar and packed keys remove repeated failures on 18.10. Callback recursion, named events and other UVM errors remain. High complexity.|
+|Standalone random sequences|12|Six original positives compiled and executed on b91d890. Six require additional production semantics. Medium to high complexity.|
+|Standalone inline calls|5|18.12.1 and 18.7 require scope randomization, lexical capture and explicit identifiers. High complexity.|
+
+Counts describe the first observable failure, not the number of
+constraints that a solver would need to handle. Preserve the 15
+chapter negatives and independently review their diagnostics.

@@ -1537,3 +1537,13 @@ The two packed112replay native timeouts both passed isolated wall115
 replay in 143 seconds. Native times of 62.836 and 74.065 seconds were
 below the previous 90-second limit, so the evidence cannot separate
 the effect of the deadline from changes in host load.
+
+## VSIM-M10-QUAL-108
+
+See verification/m10/chapter18.json for tool hashes and exact checks.
+Use scalar_identity.sv here and scripts/svtests/sequence_actions.sv
+in the frontend. Expect scalar identity 10 and sequence actions 10.
+Run the original chapter 18.17 decks with top named top and execute
+Vtop. Initial launches of Vt failed in the harness. Four corrected
+runs gave matching numerical output and two exercised conditional
+stops. No result establishes random distribution or general UVM parity.

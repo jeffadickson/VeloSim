@@ -1375,3 +1375,15 @@ timeout classification and first-run verdicts. Record the effective
 timeout per event. Trace velosim_backend.py to velosim_contracts.py
 test_busy_host_timeouts and verification/m10/busy-host.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-108
+STATUS: Draft
+TITLE: Exercise scalar specialization and finite production execution
+STATEMENT: >>>
+Verify static method identity on the ten calls in
+verification/m10/scalar_identity.sv and the computed value of the
+frontend sequence_actions.sv fixture under single-thread compatibility
+mode. Retain unsupported constructs as failures. Trace VFE-M10-RS-001
+and VFE-M10-CLASS-SCALAR-001 to verification/m10/chapter18.json.
+<<<
