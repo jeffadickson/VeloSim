@@ -668,3 +668,21 @@ The queue variant fails resolving sc_inst2 in a constructor assigning
 a queue of class handles. Investigate typed queue assignment and handle
 identity alongside the 32 foreach or size source matches. These counts
 overlap, include checker code and do not predict additional passes.
+
+## Sequence investigation of Gate AH
+
+| Defect | Observed drivers | Dependency and solution | Effort | Evidence |
+| --- | ---: | --- | --- | --- |
+| Lost singleton unpacked operation | 1 (t_randomize_complex_queue) | Preserve outer operation and operand ownership | Small | Frontend 93ee21c, graph round-trip |
+| Skipped queue declaration patterns | 1 (same driver) | Share typed staging for construction and assignment | Medium | sequence_declaration.sv |
+| Queue comparison reduced to two zero constants | 1 (t_queue_compare) | Resolve sequence domains before scalar emission | Medium | sequence_equal.sv |
+| Constraint array shape and indexed terms | 32 source candidates | Resolve sizes and indices before element domains | Large | Open, not a forecast |
+
+The last row comes from the 100 AF constraint blockers. Select rows with
+foreach or size_call. Of those, 12 distinct source files match the
+declaration expression `^\s*rand .*\[\$?\]`. This includes nested arrays
+and handles. t_randomize_queue_size_element needs a dependent size,
+per-element range checks, first/last restrictions and relations across
+elements. A resize-only implementation would leave required checks unsolved.
+Keep complete-block rejection until candidate storage, disabled fields
+and independent postconditions cover the implemented conjunction.

@@ -2788,9 +2788,31 @@ protected:
 
     // Physical storage starts at the numeric low bound. Array equality pairs
     // elements by declaration position even when bounds and directions differ.
-    std::string fixed_comparison(Node* n, Node* lhs, Node* rhs, bool four, bool valid, bool ne, bool exact) {
+    std::string positional_comparison(Node* n, Node* lhs, Node* rhs, bool four, bool valid, bool ne, bool exact) {
         Arr* a = resolve_arr_expr(lhs);
         Arr* b = resolve_arr_expr(rhs);
+        // Sequences compare by length and position. Handle equality is
+        // pointer identity. Never let a whole sequence reach scalar lowering.
+        const auto sequence = [](const Arr* x) { return x && (x->akind == 1 || x->akind == 2); };
+        if (sequence(a) || sequence(b)) {
+            if (four || !valid || !sequence(a) || !sequence(b) ||
+                !a->axes.empty() || !b->axes.empty() || a->elem_cls != b->elem_cls ||
+                a->elem_is_str != b->elem_is_str ||
+                (!a->elem_cls && !a->elem_is_str &&
+                 (a->ew != b->ew || a->esgn != b->esgn || a->ew > 64))) {
+                unsupported(n, "unsupported or incompatible sequence comparison");
+                return four ? "vsim_rt::lv_x1()" : "0ULL";
+            }
+            if (cur_rw_) {
+                cur_rw_->reads.insert(a->id);
+                cur_rw_->reads.insert(b->id);
+            }
+            // Bind each operand once. Four iterators allow deque/vector
+            // comparisons and reject equal prefixes of unequal lengths.
+            return std::string("static_cast<uint64_t>(") + (ne ? "!" : "") +
+                   "([](const auto& _a, const auto& _b){ return std::equal(_a.begin(), _a.end(), "
+                   "_b.begin(), _b.end()); })(" + arr_expr_cpp(lhs) + ", " + arr_expr_cpp(rhs) + "))";
+        }
         if ((!a || a->akind) && (!b || b->akind)) return {};
         auto supported = [](const Arr* x) {
             if (!x || x->akind || x->elem_cls || x->elem_is_str || x->depth <= 0 || x->ew > 64) return false;
@@ -4846,7 +4868,7 @@ protected:
             case V::VpiGeOp:
             case V::VpiLtOp:
             case V::VpiLeOp: {
-                if (auto comparison = fixed_comparison(n, op(0), op(1), false,
+                if (auto comparison = positional_comparison(n, op(0), op(1), false,
                         t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())
@@ -5274,6 +5296,52 @@ protected:
         return true;
     }
 
+    // Share typed staging between declaration and assignment. Build the
+    // replacement first so a self-splice still sees the entire source.
+    bool emit_sequence_pattern(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+        // `d = '{1, 2, 3}` / `q = {1, 2, 3}` on dynamic arrays and queues: rebuild from the operand list
+        if ((la->akind == 1 || la->akind == 2) && rhs && rhs->object_type() == OT::Operation &&
+            (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+            auto ops = lst(rhs, "Operands");
+            bool plain = true;
+            for (Node* op : ops) if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) plain = false;
+            if (plain) {
+                o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
+                for (Node* op : ops) {
+                    // Unpacked concatenation splices a sequence, even when empty.
+                    // Keep the destination intact until all aliased reads finish.
+                    if (rhs->get_field_int("VpiOpType") == V::VpiConcatOp) {
+                        if (Arr* src = resolve_arr_expr(op)) {
+                            if ((src->akind != 1 && src->akind != 2) ||
+                                src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
+                                src->ew != la->ew || src->esgn != la->esgn) {
+                                unsupported(op, "unsupported unpacked concatenation domain");
+                            } else {
+                                if (cur_rw_) cur_rw_->reads.insert(src->id);
+                                o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
+                                     "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
+                            }
+                            continue;
+                        }
+                    }
+                    std::string ev;
+                    if (la->elem_is_str) ev = gen_str_expr(op);
+                    else if (la->elem_cls) ev = gen_cls_expr(op, la->elem_cls);
+                    else {
+                        SW rs = self(op);
+                        uint32_t W = std::max(la->ew, rs.w);
+                        std::string v = fit(gen(op, W, rs.s), W, false, la->ew);
+                        ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                    }
+                    o += I + "  _nv.push_back(" + ev + ");\n";
+                }
+                o += I + "  " + ac + " = std::move(_nv); }\n";
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool emit_map_value(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
         if (la->akind == 3 && rhs && rhs->object_type() == OT::FuncCall && rhs->name().rfind("__", 0) != 0) {
             Fn* callee = resolve_fn(rhs);
@@ -5521,46 +5589,9 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
-                // `d = '{1, 2, 3}` / `q = {1, 2, 3}` on dynamic arrays and queues: rebuild from the operand list
-                if ((la->akind == 1 || la->akind == 2) && rhs && rhs->object_type() == OT::Operation &&
-                    (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
-                    auto ops = lst(rhs, "Operands");
-                    bool plain = true;
-                    for (Node* op : ops) if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) plain = false;
-                    if (plain) {
-                        o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
-                        for (Node* op : ops) {
-                            // Unpacked concatenation splices a sequence, even when empty.
-                            // Keep the destination intact until all aliased reads finish.
-                            if (rhs->get_field_int("VpiOpType") == V::VpiConcatOp) {
-                                if (Arr* src = resolve_arr_expr(op)) {
-                                    if ((src->akind != 1 && src->akind != 2) ||
-                                        src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
-                                        src->ew != la->ew || src->esgn != la->esgn) {
-                                        unsupported(op, "unsupported unpacked concatenation domain");
-                                    } else {
-                                        if (cur_rw_) cur_rw_->reads.insert(src->id);
-                                        o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
-                                             "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
-                                    }
-                                    continue;
-                                }
-                            }
-                            std::string ev;
-                            if (la->elem_is_str) ev = gen_str_expr(op);
-                            else if (la->elem_cls) ev = gen_cls_expr(op, la->elem_cls);
-                            else {
-                                SW rs = self(op);
-                                uint32_t W = std::max(la->ew, rs.w);
-                                std::string v = fit(gen(op, W, rs.s), W, false, la->ew);
-                                ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
-                            }
-                            o += I + "  _nv.push_back(" + ev + ");\n";
-                        }
-                        o += I + "  " + ac + " = std::move(_nv); }\n";
-                        cur_scope_ = save;
-                        return;
-                    }
+                if (emit_sequence_pattern(la, rhs, ac, o, I)) {
+                    cur_scope_ = save;
+                    return;
                 }
             } else {
                 if (emit_array_call(la, rhs, ac, o, I)) {
@@ -8833,33 +8864,27 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 continue;
             }
             if (la->akind != 3 && emit_array_call(la, rhs, acc_arr(la), o, "    ")) continue;
+            if (la->akind == 1 || la->akind == 2) {
+                Node* saved = cur_scope_;
+                cur_scope_ = scope;
+                const bool emitted = emit_sequence_pattern(la, rhs, acc_arr(la), o, "    ");
+                cur_scope_ = saved;
+                if (emitted) continue;
+                if (rhs && rhs->object_type() == OT::Operation) {
+                    unsupported(rhs, "unsupported sequence initializer");
+                    continue;
+                }
+            }
             if (!rhs || la->elem_is_str || la->elem_cls) continue;
             const std::string ac = acc_arr(la);
             if (la->akind != 0) {
-                const bool is_pat = rhs->object_type() == OT::Operation && (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp);
-                if (!is_pat && !resolve_arr_expr(rhs) && rhs->object_type() != OT::FuncCall) {
+                if (!resolve_arr_expr(rhs) && rhs->object_type() != OT::FuncCall) {
                     // single-element '{x} / {x} (collapsed by the frontend)
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
                     o += "    " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
                     continue;
-                }
-                if (rhs->object_type() == OT::Operation &&
-                    (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
-                    auto ops = lst(rhs, "Operands");
-                    bool plain = true;
-                    for (Node* op : ops) if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) plain = false;
-                    if (plain) {
-                        o += std::string("    {\n");
-                        for (Node* op : ops) {
-                            SW rs = self(op);
-                            uint32_t W = std::max(la->ew, rs.w);
-                            std::string v = fit(gen(op, W, rs.s), W, false, la->ew);
-                            o += "      " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
-                        }
-                        o += "    }\n";
-                    }
                 }
                 continue;
             }

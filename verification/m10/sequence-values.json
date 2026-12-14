@@ -1,0 +1,224 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-097"
+  ],
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "base": "9d2b13e298a64c884a29cdd7241b9e3e14f1215a",
+  "frontend": "93ee21cf3604c38f3b3e20e70ca78a7861221678",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "hashes": {
+    "cpp_codegen.cpp": "21b2737fd590fd3b8d7462b6823d41c084495609515c0939e237b306689bfcd0",
+    "cpp_codegen_4state.inc": "43c6c73f97c205f15fc1dced97aaf92b496a7fa13af6cb66753e2fa55b397b84"
+  },
+  "red": "Prior release compare.sv line 15 and init.sv line 12 stopped. Generated t_queue_compare had 0ULL == 0ULL. t_randomize_complex_queue reached null dereference at line 43 after frontend change.",
+  "instrumented": "compared 64, init 45 two 2. Recurrence seed 2238, lengths 0..8. Incompatible element type, scalar, ordering, four-state and nested comparisons all rejected with VSIM_UNSUPPORTED and no Vt.h.",
+  "mutations": "Prefix-only equality, always-equal and removed handle initialization stopped at lines 15, 15 and 12 respectively.",
+  "coverage": {
+    "scope": "LLVM 19 final instrumented compiler on two positive and five rejected directed cases only, line and branch percentages",
+    "cpp_codegen.cpp": [
+      28.47,
+      18.44
+    ],
+    "cpp_codegen_4state.inc": [
+      15.98,
+      17.71
+    ]
+  },
+  "strictdoc": "HTML export passed",
+  "limitations": "Four-state sequence equality is explicitly unsupported. No solver, distribution or full gate claims. Sequence grammar fuzzer was frontend only. No backend fuzz or sanitizers in this checkpoint.",
+  "replay": "WSL bash from workspace, r=/tmp/m10dev1212 with count01 release for singleton-sequence.json, v5.050, tools2238 and AH. Start fresh eq103. cg103 was the intermediate comparison-only build. For final evidence run red103 and ri103 before final103. sync103 copies tests before tests103. Release tests run only the named CTests and extracted pattern checks.",
+  "commands": {
+    "red103": [
+      "test -d \"$r/count01\";cd \"$r/count01\";test ! -e eq103;mkdir eq103;cd eq103;cat >compare.sv <<'SV'",
+      "// Compare lengths, order, string contents and class identity independently.",
+      "class Item;",
+      "  int x;",
+      "endclass",
+      "module t;",
+      "  int a[$], b[$], d[], e[];",
+      "  int i, j, x;",
+      "  string s[$], u[$];",
+      "  Item p, r;",
+      "  Item h[$], k[$];",
+      "  initial begin",
+      "    if (a != b || d !== e) $stop;",
+      "    a = {1,2};",
+      "    b = {1};",
+      "    if (a == b || a === b) $stop;",
+      "    d = {a};",
+      "    e = {2,1};",
+      "    if (d == e || d !== a) $stop;",
+      "    s = {\"ab\",\"c\"};",
+      "    u = {\"a\",\"bc\"};",
+      "    if (s == u) $stop;",
+      "    u = s;",
+      "    if (s !== u) $stop;",
+      "    p = new;",
+      "    r = new;",
+      "    h = {p};",
+      "    k = {r};",
+      "    if (h == k) $stop;",
+      "    k = {p};",
+      "    if (h != k) $stop;",
+      "    x = 2238;",
+      "    for (i=0; i<64; i++) begin",
+      "      a = {};",
+      "      for (j=0; j<i%9; j++) begin",
+      "        x = (109*x + 89) & 65535;",
+      "        a.push_back(x);",
+      "      end",
+      "      b = a;",
+      "      if (b != a || b !== a) $stop;",
+      "      if (b.size()) b[0] = b[0] ^ 1;",
+      "      else b.push_back(0);",
+      "      if (b == a || b === a) $stop;",
+      "    end",
+      "    $display(\"compared %0d\",i);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "ulimit -c 0;timeout 120 ../build/bin/velosim_cc --binary --verilator-compat --top t --Mdir old compare.sv >old.log 2>&1 || { head -8 old.log;exit 1; };rc=0;timeout 10 old/Vt >red.log 2>&1 || rc=$?;head -3 red.log;echo \"before rc=$rc\";test \"$rc\" = 1"
+    ],
+    "ri103": [
+      "test -d \"$r/count01/eq103\";cd \"$r/count01/eq103\";cat >init.sv <<'SV'",
+      "class C;",
+      "  int x;",
+      "endclass",
+      "module t;",
+      "  C obj = new;",
+      "  C handles[$] = {obj};",
+      "  int q[$] = {1,2};",
+      "  int d[] = {q};",
+      "  string words[$] = {\"one\",\"two\"};",
+      "  initial begin",
+      "    obj.x = 45;",
+      "    if (handles.size()!=1 || handles[0].x!=45) $stop;",
+      "    if (d.size()!=2 || d[1]!=2 || words.size()!=2 || words[1]!=\"two\") $stop;",
+      "    $display(\"init %0d %s %0d\",handles[0].x,words[1],d[1]);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "ulimit -c 0;timeout 120 ../build/bin/velosim_cc --binary --verilator-compat --top t --Mdir oldinit init.sv >oldinit.log 2>&1 || { head -8 oldinit.log;exit 1; };rc=0;timeout 10 oldinit/Vt >redinit.log 2>&1 || rc=$?;head -3 redinit.log;echo \"before rc=$rc\";test \"$rc\" = 1"
+    ],
+    "final103": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/eq103\";cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,cpp_codegen_random.inc,cpp_codegen_4state.inc} \"$r/count01/eq103/\";cd \"$r/count01/eq103\";test -d ../src/native/compiler;test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1 -I../src/native/compiler -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;export LLVM_PROFILE_FILE=both-%p.profraw;timeout 150 ./cc --binary --verilator-compat --top t --Mdir both compare.sv >both.log 2>&1 || { head -15 both.log;exit 1; };timeout 10 both/Vt;timeout 150 ./cc --binary --verilator-compat --top t --Mdir init init.sv >init.log 2>&1 || { head -10 init.log;exit 1; };timeout 10 init/Vt;sha256sum cpp_codegen.cpp cpp_codegen_4state.inc"
+    ],
+    "neg103": [
+      "test -d \"$r/count01/eq103\";cd \"$r/count01/eq103\";export LLVM_PROFILE_FILE=neg-%p.profraw",
+      "for mode in mismatch scalar order four nested;do",
+      "flags=(--verilator-compat)",
+      "case \"$mode\" in",
+      "mismatch) expr='int a[$]; string b[]; initial if(a == b) $stop;';;",
+      "scalar) expr='int a[$]; initial if(a != 0) $stop;';;",
+      "order) expr='int a[$], b[$]; initial if(a < b) $stop;';;",
+      "four) flags=(--4state);expr='int a[$], b[$]; initial if(a == b) $stop;';;",
+      "nested) expr='int a[$][$], b[$][$]; initial if(a === b) $stop;';;",
+      "esac",
+      "printf \"module t; %s endmodule\\n\" \"$expr\" >\"$mode.sv\"",
+      "rc=0;timeout 15 ./cc --cc \"${flags[@]}\" --top t --Mdir \"$mode\" \"$mode.sv\" >\"$mode.log\" 2>&1 || rc=$?;echo \"$mode rc=$rc $(head -1 \"$mode.log\")\";test \"$rc\" = 1;test ! -e \"$mode/Vt.h\";done",
+      "llvm-profdata-19 merge -sparse both-*.profraw neg-*.profraw -o eq.profdata;llvm-cov-19 report ./cc -instr-profile=eq.profdata \"$PWD/cpp_codegen.cpp\" \"$PWD/cpp_codegen_4state.inc\"|tail -5;llvm-cov-19 report ./cc -show-functions -instr-profile=eq.profdata \"$PWD/cpp_codegen.cpp\"|grep -E 'positional_comparison|emit_sequence_pattern'|cut -c1-92,260-"
+    ],
+    "mut103": [
+      "test -d \"$r/count01/eq103/both\";cd \"$r/count01/eq103\";for m in prefix scalar_compare skip_init;do test ! -e \"$m\";mkdir \"$m\";src=both",
+      "case \"$m\" in",
+      "prefix) sed 's/return std::equal(_a.begin(), _a.end(), _b.begin(), _b.end());/return std::equal(_a.begin(), _a.begin()+std::min(_a.size(),_b.size()), _b.begin());/' both/Vt.h >\"$m/Vt.h\";;",
+      "scalar_compare) sed 's/return std::equal(_a.begin(), _a.end(), _b.begin(), _b.end());/return true;/' both/Vt.h >\"$m/Vt.h\";;",
+      "skip_init) src=init;sed 's/\\(a[0-9]*_handles\\) = std::move(_nv);/\\1.clear();/' init/Vt.h >\"$m/Vt.h\";;",
+      "esac",
+      "cp \"$src/Vt__main.cpp\" \"$m/\"",
+      "if cmp -s \"$src/Vt.h\" \"$m/Vt.h\";then exit 1;fi",
+      "timeout 90 clang++-19 -std=c++20 -O0 -pthread -I\"$m\" -I\"$src\" \"$m/Vt__main.cpp\" -o \"$m/changed\" >\"$m/build.log\" 2>&1 || { head -6 \"$m/build.log\";exit 1; }",
+      "rc=0;timeout 5 \"$m/changed\" >\"$m/log\" 2>&1 || rc=$?;head -1 \"$m/log\";echo \"$m rc=$rc\";test \"$rc\" = 1;grep -q 'Verilog \\$stop' \"$m/log\";done"
+    ],
+    "sync103": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/{patterns.cmake,sequence_equal.sv,sequence_declaration.sv} \"$r/count01/src/tests/native/\""
+    ],
+    "release103": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/eq103\"",
+      "cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,cpp_codegen_4state.inc} \"$r/count01/src/native/compiler/\"",
+      "cd \"$r/count01\";cmake --build build -j 1 --target velosim_cc velosim_compiler_tests >eq103/release.log 2>&1 || { tail -12 eq103/release.log;exit 1; };sha256sum build/bin/velosim_cc"
+    ],
+    "sd103": [
+      "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/count01/eq103\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/count01/eq103/\";cd \"$r/count01/eq103\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-eq103-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'VSIM-M10-QUAL-097' \"$r/sdoc-eq103-$i\"|head -1;done"
+    ],
+    "tests103": [
+      "test -d \"$r/count01/eq103\";cd \"$r/count01\";ctest --test-dir build -j 1 -R '^compiler_(codegen|nested_sequences)$' --output-on-failure >eq103/ctest.log 2>&1 || { tail -12 eq103/ctest.log;exit 1; };tail -7 eq103/ctest.log",
+      "test -d src/tests/native;cd src/tests/native;test ! -e seq103subset.cmake;{ head -4 patterns.cmake;sed -n '/^function(check_index_model/,/^endfunction()/p; /^# VSIM-M10-QUAL-096/,$p' patterns.cmake; } >seq103subset.cmake;cmake -DCC_MODEL=\"$r/count01/build/bin/velosim_cc\" -DOUT=\"$r/count01/eq103\" -P seq103subset.cmake >../../../eq103/patterns.log 2>&1 || { tail -12 ../../../eq103/patterns.log;exit 1; };tail -5 ../../../eq103/patterns.log"
+    ],
+    "rep103": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/eq103replay\";cp -a \"$r/v5.050\" \"$r/eq103replay\"",
+      "cd \"$r/eq103replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ah/drivers.csv |sort -u >../all",
+      "grep -E '^t_(queue_compare|queue_init|queue_concat_assign|dynarray_concat|unpacked_concat|randomize_complex_queue|array_compare)$' ../all >../ids",
+      "grep -q '^t_randomize_complex_queue$' ../ids",
+      "wc -l ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 1 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ah/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "drop103": [
+      "test -d \"$r/eq103replay/test_regress\";cd \"$r/eq103replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/eq103/driver-mutants\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.events[-1].phase==\"simulate\" and .events[-1].status==0)|.id' obj_velosim/{t_randomize_complex_queue,t_queue_compare}/velosim.json |xargs -n1 -P1 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "if test \"$id\" = t_queue_compare;then",
+      "sed \"s/return std::equal(_a.begin(), _a.end(), _b.begin(), _b.end());/return true;/\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "else sed \"/_next_f_field.* & 0x/s/= static_cast<.*;/= 0;/\" \"$src/Vt.h\" >\"$dst/Vt.h\";fi",
+      "if cmp -s \"$src/Vt.h\" \"$dst/Vt.h\";then exit 1;fi",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if test \"$rc\" = 1 && grep -Fq \"Verilog \\$stop\" \"$dst/log\";then echo \"$id killed\";elif test \"$rc\" = 0;then echo \"$id exit0\";else echo \"$id status $rc\";fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "full103": [
+      "test -d \"$r/count01/eq103\";cd \"$r/count01\";test ! -e eq103/full-patterns.log;sha256sum build/bin/velosim_cc;timeout -k 10 900 ctest --test-dir build -j 1 -R '^compiler_patterns$' --output-on-failure >eq103/full-patterns.log 2>&1 || { tail -14 eq103/full-patterns.log;exit 1; };tail -7 eq103/full-patterns.log"
+    ]
+  },
+  "compilerSha256": "63a3d7116a2ff184adde964ebc92c3991d196187c7ac7c240413e1f27cafa627",
+  "release": "compiler_codegen and compiler_nested_sequences passed (14.03 seconds). Extracted QUAL-096 and QUAL-097 CMake checks passed. Full compiler_patterns launched separately. Existing unused variable warning at cpp_codegen.cpp:4630.",
+  "focused": {
+    "seconds": 71,
+    "matchingAHHashes": 7,
+    "simulatedSuccess": [
+      "t_array_compare",
+      "t_dynarray_concat",
+      "t_queue_compare",
+      "t_queue_concat_assign",
+      "t_queue_init",
+      "t_randomize_complex_queue"
+    ],
+    "generationFailure": "t_unpacked_concat, fixed array pattern length mismatch and unresolved select bases",
+    "gainsAgainstAH": [
+      "t_queue_compare",
+      "t_randomize_complex_queue"
+    ],
+    "lossesAgainstAH": [],
+    "mutations": "Constant equal stopped at t_queue_compare.v:31. Illegal zero draw stopped at t_randomize_complex_queue.v:49.",
+    "qualified": 0
+  }
+}

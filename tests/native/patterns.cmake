@@ -319,3 +319,23 @@ if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*singleton_bad.sv:4
     OR EXISTS "${root}/singleton_bad/Vt.h")
   message(FATAL_ERROR "Expected singleton domain rejection, received ${rc} [${err}]")
 endif()
+
+# VSIM-M10-QUAL-097. A scalar fallback compares two fabricated zeros.
+check_index_model(sequence_equal "compared 64\n" --verilator-compat)
+check_index_model(sequence_declaration "init 45 two 2\n" --verilator-compat)
+
+function(reject_sequence_comparison name body mode)
+  file(WRITE "${root}/${name}.sv" "module t; ${body} endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc "${mode}" --top t
+    --Mdir "${root}/${name}" "${root}/${name}.sv"
+    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:1:[0-9]+ unsupported or incompatible sequence comparison"
+      OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "Expected ${name} rejection, received ${rc} [${err}]")
+  endif()
+endfunction()
+reject_sequence_comparison(mismatch "int a[$]; string b[]; initial if(a == b) $stop;" --verilator-compat)
+reject_sequence_comparison(scalar "int a[$]; initial if(a != 0) $stop;" --verilator-compat)
+reject_sequence_comparison(order "int a[$], b[$]; initial if(a < b) $stop;" --verilator-compat)
+reject_sequence_comparison(four "int a[$], b[$]; initial if(a == b) $stop;" --4state)
+reject_sequence_comparison(nested "int a[$][$], b[$][$]; initial if(a === b) $stop;" --verilator-compat)

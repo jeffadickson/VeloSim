@@ -1234,3 +1234,17 @@ Incompatible element domains shall be diagnosed before publication.
 Trace VFE-M10-CONSTRAINT-042 through cpp_codegen.cpp to patterns.cmake,
 singleton_sequence.sv and verification/m10/singleton-sequence.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-097
+STATUS: Draft
+TITLE: Compare sequences and apply typed declaration patterns
+STATEMENT: >>>
+Two-state queue and dynamic array comparisons of supported compatible
+element types shall compare length, position and value, including
+class handle identity. Unsupported comparison domains shall fail before
+model publication. Supported model declaration patterns shall use the
+same staging as procedural assignments. Trace cpp_codegen.cpp and
+cpp_codegen_4state.inc through patterns.cmake, sequence_equal.sv and
+sequence_declaration.sv to verification/m10/sequence-values.json.
+<<<

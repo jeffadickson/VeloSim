@@ -1,29 +1,38 @@
 # Continue M10
 
-## Gate AH is the pre-membership baseline
+## Gate AI running on the pre-sequence pair
 
-Gate AG completed with 934 framework successes (876 simulated, 58 without
-simulation), 1,303 failures and one skip. All 2,238 driver hashes matched
-AF. Retain the withholds in the AG evidence, including ignored -fno-inline.
+Gate AH reconciled at a2ebf60. Of 2,238 original v5.050 drivers, 936
+framework successes include 878 simulated and 58 without simulation.
+1,301 failures and one skip. Two inline constraint gains, no raw losses.
+Carry forward earlier withholds. Do not count marker output or retries.
 
-In Ubuntu-24.04 check /tmp/m10dev1212/python2238ah against AG on every ID
-and driver hash. AH uses a969ed9 and frontend 0079f4a, compiler SHA256
-8dcef18ea4fca1e4b974c3135485c45da3c5fab85090e519d62420da8438c621.
-It includes inline comparisons and predates membership sets. Preserve the
-original scripts, skip, failures and retries separately. No overlapping gates.
+In Ubuntu-24.04 check /tmp/m10dev1212/python2238ai against AH on every ID
+and driver hash. AI launched 15:44 UTC on Dec 14 with 27e5c86 and f56f1ee,
+compiler d5fc7218b31649ebc8959b6c27df0029d68d25128ea406093792aa87e3c2c772.
+AI includes constant membership sets and predates the sequence fixes.
 
-After AH stage a fresh v5.050 copy with the sets101replay/test_regress
-compiler, generated Python driver, backend, results and host. Check the
-compiler against count01/build/bin/velosim_cc and the SHA256 in
-verification/m10/constant-membership.json. Keep the two-state gate separate
-from four-state verification. Track C# and Rust parity on frontend #25 and #26.
+After AI stage a fresh v5.050 copy with the eq103replay/test_regress
+compiler, generated Python driver, backend, results and host for AJ.
+Check the compiler against count01/build/bin/velosim_cc and SHA256
+63a3d7116a2ff184adde964ebc92c3991d196187c7ac7c240413e1f27cafa627.
+See verification/m10/singleton-sequence.json and sequence-values.json.
+Use frontend 93ee21c. Track C# and Rust parity on frontend #25–27.
+Never overlap full campaigns. Keep the two-state gate separate from
+four-state qualification. Check count01/eq103/full-patterns.log for
+the complete compiler_patterns CTest launched after the focused checks.
+The two focused gains vs AH, t_randomize_complex_queue and t_queue_compare,
+both detected mutations. Confirm them in AJ. t_unpacked_concat still fails
+on fixed-array splicing and slice assignments.
 
-Next investigate array constraints. The AF source inventory contains 32
-distinct drivers with foreach or size calls, some in checkers only. Start
-with t_randomize_queue_size_element. Trace queue and dynamic-array sizes,
-element restrictions, shared scalar bounds, disabled fields and candidate
-publication together. Distinguish associative existing keys from resize.
-Keep unsupported dependent expressions diagnostic until modeled and checked.
+Continue array constraints from docs/m10-root-causes.md. Of 32 AF
+constraint candidates mentioning foreach or size calls, 12 files declare
+rand variable-length sequences by the documented search. Trace
+t_randomize_queue_size_element from frontend through simulation.
+The current frontend retains opaque unsupported terms. The backend
+uses scalar Sig domains and explicitly rejects randomized Arr fields.
+Model sizes and element domains together before committing candidate
+storage. Preserve object identity and reject partial conjunctions.
 
 
 ## Gate AG and major deck features

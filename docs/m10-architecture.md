@@ -624,3 +624,20 @@ Disabled fields must already satisfy the constraints. The emitted model
 checks each candidate against the original unmerged sets and comparisons
 before writing any draw. Empty intersections fail. Unsupported predicates
 must block lowering of the whole conjunction.
+
+## Typed sequence values (VSIM-M10-QUAL-096 and 097)
+
+C++ frontend 93ee21c retains the outer operation for an unpacked
+concatenation with one operand. The distinction matters for {x}, which
+can construct a single handle element, and {q}, which can splice zero
+or many existing elements. The compiler uses emit_sequence_pattern to
+stage both model declaration patterns and subsequent assignments. The
+temporary preserves aliased reads and shared handles until publication.
+
+positional_comparison handles resolved fixed arrays and sequences before
+scalar expression emission. The fixed-array path retains declared
+direction and four-state handling. Supported two-state deque and vector
+operands bind once and use the four-iterator std::equal overload.
+This compares lengths, order and element values without copying either
+container. Shared pointers compare by identity. Incompatible domains
+and four-state sequence comparisons issue an unsupported diagnostic.

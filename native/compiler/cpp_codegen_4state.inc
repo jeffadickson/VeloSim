@@ -313,7 +313,7 @@ private:
             }
             case V::VpiEqOp: case V::VpiNeqOp: case V::VpiCaseEqOp: case V::VpiCaseNeqOp: case V::VpiWildEqOp: case V::VpiWildNeqOp:
             case V::VpiGtOp: case V::VpiGeOp: case V::VpiLtOp: case V::VpiLeOp: {
-                if (auto comparison = fixed_comparison(n, op(0), op(1), true,
+                if (auto comparison = positional_comparison(n, op(0), op(1), true,
                         t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())

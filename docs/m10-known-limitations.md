@@ -435,3 +435,8 @@ the C++ frontend. [Frontend #27](https://github.com/jeffadickson/velosim-fronten
 tracks C# and Rust. The first replay exposed a second failure, skipped
 declaration initialization of class queues, in t_randomize_complex_queue.
 See verification/m10/singleton-sequence.json.
+
+The subsequent VSIM-M10-QUAL-097 change handles the declaration
+patterns in this driver. It does not establish support for arbitrary
+initializer expressions, fixed-array splices, nested sequence equality,
+or four-state queue comparisons. See verification/m10/sequence-values.json.
