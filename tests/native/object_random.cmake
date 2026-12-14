@@ -79,8 +79,8 @@ endfunction()
 set(plain "class C; rand byte x; endclass")
 reject(inline "${plain}" "c.randomize() with {x==1; x==2;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(inline_expr "${plain}" "if(c.randomize() with {x==1;}) $stop;" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
-reject(base "class P;rand byte x;constraint bad {x==1;x==2;} endclass class C extends P; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
-reject(derived "${plain} class D extends C; constraint bad {x==2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(base "class P;rand byte x;constraint bad {x==1;x!=2;} endclass class C extends P; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(derived "${plain} class D extends C; constraint bad {x!=2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(cyclic "class C; randc byte x; endclass" "if(c.randomize()) $stop;" "rand integral")
 reject(selection "${plain}" "if(c.randomize(x)) $stop;" "randomization arguments")
 reject(wide "class C; rand bit [64:0] x; endclass" "if(c.randomize()) $stop;" "rand integral")
@@ -106,3 +106,54 @@ endmodule
 ]=])
 simulate(one 0 "^both values\n$")
 reject(prototype "class C; rand int x; extern constraint k; endclass constraint C::k {x==3;}" "if(c.randomize()) $stop;" "requires constraint solving")
+
+# Solve hard intervals atomically across a dynamic family. Disabled
+# fields constrain feasibility. A failed draw cannot call post_randomize.
+file(WRITE "${root}/interval.sv" [=[
+class Parent;
+  rand int x;
+  rand bit [3:0] y;
+  rand byte z;
+  int posts;
+  constraint lower { x > 0 && x <= 9; y >= 4; z < 0; }
+  function void post_randomize(); posts++; endfunction
+endclass
+class Child extends Parent;
+  constraint upper { x < 5; y == 7; }
+endclass
+class Impossible extends Parent;
+  constraint conflict { x >= 10; }
+endclass
+class Overflow;
+  rand bit [2:0] x;
+  constraint outside_width { x == 8; }
+endclass
+module t;
+  Parent h; Child c; Impossible bad; Overflow narrow;
+  int i,seen;
+  initial begin
+    c=new; h=c; h.srandom(861);
+    for(i=0;i<512;i++) begin
+      if(h.randomize()!=1) $stop;
+      if(c.x<1 || c.x>4 || c.y!=7 || c.z>=0) $stop;
+      seen=seen | (1 << c.x);
+    end
+    if(seen!=30 || c.posts!=512) $stop;
+    c.y.rand_mode(0); c.y=6; c.x=999;
+    if(h.randomize()!=0 || c.x!=999 || c.y!=6 || c.posts!=512) $stop;
+    c.y=7;
+    if(h.randomize()!=1 || c.posts!=513 || c.y!=7) $stop;
+    bad=new; h=bad; bad.x=45; bad.y=3;
+    if(h.randomize()!=0 || bad.x!=45 || bad.y!=3 || bad.posts!=0) $stop;
+    narrow=new; narrow.x=5;
+    if(narrow.randomize()!=0 || narrow.x!=5) $stop;
+    $display("intervals checked");
+    $finish;
+  end
+endmodule
+]=])
+simulate(interval 0 "^intervals checked\n$")
+reject(mixed "class C; rand int x;constraint k { x==1; x!=1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(soft_block "class C; rand int x;constraint k { soft x==1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(shadow "class P;rand int x;constraint k {x==1;} endclass class C extends P;rand int x;endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(oversize "class C;rand int x;constraint k {x==2147483648;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")

@@ -341,3 +341,10 @@ unsupported constraints or fields. Inline and named constraints, selected
 variables, randc, complex types and widths over 64 remain outside this
 path. The frontend retains opaque declarations for rejection, not solving.
 C# and Rust metadata parity remains open in frontend issue 23.
+
+## Interval exception to the object randomness limits
+
+Named hard blocks now support simple field comparisons against decimal
+0 through INT_MAX, joined by && or separate items. Constrained fields
+must be integral rand fields up to 32 bits. Overrides, soft constraints,
+inline blocks, coupled fields and constraint_mode remain unsupported.

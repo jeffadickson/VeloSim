@@ -2,6 +2,92 @@
     // Validate the complete dynamic family before emitting any draws.
     // A base handle may designate a constrained derived object. Old packed
     // databases cannot distinguish lost qualifiers from a plain class.
+    // Bounds fit in int64_t even after strict comparisons at INT_MAX.
+    // Keep the source comparisons for an independent candidate check.
+    struct RandDomain {
+        int64_t lo, hi;
+        bool signed_field;
+        std::vector<std::string> comparisons;
+    };
+    using Domains = std::unordered_map<Sig*, RandDomain>;
+    std::unordered_map<Cls*, Domains> random_domains_;
+
+    bool collect_domains(Cls* dynamic, Domains& domains) {
+        std::unordered_set<std::string> names;
+        for (auto* scope = dynamic; scope; scope = scope->base) {
+            for (auto* block : lst(scope->node, "Constraints")) {
+                auto attrs = lst(block, "Attributes");
+                if (attrs.size() != 1 || attrs[0]->name() != "vfe.hard_intervals.1" ||
+                    !block->get_field_bool("VpiIsConstraintEnabled") ||
+                    !names.insert(block->name()).second) return false;
+                for (auto* op : lst(block, "Constraint_items")) {
+                    if (op->object_type() != OT::Operation) return false;
+                    auto operands = lst(op, "Operands");
+                    if (operands.size() != 2 || operands[0]->object_type() != OT::RefObj ||
+                        operands[1]->object_type() != OT::Constant ||
+                        operands[1]->get_field_int("VpiSize") != 32) return false;
+                    auto* field = scope->find_field(operands[0]->name());
+                    if (!field || field->node->get_field_int("VpiRandType") != 2 ||
+                        field->w == 0 || field->w > 32 ||
+                        field != dynamic->find_field(operands[0]->name())) return false;
+                    const auto text = operands[1]->get_field_string("VpiValue");
+                    if (!text.starts_with("INT:")) return false;
+                    int32_t n = 0;
+                    const auto end = text.data() + text.size();
+                    const auto parsed = std::from_chars(text.data() + 4, end, n);
+                    if (parsed.ec != std::errc{} || parsed.ptr != end || n < 0) return false;
+                    const int64_t value = n;
+                    const bool sign = field->node->get_field_bool("VpiSigned");
+                    const int64_t limit = int64_t{1} << (field->w - (sign ? 1 : 0));
+                    auto& domain = domains.try_emplace(field, RandDomain{sign ? -limit : 0, limit - 1, sign, {}}).first->second;
+                    std::string cmp;
+                    switch (op->get_field_int("VpiOpType")) {
+                        case V::VpiEqOp:
+                            domain.lo = std::max(domain.lo, value);
+                            domain.hi = std::min(domain.hi, value);
+                            cmp = "=="; break;
+                        case V::VpiLtOp: domain.hi = std::min(domain.hi, value - 1); cmp = "<"; break;
+                        case V::VpiLeOp: domain.hi = std::min(domain.hi, value); cmp = "<="; break;
+                        case V::VpiGtOp: domain.lo = std::max(domain.lo, value + 1); cmp = ">"; break;
+                        case V::VpiGeOp: domain.lo = std::max(domain.lo, value); cmp = ">="; break;
+                        default: return false;
+                    }
+                    domain.comparisons.push_back(cmp + std::to_string(value) + "LL");
+                }
+            }
+        }
+        return true;
+    }
+
+    // Preflight disabled fields, sample enabled fields into temporaries,
+    // then publish together. Never draw or partially commit an empty domain.
+    std::string interval_draw(Cls* c, const Domains& domains) const {
+        std::string check, sample, verify, commit;
+        for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
+            if (f->node->get_field_int("VpiRandType") != 2) continue;
+            const auto enabled = "_rand_enabled_" + f->cpp;
+            const auto temp = "_next_" + f->cpp;
+            auto it = domains.find(f);
+            if (it == domains.end()) {
+                sample += "      const auto " + temp + " = " + enabled + " ? (_rng() & " +
+                          lit(maskv(f->w)) + ") : " + f->cpp + ";\n";
+            } else {
+                const auto& d = it->second;
+                if (d.lo > d.hi) return "      return false;\n";
+                const auto lo = std::to_string(d.lo) + "LL", hi = std::to_string(d.hi) + "LL";
+                const auto old = d.signed_field ? "vsim_sext(" + f->cpp + ", " + std::to_string(f->w) + ")"
+                                                : "static_cast<int64_t>(" + f->cpp + ")";
+                check += "      if (!" + enabled + " && (" + old + " < " + lo + " || " + old + " > " + hi + ")) return false;\n";
+                sample += "      const int64_t " + temp + " = " + enabled +
+                          " ? std::uniform_int_distribution<int64_t>(" + lo + ", " + hi + ")(_rng) : " + old + ";\n";
+                for (const auto& cmp : d.comparisons)
+                    verify += "      if (!(" + temp + " " + cmp + ")) return false;\n";
+            }
+            commit += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
+                      ">(static_cast<uint64_t>(" + temp + ") & " + lit(maskv(f->w)) + ");\n";
+        }
+        return check + sample + verify + commit + "      return true;\n";
+    }
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {
         if (!compat() || opts_.four_state || opts_.threads != 1 || !type || type->is_interface) {
@@ -19,10 +105,20 @@
             for (auto* tag : lst(c->node, "Attributes"))
                 if (tag->name() == "vfe.random_fields" && tag->get_field_string("VpiValue") == "1")
                     marked = true;
-            if (!marked || !lst(c->node, "Constraints").empty()) {
+            Domains domains;
+            if (!marked || !collect_domains(c, domains)) {
                 unsupported(call, marked ? "class randomization requires constraint solving" :
                                            "random field metadata missing, rebuild with VFE-M10-RAND-029");
                 return false;
+            }
+            if (!domains.empty()) {
+                for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
+                    if (f != c->find_field(f->sv_name)) {
+                        unsupported(call, "shadowed fields in constrained class");
+                        return false;
+                    }
+                }
+                random_domains_[c] = std::move(domains);
             }
             for (auto* v : lst(c->node, "Variables")) {
                 const auto kind = v->get_field_int("VpiRandType");
@@ -98,7 +194,7 @@
     }
     virtual int _randomize() {
       m_pre_randomize();
-      _draw_fields();
+      if (!_draw_fields()) return 0;
       m_post_randomize();
       return 1;
     }
@@ -116,6 +212,10 @@
             draw += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
                     ">(_rng() & " + lit(maskv(f->w)) + ");\n";
         }
-        return code + "    virtual void _draw_fields() {\n" + draw + "    }\n" +
+        if (auto it = random_domains_.find(c); it != random_domains_.end())
+            draw = interval_draw(c, it->second);
+        else
+            draw += "      return true;\n";
+        return code + "    virtual bool _draw_fields() {\n" + draw + "    }\n" +
                "    virtual void _set_all_random(bool on) {\n" + mode + "    }\n";
     }

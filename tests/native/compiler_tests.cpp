@@ -636,7 +636,7 @@ void qualification_boundaries() {
     // and a successful status. A constant-success stub fails that check.
     CHECK(random.ok() && contains(random.header_source, "f_x = static_cast<uint8_t>(_rng() & 0x1ULL)") &&
           contains(random.header_source, "->_randomize()"), "randomize must update the one-bit field");
-    for (const char* body : {"constraint bad { x==0; x==1; }", "extern constraint bad;"}) {
+    for (const char* body : {"constraint bad { x==0; x!=0; }", "extern constraint bad;"}) {
         auto blocked = emit_text(std::string("class C; rand bit x; ") + body +
                                  " endclass module top; C c; int r; initial begin c = new; r = c.randomize(); end endmodule",
                                  "top", opts);

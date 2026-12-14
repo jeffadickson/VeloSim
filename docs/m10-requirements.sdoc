@@ -1029,3 +1029,15 @@ unsupported constraints before emitting a successful model. Trace
 VFE-M10-RAND-029 and VFE-M10-CONSTRAINT-030 to cpp_codegen_random.inc,
 compiler_tests.cpp, object_random.cmake and verification/m10/object-random.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-081
+STATUS: Draft
+TITLE: Hard interval feasibility and atomic publication
+STATEMENT: >>>
+For independent hard comparisons on integral rand fields of 1 through
+32 bits, the simulator shall intersect inherited bounds, respect disabled
+values, validate candidates before publishing and return failure without
+post_randomize or draw writes when infeasible. Trace VFE-M10-CONSTRAINT-031
+to cpp_codegen_random.inc, object_random.cmake and verification/m10/intervals.json.
+<<<

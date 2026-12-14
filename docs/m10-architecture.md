@@ -424,3 +424,13 @@ a separate typed representation with field identity, width, signedness and
 source span. Candidate selection must be separate from feasibility checking.
 Validate the complete candidate before publishing field writes or calling
 post_randomize. No general solver dependency enters this path.
+
+## Independent hard bounds
+
+A complete frontend constraint block now carries typed comparisons.
+The generator intersects bounds at compile time in signed 64-bit arithmetic
+for fields up to 32 bits. Disabled values are checked before sampling.
+The existing standard uniform distribution selects candidates, then
+original comparisons check them before writeback. No SMT library is
+needed for independent intervals. Mixed or opaque blocks still fail.
+No inference about cross-field constraints follows from this subset.

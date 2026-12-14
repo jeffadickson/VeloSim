@@ -1234,3 +1234,17 @@ one skip. Both constraint parser timeouts became explicit generation
 failures, as did the earlier t_randomize_local_paramed simulation failure.
 t_flag_runtime_timeout_bad still returned 124. No automatic credit.
 See verification/m10/python2238y.csv and python2238y.json.
+
+## VSIM-M10-QUAL-081
+
+Frontend 724e743, Ubuntu Clang 19, 36/36 compiler CTests passed.
+Seed 861 exercised 512 draws and all four legal x values. Forcing
+success on infeasibility stopped the test at line 31. The focused
+171-driver run gained t_constraint (25 successes, 146 failures).
+t_randomize_null_object now reaches a null dereference at line 26.
+The paired Verilator 5.050 probe omitted the overflow case following
+a width diagnostic. Both tools agreed on infeasibility and field values,
+but Verilator executed post_randomize after failure. Retain the VeloSim
+behavior per [IEEE 1800-2017 §18.6.3](https://fpga.mit.edu/6205/_static/F25/documentation/1800-2017.pdf#page=531).
+See verification/m10/intervals.json for coverage, commands and traces.
+No generated-model coverage or exhaustive statistical claim.
