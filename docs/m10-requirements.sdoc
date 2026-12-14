@@ -1016,3 +1016,16 @@ unsupported timescale overrides before generation, and forward a single
 explicit fallback timescale to the compiler. Trace velosim_backend.py
 to test_host_and_timescale_contract and verification/m10/host-contract.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-080
+STATUS: Draft
+TITLE: Object randomization without constraint loss
+STATEMENT: >>>
+Single-thread two-state compatibility models shall draw enabled
+unconstrained integral instance fields up to 64 bits, honor inheritance,
+callbacks and object seed/state replay, and reject missing provenance or
+unsupported constraints before emitting a successful model. Trace
+VFE-M10-RAND-029 and VFE-M10-CONSTRAINT-030 to cpp_codegen_random.inc,
+compiler_tests.cpp, object_random.cmake and verification/m10/object-random.json.
+<<<

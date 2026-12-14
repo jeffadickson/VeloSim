@@ -411,3 +411,16 @@ On resumption the process participates in the same active snapshot
 and NBA commit as its peers. Reaching the last stage rearms the
 sensitivity list. Decimal digits are converted directly to precision
 ticks with half-up rounding before checking deadline overflow.
+
+## Random field ownership
+
+Validate the dynamic class family once before emitting a random method.
+The packed class marker distinguishes old databases from genuinely empty
+random lists. One engine per root subobject serves all inherited fields.
+Virtual draws visit base fields first and honor per-instance field modes.
+Save and restore use classic-locale streams with a temporary engine.
+Unreferenced families avoid object RNG storage. Keep future constraints in
+a separate typed representation with field identity, width, signedness and
+source span. Candidate selection must be separate from feasibility checking.
+Validate the complete candidate before publishing field writes or calling
+post_randomize. No general solver dependency enters this path.

@@ -201,6 +201,9 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_indexed_updates COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/indexed-updates-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/indexed_updates.cmake")
+    add_test(NAME compiler_object_random COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/object-random-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/object_random.cmake")
     add_test(NAME compiler_inertial COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/inertial-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/inertial.cmake")

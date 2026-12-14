@@ -1204,3 +1204,22 @@ t_trace_sc_empty and t_trace_scstruct were compile-only. None receive
 credit. The two unpacked delay cases reported VFE_UNSUPPORTED_NET_DELAY
 at line 9. Three timeout statuses were 124 with no reported signal.
 No automatic qualification credit. See verification/m10/python2238x.json.
+
+## VSIM-M10-QUAL-080
+
+Use frontend a6c0e243ab39a59a0df24aa71dfbeb5d2f3fa24b. From the configured
+Linux build run cmake --build . -j 3 --target velosim_compiler_tests velosim_cc
+then ctest -j 3 -R '^compiler_' --timeout 300 --output-on-failure.
+All 36 compiler tests passed in 182.84 seconds. The previous blanket
+rejection test failed when successful calls became possible. Its replacement
+requires emitted draws, native negative checks and execution of the original
+one-bit case. Contradictory inline statement constraints previously reached
+simulation. Both statement and expression forms must now fail before emission.
+
+In the 171-driver group, framework successes rose from 19 to 24 without
+losses. Two hangs became explicit unsupported constraints. No retries or
+automatic semantic credit. See verification/m10/object-random.json for
+commands, five gains, failure counts, hashes, seeded tests and intermediate
+differential and mutation checks. LLVM coverage for cpp_codegen_random.inc
+was 102/108 lines and 98/130 branches on the directed test. Generated model
+coverage was not measured.

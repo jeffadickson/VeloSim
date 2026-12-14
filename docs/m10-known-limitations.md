@@ -329,3 +329,15 @@ delays. Unpacked net declarations, four-state delays, unsupported port
 bindings and separate rise/fall delays remain open. The initialized
 driver plus direct assignment example matches the pinned trace. This
 does not establish general multi-driver or strength resolution.
+
+## Object randomness
+
+Only the single-thread two-state compatibility path supports these calls.
+The deterministic model seed sequence does not implement process RNG
+hierarchies or simulator-wide seed control. State text is toolchain-local.
+No matching Verilator bitstream or statistical distribution guarantee.
+Preflight conservatively rejects a whole family if any descendant has
+unsupported constraints or fields. Inline and named constraints, selected
+variables, randc, complex types and widths over 64 remain outside this
+path. The frontend retains opaque declarations for rejection, not solving.
+C# and Rust metadata parity remains open in frontend issue 23.

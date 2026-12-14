@@ -2205,6 +2205,8 @@ protected:
         bool ok = false;
         std::string expr;
         Sig* field_sig = nullptr;
+        Cls* field_owner = nullptr;
+        std::string field_receiver; // Receiver shared by value access and per-object field controls.
         Arr* field_arr = nullptr;
         Fn* zero_method = nullptr;
         bool is_container_query = false;
@@ -2402,8 +2404,11 @@ protected:
             std::string fn = elems[i]->name();
             if (Sig* f = c->find_field(fn)) {
                 if (f->static_prop) acc = rd_raw(f);
-                else if (i == 1 && is_super) acc = c->cpp + "::" + f->cpp;
-                else acc = checked_instance(n, acc) + "->" + f->cpp;
+                else {
+                    out.field_owner = c;
+                    out.field_receiver = i == 1 && is_super ? c->cpp + "::" : checked_instance(n, acc) + "->";
+                    acc = out.field_receiver + f->cpp;
+                }
                 if (i + 1 == elems.size()) {
                     out.ok = true;
                     out.expr = acc;
@@ -2833,16 +2838,57 @@ protected:
         return code;
     }
 
+#include "cpp_codegen_random.inc"
+
     std::string gen_method_call_expr(Node* n) {
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
         auto args = lst(n, "Tf_call_args");
+        // A random variable's mode belongs to its containing object.
+        // Resolve the receiver before integral methods or array lookups.
+        if (mname == "rand_mode" && pfx && !infer_cls(pfx)) {
+            Cls* owner = nullptr;
+            Sig* field = nullptr;
+            std::string receiver;
+            if (pfx->object_type() == OT::HierPath) {
+                auto access = resolve_cls_hier(pfx);
+                if (access.ok && !access.is_slice) {
+                    field = access.field_sig;
+                    owner = access.field_owner;
+                    receiver = access.field_receiver;
+                }
+            } else if (cur_cls_ && pfx->object_type() == OT::RefObj) {
+                auto* candidate = cur_cls_->find_field(pfx->name());
+                if (candidate && resolve_ref(pfx).sig == candidate) {
+                    field = candidate;
+                    owner = cur_cls_;
+                    receiver = "this->";
+                }
+            }
+            if (!owner || !field || field->static_prop || field->node->get_field_int("VpiRandType") != 2 ||
+                args.size() > 1) {
+                unsupported(n, "rand_mode needs an instance rand field");
+                return "0ULL";
+            }
+            if (!prepare_random(owner, n)) return "0ULL";
+            auto enabled = receiver + "_rand_enabled_" + field->cpp;
+            if (args.empty()) return "static_cast<uint64_t>(" + enabled + ")";
+            if (n->object_type() != OT::MethodTaskCall) {
+                unsupported(n, "rand_mode setter used as a value");
+                return "0ULL";
+            }
+            return "(" + enabled + " = ((" + gen(args[0], 32, false) + ") & 1ULL) != 0)";
+        }
         // 1. Class handle method call
         if (Cls* pc = infer_cls(pfx)) {
             bool is_super = (pfx && pfx->object_type() == OT::RefObj && pfx->name() == "super");
             Fn* m = (mname == "new") ? pc->ctor : pc->find_method(mname);
-            if (!m && (mname == "randomize" || mname == "rand_mode" || mname == "constraint_mode" ||
-                       mname == "get_randstate" || mname == "set_randstate" || mname == "srandom")) {
+            if (!m && random_builtin(mname)) {
+                const auto receiver = is_super || (pfx && pfx->name() == "this")
+                    ? "this->" : checked_instance(n, gen_cls_expr(pfx)) + "->";
+                return random_call(n, pc, receiver);
+            }
+            if (!m && mname == "constraint_mode") {
                 unsupported(n, "class randomization method " + mname);
                 return "0ULL";
             }
@@ -3142,7 +3188,7 @@ protected:
                 if (checked_index(n)) return {64, true};
                 if (n->name() == "new" || n->name() == "__copy_new__" || n->name() == "__new_array__" || n->name() == "__empty_queue__")
                     return {64, false};
-                if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize")) return {32, true};
+                if (cur_cls_ && random_builtin(n->name()) && !ref1(n, "Function") && !cur_cls_->find_method(n->name())) return {32, true};
                 Fn* f = resolve_fn(n);
                 if (!f) return {1, false};
                 return {f->rw, f->rsgn};
@@ -3511,6 +3557,8 @@ protected:
                 return false;
             }
             case OT::FuncCall: {
+                if (cur_cls_ && n->name() == "get_randstate" && !ref1(n, "Function") &&
+                    !cur_cls_->find_method(n->name())) return true;
                 Fn* f = resolve_fn(n);
                 return f && f->ret_str;
             }
@@ -3524,7 +3572,7 @@ protected:
                 if (Fn* sf = resolve_scope_fn(n)) return sf->ret_str;
                 if (Cls* pc = infer_cls(pfx)) {
                     Fn* m = pc->find_method(mn);
-                    if (m && m->ret_str) return true;
+                    if ((!m && mn == "get_randstate") || (m && m->ret_str)) return true;
                 }
                 if (pfx && pfx->object_type() == OT::RefObj) {
                     Ref r = resolve_ref(pfx);
@@ -3732,7 +3780,7 @@ protected:
             auto args = lst(n, "Tf_call_args");
             if (Cls* pc = infer_cls(pfx)) {
                 Fn* m = pc->find_method(mn);
-                if (m && m->ret_str) return gen_method_call_expr(n);
+                if ((!m && mn == "get_randstate") || (m && m->ret_str)) return gen_method_call_expr(n);
             }
             if (pfx && pfx->object_type() == OT::RefObj) {
                 Ref r = resolve_ref(pfx);
@@ -3750,6 +3798,9 @@ protected:
                 }
             }
         }
+        if (n->object_type() == OT::FuncCall && cur_cls_ && n->name() == "get_randstate" &&
+            !ref1(n, "Function") && !cur_cls_->find_method(n->name()))
+            return random_call(n, cur_cls_, "this->");
         // Hierarchical functions use MethodFuncCall too. Preserve the
         // string result instead of packing it into a single 64-bit word.
         if (n->object_type() == OT::FuncCall ||
@@ -4221,11 +4272,8 @@ protected:
             case OT::MethodFuncCall:
             case OT::FuncCall: {
                 if (n->object_type() == OT::MethodFuncCall && !resolve_scope_fn(n)) return gen_method_call_expr(n);
-                // Bare `randomize()` inside a class: the class's own (default) m_randomize()
-                if (cur_cls_ && n->name() == "randomize" && !ref1(n, "Function") && !cur_cls_->find_method("randomize")) {
-                    unsupported(n, "class randomization method randomize");
-                    return "0ULL";
-                }
+                if (cur_cls_ && random_builtin(n->name()) && !ref1(n, "Function") && !cur_cls_->find_method(n->name()))
+                    return random_call(n, cur_cls_, "this->");
                 Fn* f = resolve_fn(n);
                 if (!f) return zeroc(sw.w);
                 gen_fn(f);
@@ -5739,7 +5787,13 @@ protected:
                     return;
                 }
                 [[fallthrough]];
+            case OT::FuncCall: // Discard the result, preserving side effects and binding.
             case OT::TaskCall: {
+                if (cur_cls_ && random_builtin(s->name()) && !ref1(s, "Task") &&
+                    !ref1(s, "Function") && !cur_cls_->find_method(s->name())) {
+                    o += I + "(void)(" + random_call(s, cur_cls_, "this->") + ");\n";
+                    return;
+                }
                 Fn* f = resolve_fn(s);
                 if (!f) return;
                 gen_fn(f);
@@ -7771,6 +7825,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <memory>\n#include <numeric>\n";
         if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
+        if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n";
         if (compat()) o += "#include \"velosim_verilated.hpp\"\n\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
@@ -7866,6 +7921,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  static inline uint64_t vsim_str_getc(uint64_t v, int64_t idx) { uint64_t len = vsim_str_len(v); if (idx < 0 || static_cast<uint64_t>(idx) >= len) return 0; return (v >> ((len - 1 - static_cast<uint64_t>(idx)) * 8)) & 0xffu; }\n";
         }
         if (!classes_.empty()) {
+            if (!random_classes_.empty())
+                o += "  std::mt19937_64 _object_seeds{0x9e3779b97f4a7c15ULL};\n";
             o += "\n  // ---- SV classes ----\n";
             std::vector<Cls*> sorted;
             std::unordered_set<const Cls*> emitted;
@@ -7894,6 +7951,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     o += "  };\n";
                     continue;
                 }
+                o += random_members(c);
                 if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
                 if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
                 for (Sig* f : c->fields) {
