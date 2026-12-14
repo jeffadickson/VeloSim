@@ -546,3 +546,78 @@ module t;
 endmodule
 ]=])
 simulate(empty_fixed 0 "^empty rejected\n$")
+
+# A shared map count fixes queue length. Never invent keys to satisfy a
+# cardinality or mutate storage on an inconsistent or disabled draw.
+file(WRITE "${root}/maps.sv" [=[
+class C;
+  rand bit [7:0] m[string];
+  rand int n[int];
+  rand int count;
+  rand bit [3:0] q[$];
+  constraint keys {
+    m.size() == count;
+    n.size() == count;
+    q.size() == count;
+    foreach (m[i]) m[i] inside {11, 29, 47};
+    foreach (n[j]) n[j] == 42;
+  }
+endclass
+module t;
+  C c;
+  int seen, prior;
+  initial begin
+    c=new;
+    c.srandom(2238);
+    c.m["x"]=0; c.m["y"]=0; c.n[7]=0;
+    if(c.randomize()) $stop;
+    if(c.m["x"]!=0 || c.n[7]!=0 || c.q.size()!=0) $stop;
+    c.n[-3]=0;
+    repeat(128) begin
+      if(!c.randomize()) $stop;
+      if(c.count!=2 || c.q.size()!=2 || c.m.size()!=2 || c.n.size()!=2) $stop;
+      if(!(c.m["x"] inside {11,29,47}) || !(c.m["y"] inside {11,29,47})) $stop;
+      if(c.n[-3]!=42 || c.n[7]!=42) $stop;
+      if(c.m["x"]!=prior) seen++;
+      prior=c.m["x"];
+    end
+    if(seen<2) $stop;
+    c.m.rand_mode(0);
+    c.m["x"]=9;
+    if(c.randomize()) $stop;
+    if(c.m["x"]!=9 || c.m.size()!=2) $stop;
+    $display("maps 128");
+    $finish;
+  end
+endmodule
+]=])
+simulate(maps 0 "^maps 128\n$")
+reject(map_index "class C; rand int a[int]; constraint k {a[1] == 4;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(map_reduce "class C; rand int a[string]; constraint k {a.sum() == 4;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+
+# A loop over a sparse signed domain must follow existing keys, including
+# when continue takes the increment path or the map is empty on entry.
+file(WRITE "${root}/signed_keys.sv" [=[
+module t;
+  bit [7:0] m[int];
+  int visits;
+  initial begin
+    foreach(m[i]) $stop;
+    m[-3]=4; m[18]=5;
+    foreach(m[i]) begin
+      visits++;
+      if(visits==1) begin
+        if(i!=-3 || m[i]!=4) $stop;
+        continue;
+      end
+      if(i!=18 || m[i]!=5) $stop;
+    end
+    if(visits!=2) $stop;
+    $display("keys 2");
+    $finish;
+  end
+endmodule
+]=])
+simulate(signed_keys 0 "^keys 2\n$")

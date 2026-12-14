@@ -462,3 +462,13 @@ Fixed axes support index-independent draws. General symbolic indices,
 with-clauses, multidimensional reductions, empty reduction constraints and
 four-state solving remain unqualified. [Issue 29](https://github.com/jeffadickson/velosim-frontend/issues/29)
 tracks the other ports.
+
+## Associative draws and traversal
+
+Supported draws preserve pre-existing integral and string keys. They do
+not infer a missing key set from size. Per-key predicates, arithmetic
+between keyed reads and map reductions remain unsupported. Scoped
+procedural foreach here covers named arrays. Nested maps, wildcard
+and class keys, arbitrary member expressions and four-state solving
+remain outside the demonstrated subset. C# and Rust traversal parity
+is tracked in [frontend #30](https://github.com/jeffadickson/velosim-frontend/issues/30).

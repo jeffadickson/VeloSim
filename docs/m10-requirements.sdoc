@@ -1275,3 +1275,17 @@ publication and reject unsupported coupling. Trace VFE-M10-CONSTRAINT-044
 through cpp_codegen_sequence_random.inc to object_random.cmake and
 verification/m10/array-reductions.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-100
+STATUS: Draft
+TITLE: Randomize existing associative values without changing keys
+STATEMENT: >>>
+For supported two-state integral maps, constrain each existing mapped
+value and keep the key set and fallback unchanged. A size constraint
+shall test actual cardinality, including when a scalar and a resizable
+sequence share that count. Reject unsupported keyed predicates and
+leave all fields unchanged when no draw is feasible.
+Trace cpp_codegen_sequence_random.inc and cpp_codegen_random.inc to
+object_random.cmake and verification/m10/associative-random.json.
+<<<

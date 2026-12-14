@@ -602,3 +602,15 @@ verification/m10/python2238aj.json and CSV.
 
 AK started 17:02 UTC with 57f127a and frontend 57c97d4 for the
 array constraints. Its compiler hash matches array-reductions.json.
+
+## Sparse associative maps on 2026-12-14
+
+Frontend 05bf92f pairs with the VeloSim commit containing
+verification/m10/associative-random.json. The instrumented compiler
+advanced two of three original map drivers. Both detected injected
+defects. The third remains unsupported. Frontend tests passed 150/150.
+Directed tests include 128 seeded draws, 17 cardinalities, failed
+transaction checks and sparse signed cursor traversal. The initial
+object_random group passed on the map solver. Combined group, release
+build and follow-up driver replay are tracked separately in the
+handoff. AK remains on the earlier array pair.

@@ -38,10 +38,15 @@
     }
 
     static bool random_sequence(Node* v, Arr* a) {
-        if (!a || a->static_prop || (a->akind != 0 && a->akind != 1 && a->akind != 2) || !a->axes.empty() ||
+        if (!a || a->static_prop || (a->akind < 0 || a->akind > 3) || !a->axes.empty() ||
             a->ew == 0 || a->ew > 32 || !v->get_field_bool("VpiIsRandomized")) return false;
         auto leaves = lst(v, "Variables");
         if (leaves.size()!=1 || !integral_leaf(leaves.front())) return false;
+        // Associative draws preserve every existing key. Do not treat a
+        // map as a resizable, zero-based sequence.
+        if (a->akind == 3)
+            return !a->key_cls && !a->wildcard_key && !a->elem_cls && !a->elem_is_str &&
+                   v->get_field_int("VpiArrayType") == V::VpiAssocArray;
         for (auto* attr : lst(v, "Attributes")) {
             if (a->akind && attr->name() == "vfe.unbounded_sequence.1") return true;
             if (!a->akind && attr->name()=="vfe.fixed_sequence.1" && a->depth>0) return true;
@@ -69,6 +74,7 @@
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
+        if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
         if (kind=="vfe.array.sum" || kind=="vfe.array.xor" || kind=="vfe.array.and" ||
             kind=="vfe.array.or" || kind=="vfe.array.product") {
             if (parts.size()!=1 || args.size()!=2 || !seq.reduction.empty()) return false;
@@ -98,7 +104,7 @@
         }
         if (!a->akind) return false; // Fixed axes support only index-independent predicates.
         if (kind == "vfe.array.size" && parts.size()==1) {
-            seq.resize = true;
+            seq.resize = a->akind != 3;
             if (args[1]->object_type()!=OT::RefObj) {
                 domain = &seq.length;
                 return true;
@@ -230,7 +236,12 @@
             }
             if (sizes.empty()) continue;
             // Do not manufacture an arbitrary bound on open-ended resizing.
-            if (s.resize && sizes.back().second >= 2147483647) return false;
+            if (s.resize && sizes.back().second >= 2147483647) {
+                // A shared map cardinality supplies a concrete runtime bound.
+                if (!s.length_field || std::none_of(d.arrays.begin(), d.arrays.end(), [&](const auto& pair) {
+                    return pair.first->akind == 3 && pair.second.length_field == s.length_field;
+                })) return false;
+            }
             if ((s.distinct_ends || s.indexed.contains(-1)) && !s.indexed.empty() &&
                 s.indexed.rbegin()->first>=0 && sizes.front().first<=s.indexed.rbegin()->first+1) return false;
         }
@@ -314,8 +325,15 @@
         sample += "      const int64_t " + length + " = " + enabled + " ? " + candidate + " : " + size + ";\n"
                   "      decltype(" + a->cpp + ") " + temp + "{};\n"
                   "      if (" + enabled + ") {\n";
-        if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
-        if (!values.empty()) {
+        if (a->akind == 3) {
+            // Copy both keys and fallback. Only mapped values participate
+            // in a draw. Empty domains passed preflight only for empty maps.
+            sample += "        " + temp + " = " + a->cpp + ";\n";
+            if (!values.empty())
+                sample += "        for (auto& _entry : " + temp + ") _entry.second = static_cast<uint64_t>(" +
+                          sequence_draw(values) + ") & " + lit(maskv(a->ew)) + ";\n";
+        } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
+        if (a->akind != 3 && !values.empty()) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = sequence_draw(values);
             for (const auto& [i, domain] : s.indexed)
@@ -338,7 +356,7 @@
         if (!s.reduction.empty()) reduction_code(a, s, sample, verify);
         if (s.length_field)
             verify += "        if (_size != _next_" + s.length_field->cpp + ") return false;\n";
-        const auto each = predicates(s.each, read("_item"));
+        const auto each = predicates(s.each, read(a->akind == 3 ? "_item.second" : "_item"));
         if (!each.empty()) verify += "        for (const auto& _item : _arr) {\n" + each + "        }\n";
         for (const auto& [i, domain] : s.indexed)
             verify += predicates(domain, read(i<0 ? "_arr.back()" : "_arr[" + number(i) + "]"));

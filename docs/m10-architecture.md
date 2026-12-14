@@ -685,3 +685,20 @@ establish uniform or statistically representative conditional sampling.
 A reverse fold checks the stored candidate before publication. The
 unfiltered operations are associative at fixed width. Independent
 SystemVerilog checks and injected faults challenge the emitted checks.
+
+## Existing associative keys (VSIM-M10-QUAL-100)
+
+Associative size is a constraint on the existing key set. If a scalar
+links the size of a map and a queue, the map supplies the actual count.
+Preflight rejects mismatched counts across maps or frozen sequences.
+Copy enabled maps with their default values and change only mapped
+values, then verify each stored candidate before publishing any field.
+The temporary copy costs O(n) and preserves rollback on failed draws.
+The native implementation reuses VsimMap and the existing interval sampler.
+
+In the C++ frontend, keep the resolved integral index type with its
+array declaration during elaboration. Emit first and next with a scoped
+cursor and a distinct validity variable. This reuses existing associative
+navigation, preserves the increment edge on continue and never assumes
+a dense integer range. The serialized graph includes the new loop
+structure without a database format change.

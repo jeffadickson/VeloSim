@@ -189,7 +189,9 @@
                         check += "      int64_t " + fixed + " = -1;\n";
                     }
                     const auto size = "static_cast<int64_t>(" + a->cpp + ".size())";
-                    check += "      if (!_rand_enabled_" + a->cpp + ") {\n"
+                    // Map cardinality is fixed even when its values are enabled.
+                    const auto frozen = a->akind == 3 ? std::string("true") : "!_rand_enabled_" + a->cpp;
+                    check += "      if (" + frozen + ") {\n"
                              "        if (" + fixed + " >= 0 && " + fixed + " != " + size + ") return false;\n"
                              "        " + fixed + " = " + size + ";\n      }\n";
                 }

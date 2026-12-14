@@ -716,3 +716,16 @@ generation failures, t_constraint_array_index, t_constraint_array_index_simple
 and t_constraint_array_sum_with still need joint index or iterator support.
 These counts precede the fixed-depth contradiction correction. See
 verification/m10/array-reductions.json for the separate final checks.
+
+## Associative constraints and procedural traversal
+
+Of the three map candidates, the value solver alone advanced
+t_randomize_assoc_size. t_constraint_assoc_arr_others then stopped at
+line 26. Its procedural loop incorrectly started at index seven, derived
+from the eight-bit element. Resolving the actual key type and following
+first and next fixed that second driver. Both simulated successes
+detected mutations. The size oracle checks cardinality only, so retain
+the independent value checks. t_constraint_assoc_arr_basic still
+requires constant string and numeric keys and coupled arithmetic
+across entries. This is a high-complexity joint solve.
+See verification/m10/associative-random.json.

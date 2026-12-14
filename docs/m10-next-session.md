@@ -1,28 +1,28 @@
 # Continue M10
 
-## Gate AJ running on the pre-array pair
+## Gate AK running on array sizes and reductions
 
-Gate AI reconciled at 1e4c60f. Of 2,238 original v5.050 drivers, 942
-framework successes include 884 simulated and 58 without simulation.
-1,295 failures and one skip. Six membership-era gains, no losses vs AH.
-Preserve previous withholds. No retries or marker-only credit.
+Gate AJ reconciled at edaf2fe on 2026-12-14. All 2,238 v5.050 driver
+IDs and hashes matched AI. 943 framework successes, 885 simulated,
+58 without simulation, 1,294 failures and one skip. Preserve all
+withholds including ignored -fno-inline and the t_reloop_local timeout.
+No retries or marker-only credit. Keep four-state qualification separate.
 
-In Ubuntu-24.04 check /tmp/m10dev1212/python2238aj against AI on all
-driver IDs and hashes. AJ started 16:13 UTC on Dec 14 using 0ca3df1
-and frontend 93ee21c. Confirm t_queue_compare and t_randomize_complex_queue.
-AJ predates array solving. Never overlap full campaigns.
+In Ubuntu-24.04 compare /tmp/m10dev1212/python2238ak with python2238aj
+on every ID, hash and outcome. AK started 17:02 UTC with VeloSim 57f127a
+and frontend 57c97d4. Check four array driver gains in array-reductions.json
+and report all native timeouts separately. The machine was busy during AK.
+Never overlap full campaigns.
 
-After AJ stage AK in a fresh v5.050 copy with fixed105replay/test_regress
-compiler, generated driver, backend, results and host. Compare staged
-compiler to count01/build/bin/velosim_cc. Expected SHA256
-39854792a93dff2568699a4508b9777f4b1c7f3af7e1b2a1108482c436d567db.
-Use frontend 57c97d4 and the VeloSim commit adding array-reductions.json.
-The paired source hashes are in that evidence file. See also
-verification/m10/array-constraints.json. Verify the two length and two
-reduction driver gains independently of the earlier queue gains.
-Keep four-state qualification separate. C# and Rust parity is pending
-on frontend issues #28 and #29. Fixed-result witness distributions
-are unqualified.
+The next pair adds verification/m10/associative-random.json and frontend
+05bf92f. Instrumented tests advanced t_randomize_assoc_size and
+t_constraint_assoc_arr_others. For release check count01/map106/release.log,
+units.log and finalct.log. The nine-driver replay in maps106release
+is scheduled after the build. If it has not run, inspect the build and
+use repRelease106 from the evidence. Check staged compiler against
+count01/build/bin/velosim_cc and the committed sources in count01/map106.
+After AK, stage AL from a fresh v5.050 copy with the verified maps106release
+adapter and compiler. Preserve #28, #29 and #30 for C# and Rust.
 
 Continue broad constraint families using the 39-driver focused set
 and original deck. Extend target binding to symbolic indices and
