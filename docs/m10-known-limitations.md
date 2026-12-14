@@ -404,3 +404,12 @@ within a slot, arbitrary expression clocks, inactive-region interactions,
 worker partitions, four-state scheduling or simultaneous external input
 driving. The existing bounded edge loop remains a limitation. Decimal
 runtime checks exercise widths 1 through 64. No Windows run this round.
+
+## Named events and finite suspensions
+
+VFE_UNSUPPORTED_EVENT_TRIGGER rejects -> and ->> including delayed forms.
+No event object storage, triggered lifetime, event arrays, handle aliasing
+or NBA trigger queue is claimed. C# and Rust follow-up is on frontend
+issue #18. Scalar initial waits do not implement arbitrary task suspension,
+loop reentry, fork cancellation or delays after the first event wait.
+The finite settling bound can reject longer legitimate dependency chains.

@@ -232,6 +232,7 @@ struct Item {
     int delayed_edge = -1; // index of a suspended edge process, independent per instance
     int wait_process = -1;
     size_t wait_stage = 0;
+    Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
 };
@@ -1465,10 +1466,19 @@ protected:
         if (!initial.body || opts_.four_state || !compat() || !opts_.require_executable_timing)
             return false;
         std::vector<Node*> statements;
-        if (initial.body->object_type() == OT::Begin && lst(initial.body, "Variables").empty()) {
-            auto body = lst(initial.body, "Stmts");
-            statements.assign(body.begin(), body.end());
-        } else statements.push_back(initial.body);
+        // Preserve timing controls as boundaries. Descend only through
+        // anonymous blocks without locals, never through branches or loops.
+        auto flatten = [&](auto&& visit, Node* stmt) -> void {
+            if (!stmt) return;
+            if (stmt->object_type() == OT::Begin && lst(stmt, "Variables").empty()) {
+                for (Node* child : lst(stmt, "Stmts")) visit(visit, child);
+                return;
+            }
+            statements.push_back(stmt);
+            if (stmt->object_type() == OT::EventControl || stmt->object_type() == OT::DelayControl)
+                visit(visit, ref1(stmt, "Stmt"));
+        };
+        flatten(flatten, initial.body);
 
         Item* current = &initial;
         size_t stage = 0;
@@ -1510,12 +1520,16 @@ protected:
             collect_edges(cond, seq->edges, level, &guard);
             if (cond && cond->object_type() == OT::RefObj) {
                 seq->edges = {{true, cond}, {false, cond}};
-            } else if (level || guard || seq->edges.size() != 1 ||
-                       !seq->edges.front().second || seq->edges.front().second->object_type() != OT::RefObj) {
+            } else if (level || guard || seq->edges.empty() || seq->edges.size() > 2 ||
+                       !seq->edges.front().second || seq->edges.front().second->object_type() != OT::RefObj ||
+                       (seq->edges.size() == 2 &&
+                        (!seq->edges.back().second || seq->edges.back().second->object_type() != OT::RefObj ||
+                         seq->edges.front().first == seq->edges.back().first ||
+                         seq->edges.front().second->name() != seq->edges.back().second->name()))) {
                 unsupported(control, "initial wait requires one direct scalar edge");
                 return true;
             }
-            if (action) seq->segment.push_back(action);
+            current->arm_signal = seq->edges.front().second;
             current = seq.get();
             items_.push_back(std::move(seq));
         }
@@ -6149,6 +6163,9 @@ protected:
                 o += "\n" + I + "}\n";
                 return;
             }
+            case OT::EventControl:
+                unsupported(s, "event_control requires a direct scalar initial-process suspension");
+                return;
             case OT::WaitStmt:
                 unsupported(s, "conditional wait requires a straight-line timed initial process");
                 return;
@@ -6951,6 +6968,7 @@ protected:
                                    "ULL) return;\n    _wait_n" + id + " = 0;\n";
                     it.code += "    ++_wait_pc" + id + ";\n";
                     for (auto* stmt : it.segment) gen_stmt(stmt, it.code, 2, false);
+                    if (it.arm_signal) it.code += arm_wait(it);
                     break;
                 }
                 if (lower_delayed_edge(it)) break;
@@ -6970,7 +6988,7 @@ protected:
                 if (opts_.require_executable_timing && compat()) {
                     if (it.wait_process >= 0) {
                         wait_prefix_ = true;
-                        for (auto* stmt : it.segment) gen_stmt(stmt, it.code, 2, false);
+                        lower_startup(it);
                         wait_prefix_ = false;
                     } else lower_startup(it);
                     break;
@@ -7418,6 +7436,15 @@ protected:
                        "    while (_wake_conditions()) { commit0(); snap0(); }\n  }\n";
     }
 
+    // Each suspension has a private baseline. A blocking write earlier in
+    // the same process must not retroactively satisfy the newly armed wait.
+    std::string arm_wait(const Item& it) {
+        auto id = std::to_string(it.wait_process);
+        std::string arm = "      _wait_last" + id + " = (" + gen(it.arm_signal, 1, false) + " & 1u);\n";
+        if (it.k == IK::Initial) arm += "      _wait_pc" + id + " = 0;\n";
+        return arm;
+    }
+
     void lower_startup(Item& it) {
         StartupSlot slot{};
         StartupSlot last_emitted{};
@@ -7432,7 +7459,19 @@ protected:
                 }
                 stmt = ref1(stmt, "Stmt");
             }
-            if (child && stmt && stmt->object_type() != OT::Assignment &&
+            // A do/while with a literal false condition executes exactly
+            // once. Keep its body and any embedded assertion intact.
+            bool once = false;
+            if (child && stmt && stmt->object_type() == OT::DoWhile) {
+                auto* condition = ref1(stmt, "VpiCondition");
+                if (condition && condition->object_type() == OT::Constant) {
+                    const auto value = parse_const(condition);
+                    once = value.ok && value.w && value.w <= 64 && !value.v() &&
+                           std::none_of(value.b4.begin(), value.b4.end(), [](auto bits) { return bits != 0; });
+                }
+            }
+            if (child && stmt && !once && stmt->object_type() != OT::TaskCall &&
+                stmt->object_type() != OT::Assignment &&
                 stmt->object_type() != OT::NullStmt && stmt->object_type() != OT::SysTaskCall &&
                 stmt->object_type() != OT::IfStmt && stmt->object_type() != OT::IfElse) {
                 unsupported(stmt, "fork child requires straight-line statements and constant delays");
@@ -7473,7 +7512,8 @@ protected:
                     stmt = ref1(stmt, "Stmt");
                 }
                 gen_stmt(stmt, stages->back().body, 3, false);
-            } else gen_stmt(stmt, body, 3, false);
+            } else if (!stmt && it.arm_signal) body = arm_wait(it);
+            else gen_stmt(stmt, body, 3, false);
             cur_rw_ = process;
             delayed_writes_.insert(delayed.writes.begin(), delayed.writes.end());
             process->writes.merge(delayed.writes);
@@ -7552,7 +7592,20 @@ protected:
             unsupported(stmt, "fork requires frontend with join modes and child controls");
 #endif
         };
-        if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
+        if (it.arm_signal) {
+            // The prefix was flattened at statement boundaries. Its delay
+            // markers share the normal calendar with other initial blocks.
+            for (auto* stmt : it.segment) {
+                if (stmt->object_type() == OT::DelayControl) {
+                    has_delay_ = true;
+                    if (!advance_startup(stmt, slot) || slot.second)
+                        unsupported(stmt, "edge wait prefix requires a positive constant delay");
+                } else if (stmt->object_type() == OT::WaitStmt || stmt->object_type() == OT::ForkStmt) {
+                    unsupported(stmt, "conditional or fork prefix before event control");
+                } else append(stmt, false);
+            }
+            append(nullptr, false);
+        } else if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
             for (Node* stmt : lst(it.body, "Stmts")) dispatch(stmt);
         } else dispatch(it.body);
         release();
@@ -8323,7 +8376,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += " throw ModelExit{}; }\n  }\n";
         if ((wait_processes_ || delayed_edges_) && !has_delay_) o += "  bool _startup_peer_pending = false;\n";
         for (int i = 0; i < wait_processes_; ++i)
-            o += "  uint64_t _wait_pc" + std::to_string(i) + " = 0, _wait_n" + std::to_string(i) + " = 0;\n";
+            o += "  uint64_t _wait_pc" + std::to_string(i) + " = ~0ULL, _wait_n" + std::to_string(i) +
+                 " = 0; uint8_t _wait_last" + std::to_string(i) + " = 0;\n";
         o += sva_decl_;
         if (!sva_actions_.empty()) {
             // One reactive NBA batch after all design workers have finished.
@@ -8493,7 +8547,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
                  " {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
             if (!P.edge_code.empty()) {
-                o += "    for (int _i = 0; _i < 8; ++_i) {\n";
+                // A chain of distinct wait continuations can legitimately
+                // consume more than eight rounds in a single simulation tick.
+                // Reserve one round per segment plus the usual settle margin.
+                o += wait_processes_ ? "    for (unsigned _i = 0; ; ++_i) {\n"
+                                     : "    for (int _i = 0; _i < 8; ++_i) {\n";
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
                 int j = 0;
                 std::string any;
@@ -8504,8 +8562,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     std::string t;
                     for (auto& [id, pos] : it.edge_use) {
                         if (!t.empty()) t += " || ";
-                        t += pos ? "(c" + std::to_string(id) + " && !prev_e" + K + "_" + std::to_string(id) + ")"
-                                 : "(!c" + std::to_string(id) + " && prev_e" + K + "_" + std::to_string(id) + ")";
+                        const auto prev = it.wait_process >= 0 ? "_wait_last" + std::to_string(it.wait_process)
+                                                              : "prev_e" + K + "_" + std::to_string(id);
+                        t += pos ? "(c" + std::to_string(id) + " && !" + prev + ")"
+                                 : "(!c" + std::to_string(id) + " && " + prev + ")";
                     }
                     if (it.delayed_edge >= 0) {
                         const auto due = "_edge_due" + std::to_string(it.delayed_edge);
@@ -8521,6 +8581,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     const auto trigger = "t" + std::to_string(j);
                     o += std::string(arm ? "      bool " : "      const bool ") +
                          trigger + " = " + (t.empty() ? "false" : t) + ";\n";
+                    if (it.wait_process >= 0 && !it.edge_use.empty()) {
+                        const auto wid = std::to_string(it.wait_process);
+                        o += "      if (_wait_pc" + wid + " == " + std::to_string(it.wait_stage) +
+                             "ULL) _wait_last" + wid + " = c" + std::to_string(it.edge_use.front().first) + ";\n";
+                    }
                     if (arm)
                         arm_delays += "      if (" + trigger + " && !_edge_pc" + std::to_string(it.delayed_edge) +
                                       ") { seq" + std::to_string(seq_id[ii]) + "(); " + trigger + " = false; }\n";
@@ -8544,6 +8609,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     o += "      if (!active_slot && !(" + triggered + ")) break;\n"
                          "      if (!active_slot) snap0();\n      active_slot = false;\n";
                 } else o += "      if (!(" + triggered + ")) break;\n      snap" + K + "();\n";
+                if (wait_processes_)
+                    o += "      if (_i >= " + std::to_string(P.seq.size() + 8) +
+                         "u) { std::fputs(\"VSIM_EDGE_NONCONVERGENCE\\n\", stderr); _record_task(true, true); }\n";
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.

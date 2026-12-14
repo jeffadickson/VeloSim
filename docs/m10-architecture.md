@@ -518,3 +518,20 @@ edge marks pending work for the qualification host.
 Signed decimal output uses the digits of 2^(width-1) plus the sign column.
 The ordinary and unknown-plane paths share the calculation. This also
 matches the pinned v5.050 src/V3Number.cpp decimal field rule.
+
+## Scalar suspension boundaries
+
+Split anonymous statement lists without local storage at event controls.
+A constant positive delay before the first suspension uses the startup
+calendar. A process starts disarmed and samples the new signal after its
+prefix or preceding continuation. Its program counter selects the only
+stage allowed to consume a sample. Sampling all ready flags before
+dispatch prevents one transition from releasing consecutive stages.
+A chain can cross several processes in one tick. Models with waits
+reserve a settling round per sequential item plus eight rounds and report
+VSIM_EDGE_NONCONVERGENCE on exhaustion.
+
+The existing detached-child queue now permits task calls and a literal
+false do/while wrapper. The ordinary statement generator checks the task
+body. A named event occurrence requires identity and scheduling by region.
+Frontend 1f7a253 diagnoses both trigger forms while that support is absent.

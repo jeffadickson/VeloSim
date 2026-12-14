@@ -1455,3 +1455,24 @@ t_flag_runtime_timeout_bad again exited 124 and t_opt_expand_keep_widths
 reached its monitor mismatch. Withhold 13 missed delayed checks and
 t_math_cv_bitop for surviving process deletion. No automatic qualification.
 See verification/m10/python2238ae.json and the companion CSV.
+
+## VSIM-M10-QUAL-091 — scalar suspensions and fork children
+
+Frontend 1f7a253f12783b83d9202806eae3c6ff3d39b766 passed 142/142 and
+compiler CTest passed 36/36. LLVM 19 initial_edges.cmake profiles cover
+26.82% of cpp_codegen.cpp lines and 17.40% of branches. The wait splitter
+covered 75/76 lines and 54/80 branches excluding its lambda. Frontend
+tests covered 73.40% of elaborator.cpp lines and 53.72% of branches.
+
+The combined directed test matched Verilator 5.050 at observed 1 7.
+A stale baseline and a deleted fork task each caused the expected stop.
+The 32-transition exchange matched Icarus 12.0. The existing seeded
+host exercised 8192 samples with repeated evaluation. Seven negative
+cases emitted no headers. The discarded-trigger reproducer changed from
+successful execution to a source-located elaboration failure.
+
+All 148 focused IDs and hashes matched AE with no upstream changes.
+Framework successes rose from 27 to 30 with no losses. Mutating each
+new success broke execution. No full-gate inference. Reproduction blocks,
+coverage scopes and the 32 rejected trigger cases are recorded in
+verification/m10/armed-waits.json.

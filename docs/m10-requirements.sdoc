@@ -1154,3 +1154,16 @@ padding on width minus one. Explicit and minimal widths retain their
 contracts. Trace velosim_verilated.hpp through decimal-columns.cpp,
 finite_edges.sv and verification/m10/finite-edges.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-091
+STATUS: Draft
+TITLE: Arm scalar waits at the suspension point
+STATEMENT: >>>
+In two-state compatibility execution a scalar initial wait shall start
+observing changes after preceding blocking writes. A detached zero-time
+task shall start after its parent suspends or terminates. An unsupported
+named event trigger shall prevent executable generation. Trace
+cpp_codegen.cpp and VFE-M10-EVENT-038 to initial_edges.cmake,
+armed_waits.sv and verification/m10/armed-waits.json.
+<<<

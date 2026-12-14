@@ -111,3 +111,26 @@ execute_process(COMMAND "${root}/ports/Vt${EXT}" RESULT_VARIABLE rc TIMEOUT 10)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "port transition mismatch ${rc}")
 endif()
+
+# The waiter must ignore its own write and observe the response.
+# The detached task must see the parent update before it starts.
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t
+  --Mdir "${root}/armed" "${CMAKE_CURRENT_LIST_DIR}/armed_waits.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "armed waits build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/armed/Vt${EXT}" RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "observed 1 7\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "armed waits trace ${rc} [${out}] [${err}]")
+endif()
+reject(delay_prefix "#(bus) @(posedge c);")
+reject(distinct "@(posedge c or negedge bus[0]);")
+# A dropped NBA event used to let this model exit successfully.
+file(WRITE "${root}/lost.sv" "module t; event done; initial @done $stop; initial ->> done; endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t
+  --Mdir "${root}/lost" "${root}/lost.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_UNSUPPORTED_EVENT_TRIGGER .*lost.sv:1:" OR EXISTS "${root}/lost/Vt.h")
+  message(FATAL_ERROR "missing event diagnostic ${rc} [${err}]")
+endif()

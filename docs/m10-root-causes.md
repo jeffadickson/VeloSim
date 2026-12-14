@@ -619,3 +619,15 @@ unchanged after deletion. t_paramgraph_paramtype_default finished at
 10 before the first rising edge at 15. t_opt_expand_keep_widths now
 fails its golden comparison because the monitor emits only the final
 value at tick 15. Preserve the mismatch and investigate monitor semantics.
+
+## AE event controls and detached children
+
+Three recoveries on 148 original drivers, all sensitive to mutation.
+t_scheduling_different_edges requires two processes to exchange transitions
+without waking on their own prior writes. t_fork_join_none_stmt needs a
+single-pass check wrapper and t_fork_cfunc_finish needs a zero-time task.
+Deleting the latter call yields NO_FINISH with the original host flags.
+The explicit trigger diagnostic appears in 32 focused drivers including
+t_array_event. All 32 previously failed, 31 during generation and
+t_wait_order in the driver. These are overlapping feature dependencies,
+not an estimate of how many would pass after named event support.
