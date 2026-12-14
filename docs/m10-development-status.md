@@ -552,3 +552,15 @@ verification/m10/python2238ag.json and the matching CSV.
 
 AH launched at 14:42 UTC using a969ed9 and 0079f4a in python2238ah.
 This is the first full gate with inline hard intervals.
+
+## Gate AH reconciled on 2026-12-14
+
+All 2,238 driver IDs and source hashes matched AG. In 1,659 seconds
+936 drivers succeeded (878 simulated, 58 without simulation), 1,301
+failed and one skipped. Only t_randomize_array_elem_with and
+t_randomize_this_with changed category, both generation failures to
+simulated successes. Retain all earlier withholds. No automatic credit.
+See verification/m10/python2238ah.json and the corresponding CSV.
+
+AI started at 15:44 UTC with VeloSim 27e5c86 and frontend f56f1ee.
+This gate includes constant membership constraints.
