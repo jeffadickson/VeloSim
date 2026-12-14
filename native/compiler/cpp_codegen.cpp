@@ -2433,6 +2433,26 @@ protected:
         return false;
     }
 
+    // A valid output must have a destination. Validate the assignment
+    // from formal to actual before emitting C++ for the write-back.
+    std::string copy_object_output(Node* actual, Sig* formal, const std::string& value) {
+        if (formal->vkind == 3) {
+            const auto kind = actual->object_type();
+            if ((kind == OT::RefObj || kind == OT::HierPath || kind == OT::BitSelect) &&
+                class_assignable(formal->cls, infer_cls(actual)))
+                return class_store(actual, value);
+            unsupported(actual, "class output requires an assignable handle destination");
+        } else {
+            if (actual->object_type() == OT::RefObj) {
+                auto ref = resolve_ref(actual);
+                if (ref.sig && ref.sig->vkind == 2)
+                    return rd_raw(ref.sig) + " = " + value + "; ";
+            }
+            unsupported(actual, "string output requires a writable string variable");
+        }
+        return {};
+    }
+
     // Resolve only simple, unique class names. A same-named nested class
     // cannot safely be selected by insertion order in the flat name map.
     Cls* scoped_constructor(Node* call) {
@@ -2787,13 +2807,10 @@ protected:
                         const std::string pt = sig_cpp_type(m->params[i], false);
                         if (m->params[i]->vkind == 3) {
                             lam += pt + " " + tv + (dir == 3 ? (" = " + gen_cls_expr(args[i], m->params[i]->cls)) : "") + "; ";
-                            if (infer_cls(args[i])) post += class_store(args[i], tv);
+                            post += copy_object_output(args[i], m->params[i], tv);
                         } else if (m->params[i]->vkind == 2) {
                             lam += pt + " " + tv + (dir == 3 ? (" = " + gen_str_expr(args[i])) : "") + "; ";
-                            if (args[i]->object_type() == OT::RefObj) {
-                                Ref ar = resolve_ref(args[i]);
-                                if (ar.sig && ar.sig->vkind == 2) post += rd_raw(ar.sig) + " = " + tv + "; ";
-                            }
+                            post += copy_object_output(args[i], m->params[i], tv);
                         } else {
                             if (dir == 3) {
                                 SW a = self(args[i]);
@@ -2817,6 +2834,9 @@ protected:
                         }
                         call += tv;
                     }
+                    // Both tasks and functions copy outputs back after the
+                    // call. A task has no return object to materialize.
+                    if (m->is_task) return lam + call + "); " + post + "}()";
                     lam += "auto _fr = " + call + "); " + post + "return _fr; }()";
                     return lam;
                 }
@@ -4170,13 +4190,10 @@ protected:
                             const std::string tv = tmp();
                             if (f->params[i]->vkind == 3) {
                                 lam += pt + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + "; ";
-                                if (i < args.size() && infer_cls(args[i])) post += class_store(args[i], tv);
+                                if (i < args.size()) post += copy_object_output(args[i], f->params[i], tv);
                             } else if (f->params[i]->vkind == 2) {
                                 lam += pt + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + "; ";
-                                if (i < args.size() && args[i]->object_type() == OT::RefObj) {
-                                    Ref ar = resolve_ref(args[i]);
-                                    if (ar.sig && ar.sig->vkind == 2) post += rd_raw(ar.sig) + " = " + tv + "; ";
-                                }
+                                if (i < args.size()) post += copy_object_output(args[i], f->params[i], tv);
                             } else {
                                 if (dir == 3 && i < args.size()) {
                                     SW a = self(args[i]);
@@ -5684,15 +5701,12 @@ protected:
                         const std::string tv = tmp();
                         pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + ";\n";
                         call += tv;
-                        if (i < args.size() && infer_cls(args[i])) post += I + "  " + class_store(args[i], tv) + "\n";
+                        if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
                     } else if (f->params[i]->vkind == 2) {
                         const std::string tv = tmp();
                         pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
                         call += tv;
-                        if (i < args.size() && args[i]->object_type() == OT::RefObj) {
-                            Ref ar = resolve_ref(args[i]);
-                            if (ar.sig && ar.sig->vkind == 2) post += I + "  " + rd_raw(ar.sig) + " = " + tv + ";\n";
-                        }
+                        if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
                     } else {
                         const std::string tv = tmp();
                         if (dir == 3 && i < args.size()) {

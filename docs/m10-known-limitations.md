@@ -280,3 +280,11 @@ captures, mixed parameter lists, other primitive type overrides and
 four-state evaluation remain open. A specialization created before the
 definition needs a deferred body binding pass. C# and Rust follow-up is
 [frontend issue 21](https://github.com/jeffadickson/velosim-frontend/issues/21).
+
+## Method output boundaries
+
+VSIM-M10-QUAL-071 covers direct string variables and selected handle
+destinations. A string field or indexed string destination can still
+be rejected. General ref aliasing, access control and destinations
+with side effects need independent testing. No four-state extension
+was exercised by this directed case.

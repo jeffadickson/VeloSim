@@ -1038,3 +1038,20 @@ takes a fresh existing output directory. Compile banks.sv with velosim_cc
 --binary --top t and compare its executable output with banks.expected,
 normalizing line endings only. All 512 values matched on the instrumented
 build. See verification/m10/extern-specialization.json for replay and scope.
+
+## VSIM-M10-QUAL-071
+
+The Gate T upcast header materialized a void task result. The independent
+reproducer failed native compilation. In a preliminary copy-back probe,
+a derived handle assigned to a base output preserved the value 37.
+Verilator 5.020 rejected this upcast. The same-type control matched
+37 7 9 11. No differential agreement is claimed for the upcast.
+
+Run compiler_task_copyback via CTest. The permanent test mutates the
+source object after the call and observes 42 through the destination,
+checks a string and an inout counter, and checks a function output and
+its separate return value. Removing the counter write-back produced
+6 instead of 7. A null output and a string literal had previously
+generated calls without the corresponding writes. An implicit downcast
+failed late in native compilation. These three inputs now fail during
+generation with locations and no header. See verification/m10/task-copyback.json.

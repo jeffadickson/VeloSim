@@ -411,3 +411,10 @@ The next release with frontend a8db6be passed 128 frontend tests and
 29 compiler tests. The focused group moved from 80 to 84 of 131 raw.
 Two new losses remain, detailed in m10-root-causes.md. Gate T is still
 the last full result.
+
+## Task and function copy-back
+
+Six focused CTests passed on the paired release. Of 14 selected drivers,
+10 succeeded compared with five on Gate T. Two failures remain in
+generation and two now reach simulation. See task-copyback.json.
+The 14 overlap the earlier 131 and cannot be added to that count.

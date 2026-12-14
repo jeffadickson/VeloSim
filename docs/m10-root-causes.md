@@ -435,3 +435,13 @@ trailing default referring to the previous parameter and nested class
 specializations. Both fail during elaboration. The upcast case still
 fails during native compilation because task copy-back attempts to
 declare a void result.
+
+## VSIM-M10-QUAL-071
+
+Five T headers captured method results in output lambdas. A task
+returns void, so a result variable made native compilation invalid.
+Separating task and function emission recovered t_class_type_param_upcast
+and t_class_type_param_upcast_all. Two newly executable cases now fail
+at runtime. t_multidriven_class dereferences null at line 104 and
+t_resize_lvalue reaches $stop at line 63. Inspect the object lifetime
+and lvalue conversion independently. Neither receives success credit.

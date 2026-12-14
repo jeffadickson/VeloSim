@@ -908,3 +908,16 @@ shall not cause distinct inputs to compare equal. Trace to gen_cls_expr,
 compiler_extern_specialization, VFE-M10-EXTERN-026 and
 verification/m10/extern-specialization.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-071
+STATUS: Draft
+TITLE: Copy-back from class methods with output arguments
+STATEMENT: >>>
+Generated class method calls shall copy output and inout temporaries
+to compatible actuals after execution, retain function return values
+and avoid creating task result objects. Nonassignable handle and string
+destinations covered by compiler_task_copyback shall be rejected with
+a located VSIM_UNSUPPORTED diagnostic. Trace to copy_object_output in
+cpp_codegen.cpp and verification/m10/task-copyback.json.
+<<<
