@@ -981,3 +981,14 @@ attempts, disable iff shall cancel them, and finalization shall fail each
 remaining attempt once. Trace gen_eventually in cpp_codegen.cpp to
 tests/native/strong_eventually.cmake and verification/m10/strong-eventually.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-077
+STATUS: Draft
+TITLE: Direct class output storage in compatibility mode
+STATEMENT: >>>
+In two-state Verilator compatibility mode a direct class output and
+its same-class parent variable shall share handle storage, including
+replacement from either side. Trace alias_iface_port_members to
+tests/native/class_output.cmake and verification/m10/class-output.json.
+<<<

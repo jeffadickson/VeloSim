@@ -1142,3 +1142,14 @@ subset moved from 6 to 11 raw with one no-simulation and 26 failures.
 The base s_eventually trace matched the golden file, the second checked
 999 completions and both interface variants ran. No automatic credit.
 See verification/m10/strong-eventually.json for commands and coverage.
+
+### VSIM-M10-QUAL-077
+
+Seven release compiler CTests passed. The independent link and CMake
+compiler were byte identical. The 90-driver selection had 37 framework
+successes, including two without simulation. The other 35 include six
+gains vs V with identical source driver hashes. No loss or automatic
+qualification credit. Removing the generated class2 method call caused
+the original test to fail its val2 check at line 285. The explicit and
+inherited output probes matched pinned 5.050. See class-output.json for
+the mutation, coverage and reproduction commands.

@@ -471,3 +471,18 @@ A separate reduced port probe reproduces t_multidriven_class with an
 implicit class port following an output. Explicit input works. Local
 Verilator 5.020 prints 1 for both variants. Check port collapsing and
 direction in the pinned reference before deciding the language rule.
+
+## VSIM-M10-QUAL-074 through 077
+
+| First observed cause | Drivers gained vs V in 90 | Scope and next check |
+|---|---:|---|
+| Fractional edge continuation | 1 | t_timing_clkgen3, keep inertial net delays separate |
+| Strong eventuality rejected as operator 92 | 4 | Unbounded single sample, compare cancellation and finish semantics |
+| Output slot overwrote class handle with null | 1 | t_multidriven_class, direct same-class compatibility only |
+
+Pinned 5.050 reports output direction after an output, including an
+inherited direction. Both explicit and inherited probes observe two
+parent replacements then one child replacement. Reuse the parent slot
+before child variable registration. Preserve normal bindings for inputs,
+conversions, expressions and non-compatibility modes. This is a narrow
+storage rule, with multiple drivers and general alias resolution open.

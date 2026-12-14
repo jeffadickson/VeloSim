@@ -1324,7 +1324,27 @@ protected:
     std::unordered_set<const Node*> aliased_ports_;
     void alias_iface_port_members(Node* child, Node* parent) {
         for (Node* port : lst(child, "Ports")) {
-            if (port->name().find('.') == std::string::npos) continue;
+            // Compatibility mode collapses a direct output handle and its
+            // same-class parent variable into one slot. A one-way binding
+            // would overwrite a parent constructor with the child's null.
+            if (port->name().find('.') == std::string::npos) {
+                if (!compat() || opts_.four_state ||
+                    port->get_field_int("VpiDirection") != V::VpiOutput) continue;
+                Node* high = ref1(port, "High_conn");
+                Node* low = ref1(port, "Low_conn");
+                Node* target = high && high->object_type() == OT::RefObj ? ref1(high, "Actual_group") : nullptr;
+                Node* local = low ? ref1(low, "Actual_group") : nullptr;
+                if (!local || local->object_type() != OT::ClassVar || sig_by_node_.count(local) ||
+                    !target || target->object_type() != OT::ClassVar) continue;
+                auto found = sig_by_node_.find(target);
+                if (found == sig_by_node_.end()) continue;
+                Sig* slot = found->second;
+                if (!slot->cls || slot->cls != resolve_class_of_var(local)) continue;
+                sig_by_node_[local] = slot;
+                scope_names_[child][local->name()].sig = slot;
+                aliased_ports_.insert(port);
+                continue;
+            }
             Node* high = ref1(port, "High_conn");
             Node* low = ref1(port, "Low_conn");
             Node* lowv = low ? ref1(low, "Actual_group") : nullptr;
