@@ -677,3 +677,14 @@ observers verified 24, 13 and 100 arrays respectively. All seven
 mutations were detected. Gate AM started 19:55 UTC on this release
 with five workers to reduce contention. Timeout limits unchanged.
 Compiler SHA256 5a3901a867b05ca4af4e5a7ee87f14716dce0cf8374e14f334593a2a81eccc7f.
+
+## 2026-12-14 symbolic array selection
+
+AL reconciled at 8ff4fc1. AM uses ba25c48 and 8edd12f, five workers.
+The next pair with frontend 7e152d3 passed 154 frontend tests, both
+original selector drivers in 46 seconds, 256 paired directed draws,
+three rejection checks and 4,096 libFuzzer executions. Independent
+observers verified 40 published arrays and detected both mutations.
+LLVM coverage across four instrumented compiler files was 58.55% lines
+and 38.33% branches. See verification/m10/symbolic-select.json for
+scope and reproduction. Release results and full gate pending.

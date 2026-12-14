@@ -102,7 +102,12 @@
                     if (!lo || !hi || *lo > *hi) return false;
                     if (hex_width) {
                         const int64_t span = int64_t{1} << hex_width;
-                        if (*lo!=*hi || *lo>=span) return false;
+                        if (*lo<0 || *hi>=span) return false;
+                        if (*lo!=*hi) {
+                            if (domain.signed_field) return false;
+                            set.emplace_back(*lo,*hi);
+                            continue;
+                        }
                         const auto x = domain.signed_field && *lo>=span/2 ? *lo-span : *lo;
                         set.emplace_back(x, x);
                     } else set.emplace_back(*lo, *hi);
@@ -164,7 +169,11 @@
             const auto enabled = "_rand_enabled_" + f->cpp;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
-            if (it == domains.scalars.end()) {
+            // The array sampler owns the index draw, including frozen-element filtering.
+            if (std::any_of(domains.arrays.begin(),domains.arrays.end(),
+                            [f](const auto& pair) { return pair.second.subscript==f; }))
+                sample += "      uint64_t " + temp + " = " + f->cpp + ";\n";
+            else if (it == domains.scalars.end()) {
                 const bool reduced = std::any_of(domains.arrays.begin(), domains.arrays.end(),
                     [f](const auto& pair) { return pair.second.result == f; });
                 if (reduced)

@@ -5314,6 +5314,27 @@ protected:
     // Share typed staging between declaration and assignment. Build the
     // replacement first so a self-splice still sees the entire source.
     bool emit_sequence_pattern(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+        // A replicated assignment pattern contributes N elements. A
+        // packed replication with the same operands has no pattern tag.
+        if ((la->akind==1 || la->akind==2) && rhs && rhs->object_type()==OT::Operation &&
+            rhs->get_field_int("VpiOpType")==V::VpiMultiConcatOp && lst(rhs,"Attributes").size()==1 &&
+            lst(rhs,"Attributes").front()->name()=="vfe.pattern.repeat_one") {
+            auto ops = lst(rhs, "Operands");
+            if (ops.size()==2 && ops[1]->object_type()==OT::Constant && !la->elem_cls &&
+                !la->elem_is_str && la->ew<=64) {
+                auto count = parse_const(ops[0]);
+                auto rs = self(ops[1]);
+                auto width = std::max(la->ew,rs.w);
+                if (count.ok && count.v()>1 && count.v()<=2147483647) {
+                    auto value = fit(gen(ops[1],width,rs.s),width,false,la->ew);
+                    o += I + ac + ".assign(" + std::to_string(count.v()) + ", static_cast<" +
+                         arr_elem_cpp_type(la) + ">(" + value + "));\n";
+                    return true;
+                }
+            }
+            unsupported(rhs,"unsupported sequence replication item or count");
+            return true;
+        }
         // `d = '{1, 2, 3}` / `q = {1, 2, 3}` on dynamic arrays and queues: rebuild from the operand list
         if ((la->akind == 1 || la->akind == 2) && rhs && rhs->object_type() == OT::Operation &&
             (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {

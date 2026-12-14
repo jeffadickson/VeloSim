@@ -13,6 +13,9 @@
         RandDomain each;
         std::map<int64_t, RandDomain> indexed;
         Sig* length_field = nullptr;
+        Sig* subscript = nullptr;
+        RandSet indices;
+        int64_t index_offset = 0;
         std::string reduction, location;
         std::vector<FoldPredicate> predicates;
         int64_t index_scale = -1, occurrences = -1;
@@ -30,6 +33,7 @@
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.
         std::unordered_map<Sig*, RandDomain> scalars;
         std::map<Arr*, SequenceDomain> arrays;
+        std::vector<std::pair<Sig*, Sig*>> solve_order;
     };
 
     static RandDomain integral_domain(uint32_t width, bool sign) {
@@ -197,12 +201,43 @@
         auto* selector = args.front();
         auto parts = lst(selector, "Tf_call_args");
         if (parts.empty() || parts[0]->object_type()!=OT::RefObj) return false;
+        if (selector->name()=="vfe.array.before") {
+            if (parts.size()!=1 || args.size()!=2 || args[1]->object_type()!=OT::RefObj) return false;
+            auto* first = scalar_target(scope,dynamic,parts[0]->name());
+            auto* last = scalar_target(scope,dynamic,args[1]->name());
+            if (!first || !last || first==last) return false;
+            domains.solve_order.emplace_back(first,last);
+            return true;
+        }
         auto* a = scope->find_arr_field(parts[0]->name());
         if (!a || dynamic->find_arr_field(parts[0]->name()) != a || !domains.arrays.contains(a)) return false;
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
+        if (seq.subscript && kind!="vfe.array.each") return false;
+        if (kind=="vfe.array.select") {
+            if (parts.size()!=2 || parts[1]->object_type()!=OT::RefObj || args.size()!=2 ||
+                code!=V::VpiEqOp || seq.result || !seq.reduction.empty()) return false;
+            auto* idx = scalar_target(scope,dynamic,parts[1]->name());
+            if (!idx) return false;
+            seq.subscript = idx;
+            seq.location = cstr(op->file)+":"+std::to_string(op->line_no);
+            if (args[1]->object_type()==OT::RefObj) {
+                auto* out = scalar_target(scope,dynamic,args[1]->name());
+                if (!out || out==idx || out->w!=a->ew) return false;
+                seq.result = out;
+                return true;
+            }
+            if (args[1]->object_type()!=OT::Operation || args[1]->get_field_int("VpiOpType")!=V::VpiAddOp ||
+                idx->w!=32 || !idx->node->get_field_bool("VpiSigned") || a->ew!=32 || !a->esgn) return false;
+            auto add = lst(args[1],"Operands");
+            if (add.size()!=2 || add[0]->object_type()!=OT::RefObj || add[0]->name()!=parts[1]->name()) return false;
+            auto step = interval_bound(add[1]);
+            if (!step || *step<=0 || *step>2147483647) return false;
+            seq.index_offset = *step;
+            return true;
+        }
         if (kind=="vfe.array.count" || kind=="vfe.array.unique_except") {
             if (parts.size()!=2 || parts[1]->object_type()!=OT::RefObj || args.size()!=2 ||
                 a->akind || code!=V::VpiEqOp || !seq.reduction.empty()) return false;
@@ -435,6 +470,11 @@
                 intersect_domain(length, s.length);
             }
         }
+        // The only modeled solve order is a free index before its readback.
+        for (auto [first,last] : d.solve_order)
+            if (std::none_of(d.arrays.begin(),d.arrays.end(),[&](const auto& pair) {
+                return pair.second.subscript==first && pair.second.result==last;
+            })) return false;
         std::unordered_set<Sig*> outputs;
         for (auto& [a, s] : d.arrays) {
             if (!a->akind) {
@@ -445,6 +485,20 @@
             }
             if (s.length_field) s.length = d.scalars.at(s.length_field);
             auto sizes = allowed_intervals(s.length);
+            if (auto* idx = s.subscript) {
+                if ((!a->akind && a->lo!=0) || s.resize || s.distinct_ends || s.dst>=0 ||
+                    !s.indexed.empty() || !s.predicates.empty() || s.index_scale>=0 ||
+                    !outputs.insert(idx).second || (s.result && (d.scalars.contains(s.result) ||
+                    !outputs.insert(s.result).second))) return false;
+                for (const auto& entry : d.arrays)
+                    if (entry.second.length_field==idx) return false;
+                auto bounds = d.scalars.try_emplace(idx,
+                    integral_domain(idx->w,idx->node->get_field_bool("VpiSigned"))).first;
+                s.indices = allowed_intervals(bounds->second);
+                if (s.indices.empty() || allowed_intervals(s.each).empty()) s.length.hi=-1;
+                else if (s.indices.front().first<0 || s.indices.back().second>2147483647-s.index_offset ||
+                         (!a->akind && s.indices.back().second>=a->depth)) return false;
+            }
             if (s.occurrences>=0 || s.unique_others) {
                 if (s.occurrences<=0 || !s.result || a->akind || !s.predicates.empty() ||
                     s.index_scale>=0 || !s.reduction.empty() || !s.each.comparisons.empty() ||
@@ -551,6 +605,48 @@
         // Recompute from the final elements in the opposite order.
         verify += fold("_arr", "_actual", true);
         verify += "        if (_actual " + std::string(s.nonzero ? "==" : "!=") + " " + output + ") return false;\n";
+    }
+
+    // Reservoir sampling makes each feasible index equally likely, even
+    // when frozen storage removes a noncontiguous subset of candidates.
+    static void selection_code(Arr* a, const SequenceDomain& s, std::string& sample, std::string& verify) {
+        const auto temp = "_next_"+a->cpp, enabled = "_rand_enabled_"+a->cpp;
+        const auto idx = "_next_"+s.subscript->cpp, choose = "_rand_enabled_"+s.subscript->cpp;
+        const auto step = std::to_string(s.index_offset);
+        const auto values = allowed_intervals(s.each);
+        sample += "      {\n";
+        if (a->akind)
+            sample += "        if ("+a->cpp+".size() <= "+std::to_string(s.indices.back().second)+") {\n"
+                      "          std::fputs(\"VSIM_UNSUPPORTED "+s.location+" index domain exceeds sequence size\\n\", stderr);\n"
+                      "          _g_top->_record_task(true,true); return false;\n        }\n";
+        sample += "        uint64_t _seen=0;\n"
+                  "        for (int64_t _k=0; _k<="+std::to_string(s.indices.back().second)+"; ++_k) {\n"
+                  "          if ((!"+choose+" && "+idx+"!=static_cast<uint64_t>(_k)) || !"+
+                  contains_value(s.indices,"_k")+") continue;\n";
+        if (s.result) {
+            const auto out = "_next_"+s.result->cpp, draw = "_rand_enabled_"+s.result->cpp;
+            const auto frozen = a->esgn ? "vsim_sext("+out+", "+std::to_string(a->ew)+")" :
+                                         "static_cast<int64_t>("+out+")";
+            sample += "          if (!"+draw+" && ("+enabled+" ? !"+contains_value(values,frozen)+
+                      " : "+a->cpp+"[_k]!="+out+")) continue;\n";
+        } else {
+            sample += "          if ("+enabled+" ? !"+contains_value(values,"(_k+"+step+")")+
+                      " : "+a->cpp+"[_k]!=static_cast<uint32_t>(_k+"+step+")) continue;\n";
+        }
+        sample += "          if (++_seen==1 || std::uniform_int_distribution<uint64_t>(1,_seen)(_rng)==1) "+
+                  idx+"=_k;\n        }\n        if (!_seen) return false;\n";
+        verify += "        if ("+idx+">=_arr.size() || !"+contains_value(s.indices,"static_cast<int64_t>("+idx+")")+
+                  ") return false;\n";
+        if (s.result) {
+            const auto out = "_next_"+s.result->cpp, draw = "_rand_enabled_"+s.result->cpp;
+            sample += "        if ("+draw+") "+out+"=("+enabled+" ? "+temp+" : "+a->cpp+")["+idx+"];\n"
+                      "        else if ("+enabled+") "+temp+"["+idx+"]="+out+";\n";
+            verify += "        if (_arr["+idx+"]!="+out+") return false;\n";
+        } else {
+            sample += "        if ("+enabled+") "+temp+"["+idx+"]="+idx+"+"+step+";\n";
+            verify += "        if (_arr["+idx+"]!="+idx+"+"+step+") return false;\n";
+        }
+        sample += "      }\n";
     }
 
     // A target and its occurrences form one draw. Sample the complement
@@ -662,6 +758,7 @@
             verify += "        for (int64_t _j=0; _j<_size; ++_j) if ("+value+
                       " < 0 || "+value+" > _j * "+number(s.index_scale)+") return false;\n";
         }
+        if (s.subscript) selection_code(a, s, sample, verify);
         if (s.occurrences>=0) occurrence_code(a, s, sample, verify);
         if (!s.predicates.empty())
             verify += "        if (!"+projected_check(s, "_arr", true)+") return false;\n";

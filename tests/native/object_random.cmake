@@ -840,3 +840,64 @@ reject(mismatched_mask "class C; rand bit [7:0] a[4]; constraint k {a.and() with
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
 reject(unknown_mask "class C; rand bit [7:0] a[4]; constraint k {a.or() with (item & 8'hx1)==8'h01;} endclass"
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+
+# Symbolic selection must honor disabled readers, arrays and indices.
+file(WRITE "${root}/selection.sv" [=[
+class Readback;
+  rand bit [1:0] idx;
+  rand bit [7:0] value;
+  rand bit [7:0] data[4];
+  constraint match_c {solve idx before value; value==data[idx];
+    foreach(data[i]) data[i] inside {[8'd10:8'd50]};}
+endclass
+class Offset;
+  rand int q[$];
+  rand int pos;
+  function new; q='{5{17}}; endfunction
+  constraint k {pos inside {[0:4]}; q[pos]==pos+3;
+                foreach(q[i]) q[i] inside {[1:127]};}
+endclass
+module t;
+  Readback x;
+  Offset y;
+  int seen, hits, i;
+  initial begin
+    x=new; y=new;
+    x.srandom(2238); y.srandom(112);
+    if(y.q.size()!=5 || y.q[4]!=17) $stop;
+    repeat(256) begin
+      if(!x.randomize() || !y.randomize()) $stop;
+      if(x.data[x.idx]!=x.value || y.q[y.pos]!=y.pos+3) $stop;
+      for(i=0;i<4;i++) if(x.data[i]<10 || x.data[i]>50) $stop;
+      for(i=0;i<5;i++) if(y.q[i]<1 || y.q[i]>127) $stop;
+      seen |= 1<<x.idx; hits |= 1<<y.pos;
+    end
+    if(seen!=15 || hits!=31) $stop;
+    x.value.rand_mode(0); x.value=48;
+    x.idx.rand_mode(0); x.idx=2;
+    if(!x.randomize() || x.idx!=2 || x.data[2]!=48) $stop;
+    x.value=51;
+    if(x.randomize() || x.data[2]!=48) $stop;
+    x.data.rand_mode(0); x.idx.rand_mode(1); x.value=33;
+    x.data[0]=11; x.data[1]=33; x.data[2]=20; x.data[3]=15;
+    if(!x.randomize() || x.idx!=1) $stop;
+    x.value=34;
+    if(x.randomize() || x.idx!=1 || x.data[1]!=33) $stop;
+    x.value.rand_mode(1);
+    if(!x.randomize() || x.value!=x.data[x.idx]) $stop;
+    y.q.rand_mode(0); y.q='{5{6}};
+    if(!y.randomize() || y.pos!=3) $stop;
+    y.pos.rand_mode(0); y.pos=0;
+    if(y.randomize() || y.pos!=0 || y.q[0]!=6) $stop;
+    $display("selection 256");
+    $finish;
+  end
+endmodule
+]=])
+simulate(selection 0 "^selection 256\n$")
+reject(reverse_order "class C; rand bit a[2]; rand bit i,x; constraint k {solve x before i; a[i]==x;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(wide_index "class C; rand bit a[2]; rand bit [1:0] i; rand bit x; constraint k {a[i]==x;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(shared_index "class C; rand bit a[2],b[2]; rand bit i,x,y; constraint k {a[i]==x; b[i]==y;} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")

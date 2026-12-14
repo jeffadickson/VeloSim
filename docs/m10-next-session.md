@@ -1,52 +1,37 @@
 # Continue M10
 
-## Gate AL running on associative maps
+## Gate AM running on coupled iterator and occurrence constraints
 
-Gate AK reconciled at 46880e2 on 2026-12-14. All 2,238 v5.050
-driver IDs and hashes matched AJ. 947 framework successes, 889
-simulated, 58 without simulation, 1,290 failures and one skip.
-Four array gains, no losses and three timeouts. Preserve previous
-withholds including ignored -fno-inline. No retries or marker-only
-credit. Keep four-state qualification separate.
+Gate AL reconciled at 8ff4fc1 on 2026-12-14. All 2,238 v5.050 IDs
+and hashes matched AK. 934 framework successes, 877 simulated, 57
+without simulation, 1,303 failures and one skip. Two map gains and
+15 previous successes lost to native timeout or kill. Keep all
+withholds including ignored -fno-inline. No retries, marker-only
+credit or mixed modes.
 
-In Ubuntu-24.04 compare /tmp/m10dev1212/python2238al with python2238ak
-on every ID, hash and outcome. AL started 17:52 UTC with VeloSim 7c0b502
-and frontend 05bf92f. Check the two gains in associative-random.json.
-Report native timeouts separately. Never overlap full campaigns.
+In Ubuntu-24.04 compare /tmp/m10dev1212/python2238am with python2238al
+on every ID, hash and outcome. AM started 19:55 UTC with VeloSim
+ba25c48 and frontend 8edd12f on five workers with unchanged timeouts.
+Check the three iterator and occurrence gains and native timeout losses.
+The count109 release passed 153 frontend tests, 3 CTests, 11/12
+focused drivers, all 137 observed arrays and seven mutation checks.
+t_constraint_assoc_arr_basic still needs correlated keys and wide indices.
 
-The prior indexed release 324ee66 and 0990751 passed 9 of 12
-focused drivers in 440 seconds. The three CTest groups passed in
-1,383.37 seconds. Keep that release snapshot separate.
+The next compiler pair uses frontend 7e152d3. See
+verification/m10/symbolic-select.json for exact replay commands.
+Both symbolic selector drivers passed focused replay. Check jobs
+before any build. A serial release was launched after count109 CTest.
+Check count01/select110/release.log, release-units.log,
+select110release/campaign.log and count01/select110/ctest-final.log.
+Recheck both observers on separate copies of release outputs.
+The 14-driver group should include both new drivers. Inspect any
+loss separately. Never overlap gates or mutate the shared build
+during a release or CTest. After AM completes, stage AN from the
+verified select110 release on a fresh copy of the pinned suite.
 
-The coupled iterator pair b7b58c3 and e05dd1c advanced
-t_constraint_array_index_simple on instrumented replay. Both 24- and
-13-array observers detected mutations. Preserve the earlier native
-timeout. Check count01/iter108/release.log, release-units.log,
-iter108release/campaign.log and count01/iter108/ctest-final.log.
-
-The latest pair adds verification/m10/occurrence-counts.json with
-frontend 8edd12f. The instrumented t_constraint_array_sum_with passed
-and all 100 stored arrays passed external checks. Five mutations
-triggered the five original SV checks. The guarded count109 build
-waits up to two hours for iter108 CTest completion, verifies source
-copies, then starts a serial release build, twelve focused drivers
-and three native tests. Check count01/count109 release.log,
-release-units.log, count109release/campaign.log and
-count01/count109/ctest-final.log. Inspect current jobs before using
-saferelease109 from occurrence-counts.json. Avoid concurrent changes
-to the shared count01 build. Preserve parity issues #28 through #33.
-
-After AL completes and the count109 release is verified, stage AM
-in a fresh v5.050 copy with count109release/test_regress binaries and
-adapter. Confirm both iterator drivers and t_constraint_array_sum_with.
-Compare native timeout losses carefully under the busy host conditions.
-Use separate disposable copies to replay the two coupled-fold observers
-and the occurrence observer against release output.
-
-Next regroup remaining failures on actual AL evidence. Investigate
-correlated associative keys in t_constraint_assoc_arr_basic and
-variable array indices, plus the next largest unsolved feature groups.
-Keep the directed subset distinct from the full campaign.
+Preserve frontend parity issues 28 through 35. Regroup remaining
+class solver and inline failures by shape, including correlated
+associative keys. Keep focused results separate from full gates.
 
 ## Gate AG and major deck features
 

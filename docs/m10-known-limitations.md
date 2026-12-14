@@ -506,3 +506,13 @@ Masked AND and OR use exact-width unsigned hexadecimal patterns up to
 31 bits. Arbitrary captures and general implications remain open.
 [Frontend #33](https://github.com/jeffadickson/velosim-frontend/issues/33)
 tracks C# and Rust. These checks cover two-state operation.
+
+## Symbolic indices
+
+Only a single selection per sequence with an independent scalar index
+is supported. The index domain must fit the existing storage. Resizing,
+shared indices, reversed solve order, signed sized ranges, multiple
+writers and arbitrary offsets need additional modeling. Sequence
+replication here covers a constant integral item and constant count
+greater than one. The frontend changes target C++ with parity tracked
+in velosim-frontend issues 34 and 35. No four-state qualification.

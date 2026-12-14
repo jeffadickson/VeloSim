@@ -758,3 +758,19 @@ use the last word to witness the remaining mask bits. Preserve unmasked
 bits. Reuse the projection evaluator for final verification, nonzero
 counts and products that map zero to one. Mask construction can bias
 the distribution of witnesses. No statistical guarantee is made.
+
+## Symbolic selection in array constraints
+
+The frontend records the selector, index, solve order and readback as
+separate operands. The existing native interval solver supplies finite
+bounds. No solver dependency is needed for one invertible equality.
+For an enabled array, the sampler can write a frozen value directly to
+the selected slot. For a frozen array, it must instead filter the index
+domain by stored values. Reservoir sampling over feasible positions
+keeps equal probability per position regardless of repeated values.
+It takes linear time in the largest admissible index and constant
+additional storage. Verify the candidate before publishing any field.
+
+A replicated single-item assignment pattern carries a UHDM attribute
+so that a queue constructor can initialize the correct number of
+elements without reinterpreting packed replication.

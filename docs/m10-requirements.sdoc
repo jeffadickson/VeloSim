@@ -1328,3 +1328,16 @@ Reject inconsistent or unsupported conjunctions before publication.
 Trace cpp_codegen_sequence_random.inc to object_random.cmake and
 verification/m10/occurrence-counts.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-104
+STATUS: Draft
+TITLE: Verify selection through randomized indices
+STATEMENT: >>>
+For supported zero-based two-state sequences, choose a feasible index
+before its readback. Respect disabled fields, element bounds and signed
+index offsets. Verify the stored relation before committing any field.
+Reject unsupported dependencies and out-of-range index domains.
+Trace VFE-M10-CONSTRAINT-049 through cpp_codegen_sequence_random.inc,
+object_random.cmake selection and verification/m10/symbolic-select.json.
+<<<

@@ -761,3 +761,12 @@ array on 20 draws per class. The supported shapes now cover multiplicity,
 uniqueness except one value, products over nonzero values, masked bitwise
 aggregates and nonzero counts. General implications, multiple coupled
 targets and cross-array arithmetic remain open. See occurrence-counts.json.
+
+## Symbolic index selection, 2026-12-14
+
+Two AL generation failures reproduced on count109. Both require
+binding an index inside a constraint. t_constraint_rand_array_index
+also requires ordered readback and sized decimal ranges.
+t_randomize_queue_constraints also needs replicated queue initialization
+and signed offset inversion. Medium complexity with existing interval
+domains. Both passed focused instrumented simulation. Full gate pending.
