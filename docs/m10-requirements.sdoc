@@ -1207,3 +1207,17 @@ atomically on success, skip post_randomize on failure and leave subsequent
 draw plans unchanged. Trace VFE-M10-CONSTRAINT-040 to cpp_codegen_random.inc,
 object_random.cmake and verification/m10/inline-intervals.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-095
+STATUS: Draft
+TITLE: Sample distinct legal values in constant membership sets
+STATEMENT: >>>
+The two-state object randomizer shall intersect hard membership sets
+with inherited and call-local restrictions and the field domain. It
+shall give each legal value one rank, test disabled fields, verify all
+original predicates before publication and fail without draw writes
+when the intersection is empty. Trace VFE-M10-CONSTRAINT-041 through
+cpp_codegen_random.inc to object_random.cmake and
+verification/m10/constant-membership.json.
+<<<

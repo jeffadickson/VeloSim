@@ -1,27 +1,29 @@
 # Continue M10
 
-## Gate AG running on the pre-inline pair
+## Gate AH is the pre-membership baseline
 
-On Ubuntu-24.04 check /tmp/m10dev1212/python2238ag (launched 13:42:59 UTC
-on 2026-12-14). The staged compiler hash begins 103eb00a. Reconcile with
-AF as below, retaining the withheld checks. Do not overlap full campaigns.
+Gate AG completed with 934 framework successes (876 simulated, 58 without
+simulation), 1,303 failures and one skip. All 2,238 driver hashes matched
+AF. Retain the withholds in the AG evidence, including ignored -fno-inline.
 
-The independent current build count01/build now uses frontend 0079f4a
-and the call-local constraint implementation. Verify the complete hash
+In Ubuntu-24.04 check /tmp/m10dev1212/python2238ah against AG on every ID
+and driver hash. AH uses a969ed9 and frontend 0079f4a, compiler SHA256
 8dcef18ea4fca1e4b974c3135485c45da3c5fab85090e519d62420da8438c621.
-See verification/m10/inline-intervals.json, count01/inline100 and
-inline100replay. After AG use a fresh v5.050 snapshot and stage the
-inline100replay/test_regress compiler, generated Python driver, backend,
-results and host for the next gate. Check every hash. Two new focused
-successes need full-run confirmation. Never credit retries.
+It includes inline comparisons and predates membership sets. Preserve the
+original scripts, skip, failures and retries separately. No overlapping gates.
 
-Prioritize the next family of constraints. 51 of 100 AF blocked driver
-sources in verification/m10/constraint-families-af.csv mention inside.
-Use typed sets and ranges with overlap elimination, unbiased sampling,
-disabled-field checks, failed-draw preservation and independent membership
-validation. Retain explicit rejection of unsupported terms. Keep metadata
-versioned and check all ports. Track the current C# and Rust gap on
-[frontend #25](https://github.com/jeffadickson/velosim-frontend/issues/25).
+After AH stage a fresh v5.050 copy with the sets101replay/test_regress
+compiler, generated Python driver, backend, results and host. Check the
+compiler against count01/build/bin/velosim_cc and the SHA256 in
+verification/m10/constant-membership.json. Keep the two-state gate separate
+from four-state verification. Track C# and Rust parity on frontend #25 and #26.
+
+Next investigate array constraints. The AF source inventory contains 32
+distinct drivers with foreach or size calls, some in checkers only. Start
+with t_randomize_queue_size_element. Trace queue and dynamic-array sizes,
+element restrictions, shared scalar bounds, disabled fields and candidate
+publication together. Distinguish associative existing keys from resize.
+Keep unsupported dependent expressions diagnostic until modeled and checked.
 
 
 ## Gate AG and major deck features

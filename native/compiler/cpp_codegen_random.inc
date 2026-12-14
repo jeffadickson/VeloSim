@@ -4,38 +4,103 @@
     // databases cannot distinguish lost qualifiers from a plain class.
     // Bounds fit in int64_t even after strict comparisons at INT_MAX.
     // Keep the source comparisons for an independent candidate check.
+    using RandInterval = std::pair<int64_t, int64_t>;
+    using RandSet = std::vector<RandInterval>;
     struct RandDomain {
         int64_t lo, hi;
         bool signed_field;
         std::vector<std::string> comparisons;
+        std::vector<RandSet> memberships; // Source order for the postcondition.
     };
+
+    // Clip to the declared field and conjunction of scalar comparisons.
+    // Merge overlaps and adjacent values before intersection so duplicates
+    // carry no extra sampling weight. All endpoints fit in 32 bits.
+    static RandSet allowed_intervals(const RandDomain& domain) {
+        if (domain.lo > domain.hi) return {};
+        RandSet result{{domain.lo, domain.hi}};
+        for (auto source : domain.memberships) {
+            std::sort(source.begin(), source.end());
+            RandSet merged;
+            for (const auto& range : source) {
+                if (merged.empty() || range.first > merged.back().second + 1)
+                    merged.push_back(range);
+                else
+                    merged.back().second = std::max(merged.back().second, range.second);
+            }
+            RandSet intersection;
+            size_t i = 0, j = 0;
+            while (i < result.size() && j < merged.size()) {
+                const auto lo = std::max(result[i].first, merged[j].first);
+                const auto hi = std::min(result[i].second, merged[j].second);
+                if (lo <= hi) intersection.emplace_back(lo, hi);
+                if (result[i].second < merged[j].second) ++i;
+                else ++j;
+            }
+            result = std::move(intersection);
+            if (result.empty()) break;
+        }
+        return result;
+    }
+
+    static std::optional<int64_t> interval_bound(Node* bound) {
+        if (!bound || bound->object_type() != OT::Constant || bound->get_field_int("VpiSize") != 32)
+            return std::nullopt;
+        const auto text = bound->get_field_string("VpiValue");
+        if (!text.starts_with("INT:")) return std::nullopt;
+        int32_t value = 0;
+        const auto end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data() + 4, end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0) return std::nullopt;
+        return value;
+    }
+
+    static std::string contains_value(const RandSet& set, const std::string& value) {
+        std::string test;
+        for (const auto& [lo, hi] : set) {
+            if (!test.empty()) test += " || ";
+            test += "(" + value + " >= " + std::to_string(lo) + "LL && " + value + " <= " +
+                    std::to_string(hi) + "LL)";
+        }
+        return "(" + test + ")";
+    }
+
     using Domains = std::unordered_map<Sig*, RandDomain>;
     std::unordered_map<Cls*, Domains> random_domains_;
 
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
-        if (attrs.size() != 1 || attrs[0]->name() != "vfe.hard_intervals.1" ||
+        if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
+                                  attrs[0]->name() != "vfe.hard_intervals.2") ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
         for (auto* op : lst(block, "Constraint_items")) {
             if (op->object_type() != OT::Operation) return false;
             auto operands = lst(op, "Operands");
-            if (operands.size() != 2 || operands[0]->object_type() != OT::RefObj ||
-                operands[1]->object_type() != OT::Constant ||
-                operands[1]->get_field_int("VpiSize") != 32) return false;
+            if (operands.size() < 2 || operands[0]->object_type() != OT::RefObj) return false;
             auto* field = scope->find_field(operands[0]->name());
             if (!field || field->node->get_field_int("VpiRandType") != 2 ||
                 field->w == 0 || field->w > 32 ||
                 field != dynamic->find_field(operands[0]->name())) return false;
-            const auto text = operands[1]->get_field_string("VpiValue");
-            if (!text.starts_with("INT:")) return false;
-            int32_t n = 0;
-            const auto end = text.data() + text.size();
-            const auto parsed = std::from_chars(text.data() + 4, end, n);
-            if (parsed.ec != std::errc{} || parsed.ptr != end || n < 0) return false;
-            const int64_t value = n;
+            const bool inside = op->get_field_int("VpiOpType") == V::VpiInsideOp;
             const bool sign = field->node->get_field_bool("VpiSigned");
             const int64_t limit = int64_t{1} << (field->w - (sign ? 1 : 0));
-            auto& domain = domains.try_emplace(field, RandDomain{sign ? -limit : 0, limit - 1, sign, {}}).first->second;
+            auto& domain = domains.try_emplace(field, RandDomain{sign ? -limit : 0, limit - 1, sign, {}, {}}).first->second;
+            if (inside) {
+                if (attrs[0]->name() != "vfe.hard_intervals.2") return false;
+                RandSet set;
+                for (size_t i = 1; i < operands.size(); ++i) {
+                    if (operands[i]->object_type() != OT::Range) return false;
+                    const auto lo = interval_bound(ref1(operands[i], "Left_expr"));
+                    const auto hi = interval_bound(ref1(operands[i], "Right_expr"));
+                    if (!lo || !hi || *lo > *hi) return false;
+                    set.emplace_back(*lo, *hi);
+                }
+                domain.memberships.push_back(std::move(set));
+                continue;
+            }
+            const auto bound = interval_bound(operands[1]);
+            if (!bound || operands.size() != 2) return false;
+            const auto value = *bound;
             std::string cmp;
             switch (op->get_field_int("VpiOpType")) {
                 case V::VpiEqOp:
@@ -77,13 +142,38 @@
                           lit(maskv(f->w)) + ") : " + f->cpp + ";\n";
             } else {
                 const auto& d = it->second;
-                if (d.lo > d.hi) return "      return false;\n";
-                const auto lo = std::to_string(d.lo) + "LL", hi = std::to_string(d.hi) + "LL";
+                const auto allowed = allowed_intervals(d);
+                if (allowed.empty()) return "      return false;\n";
                 const auto old = d.signed_field ? "vsim_sext(" + f->cpp + ", " + std::to_string(f->w) + ")"
                                                 : "static_cast<int64_t>(" + f->cpp + ")";
-                check += "      if (!" + enabled + " && (" + old + " < " + lo + " || " + old + " > " + hi + ")) return false;\n";
-                sample += "      const int64_t " + temp + " = " + enabled +
-                          " ? std::uniform_int_distribution<int64_t>(" + lo + ", " + hi + ")(_rng) : " + old + ";\n";
+                check += "      if (!" + enabled + " && !" + contains_value(allowed, old) + ") return false;\n";
+                if (allowed.size() == 1) {
+                    const auto [lo, hi] = allowed.front();
+                    sample += "      const int64_t " + temp + " = " + enabled +
+                              " ? std::uniform_int_distribution<int64_t>(" + std::to_string(lo) + "LL, " +
+                              std::to_string(hi) + "LL)(_rng) : " + old + ";\n";
+                } else {
+                    // One rank per legal value. No rejection loop, heap
+                    // allocation or modulo bias in the generated simulation.
+                    int64_t count = 0;
+                    for (const auto& [lo, hi] : allowed) count += hi - lo + 1;
+                    sample += "      const int64_t " + temp + " = " + enabled + " ? [&]() -> int64_t {\n"
+                              "        const auto rank = std::uniform_int_distribution<int64_t>(0, " +
+                              std::to_string(count - 1) + "LL)(_rng);\n";
+                    int64_t start = 0;
+                    for (const auto& [lo, hi] : allowed) {
+                        const auto end = start + hi - lo + 1;
+                        sample += "        ";
+                        if (end != count) sample += "if (rank < " + std::to_string(end) + "LL) ";
+                        sample += "return rank + " + std::to_string(lo - start) + "LL;\n";
+                        start = end;
+                    }
+                    sample += "      }() : " + old + ";\n";
+                }
+                // Recheck the original, unmerged sets independently of
+                // interval intersection and rank translation.
+                for (const auto& set : d.memberships)
+                    verify += "      if (!" + contains_value(set, temp) + ") return false;\n";
                 for (const auto& cmp : d.comparisons)
                     verify += "      if (!(" + temp + " " + cmp + ")) return false;\n";
             }

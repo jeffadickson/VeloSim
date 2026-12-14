@@ -139,6 +139,51 @@ reject(selection "${plain}" "if(c.randomize(x)) $stop;" "randomization arguments
 reject(wide "class C; rand bit [64:0] x; endclass" "if(c.randomize()) $stop;" "rand integral")
 reject(ordinary "class C; int x; endclass" "c.x.rand_mode(1);" "instance rand field")
 
+# Direct membership checks intentionally use comparisons rather than
+# reusing the compiler's inside expression implementation as the oracle.
+file(WRITE "${root}/sets.sv" [=[
+class Base;
+  rand bit [3:0] x;
+  rand int y;
+  int posts;
+  constraint a { x inside {12, [1:4], 3, [3:5], 12, [14:21]}; y inside {[2:9]}; }
+  function void post_randomize(); posts++; endfunction
+endclass
+class Child extends Base;
+  constraint b { x inside {2, 3, [5:13], 15}; y <= 4; }
+endclass
+module t;
+  Base p; Child c;
+  int seen,i;
+  initial begin
+    c=new; p=c; p.srandom(2238);
+    for(i=0;i<512;i++) begin
+      if(p.randomize()!=1) $stop;
+      if(c.x!=2 && c.x!=3 && c.x!=5 && c.x!=12 && c.x!=15) $stop;
+      if(c.y<2 || c.y>4) $stop;
+      seen=seen | (1 << c.x);
+    end
+    if(seen!=36908) $stop;
+    if(p.randomize() with {x inside {0,[11:13]}; y inside {1,4,7};} != 1) $stop;
+    if(c.x!=12 || c.y!=4 || c.posts!=513) $stop;
+    if(p.randomize() with {x inside {0,1,8,14};}) $stop;
+    if(c.x!=12 || c.y!=4 || c.posts!=513) $stop;
+    c.x.rand_mode(0); c.x=4;
+    if(p.randomize()) $stop;
+    if(c.x!=4 || c.y!=4 || c.posts!=513) $stop;
+    c.x=5;
+    if(p.randomize()!=1 || c.x!=5 || c.posts!=514) $stop;
+    $display("sets %0d %0d",seen,c.posts);
+    $finish;
+  end
+endmodule
+]=])
+simulate(sets 0 "^sets 36908 514\n$")
+reject(dangling_set "${plain}" "if(c.randomize() with {x inside {1,};}) $stop;" "expected expression")
+reject(dynamic_set "${plain}" "if(c.randomize() with {x inside {1,[2:x]};}) $stop;" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(reversed_set "${plain}" "c.randomize() with {x inside {[7:3]};};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(opaque_set "class C; rand int x; constraint k {x inside {1,2}; x!=1;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+
 # Original compiler boundary case, now verified by executing 128 draws.
 file(WRITE "${root}/one.sv" [=[
 class C; rand bit x; endclass

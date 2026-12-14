@@ -654,3 +654,17 @@ The first vertical slice reuses independent hard intervals at object
 call sites. It does not address all 41 inline drivers. A field compared
 to a changing argument, as in t_constraint_unsat, needs typed runtime
 operands and lexical resolution before extending the solver.
+
+## Hard constraints after the 117-driver membership replay
+
+Of the 100 AF constraint blockers, eight simulated successfully and
+92 failed generation. Two gains already appeared in the inline replay.
+Five nested handle cases now detect corrupted field writes. The sixth
+new success checks rand_mode arguments only, with no draw. All six
+mutations triggered $stop. No losses against AG on 117 IDs. See
+verification/m10/constant-membership.json for all outcomes and commands.
+
+The queue variant fails resolving sc_inst2 in a constructor assigning
+a queue of class handles. Investigate typed queue assignment and handle
+identity alongside the 32 foreach or size source matches. These counts
+overlap, include checker code and do not predict additional passes.

@@ -607,3 +607,20 @@ publishing any field. Only success calls post_randomize. This does not
 roll back user side effects of pre_randomize. The normal draw method
 retains its original domains. A future coupled solver must preserve
 the same boundary between candidate selection, validation and publication.
+
+## Hard membership constraints (VSIM-M10-QUAL-095)
+
+The C++ frontend preserves each singleton and closed range in source
+order in vfe.hard_intervals.2. Simple comparisons still use version 1.
+The compiler resolves field identity before intersecting the field domain,
+comparisons, inherited class sets and call-local sets. Overlaps, duplicates
+and adjacent intervals merge before sampling. A rank over the distinct
+legal values maps to one value by subtracting preceding interval lengths
+and adding the interval start. This reuses the existing C++ uniform integer
+distribution and per-object generator. It needs no runtime set allocation
+or solver for these independent predicates.
+
+Disabled fields must already satisfy the constraints. The emitted model
+checks each candidate against the original unmerged sets and comparisons
+before writing any draw. Empty intersections fail. Unsupported predicates
+must block lowering of the whole conjunction.

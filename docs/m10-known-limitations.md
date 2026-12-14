@@ -418,3 +418,12 @@ or NBA trigger queue is claimed. C# and Rust follow-up is on frontend
 issue #18. Scalar initial waits do not implement arbitrary task suspension,
 loop reentry, fork cancellation or delays after the first event wait.
 The finite settling bound can reject longer legitimate dependency chains.
+
+## Constant membership scope
+
+VSIM-M10-QUAL-095 covers two-state object draws on supported integral
+fields up to 32 bits with nonnegative decimal bounds through INT32_MAX.
+It does not qualify weighted distributions, expressions as bounds,
+dependent fields, array constraints, four-state behavior or general SMT
+solving. The rank tests exercise finite support without proving statistical
+quality. C# and Rust parity is pending in velosim-frontend issue #26.
