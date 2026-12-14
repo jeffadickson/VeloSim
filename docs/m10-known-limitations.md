@@ -427,3 +427,11 @@ It does not qualify weighted distributions, expressions as bounds,
 dependent fields, array constraints, four-state behavior or general SMT
 solving. The rank tests exercise finite support without proving statistical
 quality. C# and Rust parity is pending in velosim-frontend issue #26.
+
+## Singleton sequences
+
+VFE-M10-CONSTRAINT-042 preserves the outer sequence concatenation in
+the C++ frontend. [Frontend #27](https://github.com/jeffadickson/velosim-frontend/issues/27)
+tracks C# and Rust. The first replay exposed a second failure, skipped
+declaration initialization of class queues, in t_randomize_complex_queue.
+See verification/m10/singleton-sequence.json.

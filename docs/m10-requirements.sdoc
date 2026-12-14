@@ -1221,3 +1221,16 @@ when the intersection is empty. Trace VFE-M10-CONSTRAINT-041 through
 cpp_codegen_random.inc to object_random.cmake and
 verification/m10/constant-membership.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-096
+STATUS: Draft
+TITLE: Respect single-element sequence construction and splicing
+STATEMENT: >>>
+For supported queue and dynamic array assignments the compiler shall
+preserve handle identity and splice a compatible sequence before
+replacing the destination, including an empty or aliased source.
+Incompatible element domains shall be diagnosed before publication.
+Trace VFE-M10-CONSTRAINT-042 through cpp_codegen.cpp to patterns.cmake,
+singleton_sequence.sv and verification/m10/singleton-sequence.json.
+<<<

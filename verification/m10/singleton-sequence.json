@@ -1,0 +1,134 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-096",
+    "VFE-M10-CONSTRAINT-042"
+  ],
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "base": "a2ebf60a63497db47667768af40faba3371646ae",
+  "frontend": "93ee21cf3604c38f3b3e20e70ca78a7861221678",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "compilerSha256": "5274a45e1efb5f91c5103677a7616b364fa51778646a9d6db9a46f6f70afb654",
+  "elaboratorSha256": "046344b6dd76cfca81ceeb99bb7b2dbf6a9c6e6180ba6aa8f33de6d0d640adbf",
+  "red": "single.sv unresolved d and members. New singleton_unpacked_concat against old library 146 passed, 1 failed.",
+  "release": "Frontend 147 passed. compiler_codegen, compiler_nested_sequences, compiler_patterns passed in 242 s.",
+  "directed": "single 37 13 13 and checked 128. Recurrence seed 2238. Mismatched string and int splicing rejected at 4:16, no model.",
+  "mutation": "Copy instead of handle alias and clear instead of splice both killed at lines 20 and 24.",
+  "fuzz": "libFuzzer harness only seed 2238, 4096 runs max_len 24, no sanitizer claim.",
+  "coverage": "LLVM 19 instrumented frontend 147 tests, elaborator.cpp 73.98% lines 54.11% branches. No backend implementation change.",
+  "reference": "Full probe failed Verilator 5.050 native compilation at VlQueue::consVC. Reduced probe replaced the splice with {13} and omitted self-assignment. Same output single 37 13 13. No reference result on original splices.",
+  "strictdoc": "Both HTML exports succeeded.",
+  "focused": "33 original upstream drivers with all hashes matching AH. 13 simulated successes, 15 generation failures, 2 native failures, 3 simulation failures. Five gains vs AH already in membership replay. t_randomize_complex_queue now simulates but fails on null at line 43. Declaration initialization still skipped in this compiler. No gate credit.",
+  "parity": "https://github.com/jeffadickson/velosim-frontend/issues/27",
+  "replay": "WSL bash from workspace, r=/tmp/m10dev1212. Existing count01 release with prior frontend, v5.050, tools2238, ref5050 and AH. Use fresh directories. Run fe102 before release102 and focus102 before tests102.",
+  "commands": {
+    "red102": [
+      "test -d \"$r/count01\";cd \"$r/count01\";test ! -e seq102;mkdir seq102;cd seq102;cat >single.sv <<'SV'",
+      "class Item;",
+      "  int value;",
+      "endclass",
+      "class Box;",
+      "  Item members[$];",
+      "  function new(Item item);",
+      "    members = {item};",
+      "  endfunction",
+      "endclass",
+      "module t;",
+      "  int q[$], d[];",
+      "  Box b;",
+      "  Item it;",
+      "  initial begin",
+      "    it = new;",
+      "    b = new(it);",
+      "    it.value = 37;",
+      "    if (b.members.size() != 1 || b.members[0].value != 37) $stop;",
+      "    q = {13};",
+      "    d = {q};",
+      "    q = {q};",
+      "    if (q.size()!=1 || d.size()!=1 || q[0]!=13 || d[0]!=13) $stop;",
+      "    $display(\"single %0d %0d %0d\", b.members[0].value, q[0], d[0]);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "rc=0;../build/bin/velosim_cc --cc --verilator-compat --top t --Mdir old single.sv >red.log 2>&1 || rc=$?;echo \"$rc\";head -4 red.log;test \"$rc\" = 1"
+    ],
+    "build102": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/count01/seq102\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/count01/seq102/\";cd \"$r/count01/seq102\";test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >build.log 2>&1 || { head -8 build.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o fe.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc",
+      "export LLVM_PROFILE_FILE=single-%p.profraw",
+      "timeout 90 ./cc --binary --verilator-compat --top t --Mdir green single.sv >green.log 2>&1 || { head -10 green.log;exit 1; };timeout 10 green/Vt"
+    ],
+    "fe102": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/seq102\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/seq102/\";cd \"$r/count01/seq102\";test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -c test_main.cpp -o tests.o >tests.log 2>&1 || { head -8 tests.log;exit 1; }",
+      "clang++-19 tests.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o redtest;rc=0;timeout 120 ./redtest >redtest.log 2>&1 || rc=$?;echo \"before rc=$rc\";grep -E 'FAIL|Summary' redtest.log|tail -4",
+      "clang++-19 -fprofile-instr-generate tests.o fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o test;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./test >out 2>&1 || { grep -E 'FAIL|Summary' out;exit 1; };tail -2 out;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./test -instr-profile=fe.profdata \"$PWD/elaborator.cpp\"|tail -1;sha256sum elaborator.cpp"
+    ],
+    "focus102": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/seq102\";test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/{patterns.cmake,singleton_sequence.sv} \"$r/count01/src/tests/native/\"",
+      "cd \"$r/count01/seq102\";export LLVM_PROFILE_FILE=check-%p.profraw",
+      "timeout 120 ./cc --binary --verilator-compat --top t --Mdir check ../src/tests/native/singleton_sequence.sv >check.log 2>&1 || { head -8 check.log;exit 1; };timeout 10 check/Vt",
+      "sed -n '/^module t;$/,/^endmodule$/p' ../src/tests/native/patterns.cmake |tail -5 >bad.sv",
+      "rc=0;./cc --cc --verilator-compat --top t --Mdir bad bad.sv >bad.log 2>&1 || rc=$?;echo \"rc=$rc\";head -2 bad.log;test \"$rc\" = 1;test ! -f bad/Vt.h"
+    ],
+    "ref102": [
+      "test -d \"$r/count01/seq102\";cd \"$r/count01/seq102\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir reference --build-jobs 1 single.sv  >agree-ref.log 2>&1 || { head -12 agree-ref.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 10 reference/Vt >agree-ref.out 2>&1 || { tail -8 agree-ref.out;exit 1; };grep '^single ' agree-ref.out;timeout 10 green/Vt >ours;grep '^single ' agree-ref.out|cmp - ours"
+    ],
+    "refshort102": [
+      "test -d \"$r/count01/seq102\";cd \"$r/count01/seq102\";sed -e 's/d = {q};/d = {13};/' -e '/^    q = {q};/d' single.sv >short.sv;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir shortref --build-jobs 1 short.sv  >short-ref.log 2>&1 || { head -12 short-ref.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 10 shortref/Vt >short-ref.out 2>&1 || { tail -8 short-ref.out;exit 1; };grep '^single ' short-ref.out;timeout 10 green/Vt >ours;grep '^single ' short-ref.out|cmp - ours"
+    ],
+    "mut102": [
+      "test -d \"$r/count01/seq102/check\";cd \"$r/count01/seq102\";for m in copy clear;do test ! -e \"$m\";mkdir \"$m\";cp check/Vt__main.cpp \"$m/\"",
+      "if test \"$m\" = copy;then sed 's/_nv.push_back(a0);/_nv.push_back(std::make_shared<cls_0_Item>(*a0));/' check/Vt.h >\"$m/Vt.h\";else sed 's/_nv.insert(_nv.end(), _src.begin(), _src.end());/_nv.clear();/' check/Vt.h >\"$m/Vt.h\";fi",
+      "if cmp -s check/Vt.h \"$m/Vt.h\";then exit 1;fi",
+      "timeout 100 clang++-19 -std=c++20 -O0 -pthread -I\"$m\" -Icheck \"$m/Vt__main.cpp\" -o \"$m/changed\" >\"$m/build.log\" 2>&1 || { head -6 \"$m/build.log\";exit 1; }",
+      "rc=0;timeout 5 \"$m/changed\" >\"$m/log\" 2>&1 || rc=$?;head -1 \"$m/log\";echo \"$m rc=$rc\";test \"$rc\" = 1;grep -q 'Verilog \\$stop' \"$m/log\";done"
+    ],
+    "fuzz102": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/seq102\";cp velosim-frontend-development/cpp/tests/sequence_fuzz.cpp \"$r/count01/seq102/\";cd \"$r/count01/seq102\";test -d \"$r/cpp/include\";test ! -e corpus;mkdir corpus;printf '\\000\\001' >corpus/simple;printf '\\001\\000\\003\\002' >corpus/set",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fsanitize=fuzzer -fprofile-instr-generate sequence_fuzz.cpp fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o fuzz >fuzzbuild.log 2>&1 || { head -10 fuzzbuild.log;exit 1; }",
+      "LLVM_PROFILE_FILE=fuzz.profraw timeout 150 ./fuzz -seed=2238 -runs=4096 -max_len=24 -timeout=8 corpus >fuzz.log 2>&1 || { tail -10 fuzz.log;exit 1; };tail -6 fuzz.log"
+    ],
+    "sd102": [
+      "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/count01/seq102\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/count01/seq102/\";cd \"$r/count01/seq102\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10 M10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-seq102-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'VFE-M10-CONSTRAINT-042' \"$r/sdoc-seq102-$i\"|head -1;done"
+    ],
+    "release102": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";test -d \"$r/count01/seq102\"",
+      "cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\"",
+      "cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\"",
+      "cd \"$r/count01\";cmake --build build -j 2 --target velosim_cc vfe_cpp_tests velosim_compiler_tests >seq102/release.log 2>&1 || { tail -10 seq102/release.log;exit 1; };timeout 180 build/bin/vfe_cpp_tests >seq102/units.log 2>&1 || { grep FAIL seq102/units.log;exit 1; };tail -2 seq102/units.log;sha256sum build/bin/velosim_cc"
+    ],
+    "tests102": [
+      "cd \"$r/count01\";test -d seq102;ctest --test-dir build -j 1 -R '^compiler_(patterns|nested_sequences|codegen)$' --output-on-failure >seq102/ctest.log 2>&1 || { tail -18 seq102/ctest.log;exit 1; };tail -10 seq102/ctest.log"
+    ],
+    "rep102": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/seq102replay\";cp -a \"$r/v5.050\" \"$r/seq102replay\"",
+      "cd \"$r/seq102replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ah/drivers.csv |sort -u >../all",
+      "grep -E '^t_(queue|dynarray_concat|unpacked_concat|randomize_complex)' ../all >../ids",
+      "grep -q '^t_randomize_complex_queue$' ../ids",
+      "wc -l ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 1 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ah/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  }
+}

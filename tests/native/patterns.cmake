@@ -298,3 +298,24 @@ check_index_model(checked_index "0 0\n55 66\n55 0\n77 0\n")
 set(root "${root}/four")
 file(MAKE_DIRECTORY "${root}")
 check_index_model(checked_index "xx xx\n55 66\n55 xx\n77 xx\n" --4state)
+
+# VSIM-M10-QUAL-096. A handle in braces must retain object identity.
+check_index_model(singleton_sequence [=[
+single 37 13 13
+checked 128
+]=] --verilator-compat)
+
+file(WRITE "${root}/singleton_bad.sv" [=[
+module t;
+  int q[$];
+  string d[];
+  initial d = {q};
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  --Mdir "${root}/singleton_bad" "${root}/singleton_bad.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*singleton_bad.sv:4:[0-9]+ unsupported unpacked concatenation domain"
+    OR EXISTS "${root}/singleton_bad/Vt.h")
+  message(FATAL_ERROR "Expected singleton domain rejection, received ${rc} [${err}]")
+endif()
