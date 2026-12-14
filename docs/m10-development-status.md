@@ -659,3 +659,21 @@ driver advanced in the instrumented replay. Independent checks confirmed
 100 array draws and all five mutations triggered the original SV tests.
 The full AL campaign uses the earlier associative pair. The count109
 release build is queued behind iter108 verification.
+
+## Gate AL reconciled on 2026-12-14
+
+All 2,238 IDs and hashes matched AK. VeloSim 7c0b502 with frontend
+05bf92f produced 934 framework successes (877 simulations and 57
+without), 1,303 failures and one skip in 6,340 seconds. Both map
+drivers advanced. Fifteen previous successes were lost to native
+compile timeouts or kills. Twenty additional timeout or kill results
+in total. Preserve every loss and previous withhold. See
+verification/m10/python2238al.json and CSV.
+
+The ba25c48 and 8edd12f release passed 153 frontend tests, three
+CTest groups in 710.42 seconds and 11 of 12 focused drivers in 374
+seconds. t_constraint_assoc_arr_basic still failed generation. Three
+observers verified 24, 13 and 100 arrays respectively. All seven
+mutations were detected. Gate AM started 19:55 UTC on this release
+with five workers to reduce contention. Timeout limits unchanged.
+Compiler SHA256 5a3901a867b05ca4af4e5a7ee87f14716dce0cf8374e14f334593a2a81eccc7f.
