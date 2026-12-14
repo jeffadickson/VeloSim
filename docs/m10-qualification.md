@@ -986,3 +986,13 @@ pairs matched Q. Clean t/ diff. 868 raw successes (60 without simulation),
 were t_stream2 and t_stream3. At cycle 99 both emitted CRC c77bb9b3784ea091
 and sums 0da01049b480c38a and 0000000000000000 respectively. Both timing
 wait outputs reconfirmed. t_reloop_local compiled in 46.761 seconds.
+
+## Gate S
+
+See verification/m10/python2238s.{csv,json}. All 2,238 driver ID/hash
+pairs matched R with clean upstream source diff. 868 raw successes
+(60 without simulation), 1,369 failures and one skip in 1,606 seconds.
+Zero promoted. t_foreach_class reached its completion marker. The
+single loss t_class_param_extends3 now rejects an unresolved handle at
+line 41 where R generated a null assignment in an uncalled method.
+Both timing wait outputs reconfirmed.
