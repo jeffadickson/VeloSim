@@ -1192,3 +1192,15 @@ fallbacks now reach the compiler. All 13 adapter contracts passed, with
 131/139 backend lines and 58/62 branches covered. The pre-fix contract
 test failed and disabling the host guard reproduced that failure.
 See host-contract.json. No qualification credit assigned.
+
+### Gate X
+
+All 2238 IDs and driver hashes matched W and the upstream source
+comparison was clean. The first run took 1323 seconds. Of 884 framework
+successes, 826 ran simulations and 58 did not. 1353 failed and one
+skipped. Both t_net_delay.v gains held. All seven losses explicitly
+requested -sc or --sc. Five previously ran under the wrong host and
+t_trace_sc_empty and t_trace_scstruct were compile-only. None receive
+credit. The two unpacked delay cases reported VFE_UNSUPPORTED_NET_DELAY
+at line 9. Three timeout statuses were 124 with no reported signal.
+No automatic qualification credit. See verification/m10/python2238x.json.
