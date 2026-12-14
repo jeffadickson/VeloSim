@@ -609,3 +609,13 @@ A separate periodic-clock test observed both writes through NBA sampling
 at 34 and 21. Explicit timed clock transitions still fail the external-only
 edge guard. Investigate internal versus externally driven edge scheduling
 without relaxing the guard or reordering simultaneous events for credit.
+
+## AD finite edges
+
+Six prior generation failures progressed. t_math_cv_concat,
+t_scheduling_initial_event and t_struct_array_assignment_delayed detected
+deleting seq0. t_math_cv_bitop reached seq0 but its golden output was
+unchanged after deletion. t_paramgraph_paramtype_default finished at
+10 before the first rising edge at 15. t_opt_expand_keep_widths now
+fails its golden comparison because the monitor emits only the final
+value at tick 15. Preserve the mismatch and investigate monitor semantics.

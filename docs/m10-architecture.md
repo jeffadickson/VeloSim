@@ -504,3 +504,17 @@ Specialization can grow with the number of distinct tuples. Do not
 extend it to runtime-selected indices or mutable class fields. Those
 need typed handle storage, explicit null checks and scheduler tracking
 of all candidate signal dependencies.
+
+## Finite timed edges
+
+For an internally driven scalar clock, the generator traces delayed writes
+through direct port copies. A scalar change event consumes both edge
+polarities and keeps its original statement group. Before the time-zero
+processes, the generated model records declaration values. An active slot
+shares its pending-write snapshot with the first edge dispatch. After
+commit the next pass observes NBA-driven edges. A halt with an outstanding
+edge marks pending work for the qualification host.
+
+Signed decimal output uses the digits of 2^(width-1) plus the sign column.
+The ordinary and unknown-plane paths share the calculation. This also
+matches the pinned v5.050 src/V3Number.cpp decimal field rule.

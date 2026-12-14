@@ -1130,3 +1130,27 @@ positions and repeated calls. Reject unsupported bindings explicitly.
 Trace VFE-M10-VIF-037 and cpp_codegen.cpp to virtual_inputs.sv,
 dependent_types.cmake and verification/m10/virtual-inputs.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-089
+STATUS: Draft
+TITLE: Internally driven finite clock edges
+STATEMENT: >>>
+In two-state compatibility mode a scalar clock driven by finite timed
+startup assignments shall dispatch blocking transitions before the NBA
+commit and sample NBA transitions after it. Unchanged values shall not
+trigger change events. Unverified external configurations shall fail
+explicitly. Trace cpp_codegen.cpp to clock_calendar.cmake,
+finite_edges.sv and verification/m10/finite-edges.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-090
+STATUS: Draft
+TITLE: Default decimal field widths
+STATEMENT: >>>
+The runtime shall reserve a sign column and base signed magnitude
+padding on width minus one. Explicit and minimal widths retain their
+contracts. Trace velosim_verilated.hpp through decimal-columns.cpp,
+finite_edges.sv and verification/m10/finite-edges.json.
+<<<

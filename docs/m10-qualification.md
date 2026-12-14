@@ -1421,3 +1421,26 @@ simulation but exited 5 because finish preempted ready peers. The same
 t_flag_runtime_timeout_bad exited 124. No new signals. Withhold the
 12 missed checks in verification/m10/python2238ad.json. No automatic
 qualification. The companion CSV records each outcome.
+
+## VSIM-M10-QUAL-089 and 090 — finite edges and decimal fields
+
+Frontend 236df26 unchanged. Compiler tests passed 36/36. The focused
+121-driver replay matched AD IDs and hashes, rising from 23 to 28
+framework successes without losses. Only three gains detected deletion
+of seq0. Withhold the two weak checks listed in finite-edges.json in
+addition to AD's 12. The completion-marker negative exited 5.
+
+The 64-tick-pair sweep (FsCheck 3.6.0 seed 9601) matched Icarus 12.0 and
+the sequential oracle on every row. Moving commit before dispatch broke
+the directed test at line 22. Verilator 5.050 matched the edge-only case
+but invoked the added @(clk) block at time zero without a transition.
+The extended test requires three actual changes. Icarus and VeloSim
+observed them at ticks 1, 2 and 3. See verification/m10/finite-edges.json
+for the disagreement, reproduction blocks and scopes.
+
+LLVM 19 clock calendar coverage of cpp_codegen.cpp was 24.66% of lines
+and 16.28% of branches. The classifier measured 44/47 lines and 34/52
+branches excluding lambdas. The isolated decimal test exercised 128
+width/sign pairs including known values and all-X and all-Z fields.
+Runtime header coverage was 3.56% of lines and 50.79% of instrumented
+branches. decimal_columns measured 4/4 lines and 3/4 branches.

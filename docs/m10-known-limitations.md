@@ -395,3 +395,12 @@ instances in ordinary input-only subroutines are demonstrated. Restricted
 views and parameterized definitions are rejected. Class-held handles,
 dynamic dispatch, runtime indices, mutable inputs and four-state virtual
 calls remain outside scope. Frontend #18 tracks C# and Rust parity.
+
+## Finite edge scope
+
+The new scheduling path covers scalar clocks from timed startup slots
+and direct bindings. It does not generalize to multiple blocking pulses
+within a slot, arbitrary expression clocks, inactive-region interactions,
+worker partitions, four-state scheduling or simultaneous external input
+driving. The existing bounded edge loop remains a limitation. Decimal
+runtime checks exercise widths 1 through 64. No Windows run this round.

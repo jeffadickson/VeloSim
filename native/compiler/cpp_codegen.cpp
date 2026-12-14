@@ -219,6 +219,8 @@ struct Item {
     Node* lscope = nullptr;
     Node* rscope = nullptr;
     std::vector<std::pair<bool, Node*>> edges;
+    Node* change_event = nullptr; // Explicit @(signal), distinct from @*.
+    Node* change_body = nullptr;
     std::string code;
     RW rw;
     bool is_static = false;
@@ -1604,6 +1606,8 @@ protected:
             } else if (edges.empty()) {
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
+                it->change_event = ref1(st, "VpiCondition");
+                it->change_body = it->body;
             } else {
                 err("mixed edge/level sensitivity list is not supported");
                 return;
@@ -1626,6 +1630,8 @@ protected:
                     auto sub = std::make_unique<Item>();
                     sub->k = IK::Comb;
                     sub->body = st1;
+                    sub->change_event = it->change_event;
+                    sub->change_body = it->change_body;
                     sub->lscope = sub->rscope = it->lscope;
                     sub->grp = g;
                     sub->gidx = gi++;
@@ -6977,6 +6983,62 @@ protected:
         cur_rw_ = nullptr;
     }
 
+    // A finite timed process can drive a sampled edge without a periodic
+    // oscillator. Admit only scalar startup drivers and their direct port
+    // copies. An external pin or an arbitrary expression needs a separate
+    // host/event-region contract.
+    bool startup_edges_ = false;
+    void classify_startup_edges() {
+        startup_edges_ = false;
+        if (!has_delay_ || !oscillators_.empty() || opts_.four_state ||
+            !conditional_.empty() || !inertial_.empty() || delayed_edges_) return;
+        for (const auto& [slot, bodies] : startup_)
+            if (slot.second) return; // inactive regions require another wakeup boundary
+        auto driven = delayed_writes_;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (const auto& it : items_) {
+                if (it->k != IK::Bind || it->rhs->object_type() != OT::RefObj ||
+                    it->rw.reads.size() != 1 || it->rw.writes.size() != 1) continue;
+                if (driven.contains(*it->rw.reads.begin()))
+                    changed |= driven.insert(*it->rw.writes.begin()).second;
+            }
+        }
+        auto internal = [&](Node* expr, Node* scope) {
+            if (!expr || expr->object_type() != OT::RefObj) return false;
+            auto* saved = cur_scope_;
+            cur_scope_ = scope;
+            auto* sig = resolve_ref(expr).sig;
+            cur_scope_ = saved;
+            return sig && sig->w == 1 && !sig->vkind && !sig->forced &&
+                   (!sig->top_port || sig->dir == 2) && driven.contains(sig->id);
+        };
+        for (const auto& it : items_) {
+            if (it->k != IK::Seq) continue;
+            for (const auto& edge : it->edges)
+                if (!internal(edge.second, it->lscope)) return;
+        }
+        // A one-bit change control observes both polarities. Restore the
+        // original sequential block before partitioning, rather than running
+        // individual statements on every combinational settle.
+        std::set<int> restored;
+        for (auto& it : items_) {
+            if (it->k != IK::Comb || !it->change_event || it->gidx ||
+                !internal(it->change_event, it->lscope)) continue;
+            if (it->grp >= 0) restored.insert(it->grp);
+            it->grp = -1;
+            it->k = IK::Seq;
+            it->body = it->change_body;
+            it->edges = {{true, it->change_event}, {false, it->change_event}};
+            --res_.stats.comb_procs;
+            ++res_.stats.seq_procs;
+            gen_item(*it);
+        }
+        if (!restored.empty())
+            std::erase_if(items_, [&](const auto& it) { return restored.contains(it->grp); });
+        startup_edges_ = res_.stats.seq_procs != 0;
+    }
+
     void gen_all() {
         startup_.clear();
         conditional_.clear();
@@ -7004,6 +7066,7 @@ protected:
                 unsupported(control, "inertial net delay needs a direct continuous driver");
         if (!inertial_.empty() && !conditional_.empty())
             unsupported(top_node_, "inertial delay with conditional waits");
+        classify_startup_edges();
         if (delayed_edges_ && oscillators_.empty())
             unsupported(top_node_, "delayed edge requires an internal periodic clock");
         if (!conditional_.empty() && (!oscillators_.empty() || opts_.four_state))
@@ -7013,7 +7076,7 @@ protected:
                 unsupported(mixed_clock_scope_, "mixed scope timescales");
             if (!opts_.allow_delays || !opts_.uniform_timescale)
                 unsupported(top_node_, "disabled timing or mixed source timescales");
-            if (opts_.threads != 1 || vpi() || (res_.stats.seq_procs != 0 && oscillators_.empty()))
+            if (opts_.threads != 1 || vpi() || (res_.stats.seq_procs != 0 && oscillators_.empty() && !startup_edges_))
                 unsupported(top_node_, "timed startup with workers, VPI or external-only edge processes");
         }
         if (has_delay_ || !force_links_.empty()) {
@@ -7533,6 +7596,10 @@ protected:
             // another blocked process, requiring a fresh NBA snapshot.
             code += "      _wake_conditions();\n"
                     "      commit0(); _settle_conditions();\n";
+        } else if (startup_edges_) {
+            // Blocking clock changes wake readers before the pending NBA
+            // writes commit. The first active pass shares this slot's snapshot.
+            code += "      eval_comb0(); eval_p0(true);\n";
         } else code += "      if (!_finished) { commit0(); eval_comb0(); }\n";
         code += "    } catch (const ModelExit&) {}\n  }\n"
                 "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
@@ -8236,7 +8303,22 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (mt) o += "    std::lock_guard<std::mutex> lock(_task_mutex);\n";
         o += "    if (failed) { _aborted = true;";
         if (compat()) o += " _ctx->recordError();";
-        o += " }\n    if (halt) { _finished = true;";
+        o += " }\n    if (halt) {";
+        if (startup_edges_) {
+            // A blocking clock assignment followed by finish can unwind
+            // before the next edge dispatch. Preserve that evidence.
+            o += "\n";
+            std::set<std::pair<int, bool>> edges;
+            for (auto ii : parts_[0].seq)
+                for (auto edge : items_[ii]->edge_use) edges.insert(edge);
+            for (auto [id, pos] : edges) {
+                const auto prev = "prev_e0_" + std::to_string(id);
+                const auto& now = parts_[0].edge_code[id];
+                o += "    if (" + (pos ? "!" + prev + " && " + now : prev + " && !" + now) +
+                     ") _startup_peer_pending = true;\n";
+            }
+        }
+        o += " _finished = true;";
         if (compat()) o += " _ctx->gotFinish(true);";
         o += " throw ModelExit{}; }\n  }\n";
         if ((wait_processes_ || delayed_edges_) && !has_delay_) o += "  bool _startup_peer_pending = false;\n";
@@ -8354,6 +8436,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+        if (startup_edges_) {
+            // Declaration initializers establish the history before time-zero processes.
+            for (size_t i = 0; i < parts_[0].edge_code.size(); ++i)
+                o += "    prev_e0_" + std::to_string(i) + " = " + parts_[0].edge_code[i] + ";\n";
+        }
         o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    if (!_finished) {\n";
         o += "    init_static();\n";
@@ -8403,7 +8490,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
             }
             o += "  }\n";
-            o += "  void eval_p" + K + "() {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
+            o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
+                 " {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
             if (!P.edge_code.empty()) {
                 o += "    for (int _i = 0; _i < 8; ++_i) {\n";
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
@@ -8449,18 +8537,24 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     if (!any.empty()) any += " || ";
                     any += "slot_due";
                 }
-                o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap" + K + "();\n";
+                const auto triggered = any.empty() ? std::string("false") : any;
+                if (startup_edges_) {
+                    // Even without a blocking edge the slot may have queued
+                    // NBAs. Commit once, then sample any NBA-generated edge.
+                    o += "      if (!active_slot && !(" + triggered + ")) break;\n"
+                         "      if (!active_slot) snap0();\n      active_slot = false;\n";
+                } else o += "      if (!(" + triggered + ")) break;\n      snap" + K + "();\n";
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
-                if (wait_processes_ || calendar || delayed_edges_) {
+                if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) {
                     o += calendar ? "      unsigned ready = slot_due" : "      unsigned ready = 0";
                     for (const auto& pair : run) o += " + t" + std::to_string(pair.first);
                     o += ";\n";
                 }
                 for (auto& [lj, sq] : run) {
                     o += "      if (t" + std::to_string(lj) + ") { ";
-                    if (wait_processes_ || calendar || delayed_edges_) o += "_startup_peer_pending = --ready != 0; ";
+                    if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) o += "_startup_peer_pending = --ready != 0; ";
                     o += "seq" + std::to_string(sq) + "(); }\n";
                 }
                 if (calendar) o += "      if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";

@@ -110,3 +110,32 @@ execute_process(COMMAND "${root}/api/Vapi${EXT}" RESULT_VARIABLE rc ERROR_VARIAB
 if(NOT rc STREQUAL "0" OR NOT err STREQUAL "VSIM_OSCILLATOR_DEADLINE\n")
   message(FATAL_ERROR "calendar API ${rc} [${err}]")
 endif()
+
+# A blocking clock transition must sample pre-NBA data. An NBA clock
+# samples committed data. Both transitions share the same native model.
+execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --verilator-compat
+  --Mdir "${root}/finite" "${CMAKE_CURRENT_LIST_DIR}/finite_edges.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "finite edge build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/finite/Vt${EXT}" RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "decimal [       1] [1]\nedges 31 2 1 3\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "finite edge result ${rc} [${out}] [${err}]")
+endif()
+
+# A host-driven clock cannot be inferred from an unrelated timed write.
+file(WRITE "${root}/external.sv" [=[
+module t(input bit clk);
+  int a,b;
+  initial #1 a=7;
+  always @(posedge clk) b<=a;
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t
+  --Mdir "${root}/external" "${root}/external.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*external.sv:.*external-only edge")
+  message(FATAL_ERROR "external clock accepted ${rc} [${err}]")
+endif()

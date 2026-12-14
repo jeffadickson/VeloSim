@@ -422,6 +422,13 @@ inline void check_logic_spec(const FmtArg& a, char spec) {
     }
 }
 
+// A signed field reserves one column for the sign and needs enough
+// digits for its most negative magnitude, 2^(width-1).
+inline size_t decimal_columns(uint32_t width, bool is_signed) {
+    const auto magnitude = width - (is_signed && width != 0);
+    return static_cast<size_t>(magnitude * 0.30102999566398119521) + 1 + is_signed;
+}
+
 inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, int width) {
     check_logic_spec(a, spec);
     const uint32_t words = (a.w + 63) / 64;
@@ -451,7 +458,7 @@ inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, 
         if (start != std::string::npos) result.erase(0, start);
     }
     const size_t target = width > 0 ? static_cast<size_t>(width)
-        : decimal && !minimal ? static_cast<size_t>(a.w * 0.30103) + 1 + a.sg : 0;
+        : decimal && !minimal ? decimal_columns(a.w, a.sg) : 0;
     if (result.size() < target) result.insert(0, target - result.size(), minimal && !decimal ? '0' : ' ');
     return result;
 }
@@ -478,7 +485,7 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
             if (zero) break;
         }
         if (neg) r.insert(r.begin(), '-');
-        size_t maxd = static_cast<size_t>(w * 0.30103) + 1 + (spec == 'd' && a.sg ? 1 : 0);
+        size_t maxd = decimal_columns(w, spec == 'd' && a.sg);
         size_t tgt = minw ? 0 : (width > 0 ? static_cast<size_t>(width) : maxd);
         if (r.size() < tgt) r.insert(0, tgt - r.size(), ' ');
         return r;
