@@ -192,6 +192,9 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_clock_calendar COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/calendar-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/clock_calendar.cmake")
+    add_test(NAME compiler_modport_alias COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/modport-alias-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/modport_alias.cmake")
     add_test(NAME compiler_library_deck COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/library-deck-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/library_deck.cmake")

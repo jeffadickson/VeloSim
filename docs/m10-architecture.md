@@ -568,3 +568,22 @@ selection, cross-file macro state and library-only tops are outside this
 contract. Specify timing checks are unmodeled. Repeated elaboration can
 be costly on deep hierarchies. The directed test covers two-state native
 execution only. See VSIM-M10-QUAL-092 and verification/m10/library-deck.json.
+
+## Explicit interface views
+
+VFE-M10-MODPORT-039 and VSIM-M10-QUAL-093 separate the modport's
+public label from its backing signal. At a concrete boundary the high
+connection uses the backing path. A module forwarding the same view
+uses the public name. This lets existing native interface aliases share
+storage without requiring a second copy. A constant input range becomes
+a logical shift at the concrete boundary followed by unsigned port
+truncation. The offset counts from the declared right bound for both
+ascending and descending vectors. Forwarded ports do not shift again.
+
+The implementation covers direct members, nested paths and constant
+input ranges on simple packed variables. Writable slices, arbitrary
+expressions, indexed nested interfaces and rebinding incompatible
+views are unsupported. An invalid view that is never bound may escape
+validation. Tests cover two-state native execution. C# and Rust work is
+tracked on [frontend #24](https://github.com/jeffadickson/velosim-frontend/issues/24).
+See verification/m10/modport-alias.json for exact evidence.

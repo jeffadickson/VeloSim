@@ -1,5 +1,37 @@
 # Continue M10
 
+## Gate AG and major deck features
+
+AF is reconciled in verification/m10/python2238af.json. Its 923
+framework successes include 865 simulated and 58 without simulation.
+Check /tmp/m10dev1212/python2238ag under Ubuntu-24.04 first. AG uses
+the 91181f4 compiler sources and adapter with frontend ee83dd1.
+Use start-ag.sh and run-ag.sh in that fresh campaign directory. Inspect
+pid-active, active.log, campaign.log, exit, source-diff.txt, summary.json
+and drivers.jsonl. Compare all 2238 IDs and hashes with AF. Never overlap
+another gate. Retain all AF withholds and inspect every loss. Do not count
+the three modport expression -fno-inline variants as qualified. The
+adapter ignores that option in verilator_flags2. Preserve the original
+diagnostic contract for t_interface_modport_expr_partsel.
+
+The 59-driver replay alias99replay moved from 28 to 35 framework
+successes including two without simulation. See verification/m10/modport-alias.json.
+The source and build snapshots are count01/src, cpp, count01/build
+and count01/alias99. Track C# and Rust parity on
+[frontend #24](https://github.com/jeffadickson/velosim-frontend/issues/24).
+
+Jeff prioritizes large deck families. The AF first compile-log line
+among t_randomize* and t_constraint* shows 59 class solver and 41
+inline constraint rejections. Inspect cpp_codegen_random.inc and VFE
+ConstraintDeclaration and invocation-with lowering. Extend the existing
+typed interval path with a call-local constraint representation and
+postchecks. Never drop opaque terms or turn an unsupported form into
+a successful draw. Keep enabled fields, unsuccessful calls, frozen
+variables, hook ordering, object state and inheritance in negative tests.
+Use the pinned upstream tools and record parity for every frontend change.
+Older notes below are historical.
+
+
 ## Library decks and priority change
 
 Jeff wants major feature families across decks ahead of isolated fixes

@@ -1182,3 +1182,15 @@ Trace native/compiler/main.cpp and tools/M10Qualification/velosim_backend.py
 to tests/native/library_deck.cmake, velosim_contracts.py and
 verification/m10/library-deck.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-093
+STATUS: Draft
+TITLE: Execute renamed and projected interface members
+STATEMENT: >>>
+Two-state native simulation shall read and write concrete interface storage
+through same-view forwarding and reevaluate constant input slices after
+source changes. Trace VFE-M10-MODPORT-039 and cpp_codegen.cpp interface
+alias resolution to tests/native/modport_alias.cmake, modport_alias.sv
+and verification/m10/modport-alias.json.
+<<<
