@@ -489,3 +489,18 @@ Extends in derived-first order. Fixed integral properties carry VpiSize
 on the existing variable node. This avoids runtime dereferences and
 keeps the constant evaluator independent of backend storage. Reject a
 parameterized class layout until specialization identity is available.
+
+## Static virtual interface arguments
+
+The frontend retains an unrestricted definition identity and a separate
+modport flag. The two-state generator uses the existing scope and signal
+tables. Each concrete receiver tuple selects a body with its own read
+and write set. Both emission passes reuse that binding. Interface
+arguments disappear from the native signature. Ordinary arguments retain
+their ordering. No runtime handle lookup is required for this subset.
+The 48-call test generated 16 bodies for 16 ordered receiver pairs.
+
+Specialization can grow with the number of distinct tuples. Do not
+extend it to runtime-selected indices or mutable class fields. Those
+need typed handle storage, explicit null checks and scheduler tracking
+of all candidate signal dependencies.

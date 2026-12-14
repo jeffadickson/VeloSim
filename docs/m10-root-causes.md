@@ -594,3 +594,18 @@ test -d "$r/python2238ab/test_regress"
 cd "$r/python2238ab/test_regress"
 awk '/^codegen error:/ {s=$0; sub(/^codegen error: /,"",s);sub(/^VSIM_UNSUPPORTED [^ ]+ /,"",s);gsub(/\047[^\047]*\047/,"...",s);gsub(/[0-9]+/,"N",s);if(!seen[FILENAME,s]++){n[s]++;if(n[s]<4) {split(FILENAME,a,"/");ex[s]=ex[s]" "a[2]}}} END{for(s in n)print n[s],s,ex[s]}' obj_velosim/*/vlt_compile.log|sort -rn|head -12
 ```
+
+## AC virtual inputs and edge scheduling
+
+The original t_interface_array3 failure combined a virtual formal treated
+as a packed value with an unresolved array argument. Static input binding
+now generates two separate writes. On the fourth rising edge, seq0 calls
+both functions and finishes while seq1 and seq2 are ready. The unchanged
+oracle rejects this run. The 123-driver replay stayed at 57 framework
+successes including two without simulation. No losses. t_interface_array4
+also needs class-held mutable handles and suspended methods.
+
+A separate periodic-clock test observed both writes through NBA sampling
+at 34 and 21. Explicit timed clock transitions still fail the external-only
+edge guard. Investigate internal versus externally driven edge scheduling
+without relaxing the guard or reordering simultaneous events for credit.

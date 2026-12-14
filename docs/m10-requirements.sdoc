@@ -1117,3 +1117,16 @@ overrides without evaluating the handle. Missing properties shall
 produce a diagnostic. Trace VFE-M10-BITS-036 to dependent_types.cmake,
 class_property_bits.sv and verification/m10/class-widths.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-088
+STATUS: Draft
+TITLE: Static virtual interface input bindings
+STATEMENT: >>>
+In two-state compatibility execution, an unrestricted input virtual
+interface bound to a concrete instance or constant array element shall
+access that instance's storage, preserving aliases across argument
+positions and repeated calls. Reject unsupported bindings explicitly.
+Trace VFE-M10-VIF-037 and cpp_codegen.cpp to virtual_inputs.sv,
+dependent_types.cmake and verification/m10/virtual-inputs.json.
+<<<

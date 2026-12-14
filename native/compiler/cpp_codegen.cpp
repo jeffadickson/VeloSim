@@ -119,6 +119,8 @@ struct Fn {
     bool ret_estr = false;
     std::vector<Sig*> params;
     std::vector<int> param_dirs; // 1=in, 2=out, 3=inout
+    bool interface_inputs = false;
+    std::unordered_map<Sig*, Node*> bindings;
     std::vector<Sig*> locals;
     std::vector<struct Arr*> local_arr_inits; // function-local container arrays initialised from a container-returning call
     Sig* ret = nullptr;
@@ -345,6 +347,7 @@ protected:
     std::vector<std::unique_ptr<Sig>> sigs_;
     std::vector<std::unique_ptr<Arr>> arrs_;
     std::vector<std::unique_ptr<Fn>> fns_;
+    std::unordered_map<Fn*, std::vector<Fn*>> interface_variants_;
     std::vector<std::unique_ptr<Cls>> classes_;
     std::vector<Sig*> top_ports_;
     std::unordered_map<const Node*, Sig*> sig_by_node_;
@@ -1194,6 +1197,8 @@ protected:
             } else if (its && (its->object_type() == OT::RealTypespec || its->object_type() == OT::ShortRealTypespec)) {
                 s->vkind = 1;
             }
+            if (auto* ts = unwrap_ts(ref1(io, "Typespec")); ts && ts->object_type() == OT::InterfaceTypespec)
+                p->interface_inputs = true;
             p->params.push_back(s);
             p->param_dirs.push_back(dcode);
             Ref r2;
@@ -2002,6 +2007,14 @@ protected:
     Ref hierarchy_root(std::span<Node* const> elems, size_t& start_i) {
         start_i = 1;
         Ref root = resolve_ref(elems[0]);
+        if (cur_fn_ && root.sig && cur_fn_->bindings.contains(root.sig) && elems.size() >= 2) {
+            auto* instance = cur_fn_->bindings.at(root.sig);
+            auto& names = scope_names_[instance];
+            const auto field = names.find(elems[1]->name());
+            if (field == names.end() || !field->second.sig) return {};
+            start_i = 2;
+            return field->second;
+        }
         if (!root.sig) {
             // Walk module/generate child scopes from cur_scope_ (or enclosing scopes / top_node_).
             auto try_walk = [&](Node* sc, size_t idx) -> bool {
@@ -4038,6 +4051,59 @@ protected:
         return nullptr;
     }
 
+    // Bind immutable input handles at the call site. Each distinct tuple
+    // gets its own body and read/write set, reused in both emission passes.
+    // The actual member remains the instance's original storage slot.
+    Fn* bind_interface_inputs(Fn* fn, Node* call) {
+        if (!fn->interface_inputs) return fn;
+        auto args = lst(call, "Tf_call_args");
+        auto reject = [&](const std::string& why) -> Fn* {
+            unsupported(call, "virtual interface input " + why);
+            return nullptr;
+        };
+        if (opts_.four_state || fn->owner_cls || fn->ret_cls || fn->ret_akind ||
+            args.size() != fn->params.size()) return reject("requires a plain two-state subroutine and full argument list");
+        std::unordered_map<Sig*, Node*> bindings;
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (fn->param_dirs[i] != 1) return reject("requires input-only formals");
+            auto* formal = fn->params[i];
+            auto* ts = unwrap_ts(ref1(formal->node, "Typespec"));
+            if (!ts || ts->object_type() != OT::InterfaceTypespec) continue;
+            auto* arg = args[i];
+            if (!arg || (arg->object_type() != OT::RefObj && arg->object_type() != OT::BitSelect))
+                return reject("requires a concrete instance");
+            if (arg->object_type() == OT::BitSelect) {
+                auto* index = ref1(arg, "VpiIndex");
+                if (!index || index->object_type() != OT::Constant || !parse_const(index).ok)
+                    return reject("requires a constant index");
+            }
+            const auto name = scope_elem_name(arg);
+            Node* target = nullptr;
+            for (Node* scope = cur_scope_; scope; scope = scope->parent) {
+                auto it = child_scopes_.find(scope);
+                if (it != child_scopes_.end() && it->second.contains(name)) {
+                    target = it->second.at(name);
+                    break;
+                }
+                if (scope->object_type() == OT::ModuleInst) break;
+            }
+            if (ts->get_field_bool("VpiIsModPort") || ts->def_name().empty())
+                return reject("requires an unrestricted nonparameterized definition");
+            if (!target || target->def_name() != ts->def_name())
+                return reject(name + " expected " + ts->name());
+            bindings.emplace(formal, target);
+        }
+        auto& variants = interface_variants_[fn];
+        for (auto* prior : variants)
+            if (prior->bindings == bindings) return prior;
+        auto variant = std::make_unique<Fn>(*fn);
+        variant->bindings = std::move(bindings);
+        variant->cpp += "_vif" + std::to_string(variants.size());
+        variants.push_back(variant.get());
+        fns_.push_back(std::move(variant));
+        return variants.back();
+    }
+
     Fn* resolve_fn(Node* call) {
         if (call && (call->object_type() == OT::MethodFuncCall || call->object_type() == OT::MethodTaskCall))
             if (Fn* sf = resolve_scope_fn(call)) return sf;
@@ -4106,7 +4172,7 @@ protected:
             err("unresolved function call '" + call->name() + "'");
             return nullptr;
         }
-        return r.fn;
+        return bind_interface_inputs(r.fn, call);
     }
 
     // Value of the expression evaluated in a W-bit context with signedness S; type is ty(W).
@@ -4223,6 +4289,7 @@ protected:
                 if (n->name() == "this" || n->name() == "super") return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this))";
                 Ref r = resolve_ref(n);
                 if (r.sig) {
+                    if (cur_fn_ && cur_fn_->bindings.contains(r.sig)) unsupported(n, "virtual interface used as a value");
                     if (r.sig->vkind == 3) return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(" + r.sig->cpp + ".get()))";
                     return rd(r.sig);
                 }
@@ -4390,8 +4457,9 @@ protected:
                     return (f->ret_str && !str_ret_raw_) ? ("vsim_rt::sv_str_to_u64(" + lam + ")") : lam;
                 }
                 std::string call = fcpp + "(";
-                for (size_t i = 0; i < f->params.size(); ++i) {
-                    if (i) call += ", ";
+                for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
+                    if (f->bindings.contains(f->params[i])) continue;
+                    if (emitted++) call += ", ";
                     if (i >= args.size()) {
                         call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
                         continue;
@@ -4919,6 +4987,10 @@ protected:
             case OT::RefObj: {
                 Ref r = resolve_ref(n);
                 if (r.sig) {
+                    if (cur_fn_ && cur_fn_->bindings.contains(r.sig)) {
+                        unsupported(n, "rebinding virtual interface input");
+                        return lv;
+                    }
                     lv.sig = r.sig;
                     lv.w = r.sig->w;
                     return lv;
@@ -5903,8 +5975,9 @@ protected:
                 auto args = lst(s, "Tf_call_args");
                 std::string fcpp = (f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp;
                 std::string pre, post, call = fcpp + "(";
-                for (size_t i = 0; i < f->params.size(); ++i) {
-                    if (i) call += ", ";
+                for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
+                    if (f->bindings.contains(f->params[i])) continue;
+                    if (emitted++) call += ", ";
                     const uint32_t pw = f->params[i]->w;
                     const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                     if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
@@ -6699,8 +6772,9 @@ protected:
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
                           : (f->ret_str ? std::string("std::string") : ty(f->rw)));
         std::string vkw = (f->owner_cls && !f->is_ctor) ? (f->is_static ? "static " : "virtual ") : "";        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
-        for (size_t i = 0; i < f->params.size(); ++i) {
-            if (i) c += ", ";
+        for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
+            if (f->bindings.contains(f->params[i])) continue;
+            if (emitted++) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(f->params[i], false);
             if (Arr* pa = f->params[i]->parr) {

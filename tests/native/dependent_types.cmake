@@ -159,3 +159,45 @@ execute_process(COMMAND "${root}/class_widths/Vt${EXT}" RESULT_VARIABLE rc OUTPU
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "widths 35 13 71\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "class property width checks ${rc} [${out}] [${err}]")
 endif()
+
+# Aliases must write the selected interface and survive repeated calls.
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/vif"
+  "${CMAKE_CURRENT_LIST_DIR}/virtual_inputs.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "virtual input build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/vif/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "banks 17 19\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "virtual input checks ${rc} [${out}] [${err}]")
+endif()
+
+# The initial specialization must fail closed on runtime indices, wrong
+# definitions, inaccessible views, and attempts to rebind a formal.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/virtual_inputs.sv" original)
+foreach(kind IN ITEMS bounds dynamic wrong view rebind param)
+  set(input "${original}")
+  if(kind STREQUAL "bounds")
+    string(REPLACE "bank[1],13" "bank[3],13" input "${input}")
+  elseif(kind STREQUAL "dynamic")
+    string(REPLACE "Bus bank" "int idx; Bus bank" input "${input}")
+    string(REPLACE "bank[1],13" "bank[idx],13" input "${input}")
+  elseif(kind STREQUAL "wrong")
+    string(REPLACE "Bus bank" "Other alien(); Bus bank" input "${input}")
+    string(REPLACE "bank[1],13" "alien,13" input "${input}")
+    set(input "interface Other; int data; endinterface\n${input}")
+  elseif(kind STREQUAL "view")
+    string(REPLACE "int data;" "int data; modport slave(input data);" input "${input}")
+    string(REPLACE "input Link dst" "input virtual Bus.slave dst" input "${input}")
+  elseif(kind STREQUAL "rebind")
+    string(REPLACE "dst.data=n;" "dst=null;" input "${input}")
+  elseif(kind STREQUAL "param")
+    string(REPLACE "interface Bus;" "interface Bus #(parameter N=1);" input "${input}")
+  endif()
+  file(WRITE "${root}/${kind}.sv" "${input}")
+  execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t
+    --Mdir "${root}/vif_${kind}" "${root}/${kind}.sv"
+    RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${kind}.sv:[0-9]+:[0-9]+ .*virtual interface input")
+    message(FATAL_ERROR "virtual input ${kind} ${rc} [${err}]")
+  endif()
+endforeach()

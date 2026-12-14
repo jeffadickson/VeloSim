@@ -1388,3 +1388,25 @@ classification, from simulation failure to simulated success. No losses
 or new signals. t_flag_runtime_timeout_bad again exited 124. Withhold
 the 12 missed delayed checks. No automatic qualification. See
 verification/m10/python2238ac.json and the companion CSV.
+
+## VSIM-M10-QUAL-088 — virtual interface inputs
+
+Frontend 236df26feea065c51a9cbcf58821a9decca64307 passed 141/141 and
+compiler CTest passed 36/36. LLVM 19 frontend tests measured 73.35%
+line and 53.66% branch coverage of elaborator.cpp. Directed and
+dependent-types profiles measured 36.54% line and 23.24% branch coverage
+of cpp_codegen.cpp, including 48/49 lines and 48/62 branches of
+bind_interface_inputs excluding its diagnostic lambda. Six negatives
+were rejected. Redirecting the second write caused a stop at line 20.
+
+The directed test matched Verilator 5.050 at 17 and 19. FsCheck 3.6.0
+seed 9501 produced 48 calls covering 16 receiver tuples. VeloSim and
+Verilator with -O0 matched the sequential store oracle on every row.
+Default Verilator 5.050 repeated the initial values on all rows. The
+reduced single-process case writes 7 through a handle before displaying
+the same instance. Default generated C++ prints a literal 1. VeloSim
+and the unoptimized reference print 7. Preserve the discrepancy for
+review. No gate credit from differential checks. The 123-driver replay
+showed zero additional successes and no losses. See
+verification/m10/virtual-inputs.json for both reference modes and the
+clocked cases.

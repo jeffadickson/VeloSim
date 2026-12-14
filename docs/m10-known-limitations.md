@@ -387,3 +387,11 @@ the handle declaration. Parameterized layouts, string properties and
 other unsupported property types require additional resolution. Nested
 member chains remain unverified. C# and Rust follow-up is on frontend
 issue #18. No four-state scope expansion.
+
+## Virtual interface scope
+
+Only immutable input bindings to scalar or constant-indexed concrete
+instances in ordinary input-only subroutines are demonstrated. Restricted
+views and parameterized definitions are rejected. Class-held handles,
+dynamic dispatch, runtime indices, mutable inputs and four-state virtual
+calls remain outside scope. Frontend #18 tracks C# and Rust parity.
