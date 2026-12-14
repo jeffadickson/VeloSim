@@ -1410,3 +1410,14 @@ review. No gate credit from differential checks. The 123-driver replay
 showed zero additional successes and no losses. See
 verification/m10/virtual-inputs.json for both reference modes and the
 clocked cases.
+
+## Gate AD — virtual input binding
+
+All 2,238 pinned driver IDs and hashes matched AC, with an empty test
+source diff. First run exit 10 in 1,366 seconds. The 916 framework
+successes include 858 simulated and 58 without simulation. 1,321 failed
+and one skipped. No gains or losses. t_interface_array3 advanced to
+simulation but exited 5 because finish preempted ready peers. The same
+t_flag_runtime_timeout_bad exited 124. No new signals. Withhold the
+12 missed checks in verification/m10/python2238ad.json. No automatic
+qualification. The companion CSV records each outcome.
