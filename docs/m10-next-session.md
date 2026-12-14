@@ -1,5 +1,35 @@
 # Continue M10
 
+## Gate U running after extern binding and method copy-back
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238u started 2026-12-14 01:47 UTC.
+Verify pid-active, active.log, campaign.log, exit, source-diff.txt and
+summary.json before scheduling any further full run. Seven workers.
+Z3 and jq preflight passed. Compiler 7df03025aa5706bb4b824339e495b3230e5ccac3
+and frontend a8db6beed7ef3924163da9982ea39fd9abfc4961, v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Binary hash and build
+commands are in verification/m10/task-copyback.json. Compare all 2,238
+IDs and hashes against T. T had 873 raw, 1,364 failures and a skip.
+There were 60 successes without simulation and no qualification credit.
+
+The two overlapping subsets are documented in extern-specialization.json
+and task-copyback.json. Check every loss, especially t_class_new_noparen
+(real arguments) and t_class_param_typedef_extends (trailing dependent
+defaults and nested actuals). Implement canonical primitive type keys,
+then bind defaults in declaration order using the earlier actuals.
+Reject unresolved types. Preserve coverage for unsupported real storage
+until generated storage and arithmetic are genuinely supported.
+Check t_multidriven_class line 104 and t_resize_lvalue line 63.
+Track C# and Rust with https://github.com/jeffadickson/velosim-frontend/issues/21.
+
+For broader prioritization, remeasure U. In T, 105 generation failures
+began with class randomization diagnostics, 36 with procedural delay,
+28 with fork_stmt and 23 with forever_stmt. These first-error groups
+do not measure the full number of affected tests. Prioritize a measured
+scheduler group after the new losses. Never grant credit to stubs.
+
+## Historical handoffs
+
 ## Gate T running after specialization and model ownership
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238t started 2026-12-14 00:45 UTC
