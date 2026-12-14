@@ -514,3 +514,28 @@ are not additive. A first diagnostic need not be the only cause.
 Rows overlap. The last count is from rand85replay, not an estimate of
 simple constraints. Extern prototypes must participate even when the
 body lives outside the class.
+
+## Gate Y first diagnostics
+
+verification/m10/python2238y-generation.csv accounts for all 723
+generation failures by ID. The JSON companion records the grouping
+command. 418 match the selected templates, 305 remain other. These
+are disjoint first diagnostics. A single diagnostic can have many causes.
+
+| Group | IDs | Example | Next investigation | State |
+|---|---:|---|---|---|
+| Solver needed | 64 | t_constraint | typed bounds first, coupled constraints later, large | partial |
+| Unresolved function | 45 | t_class_extends_dot | distinguish missing class metadata from DPI, large | open |
+| Non-aggregate member | 43 | t_interface_generic | resolve interface port identity before struct fallback, large | open |
+| Unresolved reference | 36 | t_array_pattern_default_recursive | trace scope and declaration, large | open |
+| Procedural delay | 31 | t_assign_deassign_concat | resumable process state, large | open |
+| Unsupported fork_stmt | 29 | t_randcase_fork | schedule children and observe join, large | open |
+
+In the 171-driver group, t_class_extends_arg returned the initializer 2
+instead of 5. The emitted explicit constructor lacks a base call and
+the implicit case uses the default 3. t_class_super_new fails on an
+empty derived constructor with no explicit super.new. Frontend Extends
+already carries Arguments. Review binding and initialization order before
+adding implicit calls. t_class_new_copy_polymorphism sliced a derived
+instance using make_shared of its static base. t_randomize_null_object
+requests a null method result and still fails the runtime null check.
