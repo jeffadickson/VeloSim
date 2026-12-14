@@ -1377,3 +1377,14 @@ override triggered the upstream stop at line 35. The 137-driver replay
 matched AB IDs and hashes, with 71 framework successes including three
 without simulation. One gain, no losses. See verification/m10/
 class-widths.json for exact commands, scope, and mutation results.
+
+## Gate AC — declared class property widths
+
+All 2,238 original driver IDs and hashes matched AB and the test source
+diff was empty. First run exit 10 in 1,269 seconds. Framework successes
+rose to 916 including 858 simulated and 58 without simulation. 1,321
+failed and one skipped. Only t_interface_generic_submod_param changed
+classification, from simulation failure to simulated success. No losses
+or new signals. t_flag_runtime_timeout_bad again exited 124. Withhold
+the 12 missed delayed checks. No automatic qualification. See
+verification/m10/python2238ac.json and the companion CSV.
