@@ -1,5 +1,28 @@
 # Continue M10
 
+## Gate AE running after finite edge scheduling and decimal widths
+
+Started 2026-12-14 11:55 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238ae
+via run-ae.sh with seven workers. Inspect pid-active, active.log,
+campaign.log, exit, source-diff.txt, summary.json and drivers.jsonl.
+Avoid overlapping gates. Compare all 2238 IDs and hashes to python2238ad.
+AE uses 44f1ffbf1c26ae0c164fc2cc1e4e71f1e4bf58cf with unchanged frontend
+236df26feea065c51a9cbcf58821a9decca64307. Use count01/build, edges96replay
+and count01/edges96. See verification/m10/finite-edges.json.
+
+AD reconciled at 916 framework successes including 858 simulated, 58
+without simulation, 1321 failures and one skip. Inspect every loss,
+signal and timeout, and five focused gains. Withhold AD's 12 missed
+checks plus t_paramgraph_paramtype_default (finish before posedge)
+and t_math_cv_bitop (golden unchanged with seq0 removed). No automatic
+credit. Preserve t_opt_expand_keep_widths monitor mismatch for review.
+
+Next trace event_control suspensions in t_scheduling_different_edges
+and t_array_event, then fork children in t_fork_join_none_stmt and
+t_fork_cfunc_finish. Keep unsupported combinations explicit. Prioritize
+race-free directed checks with mutation-sensitive parent observations.
+Earlier running notes below are historical.
+
 ## Gate AD running after static virtual interface inputs
 
 Started 2026-12-14 10:54 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238ad
