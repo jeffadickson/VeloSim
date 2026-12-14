@@ -137,3 +137,14 @@ execute_process(COMMAND "${root}/readers/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VAR
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "readers 113 3719 79\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "delayed reader checks ${rc} [${out}] [${err}]")
 endif()
+
+# Require separate side effects and function results on both forwarded instances.
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t --Mdir "${root}/calls"
+  "${CMAKE_CURRENT_LIST_DIR}/interface_calls.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "interface call build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/calls/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "readback 12 25\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "interface call checks ${rc} [${out}] [${err}]")
+endif()

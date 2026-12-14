@@ -1337,3 +1337,16 @@ with no losses. Ten generic gains still lack evidence that delayed
 checks executed. Their IDs are explicitly withheld in python2238aa.json.
 There were 1329 failures and one skip. t_flag_runtime_timeout_bad
 returned 124. No automatic semantic credit.
+
+## VSIM-M10-QUAL-086 — interface calls
+
+With frontend 050844fb88e100783cb9777bf6e18b08c79eace9, the 100 original
+drivers matched AA by ID and hash. Framework successes rose from 49 to
+53, including one without simulation. Both task cases detected deletion
+of setup in disposable models. Both function cases missed a forced stop
+after the delay. Withhold both alongside the ten prior misses. No losses.
+The new parent test matched pinned Verilator 5.050 at 12 and 25 and
+caught a wrong receiver. Compiler CTest passed 36/36 and frontend tests
+138/138. LLVM frontend tests covered 73.13% of elaborator.cpp lines and
+53.29% of branches. See verification/m10/interface-calls.json for scope,
+commands and provenance. No inference to four-state behavior.

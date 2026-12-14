@@ -472,3 +472,12 @@ the child ports. Preserve ordinary positional slots and route parameters
 and types through the typed interface path. Direct input modport writes
 are checked by declaration identity. No changes to simulator timing or
 test completion are needed.
+
+## Forwarded subroutines
+
+Flattening interface signals loses method ownership. Frontend 050844f
+carries concrete Task_funcs by formal, intersects named imports at
+each view and stores the exact Task or Function reference on calls.
+The existing backend node lookup consumes these references without
+a runtime method search. The packed round-trip regression checks both
+owners, and the execution test checks distinct parameterized effects.

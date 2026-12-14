@@ -1093,3 +1093,15 @@ Unreached delayed checks shall not receive semantic credit. Trace
 VFE-M10-IFACE-034 to dependent_types.cmake and
 verification/m10/generic-interfaces.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-086
+STATUS: Draft
+TITLE: Forwarded scalar interface subroutines
+STATEMENT: >>>
+Two-state compatibility execution shall apply a forwarded task to its
+bound instance and return the function value from that same instance.
+Parent checks shall observe each delayed update independently. Trace
+VFE-M10-IFACE-035 and tests/native/interface_calls.sv via
+dependent_types.cmake to verification/m10/interface-calls.json.
+<<<

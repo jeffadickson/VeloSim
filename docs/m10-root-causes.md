@@ -553,3 +553,13 @@ requests a null method result and still fails the runtime null check.
 
 Counts overlap. The final three rows describe failures after binding,
 with five generation diagnostics and one simulation failure. See verification/m10/generic-interfaces.json.
+
+## AA interface dispatch follow-up
+
+Four generation failures shared missing forwarded targets. C++ frontend
+050844f resolves all four in focused testing. Two task checks detected
+call deletion and two function checks were never reached. Separately,
+t_interface_generic_submod_param isolates a constant-evaluation failure.
+The seven reduced cases in interface-calls.json emit zero for both
+class member widths and for the sum using one. Next trace the member's
+declared type and prevent unevaluated overrides from becoming zero.

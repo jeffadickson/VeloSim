@@ -371,3 +371,11 @@ implicit or wildcard connections, multidimensional interface arrays or
 general forwarded method calls. Ten upstream tests terminate before
 delayed checks. Use independent probes for those contracts. C# and Rust
 parity remains open in frontend issue 18.
+
+## Scalar forwarded methods
+
+Coverage is limited to ordered inputs and simple named imports.
+Do not infer support for suspending tasks, array receivers, default
+arguments or ref/output copyback. Named arguments are diagnosed.
+Frontend issue #18 tracks C# and Rust. Withhold the two generic function
+drivers listed in interface-calls.json because their checks never ran.
