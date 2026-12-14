@@ -1444,3 +1444,14 @@ branches excluding lambdas. The isolated decimal test exercised 128
 width/sign pairs including known values and all-X and all-Z fields.
 Runtime header coverage was 3.56% of lines and 50.79% of instrumented
 branches. decimal_columns measured 4/4 lines and 3/4 branches.
+
+## Gate AE — internally driven edges
+
+All 2,238 pinned IDs and hashes matched AD with an empty test source
+diff. First run exit 10 in 1,381 seconds. The 921 framework successes
+include 863 simulated and 58 without simulation. 1,316 failed and one
+skipped. All five focused gains reproduced with no losses or new signals.
+t_flag_runtime_timeout_bad again exited 124 and t_opt_expand_keep_widths
+reached its monitor mismatch. Withhold 13 missed delayed checks and
+t_math_cv_bitop for surviving process deletion. No automatic qualification.
+See verification/m10/python2238ae.json and the companion CSV.
