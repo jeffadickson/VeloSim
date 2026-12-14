@@ -86,6 +86,20 @@ class Contracts(unittest.TestCase):
         with patch.object(backend, "digest", return_value="wrong"), self.assertRaises(ValueError):
             backend.prepare()
 
+    def test_host_and_timescale_contract(self):
+        for arg in ("--sc --exe", "--binary --sc --timing", "-sc"):
+            with self.assertRaisesRegex(RuntimeError, "SystemC"):
+                self.test.compile(verilator_flags2=[arg])
+        for arg in ("--timescale", "--timescale --timing", "--timescale=",
+                    "--timescale-override 1ns/1ps", "--timescale 1ns/1ps --timescale=1ns/1ns"):
+            with self.assertRaisesRegex(RuntimeError, "timescale"):
+                self.test.compile(verilator_flags2=[arg])
+        self.assertEqual(self.test.events, [])
+        for option in ("--timescale 10ps/1ps", "--timescale=10ps/1ps"):
+            self.test.compile(verilator_flags2=[option])
+            args = self.test.events[-2]["argv"]
+            self.assertEqual(args[args.index("--timescale")+1], "10ps/1ps")
+
     def test_wrapper_timing_flags(self):
         for option in ("--timing", "--no-timing"):
             self.test.compile(verilator_flags2=[option])

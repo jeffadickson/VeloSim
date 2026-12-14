@@ -1181,3 +1181,14 @@ The 13 pulse samples and 15 verbose net samples match the pinned reference.
 Changing the first delay from 3 to 5 triggers the upstream check at line 50.
 The initial 35-test compiler run preceded the array and scheduling fixes.
 Ten focused compiler tests passed on the final binary. See inertial.json.
+
+### VSIM-M10-QUAL-079
+
+The 78 original drivers yielded 15 framework successes, 14 with simulation
+and one without. Two gains exercised t_net_delay.v. The adapter withdrew
+t_trace_string_fst_sc and the compile-only t_trace_scstruct because
+both request SystemC. The C++ wrapper has no SystemC kernel. Timescale
+fallbacks now reach the compiler. All 13 adapter contracts passed, with
+131/139 backend lines and 58/62 branches covered. The pre-fix contract
+test failed and disabling the host guard reproduced that failure.
+See host-contract.json. No qualification credit assigned.

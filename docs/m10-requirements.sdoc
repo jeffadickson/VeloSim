@@ -1005,3 +1005,14 @@ peer at finish. Due effectful peers shall remain observable. Trace
 lower_inertial and oscillator_members to VFE-M10-DRIVER-028,
 tests/native/inertial.cmake and verification/m10/inertial.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-079
+STATUS: Draft
+TITLE: Preserve host and timescale contracts
+STATEMENT: >>>
+The C++ host adapter shall reject explicit SystemC host requests and
+unsupported timescale overrides before generation, and forward a single
+explicit fallback timescale to the compiler. Trace velosim_backend.py
+to test_host_and_timescale_contract and verification/m10/host-contract.json.
+<<<

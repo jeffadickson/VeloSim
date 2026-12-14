@@ -116,6 +116,26 @@ def install(namespace):
             # A generated binary owns its deadlines. Unlike the Python
             # wrapper it never toggles an input just because it is named clk.
             options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
+            # This adapter supplies a C++ main and has no SystemC kernel.
+            # Silently substituting that main can manufacture successes.
+            if "--sc" in options or "-sc" in options:
+                self.unsupported("SystemC host required")
+            timescale = None
+            for index, option in enumerate(options):
+                if option.partition("=")[0] in ("--timescale-override", "-timescale-override"):
+                    self.unsupported("timescale override")
+                if option.partition("=")[0] not in ("--timescale", "-timescale"):
+                    continue
+                if timescale is not None:
+                    self.unsupported("duplicate timescale")
+                _, equals, value = option.partition("=")
+                if not equals:
+                    value = options[index + 1] if index + 1 < len(options) else ""
+                if not value or value.startswith("-"):
+                    self.unsupported("missing timescale")
+                # Leave unit and precision validation to the compiler CLI.
+                timescale = value
+                flags.extend(["--timescale", timescale])
             self_driven = "--binary" in options
             if self_driven and timed:
                 self.unsupported("conflicting binary and wrapper schedules")
