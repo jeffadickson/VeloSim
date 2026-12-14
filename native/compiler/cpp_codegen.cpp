@@ -223,6 +223,7 @@ struct Item {
     int gidx = 0;
     std::vector<std::pair<int, bool>> edge_use;
     // Straight-line initial segments share one process counter per instance.
+    int delayed_edge = -1; // index of a suspended edge process, independent per instance
     int wait_process = -1;
     size_t wait_stage = 0;
     uint64_t wait_count = 1;
@@ -6545,6 +6546,7 @@ protected:
         it.code.clear();
         it.rw = RW{};
         it.edge_use.clear();
+        it.delayed_edge = -1;
         cur_rw_ = &it.rw;
         cur_scope_ = it.lscope;
         cur_fn_ = nullptr;
@@ -6577,6 +6579,7 @@ protected:
                     for (auto* stmt : it.segment) gen_stmt(stmt, it.code, 2, false);
                     break;
                 }
+                if (lower_delayed_edge(it)) break;
                 if (it.iff) {
                     SW gs = self(it.iff);
                     it.code += "      if (" + nz(gen(it.iff, std::max<uint32_t>(gs.w, 1), false), std::max<uint32_t>(gs.w, 1)) + ") {\n";
@@ -6611,6 +6614,7 @@ protected:
         conditional_.clear();
         delayed_writes_.clear();
         oscillators_.clear();
+        delayed_edges_ = 0;
         has_delay_ = false;
         for (auto& p : parts_) {
             p.edge_code.clear();
@@ -6625,6 +6629,8 @@ protected:
                 if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
                     unsupported(osc.item->body, "multiple oscillator drivers");
         }
+        if (delayed_edges_ && oscillators_.empty())
+            unsupported(top_node_, "delayed edge requires an internal periodic clock");
         if (!conditional_.empty() && (!oscillators_.empty() || opts_.four_state))
             unsupported(conditional_.front().front().node, "conditional wait with periodic clocks or four-state scheduling");
         if (has_delay_) {
@@ -6722,6 +6728,88 @@ protected:
     struct Oscillator { Item* item; Sig* target; uint64_t period; };
     std::vector<Oscillator> oscillators_;
 
+    // Convert a decimal literal directly to precision ticks. Keep the
+    // first discarded digit for half-up rounding, avoiding double rounding
+    // and floating point loss on large integer parts.
+    bool edge_ticks(Node* delay, uint64_t& ticks) const {
+        auto text = delay->get_field_string("VpiDelay");
+        std::string_view literal(text);
+        if (literal.empty() || literal.front() != '#') return false;
+        literal.remove_prefix(1);
+        if (literal.size() >= 2 && literal.front() == '(' && literal.back() == ')')
+            literal = literal.substr(1, literal.size() - 2);
+        const auto dot = literal.find('.');
+        const auto integer = literal.substr(0, dot);
+        if (integer.empty()) return false;
+        uint64_t whole = 0;
+        const auto end = integer.data() + integer.size();
+        const auto parsed = std::from_chars(integer.data(), end, whole);
+        const auto scale = ticks_per_unit();
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !scale || whole > UINT64_MAX / scale)
+            return false;
+        uint64_t fraction = 0;
+        if (dot != std::string_view::npos) {
+            auto digits = literal.substr(dot + 1);
+            if (digits.empty()) return false;
+            uint64_t place = scale;
+            bool rounded = false;
+            for (char c : digits) {
+                if (c < '0' || c > '9') return false;
+                place /= 10;
+                if (place) fraction += (c - '0') * place;
+                else if (!rounded) {
+                    fraction += c >= '5';
+                    rounded = true;
+                }
+            }
+        }
+        if (fraction >= UINT64_MAX - whole * scale) return false;
+        ticks = whole * scale + fraction;
+        return ticks != 0;
+    }
+
+    // A delayed always process is not listening for edges while suspended.
+    // Each stage reads live storage only when due. The existing active/NBA
+    // dispatch snapshots it with the other processes ready at that tick.
+    size_t delayed_edges_ = 0;
+    bool lower_delayed_edge(Item& it) {
+        if (!compat() || !opts_.require_executable_timing || opts_.four_state || !it.body || it.iff)
+            return false;
+        std::vector<Node*> body;
+        if (it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
+            auto stmts = lst(it.body, "Stmts");
+            body.assign(stmts.begin(), stmts.end());
+        } else body.push_back(it.body);
+        if (std::none_of(body.begin(), body.end(), [](Node* s) {
+                return s && s->object_type() == OT::DelayControl;
+            })) return false;
+
+        it.delayed_edge = static_cast<int>(delayed_edges_++);
+        const auto id = std::to_string(it.delayed_edge);
+        const auto pc = "_edge_pc" + id;
+        const auto due = "_edge_due" + id;
+        it.code = "    switch (" + pc + ") {\n    case 0: {\n";
+        unsigned stage = 0;
+        for (Node* stmt : body) {
+            while (stmt && stmt->object_type() == OT::DelayControl) {
+                uint64_t ticks = 0;
+                if (!edge_ticks(stmt, ticks)) {
+                    unsupported(stmt, "edge delay requires a positive decimal literal at simulation precision");
+                    return true;
+                }
+                const auto delta = std::to_string(ticks) + "ULL";
+                const auto next = std::to_string(++stage);
+                it.code += "      if (_ctx->time() >= ~0ULL - " + delta + ") { _osc_error(); return; }\n"
+                           "      " + due + " = _ctx->time() + " + delta + "; " + pc + " = " + next +
+                           "; return;\n    }\n    case " + next + ": {\n";
+                stmt = ref1(stmt, "Stmt");
+            }
+            if (stmt && stmt->object_type() != OT::NullStmt) gen_stmt(stmt, it.code, 3, false);
+        }
+        it.code += "      " + pc + " = 0; " + due + " = ~0ULL; return;\n    }\n    }\n";
+        return true;
+    }
+
     void lower_oscillator(Item& it) {
         StartupSlot slot{};
         Node* stmt = ref1(it.body, "Stmt");
@@ -6752,6 +6840,11 @@ protected:
     std::string oscillator_members() const {
         std::string code, minimum, updates;
         if (has_delay_) minimum = "    if (_deadlines[_slot] < next) next = _deadlines[_slot];\n";
+        for (size_t i = 0; i < delayed_edges_; ++i) {
+            const auto id = std::to_string(i);
+            code += "  uint64_t _edge_due" + id + " = ~0ULL; unsigned _edge_pc" + id + " = 0;\n";
+            minimum += "    if (_edge_due" + id + " < next) next = _edge_due" + id + ";\n";
+        }
         for (size_t i = 0; i < oscillators_.size(); ++i) {
             const auto& osc = oscillators_[i];
             const auto at = "_osc_at" + std::to_string(i);
@@ -7734,7 +7827,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += " }\n    if (halt) { _finished = true;";
         if (compat()) o += " _ctx->gotFinish(true);";
         o += " throw ModelExit{}; }\n  }\n";
-        if (wait_processes_ && !has_delay_) o += "  bool _startup_peer_pending = false;\n";
+        if ((wait_processes_ || delayed_edges_) && !has_delay_) o += "  bool _startup_peer_pending = false;\n";
         for (int i = 0; i < wait_processes_; ++i)
             o += "  uint64_t _wait_pc" + std::to_string(i) + " = 0, _wait_n" + std::to_string(i) + " = 0;\n";
         o += sva_decl_;
@@ -7912,6 +8005,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                         t += pos ? "(c" + std::to_string(id) + " && !prev_e" + K + "_" + std::to_string(id) + ")"
                                  : "(!c" + std::to_string(id) + " && prev_e" + K + "_" + std::to_string(id) + ")";
                     }
+                    if (it.delayed_edge >= 0) {
+                        const auto due = "_edge_due" + std::to_string(it.delayed_edge);
+                        t = "(" + due + " == ~0ULL ? (" + t + ") : " + due + " == _ctx->time())";
+                    }
                     if (it.wait_process >= 0)
                         t = "_wait_pc" + std::to_string(it.wait_process) + " == " +
                             std::to_string(it.wait_stage) + "ULL && (" + t + ")";
@@ -7932,14 +8029,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap" + K + "();\n";
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
-                if (wait_processes_ || calendar) {
+                if (wait_processes_ || calendar || delayed_edges_) {
                     o += calendar ? "      unsigned ready = slot_due" : "      unsigned ready = 0";
                     for (const auto& pair : run) o += " + t" + std::to_string(pair.first);
                     o += ";\n";
                 }
                 for (auto& [lj, sq] : run) {
                     o += "      if (t" + std::to_string(lj) + ") { ";
-                    if (wait_processes_ || calendar) o += "_startup_peer_pending = --ready != 0; ";
+                    if (wait_processes_ || calendar || delayed_edges_) o += "_startup_peer_pending = --ready != 0; ";
                     o += "seq" + std::to_string(sq) + "(); }\n";
                 }
                 if (calendar) o += "      if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";

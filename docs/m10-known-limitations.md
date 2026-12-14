@@ -305,3 +305,12 @@ It does not cover clocks started after a wait, fractional periods,
 multiple loop statements, variable periods, nonblocking clock writes
 or suspension inside edge-triggered bodies. No new raw driver success
 is attributed to clock recognition alone.
+
+## Delayed edges
+
+Support is restricted to direct positive literal delays at the top
+level of an edge process with an internal periodic clock. Conditional
+suspension, retained block locals, zero delay and four-state scheduling
+are outside this slice. Three newly executable net delay drivers still
+fail. In particular, passing this scheduling probe does not demonstrate
+inertial net delay semantics.

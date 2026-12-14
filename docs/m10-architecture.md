@@ -400,3 +400,14 @@ deadline logic as the equivalent always process. No per-tick allocation
 or general coroutine transformation is needed. Decimal literal delays
 may be enclosed in parentheses. The parser still requires full numeric
 consumption and checks overflow.
+
+## Delayed edge bodies
+
+A process owns a stage index and an absolute deadline. The existing
+minimum deadline calculation considers both clocks and suspended
+processes. While a process is suspended its trigger tests only that
+deadline. Edge history still advances, so skipped edges do not queue.
+On resumption the process participates in the same active snapshot
+and NBA commit as its peers. Reaching the last stage rearms the
+sensitivity list. Decimal digits are converted directly to precision
+ticks with half-up rounding before checking deadline overflow.

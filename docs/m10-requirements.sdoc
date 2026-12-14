@@ -946,3 +946,15 @@ evaluation at the same time shall not advance phase. Trace to
 initial_clock, lower_oscillator, compiler_oscillators and
 verification/m10/initial-clocks.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-074
+STATUS: Draft
+TITLE: Delayed edge continuations
+STATEMENT: >>>
+In supported two-state single-worker clocked models, a direct positive
+literal delay in an edge body shall suspend that process until the
+rounded precision deadline, ignore triggers during suspension and
+resume using current storage. Trace to edge_ticks, lower_delayed_edge,
+compiler_delayed_edges and verification/m10/delayed-edges.json.
+<<<

@@ -1111,3 +1111,13 @@ from timeout-or-kill to generate-failure in the original classifier.
 Its status 9 after 33.058 seconds with a 30-second timeout and 3-second
 kill grace is consistent with termination. The driver did not preserve
 enough information to prove the cause. Treat it as unresolved.
+
+## VSIM-M10-QUAL-074
+
+compiler_delayed_edges checks 4,011 precision ticks, including repeated
+eval calls with seed 7401, two successive delays, NBA visibility and
+reentrant triggers. A mutated three-tick delay of two ticks failed at
+tick 10. The host checks nextTimeSlot directly. Local Verilator 5.020
+printed 30 and 70 for the two half-unit slow samples where VeloSim
+printed 40 and 80. Count values matched. Keep the display disagreement
+open. See verification/m10/delayed-edges.json.
