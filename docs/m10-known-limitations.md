@@ -271,3 +271,12 @@ specialization. Keep the loss visible. Test longer unequal strings with
 matching low bytes before restoring credit. Frontend C# and Rust follow-up
 is tracked in [issue 20](https://github.com/jeffadickson/velosim-frontend/issues/20).
 No four-state qualification is inferred.
+
+## Update for VSIM-M10-QUAL-070
+
+The specific scalar string factory and equal-suffix defect above now
+have passing directed coverage. General extern definition order, module
+captures, mixed parameter lists, other primitive type overrides and
+four-state evaluation remain open. A specialization created before the
+definition needs a deferred body binding pass. C# and Rust follow-up is
+[frontend issue 21](https://github.com/jeffadickson/velosim-frontend/issues/21).

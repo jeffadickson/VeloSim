@@ -403,3 +403,11 @@ generator identified in verification/m10/static-identity.json passed
 six raw successes and lost t_class_extern2. Two of the 80 successes
 did not simulate. No qualification credit or full-suite projection.
 Gate S remains the latest reconciled baseline at 868/2238 raw.
+
+## Extern and byte class identity
+
+Gate T reconciled at 873 raw successes, 1,364 failures and one skip.
+The next release with frontend a8db6be passed 128 frontend tests and
+29 compiler tests. The focused group moved from 80 to 84 of 131 raw.
+Two new losses remain, detailed in m10-root-causes.md. Gate T is still
+the last full result.

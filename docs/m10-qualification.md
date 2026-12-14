@@ -1026,3 +1026,15 @@ a string specialization, a module-local type argument in t_display_class,
 and module-local integral formals in the three t_uvm_return_type drivers.
 Only the string counterexample independently establishes prior narrowing.
 The comparison includes no retries.
+
+## VSIM-M10-QUAL-070
+
+Run compiler_extern_specialization through CTest. This test failed on
+the Gate T binary. Its exact expected trace catches high-byte loss and
+cross-specialization aliasing. A scratch mutation truncating to the last
+four characters printed tail twice. The original long string survived
+in the corrected executable. The F# oracle in verification/m10/byte-identity.fsx
+takes a fresh existing output directory. Compile banks.sv with velosim_cc
+--binary --top t and compare its executable output with banks.expected,
+normalizing line endings only. All 512 values matched on the instrumented
+build. See verification/m10/extern-specialization.json for replay and scope.

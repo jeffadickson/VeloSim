@@ -425,3 +425,13 @@ The 127-driver subset moved from 75 to 80 raw successes. The 47 failures
 comprise 25 generation, 14 simulation, four unsupported, three native
 and one expectation or driver failure. These are pipeline stages. See
 verification/m10/static-identity.json for exact transitions.
+
+## VSIM-M10-QUAL-070
+
+Six raw gains in the 131-driver class subset include all five Gate T
+losses. Two new losses need frontend work. t_class_new_noparen uses
+two real type arguments and t_class_param_typedef_extends needs a
+trailing default referring to the previous parameter and nested class
+specializations. Both fail during elaboration. The upcast case still
+fails during native compilation because task copy-back attempts to
+declare a void result.

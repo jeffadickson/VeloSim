@@ -2575,6 +2575,9 @@ protected:
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
                         else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
+                        // Class-valued factories still take typed arguments.
+                        // Packing strings as numbers loses high bytes and length.
+                        else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                         else {
                             SW a = self(args[i]);
                             uint32_t W = std::max(a.w, f->params[i]->w);

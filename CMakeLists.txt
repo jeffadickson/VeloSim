@@ -153,6 +153,9 @@ if(VELOSIM_BUILD_COMPILER)
         "-DMODE_FLAGS=$<$<STREQUAL:${contract},countbits_four>:--4state>"
         "-DCASE=${contract}" "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/model_contract.cmake")
     endforeach()
+    add_test(NAME compiler_extern_specialization COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/extern-specialization-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/extern_specialization.cmake")
     add_test(NAME compiler_static_identity COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/static-identity-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/static_identity.cmake")

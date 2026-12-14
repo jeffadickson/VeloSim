@@ -896,3 +896,15 @@ locals while resetting automatic locals on each invocation. Trace to
 VFE-M10-STATIC-025, cpp_codegen.cpp, compiler_static_identity and
 verification/m10/static-identity.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-070
+STATUS: Draft
+TITLE: String arguments to class-valued functions
+STATEMENT: >>>
+Two-state simulation shall preserve string content and length when
+passing strings to functions returning class handles. Equal low bytes
+shall not cause distinct inputs to compare equal. Trace to gen_cls_expr,
+compiler_extern_specialization, VFE-M10-EXTERN-026 and
+verification/m10/extern-specialization.json.
+<<<

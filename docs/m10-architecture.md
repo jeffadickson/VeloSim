@@ -373,3 +373,18 @@ against older graphs that conflate those semantics.
 The two-model test exercises interleaving on one thread. Concurrent
 access to one model, nested callbacks and external invocations of
 internal generated methods remain unqualified.
+
+## Extern definitions and argument types (VSIM-M10-QUAL-070)
+
+The C++ frontend stores extern syntax with its source manager, then
+binds the definition to the method on the specialized class. Sharing a
+previously lowered body would retain default parameter and field types.
+A class-valued call in gen_cls_expr uses gen_str_expr when its formal
+is a string, consistent with ordinary typed method calls. Otherwise
+packing an input before the call can lose both bytes and length.
+
+For integral templates, the key includes the declaring graph and the
+value converted to the formal width and signedness. A byte formal maps
+255 and -1 to the same instance. Both parameter metadata and constant
+evaluation must use that width. The graph is registered before lowering
+self-referential return types.
