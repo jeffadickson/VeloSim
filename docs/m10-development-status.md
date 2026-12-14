@@ -459,3 +459,18 @@ VeloSim 4470a13 with frontend a6c0e24 passed 36 compiler tests and
 result yet. Semantic, infrastructure and flaky counts remain unverified
 where the framework alone cannot distinguish them. Next priority is
 constraint representation and validation.
+
+## Gate Y closed and Z started 2026-12-14 UTC
+
+Y reconciled all 2238 IDs and hashes with X. 890 framework successes,
+831 with simulation, 59 without, 1347 failures and one skip. Five new
+simulation successes and one compile-only gain, no losses. The 723
+generation failures have a first-diagnostic inventory. Independent
+semantic, infrastructure and flaky counts remain unverified.
+Zero automatic qualification credit.
+
+Compiler 1305de0 and frontend 0cea6c7 now support independent hard
+intervals, weighted cases and dynamic shallow copy in focused tests.
+All 36 compiler CTests passed. The final 36-driver subset gained three
+successes on Y. This subset is distinct from the native compiler tests.
+Gate Z is running. Next investigate base constructor binding.

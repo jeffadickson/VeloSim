@@ -1,5 +1,36 @@
 # Continue M10
 
+## Gate Z running after interval, weighted statement and class copy changes
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238z started 2026-12-14 07:00 UTC
+with seven workers, run-z.sh and Z3/jq preflight. Check pid-active,
+active.log, campaign.log, exit, source-diff.txt, summary.json and
+drivers.jsonl before another gate. Compiler 1305de09f38938c2acbbe2ccb81fcccbb65154e3,
+frontend 0cea6c7b51642081129748c8744dece517746cf2, adapter
+78eda4eaf3211b8d2e036f8659e3d35d4494c44a, v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Build count01/build.
+See verification/m10/{intervals,weighted-choice,dynamic-copy}.json and
+focused runs rand86replay, rand88replay and copy89replay.
+
+Reconcile every ID and hash against completed Gate Y. Y had 890
+framework successes including 59 without simulation, 831 with simulation,
+1347 failures and one skip. Check every loss, especially functions
+preserved after aborting incomplete constant evaluation. Verify
+t_constraint, t_randcase and t_class_new_copy_polymorphism. Confirm
+the five randsequence diagnostics and t_randomize_null_object failure.
+No pooled retries, automated semantic credit or mode substitutions.
+
+Next fix implicit super constructor calls and extends arguments as one
+initialization-order problem. See docs/m10-root-causes.md. Exercise
+explicit and implicit constructors, side effects, defaults, derived
+initializers, required arguments and multi-level inheritance. Check
+t_class_extends_arg and t_class_super_new while preserving explicit
+t_class_new_base_call and t_class_super_new2. Then prioritize shared
+interface resolution and resumable fork execution against Z diagnostics.
+Keep frontend ports aligned or track missing parity in frontend issues.
+
+## Historical handoff
+
 ## Gate Y running after object RNG and constraint parser changes
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238y started 2026-12-14 05:59 UTC.
