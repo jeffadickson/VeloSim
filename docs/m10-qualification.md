@@ -1165,3 +1165,19 @@ generation timeouts and t_flag_runtime_timeout_bad returned status 124
 with no reported signal. Three new simulation failures share t_net_delay.v,
 including t_timing_nested_assignment_on_lhs whose Python driver explicitly
 overrides its top filename. Preserve that contract. First run 1357 seconds.
+
+### VSIM-M10-QUAL-078
+
+Frontend faa768e stores a control in each packed net's Exprs and a
+separate Delay reference for the driver. Rebuild from source with this
+frontend. Older UHDM databases lost the controls. The two-state compiler
+uses one pending value and precision deadline per stage. Arming a
+leading constant delay precedes effectful siblings. Resumed bodies
+remain subject to the ready-peer check.
+
+Gate W missed a short pulse at tick 9. The independent stability-window
+test now passes 5010 ticks and kills a pending-value mutation at tick 48.
+The 13 pulse samples and 15 verbose net samples match the pinned reference.
+Changing the first delay from 3 to 5 triggers the upstream check at line 50.
+The initial 35-test compiler run preceded the array and scheduling fixes.
+Ten focused compiler tests passed on the final binary. See inertial.json.

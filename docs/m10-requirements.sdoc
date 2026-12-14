@@ -992,3 +992,16 @@ its same-class parent variable shall share handle storage, including
 replacement from either side. Trace alias_iface_port_members to
 tests/native/class_output.cmake and verification/m10/class-output.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-078
+STATUS: Draft
+TITLE: Inertial continuous updates and future edge wakeups
+STATEMENT: >>>
+Two-state compatibility mode shall filter short pulses, preserve separate
+positive literal driver and net delays, and replace pending updates on
+input changes. Scheduling a future wakeup shall not count as an unexecuted
+peer at finish. Due effectful peers shall remain observable. Trace
+lower_inertial and oscillator_members to VFE-M10-DRIVER-028,
+tests/native/inertial.cmake and verification/m10/inertial.json.
+<<<

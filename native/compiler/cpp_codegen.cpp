@@ -208,6 +208,7 @@ enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
 
 struct Item {
     IK k = IK::Cont;
+    Node* continuous = nullptr; // Preserve driver delay and declaration identity.
     Node* lhs = nullptr;
     Node* rhs = nullptr;
     Node* body = nullptr;
@@ -1256,6 +1257,11 @@ protected:
         for (Node* v : lst(scope, "Variables")) register_var(v, scope, false, nullptr);
         for (Node* n : lst(scope, "Nets")) {
             register_var(n, scope, false, nullptr);
+            for (Node* expr : lst(n, "Exprs"))
+                if (expr->object_type() == OT::DelayControl) {
+                    if (opts_.four_state) unsupported(expr, "four-state inertial net delay");
+                    net_controls_[n] = expr;
+                }
             if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) nit->second->is_net = true;
         }
         for (Node* pa : lst(scope, "Param_assigns"))
@@ -1293,6 +1299,11 @@ protected:
             if (ca->get_field_string("VpiValue") == "alias") continue;
             auto it = std::make_unique<Item>();
             it->k = IK::Cont;
+            it->continuous = ca;
+            if (opts_.four_state && ref1(ca, "Delay"))
+                unsupported(ref1(ca, "Delay"), "four-state inertial assignment delay");
+            if (ca->get_field_bool("VpiNetDeclAssign"))
+                if (auto* lhs = ref1(ca, "Lhs")) initialized_nets_.insert(ref1(lhs, "Actual_group"));
             it->lhs = ref1(ca, "Lhs");
             it->rhs = ref1(ca, "Rhs");
             it->lscope = it->rscope = scope;
@@ -6615,6 +6626,64 @@ protected:
         return id;
     }
 
+    // An initialized declaration delays its own driver. An uninitialized
+    // delayed net instead filters the result of its continuous assignment,
+    // so an explicit assignment delay can introduce a second stage.
+    struct InertialStage { std::string name, target; };
+    std::vector<InertialStage> inertial_;
+    std::unordered_map<Node*, Node*> net_controls_;
+    std::unordered_set<Node*> initialized_nets_, consumed_net_controls_;
+
+    bool lower_inertial(Item& it) {
+        Node* ca = it.continuous;
+        if (!ca) return false;
+        Node* driver = ref1(ca, "Delay");
+        Node* actual = it.lhs ? ref1(it.lhs, "Actual_group") : nullptr;
+        auto found = net_controls_.find(actual);
+        Node* declaration = found == net_controls_.end() ? nullptr : found->second;
+        if (!driver && !declaration) return false;
+        if (declaration) consumed_net_controls_.insert(actual);
+        Node* net = initialized_nets_.contains(actual) && !ca->get_field_bool("VpiNetDeclAssign")
+            ? nullptr : declaration;
+        Node* loc = driver ? driver : declaration;
+        Sig* dest = it.lhs && it.lhs->object_type() == OT::RefObj ? resolve_ref(it.lhs).sig : nullptr;
+        if (!dest || dest->w > 64 || dest->vkind || dest->nba || dest->forced ||
+            opts_.four_state || opts_.threads != 1 || !compat() || !opts_.allow_delays ||
+            !opts_.uniform_timescale || mixed_clock_scope_ || vpi() || is_real_expr(it.rhs)) {
+            unsupported(loc, "inertial delay requires direct integral two-state uniform single-thread timing");
+            return true;
+        }
+        SW rs = self(it.rhs);
+        auto w = std::max(dest->w, rs.w);
+        auto value = gen(it.rhs, w, rs.s);
+        if (w > dest->w) value = fit(value, w, false, dest->w);
+        it.rw.writes.insert(dest->id);
+        // A separate undelayed driver of an initialized net writes
+        // only on input change. Replaying it at every settle would erase
+        // a delayed declaration update on an unrelated calendar tick.
+        if (!driver && !net) {
+            auto id = "_inertial" + std::to_string(inertial_.size());
+            inertial_.push_back({id, ""});
+            it.code += "    if (" + id + ".changed(" + value + ")) " + dest->cpp +
+                       " = " + id + ".value;\n";
+        }
+        for (Node* control : {driver, net}) {
+            if (!control) continue;
+            uint64_t ticks = 0;
+            if (!edge_ticks(control, ticks)) {
+                unsupported(control, "inertial delay requires a positive constant precision interval");
+                return true;
+            }
+            auto id = "_inertial" + std::to_string(inertial_.size());
+            // Store the intermediate value privately until the last stage.
+            inertial_.push_back({id, control == driver && net ? "" : dest->cpp});
+            it.code += "    if (!" + id + ".schedule(" + value + ", _ctx->time(), " +
+                       std::to_string(ticks) + "ULL)) { _osc_error(); return; }\n";
+            value = id + ".value";
+        }
+        return true;
+    }
+
     void gen_item(Item& it) {
         it.code.clear();
         it.rw = RW{};
@@ -6628,6 +6697,8 @@ protected:
         loop_labels_.clear();
         switch (it.k) {
             case IK::Cont:
+                if (lower_inertial(it)) break;
+                [[fallthrough]];
             case IK::Bind:
                 gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 break;
@@ -6687,6 +6758,8 @@ protected:
         conditional_.clear();
         delayed_writes_.clear();
         oscillators_.clear();
+        inertial_.clear();
+        consumed_net_controls_.clear();
         delayed_edges_ = 0;
         has_delay_ = false;
         for (auto& p : parts_) {
@@ -6702,6 +6775,11 @@ protected:
                 if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
                     unsupported(osc.item->body, "multiple oscillator drivers");
         }
+        for (const auto& [net, control] : net_controls_)
+            if (!consumed_net_controls_.contains(net))
+                unsupported(control, "inertial net delay needs a direct continuous driver");
+        if (!inertial_.empty() && !conditional_.empty())
+            unsupported(top_node_, "inertial delay with conditional waits");
         if (delayed_edges_ && oscillators_.empty())
             unsupported(top_node_, "delayed edge requires an internal periodic clock");
         if (!conditional_.empty() && (!oscillators_.empty() || opts_.four_state))
@@ -6912,7 +6990,43 @@ protected:
     // edge sampling. No runtime allocation or polling on intervening ticks.
     std::string oscillator_members() const {
         std::string code, minimum, updates;
-        if (has_delay_) minimum = "    if (_deadlines[_slot] < next) next = _deadlines[_slot];\n";
+        if (!inertial_.empty()) {
+            // Re-evaluation with the same pending value must not postpone
+            // its deadline. Returning to the committed value cancels a pulse.
+            code += R"CPP(  struct _Inertial {
+    uint64_t value = 0, pending = 0, due = ~0ULL;
+    bool valid = false;
+    bool changed(uint64_t input) {
+      if (valid && input == value) return false;
+      valid = true;
+      value = input;
+      return true;
+    }
+    bool schedule(uint64_t input, uint64_t now, uint64_t ticks) {
+      if (valid && input == value) due = ~0ULL;
+      else if (due == ~0ULL || input != pending) {
+        if (now >= ~0ULL - ticks) return false;
+        pending = input;
+        due = now + ticks;
+      }
+      return true;
+    }
+    uint64_t commit() {
+      due = ~0ULL;
+      valid = true;
+      return value = pending;
+    }
+  };
+)CPP";
+            for (const auto& stage : inertial_) {
+                const auto& name = stage.name;
+                code += "  _Inertial " + name + ";\n";
+                minimum += "    if (" + name + ".due < next) next = " + name + ".due;\n";
+                updates += "    if (now == " + name + ".due) " +
+                           (stage.target.empty() ? "" : stage.target + " = ") + name + ".commit();\n";
+            }
+        }
+        if (has_delay_) minimum += "    if (_deadlines[_slot] < next) next = _deadlines[_slot];\n";
         for (size_t i = 0; i < delayed_edges_; ++i) {
             const auto id = std::to_string(i);
             code += "  uint64_t _edge_due" + id + " = ~0ULL; unsigned _edge_pc" + id + " = 0;\n";
@@ -6928,7 +7042,7 @@ protected:
                        "      if (now >= ~0ULL - " + period + ") { _osc_error(); return; }\n"
                        "      " + at + " += " + period + ";\n    }\n";
         }
-        return code + "  bool eventsPending() const { return !_finished; }\n"
+        return code + "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n"
                "  uint64_t nextTimeSlot() const {\n    if (_finished) return ~0ULL;\n"
                "    uint64_t next = ~0ULL;\n" + minimum + "    return next;\n  }\n"
                "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
@@ -7172,7 +7286,7 @@ protected:
         }
         code += ", ~0ULL};\n";
         const bool waiting = !conditional_.empty();
-        if (oscillators_.empty()) {
+        if (oscillators_.empty() && inertial_.empty()) {
             const std::string next = waiting ? "_next_condition_slot()" : "_deadlines[_slot]";
             code += "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n"
                     "  uint64_t nextTimeSlot() const { return _finished ? ~0ULL : " + next + "; }\n";
@@ -8071,6 +8185,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 int j = 0;
                 std::string any;
                 std::vector<std::pair<int, int>> run; // (local trigger idx, seq id)
+                std::string arm_delays;
                 for (int ii : P.seq) {
                     const Item& it = *items_[static_cast<size_t>(ii)];
                     std::string t;
@@ -8086,7 +8201,16 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     if (it.wait_process >= 0)
                         t = "_wait_pc" + std::to_string(it.wait_process) + " == " +
                             std::to_string(it.wait_stage) + "ULL && (" + t + ")";
-                    o += "      const bool t" + std::to_string(j) + " = " + (t.empty() ? "false" : t) + ";\n";
+                    // An edge whose entire first step is a constant delay
+                    // can arm before any effectful sibling. A resumed body
+                    // remains a ready peer in its original dispatch order.
+                    const bool arm = it.delayed_edge >= 0 && it.body->object_type() == OT::DelayControl;
+                    const auto trigger = "t" + std::to_string(j);
+                    o += std::string(arm ? "      bool " : "      const bool ") +
+                         trigger + " = " + (t.empty() ? "false" : t) + ";\n";
+                    if (arm)
+                        arm_delays += "      if (" + trigger + " && !_edge_pc" + std::to_string(it.delayed_edge) +
+                                      ") { seq" + std::to_string(seq_id[ii]) + "(); " + trigger + " = false; }\n";
                     any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
                     run.emplace_back(j, seq_id[ii]);
                     ++j;
@@ -8101,6 +8225,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     any += "slot_due";
                 }
                 o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap" + K + "();\n";
+                o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
                 if (wait_processes_ || calendar || delayed_edges_) {
@@ -8128,7 +8253,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             " if (!_finished && _sva_pending) _sva_react();";
         const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
             (vpi() ? "_vpi_sync(); " : "") +
-            (oscillators_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
+            (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
@@ -8192,7 +8317,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
         if (has_delay_) o += startup_members();
-        if (!oscillators_.empty()) o += oscillator_members();
+        if (!oscillators_.empty() || !inertial_.empty()) o += oscillator_members();
         else if (!has_delay_) {
             o += "  bool eventsPending() const { return false; }\n";
             o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";

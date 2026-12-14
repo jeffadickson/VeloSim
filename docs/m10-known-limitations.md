@@ -322,3 +322,10 @@ before committing the last NBA and displays 7. Keep both differences
 open. No claim for arbitrary temporal nesting, action ordering across
 properties, or four-state evaluation. Separately, 5.050 matched every
 numeric line of the delayed-edge probe that differed under 5.020.
+
+Inertial delays currently cover direct integral two-state compatibility
+assignments up to 64 bits with uniform precision and positive literal
+delays. Unpacked net declarations, four-state delays, unsupported port
+bindings and separate rise/fall delays remain open. The initialized
+driver plus direct assignment example matches the pinned trace. This
+does not establish general multi-driver or strength resolution.
