@@ -501,3 +501,16 @@ storage rule, with multiple drivers and general alias resolution open.
 Counts for code generation use the first line matching codegen error
 per W compilation log. Groups overlap with the focused replay and
 are not additive. A first diagnostic need not be the only cause.
+
+## Gate X and 171-driver randomization replay
+
+| Symptom | Count | Example | Dependency and next action | Status |
+|---|---:|---|---|---|
+| Wrong host | 7 withdrawn X successes | explicit SystemC | real SystemC harness, large | rejected |
+| Random field calls | 5 gains | t_randomize_srandom | packed metadata and dynamic draws, medium | focused only |
+| Brace parser loop | 2 | t_constraint_operators | balanced lookahead and progress, small | now solver rejection |
+| Solver required as first compile log line | 64 | t_constraint_cond | typed constraint lowering and validated candidate, large | unsupported |
+
+Rows overlap. The last count is from rand85replay, not an estimate of
+simple constraints. Extern prototypes must participate even when the
+body lives outside the class.

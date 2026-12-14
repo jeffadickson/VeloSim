@@ -1,5 +1,31 @@
 # Continue M10
 
+## Gate Y running after object RNG and constraint parser changes
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238y started 2026-12-14 05:59 UTC.
+Seven workers, run-y.sh, Z3/jq preflight passed. Check pid-active,
+active.log, campaign.log, exit, source-diff.txt, summary.json and drivers.jsonl
+before launching any new gate. Compiler 4470a1365d00f9f3253e934a425c464e99789e7a,
+frontend a6c0e243ab39a59a0df24aa71dfbeb5d2f3fa24b, unchanged adapter
+78eda4eaf3211b8d2e036f8659e3d35d4494c44a, suite v5.050
+848d926ebd4addacacd294dc84e35d9d4ae8078c. See verification/m10/object-random.json
+for hashes and commands. Build count01/build, directed count01/rand85,
+focused rand85replay. X is complete, with 884 framework successes,
+826 simulated successes, 58 without simulation, 1353 failures and one skip.
+Compare all 2238 IDs and SHA256s to X, inspect every loss and signal.
+Verify the five focused gains and both former parser timeouts. No automatic
+credit or pooling of retries. Keep the two simulation modes distinct.
+
+Next, group the 64 focused first diagnostics requiring solving by actual
+syntax. Start with integral equalities and fixed intervals, contradictory
+constraints, disabled fields as constants and inherited constraints. Preserve
+typed expressions in the frontend before solving. Reject any incomplete
+lowering and check candidates independently before writeback. Keep all
+three ports aligned or extend [issue 23](https://github.com/jeffadickson/velosim-frontend/issues/23).
+Also investigate the eight remaining focused simulation failures.
+
+## Historical handoff
+
 ## Gate X running after inertial delays and host contract fixes
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238x started 2026-12-14 04:48 UTC

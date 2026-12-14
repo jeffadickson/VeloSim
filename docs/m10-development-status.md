@@ -447,3 +447,15 @@ runs the complete set with compiler 45b3e3c, adapter 78eda4e and frontend
 faa768e. No automatic qualification credit. The final binary passed
 ten focused compiler tests. All three frontend test groups passed.
 See inertial.json and host-contract.json for coverage and limits.
+
+## Gate X closed and Y launched 2026-12-14 UTC
+
+X reconciled all 2238 driver IDs and hashes with W. Framework 884,
+including 826 simulated, 58 without simulation. Two gains and seven
+SystemC withdrawals. 1353 failures and one skip. No automatic qualification.
+See verification/m10/python2238x.json for the measured categories.
+VeloSim 4470a13 with frontend a6c0e24 passed 36 compiler tests and
+24/171 focused drivers (19 previously). Gate Y in progress, no full
+result yet. Semantic, infrastructure and flaky counts remain unverified
+where the framework alone cannot distinguish them. Next priority is
+constraint representation and validation.
