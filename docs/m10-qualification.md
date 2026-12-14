@@ -1153,3 +1153,15 @@ qualification credit. Removing the generated class2 method call caused
 the original test to fail its val2 check at line 285. The explicit and
 inherited output probes matched pinned 5.050. See class-output.json for
 the mutation, coverage and reproduction commands.
+
+### Gate W
+
+All 2238 driver IDs and hashes matched V and the source tree comparison
+was clean. 889 framework successes include 60 without simulation. Among
+829 simulated successes, 22 used golden output, three were negative and
+804 were other. All six focused gains survived with no losses. 1348 failed
+and one skipped. No automatic qualification credit. The two constraint
+generation timeouts and t_flag_runtime_timeout_bad returned status 124
+with no reported signal. Three new simulation failures share t_net_delay.v,
+including t_timing_nested_assignment_on_lhs whose Python driver explicitly
+overrides its top filename. Preserve that contract. First run 1357 seconds.
