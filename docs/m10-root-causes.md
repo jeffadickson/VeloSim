@@ -572,3 +572,25 @@ The unresolved expression became zero, also losing the package addend.
 Frontend a604020 resolves the member or reports VFE_CLASS_BITS for the
 tested cases. One confirmed upstream recovery in focused execution.
 Other unevaluated overrides still need a general diagnostic policy.
+
+## AB diagnostic inventory for next work
+
+Counts below deduplicate codegen messages by driver file and normalized
+text in obj_velosim/*/vlt_compile.log. Categories overlap and describe
+symptoms. Unresolved references occurred in 72 drivers, unsupported
+hierarchical references in 69, unresolved function calls in 68,
+procedural delays in 67, class constraint solving in 67, non-struct
+member access in 60, unsupported fork statements in 49, event controls
+in 49 and complex fork children in 33. Examples include t_interface_array3
+(member access), t_interface_array4 (select base), t_clocking_timing1
+(fork), t_array_event (event control) and t_disable_fork2 (child shape).
+
+Reproduce against the staged AB tree from the WSL workspace.
+
+```bash
+set -eu
+r=/tmp/m10dev1212
+test -d "$r/python2238ab/test_regress"
+cd "$r/python2238ab/test_regress"
+awk '/^codegen error:/ {s=$0; sub(/^codegen error: /,"",s);sub(/^VSIM_UNSUPPORTED [^ ]+ /,"",s);gsub(/\047[^\047]*\047/,"...",s);gsub(/[0-9]+/,"N",s);if(!seen[FILENAME,s]++){n[s]++;if(n[s]<4) {split(FILENAME,a,"/");ex[s]=ex[s]" "a[2]}}} END{for(s in n)print n[s],s,ex[s]}' obj_velosim/*/vlt_compile.log|sort -rn|head -12
+```

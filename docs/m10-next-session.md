@@ -1,5 +1,28 @@
 # Continue M10
 
+## Gate AC running after class property widths
+
+Started 2026-12-14 09:47 UTC, Ubuntu-24.04 /tmp/m10dev1212/python2238ac
+via run-ac.sh with seven workers. Verify pid-active, active.log,
+campaign.log, exit, source-diff.txt, summary.json and drivers.jsonl.
+Avoid overlapping campaigns. Compare all IDs and hashes to python2238ab.
+AC pairs d79b74fc7bd70446d9edec7cf3cfafd48f8cb9cb with frontend
+a6040209567b9d7ca15eaa027a19c98df7da06c1. Build, pinned suite, compiler
+hash, checks and reproduction commands in verification/m10/class-widths.json.
+Use count01/build, count01/widths94 and widths94replay.
+
+AB reconciled in ad9432b. 915 framework successes include 857 simulated
+and 58 without simulation. 1322 failed and one skipped. Verify focused
+gain t_interface_generic_submod_param, inspect all losses, signals and
+timeouts. Withhold 12 missing delayed checks listed in python2238ab.json.
+Framework successes alone earn no semantic credit.
+
+Next isolate virtual interface storage identity in t_interface_array3
+and t_interface_array4. Both use class virtual handles. Separate array
+selection from event and NBA scheduling via a small directed two-receiver
+case. Then prioritize the fork and event families in m10-root-causes.md.
+Track frontend parity on #18. Earlier running notes below are historical.
+
 ## Gate AB running after scalar interface dispatch
 
 Started 2026-12-14 08:46 UTC under Ubuntu-24.04 in
