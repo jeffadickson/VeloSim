@@ -14,27 +14,34 @@ on every ID, hash and outcome. AL started 17:52 UTC with VeloSim 7c0b502
 and frontend 05bf92f. Check the two gains in associative-random.json.
 Report native timeouts separately. Never overlap full campaigns.
 
-The next pair adds verification/m10/indexed-folds.json and frontend
-0990751. Check count01/fold107/release.log and release-units.log.
-After 151 release tests a guarded command waits up to 45 minutes for
-the build, then stages fold107release with twelve original drivers
-and runs three focused CTests logged to count01/fold107/ctest-final.log.
-If the guard expired check for active jobs and run prep107 and ctest
-from the evidence as needed. Compare the compiler binary to
-count01/build/bin/velosim_cc and committed sources with count01/fold107.
-After AL stage AM in a new v5.050 copy using the verified fold107release
-compiler and adapter. Check t_constraint_array_index separately with
-probe107 which verifies actual values and corrupts the second draw.
-Keep frontend issues #28 through #31 open for C# and Rust.
+The prior indexed release 324ee66 and 0990751 passed 9 of 12
+focused drivers in 440 seconds. The three CTest groups passed in
+1,383.37 seconds. Keep that release snapshot separate.
 
-The next major feature is multiple iterator predicates over one array.
-t_constraint_array_index_simple has six unsupported calls at lines
-320, 345, 360, 365, 380 and 395. Support signed bounds, plain item,
-paired projections, index-dependent foreach ranges and compound
-conditions. Preserve rejection of unsupported filters. Cross-check
-all 24 draws independently. Then address occurrence counts in
-t_constraint_array_sum_with and coupled map arithmetic. Track bounded
-search exhaustion as a diagnostic, never an unsatisfiability proof.
+The latest pair contains verification/m10/coupled-folds.json and
+frontend e05dd1c. The instrumented t_constraint_array_index_simple
+simulation passed. An external observer verified 24 arrays and
+caught corruption on draw 20. t_constraint_array_index timed out
+during native compilation and t_constraint_array_sum_with still
+failed generation. No retry credit.
+
+Check count01/iter108/release.log, release-units.log and
+ctest-final.log plus iter108release/campaign.log. A guarded build
+waits for the prior CTest job and verifies source copies, then
+runs the 12 drivers and three release tests. Inspect active jobs
+before repeating any command. See the release workflow in
+coupled-folds.json. Check both index drivers and run the 13- and
+24-draw observers in separate disposable directories. For AM
+use a fresh v5.050 copy after AL finishes, with the verified
+iter108release compiler and adapter. Preserve parity issues #28
+through #32 for the separate C# and Rust ports.
+
+Next tackle occurrence counts and per-value uniqueness in
+t_constraint_array_sum_with. The driver has dependent conditions,
+including an implication with a bound indexed element and
+comparisons to a shared random byte. Avoid partial lowering.
+Check the busy-host native timeout distribution before attributing
+any speed or correctness change to the compiler.
 
 ## Gate AG and major deck features
 

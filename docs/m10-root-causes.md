@@ -741,3 +741,14 @@ folds. t_constraint_array_sum_with needs occurrence counts and predicates
 over other elements. Both remain generation failures. Generalizing the
 projection to multiple clauses on one candidate is the next dependency.
 See verification/m10/indexed-folds.json.
+
+## Coupled fold checkpoint
+
+Six previously unsupported calls in t_constraint_array_index_simple
+now generate. The feature group spans signed comparisons, identity
+projections, two clauses on one array, scaled element bounds, paired
+reductions and logical conditions. The original simulation passed
+and the independent observer rejected a deliberately inverted half-sum
+comparison. t_constraint_array_sum_with still requires correlated
+occurrence counts. The native timeout in t_constraint_array_index
+is a separate unresolved observation. See coupled-folds.json.

@@ -1302,3 +1302,16 @@ shall issue a located error and cannot establish unsatisfiability.
 Trace cpp_codegen_sequence_random.inc to object_random.cmake and
 verification/m10/indexed-folds.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-102
+STATUS: Draft
+TITLE: Check coupled fold predicates and index-scaled domains
+STATEMENT: >>>
+All supported iterator constraints on a single integral array shall
+be evaluated over a common candidate before any object fields change.
+A scaled foreach upper bound shall use the actual index. Reject
+unsupported bounds and foreign arrays without dropping predicates.
+Trace cpp_codegen_sequence_random.inc through object_random.cmake to
+verification/m10/coupled-folds.json.
+<<<

@@ -710,3 +710,58 @@ reject(bad_iterator "class C; rand int a[4]; constraint k {a.sum() with (item.in
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
 reject(variable_iterator "class C; rand int a[]; constraint k {a.size() inside {[1:4]}; a.sum() with (item.index)==3;} endclass"
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+
+# Several predicates must see the same candidate. The checks use direct
+# loops, including a frozen illegal bound that must prevent all commits.
+file(WRITE "${root}/joint.sv" [=[
+class C;
+  rand int a[8];
+  rand int b[5];
+  constraint joint {
+    foreach(a[i]) a[i] inside {[1:10]};
+    a.sum() with ((item.index%2 != 0) ? item : -item) >= -4;
+    a.sum() with ((item.index%2 != 0) ? item : -item) <= 4;
+    a.sum() with ((item.index<4) ? item : 0) <= a.sum() with ((item.index>=4) ? item : 0);
+    a.sum() with (item) >= 28;
+    foreach(b[j]) b[j] inside {[0:j*3]};
+    b.sum() with ((item>=0 && item<=item.index*3) ? item : 0) <= 16;
+    b.sum() with ((item.index==0 || item.index==4) ? item : 0) >= 1;
+  }
+endclass
+module t;
+  C c;
+  int i, diff, low, high, total, saved, varied;
+  initial begin
+    c=new; c.srandom(2238);
+    repeat(256) begin
+      if(!c.randomize()) $stop;
+      diff=0; low=0; high=0; total=0;
+      for(i=0;i<8;i++) begin
+        if(c.a[i]<1 || c.a[i]>10) $stop;
+        if(i%2) diff+=c.a[i]; else diff-=c.a[i];
+        if(i<4) low+=c.a[i]; else high+=c.a[i];
+      end
+      for(i=0;i<5;i++) begin
+        if(c.b[i]<0 || c.b[i]>i*3) $stop;
+        total+=c.b[i];
+      end
+      if(diff < -4 || diff>4 || low>high || low+high<28 || total>16 || c.b[4]==0) $stop;
+      if(saved!=c.a[0]) varied++;
+      saved=c.a[0];
+    end
+    if(varied<2) $stop;
+    c.b.rand_mode(0);
+    c.b[0]=1;
+    if(c.randomize() || c.a[0]!=saved || c.b[0]!=1) $stop;
+    $display("joint 256");
+    $finish;
+  end
+endmodule
+]=])
+simulate(joint 0 "^joint 256\n$")
+reject(foreign_bound "class C; rand int a[3]; rand int j; constraint k {foreach(a[i]) a[i] inside {[0:j*2]};} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(other_fold "class C; rand int a[3], b[3]; constraint k {a.sum() with (item) <= b.sum() with (item);} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+reject(bound_overflow "class C; rand int a[4]; constraint k {foreach(a[i]) a[i] inside {[0:i*1000000000]};} endclass"
+  "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")

@@ -482,3 +482,16 @@ filters, dependent foreach bounds, paired folds and symbolic element
 access remain unsupported. Bounded rejection can exhaust on rare valid
 solutions. No distribution claim is made. [Frontend #31](https://github.com/jeffadickson/velosim-frontend/issues/31)
 tracks C# and Rust.
+
+## Coupled iterator subset superseding the single-fold restriction
+
+Comparisons between two projected folds require the same array.
+Signed int identity projections, signed decimal bounds, logical
+conditions, unary negation and multiple predicates are supported in
+the two-state subset. Scaled foreach domains require one zero-based
+fixed signed int array and a nonnegative decimal factor. Arbitrary
+captures, cross-array comparisons and combinations of scaled ranges
+with additional element filters remain unsupported. The 1,024-draw
+search can exhaust on rare feasible solutions. No distribution claim
+is made. [Frontend #32](https://github.com/jeffadickson/velosim-frontend/issues/32)
+tracks C# and Rust parity.

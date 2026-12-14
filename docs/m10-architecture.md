@@ -721,3 +721,22 @@ infeasibility. This approach reuses the discrete interval sampler and
 the existing UHDM operation vocabulary. It is suitable for modest
 acceptance rates. Sparse equalities require a constructive or joint
 solver before relying on this path.
+
+## Multiple iterator constraints on one candidate (VSIM-M10-QUAL-102)
+
+Retain a vector of predicates per array. Each side carries a fold and
+its signed 32-bit projection, or the right side can be a signed constant.
+Evaluate every predicate on the same temporary. Validate in reverse
+order over stored elements, preserving their indices. Only publish after
+all fields pass. An index-only constraint or a frozen array does not
+need random sampling. Exhaustion of the bounded search is a diagnostic.
+
+For a signed int fixed array, a foreach domain [0:i*k] has a direct
+uniform sampler at each index. Check the largest bound for signed
+overflow before code generation. At publication independently check
+each actual value against its range. Scoped loop variables cannot be
+replaced by another variable with an unrelated name.
+
+Logical AND and OR apply to conditions and retain short-circuit
+evaluation. Unary negation uses modular subtraction. These changes
+reuse the projection graph and the existing C++ interval sampler.

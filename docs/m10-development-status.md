@@ -639,3 +639,13 @@ regression. One of three previously blocked original iterator drivers
 simulated. All 13 stored arrays passed external checks. A corrupted
 draw failed the independent check. Release build and broader replay
 are separate from these observations. AL predates iterator support.
+
+## Coupled reductions on 2026-12-14
+
+The commit containing verification/m10/coupled-folds.json pairs with
+frontend e05dd1c. The instrumented frontend passed 152/152 tests.
+The original t_constraint_array_index_simple advanced and a separate
+observer checked all 24 arrays. One companion driver timed out during
+native compilation. One remains unsupported. The previous indexed
+release passed 9/12 focused drivers and three CTest groups. AL uses
+the earlier associative release. No full-suite change is claimed.

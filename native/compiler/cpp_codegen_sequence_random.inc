@@ -1,11 +1,21 @@
     // The size domain can be shared with a scalar and other sequences.
     // Index -1 denotes the last element. All other keys are zero based.
+    struct Projection {
+        std::string reduction, projection;
+    };
+    struct FoldPredicate {
+        Projection left, right;
+        int64_t limit = 0;
+        std::string comparison;
+    };
     struct SequenceDomain {
         RandDomain length{0, 2147483647, false, {}, {}};
         RandDomain each;
         std::map<int64_t, RandDomain> indexed;
         Sig* length_field = nullptr;
-        std::string reduction, projection, comparison, location;
+        std::string reduction, location;
+        std::vector<FoldPredicate> predicates;
+        int64_t index_scale = -1;
         bool reads_value = false;
         Sig* result = nullptr;
         uint64_t constant = 0;
@@ -92,15 +102,11 @@
         }
         if (code==V::VpiConditionOp) {
             if (args.size()!=3 || args[0]->object_type()!=OT::Operation) return {};
-            auto cond = lst(args[0], "Operands");
-            auto cmp = comparison_symbol(args[0]->get_field_int("VpiOpType"));
-            if (cond.size()!=2 || cmp.empty()) return {};
-            auto left = iterator_word(cond[0], a, reads_value, depth+1);
-            auto right = iterator_word(cond[1], a, reads_value, depth+1);
+            auto condition = iterator_condition(args[0], a, reads_value, depth+1);
             auto yes = iterator_word(args[1], a, reads_value, depth+1);
             auto no = iterator_word(args[2], a, reads_value, depth+1);
-            if (left.empty() || right.empty() || yes.empty() || no.empty()) return {};
-            return "(vsim_sext("+left+",32) "+cmp+" vsim_sext("+right+",32) ? "+yes+" : "+no+")";
+            if (condition.empty() || yes.empty() || no.empty()) return {};
+            return "("+condition+" ? "+yes+" : "+no+")";
         }
         if (args.size()!=2) return {};
         auto left = iterator_word(args[0], a, reads_value, depth+1);
@@ -134,9 +140,29 @@
         }
     }
 
+    // Logical expressions here are strictly predicate-valued. Do not
+    // coerce their unsigned one-bit result into a signed arithmetic term.
+    static std::string iterator_condition(Node* n, Arr* a, bool& reads, unsigned depth) {
+        if (!n || depth>48 || n->object_type()!=OT::Operation) return {};
+        auto args = lst(n, "Operands");
+        if (args.size()!=2) return {};
+        const auto op = n->get_field_int("VpiOpType");
+        if (op==V::VpiLogAndOp || op==V::VpiLogOrOp) {
+            auto left = iterator_condition(args[0], a, reads, depth+1);
+            auto right = iterator_condition(args[1], a, reads, depth+1);
+            if (left.empty() || right.empty()) return {};
+            return "("+left+(op==V::VpiLogAndOp ? " && " : " || ")+right+")";
+        }
+        auto cmp = comparison_symbol(op);
+        auto left = iterator_word(args[0], a, reads, depth+1);
+        auto right = iterator_word(args[1], a, reads, depth+1);
+        if (cmp.empty() || left.empty() || right.empty()) return {};
+        return "(vsim_sext("+left+",32) "+cmp+" vsim_sext("+right+",32))";
+    }
+
     // Sample from the existing element domains and test the entire fold.
     // Exhaustion of a bounded search cannot establish unsatisfiability.
-    static std::string projected_check(const SequenceDomain& s, const std::string& data, bool reverse) {
+    static std::string projected_value(const Projection& s, const std::string& data, bool reverse) {
         const auto& op = s.reduction;
         const std::string identity = op=="product" ? "1U" : op=="and" ? "~0U" : "0U";
         const std::string symbol = op=="sum" ? "+" : op=="product" ? "*" :
@@ -147,7 +173,20 @@
                std::string(reverse ? "_data.size()-1-_j" : "_j") + ");\n"
                "            const auto _word = static_cast<uint32_t>(_data[_index]);\n"
                "            _fold "+symbol+"= "+s.projection+";\n"
-               "          }\n          return vsim_sext(_fold,32) "+s.comparison+" "+std::to_string(s.constant)+"LL; }()";
+               "          }\n          return vsim_sext(_fold,32); }()";
+    }
+
+    // Each comparison is a predicate on the same candidate. Never
+    // publish a draw satisfying just the last clause of a conjunction.
+    static std::string projected_check(const SequenceDomain& s, const std::string& data, bool reverse) {
+        std::string result;
+        for (const auto& p : s.predicates) {
+            if (!result.empty()) result += " && ";
+            const auto rhs = p.right.reduction.empty() ? std::to_string(p.limit)+"LL" :
+                             projected_value(p.right, data, reverse);
+            result += "("+projected_value(p.left, data, reverse)+" "+p.comparison+" "+rhs+")";
+        }
+        return "("+result+")";
     }
 
     static bool array_term(Node* op, Cls* scope, Cls* dynamic, Domains& domains,
@@ -162,18 +201,41 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
+        if (kind=="vfe.array.each_scaled") {
+            if (parts.size()!=1 || args.size()!=2 || code!=V::VpiInsideOp ||
+                args[1]->object_type()!=OT::Range || seq.index_scale>=0) return false;
+            auto scale = interval_bound(ref1(args[1],"Right_expr"));
+            if (!scale || interval_bound(ref1(args[1],"Left_expr"))!=0) return false;
+            seq.index_scale = *scale;
+            return true;
+        }
         if (kind.starts_with("vfe.array.index.")) {
-            if (parts.size()!=2 || args.size()!=2 || !seq.reduction.empty()) return false;
-            seq.reduction = kind.substr(16);
-            if (seq.reduction!="sum" && seq.reduction!="product" && seq.reduction!="and" &&
-                seq.reduction!="or" && seq.reduction!="xor") return false;
-            auto limit = interval_bound(args[1]);
-            if (!limit) return false;
-            seq.constant = *limit;
-            seq.comparison = comparison_symbol(code);
-            seq.location = cstr(op->file)+":"+std::to_string(op->line_no);
-            seq.projection = iterator_word(parts[1], a, seq.reads_value);
-            return !seq.projection.empty() && !seq.comparison.empty();
+            if (args.size()!=2 || !seq.reduction.empty()) return false;
+            auto projection = [&](Node* node, Projection& out) {
+                if (node->object_type()!=OT::SysFuncCall || !node->name().starts_with("vfe.array.index.")) return false;
+                auto operands = lst(node, "Tf_call_args");
+                if (operands.size()!=2 || operands[0]->object_type()!=OT::RefObj ||
+                    operands[0]->name()!=parts[0]->name()) return false;
+                out.reduction = node->name().substr(16);
+                const auto& name = out.reduction;
+                if (name!="sum" && name!="product" && name!="and" && name!="or" && name!="xor") return false;
+                out.projection = iterator_word(operands[1], a, seq.reads_value);
+                return !out.projection.empty();
+            };
+            FoldPredicate p;
+            p.comparison = comparison_symbol(code);
+            if (p.comparison.empty() || !projection(selector,p.left)) return false;
+            if (auto limit = interval_bound(args[1])) p.limit = *limit;
+            else if (args[1]->object_type()==OT::Operation && args[1]->get_field_int("VpiOpType")==V::VpiSubOp) {
+                auto sub = lst(args[1],"Operands");
+                if (sub.size()!=2 || interval_bound(sub[0])!=0) return false;
+                auto magnitude = interval_bound(sub[1]);
+                if (!magnitude) return false;
+                p.limit = -*magnitude;
+            } else if (!projection(args[1],p.right)) return false;
+            if (seq.predicates.empty()) seq.location = cstr(op->file)+":"+std::to_string(op->line_no);
+            seq.predicates.push_back(std::move(p));
+            return true;
         }
         if (kind=="vfe.array.sum" || kind=="vfe.array.xor" || kind=="vfe.array.and" ||
             kind=="vfe.array.or" || kind=="vfe.array.product") {
@@ -326,7 +388,15 @@
             }
             if (s.length_field) s.length = d.scalars.at(s.length_field);
             auto sizes = allowed_intervals(s.length);
-            if (!s.projection.empty()) {
+            if (s.index_scale>=0) {
+                // Generate directly from each [0:i*k] range. Exclude
+                // overflowing bounds and intersections not yet modeled.
+                if (a->akind || a->lo!=0 || a->ew!=32 || !a->esgn ||
+                    !s.each.memberships.empty() || !s.each.comparisons.empty() ||
+                    (s.index_scale && a->depth-1>2147483647/s.index_scale)) return false;
+            }
+            if (!s.predicates.empty() || s.index_scale>=0) {
+                if (!s.reduction.empty()) return false;
                 // A variable length would couple feasibility to another draw.
                 // Only zero-based fixed axes or a single known length qualify.
                 if (!s.indexed.empty() || s.distinct_ends || s.dst>=0 ||
@@ -440,11 +510,13 @@
                 sample += "        for (auto& _entry : " + temp + ") _entry.second = static_cast<uint64_t>(" +
                           sequence_draw(values) + ") & " + lit(maskv(a->ew)) + ";\n";
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
-        const bool search = !s.projection.empty() && s.reads_value;
+        const bool search = !s.predicates.empty() && s.reads_value;
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
         if (a->akind != 3 && !values.empty()) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
-            std::string draw = sequence_draw(values);
+            std::string draw = s.index_scale>=0
+                ? "std::uniform_int_distribution<int64_t>(0, _i * "+number(s.index_scale)+")(_rng)"
+                : sequence_draw(values);
             for (const auto& [i, domain] : s.indexed)
                 draw = "_i==" + (i<0 ? length+"-1" : number(i)) + " ? " +
                        sequence_draw(allowed_intervals(domain)) + " : " + draw;
@@ -470,7 +542,12 @@
         verify += "      { const auto& _arr = " + enabled + " ? " + temp + " : " + a->cpp + ";\n"
                   "        const auto _size = static_cast<int64_t>(_arr.size());\n"
                   "        if (_size != " + length + ") return false;\n" + predicates(s.length, "_size");
-        if (!s.projection.empty())
+        if (s.index_scale>=0) {
+            const auto value = read("_arr[_j]");
+            verify += "        for (int64_t _j=0; _j<_size; ++_j) if ("+value+
+                      " < 0 || "+value+" > _j * "+number(s.index_scale)+") return false;\n";
+        }
+        if (!s.predicates.empty())
             verify += "        if (!"+projected_check(s, "_arr", true)+") return false;\n";
         else if (!s.reduction.empty()) reduction_code(a, s, sample, verify);
         if (s.length_field)
