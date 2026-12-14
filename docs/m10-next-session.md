@@ -1,5 +1,31 @@
 # Continue M10
 
+## Gate T running after specialization and model ownership
+
+Ubuntu-24.04 /tmp/m10dev1212/python2238t started 2026-12-14 00:45 UTC
+with seven workers. Z3 and jq preflight passed. Check pid-active,
+campaign.log, active.log, exit, source-diff.txt and summary.json. Avoid
+overlap. The copied release executable hash matches static-identity.json.
+Compiler f66daef2a26336385ca2ad0b7e37ef8342cc4ad9 and frontend
+61720efd721a9cbbd4a8dbd4083cd178295ceb6f use the unchanged v5.050
+suite at 848d926ebd4addacacd294dc84e35d9d4ae8078c. Reconcile all
+2,238 IDs and driver hashes against S. Inspect every loss. S ended at
+868 raw, 1,369 failures, one skip and zero qualified. S gained
+t_foreach_class and lost t_class_param_extends3 versus R.
+
+See verification/m10/static-identity.json for focused results and replay.
+Investigate t_class_extern2 with the Atail/Btail counterexample first.
+The C++ elaborator currently binds out-of-line bodies to the root class.
+Retain definitions by declaring graph and replay after populating local
+type bindings. Extend type keys beyond class pointers, preserving string
+identity through method formals, temporaries, return and assignment.
+Check long equal-suffix strings and unequal lengths with live reads.
+The 5.020 reference only ran the inline variant. Investigate the void
+declaration in t_class_type_param_upcast_all. Keep frontend issue 20
+current for deferred ports. Run focused tests before the next full gate.
+
+## Earlier handoffs
+
 ## Gate S running after scoped handles and package aliases
 
 Check Ubuntu-24.04 /tmp/m10dev1212/python2238s pid-active, active.log,
