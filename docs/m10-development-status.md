@@ -564,3 +564,12 @@ See verification/m10/python2238ah.json and the corresponding CSV.
 
 AI started at 15:44 UTC with VeloSim 27e5c86 and frontend f56f1ee.
 This gate includes constant membership constraints.
+
+## Gate AI reconciled on 2026-12-14
+
+All 2,238 IDs and driver hashes matched AH. VeloSim 27e5c86 and
+frontend f56f1ee produced 942 framework successes (884 simulations,
+58 without simulation), 1,295 failures and one skip in 1,728 seconds.
+Five nested membership cases and one mode query improved, with no losses.
+Retain all withholds. See verification/m10/python2238ai.json and CSV.
+AJ is running on 0ca3df1 with 93ee21c before array constraints.
