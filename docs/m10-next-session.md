@@ -1,5 +1,32 @@
 # Continue M10
 
+## Gate AB running after scalar interface dispatch
+
+Started 2026-12-14 08:46 UTC under Ubuntu-24.04 in
+/tmp/m10dev1212/python2238ab via run-ab.sh (seven workers). Check
+pid-active, active.log, campaign.log, exit, source-diff.txt, summary.json
+and drivers.jsonl before any new campaign. Compare all IDs and hashes
+to python2238aa. AB uses VeloSim a81d6e74be8ff8a110c2a694ef32cc5f1a05ed00
+and frontend 050844fb88e100783cb9777bf6e18b08c79eace9. See
+verification/m10/interface-calls.json for executable hash, v5.050 pin,
+build commands and focused results. Compiler source and adapter unchanged
+from AA. Use count01/build and calls93replay.
+
+AA is reconciled in cf0c317. Of 2238 original drivers, 908 succeeded
+including 850 with simulation and 58 without, 1329 failed and one
+skipped. No losses against Z. Inspect all AB losses, timeouts, signals
+and the four focused gains. Withhold the ten generic-interfaces.json
+misses and both new function misses. Neither retries nor framework
+success establish qualification.
+
+Next reproduce t_interface_generic_submod_param using the seven
+count01/calls93/widths cases. Inspect eval_bits_of_expr in the frontend
+and the handling of unevaluated overrides. Test null class handles without
+dereferencing, packed member widths and package sums. Require diagnostics
+for unresolved members. Follow with array receivers and fork handling.
+Track frontend parity under issue #18. Earlier running notes below are
+historical.
+
 ## Gate AA running after constructors and generic interface binding
 
 Ubuntu-24.04 /tmp/m10dev1212/python2238aa started 2026-12-14 07:48 UTC
