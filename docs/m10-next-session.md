@@ -1,5 +1,29 @@
 # Continue M10
 
+## Gate AD running after static virtual interface inputs
+
+Started 2026-12-14 10:54 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238ad
+via run-ad.sh with seven workers. Check pid-active, active.log, campaign.log,
+exit, source-diff.txt, summary.json and drivers.jsonl. Avoid overlapping
+campaigns. Compare all 2238 IDs and hashes with python2238ac. AD uses
+4080bcdebafdfd008faaabee3a10573d5d671f16 and frontend
+236df26feea065c51a9cbcf58821a9decca64307. Build count01/build,
+vif95replay and count01/vif95. See verification/m10/virtual-inputs.json
+for hashes, exact commands, two reference modes and reduced discrepancy.
+
+AC reconciled in 40ed495 with 916 framework successes including 858
+simulated and 58 without simulation. 1321 failures and one skip. Inspect
+losses, signals and timeouts. Withhold the 12 missed checks recorded
+in python2238ac.json. Focused t_interface_array3 now simulates but finish
+preempts ready processes. No credit. Do not change the oracle.
+
+Next isolate internal timed clock edges using count01/vif95/samples.sv
+(rejected), osc.sv (passes), t_scheduling_initial_event and t_math_cv_bitop.
+Trace startup, edge detection, NBA snapshot and commit, simultaneous
+events and external clocks. Preserve guards for unverified combinations.
+Then address event control and fork families. Class-held interface
+handles still need runtime storage. Earlier running notes are historical.
+
 ## Gate AC running after class property widths
 
 Started 2026-12-14 09:47 UTC, Ubuntu-24.04 /tmp/m10dev1212/python2238ac
