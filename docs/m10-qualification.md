@@ -1909,3 +1909,17 @@ covered 40/40 statements and 14/14 branches. Inverting the path check
 in a private copy failed DiagnosticTests.test_evidence. Coverage is
 limited to the indexer. The ledger digest binds the index to AO,
 but the original event logs themselves were not hashed at launch.
+
+## VSIM-M10-QUAL-121
+
+A soft constraint at opaque.sv:1:22 previously reported only its call
+at line 2. The new RAND_OPAQUE error names both locations. All four
+reason checks passed in cmake -DCC_MODEL=<compiler> -DOUT=<scratch>
+-P tests/native/object_random.cmake, including rejection of inherited
+duplicate names. Replay the 49 AO class-solver IDs from ao-generation.json
+through the same original Python adapter with -j 2. With frontend 3ec77bb,
+all 49 still failed generation. First declarations were 42 opaque, six
+array shapes and one typed domain. See rand-declarations.json. The
+instrumented Clang 19 build with these two checks covered 96.02% lines
+and 83.51% branches in cpp_codegen_random.inc. No new fuzz or mutation
+campaign for diagnostic wording.

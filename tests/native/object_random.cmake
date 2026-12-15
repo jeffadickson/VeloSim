@@ -252,8 +252,9 @@ endmodule
 ]=])
 simulate(interval 0 "^intervals checked\n$")
 reject(mixed "class C; rand int x;constraint k { x==1; x!=1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving")
-reject(soft_block "class C; rand int x;constraint k { soft x==1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving")
-reject(shadow "class P;rand int x;constraint k {x==1;} endclass class C extends P;rand int x;endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(soft_block "class C; rand int x;constraint k { soft x==1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving: RAND_OPAQUE 'k' at .*soft_block.sv:1:")
+reject(shadow "class P;rand int x;constraint k {x==1;} endclass class C extends P;rand int x;endclass" "if(c.randomize()) $stop;" "requires constraint solving: RAND_DOMAIN 'k' at .*shadow.sv:1:")
+reject(override_block "class P;rand int x;constraint k {x==1;} endclass class C extends P;constraint k {x==2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving: RAND_OVERRIDE 'k' at .*override_block.sv:1:")
 reject(oversize "class C;rand int x;constraint k {x==2147483648;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 
 # A constant interpreter must not turn a function containing a
@@ -381,7 +382,7 @@ module t;
 endmodule
 ]=])
 simulate(pairs 0 "^pairs 60 130\n$")
-reject(bounded "class C; rand int a[$:3]; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
+reject(bounded "class C; rand int a[$:3]; endclass" "if(c.randomize()) $stop;" "requires constraint solving: RAND_ARRAY_SHAPE 'a' at .*bounded.sv:1:")
 reject(binder "class C; rand int a[]; constraint k {a.size()==4; foreach(a[i]) a[j]<5;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(open_length "class C; rand int a[]; constraint k {a.size()>2;} endclass" "if(c.randomize()) $stop;" "unsupported dependent or unbounded")
 reject(dependent "class C; rand int a[]; constraint k {a.size()==4; a[0]==a[1]+1; a[0]>3;} endclass" "if(c.randomize()) $stop;" "unsupported dependent or unbounded")

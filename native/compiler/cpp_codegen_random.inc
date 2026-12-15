@@ -136,11 +136,20 @@
     }
 
     bool collect_domains(Cls* dynamic, Domains& domains) {
+        // Report both the call and the offending declaration. A source-only
+        // constraint requires frontend lowering before solver work can help.
+        auto reject = [&](Node* decl, const char* reason) {
+            unsupported(domains.invocation, std::string("class randomization requires constraint solving: ") +
+                reason + " '" + decl->name() + "' at " + decl->file + ":" +
+                std::to_string(decl->line_no) + ":" + std::to_string(decl->column_no));
+            return false;
+        };
         for (auto* c = dynamic; c; c = c->base) {
             for (auto* v : lst(c->node, "Variables")) {
                 if (v->object_type()!=OT::ArrayVar || v->get_field_int("VpiRandType")!=2) continue;
                 auto* a = c->find_arr_field(v->name());
-                if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a) return false;
+                if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a)
+                    return reject(v, "RAND_ARRAY_SHAPE");
                 auto& seq = domains.arrays[a];
                 seq.each = integral_domain(a->ew, a->esgn);
             }
@@ -148,7 +157,13 @@
         std::unordered_set<std::string> names;
         for (auto* scope = dynamic; scope; scope = scope->base) {
             for (auto* block : lst(scope->node, "Constraints")) {
-                if (!names.insert(block->name()).second || !collect_block(block, scope, dynamic, domains)) return false;
+                if (!names.insert(block->name()).second) return reject(block, "RAND_OVERRIDE");
+                if (!collect_block(block, scope, dynamic, domains)) {
+                    auto attrs = lst(block, "Attributes");
+                    if (attrs.size() == 1 && attrs.front()->name() == "vfe.unsolved_constraint")
+                        return reject(block, "RAND_OPAQUE");
+                    return reject(block, "RAND_DOMAIN");
+                }
             }
         }
         return true;
@@ -265,11 +280,11 @@
                     marked = true;
             Domains domains;
             domains.invocation = call;
-            if (!marked || !collect_domains(c, domains)) {
-                unsupported(call, marked ? "class randomization requires constraint solving" :
-                                           "random field metadata missing, rebuild with VFE-M10-RAND-029");
+            if (!marked) {
+                unsupported(call, "random field metadata missing, rebuild with VFE-M10-RAND-029");
                 return false;
             }
+            if (!collect_domains(c, domains)) return false;
             if (!domains.scalars.empty() || !domains.arrays.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {

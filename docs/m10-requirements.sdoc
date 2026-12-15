@@ -1544,3 +1544,15 @@ driver's output directory and leave verdicts unchanged.
 Trace velosim_diagnostics.py to DiagnosticTests in velosim_contracts.py
 and verification/m10/ao-generation.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-121
+STATUS: Draft
+TITLE: Attribute failed randomization plans to declarations
+STATEMENT: >>>
+Rejected class randomization plans shall identify the invocation and
+offending declaration and distinguish opaque source, unsupported typed
+domains, inherited duplicate names and unsupported array shapes.
+Trace collect_domains in cpp_codegen_random.inc to object_random.cmake
+and verification/m10/rand-declarations.json.
+<<<
