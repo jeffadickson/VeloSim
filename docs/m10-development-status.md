@@ -1,5 +1,15 @@
 # M10 checkpoint
 
+## Gate AX, December 15 UTC
+
+[AW to AX](../verification/m10/gate-ax.json) matched all 2,238 v5.050
+driver hashes on b3259d6 with frontend 0d37e85. Ubuntu Clang 19 Release
+passed 51/51 CTests. Three workers took 36m18s. 1,078 framework successes
+include 1,020 simulations and 58 without simulation. 1,159 failed and
+one skipped. t_queue gained with matching focused header and transcript,
+no losses. Guard execution does not certify source completeness.
+Preserve previous exclusions, including t_math_cv_bitop delayed checks.
+
 ## Gate AW, December 15 UTC
 
 [AV to AW](../verification/m10/gate-aw.json) matched all 2,238

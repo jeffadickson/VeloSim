@@ -2233,3 +2233,25 @@ live size and supporting append exposed incorrect $increment at line
 zero at line 164. After corrections the original driver succeeded.
 All 101 generated guard sites executed once in a separate replay with
 matching output. A generated site count does not prove source coverage.
+
+## VSIM-M10-QUAL-133 • fixed and associative queue rows
+
+Pair with dbfcb01. In Ubuntu clang++-19 instrumented O0 outer199 run
+cmake -DCC_MODEL="$PWD/velosim_cc" -DOUT="$PWD/fork" -DEXT= -P
+"$src/tests/native/nested_sequences.cmake" with LLVM_PROFILE_FILE set
+to check-%p.profraw. Positive and rejection cases passed including
+missing keys, signed keys, side effects, bounds, truncation, and map
+display. llvm-cov-19 cpp_codegen.cpp 30.77% lines and 20.35% branches.
+In a separate generated outer model replace _row->push_front with
+_row->push_back, rebuild Vt__main.cpp with clang++-19 -std=c++20
+-O0 -pthread. Mutant stopped at outer.sv line 12, exit 1.
+StrictDoc HTML export passed. Two-state only. Indexed scalar stores
+in these outer domains and bounded rows remain unsupported.
+
+Repeat the 71-driver selection above with the IDs in outer-queues.json
+and python3 -u velosim_driver.py --velosim -j 2 followed by the t/*.py
+paths. Compare against AX. Two successes, 68 generation failures and
+one driver failure (t_select_bound4 missing statistics). t_queue_array
+gained, t_queue retained. Separate velosim_reach.py replay in outer199run
+observed all nine generated guards with identical output. No additional
+full gate or semantic qualification credit.

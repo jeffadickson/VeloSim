@@ -1,5 +1,20 @@
 # Continue M10
 
+## AY queue rows, December 15 UTC
+
+AX reconciled. Pair queue rows with frontend dbfcb01. Regenerate UHDM.
+[Issue 49](https://github.com/jeffadickson/velosim-frontend/issues/49)
+tracks C# and Rust. Check jobs, Ubuntu-24.04 /tmp/m10dev1212/build198
+logs, ct.exit and python2238ay before running anything. Compare AX to AY
+via diag162/ax-ay.json. Match t_queue_array against outer-queues.json
+and focused transcript. Review all losses. Never overlap full gates.
+
+Ten size failures remain in the focused set. Trace class and struct
+receivers especially t_constraint_dyn_queue_basic and t_randomize_queue_size.
+Thirteen put failures include mailbox and semaphore calls. Check elaboration
+of built-in types and blocking scheduler support before adding methods.
+Preserve rejection of unsupported indexed writes through fixed/map rows.
+
 ## AX queue, December 15 UTC
 
 AW reconciled. Queue indexing uses frontend 0d37e85. Regenerate old

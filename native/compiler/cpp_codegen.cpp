@@ -866,7 +866,16 @@ protected:
                 if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
             Node* leaf = elems[0];
             if (leaf->object_type() == OT::ArrayVar) {
-                if (opts_.four_state || local || fn || (atype != V::VpiDynamicArray && atype != V::VpiQueueArray)) {
+                const bool queue_rows = (atype==V::VpiStaticArray || atype==V::VpiAssocArray) &&
+                    leaf->get_field_int("VpiArrayType")==V::VpiQueueArray;
+                if (queue_rows) {
+                    any_container_ = true;
+                    if (ref1(v,"Expr") || a->bounded_queue || (atype==V::VpiStaticArray && ranges.size()!=1)) {
+                        unsupported(v,"initialized, bounded or multidimensional queue outer domain");
+                        return;
+                    }
+                }
+                if (opts_.four_state || local || fn || (!queue_rows && atype != V::VpiDynamicArray && atype != V::VpiQueueArray)) {
                     unsupported(v, "nested sequence storage outside two-state module scope");
                     return;
                 }
@@ -2845,6 +2854,19 @@ protected:
         return a;
     }
 
+    // Return a pointer or null. Only writes may insert associative keys.
+    // Unsigned offset arithmetic also handles negative declared lower bounds.
+    std::string row_pointer(Arr* a, Node* row, bool create) {
+        auto index = array_key(a,ref1(row,"VpiIndex"));
+        auto storage = acc_arr(a);
+        if (cur_rw_) cur_rw_->reads.insert(a->id);
+        if (a->akind==3) {
+            if (create) return "(&"+storage+"["+index+"])";
+            return "vsim_lookup_row("+storage+", "+index+")";
+        }
+        return "vsim_outer_row("+storage+", uint64_t("+index+") - "+lit(static_cast<uint64_t>(a->lo))+")";
+    }
+
     Arr* resolve_arr_expr(Node* n) {
         if (!n) return nullptr;
         if (n->object_type() == OT::RefObj) {
@@ -3168,17 +3190,31 @@ protected:
             }
             return call + ")";
         }
-        if (mname=="size" && args.empty() && !ref1(n,"With")) {
-            if (auto* a = sequence_row(pfx)) {
-                if (cur_rw_) cur_rw_->reads.insert(a->id);
-                return "vsim_row_size("+acc_arr(a)+", "+as_i64(ref1(pfx,"VpiIndex"))+")";
+        if (auto* a = sequence_row(pfx); a && !ref1(n,"With")) {
+            if (mname=="size" && args.empty())
+                return "[&]() -> uint64_t { auto* _row="+row_pointer(a,pfx,false)+"; return _row ? _row->size() : 0; }()";
+            const bool push = mname=="push_back" || mname=="push_front";
+            const bool pop = mname=="pop_back" || mname=="pop_front";
+            if (!a->bounded_queue && a->axes[1].kind==V::VpiQueueArray &&
+                ((push && args.size()==1) || (pop && args.empty()))) {
+                if (cur_rw_) cur_rw_->writes.insert(a->id);
+                std::string code = "[&]() -> uint64_t { ";
+                if (push) {
+                    const auto sw = self(args[0]);
+                    const auto width = std::max(a->ew,sw.w);
+                    code += "const auto _value="+fit(gen(args[0],width,sw.s),width,false,a->ew)+"; ";
+                }
+                code += "auto* _row="+row_pointer(a,pfx,push)+"; ";
+                if (push) return code+"if (_row) _row->"+mname+"(_value); return 0; }()";
+                return code+"return _row ? vsim_q_"+mname+"(*_row) : 0; }()";
             }
         }
         // 2. Fixed, dynamic, queue and associative array methods
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
             std::string ac = arr_expr_cpp(pfx);
-            if (!a->axes.empty() && mname != "size") {
+            if (!a->axes.empty() && mname != "size" &&
+                !(a->akind==3 && (mname=="exists" || mname=="num"))) {
                 unsupported(n, "nested sequence method " + mname);
                 return "0ULL";
             }
@@ -3855,6 +3891,12 @@ protected:
                     continue;
                 }
             }
+            if (auto* outer = sequence_row(a)) {
+                list += "vsim_rt::FmtArg::raw_str([&]() { auto* _row="+row_pointer(outer,a,false)+
+                        "; return _row ? vsim_rt::sequence_pattern(*_row,"+std::to_string(outer->ew)+
+                        ") : std::string(\"'{}\"); }())";
+                continue;
+            }
             if (a->object_type() == OT::RefObj || a->object_type() == OT::HierPath) {
                 // Keep the receiver attached when formatting a whole class
                 // array. A bare field name cannot identify the instance.
@@ -3890,7 +3932,9 @@ protected:
                         return {};
                     }
                     const auto width = std::to_string(map->ew);
-                    const std::string value = map->elem_is_str
+                    const std::string value = !map->axes.empty()
+                        ? "vsim_rt::sequence_pattern(_e.second, " + width + ")"
+                        : map->elem_is_str
                         ? "vsim_rt::pattern_string(_e.second)"
                         : map->ew > 64
                             ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.second.w, " + width + ", false))"
@@ -4528,6 +4572,9 @@ protected:
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
                 if (auto* a = sequence_row(b.expr)) {
+                    if (a->akind==0 || a->akind==3)
+                        return "[&]() -> uint64_t { auto* _row="+row_pointer(a,b.expr,false)+
+                            "; const auto _j="+as_i64(idx)+"; return _row ? vsim_seq_rd(*_row,_j) : 0; }()";
                     if (cur_rw_) cur_rw_->reads.insert(a->id);
                     return "vsim_row_rd("+acc_arr(a)+", "+as_i64(ref1(b.expr,"VpiIndex"))+", "+as_i64(idx)+")";
                 }
@@ -5842,7 +5889,20 @@ protected:
         // 4. Dynamic/Queue/Assoc (or string-element) array element write (`a[i] = v`, `q[i] = v`, `m[k] = v`)
         if (lhs && lhs->object_type() == OT::BitSelect) {
             Ref b = base_of(lhs);
+            if (auto* row = sequence_row(lhs); row && rhs && rhs->object_type()==OT::FuncCall &&
+                rhs->name()=="__empty_queue__" && row->axes[1].kind==V::VpiQueueArray) {
+                if (!blocking) unsupported(lhs,"nonblocking queue row clear");
+                if (cur_rw_) cur_rw_->writes.insert(row->id);
+                o += I+"if (auto* _row="+row_pointer(row,lhs,true)+") _row->clear();\n";
+                cur_scope_ = save;
+                return;
+            }
             if (auto* a = sequence_row(b.expr)) {
+                if (a->akind==0 || a->akind==3) {
+                    unsupported(lhs,"indexed queue element store on fixed or associative outer array");
+                    cur_scope_ = save;
+                    return;
+                }
                 if (a->bounded_queue) unsupported(lhs,"bounded queue indexed growth");
                 if (!blocking) unsupported(lhs,"nested sequence nonblocking store");
                 if (cur_rw_) cur_rw_->writes.insert(a->id);
@@ -8573,6 +8633,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
     if (i<0) return;
     if (uint64_t(i)<c.size()) c[i]=v;
     else if constexpr (Queue) { if (uint64_t(i)==c.size()) c.push_back(v); }
+  }
+)CPP";
+            o += R"CPP(  template<class C> static auto* vsim_outer_row(C& c, uint64_t i) {
+    return i<c.size() ? &c[i] : nullptr;
+  }
+  template<class C, class K> static auto* vsim_lookup_row(C& c, const K& key) {
+    auto it=c.find(key);
+    return it==c.end() ? nullptr : &it->second;
   }
 )CPP";
             // Read rows by reference. Missing rows do not materialize on a

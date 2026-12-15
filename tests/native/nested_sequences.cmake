@@ -134,3 +134,53 @@ foreach(shape IN ITEMS "[$:2]" "[$][$:2]")
     message(FATAL_ERROR "missed bounded shape ${shape} ${rc} ${err}")
   endif()
 endforeach()
+
+# Reads and empty pops must not create a missing key. A write through
+# one selected row must never change a neighbor or re-evaluate its index.
+file(WRITE "${root}/outer.sv" [=[
+module t;
+  int mapped[int][$];
+  bit [4:0] lanes[5:3][$];
+  int i;
+  initial begin
+    if (mapped[-2].size()!=0 || mapped[-2].pop_front()!=0) $stop;
+    if (mapped.exists(-2)) $stop;
+    mapped[-2].push_back(17);
+    mapped[4].push_front(9);
+    mapped[-2].push_front(42);
+    if (!mapped.exists(-2) || mapped[-2].size()!=2) $stop;
+    if (mapped[-2][1]!=17 || mapped[4][0]!=9) $stop;
+    if (mapped[-2].pop_back()!=17 || mapped[-2].pop_front()!=42) $stop;
+    mapped[4]={};
+    if (mapped[4].size()!=0 || !mapped.exists(4)) $stop;
+    i=3;
+    lanes[i++].push_back(63);
+    if (i!=4 || lanes[3].size()!=1 || lanes[4].size()!=0) $stop;
+    lanes[5].push_front(22);
+    lanes[2].push_back(9);
+    if (lanes[2].size()!=0 || lanes[5].pop_front()!=22) $stop;
+    if (lanes[3][0]!=31) $stop;
+    $display("row %p",lanes[3]);
+    $display("map %p",mapped);
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/outer"
+  "${root}/outer.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "outer build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/outer/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "row '{'h1f}\nmap '{'hfffffffe:'{}, 'h4:'{}}\n")
+  message(FATAL_ERROR "outer trace ${rc} [${out}]")
+endif()
+
+# Do not treat an unsupported lvalue as a successful write.
+file(WRITE "${root}/badrow.sv" "module t; int q[int][$]; initial q[2][0]=1; endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/badrow"
+  "${root}/badrow.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "indexed queue element store" OR EXISTS "${root}/badrow/Vt.h")
+  message(FATAL_ERROR "missed unsupported row store ${rc} ${err}")
+endif()

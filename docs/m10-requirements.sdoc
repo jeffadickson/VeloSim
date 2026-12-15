@@ -1755,3 +1755,18 @@ bounded indexed growth. Use live lengths during scalar copy-out,
 report ascending sequence increment and quote string pattern elements.
 Trace sequence_row and generated row helpers to nested_sequences.cmake.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-133
+STATUS: Draft
+TITLE: Select queue rows in fixed and associative arrays
+STATEMENT: >>>
+In two-state module scope, translate fixed indices by the declared
+lower bound and access associative rows without inserting on read.
+Evaluate the row selector once. Support size, scalar reads, pattern
+display, push and pop at either end, and blocking empty assignment
+on unbounded integral queues. Preserve element width and independent
+row state. Diagnose unsupported direct indexed stores.
+Trace cpp_codegen.cpp row_pointer to nested_sequences.cmake and
+verification/m10/outer-queues.json. Requires VFE-M10-QUEUE-002.
+<<<
