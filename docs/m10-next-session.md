@@ -1,5 +1,20 @@
 # Continue M10
 
+## Conditional member resolution, December 15 UTC
+
+Use the commit adding guarded-constraints.json with frontend f2cca9f.
+guard228run gained t_std_randomize_static_member over joint226run.
+20/41 simulated, 21 generation failures. No focused or retry credit.
+The shared guarded_scope_draws fixture checks the bound indexed path.
+See VFE-M10-SCOPE-005 and VSIM-M10-QUAL-146. Broader parity remains open.
+Next trace t_randomize_member_select, including conditional object
+equalities, local:: capture and nested active random fields. Preserve
+all 20 controls. Check Ubuntu-24.04 /tmp/m10dev1212 python2238bd and
+the serialized BE and BF waiters (build225/waiting_checked and
+build227/waiting). Check ct.exit and the matching diag162 comparisons
+before proceeding. Never overlap full gates. BC is still the last
+reconciled full run at this checkpoint.
+
 ## Joint signed relations, December 15 UTC
 
 Pair the commit adding joint-constraints.json with frontend a7fbbe7.

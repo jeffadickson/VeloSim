@@ -659,3 +659,11 @@ conditional clauses. The supported RHS addition is target plus a
 nonnegative decimal literal. No statistical distribution claim. Three
 ports share packed graph fixtures, with simulation via C++ only. See
 frontend issue 55 for remaining parity gaps.
+
+## Guarded scope draws (QUAL-146)
+
+One hard conditional block, no else. Only a signed int target and signed
+comparisons with independent inputs are supported. Static members can
+be read through a pure indexed receiver. Arbitrary instance state,
+random-dependent guards, variable exclusions, soft terms, object-level
+implications and four-state draws remain outside this contract.

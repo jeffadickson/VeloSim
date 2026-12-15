@@ -1946,3 +1946,17 @@ wrapping additions outside the supported fragment. Trace
 cpp_codegen_scope_random.inc to tests/native/scope_constraints.cmake
 and verification/m10/joint-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-146
+STATUS: Draft
+TITLE: Select scalar domains from a read-only signed guard
+STATEMENT: >>>
+For one supported guarded constraint block in two-state single-thread
+compatibility mode, evaluate the guard on independent input storage,
+use the full signed domain when false and intersect signed bounds and
+literal exclusions when true. Check the result before writing and
+preserve state on an empty domain. Diagnose unsupported guard inputs.
+Trace cpp_codegen_scope_random.inc and tests/native/scope_constraints.cmake
+to verification/m10/guarded-constraints.json.
+<<<

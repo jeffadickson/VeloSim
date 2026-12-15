@@ -1039,3 +1039,12 @@ t_std_randomize_static_member (conditional bounds via a queue element)
 and t_randomize_member_select (receiver and inline constraint interaction).
 Both require preserving selection context across scope boundaries. Neither
 is covered by the scalar relation solver.
+
+## QUAL-146, indexed receiver under a conditional
+
+t_std_randomize_static_member now simulates. 21/41 still fail generation.
+The ordinary C++ member expression already resolved the static property.
+The constraint elaborator rejected the conditional. In C# and Rust a
+second defect dropped the whole indexed receiver on non-dotted access,
+even though a superficial operation-count test passed. All ports now
+check the indexed path and index binding after serialization.

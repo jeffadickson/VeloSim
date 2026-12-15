@@ -978,3 +978,22 @@ matrix uses at most 81 signed 64-bit entries on the stack. No new solver
 dependency. Preserve the existing interval and selected-array paths.
 This projection order does not establish a uniform distribution over
 models. Direct upper bounds must exclude signed overflow in x + literal.
+
+## Guarded scope draws (QUAL-146)
+
+vfe.std.guarded.1 carries one declaration-bound scalar in Prefix, one
+condition in Tf_call_args and the hard terms in With. Reuse ordinary
+expression lowering. The hierarchy for a class queue selection keeps
+the indexed receiver as a BitSelect over the original path. Member
+resolution uses the queue element type to identify a static property.
+The property belongs to the model, independent of which instance is
+selected. Reject side-effecting subscripts and nonstatic member inputs.
+
+For a read-only guard, the false branch draws across signed int. On
+the true branch, intersect comparisons using 64-bit endpoints. Subtraction
+inside a signed 32-bit bound truncates before sign extension. Sort and
+deduplicate excluded constants at compile time. If fewer points remain
+than one, fail before writing. Otherwise sample a rank from the shortened
+interval and skip holes in ascending order. Check every original bound
+and exclusion on the expanded value before publishing. This reuses the
+existing RNG and standard library with no rejection loop.

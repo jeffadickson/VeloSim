@@ -2512,3 +2512,23 @@ with clang++-19 -std=c++20 -O0 -pthread and the original include directory.
 The mutants stopped at lines 29 and 22. See the JSON for coverage by
 file and frontend M10-qualification.md for graph tests. Both StrictDoc
 documents exported with 0.33.1.
+
+## VSIM-M10-QUAL-146, December 15 UTC
+
+[Guarded scope evidence](../verification/m10/guarded-constraints.json)
+uses the QUAL-141 driver group. 20 simulated and 21 failed generation.
+All 41 hashes matched QUAL-145. For t_std_randomize_static_member the
+automatic replay count of 21 at line 175 refers to method entries.
+Use llvm-cov-19 show ./probe -instr-profile=run.profdata --show-branches=count
+in its replay directory after checking it exists. Line 185 records 40 true
+and 2 false. All 42 calls published. The 20 result checks passed.
+Verilator 5.050 with Z3 4.8.12 reached finish on the same upstream source
+using --binary --timing -j 1 --top-module t and an isolated --Mdir.
+
+Run the QUAL-145 CTest command. The guard fixture executes 128 calls
+via two queue entries, 392 scalar calls with independent enumeration,
+and signed wrap at INT_MIN. Repeat the QUAL-145 mutation procedure on
+guard/Vt.h. Changing the static condition from >1 to >-1 stops at line
+18. Removing rank expansion for the excluded value 1 stops at line 50.
+Both StrictDoc exports passed. See the frontend qualification document
+for packed reload checks and scoped coverage.

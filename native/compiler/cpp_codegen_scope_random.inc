@@ -1,7 +1,7 @@
 // Included in Gen. Scope randomization has no receiver hooks or object
 // constraints. It uses the same interval algebra but the scope RNG stream.
     static bool is_scope_draw(Node* n) {
-        return n && (n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
+        return n && (n->name()=="vfe.std.guarded.1" || n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
                      n->name()=="vfe.object.selection.1");
     }
 
@@ -64,6 +64,126 @@
         for (auto* attr:lst(type->node,"Attributes"))
             if (attr->name()=="vfe.random_fields" && attr->get_field_string("VpiValue")=="1") return true;
         return false;
+    }
+
+    // A read-only guard implies a scalar conjunction. The inactive arm
+    // draws from the whole type domain. Dynamic limits are evaluated only
+    // on the active arm and never by rejection sampling.
+    std::string guarded_draw_call(Node* call) {
+        auto reject=[&](const std::string& why) {
+            unsupported(call,"RAND_GUARD: "+why);
+            return std::string("0ULL");
+        };
+        auto* prefix=ref1(call,"Prefix");
+        auto* block=ref1(call,"With");
+        auto args=lst(call,"Tf_call_args");
+        if (!compat() || opts_.four_state || opts_.threads!=1 ||
+            !bound_draw_path(prefix) || prefix->object_type()!=OT::RefObj ||
+            args.size()!=1 || !args.front() || !block || block->object_type()!=OT::Constraint ||
+            !block->get_field_bool("VpiIsConstraintEnabled") || lst(block,"Constraint_items").empty())
+            return reject("expected one enabled conditional block in single-thread two-state compatibility");
+        auto integral=[](Sig* s) {
+            return s && s->node && s->w==32 && s->sgn && !s->vkind && !s->is_net &&
+                (s->node->object_type()==OT::IntVar || s->node->object_type()==OT::IntegerVar);
+        };
+        auto* dst=resolve_ref(prefix).sig;
+        if (!integral(dst) || dst->forced || dst->nba || dst->dir || dst->node->get_field_bool("VpiConstantVariable"))
+            return reject("expected mutable signed int");
+        // A static property belongs to its declaring class even when the
+        // path begins with a queue selection. Only accept pure subscripts.
+        auto input=[&](Node* n)->std::string {
+            if (!n) return {};
+            if (auto c=interval_bound(n)) return std::to_string(*c)+"LL";
+            Sig* s=nullptr;
+            if (n->object_type()==OT::RefObj && bound_draw_path(n)) s=resolve_ref(n).sig;
+            if (n->object_type()==OT::HierPath) {
+                auto path=lst(n,"Path_elems");
+                if (path.size()<2) return {};
+                for (size_t i=0;i<path.size();++i) {
+                    auto* part=path[i];
+                    if (!part) return {};
+                    if (part->object_type()==OT::RefObj) continue;
+                    if (i || part->object_type()!=OT::BitSelect || !bound_draw_path(ref1(part,"Actual_group"))) return {};
+                    auto* index=ref1(part,"VpiIndex");
+                    if (!index || (index->object_type()!=OT::RefObj && index->object_type()!=OT::Constant)) return {};
+                }
+                auto field=resolve_cls_hier(n);
+                if (!field.ok || field.is_slice || !field.field_sig || !field.field_sig->static_prop) return {};
+                s=field.field_sig;
+            }
+            if (!integral(s) || s==dst) return {};
+            return "vsim_sext("+rd(s)+",32)";
+        };
+        auto relation=[](int op)->std::string {
+            switch (op) {
+                case V::VpiLtOp:return "<";
+                case V::VpiLeOp:return "<=";
+                case V::VpiGtOp:return ">";
+                case V::VpiGeOp:return ">=";
+                case V::VpiEqOp:return "==";
+                case V::VpiNeqOp:return "!=";
+                default:return {};
+            }
+        };
+        auto* guard=args.front();
+        auto sides=lst(guard,"Operands");
+        auto cmp=relation(guard->get_field_int("VpiOpType"));
+        if (guard->object_type()!=OT::Operation || sides.size()!=2 || cmp.empty()) return reject("expected relational guard");
+        auto lhs=input(sides[0]),rhs=input(sides[1]);
+        if (lhs.empty() || rhs.empty()) return reject("expected independent signed guard inputs");
+
+        std::string bounds,checks;
+        std::set<int64_t> holes;
+        int count=0;
+        auto add=[&](auto&& recurse,Node* term)->bool {
+            if (!term || term->object_type()!=OT::Operation) return false;
+            auto ab=lst(term,"Operands");
+            if (ab.size()!=2 || !ab[0] || !ab[1]) return false;
+            const auto op=term->get_field_int("VpiOpType");
+            if (op==V::VpiLogAndOp) return recurse(recurse,ab[0]) && recurse(recurse,ab[1]);
+            auto test=relation(op);
+            if (test.empty() || ab[0]->object_type()!=OT::RefObj || ref1(ab[0],"Actual_group")!=dst->node) return false;
+            auto value=input(ab[1]);
+            if (op==V::VpiNeqOp) {
+                auto c=interval_bound(ab[1]);
+                if (!c) return false;
+                holes.insert(*c);
+            }
+            if (ab[1]->object_type()==OT::Operation && ab[1]->get_field_int("VpiOpType")==V::VpiSubOp) {
+                auto sub=lst(ab[1],"Operands");
+                if (sub.size()!=2 || !interval_bound(sub[1])) return false;
+                auto base=input(sub[0]);
+                if (base.empty()) return false;
+                // Truncate before signing so INT_MIN - 1 wraps as in SV.
+                value="vsim_sext(static_cast<uint32_t>("+base+"-"+input(sub[1])+"),32)";
+            }
+            if (value.empty()) return false;
+            auto b="_limit"+std::to_string(++count);
+            bounds+="        const int64_t "+b+"="+value+";\n";
+            if (test==">" || test==">=" || test=="==")
+                bounds+="        _lo=std::max(_lo,"+b+(test==">"?"+1":"")+");\n";
+            if (test=="<" || test=="<=" || test=="==")
+                bounds+="        _hi=std::min(_hi,"+b+(test=="<"?"-1":"")+");\n";
+            checks+="        if (!(_value"+test+b+")) return 0ULL;\n";
+            return true;
+        };
+        for (auto* term:lst(block,"Constraint_items"))
+            if (!add(add,term)) return reject("expected target comparison, signed range or literal exclusion");
+        // Compress excluded points into ranks, then undo in ascending
+        // order. Duplicate exclusions and holes outside the range cost zero.
+        std::string expand;
+        for (auto h:holes) {
+            auto x=std::to_string(h)+"LL";
+            bounds+="        if (_lo<="+x+" && "+x+"<=_hi) ++_excluded;\n";
+            expand+="        if (_lo<="+x+" && _value>="+x+") ++_value;\n";
+        }
+        note_write(dst->id);
+        return "[&]() -> uint64_t {\n      int64_t _value;\n      if ("+lhs+cmp+rhs+") {\n"
+            "        int64_t _lo=-2147483648LL, _hi=2147483647LL, _excluded=0;\n"+bounds+
+            "        if (_hi-_lo<_excluded) return 0ULL;\n"
+            "        _value=std::uniform_int_distribution<int64_t>(_lo,_hi-_excluded)(vsim_rt::sv_rng());\n"+
+            expand+checks+"      } else _value=std::uniform_int_distribution<int64_t>(-2147483648LL,2147483647LL)(vsim_rt::sv_rng());\n"
+            "      "+rd_raw(dst)+"=static_cast<uint32_t>(_value); return 1ULL; }()";
     }
 
     // Solve conjunctions x-y <= c over signed int storage. Index zero is
@@ -209,6 +329,7 @@
     // Validate every selector and bound before emitting any storage change.
     // An empty scalar domain fails. A foreach over zero elements is vacuous.
     std::string scope_random_call(Node* call) {
+        if (call->name()=="vfe.std.guarded.1") return guarded_draw_call(call);
         if (call->name()=="vfe.std.joint.1") return joint_draw_call(call);
         auto reject=[&](const std::string& reason) {
             unsupported(call,"RAND_SCOPE: "+reason);

@@ -248,6 +248,84 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "joint checked\n")
   message(FATAL_ERROR "joint trace ${rc} [${out}]")
 endif()
 
+# QUAL-146. Exercise both guard outcomes through a static property
+# selected via a class queue, and cross-check scalar projections.
+file(WRITE "${root}/guard.sv" [=[
+class Size;
+  static int limit;
+endclass
+class Pool;
+  Size entries[$];
+endclass
+class Select;
+  Pool pool;
+  int index;
+  int count;
+  function void choose();
+    foreach (pool.entries[i]) begin
+      if (!std::randomize(index) with {
+        if (pool.entries[i].limit > 1) {
+          index inside {[0:pool.entries[i].limit-1]};
+          index != 0;
+        }
+      }) $stop;
+      if (Size::limit > 1 && (index<1 || index>=Size::limit)) $stop;
+      count++;
+    end
+  endfunction
+endclass
+module t;
+  Select s;
+  Pool p;
+  Size a,b;
+  int gate,low,high,x,i,witnesses,ok,calls;
+  initial begin
+    s=new; p=new; a=new; b=new;
+    p.entries.push_back(a); p.entries.push_back(b);
+    s.pool=p;
+    for (gate=0;gate<8;gate++) begin
+      Size::limit=gate;
+      repeat(8) s.choose();
+    end
+    if (s.count!=128) $stop;
+    // Enumerate witnesses including duplicate holes, endpoints and
+    // inverted intervals. Inactive constraints still require success.
+    calls=0;
+    for(gate=0;gate<2;gate++) for(low=0;low<=6;low++) for(high=0;high<=6;high++) begin
+      witnesses=0;
+      for(i=0;i<=6;i++) if(i>=low && i<=high && i!=1 && i!=2 && i!=5) witnesses++;
+      repeat (4) begin
+        x=77;
+        ok=std::randomize(x) with {
+          if (gate==1) { x inside {[low:high]}; x!=5; x!=2; x!=1; x!=2; }
+        };
+        if (!gate && !ok) $stop;
+        if (gate && ok!=(witnesses!=0)) $stop;
+        if (gate && ok && (x<low || x>high || x==1 || x==2 || x==5)) $stop;
+        if (!ok && x!=77) $stop;
+        calls++;
+      end
+    end
+    if (calls!=392) $stop;
+    low=32'h80000000;
+    if(!std::randomize(x) with { if (gate>0) { x==low-1; } }) $stop;
+    if(x!=32'h7fffffff) $stop;
+    $display("guard checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/guard"
+  "${root}/guard.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "guard build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/guard/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "guard checked\n")
+  message(FATAL_ERROR "guard trace ${rc} [${out}]")
+endif()
+
 function(reject name expression pattern)
   file(WRITE "${root}/${name}.sv" "module t; int x,y; const int k=3; int q[$]; bit [7:0] d[];
 initial if (${expression}) $stop; endmodule\n")
@@ -257,6 +335,10 @@ initial if (${expression}) $stop; endmodule\n")
     message(FATAL_ERROR "missing rejection ${name} [${rc}] ${err}")
   endif()
 endfunction()
+reject(selfguard "std::randomize(x) with { if (x>1) { x!=0; } }" "RAND_GUARD")
+reject(guardother "std::randomize(x) with { if (y>1) { y!=0; } }" "RAND_GUARD")
+reject(guardsoft "std::randomize(x) with { if (y>1) { soft x!=0; } }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
+reject(guardelse "std::randomize(x) with { if (y>1) { x!=0; } else { x==1; } }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(duplicate "std::randomize(x,x) with { x>1; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(wrap "std::randomize(x,y) with { x==y+1; }" "RAND_JOINT: addition may overflow")
 reject(product "std::randomize(x,y) with { x==y*2; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
