@@ -370,12 +370,14 @@
             if (!decl && receiver_declares(receiver,rhs->name())) return true;
             auto* sig=resolve_ref(rhs).sig;
             if (!sig || sig->vkind || sig->w!=32 || sig->is_net) return false;
-            if (decl) {
-                if (!decl->parent || decl->parent->object_type()!=OT::ModuleInst ||
-                    decl->object_type()!=OT::IntVar || !bound_draw_path(rhs)) return false;
-            } else {
-                // Require the lexical lookup and the caller field map to
-                // agree. A local, formal or static context can shadow it.
+            if (decl && (!decl->parent || decl->object_type()!=OT::IntVar ||
+                         !bound_draw_path(rhs))) return false;
+            if (!decl || decl->parent->object_type()!=OT::ModuleInst) {
+                // local:: can name an inherited caller field even when the
+                // receiver inherits the very same declaration. Check identity
+                // before copying the caller value into the virtual draw.
+                if (decl && (decl->parent->object_type()!=OT::ClassDefn ||
+                             sig->node!=decl)) return false;
                 if (!cur_cls_ || !cur_fn_ || cur_fn_->is_static || sig->static_prop ||
                     sig!=cur_cls_->find_field(rhs->name()) || !sig->node ||
                     sig->node->object_type()!=OT::IntVar) return false;

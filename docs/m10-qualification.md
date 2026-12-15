@@ -2930,3 +2930,30 @@ mutants as compile errors and filtered 15,864. None executed and no
 Stryker score is available. Neither manual mutation counts as a
 Stryker result. Coverlet and LLVM scope and values are in
 verification/m10/csharp-packed.json.
+
+## QUAL-169 | Instance identity for local:: equality
+
+Use the QUAL-168 C# build and separate -V -R CTest arguments with
+frontend 39bd23e. The same compiler_csharp_packed test now includes
+csharp_caller.sv. Release verified the four expected outcomes in 24 s.
+The input has two distinct instances sharing a base field declaration.
+Twelve iterations compare a moving caller value to fixed receiver state
+and a caller-only property. An infeasible final draw must preserve the
+previous solution. Removing the first local:: in a temporary copy
+triggered the line 23 stop. A static-method mutation made the writer
+reject explicit captures and the native reader independently rejected
+the earlier packed static graph.
+
+To replay the extra coverage, substitute tests/native/csharp_caller.sv
+as SOURCE in the QUAL-168 standalone commands and match CALLER_OK
+instead of the upstream completion marker. The eight generated condition
+lines executed 74 times in total. Slang 12.2.0+1130e4d42 accepted the
+original fixture with zero warnings and errors. That is a semantic
+front-end comparison only. To reproduce the mutation without editing the
+fixture, remove the qualifier from the RHS at line 22 of a scratch copy.
+Require exit 1 at the next line. Use separate fresh output directories.
+
+The 18-source-ID replay compared the 11 accepted graphs to QUAL-168
+byte for byte. Regenerating all nine distinct models also produced
+byte-identical headers. These comparisons provide no new simulation or
+Python driver credit. See csharp-caller.json for exact scope and limits.

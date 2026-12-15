@@ -2250,3 +2250,17 @@ committing. Unsatisfiable draws shall preserve the prior fields.
 Trace csharp_uhdm, csharp_host and order_draw to compiler_csharp_packed
 and verification/m10/csharp-packed.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-169
+STATUS: Draft
+TITLE: Preserve the instance supplying a bound caller field
+STATEMENT: >>>
+For a bound class property in vfe.hard_intervals.7, verify ownership and
+declaration identity in the caller before dispatch. Read its current
+32-bit value on every invocation even when the receiver inherits the
+same property. Preserve receiver-first lookup for bare names and reject
+ambiguous or unsupported captures. Unsatisfiable calls shall preserve
+stored fields. Trace capture_inputs to tests/native/csharp_caller.sv,
+compiler_csharp_packed and verification/m10/csharp-caller.json.
+<<<
