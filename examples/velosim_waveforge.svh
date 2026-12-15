@@ -38,7 +38,8 @@
   endtask
 
   `define WF_NOTE(ID,TEXT)         vsim_publish(`__LINE__,ID,0,TEXT,0)
-  `define WF_ASSERT(ID,OK,TEXT)    vsim_publish(`__LINE__,ID,1,TEXT,|(OK))
+  // Match the 32-bit payload without coercing an unknown verdict to a bit.
+  `define WF_ASSERT(ID,OK,TEXT)    vsim_publish(`__LINE__,ID,1,TEXT,{31'b0,|(OK)})
   `define WF_BEGIN(ID,KEY,TEXT)    vsim_publish(`__LINE__,ID,2,TEXT,KEY)
   `define WF_END(ID,KEY,TEXT)      vsim_publish(`__LINE__,ID,3,TEXT,KEY)
   `define WF_COVER(ID,BIN,TEXT)    vsim_publish(`__LINE__,ID,4,TEXT,BIN)

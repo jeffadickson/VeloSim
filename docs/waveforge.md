@@ -123,3 +123,51 @@ directory to the include path. In a disposable copy of the viewer test
 output replace only `events.vcd` with the generated `events.dump`. Then
 run `dotnet vstest Tests.dll --Tests:StructuredTagTests.PairByKeyBeforeFiltering`
 from that verified copy. See [measured results](../verification/m10/waveforge.json).
+
+## Verify the same macros with Verilator
+
+VSIM-M10-QUAL-138 uses the same transfer example without changing the
+source. Verilator 5.050 and 5.020 require an explicit 32-bit payload for
+the one-bit assertion reduction. The header pads it with 31 known zeros
+and leaves the low bit four-state. Both versions ran with default diagnostics.
+The measured two-state verdicts are fail, fail, fail, pass. The middle
+two verdicts depend on the simulator's X/Z handling. The Verilator runs
+do not demonstrate four-state uncertainty.
+
+Continue in the Linux session above. Use a separate `run` directory
+per version. The additional batch exercises high-bit checkpoint IDs.
+
+```bash
+set -eu
+test -d "$run" && test -d examples && test -f "$run/batch.sv" || exit 1
+test ! -e "$run/verilator"
+mkdir "$run/verilator"
+test -d "$run/verilator"
+verilator --version
+verilator --binary --trace --timing -j 2 --top-module transfer \
+  --Mdir "$run/verilator/obj" -DWAVEFORGE_TAGS -Iexamples examples/waveforge.sv
+verilator --binary --trace --timing -j 2 --top-module batch \
+  --Mdir "$run/verilator/checkpoints" -DWAVEFORGE_TAGS -Iexamples "$run/batch.sv"
+(test -d "$run/verilator/obj" && test -d "$run/verilator/checkpoints" &&
+  cd "$run/verilator" && ./obj/Vtransfer && ./checkpoints/Vbatch)
+```
+
+Copy both VCDs under `verilator` with the preceding three simulator
+captures. The optional trailing arguments to the verifier are Verilator
+transfer captures. It accepts the older `TOP.transfer.wf_tag` scope and
+checks the structured metadata, including the closing tick on each begin.
+
+```powershell
+$run = $env:WF_RUN
+foreach ($folder in @('verification/m10', $run, "$run/two", "$run/four", "$run/verilator")) {
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw $folder }
+}
+dotnet fsi verification/m10/WaveForge.fsx verify $env:WAVEFORGE_CLI `
+    "$run/two/transfer.vcd" "$run/four/transfer.vcd" "$run/transfer.vcd" `
+    "$run/verilator/batch.vcd" "$run/verilator/transfer.vcd"
+if ($LASTEXITCODE) { throw 'Verilator capture comparison failed' }
+```
+
+The [Verilator results](../verification/m10/waveforge-verilator.json)
+also cover the unmodified WaveForge sample with its own header and
+consumer test. Only 5.050 ran the 128-checkpoint batch.

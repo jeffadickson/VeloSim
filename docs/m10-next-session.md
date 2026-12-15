@@ -2,12 +2,19 @@
 
 ## WaveForge integration, December 15 UTC
 
+Verilator 5.050 and 5.020 passed the seven-macro comparison after explicit
+assertion width padding. See VSIM-M10-QUAL-138 and
+verification/m10/waveforge-verilator.json for replay and coverage.
+The Ubuntu scratch directory is wfvl211 beside wave210.
+
 See docs/waveforge.md, VSIM-M10-QUAL-137 and verification/m10/waveforge.json.
 Frontend 2fcafb7 is unchanged. The independent wave210 build passed eight
 focused CTests and both WaveForge sample runs. Keep this evidence separate
 from the 2,238-driver gate. build209 passed 52/52 on the preceding backend
-0f21493. Its BA launcher waits for AZ exit and the ID comparison. Do not
-restart it or overlap campaigns. Verify actual jobs and diag162/ay-az.json.
+0f21493. AZ finished with 1,081 framework successes, 1,156 failures and one
+skip. diag162/ay-az.json matched 2,238 IDs, with 1,023 simulations and no
+lost simulations. BA started automatically. Check python2238ba and
+diag162/az-ba.json before scheduling another full run.
 Include the waveform changes in the next post-BA full build, keeping
 --trace opt-in. Continue the lowering work below.
 

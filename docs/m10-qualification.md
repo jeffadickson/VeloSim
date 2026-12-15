@@ -2393,3 +2393,12 @@ The consumer rejected 32 damaged metadata captures. An unknown-to-pass
 mutant exposed precision loss in CMake numeric comparison. Exact decimal
 word comparison detected it on rerun. No additional compatibility-gate
 passes are claimed.
+
+## VSIM-M10-QUAL-138 / Verilator to WaveForge
+
+The [compatibility check](waveforge.md#verify-the-same-macros-with-verilator)
+compares decoded events with the two-state run and checks four-state
+behavior separately. Both Verilator versions passed 13 event comparisons
+and WaveForge's original 11-event test. See the [evidence](../verification/m10/waveforge-verilator.json)
+for the 5.050 checkpoint batch, coverage scope and negative controls.
+The change affects instrumentation only and carries zero driver credit.

@@ -41,16 +41,20 @@ let number name row = (field name row).GetInt64()
 let tag row = field "tag" row
 let outcome row = (field "outcome" (tag row)).GetString()
 
-let verify cli two four icarus batch =
+let verify cli two four icarus batch (verilator:string array) =
     let rows = readTags cli four
     let reference = readTags cli icarus
     let fast = readTags cli two
     if rows.Length <> 13 || reference.Length <> 13 || fast.Length <> 13 then failwith "Expected 13 example events"
     // Compare the structured payload, position and source location. Display
     // text and the ordering of independent VCD declarations may differ.
+    let completion (row:JsonElement) =
+        match row.TryGetProperty("lastTick") with
+        | true, value -> Some(value.GetInt64())
+        | _ -> None
     let same a b =
         number "tick" a = number "tick" b && number "line" a = number "line" b &&
-        (tag a).GetRawText() = (tag b).GetRawText()
+        completion a = completion b && JsonElement.DeepEquals(tag a, tag b)
     for i = 0 to rows.Length - 1 do
         if not (same rows[i] reference[i]) then failwith $"Icarus disagreement at index {i}"
         if i = 7 || i = 9 then
@@ -60,6 +64,16 @@ let verify cli two four icarus batch =
     if outcome rows[5] <> "fail" || outcome rows[10] <> "pass" then failwith "Wrong verdict"
     if [for i in [2;3;11;12] -> number "durationTicks" (tag rows[i])] <> [14L;15L;14L;15L] then failwith "FIFO latency"
     if [for i in [6;8] -> number "hits" (tag rows[i])] <> [1L;2L] then failwith "Bin hits"
+    // Compare *all* verdicts against the verified two-state capture. Older
+    // Verilator versions add a TOP scope around the same instrumented module.
+    for path in verilator do
+        let decoded = readTags cli path
+        if decoded.Length <> fast.Length then failwith $"Expected 13 Verilator events in {path}"
+        for i = 0 to decoded.Length - 1 do
+            let scope = (field "signal" decoded[i]).GetString()
+            if (scope <> "transfer.wf_tag" && scope <> "TOP.transfer.wf_tag") || not (same fast[i] decoded[i]) then
+                failwith $"Verilator disagreement at index {i} in {path}"
+        printfn "Verified all seven macros across 13 Verilator events in %s" path
     let checkpoints = readTags cli batch
     if checkpoints.Length <> expected.Length then failwith "Missing checkpoint"
     for i = 0 to expected.Length - 1 do
@@ -71,5 +85,6 @@ let verify cli two four icarus batch =
 
 match fsi.CommandLineArgs |> Array.skip 1 with
 | [|"generate";path|] -> writeBatch path
-| [|"verify";cli;two;four;icarus;batch|] -> verify cli two four icarus batch
-| _ -> failwith "Use generate new.sv or verify CLI two.vcd four.vcd icarus.vcd batch.vcd"
+| args when args.Length >= 6 && args[0] = "verify" ->
+    verify args[1] args[2] args[3] args[4] args[5] args[6..]
+| _ -> failwith "Use generate new.sv or verify CLI two.vcd four.vcd icarus.vcd batch.vcd [verilator.vcd ...]"

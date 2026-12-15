@@ -1834,3 +1834,16 @@ Trace examples/velosim_waveforge.svh, Gen::trace_task, Gen4::gen_stmt4,
 main.cpp and VerilatedVcdC to tests/native/waveforge.cmake and
 verification/m10/waveforge.json. See docs/waveforge.md for scope.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-138
+STATUS: Draft
+TITLE: Verify WaveForge instrumentation with Verilator
+STATEMENT: >>>
+With default diagnostics enabled, Verilator shall compile and simulate
+the example using all seven event macros. The WaveForge CLI shall decode
+the same 13 event positions, source lines, payloads, verdicts and FIFO
+latencies as the two-state VeloSim example. Compare the four-state run
+separately with Icarus. Trace VSIM-M10-QUAL-137, examples/velosim_waveforge.svh
+and verification/m10/WaveForge.fsx to verification/m10/waveforge-verilator.json.
+<<<
