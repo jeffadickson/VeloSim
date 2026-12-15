@@ -1,5 +1,11 @@
 # Continue M10
 
+## BE reconciled, December 15 21:09 UTC
+
+Checked build237 and build239, both 56/56. BE ledger and both gained
+simulations replayed. Check BF and BG in order before any new full
+gate. Continue from the guarded member checkpoint below.
+
 ## Conditional members, December 15
 
 Pair the commit adding guarded-members.json with frontend 56698d6.

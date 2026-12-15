@@ -2656,3 +2656,17 @@ The receiver and caller pin expressions were selected 33/120 and 40/120
 times. The six diagnostic guards each executed 120 times. Output matched.
 Focused compiler coverage of cpp_codegen_random.inc reached 72.56% lines
 and 53.09% branches. The paired frontend log records separate coverage.
+
+## QUAL-153, BE full regression
+
+[BE ledger](../verification/m10/gate-be.json) and [replay](../verification/m10/gate-be-replay.json)
+record 2,238 matched IDs and source hashes. The BD current record equals
+the BE baseline. The pinned v5.050 driver run took 49m28s, with zero
+retry credit. Framework successes include 1,034 simulations and 58
+without simulation. Of the simulated successes, 36 used golden output,
+three had negative contracts and 995 had other contracts. The remaining
+1,145 failures and one skip remain in the denominator. None was promoted
+to semantic qualification. Infrastructure and flakiness counts remain
+unknown. Use the QUAL-152 reach invocation on the two changed IDs
+with the BE test_regress directory. All eight and 22 guards respectively
+ran 20 and five times each. Both output digests matched.

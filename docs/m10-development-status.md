@@ -1062,3 +1062,12 @@ See guarded-members.json for fingerprints and branch observations.
 Receiver checkpoint cc8cde4 / 9b1936a passed Release 56/56.
 BD remains the last reconciled full gate, 1090 framework successes
 including 1032 simulations, 1147 failures and one skip out of 2238.
+
+## BE, December 15 20:57 UTC
+
+caa79eb and aa8af25 gained t_constraint_inside_typedef_array and
+t_randomize_arraysel_membersel. All 2,238 original drivers accounted
+for, 1,092 framework successes, 1,145 failures, one skip, no losses.
+See gate-be-replay.json. Later paired releases 790185b / 9b1936a
+and fd8325a / 56698d6 passed 56/56 CTests each. BF started after BE.
+Do not attribute these older full results to the current development pair.
