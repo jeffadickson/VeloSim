@@ -2,7 +2,7 @@
 
 ## Focused scalar enum checkpoint, December 15 UTC
 
-Frontend a5c2365 and the backend in this commit passed both directed
+Frontend a5c2365 and backend 9d3c8a7 passed both directed
 constraint tests. The original 41-driver cohort advanced from 9 to 10
 simulations without losses. All 31 failures stopped at generation.
 Separate object-field controls remained 0/17. See enum-constraints.json.
