@@ -154,7 +154,7 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_sequence_paths COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/sequence-paths"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/sequence_paths.cmake")
-    foreach(contract signed_div live_input countbits countbits_four)
+    foreach(contract signed_div live_input countbits countbits_four integral_power)
       add_test(NAME compiler_${contract} COMMAND ${CMAKE_COMMAND}
         "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/${contract}-test"
         "-DMODE_FLAGS=$<$<STREQUAL:${contract},countbits_four>:--4state>"

@@ -1425,3 +1425,15 @@ truth values independently of operand width. Trace cpp_codegen_sequences.inc,
 cpp_codegen.cpp and vsim_rt::sva::Prop to compiler_sequence_paths and
 verification/m10/sequence-paths.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-112
+STATUS: Draft
+TITLE: Context-sized integral exponentiation
+STATEMENT: >>>
+Two-state integral power shall use the context width for the result
+and the entire self-determined exponent. Evaluate nonnegative powers
+modulo the result width, including results wider than 64 bits.
+Trace gen_power and generated vsim_pow to compiler_integral_power,
+tests/native/integral_power.cpp and verification/m10/integral-power.json.
+<<<

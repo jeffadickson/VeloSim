@@ -4245,6 +4245,18 @@ protected:
         return bind_interface_inputs(r.fn, call);
     }
 
+    // The exponent is self-determined. The enclosing context sizes the
+    // base and the result. Keep the full exponent even for a narrow result.
+    std::string gen_power(Node* base, Node* exponent, uint32_t width, bool sign) {
+        const auto ew = self(exponent);
+        if (width > 64 || ew.w > 64) any_wide_ = true;
+        auto x = gen(base, width, sign);
+        if (width <= 64) x = "static_cast<uint64_t>(" + x + ")";
+        const auto y = gen(exponent, ew.w, ew.s);
+        const auto value = "vsim_pow<" + std::to_string(width) + ", " + std::to_string(ew.w) +
+            ">(" + x + ", " + y + ", " + (sign ? "true" : "false") + ", " + (ew.s ? "true" : "false") + ")";
+        return width > 64 ? value : and_mask(value, width);
+    }
     // Value of the expression evaluated in a W-bit context with signedness S; type is ty(W).
     std::string gen(Node* n, uint32_t W, bool S) {
         if (!n) return zeroc(W == 0 ? 1 : W);
@@ -4297,6 +4309,9 @@ protected:
                     }
                     return std::string("vsim_u") + (div ? "div(" : "mod(") + a + ", " + b + ")";
                 }
+                case V::VpiPowerOp:
+                    if (!is_real_expr(n)) return gen_power(op(0), op(1), W, S && self(op(0)).s);
+                    break;
                 case V::VpiLShiftOp:
                 case V::VpiArithLShiftOp: {
                     SW sb = self(op(1));
@@ -5017,15 +5032,8 @@ protected:
                 if (bw <= 64) return "vsim_rt::rep_u64<" + std::to_string(total) + ">(" + body + ", " + std::to_string(bw) + ", " + std::to_string(c.v()) + ")";
                 return "vsim_rt::rep_wide<" + std::to_string(total) + ">(" + body + ", " + std::to_string(c.v()) + ")";
             }
-            case V::VpiPowerOp: {
-                SW as = self(op(0)), bs = self(op(1));
-                uint32_t W = std::max<uint32_t>(as.w, 1);
-                uint32_t EW = std::max<uint32_t>(bs.w, 1);
-                std::string a = gen(op(0), W, as.s);
-                std::string b = gen(op(1), EW, bs.s);
-                if (W <= 64) return and_mask("vsim_pow(" + a + ", " + to64(b, EW) + ", " + (as.s ? "true" : "false") + ", " + (bs.s ? "true" : "false") + ", " + std::to_string(W) + ", " + std::to_string(EW) + ")", W);
-                return zeroc(W);
-            }
+            case V::VpiPowerOp:
+                return gen_power(op(0), op(1), sw.w, sw.s);
             case V::VpiCastOp: {
                 SW a = self(op(0));
                 int64_t sz = n->get_field_int("VpiSize");
@@ -8244,12 +8252,32 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         // The SV result wraps at the destination width. Native signed
         // division of INT64_MIN by -1 instead has undefined behavior.
         o += "  static inline int64_t vsim_sdiv(int64_t a, int64_t b) { return b == 0 ? 0 : (a == INT64_MIN && b == -1) ? a : a / b; }\n";
-        o += "  static inline uint64_t vsim_pow(uint64_t b, uint64_t e, bool bsgn, bool esgn, unsigned bw, unsigned ew) {\n";
-        o += "    if (esgn && static_cast<int64_t>(vsim_sext(e, ew)) < 0) {\n";
-        o += "      int64_t sb = bsgn ? vsim_sext(b, bw) : static_cast<int64_t>(b);\n";
-        o += "      if (sb == 1) return 1ULL; if (sb == -1) return (e & 1ULL) ? ~0ULL : 1ULL; return 0ULL;\n";
-        o += "    }\n";
-        o += "    uint64_t r = 1ULL, base = b, exp = e; while (exp) { if (exp & 1ULL) r *= base; base *= base; exp >>= 1; } return r;\n  }\n";
+        o += R"CPP(  // Exponentiation by squaring modulo 2^BW. Wide multiplication
+  // normalizes each product. Unsigned scalar overflow preserves the low bits.
+  template<unsigned BW, unsigned EW, class Base, class Exponent>
+  static Base vsim_pow(Base base, const Exponent& exp, bool bs, bool es) {
+    auto bit = [&](unsigned i) {
+      if constexpr (EW > 64) return exp.bit(i) != 0;
+      else return ((static_cast<uint64_t>(exp) >> i) & 1u) != 0;
+    };
+    Base one, minus;
+    if constexpr (BW > 64) { one = Base::from_u64(1); minus = Base::ones(); }
+    else { one = 1; minus = static_cast<Base>(~0ULL >> (64 - BW)); }
+    if (es && bit(EW - 1)) {
+      if (bs && base == minus) return bit(0) ? minus : one;
+      if (base == one) return one;
+      return Base{}; // Other reciprocals truncate to zero in two-state mode.
+    }
+    unsigned used = EW;
+    while (used && !bit(used - 1)) --used;
+    Base result = one;
+    for (unsigned i = 0; i < used; ++i) {
+      if (bit(i)) result = result * base;
+      if (i + 1 < used) base = base * base;
+    }
+    return result;
+  }
+)CPP";
         o += "  static inline int64_t vsim_smod(int64_t a, int64_t b) { return (b == 0 || (a == INT64_MIN && b == -1)) ? 0 : a % b; }\n";
         o += "  static inline uint64_t vsim_bit(uint64_t v, int64_t i) { return (i >= 0 && i < 64) ? ((v >> i) & 1u) : 0ULL; }\n";
         o += "  static inline unsigned vsim_par(uint64_t v) { return static_cast<unsigned>(std::popcount(v) & 1); }\n";

@@ -1641,3 +1641,31 @@ these tests and the 46 drivers gave cpp_codegen_sequences.inc 100%
 lines and 81.76% branches, cpp_codegen.cpp 43.46% lines and 28.63%
 branches. The generated runtime was not instrumented. No new fuzzing.
 Strictly two-state. Expression and temporal support remain partial.
+
+## VSIM-M10-QUAL-112 and dependent aliases
+
+Frontend 036f979 and backend 731b9ad ran 146 original interface and
+parameter drivers before the power change. See dependent-aliases.json.
+58 simulated successes, six without simulation, 82 failures. Eleven
+new simulations beyond earlier focused groups. Overlap between focused
+runs precludes adding their raw counts.
+
+Prior wide power generation returned zero unconditionally. With
+the fix, compile integral_power.sv and integral_power.cpp together
+using velosim_cc --cc --exe --build -O3 --top t --Mdir <fresh>.
+The public-port model passed all 65,536 pairs of byte bases and
+exponents, including comparison against independent repeated
+multiplication with four 32-bit limbs and an extra high exponent bit.
+Clang 19 C++20 with ASan and UBSan passed on a separate instrumented
+host build. Replacing the product update with a disabled branch
+failed at base zero, exponent zero. LLVM line/branch coverage was
+90%/80.77% host, 72.09%/72.86% generated Vt.h. Compiler generation
+profiles from this fixture and seven original drivers measured
+gen_power 100% lines and branches and cpp_codegen.cpp 30.50%/19.85%.
+No new fuzz campaign.
+
+Of seven original t_math_pow drivers, four passed including a new
+t_math_pow5 simulation. One required a Verilator implementation symbol
+after simulation, one failed a simulated check and one requires a
+custom host. See integral-power.json. Four-state power remains outside
+this result.
