@@ -759,3 +759,10 @@ templates, arbitrary method captures, all array constraints, conformance
 and speed relative to Verilator remain open. Generated inherited methods
 triggered Clang missing-override warnings. Other frontend parity is
 tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).
+
+## QUAL-169 | Capture limits
+
+The new path covers explicit caller instance int equality. Nested
+handles, method results and general local:: expressions remain open.
+The nine unchanged emitted headers were compared without rerunning
+their executables. No fresh Stryker score is available.

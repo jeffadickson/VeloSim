@@ -1143,3 +1143,11 @@ The original 2,238 drivers have not been run through this C# reader.
 Release build263 at the preceding native pair passed 57/57 in 617.26 s.
 Do not attribute that result to this pair. The current target-only build
 was not a full CTest run. See verification/m10/csharp-packed.json.
+
+## QUAL-169 | C# local:: equality
+
+d236eb2 and 39bd23e passed 114 frontend tests, 512 generated cases
+and the four-probe C# integration test. The new inherited-scope probe
+reached all eight conditional checks. Previous nine standalone headers
+were identical. Two diagnostic sites are fixed within still-rejected
+sources. No new original Python gate passes. See csharp-caller.json.

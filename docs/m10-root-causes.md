@@ -1195,3 +1195,11 @@ and the dependencies visible later in the source.
 See csharp-packed.json for source lines, first diagnostics and scope.
 These are C# elaboration failures. Their first rejection does not identify
 every missing backend capability.
+
+## QUAL-169 | Remaining scoping work
+
+Explicit local:: on inherited instance int fields now binds correctly.
+t_randomize_method_with_scoping advanced from line 62 to the nested
+member equality on line 69. t_randomize_method_with no longer rejects
+line 58, but line 42 still needs a non-strict bound involving inherited
+state. Seven sources still reject at elaboration.

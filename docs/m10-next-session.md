@@ -1,5 +1,19 @@
 # Continue M10
 
+## QUAL-169 | C# inherited instance field capture
+
+Use d236eb2 with 39bd23e and verification/m10/csharp-caller.json.
+Follow QUAL-168 and QUAL-169 in m10-qualification.md. Both C# scope
+checks at lines 62 and 58 from the prior handoff are addressed. The
+seven sources still reject. Start at t_randomize_method_with_scoping
+line 69, e.c1_f == local::e.c2_f, and compare t_constraint_global_nested_member
+line 16. Keep caller and receiver path roots distinct, validate nulls,
+handle identity, active child status and rollback before committing.
+Check t_randomize_method_with line 42 separately for unsigned receiver
+state. Do not drop later unsupported predicates for credit. Restrict
+development to C# and downstream consumption of its packed graphs.
+Other writers remain deferred under issue 58.
+
 ## QUAL-168 | C# only
 
 Use c861280 with 6818a5b and verification/m10/csharp-packed.json. See

@@ -1144,3 +1144,14 @@ six property-list uses including inherited and nested names. Preserve
 that disagreement as a Verilator compatibility question. Neither a
 reference dump nor a single accepted simulation establishes the standard
 semantics. No third-party source was imported.
+
+## QUAL-169 | Declaration identity and instance identity
+
+Two objects can inherit one property declaration and still have
+different storage. In the C# equality path, local:: supplies a bound
+declaration through Actual_group. A bare reference leaves that edge
+open for receiver-first resolution. The generator validates a bound
+property against the current nonstatic class method and lexical field
+map before reading the value. The solver receives a copy on each draw.
+Static or unbound caller state is rejected when the required identity
+cannot be established.
