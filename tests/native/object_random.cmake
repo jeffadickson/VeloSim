@@ -958,3 +958,76 @@ reject(wide_range "class C; rand bit [65:0] q[$]; constraint k { q[0]<5; } endcl
   "if(c.randomize()) $stop;" "RAND_DOMAIN")
 reject(wide_shape "class C; rand bit [65:0] q[2:1]; endclass"
   "if(c.randomize()) $stop;" "RAND_ARRAY_SHAPE")
+
+# Different range lengths distinguish := from :/ even at equal weights.
+file(WRITE "${root}/distribution.sv" [=[
+class Packet;
+  rand bit [3:0] x;
+  int a, b;
+  constraint weights { x dist { 0 := a, [1:3] :/ b, 4 := 0 }; }
+endclass
+class PerValue;
+  rand bit [3:0] x;
+  constraint weights { x dist { 0, [1:3] := 1 }; }
+endclass
+module t;
+  Packet p;
+  PerValue q;
+  int shared, each_count;
+  string saved;
+  initial begin
+    p=new; q=new;
+    p.srandom(2238); q.srandom(2238);
+    p.a=1; p.b=1;
+    repeat (8000) begin
+      if (!p.randomize() || !q.randomize()) $stop;
+      if (p.x > 3 || q.x > 3) $stop;
+      if (!p.x) shared++;
+      if (!q.x) each_count++;
+    end
+    if (shared<3700 || shared>4300 || each_count<1700 || each_count>2300) $stop;
+    p.b=0;
+    if (!p.randomize() || p.x!=0) $stop;
+    p.x.rand_mode(0);
+    p.a=0; p.b=1;
+    saved=p.get_randstate();
+    if (p.randomize() || p.x!=0 || saved!=p.get_randstate()) $stop;
+    p.x=3;
+    if (!p.randomize() || p.x!=3 || saved!=p.get_randstate()) $stop;
+    p.x.rand_mode(1);
+    p.b=0;
+    if (!p.randomize() || saved==p.get_randstate()) $stop;
+    $display("distribution 8000");
+    $finish;
+  end
+endmodule
+]=])
+simulate(distribution 0 "^distribution 8000\n$")
+reject(dist_overlap "class C; rand bit [3:0] x; constraint d { x dist {[0:2]:=2, 2:=1}; } endclass"
+  "if(c.randomize()) $stop;" "RAND_DOMAIN")
+reject(dist_huge "class C; rand bit [3:0] x; constraint d { x dist {17:=1}; } endclass"
+  "if(c.randomize()) $stop;" "RAND_DOMAIN")
+reject(dist_randw "class C; rand bit [3:0] x; constraint d { x dist {1:=x}; } endclass"
+  "if(c.randomize()) $stop;" "RAND_DOMAIN")
+reject(dist_mixed "class C; rand bit [3:0] x; constraint d { x dist {1,2}; x>1; } endclass"
+  "if(c.randomize()) $stop;" "RAND_OPAQUE")
+
+# A negative runtime weight must not turn into either a huge unsigned
+# probability or an all-zero compatibility draw.
+file(WRITE "${root}/dist_negative.sv" [=[
+class Packet;
+  rand bit [3:0] x;
+  int weight;
+  constraint d { x dist { 1 := weight, 2 := 1 }; }
+endclass
+module t;
+  Packet p;
+  initial begin
+    p=new;
+    p.weight=-1;
+    if (p.randomize()) $stop;
+    $finish;
+  end
+endmodule
+]=])
+simulate(dist_negative 1 "VSIM_INVALID_DIST_WEIGHT")

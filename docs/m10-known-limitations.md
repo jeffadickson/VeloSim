@@ -544,3 +544,15 @@ bounds. Element widths 33 through 64 remain outside both sequence solvers.
 Fixed arrays and queues were exercised. Replacing q[$] with q[] in the
 wide_draw fixture passed 128 paired draws with the same seed and checks
 on the focused compiler. No four-state randomization claim.
+
+## Scalar distribution boundary
+
+Supports one distribution with disjoint intervals, a simple rand
+integral field up to 32 bits, nonnegative decimal bounds up to INT_MAX
+and literal or non-random integral field weights. No foreach, negative
+ranges, overlap semantics, combined distributions, nested objects or
+four-state sampling. A negative live weight terminates with
+VSIM_INVALID_DIST_WEIGHT. All-zero weights follow the original v5.050
+compatibility fixture. This does not specify other language modes.
+C# and Rust parity is tracked in
+[frontend issue 43](https://github.com/jeffadickson/velosim-frontend/issues/43).

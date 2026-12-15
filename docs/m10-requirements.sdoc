@@ -1629,3 +1629,18 @@ preserve a failing property identity and replayable input stream across
 transaction, temporal, width, hierarchy and constraint reductions.
 Track independently of the explicit annotation and two-build stop oracle.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-124
+STATUS: Draft
+TITLE: Respect scalar dist operators and live weight values
+STATEMENT: >>>
+In single-thread two-state v5.050 compatibility mode, a supported scalar
+distribution shall sample using the current non-random field weights,
+preserve zero-weight exclusions and check frozen fields before drawing.
+An all-zero distribution shall leave the field unconstrained in this
+mode. Reject overlapping ranges, random weight dependencies, invalid
+field bounds and unsupported combinations.
+Trace collect_distribution and distribution_code in cpp_codegen_random.inc
+to compiler_object_random and the original t_constraint_dist_weight driver.
+<<<

@@ -59,7 +59,10 @@
                   "        _v.norm();\n      }\n";
         commit += "      if (" + enabled + ") " + a->cpp + " = std::move(" + tmp + ");\n";
     }
+    struct Weight { int64_t lo, hi; std::string weight; bool shared; };
     struct Domains {
+        Sig* distributed = nullptr;
+        std::vector<Weight> weights;
         std::map<Arr*, WidePins> wide;
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.
         std::unordered_map<Sig*, RandDomain> scalars;

@@ -2030,3 +2030,36 @@ the test suite detected 22/22 tested mutants. One redundant block was
 filtered. Across the rest of the project 922 mutants were filtered
 and 213 encountered instrumentation compile errors. The result covers
 only failure matching. Windows reran 16/16 after extraction.
+
+## VSIM-M10-QUAL-124
+
+VeloSim 080201d with frontend 3ec77bb rejected the focused model at
+RAND_OPAQUE. The new backend uses the tested runtime from c8a665d and
+frontend b3c332a. Ubuntu 24.04 Clang 19, -std=c++26 -march=native -O0
+-fprofile-instr-generate -fcoverage-mapping on elaborator.cpp, main.cpp
+and cpp_codegen.cpp, linking the unchanged 3ec77bb frontend archive.
+Generated models used the usual two-state --verilator-compat driver.
+
+The new distribution section of tests/native/object_random.cmake ran
+in isolation with its original simulate and reject helpers. The full
+object suite was not rerun on this pair. Seed 2238, two streams of
+8,000 draws checked unequal range lengths, randomized and frozen values,
+weight changes, state conservation and all-zero compatibility. All four
+unsupported input checks and the negative runtime weight case passed.
+Changing the generated runtime multiplier from per-range to per-value
+caused exit 1 at line 25 of dist.sv. The four-state compiler rejected
+the example at generation without a header. No four-state credit.
+
+t_constraint_dist_weight now runs through the original driver. Separate
+LLVM 19 replay using velosim_reach.py confirmed identical output and
+nonzero counts for all 16 guards. See scalar-dist.json for source hashes,
+the focused inventories and guard counts. The new frontend passed
+163/163 C++ tests and 4,096 seeded parser/graph fuzz cases. Cross-port
+parity is open under issue 43. No new backend fuzz campaign.
+
+Of the 49 original solver rejections, 3 simulated and 46 still failed
+generation. All 25 previously successful constraint and randomize prefix
+drivers simulated successfully. LLVM 19 across these two groups and
+focused distribution contracts covered 90.02% lines and 75.43% branches
+in cpp_codegen_random.inc, 98.64% lines and 67.70% branches in
+cpp_codegen_sequence_random.inc.

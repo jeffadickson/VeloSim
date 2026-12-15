@@ -873,3 +873,12 @@ unsupported shapes and one typed domain failure at 4aadeb3. Wide arrays
 accounted for two shape failures. Both now pass focused replay. The
 remaining 47 and the separate 33 inline failures still need investigation.
 Do not infer that lowering alone will solve opaque blocks.
+
+## Weighted scalar progress
+
+t_constraint_dist_weight previously stopped at an opaque distribution
+block. Typed packed items and object-local sampling now reach all 16
+generated guards, including 20 all-zero trials. The remaining 46 of 49
+original class-solver failures in this replay still fail. The next
+distribution group needs foreach element binding, field-dependent bounds
+and signed ranges. Do not count this focused gain in AP.

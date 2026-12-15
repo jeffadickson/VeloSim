@@ -801,3 +801,16 @@ unsupported bounds or budget exhaustion. Linear sequences continue
 using the existing step machine. Future work includes distinguishing
 property and sequence operators in UHDM, unbounded matching, vacuity
 controls and final scheduling of reactive actions.
+
+## Scalar dist in two-state compatibility mode
+
+The C++ frontend b3c332a exports vfe.dist.1. Each source item carries
+a target, two inclusive decimal bounds and a weight, either literal
+or a simple field reference. vfe.dist.each allocates weight per value.
+vfe.dist.range allocates it once per range. The backend rejects
+overlapping intervals, dependent weights and mixed constraint kinds.
+The native draw_dist helper selects an integer rank then a uniform
+value in its interval. Sample after pre_randomize and validate the
+result against the evaluated table before publishing any fields.
+Zero mass means an unconstrained draw only in this compatibility path.
+No solver, replay or sampling work occurs in ordinary non-random models.

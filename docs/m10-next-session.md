@@ -19,11 +19,13 @@ steps. The compiler SHA256 is
 CTest passed 50/50 in 915.69 seconds (ct.exit 0). Session 27106 started
 python2238ap at 04:16:14 UTC on December 15. Do not duplicate.
 The subsequent compiler_dist CTest is separate from those 50 tests.
-draw_dist is tested in dist168 but is not yet emitted. Next preserve
-dist items as typed constraints. Inspect parse_dist_list and DistItemSyntax
-in the frontend, then lower checked endpoints, weight type and operator.
+Post-AP dist171 emits draw_dist from the typed vfe.dist.1 contract
+with frontend b3c332a. This is newer than AP. See scalar-dist.json,
+dist171run (25 retained), dist171fail (three simulated and 46 rejected)
+and dist171/reach (16/16 guards observed). Issue 43 tracks C# and Rust.
+Next tackle foreach weighted draws on fixed arrays and signed ranges.
 Preserve the distinction between no_mass and an invalid distribution.
-Use all three ports or file a specific parity issue per AGENTS.md.
+Build fresh Release and run the full CTest suite before the next gate.
 Check live jobs, started, campaign.log, ended, exit and summary.json.
 For exit 0 or 10 the job runs velosim_results.py once and compares
 both ledgers from diag162/test_regress into diag162/ao-ap.json.

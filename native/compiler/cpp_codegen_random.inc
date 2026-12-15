@@ -68,8 +68,72 @@
 #include "cpp_codegen_sequence_random.inc"
     std::unordered_map<Cls*, Domains> random_domains_;
 
+    // The frontend owns syntax. Accept only a fully typed scalar block
+    // with disjoint intervals and stable (non-random) weight inputs.
+    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
+        if (!block->get_field_bool("VpiIsConstraintEnabled") || domains.distributed) return false;
+        for (auto* item : lst(block, "Constraint_items")) {
+            const auto args = lst(item, "Tf_call_args");
+            if (item->object_type() != OT::SysFuncCall || args.size()!=4 ||
+                args[0]->object_type()!=OT::RefObj ||
+                (item->name()!="vfe.dist.each" && item->name()!="vfe.dist.range")) return false;
+            auto* f = scalar_target(scope, dynamic, args[0]->name());
+            if (!f || f->static_prop || (domains.distributed && domains.distributed!=f)) return false;
+            domains.distributed = f;
+            const auto lo = interval_bound(args[1]), hi = interval_bound(args[2]);
+            if (!lo || !hi || *lo>*hi || *hi>integral_domain(f->w, f->node->get_field_bool("VpiSigned")).hi)
+                return false;
+            for (const auto& prev : domains.weights)
+                if (*lo<=prev.hi && prev.lo<=*hi) return false;
+            std::string weight;
+            if (auto literal = interval_bound(args[3])) weight = std::to_string(*literal)+"LL";
+            else if (args[3]->object_type()==OT::RefObj) {
+                auto* input = scope->find_field(args[3]->name());
+                if (!input || input->static_prop || !integral_leaf(input->node) || input->w>32 ||
+                    input->node->get_field_int("VpiRandType")!=1 ||
+                    dynamic->find_field(args[3]->name())!=input) return false;
+                weight = input->node->get_field_bool("VpiSigned")
+                    ? "vsim_sext("+input->cpp+","+std::to_string(input->w)+")"
+                    : "static_cast<int64_t>("+input->cpp+")";
+            } else return false;
+            domains.weights.push_back({*lo,*hi,weight,item->name()=="vfe.dist.range"});
+        }
+        return !domains.weights.empty();
+    }
+
+    // Build a fresh table after pre_randomize. Validate membership before
+    // committing, even for fields whose rand_mode is off.
+    static void distribution_code(const Domains& d, std::string& check, std::string& sample,
+                                  std::string& verify) {
+        const auto name = d.distributed->cpp;
+        const auto enabled = "_rand_enabled_"+name;
+        const auto temp = "_next_"+name;
+        check += "      const std::initializer_list<vsim_rt::DistItem> _items = {\n";
+        for (const auto& w : d.weights)
+            check += "        {"+std::to_string(w.lo)+","+std::to_string(w.hi)+","+w.weight+","+
+                     (w.shared ? "true" : "false")+"},\n";
+        check += "      };\n"
+                 "      bool _positive = false, _allowed = false;\n"
+                 "      for (const auto& _item : _items) {\n"
+                 "        if (_item.weight < 0) { std::fputs(\"VSIM_INVALID_DIST_WEIGHT\\n\",stderr); _g_top->_record_task(true,true); return false; }\n"
+                 "        if (_item.weight > 0) { _positive = true;\n"
+                 "          if ("+name+" >= _item.lo && "+name+" <= _item.hi) _allowed = true; }\n"
+                 "      }\n"
+                 "      if (!"+enabled+" && _positive && !_allowed) return false;\n";
+        // v5.050 compatibility treats an all-zero list as unconstrained.
+        sample += "      int64_t "+temp+" = "+name+";\n"
+                  "      if ("+enabled+") {\n"
+                  "        if (!_positive) "+temp+" = _rng() & "+lit(maskv(d.distributed->w))+";\n"
+                  "        else if (vsim_rt::draw_dist(_rng,_items,"+temp+") != vsim_rt::DistStatus::selected) return false;\n"
+                  "      }\n";
+        verify += "      if (_positive && !std::any_of(_items.begin(), _items.end(), [&](const auto& _item) {\n"
+                  "        return _item.weight>0 && "+temp+">=_item.lo && "+temp+"<=_item.hi; })) return false;\n";
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
+        if (attrs.size()==1 && attrs.front()->name()=="vfe.dist.1")
+            return collect_distribution(block, scope, dynamic, domains);
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3") ||
@@ -176,6 +240,11 @@
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
+        if (domains.distributed && (!domains.scalars.empty() || !domains.arrays.empty() ||
+                                    !domains.wide.empty() || !domains.solve_order.empty())) {
+            unsupported(domains.invocation, "combined distribution and other constraints");
+            return {};
+        }
         if (!shape_domains(domains)) {
             unsupported(domains.invocation, "unsupported dependent or unbounded array constraint");
             return {};
@@ -188,8 +257,9 @@
             const auto enabled = "_rand_enabled_" + f->cpp;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
+            if (domains.distributed==f) distribution_code(domains, check, sample, verify);
             // The array sampler owns the index draw, including frozen-element filtering.
-            if (std::any_of(domains.arrays.begin(),domains.arrays.end(),
+            else if (std::any_of(domains.arrays.begin(),domains.arrays.end(),
                             [f](const auto& pair) { return pair.second.subscript==f; }))
                 sample += "      uint64_t " + temp + " = " + f->cpp + ";\n";
             else if (it == domains.scalars.end()) {
@@ -291,7 +361,7 @@
                 return false;
             }
             if (!collect_domains(c, domains)) return false;
-            if (!domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            if (domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
