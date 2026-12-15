@@ -1,5 +1,15 @@
 # Continue M10
 
+## Offline reducer
+
+See [m10-shrinking.md](m10-shrinking.md), VSIM-M10-RED-001 through
+003, and verification/m10/shrink.json. Ubuntu reduce169/run2 and
+reduce169/packet-run contain immutable differential attempts. Preserve
+real159/velosim_cc (historical AO) and build166/build/bin/velosim_cc
+(AP control) for replay. Use new output roots. Shrinking is strictly
+separate from the active AP gate. The typed generator and independent
+constraint evaluator in RED-003 remain future work.
+
 ## After AO, December 15 UTC
 
 Check Ubuntu-24.04 /tmp/m10dev1212/build166 first. VeloSim 080201d,

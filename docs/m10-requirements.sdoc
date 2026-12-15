@@ -1586,3 +1586,46 @@ inputs shall return explicit statuses before changing output or stream.
 Trace draw_dist in velosim_verilated.hpp to tests/native/dist_tests.cpp
 and the compiler_dist CTest. Frontend and emitter integration remain open.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-RED-001
+STATUS: Draft
+TITLE: Preserve the failure during offline reduction
+STATEMENT: >>>
+For a standalone annotated SystemVerilog probe, qualification.shrink
+shall preserve the specified simulator mode, top, timescale, source line
+and explicit stop failure. A different compiler shall successfully run
+the same candidate through a required witness. A failed build, timeout,
+different stop, missing witness or infrastructure error shall never
+become a reproducer. Repeat the original and final observations in
+fresh directories before publishing. Preserve the source and gate ledgers.
+Trace Shrink.cs to ShrinkTests.cs and the real-array differential replay.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-RED-002
+STATUS: Draft
+TITLE: Reduce structured cases with a bounded deterministic search
+STATEMENT: >>>
+The reducer shall delete named groups of constraints, declarations,
+transactions or processes as indivisible units. It shall reduce linked
+nonnegative decimal parameters such as widths, counts and values together
+without violating their declared floors. Keep the line numbers of all
+surviving code. Record search seed, candidate budget, hashes, commands,
+outcomes and replay evidence. Reject malformed annotations. Never claim
+global minimality or count reductions as gate passes.
+Trace Shrink.cs to ShrinkTests.cs and verification/m10/shrink.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-RED-003
+STATUS: Draft
+TITLE: Generated constrained-random counterexamples
+STATEMENT: >>>
+Future qualification shall generate typed constraint programs with
+dependency-aware shrinking, validate solutions with an independent
+evaluator and optionally check satisfiability with a solver. It shall
+preserve a failing property identity and replayable input stream across
+transaction, temporal, width, hierarchy and constraint reductions.
+Track independently of the explicit annotation and two-build stop oracle.
+<<<

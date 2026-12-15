@@ -1976,3 +1976,57 @@ weight switches and ten invalid or no-mass controls. Replacing the mass
 multiplier with 1 failed the overflow control (exit 1). Replacing it with
 span failed the frequency control (exit 3). No fuzzer run. No upstream
 credit until typed constraints reach this primitive and simulation passes.
+
+## VSIM-M10-RED-001 and VSIM-M10-RED-002
+
+See [reducer protocol](m10-shrinking.md). The C# .NET 10 qualification
+CLI reuses the existing phase runner. The unchanged release builds for
+the differential check are AO a53ae81 with fc53a36 and AP 080201d
+with 3ec77bb. StrictDoc exported the three draft RED requirements.
+An initial example containing a delay inside repeat failed generation.
+The tool withheld output. Replaced that unrelated delay in the example.
+
+Windows SDK 11.0.101 targeting net10.0 and Ubuntu SDK 10.0.402 each
+passed 16/16 reducer tests in Release. Windows Coverlet measured 84/84
+lines and 71/72 branches for ShrinkPlan, 7/7 and 16/16 for the signature
+matcher. Overall Shrink.cs was 91/151 lines and 87/144 branches including
+the CLI orchestration, which ran separately without instrumentation.
+Command dispatcher coverage was not measured. Nine malformed inputs,
+wrong sites, timeout, nonzero control, duplicate error and witness
+ordering were challenged. No general SV source fuzzer was run.
+
+The original width search wasted attempts after finding the threshold.
+CsCheck 5.0.1 found 10 after four shrinks, replay seed 8c_CJe-3JBH1.
+Hedgehog 2.0.4 also failed with recheck seed
+4_909890239041531886_8297133714809534343_1-2. The corrected test runs
+512 CsCheck samples from 0N0XIzNsQ0O2 on one thread, a Hedgehog property
+with a library-generated seed, and all 1,024 threshold values exhaustively.
+The exhaustive pass covers all inputs to this property. Native AOT was
+not tested. The existing command host uses reflection-based JSON and
+the test-only engines run under .NET.
+
+[Compact evidence](../verification/m10/shrink.json) records ten fresh
+builds per example. Each ran baseline twice, one candidate, and final
+twice on each compiler. Both historical stops and both control witnesses
+were stable. The real sample ran before the scalar-search optimization,
+the packet after it. Neither example has a numeric knob. Both used the
+same matcher subsequently extracted into ShrinkOracle.cs for mutation
+testing. Files preserve Linux LF line endings in the recorded hashes.
+
+* [Real](../verification/m10/reduced-real.sv) shrank from 376 to 205 bytes.
+* [Packet](../verification/m10/reduced-packet.sv) shrank from 691 to
+  429 bytes. Removed 16 background draws and the channel constraint.
+  Retained randomization, the magnitude check and the line 25 failure.
+
+RED-003 is open. The tool requires annotated inputs and a working
+control build. The examples share one historical arithmetic defect.
+There is no general guarantee of satisfiability, globally minimal SV,
+or identical root cause. No retry or gate credit.
+
+Stryker.NET 5.0.0 on Ubuntu, one worker, scoped to ShrinkOracle.cs
+via shrink-tests/stryker-config.json. The initial line-span filter
+selected no usable mutants. After extracting the matcher unchanged,
+the test suite detected 22/22 tested mutants. One redundant block was
+filtered. Across the rest of the project 922 mutants were filtered
+and 213 encountered instrumentation compile errors. The result covers
+only failure matching. Windows reran 16/16 after extraction.

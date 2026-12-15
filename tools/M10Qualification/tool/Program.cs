@@ -15,6 +15,8 @@ internal static class Program
         {
             switch (args.FirstOrDefault())
             {
+                case "shrink" when args.Length == 10:
+                    return await Shrink.Run(args);
                 case "screen" when args.Length == 9:
                     return await Upstream.Screen(args[1], args[2], args[3], args[4], args[5], args[6], args[7], int.Parse(args[8]));
                 case "screen-summary" when args.Length == 4:
@@ -24,12 +26,13 @@ internal static class Program
                 case "check" when args.Length == 4: return Evidence.Check(args[1], args[2], args[3]);
                 case "import" when args.Length == 6: return Importer.Import(args[1], args[2], args[3], args[4], args[5]);
                 default:
+                    Console.Error.WriteLine("shrink input.sv NEW-root target-cc control-cc 2state|4state stop-line witness budget seed");
                     Console.Error.WriteLine("screen-summary release-tree raw-batch NEW-summary.csv (use @all in the screen plan slot)");
                     Console.Error.WriteLine("run manifest.json velosim_cc cxx NEW-output-root [start count]\ncheck manifest.json results.jsonl raw-root\nimport suite eligible.txt statuses.tsv scripts-root NEW-output-root\nscreen treeA treeB plan.md host.cpp velosim_cc cxx NEW-output-root jobs");
                     return 2;
             }
         }
-        catch (Exception e) when (e is IOException or ArgumentException or JsonException or FormatException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is IOException or InvalidDataException or TimeoutException or ArgumentException or JsonException or FormatException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine($"qualification infrastructure error: {e.Message}");
             return 2;
