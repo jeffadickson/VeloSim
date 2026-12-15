@@ -65,6 +65,67 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "scope draws ok\n")
   message(FATAL_ERROR "scope trace ${rc} [${out}]")
 endif()
 
+# VSIM-M10-QUAL-143. Adjacent sentinels expose a wrong base, index or write width.
+file(WRITE "${root}/selection.sv" [=[
+class Inner;
+  bit [3:0] cells[3:1];
+  int dyn[];
+  int items[$];
+  int n;
+endclass
+class Outer;
+  Inner child;
+endclass
+module t;
+  Outer top;
+  int k, a[4:2], x;
+  initial begin
+    top=new;
+    top.child=new;
+    top.child.dyn=new[3];
+    top.child.dyn='{12,13,14};
+    top.child.cells='{4'd1,4'd2,4'd3};
+    a='{22,23,24};
+    k=3;
+    repeat(32) begin
+      if (!std::randomize(a[k]) with {a[k] inside {[7:10]};}) $stop;
+      if (a[4]!=22 || a[2]!=24 || a[3]<7 || a[3]>10) $stop;
+      if (!std::randomize(top.child.cells[1]) with {top.child.cells[1] inside {[11:15]};}) $stop;
+      if (top.child.cells[1]<11 || top.child.cells[2]!=2 || top.child.cells[3]!=1) $stop;
+      if (!std::randomize(top.child.n) with {top.child.n inside {[19:19]};}) $stop;
+      if (top.child.n!=19) $stop;
+    end
+    k=1;
+    if (!std::randomize(top.child.dyn[k]) with {top.child.dyn[k] inside {[42:42]};}) $stop;
+    if (top.child.dyn[0]!=12 || top.child.dyn[1]!=42 || top.child.dyn[2]!=14) $stop;
+    k=-1;
+    if (std::randomize(top.child.dyn[k]) with {top.child.dyn[k] inside {[8:9]};}) $stop;
+    if (top.child.dyn.size()!=3 || top.child.dyn[0]!=12 || top.child.dyn[1]!=42 || top.child.dyn[2]!=14) $stop;
+    x=71;
+    if (std::randomize(x) with {x inside {top.child.items};}) $stop;
+    if(x!=71) $stop;
+    top.child.items='{8,8,5};
+    repeat (32) begin
+      if(!std::randomize(x) with {x inside {top.child.items};}) $stop;
+      if(x!=5 && x!=8) $stop;
+    end
+    if(top.child.items.size()!=3 || top.child.items[2]!=5) $stop;
+    $display("checked selections");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/selections"
+  "${root}/selection.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "selection build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/selections/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "checked selections\n")
+  message(FATAL_ERROR "selection trace ${rc} [${out}]")
+endif()
+
 function(reject name expression pattern)
   file(WRITE "${root}/${name}.sv" "module t; int x,y; const int k=3; int q[$]; bit [7:0] d[];
 initial if (${expression}) $stop; endmodule\n")
@@ -74,6 +135,9 @@ initial if (${expression}) $stop; endmodule\n")
     message(FATAL_ERROR "missing rejection ${name} [${rc}] ${err}")
   endif()
 endfunction()
+reject(mismatched_element "std::randomize(q[0]) with { q[1] inside {[1:3]}; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
+reject(sliced "std::randomize(d[0][1:0]) with { d[0][1:0] inside {[1:3]}; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
+reject(overspecified "std::randomize(d[0][1]) with { d[0][1] inside {[0:1]}; }" "RAND_SCOPE")
 reject(readonly "std::randomize(k)" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(multi "std::randomize(x,y)" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(wrong "std::randomize(x) with { x>5; y==6; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")

@@ -1,5 +1,32 @@
 // Included in Gen. Scope randomization has no receiver hooks or object
 // constraints. It uses the same interval algebra but the scope RNG stream.
+    static bool is_scope_draw(Node* n) {
+        return n && (n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2");
+    }
+
+    // Membership scans accept fixed storage too. A whole-array draw has
+    // different lifetime requirements and still uses plain_sequence.
+    static bool membership_source(const Arr* a) {
+        return plain_sequence(a) || (a && a->akind==0 && a->axes.empty() &&
+            !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->ew && a->ew<=32);
+    }
+
+    bool bound_draw_path(Node* path) {
+        if (!path) return false;
+        auto* root=path;
+        if (path->object_type()==OT::HierPath) {
+            auto parts=lst(path,"Path_elems");
+            if (parts.size()<2) return false;
+            for (auto* p:parts) if (!p || p->object_type()!=OT::RefObj || p->name().empty()) return false;
+            root=parts.front();
+        }
+        auto* decl=ref1(root,"Actual_group");
+        if (!decl || root->object_type()!=OT::RefObj || root->name()!=decl->name()) return false;
+        auto ref=resolve_ref(root);
+        return (ref.sig && ref.sig->node==decl) ||
+            (ref.arr && arr_by_node_.contains(decl) && arr_by_node_.at(decl)==ref.arr);
+    }
+
     static bool plain_sequence(const Arr* a) {
         return a && (a->akind==1 || a->akind==2) && a->axes.empty() &&
                !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->ew && a->ew<=32;
@@ -9,7 +36,7 @@
     // candidate list. Evaluate the left operand once, even for an empty set.
     std::string sequence_membership(Node* op, Node* lhs, Node* rhs) {
         auto* seq=resolve_arr_expr(rhs);
-        if (!lhs || !plain_sequence(seq) || opts_.four_state || lst(op,"Operands").size()!=2 ||
+        if (!lhs || !membership_source(seq) || opts_.four_state || lst(op,"Operands").size()!=2 ||
             resolve_arr_expr(lhs) || self(lhs).w!=seq->ew || is_real_expr(lhs) || is_str_expr(lhs)) {
             unsupported(op,"INSIDE_SEQUENCE: expected equal-width integral scalar and sequence");
             return "0ULL";
@@ -31,19 +58,57 @@
         if (!compat() || opts_.four_state || opts_.threads!=1)
             return reject("requires single-thread two-state compatibility mode");
         auto* prefix=ref1(call,"Prefix");
-        auto* decl=prefix ? ref1(prefix,"Actual_group") : nullptr;
-        if (!decl || prefix->object_type()!=OT::RefObj || prefix->name()!=decl->name() ||
-            !lst(call,"Tf_call_args").empty()) return reject("unbound target");
-        const auto target=resolve_ref(prefix);
-        auto* s=target.sig;
-        auto* a=target.arr;
+        const bool selected=call->name()=="vfe.std.randomize.2";
+        auto indices=lst(call,"Tf_call_args");
+        if (!bound_draw_path(prefix) || (!selected && (!indices.empty() || prefix->object_type()!=OT::RefObj)))
+            return reject("unbound target");
+        const bool member=prefix->object_type()==OT::HierPath;
+        auto field=member ? resolve_cls_hier(prefix) : ClsAccess{};
+        auto target=member ? Ref{} : resolve_ref(prefix);
+        auto* s=member ? field.field_sig : target.sig;
+        auto* a=member ? field.field_arr : target.arr;
+        if (member && (!field.ok || field.expr.empty())) return reject("unresolved target member");
+        auto* decl=s ? s->node : ref1(prefix,"Actual_group");
+        const bool element=!indices.empty();
         if (s) {
-            if (a || s->node!=decl || s->vkind || s->is_net || s->forced || s->dir || !s->w || s->w>32)
+            if (a || element || !decl || decl->get_field_bool("VpiConstantVariable") ||
+                s->vkind || s->is_net || s->forced || s->dir || !s->w || s->w>32)
                 return reject("expected writable integral variable");
-        } else if (!plain_sequence(a) || a->nba || a->bounded_queue || !arr_by_node_.contains(decl) ||
-                   arr_by_node_.at(decl)!=a) return reject("expected unbounded integral queue or dynamic array");
-        const auto width=s ? s->w : a->ew;
-        const bool sign=s ? s->sgn : a->esgn;
+        } else if (!a || a->constant_storage || a->nba || a->bounded_queue ||
+                   (!element && (!plain_sequence(a) || selected)) ||
+                   (element && (a->akind==3 || a->elem_cls || a->elem_is_str || a->elem_is_real ||
+                                !a->ew || a->ew>32 || indices.size()!=std::max<size_t>(1,a->axes.size()))))
+            return reject("expected writable integral sequence with matching index rank");
+        const auto width=field.is_slice ? field.slice_w : s ? s->w : a->ew;
+        const bool sign=field.is_slice ? field.slice_sgn : s ? s->sgn : a->esgn;
+        if (!width || width>32) return reject("unsupported selected width");
+        // Bind storage before drawing. Test signed offsets by unsigned
+        // subtraction so a negative or overflowing index cannot wrap in range.
+        std::string prepare;
+        if (element) {
+            if (cur_rw_) cur_rw_->reads.insert(a->id);
+            note_write(a->id);
+            prepare="      auto& _base="+arr_expr_cpp(prefix)+";\n";
+            std::string base="_base";
+            for (size_t i=0;i<indices.size();++i) {
+                auto* ix=indices[i];
+                if (!ix || (ix->object_type()!=OT::RefObj && ix->object_type()!=OT::Constant) ||
+                    self(ix).w>64 || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix))
+                    return reject("expected integral index");
+                auto index=as_i64(ix);
+                if (i && a->axes[i].kind==V::VpiStaticArray) {
+                    const auto first=lit(static_cast<uint64_t>(a->axes[i].first));
+                    index=a->axes[i].descending ? first+"-uint64_t("+index+")" : "uint64_t("+index+")-"+first;
+                } else if (!i && a->akind==0) index="uint64_t("+index+")-"+lit(static_cast<uint64_t>(a->lo));
+                auto pos="_pos"+std::to_string(i);
+                prepare+="      const uint64_t "+pos+"=uint64_t("+index+"); if ("+pos+">="+base+".size()) return 0ULL;\n";
+                base+="["+pos+"]";
+            }
+            prepare+="      auto& _destination="+base+";\n";
+        } else if (member) {
+            note_write(s->id);
+            prepare="      auto& _destination="+field.expr+";\n";
+        }
         auto domain=integral_domain(width,sign);
         Domains checks;
         std::string source;
@@ -61,29 +126,32 @@
             domain.memberships.push_back(std::move(labels));
         }
         auto* block=ref1(call,"With");
+        if (selected && (!block || lst(block,"Constraint_items").size()!=1))
+            return reject("expected one selected membership predicate");
         if (block && (block->object_type()!=OT::Constraint || !block->get_field_bool("VpiIsConstraintEnabled")))
             return reject("invalid constraint block");
         if (block) for (auto* op : lst(block,"Constraint_items")) {
             auto args=lst(op,"Operands");
             if (op->object_type()!=OT::Operation || args.size()<2) return reject("invalid predicate");
             auto* selector=args[0];
-            if (a) {
+            if (selected && (selector!=prefix || args.size()!=2 || op->get_field_int("VpiOpType")!=V::VpiInsideOp))
+                return reject("predicate does not share the selected target");
+            if (a && !element) {
                 auto parts=lst(selector,"Tf_call_args");
                 if (selector->object_type()!=OT::SysFuncCall || selector->name()!="vfe.array.each" ||
                     parts.size()!=1) return reject("expected foreach element");
                 selector=parts.front();
             }
-            if (selector->object_type()!=OT::RefObj || ref1(selector,"Actual_group")!=decl)
+            if (!selected && (selector->object_type()!=OT::RefObj || ref1(selector,"Actual_group")!=decl))
                 return reject("predicate does not bind target");
             const auto code=op->get_field_int("VpiOpType");
             if (code!=V::VpiInsideOp) {
                 if (args.size()!=2 || !sized_comparison(args[1],code,width,"_candidate",domain,checks))
                     return reject("invalid typed comparison");
-            } else if (args.size()==2 && args[1]->object_type()==OT::RefObj) {
+            } else if (args.size()==2 && (args[1]->object_type()==OT::RefObj || args[1]->object_type()==OT::HierPath)) {
                 auto* values=resolve_arr_expr(args[1]);
-                if (a || !source.empty() || !plain_sequence(values) || values->ew!=width ||
-                    !arr_by_node_.contains(ref1(args[1],"Actual_group")) ||
-                    arr_by_node_.at(ref1(args[1],"Actual_group"))!=values)
+                if ((a && !element) || !source.empty() || !membership_source(values) || values->ew!=width ||
+                    !bound_draw_path(args[1]))
                     return reject("expected one equal-width sequence as a set");
                 source=arr_expr_cpp(args[1]);
                 if (cur_rw_) cur_rw_->reads.insert(values->id);
@@ -101,14 +169,15 @@
         }
         auto allowed=allowed_intervals(domain);
         if (allowed.empty()) {
-            if (!a) return "0ULL";
+            if (!a || element) return "0ULL";
             if (cur_rw_) cur_rw_->reads.insert(a->id);
             return "static_cast<uint64_t>("+acc_arr(a)+".empty())";
         }
         any_container_=true;
         const auto mask=lit(maskv(width));
         std::string body="[&]() -> uint64_t { auto& _rng=vsim_rt::sv_rng();\n";
-        if (a) {
+        body+=prepare;
+        if (a && !element) {
             // Keep cardinality and replace the entire sequence only after
             // every independently generated element satisfies its predicates.
             if (cur_rw_) cur_rw_->reads.insert(a->id);
@@ -129,7 +198,11 @@
         } else body+="      const int64_t _candidate="+sequence_draw(allowed)+";\n";
         body+=predicates(domain,"_candidate")+checks.literal_checks;
         const auto value="(static_cast<uint64_t>(_candidate) & "+mask+")";
-        if (a) body+="      _slot="+value+"; } "+acc_arr(a)+"=std::move(_pending);\n";
+        if (field.is_slice) {
+            const auto region=lit(maskv(width)<<field.slice_lo);
+            body+="      _destination=(_destination & ~"+region+") | ("+value+" << "+std::to_string(field.slice_lo)+");\n";
+        } else if (element || member) body+="      _destination="+value+";\n";
+        else if (a) body+="      _slot="+value+"; } "+acc_arr(a)+"=std::move(_pending);\n";
         else emit_store(parse_lv(prefix),value,false,false,body,3);
         return body+"      return 1ULL; }()";
     }

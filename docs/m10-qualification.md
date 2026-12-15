@@ -2469,3 +2469,14 @@ previously exited 0 with x still zero despite requiring x equal to two.
 It now fails generation with a location and no header. Coverage on the
 new emitter was 93.75% lines and 63.44% branches across 76 profiles.
 These are focused observations only.
+
+## VSIM-M10-QUAL-143, December 15 UTC
+
+[Selected draws](../verification/m10/selected-constraints.json) use frontend
+52321fd. Reuse the 41 IDs and adapter from QUAL-141. The new success
+t_constraint_inside_typedef_array matched the instrumented replay. Each
+of eight guards ran 20 times. The unchanged Verilator 5.050 sources
+for this case and two remaining drivers reached finish under Verilator.
+The directed mutation replaced a selected index with zero. A neighboring
+sentinel caught it. The portable graph tests and coverage for each port
+are recorded in frontend M10-qualification.md. Only C++ simulated.

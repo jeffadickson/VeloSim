@@ -307,7 +307,7 @@ private:
             case OT::Operation:
                 return gen_op_self4(n, sw);
             case OT::MethodFuncCall:
-                return reject_value4(n,sw,n->name()=="vfe.std.randomize.1"
+                return reject_value4(n,sw,is_scope_draw(n)
                     ? "std::randomize" : "method "+n->name());
             default:
                 return reject_value4(n,sw,"expression "+std::string(n->class_name()));
@@ -668,7 +668,7 @@ private:
                 gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
             case OT::MethodTaskCall:
-                unsupported(s,s->name()=="vfe.std.randomize.1" ? "four-state std::randomize" :
+                unsupported(s,is_scope_draw(s) ? "four-state std::randomize" :
                             "four-state method task "+s->name());
                 return;
             case OT::TaskCall: {

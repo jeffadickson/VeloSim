@@ -1008,3 +1008,13 @@ Compare against t_randomize_inside_cond, t_randomize_std_inside_queue and
 t_std_randomize_queue for simple declarations, runtime membership and
 foreach. All five gains and the 11 controls have focused execution
 evidence in scope-constraints.json. No credit inferred for the full gate.
+
+## Selected membership, December 15 UTC
+
+The member set in t_constraint_inside_typedef_array is now resolved on
+its owning instance. The new group has 17 simulations and 24 generation
+failures. t_randomize_arraysel_membersel still needs checked fixed
+matrix selection and object-state constraints. t_std_randomize_with
+requires joint comparisons, including a runtime bound. t_std_randomize
+also requires wide arrays. t_std_randomize_static_member requires a
+conditional predicate on an indexed class handle.

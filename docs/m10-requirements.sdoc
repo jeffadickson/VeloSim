@@ -1904,3 +1904,17 @@ bypasses a conditional stop. Preserve valid X and Z data. Trace
 native/compiler/cpp_codegen_4state.inc to tests/native/scope_constraints.cmake,
 compiler_countbits_four, compiler_waveforge and verification/m10/scope-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-143
+STATUS: Draft
+TITLE: Check array indices and class receiver identity in selected draws
+STATEMENT: >>>
+In single-thread two-state compatibility mode bind each selected destination
+once, translate its declared bounds and validate each supported subscript
+before committing a candidate. A failed membership or invalid selection
+shall leave storage intact. Scan a member sequence on the named instance
+and preserve all source values and neighbors. Reject unsupported ranks.
+Trace cpp_codegen_scope_random.inc to tests/native/scope_constraints.cmake
+and verification/m10/selected-constraints.json.
+<<<

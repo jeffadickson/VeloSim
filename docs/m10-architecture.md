@@ -925,3 +925,16 @@ The four-state emitter rejects missing expression and operator lowerings
 before publishing a model. A fabricated X here could hide a conditional
 stop because an unknown condition does not enter the true arm. Valid
 four-state values still propagate through supported operations.
+
+## Selected draws, December 15 UTC
+
+The three frontend writers use vfe.std.randomize.2 for a selected
+destination or a member source. The inline membership and call share a
+prefix. The prefix carries the root declaration and relative path, while
+Tf_call_args holds terminal subscripts in order. Code generation resolves
+the receiver before binding a destination. Each index must be in range
+before any write. A read-only array source retains its receiver too.
+The sampler and postcheck reuse the scalar interval and membership logic.
+The source review covered [Verilator V3Randomize](https://github.com/verilator/verilator/blob/848d926ebd4addacacd294dc84e35d9d4ae8078c/src/V3Randomize.cpp#L177-L205)
+for variable identity and [Icarus netmisc](https://github.com/steveicarus/iverilog/blob/v12_0/netmisc.cc#L584-L613)
+for independent axis checks. No third-party source was imported.

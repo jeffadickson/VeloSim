@@ -631,3 +631,13 @@ target widths. Unsupported four-state expressions can now surface as
 compilation errors where an earlier build emitted X. This is an intentional
 qualification change. [Frontend issue 55](https://github.com/jeffadickson/velosim-frontend/issues/55)
 tracks C# and Rust parity.
+
+## Selected draws, December 15 UTC
+
+QUAL-143 extends the single-target scope path to one inside predicate
+on simple selected storage. The C# and Rust tests establish selected
+call graph parity after serialization. General class elaboration,
+whole queue randomization and execution parity are still open.
+A separate probe exposed incorrect ordinary two-dimensional class array
+access where a second subscript becomes a packed bit. Keep that shape
+outside qualification until checked reads and writes agree.

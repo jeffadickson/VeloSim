@@ -1,5 +1,15 @@
 # M10 checkpoint
 
+## Selected membership, December 15 UTC
+
+BD passed 56/56 Release CTests on 4c8cf86 and 02f4422. Check
+python2238bd and diag162/bc-bd.json before starting another gate.
+The subsequent selected-constraints.json pair uses frontend 52321fd.
+path222run improved from 16 to 17 of 41 with no losses. Inspect the
+fixed matrix probe path222/matrix.sv and t_randomize_arraysel_membersel
+before extending object predicates. Keep the tested ports and model
+execution distinct.
+
 ## Scope randomization, December 15 UTC
 
 BC remains the latest reconciled gate. With frontend 02f4422, the

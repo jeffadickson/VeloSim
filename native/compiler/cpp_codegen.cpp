@@ -85,6 +85,7 @@ struct Arr {
         bool descending = false;
     };
     std::vector<Axis> axes; // Nested sequences only, including the outer dimension.
+    bool constant_storage = false; // A selected draw cannot write through a const declaration.
     bool bounded_queue = false; // At least one explicit maximum across all axes.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
@@ -891,6 +892,7 @@ protected:
             }
             auto a = std::make_unique<Arr>();
             a->id = next_id_++;
+            a->constant_storage = v->get_field_bool("VpiConstantVariable");
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
             for (auto* attr : lst(v,"Attributes"))
                 if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
@@ -3086,7 +3088,7 @@ protected:
 #include "cpp_codegen_random.inc"
 
     std::string gen_method_call_expr(Node* n) {
-        if (n->name()=="vfe.std.randomize.1") return scope_random_call(n);
+        if (is_scope_draw(n)) return scope_random_call(n);
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
         auto args = lst(n, "Tf_call_args");
@@ -3489,7 +3491,7 @@ protected:
                 return {f->rw, f->rsgn};
             }
             case OT::MethodFuncCall: {
-                if (n->name()=="vfe.std.randomize.1") return {32,true};
+                if (is_scope_draw(n)) return {32,true};
                 Node* pfx = ref1(n, "Prefix");
                 if (Fn* sf = resolve_scope_fn(n)) return {sf->rw, sf->rsgn};
                 if (Cls* pc = infer_cls(pfx)) {
@@ -4295,7 +4297,7 @@ protected:
     // interface or generate scope; returns the Fn registered in that scope (Phase 1d hierarchical calls).
     Fn* resolve_scope_fn(Node* call) {
         // A hierarchical user function must not swallow a constrained call.
-        if (call->name()=="vfe.std.randomize.1" || (call->name() == "randomize" && ref1(call, "With"))) return nullptr;
+        if (is_scope_draw(call) || (call->name() == "randomize" && ref1(call, "With"))) return nullptr;
         Node* pfx = ref1(call, "Prefix");
         if (!pfx) return nullptr;
         std::vector<std::string> names;
