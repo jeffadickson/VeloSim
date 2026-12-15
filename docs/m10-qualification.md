@@ -2558,3 +2558,27 @@ Line coverage was 101/108 and branches 48/54. Seed 2238 exercises
 100 multiline layouts and 100 malformed endings. Both mutants failed
 the new test, one selecting the closing line and one terminating at
 an inner lambda. StrictDoc 0.33.1 export succeeded.
+
+## VSIM-M10-QUAL-148, December 15 UTC
+
+[Object probes](../verification/m10/object-paths.json) are independent
+directed tests, outside the 2238. For each define in the report,
+use a verified copy of object-paths.sv in an isolated scratch directory.
+With the working and parent directories checked, give each build a
+fresh Mdir and check the build status before running its Vt under a
+60 second timeout. Require exit 0 and the line object path checked.
+
+    velosim_cc --binary --top t --verilator-compat --Mdir sim-CASE +define+CASE object-paths.sv
+    verilator --binary --timing -j 1 --top-module t --Mdir ref-CASE +define+CASE object-paths.sv
+
+The initial probe used logical negation of a 32-bit randomize result.
+Verilator rejected that version with WIDTHTRUNC. The checked-in probes
+compare the result to zero explicitly. Both tools reran the same
+corrected source without diagnostic suppression. Verilator passed 7/7,
+VeloSim 2/7. For successful VeloSim cases, rebuild Vt__main.cpp with
+clang++-19 -std=c++20 -O0 -pthread -fprofile-instr-generate -fcoverage-mapping,
+compare stdout and use llvm-profdata-19 merge and llvm-cov-19 report
+on Vt.h. Both guard pairs ran eight times. Mutating the lower-bound
+oracle to reject every nonnegative child and requiring 12 instead of 11
+both stopped. Omitting the case also exited 1. Fixed directed probes
+only. No random distribution or solver completeness claim.

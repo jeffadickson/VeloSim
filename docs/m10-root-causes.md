@@ -1048,3 +1048,32 @@ The constraint elaborator rejected the conditional. In C# and Rust a
 second defect dropped the whole indexed receiver on non-dotted access,
 even though a superficial operation-count test passed. All ports now
 check the indexed path and index binding after serialization.
+
+## QUAL-148, resolving the next object failures
+
+19 of 21 remaining focused cases first report unsupported inline syntax.
+t_std_randomize is a scope rejection. t_constraint_implication_set
+reaches an opaque class expression at line 29. Counts describe the first
+blocker, not the total cost of implementation.
+
+The seven-case [probe](../verification/m10/object-paths.sv) separates
+the requirements of t_randomize_member_select. Relative child access
+and literal equality already work. Keeping the same receiver and
+qualifying its field fails elaboration. Reading a receiver input, using
+local:: on a module variable and guarding a field equality also fail
+elaboration. Removing inline syntax exposes a second blocker in
+prepare_random. It rejects a random child even if its only constraint
+is a supported interval. Verilator 5.050 passes all seven probes.
+
+1. Resolve target paths by declaration and receiver identity. Keep
+   explicit local, unqualified receiver state and independently captured
+   inputs distinct. Use CHILD_RELATIVE and FIELD_LITERAL as controls.
+2. Turn the guard into an implication over candidate values when its
+   operands are random. The signed read-only scope guard cannot do this.
+3. Build one candidate per reachable active object and handle cycles
+   and aliases before publication. Preserve rand_mode, constraint_mode,
+   failure atomicity and callback ordering. The recursive marking in
+   [Verilator V3Randomize.cpp](https://github.com/verilator/verilator/blob/848d926ebd4addacacd294dc84e35d9d4ae8078c/src/V3Randomize.cpp#L210-L229)
+   illustrates the class and element type traversal. A traversal alone
+   does not validate the joint solution. Retain t_constraint_foreach_classref
+   and t_constraint_global_nested_member as separate cross-object cases.

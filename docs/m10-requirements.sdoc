@@ -1972,3 +1972,17 @@ draw. Keep ambiguous endings unverified. Never turn reachability into
 qualification credit. Trace tools/M10Qualification/velosim_reach.py to
 velosim_contracts.py and verification/m10/selection-replay.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-148
+STATUS: Draft
+TITLE: Resolve inline object predicates by declaration and receiver identity
+STATEMENT: >>>
+Require the same result for a qualified and receiver-relative field on
+the same object. Resolve receiver state separately from explicit local
+inputs. Apply enabled nested object constraints without overwriting
+nonrandom child state. Compare elaboration and generated code against
+the executable cases in verification/m10/object-paths.sv. Trace
+lower_hard_intervals in the C++ frontend and prepare_random in
+cpp_codegen_random.inc to verification/m10/object-paths.json.
+<<<
