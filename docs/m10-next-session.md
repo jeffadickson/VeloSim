@@ -1,5 +1,18 @@
 # Continue M10
 
+## AS queue, December 15 UTC
+
+AR reconciled. Conditional scalar distribution work uses frontend
+3b5aa50. cond178run passed 31/74 retaining 30 and adding
+t_randomize_dist_conditional. Compare its header and output with
+conditional-dist.json. Track C# and Rust via [issue 45](https://github.com/jeffadickson/velosim-frontend/issues/45).
+Next investigate foreach guards, nested implication and sized binary
+constants. Do not count any hypothetical gain before a gate.
+
+Check Ubuntu-24.04 /tmp/m10dev1212/build179 logs and active jobs
+first. The planned AS run follows the AR recipe with python2238as
+and diag162/ar-as.json. Never overlap full runs.
+
 ## AR queue, December 15 UTC
 
 AQ reconciled in 489b117. The two distribution gains had identical

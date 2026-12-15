@@ -1674,3 +1674,16 @@ Trace collect_distribution, interval_draw and distribution_code to
 joint, zero_weight_dependency and array_and_dist in object_random.cmake
 and t_randomize_dist_foreach in verification/m10/joint-dist.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-127
+STATUS: Draft
+TITLE: Scalar conditional distributions over common support
+STATEMENT: >>>
+In single-thread two-state compatibility mode draw a one-bit rand
+selector before the target regardless of declaration order. Use the
+selected positive mass table for identical ordered singleton support.
+Validate frozen fields before consuming randomness. Reject mismatched
+support and non-bit selectors. Trace distribution_code and interval_draw
+to conditional, dist_support and dist_guard_width in object_random.cmake.
+<<<

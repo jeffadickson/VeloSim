@@ -1,5 +1,16 @@
 # M10 checkpoint
 
+## Gate AR, December 15 UTC
+
+[AR](../verification/m10/gate-ar.json) at 1742d62 with frontend
+6b1a22e passed 51/51 CTests under Clang 19 Release. The fresh 38m21s
+three-worker run matched all 2,238 v5.050 IDs and hashes. 1,069
+framework successes include 1,011 simulated and 58 without simulation.
+1,168 failures and one skip remain. The sole gain t_randomize_dist_foreach
+matched the focused header and transcript with 20 and 80 guard hits
+in the separate replay. No losses. Preserve AQ exclusions and keep
+semantic qualification independent from framework totals.
+
 ## Gate AQ, December 15 UTC
 
 [AP to AQ](../verification/m10/gate-aq.json) matched all 2,238 v5.050

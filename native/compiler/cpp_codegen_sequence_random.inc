@@ -63,10 +63,12 @@
         std::optional<int64_t> lo, hi; // static bounds enable early rejection
         std::string low, high, weight;
         Sig* dependency = nullptr; // Positive scalar drawn once for the entire array.
+        std::string alternate_mass; // Else arm of a common-support scalar dist.
         bool shared = false;
     };
     struct Domains {
         Sig* distributed = nullptr;
+        Sig* dist_guard = nullptr;
         Arr* dist_array = nullptr;
         bool array_terms = false; // Separate element constraints require joint solving.
         std::vector<Weight> weights;

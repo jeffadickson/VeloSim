@@ -2107,3 +2107,26 @@ The first local staging omitted Z3 from PATH (4 successes and 70
 infrastructure skips). Preserve it without credit. A separate staging
 with Z3 in PATH used the 74 IDs in joint-dist.json via the v5.050
 Python driver with --velosim -j 2. No full gate totals derive from it.
+
+## Conditional scalar distributions (VSIM-M10-QUAL-127)
+
+Clang 19 O0 instrumented build with 3b5aa50. Run ctest -R
+compiler_object_random --output-on-failure in a configured build.
+Focused distribution section passed five simulations and eleven
+negative tests. Seed 82411 exercises 4,000 calls, both conditional
+frequencies and RNG preservation on frozen inputs. Inverting the
+_next_f_mode condition in both generated weights produced $stop
+at conditional.sv line 21, exit 1. llvm-cov-19 measured 80.76%
+lines and 64.56% branches in cpp_codegen_random.inc, 11.84%
+and 8.50% in cpp_codegen_sequence_random.inc. StrictDoc export
+passed. Frontend unit and fuzz results are in M10-qualification.md
+of the paired repository.
+
+AR reported RAND_OPAQUE at line 17 of t_randomize_dist_conditional.
+The focused v5.050 run (--velosim -j 2, IDs in conditional-dist.json)
+retained 30 and added this driver with 43 remaining generation failures.
+The instrumented replay matched output with 1,000 randomization checks
+and two ratio checks. Observed 367/501 and 372/499 favored outcomes.
+This is a finite check for identical ordered singleton support, positive
+constant weights and a one-bit rand selector. It does not cover
+implications or differing support.

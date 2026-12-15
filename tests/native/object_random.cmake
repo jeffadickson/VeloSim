@@ -1134,3 +1134,44 @@ reject(zero_weight_dependency "class C; rand int a[4],w; constraint b { w inside
        "if (!c.randomize()) $stop;" "RAND_")
 reject(array_and_dist "class C; rand int a[4]; constraint b { foreach(a[i]) a[i]>1; } constraint d { foreach(a[i]) a[i] dist {0,1}; } endclass"
        "if (!c.randomize()) $stop;" "RAND_")
+
+# The selector follows the target in declaration order.
+file(WRITE "${root}/conditional.sv" [=[
+module t;
+ class C;
+   rand bit [7:0] x;
+   rand bit mode;
+   constraint d {
+     if(mode) x dist {0:=1,255:=9};
+     else x dist {0:=9,255:=1};
+   }
+ endclass
+ C c;
+ int yes,no,correct;
+ string state;
+ initial begin
+   c=new; c.srandom(82411);
+   repeat(4000) begin
+     if (!c.randomize()) $stop;
+     if (c.x!=0 && c.x!=255) $stop;
+     if (c.mode) yes++; else no++;
+     if ((c.mode && c.x==255) || (!c.mode && c.x==0)) correct++;
+   end
+   if (yes<1700 || no<1700 || correct<3400 || correct>3800) $stop;
+   c.x.rand_mode(0);
+   c.x=2;
+   state=c.get_randstate();
+   if (c.randomize() || state!=c.get_randstate()) $stop;
+   c.x=255;
+   c.mode.rand_mode(0);
+   if (!c.randomize() || state!=c.get_randstate()) $stop;
+   $display("conditional 4000");
+   $finish;
+ end
+endmodule
+]=])
+simulate(conditional 0 "^conditional 4000\n$")
+reject(dist_support "class C; rand int x; rand bit m; constraint d { if(m) x dist {0}; else x dist {1}; } endclass"
+       "if (!c.randomize()) $stop;" "RAND_OPAQUE")
+reject(dist_guard_width "class C; rand int x,m; constraint d { if(m) x dist {0}; else x dist {0}; } endclass"
+       "if (!c.randomize()) $stop;" "RAND_DOMAIN")

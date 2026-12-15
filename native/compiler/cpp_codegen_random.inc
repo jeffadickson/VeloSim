@@ -70,7 +70,7 @@
 
     // Fixed-array foreach and scalar distributions share the same
     // distribution table. The iterator is bound and checked in the frontend.
-    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended) {
+    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended, bool conditional) {
         if (!block->get_field_bool("VpiIsConstraintEnabled") || domains.distributed || domains.dist_array)
             return false;
         auto stable = [&](Node* arg) -> std::string {
@@ -86,7 +86,7 @@
         for (auto* item : lst(block, "Constraint_items")) {
             const auto args = lst(item, "Tf_call_args");
             const bool each = extended && (item->name()=="vfe.dist.foreach.each" || item->name()=="vfe.dist.foreach.range");
-            if (item->object_type()!=OT::SysFuncCall || args.size()!=4 || args[0]->object_type()!=OT::RefObj ||
+            if (item->object_type()!=OT::SysFuncCall || args.size()!=(conditional ? 6 : 4) || args[0]->object_type()!=OT::RefObj ||
                 (!each && item->name()!="vfe.dist.each" && item->name()!="vfe.dist.range")) return false;
             if (each) {
                 auto* a = scope->find_arr_field(args[0]->name());
@@ -122,6 +122,16 @@
                 // Strict positivity makes support independent of the draw.
                 // Preflight frozen elements with unit mass before touching RNG.
                 w.weight = "1LL";
+            }
+            if (conditional) {
+                if (args[4]->object_type()!=OT::RefObj || !w.lo || !w.hi || *w.lo!=*w.hi) return false;
+                auto* guard = scalar_target(scope,dynamic,args[4]->name());
+                const auto yes = interval_bound(args[3]), no = interval_bound(args[5]);
+                if (!guard || guard==f || guard->static_prop || guard->w!=1 ||
+                    !integral_leaf(guard->node) || (domains.dist_guard && domains.dist_guard!=guard) ||
+                    !yes || !no || *yes<=0 || *no<=0) return false;
+                domains.dist_guard = guard;
+                w.alternate_mass = std::to_string(*no)+"LL";
             }
             if (w.weight.empty()) return false;
             w.shared = item->name()=="vfe.dist.range" || item->name()=="vfe.dist.foreach.range";
@@ -172,11 +182,13 @@
         // Scalar candidates are available after preflight and before array draws.
         // Reuse the same candidate across elements and repeated references.
         std::string items = "_items";
-        if (std::any_of(d.weights.begin(),d.weights.end(),[](const auto& w){ return w.dependency; })) {
+        if (d.dist_guard || std::any_of(d.weights.begin(),d.weights.end(),[](const auto& w){ return w.dependency; })) {
             items = "_weighted";
             sample += "      const std::initializer_list<vsim_rt::DistItem> _weighted = {\n";
             for (const auto& w : d.weights) {
-                const auto mass = w.dependency ? "_next_"+w.dependency->cpp : w.weight;
+                const auto mass = d.dist_guard
+                    ? "(_next_"+d.dist_guard->cpp+" ? "+w.weight+" : "+w.alternate_mass+")"
+                    : w.dependency ? "_next_"+w.dependency->cpp : w.weight;
                 sample += "        {"+w.low+","+w.high+","+mass+","+(w.shared ? "true" : "false")+"},\n";
             }
             sample += "      };\n";
@@ -194,8 +206,10 @@
 
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
-        if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2"))
-            return collect_distribution(block, scope, dynamic, domains, attrs.front()->name()=="vfe.dist.2");
+        if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
+                                attrs.front()->name()=="vfe.dist.3"))
+            return collect_distribution(block, scope, dynamic, domains, attrs.front()->name()=="vfe.dist.2",
+                                        attrs.front()->name()=="vfe.dist.3");
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3") ||
@@ -329,7 +343,9 @@
             unsupported(domains.invocation, "unsupported dependent or unbounded array constraint");
             return {};
         }
-        std::string check, sample, verify, commit;
+        // Defer conditional scalar sampling until its selector has a candidate
+        // regardless of class member declaration order.
+        std::string check, sample, verify, commit, conditional_sample;
         for (const auto& [a, seq] : domains.arrays)
             if (allowed_intervals(seq.length).empty()) return "      return false;\n";
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
@@ -337,7 +353,8 @@
             const auto enabled = "_rand_enabled_" + f->cpp;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
-            if (domains.distributed==f) distribution_code(domains, check, sample, verify, commit);
+            if (domains.distributed==f)
+                distribution_code(domains, check, domains.dist_guard ? conditional_sample : sample, verify, commit);
             // The array sampler owns the index draw, including frozen-element filtering.
             else if (std::any_of(domains.arrays.begin(),domains.arrays.end(),
                             [f](const auto& pair) { return pair.second.subscript==f; }))
@@ -416,7 +433,7 @@
                     sequence_code(a, it->second, check, sample, verify, commit);
                 else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
                     wide_sequence_code(a, wide->second, check, sample, verify, commit);
-        return check + sample + verify + commit + "      return true;\n";
+        return check + sample + conditional_sample + verify + commit + "      return true;\n";
     }
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {
