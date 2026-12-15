@@ -1,5 +1,17 @@
 # M10 checkpoint
 
+## Gate AQ, December 15 UTC
+
+[AP to AQ](../verification/m10/gate-aq.json) matched all 2,238 v5.050
+drivers. VeloSim 5b3136d and C++ frontend 6b1a22e passed 51/51 CTests
+in Ubuntu Clang 19 Release. The first run took 38m08s with three workers.
+1,068 framework successes include 1,010 simulated successes and 58
+without simulation. 1,169 failures and one skip remain. Both new
+distribution headers matched the focused replays with 35 observed
+guards. No losses or other category changes. Retain earlier exclusions
+including delayed checks and t_math_cv_bitop. No automatic qualification
+credit or repeatability claim.
+
 ## Gate AP, December 15 UTC
 
 [AO to AP](../verification/m10/gate-ap.json) reconciled all 2,238
