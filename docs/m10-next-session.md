@@ -6,9 +6,14 @@ Check Ubuntu-24.04 /tmp/m10dev1212/build166 first. VeloSim 080201d,
 frontend 3ec77bb. The fresh Clang 19 Ninja Release build passed 59/59
 steps. The compiler SHA256 is
 302bae643db9cec3272d5b11781f58223a435eca9e0442fb12b6284c37529ba6.
-Session 27106 runs ctest --test-dir build --output-on-failure -j 1.
-Check ct.log and ct.exit. Only on success it stages a fresh python2238ap
-and starts the original full gate automatically. Do not duplicate.
+CTest passed 50/50 in 915.69 seconds (ct.exit 0). Session 27106 started
+python2238ap at 04:16:14 UTC on December 15. Do not duplicate.
+The subsequent compiler_dist CTest is separate from those 50 tests.
+draw_dist is tested in dist168 but is not yet emitted. Next preserve
+dist items as typed constraints. Inspect parse_dist_list and DistItemSyntax
+in the frontend, then lower checked endpoints, weight type and operator.
+Preserve the distinction between no_mass and an invalid distribution.
+Use all three ports or file a specific parity issue per AGENTS.md.
 Check live jobs, started, campaign.log, ended, exit and summary.json.
 For exit 0 or 10 the job runs velosim_results.py once and compares
 both ledgers from diag162/test_regress into diag162/ao-ap.json.

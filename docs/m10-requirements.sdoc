@@ -1573,3 +1573,16 @@ Trace wide_sequence_code in cpp_codegen_sequence_random.inc and
 emit_sequence_pattern in cpp_codegen.cpp to object_random.cmake and
 verification/m10/wide-random.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-123
+STATUS: Draft
+TITLE: Sample disjoint weighted integral ranges
+STATEMENT: >>>
+The two-state runtime shall use integer weights for inclusive, disjoint
+ranges. Per-value weights multiply by cardinality and per-range weights
+apply once. Empty, negative-weight, overlapping, overflowing and all-zero
+inputs shall return explicit statuses before changing output or stream.
+Trace draw_dist in velosim_verilated.hpp to tests/native/dist_tests.cpp
+and the compiler_dist CTest. Frontend and emitter integration remain open.
+<<<

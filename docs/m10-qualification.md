@@ -1952,3 +1952,27 @@ No full-gate credit. LLVM coverage across object_random and the 49-driver
 group with instrumented Clang 19 codegen was 99.05% lines / 69.80%
 branches for cpp_codegen_sequence_random.inc, 96.09% / 83.86% for
 cpp_codegen_random.inc and 48.34% / 34.55% for cpp_codegen.cpp.
+
+## VSIM-M10-QUAL-123
+
+The native draw_dist primitive reuses the object mt19937_64 engine and
+uniform_int_distribution. Weighted integer ranks avoid floating-point
+loss and enumerating every value. Inputs are disjoint and validated at
+each draw for variable weights. The no_mass status deliberately leaves
+the all-zero policy to the eventual caller. This is runtime-only evidence.
+
+Ubuntu Clang 19 Release in dist168, configure as QUAL-118. Run
+cmake --build build --target velosim_dist_tests velosim_readmem_tests -j 1
+and ctest --test-dir build -R '^compiler_(dist|readmem)$' --output-on-failure.
+Both passed. Also compiled src/tests/native/dist_tests.cpp with clang++-19
+-std=c++20 -O0 -Isrc/native/compiler -fsanitize=undefined
+-fno-sanitize-recover=all -fprofile-instr-generate -fcoverage-mapping.
+The executable passed. LLVM 19 measured all executable lines and 32/32
+branch outcomes for draw_dist and its mass lambda. The entire runtime
+header measured only 1.59% line coverage in this isolated executable.
+
+Seed 2238, 60,000 draws per operator with paired replay, 4,096 variable
+weight switches and ten invalid or no-mass controls. Replacing the mass
+multiplier with 1 failed the overflow control (exit 1). Replacing it with
+span failed the frequency control (exit 3). No fuzzer run. No upstream
+credit until typed constraints reach this primitive and simulation passes.

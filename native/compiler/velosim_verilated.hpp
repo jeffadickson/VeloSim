@@ -1129,6 +1129,49 @@ inline void sv_post_flush(uint64_t now) {
 // ---------------------------------------------------------------------------------------------------------------
 inline uint64_t sv_popcnt(uint64_t x) { return static_cast<uint64_t>(std::popcount(x)); }
 inline uint64_t sv_clog2(uint64_t x) { return x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
+// One disjoint, inclusive dist item, evaluated in the original field's
+// numeric domain. Both signed and unsigned 32-bit endpoints fit in int64_t.
+struct DistItem {
+    int64_t lo, hi, weight;
+    bool per_range; // :/ shares the weight across the range, := repeats it per value.
+};
+
+enum class DistStatus { selected, no_mass, invalid, overlap, overflow };
+
+// Choose a weighted item and then a uniform integer within it. Integer mass
+// avoids rounding small weights to zero. Leave output and stream intact on
+// rejection. The caller decides how its mode handles an all-zero list.
+inline DistStatus draw_dist(std::mt19937_64& rng, std::initializer_list<DistItem> items,
+                            int64_t& output) {
+    if (!items.size()) return DistStatus::invalid;
+    auto mass = [](const DistItem& item) {
+        const auto span = static_cast<uint64_t>(item.hi - item.lo + 1);
+        return static_cast<uint64_t>(item.weight) * (item.per_range ? 1 : span);
+    };
+    uint64_t total = 0;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        if (it->lo < INT32_MIN || it->hi > UINT32_MAX || it->hi < it->lo ||
+            it->weight < 0 || it->weight > UINT32_MAX) return DistStatus::invalid;
+        for (auto prev = items.begin(); prev != it; ++prev)
+            if (prev->lo <= it->hi && it->lo <= prev->hi) return DistStatus::overlap;
+        const auto span = static_cast<uint64_t>(it->hi - it->lo + 1);
+        if (!it->per_range && span > (uint64_t{1} << 32)) return DistStatus::invalid;
+        const auto add = mass(*it);
+        if (add > UINT64_MAX - total) return DistStatus::overflow;
+        total += add;
+    }
+    if (!total) return DistStatus::no_mass;
+    auto rank = std::uniform_int_distribution<uint64_t>(0, total - 1)(rng);
+    // Each subtraction maintains rank < the mass of the remaining suffix.
+    auto it = items.begin();
+    while (rank >= mass(*it)) {
+        rank -= mass(*it);
+        ++it;
+    }
+    output = std::uniform_int_distribution<int64_t>(it->lo, it->hi)(rng);
+    return DistStatus::selected;
+}
+
 inline std::mt19937_64& sv_rng() { static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL); return rng; }
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
 inline uint64_t sv_rand() { return sv_rng()(); }
