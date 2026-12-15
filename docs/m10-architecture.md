@@ -1100,3 +1100,7 @@ and sample forward while updating the successor lower bounds. Recheck
 every edge and publish staged values together. A cycle is infeasible.
 The supported domains are contiguous, signed and integral. The sampler
 is biased by topological order. No uniform tuple distribution is claimed.
+
+## Signed state endpoints
+
+The frontend resolves a single signed int class parameter in the declaration environment before field ordering. The generator reads ordinary int endpoints as fixed singleton domains per invocation. Only enabled random fields get sampled and committed. An impossible graph exits before emitting candidate-dependent postconditions.

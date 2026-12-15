@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-164 state bounds
+
+Use bd2da30 and the VeloSim revision containing state-bounds.json. state258run gained t_randomize_param_with and held the previous 28 simulations. Eleven of the requested 18 remain plus the separate implication failure. Check build257, build259 and the serialized gates. Next investigate inherited rand_mode and independent child activation in t_randomize_rand_mode_constr.
+
 ## Signed field order
 
 Use frontend 32262d1. See field-order.json and order256run, 28/41.

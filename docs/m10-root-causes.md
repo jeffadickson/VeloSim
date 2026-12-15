@@ -1169,3 +1169,5 @@ Inherited rand int inequalities and a conjunctive inline chain fixed
 t_constraint_inheritance_with. Next separate the runtime state member
 and specialization bounds in t_randomize_param_with from the separate
 mode and child-handle interactions in t_randomize_rand_mode_constr.
+
+* t_randomize_param_with now exercises specialized signed comparisons and live state bounds. 29 of 41 focused drivers simulated, one gain and no losses. Seven of the original 18 have passed in focused testing.

@@ -2182,3 +2182,15 @@ edges before committing and reject unsupported mixed types. Trace
 cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to
 tests/native/field_order.sv and verification/m10/field-order.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-164
+STATUS: Draft
+TITLE: Intersect live receiver state with specialized limits
+STATEMENT: >>>
+A strict comparison against a signed int state property shall use the
+value at this invocation and never randomize or write that property.
+Apply the specialized signed limit to the same candidate. Preserve
+the previous value on an empty interval, including disabled fields.
+Trace cpp_codegen_random.inc to state_bounds.sv and state-bounds.json.
+<<<

@@ -536,8 +536,12 @@
                 for (unsigned i=0;i<2;++i) {
                     auto* r=pair[i];
                     if (!r || r->object_type()!=OT::RefObj || ref1(r,"Actual_group")) return false;
-                    auto* f=scalar_target(scope,dynamic,r->name());
-                    if (!f || f->static_prop || !f->sgn || f->w!=32 || f->node->object_type()!=OT::IntVar)
+                    // A non-rand receiver property is state. It fixes one
+                    // endpoint for this invocation and must never be written.
+                    auto* f=scope->find_field(r->name());
+                    if (!f || f!=dynamic->find_field(r->name()) || f->static_prop || !f->sgn ||
+                        f->w!=32 || !f->node || f->node->object_type()!=OT::IntVar ||
+                        (f->node->get_field_int("VpiRandType")!=1 && f->node->get_field_int("VpiRandType")!=2))
                         return false;
                     domains.scalars.try_emplace(f,integral_domain(32,true));
                     fields[i]=f;
@@ -884,7 +888,7 @@
     // Generate straight-line code in a stable topological order. Frozen fields
     // contribute singleton intervals before we consume any random numbers.
     bool order_draw(const Domains& domains, std::string& check, std::string& sample,
-                    std::string& verify, std::string& commit) {
+                    std::string& verify, std::string& commit, bool& impossible) {
         if (domains.order.empty()) return true;
         if (!domains.arrays.empty() || !domains.wide.empty() || domains.distributed ||
             domains.dist_array || domains.handles || !domains.solve_order.empty() ||
@@ -901,6 +905,7 @@
                 });
             });
             if (next==pending.end()) {
+                impossible=true;
                 check+="      return false; // strict cycle\n";
                 return true;
             }
@@ -914,10 +919,10 @@
             auto domain=domains.scalars.find(f);
             if (domain==domains.scalars.end()) return false;
             const auto ranges=allowed_intervals(domain->second);
-            if (ranges.empty()) { check+="      return false;\n"; return true; }
+            if (ranges.empty()) { impossible=true; check+="      return false;\n"; return true; }
             if (ranges.size()!=1) return false;
             auto [lower,upper]=ranges.front();
-            const auto enabled="_rand_enabled_"+f->cpp;
+            const auto enabled=f->node->get_field_int("VpiRandType")==2 ? "_rand_enabled_"+f->cpp : "false";
             const auto old="vsim_sext("+f->cpp+",32)";
             check+="      int64_t "+lo(f)+"="+std::to_string(lower)+"LL, "+hi(f)+"="+std::to_string(upper)+"LL;\n"
                    "      if (!"+enabled+") {\n"
@@ -936,13 +941,16 @@
                 sample+="      "+lo(b)+"=std::max("+lo(b)+", "+value(a)+"+1);\n";
                 verify+="      if (!("+value(a)+" < "+value(b)+")) return false;\n";
             }
+            const bool random=f->node->get_field_int("VpiRandType")==2;
+            const auto pick=random ? "_rand_enabled_"+f->cpp+
+                " ? std::uniform_int_distribution<int64_t>("+lo(f)+","+hi(f)+")(_rng) : "+lo(f) : lo(f);
             sample+="      if ("+lo(f)+" > "+hi(f)+") return false;\n"
-                    "      const int64_t "+value(f)+"=_rand_enabled_"+f->cpp+
-                    " ? std::uniform_int_distribution<int64_t>("+lo(f)+","+hi(f)+")(_rng) : "+lo(f)+";\n";
+                    "      const int64_t "+value(f)+"="+pick+";\n";
             const auto& d=domains.scalars.at(f);
             for (auto& cmp:d.comparisons) verify+="      if (!("+value(f)+" "+cmp+")) return false;\n";
             for (auto& set:d.memberships) verify+="      if (!"+contains_value(set,value(f))+") return false;\n";
-            commit+="      if (_rand_enabled_"+f->cpp+") "+f->cpp+"=static_cast<uint32_t>("+value(f)+");\n";
+            if (random) commit+="      if (_rand_enabled_"+f->cpp+") "+f->cpp+
+                "=static_cast<uint32_t>("+value(f)+");\n";
         }
         return true;
     }
@@ -983,10 +991,14 @@
         // Defer conditional scalar sampling until its selector has a candidate
         // regardless of class member declaration order.
         std::string check, sample, verify, commit, conditional_sample, child_draw;
-        if (!order_draw(domains,check,sample,verify,commit)) {
+        bool impossible=false;
+        if (!order_draw(domains,check,sample,verify,commit,impossible)) {
             unsupported(domains.invocation,"RAND_FIELD_ORDER: expected independent contiguous int domains");
             return {};
         }
+        // A proven empty order has no candidates for the later
+        // width-aware postconditions to reference.
+        if (impossible) return check;
         for (const auto& [a, seq] : domains.arrays)
             if (allowed_intervals(seq.length).empty()) return "      return false;\n";
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {

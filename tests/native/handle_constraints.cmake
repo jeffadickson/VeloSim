@@ -121,3 +121,5 @@ execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED" OR EXISTS "${root}/mixed_order/Vt.h")
   message(FATAL_ERROR "missing signedness rejection [${rc}] ${err}")
 endif()
+
+check_model(state_bounds state_bounds "state bounds checked")

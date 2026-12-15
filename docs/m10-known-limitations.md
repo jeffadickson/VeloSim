@@ -741,3 +741,5 @@ Strict order does not cover non-rand state inputs, noncontiguous sets,
 mixed types, cyclic distributions, arbitrary arithmetic or joint uniform
 sampling. Verilator emits additional warnings on infeasible cases.
 Do not promote a checkpoint until Release tests pass.
+
+* QUAL-164 covers signed int endpoints and one signed int specialization parameter. Other parameter forms, four-state behavior and C# and Rust class declaration support remain unqualified. See frontend issue 57.

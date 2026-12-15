@@ -1125,3 +1125,5 @@ Frontend 32262d1. Focused 28/41 with all 35 checks reached on
 t_constraint_inheritance_with. Six gains since handle-foreach.json
 without losses. Twelve of the 18 requested failures remain. No full
 gate credit from the focused runs.
+
+* QUAL-164 paired with bd2da30. 29/41 simulated in 108 s, 11 generation failures and one unsupported driver. No change to the full gate count.

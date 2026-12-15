@@ -2818,3 +2818,7 @@ The new signed order fixture passed VeloSim and Verilator 5.050 with
 100 endpoint pairs and 32 cycles of feasible and infeasible draws.
 The tools differ on warnings for infeasible orders. See field-order.json
 for commands, measured coverage, mutations and the 41-driver comparison.
+
+## QUAL-164 changing state and specialized limits
+
+Pair with frontend bd2da30. The previous generator rejected state_bounds.sv at cap. VeloSim and Verilator 5.050 now both passed the 15-floor feasibility sweep, 32 repeated draws for each of three specializations and the frozen conflict. Two generated model mutants using a stale floor or the wrong specialization stopped at lines 19 and 18 respectively. Run compiler_handle_constraints and see verification/m10/state-bounds.json for scope, hashes, LLVM coverage, differential flags and 41 original driver outcomes. All 23 generated guards in the new success were reached with matching output. StrictDoc 0.33.1 exported both documents.
