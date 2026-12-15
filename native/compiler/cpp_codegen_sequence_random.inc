@@ -62,11 +62,13 @@
     struct Weight {
         std::optional<int64_t> lo, hi; // static bounds enable early rejection
         std::string low, high, weight;
+        Sig* dependency = nullptr; // Positive scalar drawn once for the entire array.
         bool shared = false;
     };
     struct Domains {
         Sig* distributed = nullptr;
         Arr* dist_array = nullptr;
+        bool array_terms = false; // Separate element constraints require joint solving.
         std::vector<Weight> weights;
         std::map<Arr*, WidePins> wide;
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.

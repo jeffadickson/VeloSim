@@ -115,6 +115,14 @@
                 if (prev.lo && prev.hi && w.lo && w.hi && *w.lo<=*prev.hi && *prev.lo<=*w.hi) return false;
             if (auto literal=interval_bound(args[3])) w.weight=std::to_string(*literal)+"LL";
             else w.weight=stable(args[3]);
+            if (w.weight.empty() && each && args[3]->object_type()==OT::RefObj) {
+                auto* dep = scalar_target(scope,dynamic,args[3]->name());
+                if (!dep || dep->static_prop || !integral_leaf(dep->node)) return false;
+                w.dependency = dep;
+                // Strict positivity makes support independent of the draw.
+                // Preflight frozen elements with unit mass before touching RNG.
+                w.weight = "1LL";
+            }
             if (w.weight.empty()) return false;
             w.shared = item->name()=="vfe.dist.range" || item->name()=="vfe.dist.foreach.range";
             domains.weights.push_back(std::move(w));
@@ -161,12 +169,24 @@
             return a ? "std::all_of("+value+".begin(),"+value+".end(),_allowed)" : "_allowed("+value+")";
         };
         check += "      if (!"+enabled+" && !"+allowed(name)+") return false;\n";
+        // Scalar candidates are available after preflight and before array draws.
+        // Reuse the same candidate across elements and repeated references.
+        std::string items = "_items";
+        if (std::any_of(d.weights.begin(),d.weights.end(),[](const auto& w){ return w.dependency; })) {
+            items = "_weighted";
+            sample += "      const std::initializer_list<vsim_rt::DistItem> _weighted = {\n";
+            for (const auto& w : d.weights) {
+                const auto mass = w.dependency ? "_next_"+w.dependency->cpp : w.weight;
+                sample += "        {"+w.low+","+w.high+","+mass+","+(w.shared ? "true" : "false")+"},\n";
+            }
+            sample += "      };\n";
+        }
         // v5.050 compatibility treats an all-zero list as unconstrained.
         sample += "      auto "+temp+" = "+name+";\n      if ("+enabled+") ";
         if (a) sample += "for (auto& _element : "+temp+") ";
         sample += "{\n        int64_t _draw = 0;\n"
                   "        if (!_positive) _draw = _rng() & "+mask+";\n"
-                  "        else if (vsim_rt::draw_dist(_rng,_items,_draw) != vsim_rt::DistStatus::selected) return false;\n"
+                  "        else if (vsim_rt::draw_dist(_rng,"+items+",_draw) != vsim_rt::DistStatus::selected) return false;\n"
                   "        "+(a ? "_element" : temp)+" = static_cast<uint64_t>(_draw) & "+mask+";\n      }\n";
         verify += "      if (!"+allowed(temp)+") return false;\n";
         if (a) commit += "      if ("+enabled+") "+name+" = std::move("+temp+");\n";
@@ -174,7 +194,6 @@
 
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
-        if (domains.dist_array) return false;
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2"))
             return collect_distribution(block, scope, dynamic, domains, attrs.front()->name()=="vfe.dist.2");
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
@@ -196,6 +215,7 @@
             } else if (attrs[0]->name()=="vfe.hard_intervals.3" &&
                        operands[0]->object_type()==OT::SysFuncCall &&
                        array_term(op, scope, dynamic, domains, target, hex_width)) {
+                domains.array_terms = true;
                 if (!target) continue;
             } else return false;
             auto& domain = *target;
@@ -269,9 +289,7 @@
         for (auto* scope = dynamic; scope; scope = scope->base) {
             for (auto* block : lst(scope->node, "Constraints")) {
                 if (!names.insert(block->name()).second) return reject(block, "RAND_OVERRIDE");
-                auto tags = lst(block, "Attributes");
-                if (names.size()>1 && tags.size()==1 && tags.front()->name()=="vfe.dist.2")
-                    return reject(block, "RAND_COMBINED_DIST");
+
                 if (!collect_block(block, scope, dynamic, domains)) {
                     auto attrs = lst(block, "Attributes");
                     if (attrs.size() == 1 && attrs.front()->name() == "vfe.unsolved_constraint")
@@ -290,6 +308,22 @@
                                     !domains.wide.empty() || !domains.solve_order.empty())) {
             unsupported(domains.invocation, "combined distribution and other constraints");
             return {};
+        }
+        if (domains.dist_array) {
+            if (domains.array_terms || !domains.solve_order.empty()) {
+                unsupported(domains.invocation, "RAND_COMBINED_DIST: additional array constraints");
+                return {};
+            }
+            for (const auto& w : domains.weights) if (w.dependency) {
+                const auto it = domains.scalars.find(w.dependency);
+                if (it != domains.scalars.end()) {
+                    const auto values = allowed_intervals(it->second);
+                    if (!values.empty() && values.front().first > 0) continue;
+                }
+                unsupported(domains.invocation, "RAND_DIST_WEIGHT: expected strictly positive domain for " +
+                            w.dependency->sv_name);
+                return {};
+            }
         }
         if (!shape_domains(domains)) {
             unsupported(domains.invocation, "unsupported dependent or unbounded array constraint");

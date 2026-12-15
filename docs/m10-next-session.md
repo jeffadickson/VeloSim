@@ -1,5 +1,21 @@
 # Continue M10
 
+## AR queue, December 15 UTC
+
+AQ reconciled in 489b117. The two distribution gains had identical
+headers and output to the instrumented examples. The latest focused
+joint175run retained 29 and added t_randomize_dist_foreach. Its two
+guards ran 20 and 80 times in a separate replay. Check the header
+against joint-dist.json when reconciling AR. Keep the 44 generation
+failures open. Probe conditional distributions and implication guards
+next. Issues 43/44 cover the other frontend ports.
+
+Inspect Ubuntu-24.04 /tmp/m10dev1212/build176 build.log, ct.log,
+ct.exit and running jobs before starting anything. Planned sequence
+is a new Release build with frontend 6b1a22e, CTest, python2238ar,
+then diag162/aq-ar.json using the AQ recipe below. Never overlap gates.
+
+
 ## AQ queue, December 15 UTC
 
 A fresh build started at 06:36 UTC in Ubuntu-24.04 /tmp/m10dev1212/build173

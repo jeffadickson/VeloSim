@@ -1088,3 +1088,49 @@ reject(dist_unsigned_negative "class C; rand bit [3:0] x; constraint d { x dist 
   "if(c.randomize()) $stop;" "RAND_DOMAIN")
 reject(dist_random_bound "class C; rand int x,hi; constraint d { x dist {[0:hi]}; } endclass"
   "if(c.randomize()) $stop;" "RAND_DOMAIN")
+
+# A stale or independently redrawn weight loses the strong correlation.
+file(WRITE "${root}/joint.sv" [=[
+module t;
+ class C;
+   rand int unsigned a[4];
+   rand int unsigned w;
+   constraint d { foreach(a[i]) a[i] dist {0 :/ w, [1:15] :/ 10}; }
+   constraint bounds { w inside {1,100}; }
+ endclass
+ C c;
+ int low,high,lzero,hzero;
+ string state;
+ initial begin
+   c=new; c.srandom(22117);
+   repeat(2000) begin
+     if (!c.randomize()) $stop;
+     if (c.w==1) low++; else if (c.w==100) high++; else $stop;
+     foreach(c.a[i]) begin
+       if (c.a[i]>15) $stop;
+       if (!c.a[i]) begin
+         if (c.w==1) lzero++; else hzero++;
+       end
+     end
+   end
+   if (low<850 || high<850 || lzero<150 || lzero>600 || hzero<2900) $stop;
+   c.a.rand_mode(0);
+   c.a[2]=16;
+   state=c.get_randstate();
+   if (c.randomize() || c.get_randstate()!=state || c.a[2]!=16) $stop;
+   c.a[2]=0;
+   c.w.rand_mode(0);
+   c.w=0;
+   if (c.randomize() || c.get_randstate()!=state || c.w!=0) $stop;
+   c.w=100;
+   if (!c.randomize() || c.get_randstate()!=state) $stop;
+   $display("joint 2000");
+   $finish;
+ end
+endmodule
+]=])
+simulate(joint 0 "^joint 2000\n$")
+reject(zero_weight_dependency "class C; rand int a[4],w; constraint b { w inside {[0:10]}; } constraint d { foreach(a[i]) a[i] dist {0 := w, 1}; } endclass"
+       "if (!c.randomize()) $stop;" "RAND_")
+reject(array_and_dist "class C; rand int a[4]; constraint b { foreach(a[i]) a[i]>1; } constraint d { foreach(a[i]) a[i] dist {0,1}; } endclass"
+       "if (!c.randomize()) $stop;" "RAND_")

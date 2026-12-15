@@ -2086,3 +2086,24 @@ the focused CMake distribution contracts, direct model and original
 drivers was 91.06% lines and 77.09% branches in cpp_codegen_random.inc,
 98.64% lines and 67.70% branches in cpp_codegen_sequence_random.inc.
 No additional full-gate credit until a clean campaign completes.
+
+## Positive random weights (VSIM-M10-QUAL-126)
+
+Clang 19 Ubuntu coverage build with 6b1a22e frontend. To reproduce,
+run ctest -R compiler_object_random --output-on-failure in a configured
+build. The focused distribution section from object_random.cmake
+passed its four simulations and nine negative cases. The joint case
+failed at generation with RAND_DOMAIN on 5b3136d. Seed 22117 exercises
+2,000 draws with four elements each and checks conditional frequencies
+for weights 1 and 100, frozen array rejection and RNG preservation.
+Changing draw_dist to use _items instead of _weighted in a disposable
+generated header hit $stop at line 23, exit 1. No new fuzz run.
+llvm-cov-19 report for the focused section measured cpp_codegen_random.inc
+449/567 lines and 367/576 branches, cpp_codegen_sequence_random.inc
+87/735 lines and 85/1000 branches. Generated simulation coverage is
+separate. StrictDoc HTML export included QUAL-126.
+
+The first local staging omitted Z3 from PATH (4 successes and 70
+infrastructure skips). Preserve it without credit. A separate staging
+with Z3 in PATH used the 74 IDs in joint-dist.json via the v5.050
+Python driver with --velosim -j 2. No full gate totals derive from it.

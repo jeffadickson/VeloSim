@@ -1,0 +1,413 @@
+{
+  "baseline": "AQ",
+  "frontend": "6b1a22ea46ce4d8d3373a8a2df3ce479e7891862",
+  "compiler": "3754d7a47035ecf6f07eaa6267a2724b8129642f5c3c3188d74d95c889500b76",
+  "observations": {
+    "t_randomize_dist_foreach": {
+      "id": "t_randomize_dist_foreach",
+      "header": "b022b5b8ea8df8d861a87513c11caec61999f4f61e32e93bce067dd10ba8b9f0",
+      "guards": [
+        [
+          258,
+          253
+        ],
+        [
+          276,
+          271
+        ]
+      ],
+      "hits": [
+        "20",
+        "80"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  },
+  "seeds": [
+    22117
+  ],
+  "calls": 2000,
+  "mutation": {
+    "change": "replace candidate mass with unit mass",
+    "exit": 1,
+    "stop": 23
+  },
+  "qualified": false,
+  "sources": {
+    "cpp_codegen_random.inc": "02b424b381e29c408a890efac7c94507507ba07a8fd51b4d0389766b19872422",
+    "cpp_codegen_sequence_random.inc": "9866e61a1158541fad6edd55455cc961f9846c9a3cfbc3a30a8a6a2d4496430b"
+  },
+  "results": {
+    "t_constraint": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_array_index": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_array_index_simple": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_array_reduction_inherit": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_array_sum_with": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_assoc_arr_basic": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_assoc_arr_others": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_assoc_arr_wide": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_cls_arr_member": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_cond": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_countones": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_dist": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_dist_foreach_if": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_dist_range": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_dist_weight": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_dyn_array_reduction": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_dyn_size_inline": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_extern": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_foreach": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_func_call": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_func_call_root_varref": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_global_cls_arr": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_global_nested": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_global_nested_randmode": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_global_randmode_subobj": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_global_random_simple": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_inheritance": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_operators": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_pure": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_rand_array_index": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_constraint_redops": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_solve_before": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_state": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_struct": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_struct_complex": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_sysfunc": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_unpacked_array": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_constraint_unq_arr_derived": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randc_enum_constraint": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randc_wide_constraint": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_array_elem_with": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_assoc_size": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_class_inherit_size_foreach": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_complex": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_complex_arrays": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_complex_associative_arrays": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_complex_dynamic_arrays": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_complex_queue": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_complex_typedef": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_derived_this": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_dist_conditional": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_dist_foreach": [
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_dist_implication": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_method_constraints": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_module_var": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_null": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_pow2": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_prepost_super": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_queue_constraints": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_queue_size_element": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_queue_wide": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_rand_mode": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_rand_mode_funcarg": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_randmode_subobj": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_soft": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_soft_cross_object": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_soft_relaxation": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_solve_before_foreach": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_srandom": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_struct_sel": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_this_with": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_randomize_union": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_unique_elem": [
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_randomize_unpacked_wide": [
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ]
+  }
+}

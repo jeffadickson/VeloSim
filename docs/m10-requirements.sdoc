@@ -1658,3 +1658,19 @@ Reject unsupported random bounds and incorrect binder references.
 Trace distribution_code to dist_range in object_random.cmake and
 t_constraint_dist_range in verification/m10/range-dist.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-126
+STATUS: Draft
+TITLE: Positive scalar weights shared across foreach distribution draws
+STATEMENT: >>>
+In single-thread two-state compatibility mode, a fixed array foreach
+distribution may reference independent rand scalar weights constrained
+to strictly positive intervals or sets. Sample each enabled weight once
+per randomize call and reuse its candidate for all element draws.
+Validate frozen values before consuming RNG state and commit together.
+Reject uncertain positivity and extra array terms pending joint solving.
+Trace collect_distribution, interval_draw and distribution_code to
+joint, zero_weight_dependency and array_and_dist in object_random.cmake
+and t_randomize_dist_foreach in verification/m10/joint-dist.json.
+<<<
