@@ -1,5 +1,18 @@
 # M10 checkpoint
 
+## Gate BA, December 15 UTC
+
+[AZ to BA](../verification/m10/gate-ba.json) matched the preceding
+ledger and all 2,238 v5.050 driver hashes. Release 0f21493 paired with
+2fcafb7 passed 52/52 CTests. In 57m01s BA recorded 1,082 framework
+successes (1,024 simulations and 58 without simulation), 1,155 failures
+and one skip. The only change was t_randomize_prepost_with_baseref
+moving from generation failure to successful simulation. The header and
+simulation log matched typed208run byte for byte. All 15 guard sites
+were observed there. No retry credit, simulation losses or automatic
+semantic qualification. BB started at 17:27 UTC after 54/54 Release
+CTests passed on 9d3c8a7 with a5c2365.
+
 ## Focused scalar enum checkpoint, December 15 UTC
 
 Frontend a5c2365 and backend 9d3c8a7 passed both directed
