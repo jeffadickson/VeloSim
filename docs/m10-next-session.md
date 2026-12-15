@@ -1,5 +1,19 @@
 # Continue M10
 
+## Conditional members, December 15
+
+Pair the commit adding guarded-members.json with frontend 56698d6.
+Check Ubuntu-24.04 /tmp/m10dev1212/build237 and build239 before
+scheduling another full campaign. BE, BF, BG are serialized. Keep
+the 2238 driver gate unchanged. Focused when238run gained
+t_randomize_member_select with six reached guards. Use its 41 IDs,
+compare hashes to guarded-members.json and retain all negative cases.
+Next compare j==i inside B.r in t_randomize_from_randomized_class
+with the passing receiver and caller probes. A name absent on A may
+belong to caller B. Preserve shadowing and reject ambiguous bindings.
+For arrays of objects, compare t_constraint_foreach_classref against
+ACTIVE_CHILD before extending the transaction across multiple handles.
+
 ## Independent child, December 15
 
 Pair the active-child.json commit with 9b1936a. Check build235 and

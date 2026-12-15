@@ -1020,3 +1020,14 @@ the last fallible step after parent candidate checks. Parent writes
 then require only integral assignments. This preserves aliases to the
 child without cloning the object or allocating a graph on each draw.
 Multiple children would require a joint candidate and commit phase.
+
+## QUAL-152, dependent candidate selection
+
+The three writers retain an ordered selector equality and consequent
+under vfe.hard_intervals.8. Earlier consumers reject the unknown tag.
+Codegen binds the receiver and inputs before computing the feasible set.
+When the target cannot take the pin, remove the triggering value from
+the selector domain. A frozen selector is checked directly. Otherwise
+sample a legal selector first, independently of declaration order. Use
+the target's original domain on the false arm and recheck the implication
+against both candidates before invoking the child and publishing.

@@ -1094,3 +1094,14 @@ ACTIVE_CHILD now passes after adding deferred parent assignment and
 one independent leaf solve. One of seven path probes still fails.
 t_randomize_member_select requires guard binding and candidate selection
 at lines 40 and 44 before the end-to-end effect can be measured.
+
+## QUAL-152
+
+One gain, t_randomize_member_select. The focused 20 generation failures
+now start at 17 unsupported inline predicates, one scope call and two
+backend rejections. These are first diagnostics. Related but distinct
+next steps include caller-field fallback in t_randomize_from_randomized_class
+(line 19, method scope, medium), child-domain projection in
+t_constraint_global_nested_member (line 34, sized literal, high) and
+arrays of object handles in t_constraint_foreach_classref (line 49,
+joint transaction with alias handling, high). No closure assigned.

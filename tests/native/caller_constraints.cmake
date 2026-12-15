@@ -228,3 +228,84 @@ reject_graph(siblings "" "rand Leaf second;" "RAND_CHILD_GRAPH")
 reject_graph(recursive "rand Leaf next_child;" "" "RAND_CHILD_GRAPH")
 reject_graph(hook "function void post_randomize(); endfunction" "" "RAND_CHILD_GRAPH")
 reject_graph(handle_scalar "" "constraint bad { child==1; }" "VSIM_UNSUPPORTED")
+
+# QUAL-152. Independently enumerate feasibility, then challenge both arms.
+file(WRITE "${root}/guarded.sv" [=[
+class Pair;
+  rand logic [31:0] value;
+  rand int sel;
+  int want=3;
+  constraint bounds { sel inside {[0:2]}; value inside {[0:4]}; }
+endclass
+module t;
+  Pair p;
+  int want, s, v, mode, ok, feasible, checked, hit, miss, other;
+  initial begin
+    p=new;
+    checked=0;
+    // Exhaust all legal old states, both rand_mode flags, and one
+    // impossible pin. A movable selector can always disable the pin.
+    for (s=0;s<3;s++)
+      for (v=0;v<5;v++)
+        for (want=0;want<6;want++)
+          for (mode=0;mode<4;mode++) begin
+            p.sel=s;
+            p.value=v;
+            p.sel.rand_mode(mode[0]);
+            p.value.rand_mode(mode[1]);
+            feasible=((mode & 1)!=0 || s!=1 || ((mode & 2)!=0 ? want<5 : v==want)) ? 1 : 0;
+            ok=p.randomize() with { if (p.sel==1) p.value==local::want; };
+            if (ok!=feasible) $stop;
+            if (ok==0 && (p.sel!=s || p.value!=v)) $stop;
+            if ((mode & 1)==0 && p.sel!=s) $stop;
+            if ((mode & 2)==0 && p.value!=v) $stop;
+            if (p.sel<0 || p.sel>2 || p.value>4) $stop;
+            if (ok!=0 && p.sel==1 && p.value!=want) $stop;
+            checked++;
+          end
+    if (checked!=360) $stop;
+    p.sel.rand_mode(1);
+    p.value.rand_mode(1);
+    want=2;
+    hit=0;
+    miss=0;
+    other=0;
+    repeat (128) begin
+      p.sel=0;
+      if (p.randomize() with { if (p.sel==1) p.value==want; } == 0) $stop;
+      if (p.sel==1) begin
+        if (p.value!=3) $stop;
+        hit++;
+      end else begin
+        if (p.value!=3) other++;
+        miss++;
+      end
+    end
+    if (hit==0 || miss==0 || other==0) $stop;
+    p.value=4;
+    p.value.rand_mode(0);
+    if (p.randomize() with { if (want==3) value==2; } != 0) $stop;
+    if (p.value!=4) $stop;
+    p.want=1;
+    if (p.randomize() with { if (want==3) value==2; } == 0) $stop;
+    if (p.value!=4 || want!=2 || p.want!=1) $stop;
+    $display("guard cases checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/guarded"
+  "${root}/guarded.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "guarded build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/guarded/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "guard cases checked\n")
+  message(FATAL_ERROR "guarded trace ${rc} [${out}]")
+endif()
+reject_path(guard_foreign "int sel;" "if (b.sel==1) x==3" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject_path(guard_self "" "if (x==1) x==3" "RAND_GUARD_DOMAIN")
+reject_path(guard_unknown "" "if (missing==1) x==3" "RAND_GUARD_DOMAIN")
+reject_path(guard_else "int sel;" "if (sel==1) x==3; else x==4" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject_path(guard_width "rand bit [2:0] sel;" "if (sel==1) x==3" "RAND_GUARD_DOMAIN")

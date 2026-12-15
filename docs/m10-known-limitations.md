@@ -685,3 +685,12 @@ site. No claim of correct null semantics or random stream rollback.
 Exclude inheritance, callbacks, more than one active child, cross-object
 predicates and random arrays in this path. Conditional member predicates
 still block the upstream driver at this checkpoint.
+
+## QUAL-152
+
+Supports one if without else, decimal selector comparison, distinct
+32-bit scalar selector and target, and equality to a supported int input
+or literal. Reject dependent arrays, self guards, unsupported widths,
+distributions and solve order combinations. No probability distribution
+claim. C# and Rust coverage stops at packed graph reload. The simulator
+tests used the C++ frontend in two-state compatibility mode.

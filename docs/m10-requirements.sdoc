@@ -2026,3 +2026,17 @@ graphs and numeric predicates on handles shall fail before model emission.
 Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc through
 tests/native/caller_constraints.cmake and verification/m10/active-child.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-152
+STATUS: Draft
+TITLE: Candidate-dependent inline equalities
+STATEMENT: >>>
+For VFE-M10-INTERVAL-008 with independent 32-bit integral fields,
+evaluate the selector on the proposed value or frozen state. Exclude
+an impossible triggering selector from the draw. Preserve unguarded
+domains on the false arm and both objects on solve failure. Distinguish
+the receiver's int field from an explicit local:: module int input.
+Trace cpp_codegen_random.inc to tests/native/caller_constraints.cmake
+and verification/m10/guarded-members.json.
+<<<

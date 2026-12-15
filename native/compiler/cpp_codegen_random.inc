@@ -335,10 +335,11 @@
         auto attrs=lst(block,"Attributes");
         // Declaration-bound local:: module references are captured at the
         // call. A bare name is intentionally resolved later on the receiver.
-        if (attrs.size()==1 && attrs.front()->name()=="vfe.hard_intervals.7") {
+        if (attrs.size()==1 && (attrs.front()->name()=="vfe.hard_intervals.7" ||
+                                attrs.front()->name()=="vfe.hard_intervals.8")) {
             auto items=lst(block,"Constraint_items");
-            if (items.size()!=1 || !items.front()) return false;
-            auto pair=lst(items.front(),"Operands");
+            if (items.size()!=(attrs.front()->name()=="vfe.hard_intervals.8" ? 2u : 1u) || !items.back()) return false;
+            auto pair=lst(items.back(),"Operands");
             if (pair.size()!=2 || !pair[1]) return false;
             auto* rhs=pair[1];
             if (rhs->object_type()!=OT::RefObj || !ref1(rhs,"Actual_group")) return true;
@@ -406,7 +407,8 @@
             return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
                                         tag=="vfe.dist.3", tag=="vfe.dist.4");
         }
-        const bool relation=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.7";
+        const bool guarded=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.8";
+        const bool relation=guarded || (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.7");
         if (attrs.size() != 1 || (!relation && attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
@@ -415,8 +417,12 @@
                                   !(inputs && attrs[0]->name()=="vfe.hard_intervals.6")) ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
         const bool labels=attrs[0]->name()=="vfe.hard_intervals.5" || attrs[0]->name()=="vfe.hard_intervals.6";
-        for (auto* op : lst(block, "Constraint_items")) {
-            if (op->object_type() != OT::Operation) return false;
+        auto items=lst(block,"Constraint_items");
+        // Guarded selectors are solved separately from unconditional restrictions.
+        if (guarded && items.size()!=2) return false;
+        for (auto* op : guarded ? items.subspan(1) : items) {
+            if (!op || op->object_type()!=OT::Operation ||
+                (guarded && op->get_field_int("VpiOpType")!=V::VpiEqOp)) return false;
             auto operands = lst(op, "Operands");
             if (operands.size() < 2) return false;
             const bool inside = op->get_field_int("VpiOpType") == V::VpiInsideOp;
@@ -429,6 +435,12 @@
                 if (!field) return false;
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
+                if (guarded && operands[1]->object_type()==OT::Constant) {
+                    auto pin=interval_bound(operands[1]);
+                    if (!pin) return false;
+                    domains.captures[field].push_back(std::to_string(*pin)+"LL");
+                    continue;
+                }
                 if (relation && operands[1]->object_type()==OT::RefObj) {
                     auto* rhs=operands[1];
                     if (op->get_field_int("VpiOpType")!=V::VpiEqOp || field->w!=32 ||
@@ -836,6 +848,63 @@
     // Compile one virtual draw per call site. The static receiver controls
     // name visibility. Each possible dynamic class contributes its own
     // inherited hard bounds, with no mutation of the ordinary draw plan.
+    // Contract .8 represents (selector == k) -> (target == pin).
+    // Remove k only when the pin is impossible, then sample the target
+    // from its original domain on the false arm. The ordinary scalar
+    // pipeline checks frozen fields and both candidates before publishing.
+    bool guarded_candidates(Node* block, Cls* scope, Cls* dynamic, Domains& domains, std::string& code) {
+        auto items=lst(block,"Constraint_items");
+        if (items.size()!=2 || !items[0] || items[0]->object_type()!=OT::Operation ||
+            items[0]->get_field_int("VpiOpType")!=V::VpiEqOp || domains.captures.size()!=1 ||
+            !domains.solve_order.empty() || !domains.arrays.empty() || !domains.wide.empty() ||
+            domains.distributed || domains.dist_array) return false;
+        auto test=lst(items[0],"Operands");
+        if (test.size()!=2) return false;
+        auto* sel=scope->find_field(object_relation_field(test[0],domains.invocation,scope));
+        auto k=interval_bound(test[1]);
+        auto* target=domains.captures.begin()->first;
+        if (!k || !sel || sel==target || sel->static_prop || sel->vkind || sel->w!=32 ||
+            !sel->node || !integral_leaf(sel->node) || dynamic->find_field(sel->sv_name)!=sel ||
+            target->w!=32 || !integral_leaf(target->node) || domains.captures.at(target).size()!=1)
+            return false;
+        const auto kind=sel->node->get_field_int("VpiRandType");
+        if (kind!=1 && kind!=2) return false;
+        const auto trigger=std::to_string(*k)+"LL";
+        const auto pin=domains.captures.at(target).front();
+        const auto values=allowed_intervals(domains.scalars.at(target));
+        if (values.empty()) { code="      return false;\n"; return true; }
+        auto old=[](Sig* f) {
+            return f->sgn ? "vsim_sext("+f->cpp+",32)" : "static_cast<int64_t>("+f->cpp+")";
+        };
+        const auto enable="_rand_enabled_"+target->cpp;
+        code="      const bool _can_pin = "+contains_value(values,pin)+
+             " && ("+enable+" || "+old(target)+" == "+pin+");\n";
+        std::string actual=old(sel);
+        if (kind==2) {
+            auto domain=domains.scalars.try_emplace(sel,integral_domain(32,sel->sgn)).first->second;
+            const auto all=allowed_intervals(domain);
+            if (all.empty()) { code="      return false;\n"; return true; }
+            RandSet rest;
+            for (const auto& [lo,hi]:all) {
+                if (lo<*k) rest.emplace_back(lo,std::min(hi,*k-1));
+                if (hi>*k) rest.emplace_back(std::max(lo,*k+1),hi);
+            }
+            if (rest.empty()) code+="      if (!_can_pin) return false;\n";
+            auto draw=sequence_draw(all);
+            if (!rest.empty()) draw="(_can_pin ? "+draw+" : "+sequence_draw(rest)+")";
+            code+="      const int64_t _selector = _rand_enabled_"+sel->cpp+" ? "+draw+" : "+old(sel)+";\n";
+            domains.captures[sel]={"_selector"};
+            actual="_next_"+sel->cpp;
+        } else code+="      const int64_t _selector = "+old(sel)+";\n";
+        code+="      if (_selector == "+trigger+" && !_can_pin) return false;\n"
+              "      const int64_t _selected = _selector == "+trigger+" ? "+pin+" : ("+
+              enable+" ? "+sequence_draw(values)+" : "+old(target)+");\n";
+        domains.captures[target]={"_selected"};
+        domains.literal_checks+="      if ("+actual+" == "+trigger+" && _next_"+target->cpp+
+                                " != "+pin+") return false;\n";
+        return true;
+    }
+
     std::unordered_map<Cls*, std::string> inline_draws_;
     std::unordered_map<Cls*, std::unordered_map<Node*, std::string>> inline_methods_;
     size_t inline_serial_ = 0;
@@ -868,10 +937,16 @@
                 unsupported(call, "inline constraint requires visible nonstatic rand integral fields up to 32 bits");
                 return "0ULL";
             }
+            std::string preamble;
+            if (lst(block,"Attributes").front()->name()=="vfe.hard_intervals.8" &&
+                !guarded_candidates(block,type,dynamic,domains,preamble)) {
+                unsupported(call,"RAND_GUARD_DOMAIN: expected independent 32-bit selector and target");
+                return "0ULL";
+            }
             inline_draws_[dynamic] += "    virtual int " + method + "(" + inputs.parameters + ")" +
                 (dynamic == type ? "" : " override") + " {\n"
                 "      m_pre_randomize();\n"
-                "      const bool solved = [&]() -> bool {\n" + interval_draw(dynamic, domains) +
+                "      const bool solved = [&]() -> bool {\n" + preamble + interval_draw(dynamic, domains) +
                 "      }();\n"
                 "      if (!solved) return 0;\n"
                 "      m_post_randomize();\n"

@@ -1053,3 +1053,12 @@ Frontend 9b1936a unchanged. Six of seven path probes now pass. The
 same 41 pinned drivers gave 20 simulated successes, 21 generation
 failures and zero changes. BD remains the latest reconciled full gate.
 See active-child.json for hashes, mutations and reference disagreement.
+
+## QUAL-152, December 15
+
+Both sides of t_randomize_member_select now execute. Seven object probes
+and 21/41 original drivers passed with no losses. Frontend 56698d6.
+See guarded-members.json for fingerprints and branch observations.
+Receiver checkpoint cc8cde4 / 9b1936a passed Release 56/56.
+BD remains the last reconciled full gate, 1090 framework successes
+including 1032 simulations, 1147 failures and one skip out of 2238.

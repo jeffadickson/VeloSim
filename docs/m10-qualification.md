@@ -2631,3 +2631,28 @@ call in separate generated headers were both caught. LLVM 19 measured
 70.37% lines and 51.52% branches of cpp_codegen_random.inc, 25.07% and
 15.02% of cpp_codegen_sequence_random.inc in the focused generator run.
 No new frontend changes or independent four-state result.
+
+## QUAL-152, candidate-dependent member predicates
+
+[guarded-members.json](../verification/m10/guarded-members.json) pairs
+the tested sources with frontend 56698d6. Replay the QUAL-151 native
+test using the same CMake invocation. Run the recorded Verilator 5.050
+command from the generated guarded.sv directory. The initial reference
+fixture triggered width warnings. Explicit rand_mode bits, comparisons
+and integer truth values resolved them. Both tools passed the corrected
+fixture, including the expected unsatisfiable outcomes. The oracle checks
+3 selectors × 5 old values × 6 requests × 4 mode combinations, both
+arms over 128 more draws, and two state guards. Five negative builds
+rejected invalid or unsupported inputs. Generated header mutations that
+used the previous selector, substituted receiver input and always pinned
+the target stopped at lines 25, 30 and 25 respectively.
+
+The original 41 Python drivers were replayed with the previous adapter
+and two workers. For the gain use velosim_reach.py from test_regress
+with a fresh external destination and an ID file containing
+t_randomize_member_select. From its probe directory, use
+`llvm-cov-19 show probe -instr-profile=run.profdata -show-branches=count`.
+The receiver and caller pin expressions were selected 33/120 and 40/120
+times. The six diagnostic guards each executed 120 times. Output matched.
+Focused compiler coverage of cpp_codegen_random.inc reached 72.56% lines
+and 53.09% branches. The paired frontend log records separate coverage.
