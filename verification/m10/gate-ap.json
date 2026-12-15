@@ -1,0 +1,195 @@
+{
+  "identicalIdsAndHashes": 2238,
+  "qualified": 0,
+  "beforeSimulated": 1006,
+  "afterSimulated": 1008,
+  "newSimulations": 2,
+  "lostSimulations": 0,
+  "phaseLimits": {
+    "generate": [
+      300
+    ],
+    "native": [
+      900
+    ],
+    "simulate": [
+      120
+    ]
+  },
+  "transitions": [
+    [
+      "driver-failure",
+      "driver-failure",
+      88
+    ],
+    [
+      "driver-ok-golden",
+      "driver-ok-golden",
+      36
+    ],
+    [
+      "driver-ok-negative",
+      "driver-ok-negative",
+      3
+    ],
+    [
+      "driver-ok-other",
+      "driver-ok-other",
+      967
+    ],
+    [
+      "expectation-or-driver-failure",
+      "expectation-or-driver-failure",
+      29
+    ],
+    [
+      "generate-failure",
+      "driver-ok-other",
+      2
+    ],
+    [
+      "generate-failure",
+      "generate-failure",
+      632
+    ],
+    [
+      "native-failure",
+      "native-failure",
+      10
+    ],
+    [
+      "no-simulation",
+      "no-simulation",
+      58
+    ],
+    [
+      "simulate-failure",
+      "simulate-failure",
+      206
+    ],
+    [
+      "skip",
+      "skip",
+      1
+    ],
+    [
+      "unsupported-failure",
+      "unsupported-failure",
+      206
+    ]
+  ],
+  "changes": [
+    {
+      "id": "t_randomize_queue_wide",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_randomize_unpacked_wide",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    }
+  ],
+  "baseline": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1064,
+      "simulated": 1313,
+      "counts": {
+        "driver-failure": 88,
+        "driver-ok-golden": 36,
+        "driver-ok-negative": 3,
+        "driver-ok-other": 967,
+        "expectation-or-driver-failure": 29,
+        "generate-failure": 634,
+        "native-failure": 10,
+        "no-simulation": 58,
+        "simulate-failure": 206,
+        "skip": 1,
+        "unsupported-failure": 206
+      },
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+        "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+        "velosim_cc": "3c125982cf76e4c171f3d4e09f623c59b38a46f17c4536bbb6dbeccf0ab76619",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+      }
+    },
+    "ledger": "a69360ba5d267903106891503580e47175146da4b89dffa7cea4fa24143d86dc",
+    "name": "AO",
+    "velosim": "a53ae81d3a27ff3c4196edccc0208e892c14ae85",
+    "frontend": "fc53a366e53c4bc4dd62177c587969a9f81b7493",
+    "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+    "platform": "Ubuntu-24.04 clang++-19 Release -O3 two-state Verilator compatibility",
+    "workers": 3,
+    "outerSeconds": 86400,
+    "started": "Tue Dec 15 01:58:55 UTC 2026",
+    "ended": "Tue Dec 15 03:21:32 UTC 2026",
+    "exit": 10,
+    "failed": 1173,
+    "skipped": 1,
+    "retriesCredited": 0
+  },
+  "current": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1066,
+      "simulated": 1315,
+      "counts": {
+        "driver-failure": 88,
+        "driver-ok-golden": 36,
+        "driver-ok-negative": 3,
+        "driver-ok-other": 969,
+        "expectation-or-driver-failure": 29,
+        "generate-failure": 632,
+        "native-failure": 10,
+        "no-simulation": 58,
+        "simulate-failure": 206,
+        "skip": 1,
+        "unsupported-failure": 206
+      },
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+        "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+        "velosim_cc": "302bae643db9cec3272d5b11781f58223a435eca9e0442fb12b6284c37529ba6",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+      }
+    },
+    "ledger": "e047e09ca9591c64e162f18898c7e216d55bcea55148aa79981bc48e7f84741e",
+    "name": "AP",
+    "velosim": "080201d3bb2a4fcfee6a5a7b85591454976fc30c",
+    "frontend": "3ec77bb5b5a23073efdc7c7d3d8248ca2b0eabff",
+    "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+    "platform": "Ubuntu-24.04 clang++-19 Release -O3 two-state Verilator compatibility",
+    "workers": 3,
+    "outerSeconds": 86400,
+    "started": "Tue Dec 15 04:16:14 UTC 2026",
+    "ended": "Tue Dec 15 05:49:38 UTC 2026",
+    "exit": 10,
+    "failed": 1171,
+    "skipped": 1,
+    "retriesCredited": 0
+  },
+  "review": {
+    "matchingWideProbes": [
+      "t_randomize_queue_wide",
+      "t_randomize_unpacked_wide"
+    ],
+    "evidence": "wide-random.json",
+    "correctedRealPattern": "4f78e1391d30e9b1a15ac0157cdf489e308362380fbdb14b5e990dbf1da2bef8",
+    "realEvidence": "real-elements.json",
+    "note": "Both real conversions match the corrected focused header. No additional driver gain. Retain historical delayed checks and t_math_cv_bitop exclusions.",
+    "flakiness": null,
+    "independentSemanticTotal": null
+  }
+}

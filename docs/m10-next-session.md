@@ -10,27 +10,17 @@ real159/velosim_cc (historical AO) and build166/build/bin/velosim_cc
 separate from the active AP gate. The typed generator and independent
 constraint evaluator in RED-003 remain future work.
 
-## After AO, December 15 UTC
+## AP reconciled, December 15 UTC
 
-Check Ubuntu-24.04 /tmp/m10dev1212/build166 first. VeloSim 080201d,
-frontend 3ec77bb. The fresh Clang 19 Ninja Release build passed 59/59
-steps. The compiler SHA256 is
-302bae643db9cec3272d5b11781f58223a435eca9e0442fb12b6284c37529ba6.
-CTest passed 50/50 in 915.69 seconds (ct.exit 0). Session 27106 started
-python2238ap at 04:16:14 UTC on December 15. Do not duplicate.
-The subsequent compiler_dist CTest is separate from those 50 tests.
-Post-AP dist171 emits draw_dist from the typed vfe.dist.1 contract
-with frontend b3c332a. This is newer than AP. See scalar-dist.json,
-dist171run (25 retained), dist171fail (three simulated and 46 rejected)
-and dist171/reach (16/16 guards observed). Issue 43 tracks C# and Rust.
-Next tackle foreach weighted draws on fixed arrays and signed ranges.
-Preserve the distinction between no_mass and an invalid distribution.
-Build fresh Release and run the full CTest suite before the next gate.
-Check live jobs, started, campaign.log, ended, exit and summary.json.
-For exit 0 or 10 the job runs velosim_results.py once and compares
-both ledgers from diag162/test_regress into diag162/ao-ap.json.
-Keep AO immutable. Verify headers, original output and all losses
-before reporting a fresh total. Recheck t_real_out_of_bounds explicitly.
+AP at 080201d and frontend 3ec77bb completed in 93m23s. All 50 CTests
+passed on this pair. See gate-ap.json. The two new simulated successes
+match wide-random.json. No losses. The t_real_out_of_bounds header
+matches real160run and both real conversions are typed. Retain the
+historical delayed and math exclusions. Use Ubuntu /tmp/m10dev1212
+python2238ap as the next comparison baseline. Never regenerate ledgers.
+Post-AP 11dd965 with frontend b3c332a adds scalar dist. See
+scalar-dist.json for 16/16 guard conditions observed on the new gain.
+Issue 43 tracks C# and Rust parity. Rebuild before a new full run.
 
 Randomization diagnostics 4aadeb3 split the 49 into 42 opaque blocks,
 six array shape errors and one typed domain rejection. See

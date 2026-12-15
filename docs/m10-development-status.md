@@ -1,5 +1,15 @@
 # M10 checkpoint
 
+## Gate AP, December 15 UTC
+
+[AO to AP](../verification/m10/gate-ap.json) reconciled all 2,238
+driver IDs and hashes. 1,066 framework successes include 1,008 simulated
+successes and 58 without simulation. 1,171 failures and one skip remain.
+Both wide random array gains match the focused headers and transcripts.
+No lost successes or retry credit. The real array pattern now matches
+the corrected nonzero control build. Preserve earlier exclusions.
+The scalar dist feature at 11dd965 is newer than this run.
+
 ## Gate AO, December 15 UTC
 
 [Same-inventory comparison](../verification/m10/gate-ao.json) covers
