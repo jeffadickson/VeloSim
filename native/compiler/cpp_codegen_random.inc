@@ -276,6 +276,49 @@
         return true;
     }
 
+    // Enum comparisons use declaration identity. An equal numeric constant
+    // in a different enum is not evidence that a label belongs to this field.
+    static Node* enum_type(Sig* field) {
+        if (!field || field->node->object_type()!=OT::EnumVar || !field->w || field->w>32) return nullptr;
+        auto* type = unwrap_ts(ref1(field->node, "Typespec"));
+        return type && type->object_type()==OT::EnumTypespec ? type : nullptr;
+    }
+
+    static std::optional<int64_t> enum_number(Node* label, Sig* field) {
+        if (!label || label->object_type()!=OT::EnumConst || label->get_field_int("VpiSize")!=field->w)
+            return std::nullopt;
+        const auto text=label->get_field_string("VpiValue");
+        if (!text.starts_with("UINT:") && !text.starts_with("INT:")) return std::nullopt;
+        const auto end=text.data()+text.size();
+        int64_t value=0;
+        const auto parsed=std::from_chars(text.data()+(text.front()=='U'?5:4),end,value);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end) return std::nullopt;
+        const int64_t span=int64_t{1}<<field->w;
+        if (value>=span || value < (field->sgn ? -span/2 : 0)) return std::nullopt;
+        return field->sgn && value>=span/2 ? value-span : value;
+    }
+
+    static bool enum_relation(Node* rhs, int64_t op, Sig* field, Cls* dynamic, RandDomain& d) {
+        auto* type=enum_type(field);
+        auto* label=ref1(rhs,"Actual_group");
+        uint64_t parameter=0;
+        if (!type || !label || label->name()!=rhs->name() || dynamic->find_field(rhs->name()) ||
+            dynamic->find_arr_field(rhs->name()) || dynamic->find_param(rhs->name(),parameter)) return false;
+        auto members=lst(type,"Enum_consts");
+        if (std::find(members.begin(),members.end(),label)==members.end()) return false;
+        const auto value=enum_number(label,field);
+        if (!value || (op!=V::VpiEqOp && op!=V::VpiNeqOp)) return false;
+        if (op==V::VpiEqOp) d.memberships.push_back({{*value,*value}});
+        else {
+            RandSet rest;
+            if (d.lo<*value) rest.emplace_back(d.lo,*value-1);
+            if (d.hi>*value) rest.emplace_back(*value+1,d.hi);
+            d.memberships.push_back(std::move(rest));
+        }
+        d.comparisons.push_back(std::string(op==V::VpiEqOp ? "==" : "!=")+std::to_string(*value)+"LL");
+        return true;
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
@@ -287,8 +330,10 @@
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
-                                  attrs[0]->name() != "vfe.hard_intervals.4") ||
+                                  attrs[0]->name() != "vfe.hard_intervals.4" &&
+                                  attrs[0]->name() != "vfe.hard_intervals.5") ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
+        const bool labels=attrs[0]->name()=="vfe.hard_intervals.5";
         for (auto* op : lst(block, "Constraint_items")) {
             if (op->object_type() != OT::Operation) return false;
             auto operands = lst(op, "Operands");
@@ -301,12 +346,17 @@
                 if (!field) return false;
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
-                if (!inside && attrs[0]->name()=="vfe.hard_intervals.4") {
+                if (labels && !inside && operands[1]->object_type()==OT::RefObj) {
+                    if (operands.size()!=2 || !enum_relation(operands[1],op->get_field_int("VpiOpType"),
+                                                             field,dynamic,*target)) return false;
+                    continue;
+                }
+                if (!inside && (labels || attrs[0]->name()=="vfe.hard_intervals.4")) {
                     if (operands.size()!=2 || !sized_comparison(operands[1],op->get_field_int("VpiOpType"),
                                                                field,*target,domains)) return false;
                     continue;
                 }
-            } else if ((attrs[0]->name()=="vfe.hard_intervals.3" || attrs[0]->name()=="vfe.hard_intervals.4") &&
+            } else if ((labels || attrs[0]->name()=="vfe.hard_intervals.3" || attrs[0]->name()=="vfe.hard_intervals.4") &&
                        operands[0]->object_type()==OT::SysFuncCall &&
                        array_term(op, scope, dynamic, domains, target, hex_width)) {
                 domains.array_terms = true;
@@ -367,7 +417,23 @@
         };
         for (auto* c = dynamic; c; c = c->base) {
             for (auto* v : lst(c->node, "Variables")) {
-                if (v->object_type()!=OT::ArrayVar || v->get_field_int("VpiRandType")!=2) continue;
+                if (v->get_field_int("VpiRandType")!=2) continue;
+                if (v->object_type()==OT::EnumVar) {
+                    auto* f=c->find_field(v->name());
+                    auto* type=enum_type(f);
+                    if (!type || f->node!=v || lst(type,"Enum_consts").empty())
+                        return reject(v,"RAND_ENUM_TYPE");
+                    auto& values=domains.enum_values[f];
+                    std::set<int64_t> unique;
+                    for (auto* label : lst(type,"Enum_consts")) {
+                        const auto value=enum_number(label,f);
+                        if (!value || !unique.insert(*value).second) return reject(v,"RAND_ENUM_VALUE");
+                        values.emplace_back(*value,*value);
+                    }
+                    domains.scalars.try_emplace(f,integral_domain(f->w,f->sgn));
+                    continue;
+                }
+                if (v->object_type()!=OT::ArrayVar) continue;
                 auto* a = c->find_arr_field(v->name());
                 if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a)
                     return reject(v, "RAND_ARRAY_SHAPE");
@@ -449,11 +515,26 @@
                               lit(maskv(f->w)) + ") : " + f->cpp + ";\n";
             } else {
                 const auto& d = it->second;
-                const auto allowed = allowed_intervals(d);
-                if (allowed.empty()) return "      return false;\n";
+                const auto frozen_values = allowed_intervals(d);
+                if (frozen_values.empty()) return "      return false;\n";
+                auto allowed = frozen_values;
+                if (auto entry=domains.enum_values.find(f); entry!=domains.enum_values.end()) {
+                    // Membership constrains draws only. A disabled variable
+                    // (including a default zero outside the enum) is state.
+                    const auto& values=entry->second;
+                    auto active=d;
+                    active.memberships.push_back(values);
+                    allowed=allowed_intervals(active);
+                    verify += "      if (" + enabled + " && !" + contains_value(values,temp) + ") return false;\n";
+                }
                 const auto old = d.signed_field ? "vsim_sext(" + f->cpp + ", " + std::to_string(f->w) + ")"
                                                 : "static_cast<int64_t>(" + f->cpp + ")";
-                check += "      if (!" + enabled + " && !" + contains_value(allowed, old) + ") return false;\n";
+                check += "      if (!" + enabled + " && !" + contains_value(frozen_values, old) + ") return false;\n";
+                if (allowed.empty()) {
+                    check += "      if (" + enabled + ") return false;\n";
+                    sample += "      const int64_t " + temp + " = " + old + ";\n";
+                    continue;
+                }
                 // A frozen array fixes the common scalar length even
                 // when the scalar itself remains enabled.
                 std::string fixed;
@@ -556,7 +637,8 @@
                 const auto field = c->field_map.find(v->name());
                 const auto t = v->object_type();
                 const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
-                    t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar;
+                    t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
+                    t == OT::EnumVar;
                 if (kind != 2 || !integral || field == c->field_map.end() || field->second->node != v ||
                     field->second->static_prop || field->second->w > 64 || !v->get_field_bool("VpiIsRandomized")) {
                     unsupported(call, "object randomization needs nonstatic rand integral fields up to 64 bits: " + v->name());

@@ -15,6 +15,7 @@
         Sig* length_field = nullptr;
         Sig* subscript = nullptr;
         RandSet indices;
+        RandSet enum_indices; // Only enabled index draws require a declared label.
         int64_t index_offset = 0;
         std::string reduction, location;
         std::vector<FoldPredicate> predicates;
@@ -67,6 +68,7 @@
         bool shared = false;
     };
     struct Domains {
+        std::map<Sig*,RandSet> enum_values; // Shared by scalar and sequence-owned draws.
         std::string literal_checks; // Postconditions for width-aware scalar relations.
         Sig* distributed = nullptr;
         Sig* dist_guard = nullptr;
@@ -560,6 +562,8 @@
                 auto bounds = d.scalars.try_emplace(idx,
                     integral_domain(idx->w,idx->node->get_field_bool("VpiSigned"))).first;
                 s.indices = allowed_intervals(bounds->second);
+                if (auto it=d.enum_values.find(idx); it!=d.enum_values.end())
+                    s.enum_indices=it->second;
                 if (s.indices.empty() || allowed_intervals(s.each).empty()) s.length.hi=-1;
                 else if (s.indices.front().first<0 || s.indices.back().second>2147483647-s.index_offset ||
                          (!a->akind && s.indices.back().second>=a->depth)) return false;
@@ -688,6 +692,13 @@
                   "        for (int64_t _k=0; _k<="+std::to_string(s.indices.back().second)+"; ++_k) {\n"
                   "          if ((!"+choose+" && "+idx+"!=static_cast<uint64_t>(_k)) || !"+
                   contains_value(s.indices,"_k")+") continue;\n";
+        // Filter before reservoir sampling, so holes never dilute the
+        // probability of a legal index or cause spurious solve failures.
+        if (!s.enum_indices.empty()) {
+            sample += "          if ("+choose+" && !"+contains_value(s.enum_indices,"_k")+") continue;\n";
+            verify += "        if ("+choose+" && !"+contains_value(s.enum_indices, "static_cast<int64_t>("+idx+")")+
+                      ") return false;\n";
+        }
         if (s.result) {
             const auto out = "_next_"+s.result->cpp, draw = "_rand_enabled_"+s.result->cpp;
             const auto frozen = a->esgn ? "vsim_sext("+out+", "+std::to_string(a->ew)+")" :

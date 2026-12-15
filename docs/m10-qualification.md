@@ -2402,3 +2402,27 @@ behavior separately. Both Verilator versions passed 13 event comparisons
 and WaveForge's original 11-event test. See the [evidence](../verification/m10/waveforge-verilator.json)
 for the 5.050 checkpoint batch, coverage scope and negative controls.
 The change affects instrumentation only and carries zero driver credit.
+
+## VSIM-M10-QUAL-139 / scalar enum randomization
+
+On frontend 2fcafb7, t_randomize_prepost.v:85 stopped at inline lowering.
+Without the inline call a reduced inherited enum probe still failed with
+unsupported field r. Updating only the elaborator exposed the same backend
+failure. A shadow probe then found a wrong draw of 1 for an outer A when
+the receiver declared localparam int A=2. The compiler now rejects that
+binding. The native enum test covers six rejection cases, a contradiction,
+frozen values, mixed signed and unsigned fields, and 128 seeded draws.
+Changing the generated singleton draw from -7 to 20 triggered line 31.
+The first implementation also admitted 0 and 2 as active indices for a
+two-bit enum with only 1 and 3 declared. The selection regression stopped
+at line 21. After sharing the enum domain across both samplers it passed
+64 draws, readback and a frozen default-zero check.
+
+[Focused evidence](../verification/m10/enum-constraints.json) pairs
+frontend a5c2365 with backend source hashes. Both StrictDoc exports passed.
+With a prepared build, run CTest with -R '^compiler_(enum|sized)_constraints$'.
+For driver replay use separate fresh copies of the pinned v5.050 adapter
+and the ordered IDs in each group. Verify driver hashes before comparing.
+Record full vlt_compile.log diagnostics since the driver error may include
+only the first of several. Guard reach is a separate diagnostic replay.
+No focused results are added to the 2,238-driver gate.

@@ -968,3 +968,15 @@ sized literal at line 142 to an enum at line 148. t_randomize_prepost
 requires named constant resolution. Distinguish object-visible names
 from local:: captures and from the std::randomize target list. Do not
 replace unknown names with a default or infer local scope from spelling.
+
+## After enum binding, December 15 UTC
+
+| Observed group | Evidence | Next action | Complexity |
+|---|---|---|---|
+| Scalar rand enum and inherited callbacks | t_randomize_prepost gained, nine controls retained | Check the next full gate for the same trace | Medium |
+| Opaque implication | t_constraint_implication_set resolves the label but c_expr at line 29 is opaque | Lower implication with both branches and verify the resulting predicate | High |
+| Remaining inline rejection | 30 of 41, including t_randomize_local_paramed | Separate lexical capture from object names and std::randomize target lists | High |
+| Object field rejection | 17 AZ logs with nonstatic rand integral diagnostics still fail, including t_randomize_subobj_enum | Distinguish subobject traversal, randc and static fields before selecting domains | High |
+
+These groups describe observed diagnostics. A driver may have multiple
+causes. No retry or additive gate credit.

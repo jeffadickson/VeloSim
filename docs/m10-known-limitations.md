@@ -599,3 +599,13 @@ are covered in two-state object randomization. This does not add sized
 range endpoints, symbolic operands, arithmetic constraint expressions,
 general std::randomize, or four-state solving. Re-elaborate older inputs.
 C# and Rust parity remains open in issue 52.
+
+## Enum operands
+
+Two-state scalar rand enums up to 32 bits only. Restrict named RHS
+operands to unqualified == and != with an unambiguous owner. Class-local
+labels exported as parameters can be conservatively rejected. Do not
+infer support for enum arrays, randc, four-state constraints, general
+constant expressions, local::, class specialization or compound implications.
+Some errors still use the generic unsupported inline constraint diagnostic.
+The C# and Rust lowering gap is [issue 53](https://github.com/jeffadickson/velosim-frontend/issues/53).

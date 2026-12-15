@@ -1,5 +1,22 @@
 # Continue M10
 
+## Scalar rand enum checkpoint, December 15 UTC
+
+Frontend a5c2365 and VSIM-M10-QUAL-139. See enum-constraints.json,
+Ubuntu-24.04 /tmp/m10dev1212/enum215, enum215run and enum215extra.
+[Issue 53](https://github.com/jeffadickson/velosim-frontend/issues/53)
+tracks C# and Rust. Check build214 for the paired Release build and
+ct.exit. Confirm BA exits with diag162/az-ba.json covering all 2,238
+before starting BB. Compare BA with typed208run for the base-reference
+gain. Compare BB with enum215run for t_randomize_prepost. Include the
+WaveForge changes in BB with tracing opt-in. Never overlap gates.
+
+Next group the remaining 30 inline rejections by caller versus receiver
+bindings and std::randomize target type. Trace local:: in
+t_randomize_local_paramed and inspect the opaque c_expr implication
+in t_constraint_implication_set. Retain all ten successful controls,
+including both prepost tests. Fail closed for shadowing.
+
 ## WaveForge integration, December 15 UTC
 
 Verilator 5.050 and 5.020 passed the seven-macro comparison after explicit

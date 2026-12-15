@@ -1847,3 +1847,18 @@ latencies as the two-state VeloSim example. Compare the four-state run
 separately with Icarus. Trace VSIM-M10-QUAL-137, examples/velosim_waveforge.svh
 and verification/m10/WaveForge.fsx to verification/m10/waveforge-verilator.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-139
+STATUS: Draft
+TITLE: Restrict scalar random enum draws to the declared value set
+STATEMENT: >>>
+For supported 1–32 bit scalar rand enums, intersect the declared values
+with enabled hard restrictions. Resolve labels by declaration identity,
+including across inherited fields. Reject ambiguous bindings and invalid
+domains. Check membership and user predicates before publishing enabled
+draws, including indices selected by the sequence sampler. Preserve disabled
+state and leave fields and post callbacks unchanged on unsatisfiable requests.
+Trace native/compiler/cpp_codegen_random.inc and cpp_codegen_sequence_random.inc
+to tests/native/enum_constraints.cmake and verification/m10/enum-constraints.json.
+<<<

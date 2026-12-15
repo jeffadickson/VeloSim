@@ -1,5 +1,14 @@
 # M10 checkpoint
 
+## Focused scalar enum checkpoint, December 15 UTC
+
+Frontend a5c2365 and the backend in this commit passed both directed
+constraint tests. The original 41-driver cohort advanced from 9 to 10
+simulations without losses. All 31 failures stopped at generation.
+Separate object-field controls remained 0/17. See enum-constraints.json.
+The last reconciled full gate remains AZ below. BA is running on older
+revisions. No new gate, flakiness or qualification claim from this subset.
+
 ## Gate AZ, December 15 UTC
 
 [AY to AZ](../verification/m10/gate-az.json) matched the previous ledger

@@ -874,3 +874,18 @@ Check the source operator against the candidate bit pattern separately
 from interval membership. Frozen fields retain their value. Existing
 pre/post dispatch and all-field commit rules remain in force. No solver
 dependency or rejection sampling is needed for this comparison family.
+
+## Scalar enum draws and binding
+
+VFE-M10-INTERVAL-005 adds a RefObj operand whose Actual_group points to
+an EnumConst in packed UHDM. The backend checks identity in the field's
+own Enum_typespec and checks receiver shadowing. An equally valued label
+from another type is insufficient. Reuse the existing scalar interval
+intersection and uniform rank selection on the declared sparse domain.
+Draw only enabled fields. A frozen enum can contain its default value
+even if it is outside the member set, but must satisfy enabled constraints.
+An array selection owns its index draw. It filters the reservoir against
+the same declaration set before counting candidates, preserving uniform
+selection among legal indices. Recheck enabled membership and predicates
+before publishing candidates.
+No solver dependency or change to the four-state engine.
