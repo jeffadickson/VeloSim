@@ -2345,3 +2345,16 @@ remain open.
 Stryker.NET 5.2 started on a separate Windows copy of Lowering.cs
 with the 63-test revision before joint grouping. This is partial
 scope. No score for the final revision is claimed.
+
+### Mutation follow-up
+
+The Windows Stryker run used one worker, the repository configuration
+with its mutate filter changed to **/Lowering.cs and the earlier
+63-test snapshot. 88 killed, 21 survived, 33 uncovered, 2 compile
+errors and 8 ignored on that file. Score 61.97%. Survivors exposed
+missing assertions on a one-count feature, conflicting stage evidence,
+exact argument preservation, example selection and the qualified flag.
+Added checks for those behaviors. The post-change Ubuntu .NET run
+passed 64/64. Coverlet Lowering 100% lines and branches, Groups 90.9%
+and 92.85%, Run 65.3% and 47.82%. Live process paths still need
+stronger unit coverage. No post-change mutation score is claimed.
