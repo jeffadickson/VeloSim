@@ -2426,3 +2426,23 @@ and the ordered IDs in each group. Verify driver hashes before comparing.
 Record full vlt_compile.log diagnostics since the driver error may include
 only the first of several. Guard reach is a separate diagnostic replay.
 No focused results are added to the 2,238-driver gate.
+
+## VSIM-M10-QUAL-140 / explicit caller inputs
+
+[Measured results](../verification/m10/caller-constraints.json) pair
+8074347 with the source hashes. Both StrictDoc exports passed. The
+upstream test failed twice at elaboration on build214 and at the same
+two sites with the new frontend linked to the old generator. With both
+changes each generated check ran 20 times. Verilator 5.050 with Z3 4.8.12
+also completed the unchanged SV source. Only the VeloSim guard sites
+were instrumented.
+
+Run CTest with -R '^compiler_(caller|enum|sized)_constraints$' after a
+paired build. The caller test exhausts 256 byte inputs against inherited
+bounds 3 through 200, checks signed captures, disabled fields and
+conflicting pins, then checks a valid solve on the same object. Four
+invalid calls must fail with a location and no generated header.
+Replacing the captured x candidate with zero triggered line 28.
+For driver replay select the 41 IDs in enum-constraints.json groups[0].
+Use a fresh v5.050 adapter with --velosim -j 1 and compare all ID hashes.
+Keep the separate reach replay and reference run outside the gate.

@@ -68,6 +68,8 @@
         bool shared = false;
     };
     struct Domains {
+        // Each equality pins a field to a caller value for this invocation.
+        std::unordered_map<Sig*,std::vector<std::string>> captures;
         std::map<Sig*,RandSet> enum_values; // Shared by scalar and sequence-owned draws.
         std::string literal_checks; // Postconditions for width-aware scalar relations.
         Sig* distributed = nullptr;

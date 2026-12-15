@@ -1,5 +1,24 @@
 # Continue M10
 
+## Caller inputs, December 15 UTC
+
+BA reconciled in ffdd12a. BB uses 9d3c8a7 and a5c2365 after 54/54
+Release CTests. Check Ubuntu-24.04 /tmp/m10dev1212/python2238bb and
+diag162/ba-bb.json before any further gate. BB started at 17:27 UTC.
+Compare t_randomize_prepost with enum215run and gate-ba.json.
+
+The next build218 pairs the caller backend with frontend 8074347.
+Check build.log, ct.log and ct.exit before scheduling python2238bc.
+Do not overlap full campaigns. Compare t_randomize_local_paramed with
+capture217run and caller-constraints.json. VFE-M10-INTERVAL-006 and
+VSIM-M10-QUAL-140 cover explicit input capture. [Issue 54](https://github.com/jeffadickson/velosim-frontend/issues/54)
+tracks other ports. Reuse all 11 positive controls. Of 30 generation
+failures, 29 still reject inline constraints. Next trace std::randomize
+targets from ScopedName through writable storage and checked atomic
+assignment. Start with t_randomize_inside_cond, then dynamic membership
+in t_randomize_std_inside_queue. Preserve success and failure assertion
+arms, reject unsupported lvalues and verify target data independently.
+
 ## Scalar rand enum checkpoint, December 15 UTC
 
 Frontend a5c2365 and VSIM-M10-QUAL-139. See enum-constraints.json,

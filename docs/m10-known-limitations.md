@@ -609,3 +609,13 @@ infer support for enum arrays, randc, four-state constraints, general
 constant expressions, local::, class specialization or compound implications.
 Some errors still use the generic unsupported inline constraint diagnostic.
 The C# and Rust lowering gap is [issue 53](https://github.com/jeffadickson/velosim-frontend/issues/53).
+
+## Explicit local:: inputs
+
+Only same-width equality to a supported 1–32 bit integral input formal
+in an inline object constraint was exercised. No claim for broader
+specializations, ref/output arguments, function results, global or class
+state, implicit capture, selectors, inequalities, local:: on the left,
+or a solve combining captures and array domains. C# and Rust still need
+[issue 54](https://github.com/jeffadickson/velosim-frontend/issues/54).
+The supported path requires single-thread two-state compatibility mode.

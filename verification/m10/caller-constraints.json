@@ -1,0 +1,299 @@
+{
+  "requirement": "VSIM-M10-QUAL-140",
+  "frontend_requirement": "VFE-M10-INTERVAL-006",
+  "date_utc": "2026-12-15",
+  "qualified": false,
+  "eligible": 2238,
+  "tag": "v5.050",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "base": "ffdd12a14d717f44455d502b6140fc405d4e09c3",
+  "frontend": "8074347c313644a787152a2b8bfc53bfc0344f5e",
+  "mode": "two-state --verilator-compat",
+  "platform": "Ubuntu-24.04 WSL clang++ 19.1.1",
+  "sha256": {
+    "velosim_cc": "c47a026808fda7fc473b4c3c90b7ca908e38f8e04a537f90536b976f5ec52aa3",
+    "elaborator": "5ff393f9812fefb00c7bfb630aee4cdcc909f2c905f4e651dc34c396c88ade8e",
+    "backend": "c3bb96e4229efe0fdf804f28c2aa3b23c466a16e90ceeae31533666352d6b617",
+    "sequence": "4376c5079295210ad2df6252e9fd1dd1b13b0a2f62ecd8f4f3f9bd527a0d1b6f",
+    "test": "012f0953b2f48561e06af265726493ed34504173cc847538ade74a23bb410594",
+    "probe": "41fdf1d3ea7ba8fb072272bcaa4ae54afcc822a60ee4f62a9b9db8e8789323ed"
+  },
+  "configuration": "clang++-19 -O0 -fprofile-instr-generate -fcoverage-mapping on elaborator and code generator, build214 Release frontend library and compiler main. Generated driver model -O3 -fvectorize -fslp-vectorize.",
+  "commands": [
+    "cmake -DCC_MODEL=\"$PWD/velosim_cc\" -DOUT=\"$PWD/caller\" -P caller_constraints.cmake",
+    "cmake -DCC_MODEL=\"$PWD/velosim_cc\" -DOUT=\"$PWD/enum\" -P enum_constraints.cmake",
+    "cmake -DCC_MODEL=\"$PWD/velosim_cc\" -DOUT=\"$PWD/sized\" -P sized_constraints.cmake",
+    "python3 -u velosim_driver.py --velosim -j 1 t/<id>.py ...",
+    "python3 velosim_reach.py <replay> <ids>",
+    "llvm-profdata-19 merge -sparse r-*.profraw -o group.dat",
+    "llvm-cov-19 report ./velosim_cc -instr-profile=group.dat ../capture216/cpp_codegen_random.inc ../capture216/cpp_codegen_sequence_random.inc"
+  ],
+  "before": "build214 rejected local:: at t_randomize_local_paramed.v:32 and :44 during elaboration. New frontend alone rejected both during old codegen. First capture implementation admitted non-ANSI and extern fixed array inputs, now rejected at source.",
+  "directed": {
+    "seed": 2238,
+    "inputs": 256,
+    "rejections": 4,
+    "caller_constraints": "pass",
+    "enum_constraints": "pass",
+    "sized_constraints": "pass",
+    "mutant": "replace vsim_sext(_input_0, 32) by 0LL in all four generated _next_f_x candidate definitions. clang++-19 -std=c++20 -O0 -pthread Vt__main.cpp -o altered, exit 1 at caller.sv:28",
+    "warnings": "two -Winconsistent-missing-override on mutant rebuild"
+  },
+  "coveragePercent": {
+    "scope": "caller, enum, sized constraints and 41 drivers, 55 profiles",
+    "cpp_codegen_random.inc": {
+      "branches": 51.19,
+      "lines": 70.73
+    },
+    "cpp_codegen_sequence_random.inc": {
+      "branches": 20.19,
+      "lines": 35.41
+    },
+    "elaborator.cpp": {
+      "branches": 56.09,
+      "scope": "frontend 172 tests passed",
+      "lines": 77.13
+    }
+  },
+  "reference": {
+    "sha256": "8ca12f6460f0c39ba777a1dd7380c0aa79e1520604e531f7d3fc1e37fcca4b54",
+    "solver": "Z3 4.8.12",
+    "version": "Verilator 5.050 2026-07-01 rev vUNKNOWN-built20261214",
+    "command": "verilator --binary --timing -j 1 --top-module t --Mdir ref ../enum215run/test_regress/t/t_randomize_local_paramed.v && ./ref/Vt",
+    "exit": 0,
+    "observation": "Same completion message and no stop in either tool. Verilator $finish at line 69. No internal state comparison."
+  },
+  "fuzz": "C++ token harness, seed 2238 initial hex 16011703 and 0001191a1b03 max_len=24 runs=4096 completed",
+  "parity": "https://github.com/jeffadickson/velosim-frontend/issues/54",
+  "replay": [
+    {
+      "id": "t_randomize_prepost",
+      "header": "ee0999010aa64194e371ce7ded10a02888f54013c56b9d0d7996935e61fc5461",
+      "guards": [
+        [
+          192,
+          187
+        ],
+        [
+          204,
+          199
+        ],
+        [
+          216,
+          211
+        ],
+        [
+          233,
+          228
+        ],
+        [
+          245,
+          240
+        ],
+        [
+          257,
+          252
+        ],
+        [
+          371,
+          366
+        ],
+        [
+          383,
+          378
+        ],
+        [
+          395,
+          390
+        ],
+        [
+          407,
+          402
+        ],
+        [
+          419,
+          414
+        ],
+        [
+          431,
+          426
+        ],
+        [
+          445,
+          440
+        ],
+        [
+          457,
+          452
+        ],
+        [
+          469,
+          464
+        ],
+        [
+          481,
+          476
+        ],
+        [
+          493,
+          488
+        ],
+        [
+          505,
+          500
+        ]
+      ],
+      "hits": [
+        "2",
+        "2",
+        "2",
+        "2",
+        "2",
+        "2",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_prepost_with_baseref",
+      "header": "0aeeb82dea9261d686fcf864ace958bba407517af1e00045ffa0083966801799",
+      "guards": [
+        [
+          236,
+          231
+        ],
+        [
+          253,
+          248
+        ],
+        [
+          434,
+          429
+        ],
+        [
+          446,
+          441
+        ],
+        [
+          458,
+          453
+        ],
+        [
+          473,
+          468
+        ],
+        [
+          485,
+          480
+        ],
+        [
+          497,
+          492
+        ],
+        [
+          509,
+          504
+        ],
+        [
+          524,
+          519
+        ],
+        [
+          536,
+          531
+        ],
+        [
+          548,
+          543
+        ],
+        [
+          560,
+          555
+        ],
+        [
+          572,
+          567
+        ],
+        [
+          584,
+          579
+        ]
+      ],
+      "hits": [
+        "2",
+        "2",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_local_paramed",
+      "header": "d2907f47b2c6baaee0146c5345fd6d627de1ab1ae0268729b753239d5c915ad8",
+      "guards": [
+        [
+          364,
+          359
+        ],
+        [
+          380,
+          375
+        ]
+      ],
+      "hits": [
+        "20",
+        "20"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ],
+  "baseline": "enum-constraints.json groups[0]",
+  "matched": 41,
+  "previous": 10,
+  "current": 11,
+  "regressions": 0,
+  "elapsed_seconds": 71,
+  "remaining_inline_rejections": 29,
+  "generation_failures": 30,
+  "changed": [
+    "t_randomize_local_paramed"
+  ],
+  "successful_simulations": [
+    "t_constraint_dyn_size_inline",
+    "t_randomize_array_elem_with",
+    "t_randomize_complex",
+    "t_randomize_complex_arrays",
+    "t_randomize_complex_associative_arrays",
+    "t_randomize_complex_dynamic_arrays",
+    "t_randomize_complex_queue",
+    "t_randomize_complex_typedef",
+    "t_randomize_local_paramed",
+    "t_randomize_prepost",
+    "t_randomize_prepost_with_baseref"
+  ]
+}

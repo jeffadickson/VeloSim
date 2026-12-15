@@ -980,3 +980,14 @@ replace unknown names with a default or infer local scope from spelling.
 
 These groups describe observed diagnostics. A driver may have multiple
 causes. No retry or additive gate credit.
+
+## Caller arguments and receiver fields
+
+| Observation | Affected in the 41-driver cohort | Action | Complexity |
+|---|---:|---|---|
+| Explicit equality to copied input | 1 gain, t_randomize_local_paramed | Verify in next paired gate | Medium |
+| Unsupported inline syntax or binding | 29 remaining | Split std::randomize lvalues from method calls and implicit receiver lookup. Check t_randomize_inside_cond and t_randomize_std_inside_queue against positive scalar and sequence controls | High |
+| Opaque named block after inline binding | 1, t_constraint_implication_set | Preserve c_expr and its implication semantics before solving | High |
+
+Ten prior simulations were retained. The 29 are a diagnostic group,
+not evidence of a single cause. See caller-constraints.json.

@@ -1862,3 +1862,17 @@ state and leave fields and post callbacks unchanged on unsatisfiable requests.
 Trace native/compiler/cpp_codegen_random.inc and cpp_codegen_sequence_random.inc
 to tests/native/enum_constraints.cmake and verification/m10/enum-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-140
+STATUS: Draft
+TITLE: Apply invocation-specific formal values in scalar randomization
+STATEMENT: >>>
+For two-state object randomization with explicit local:: input equality,
+read the caller's current bits at each invocation. Check equal widths,
+preserve dynamic dispatch, intersect every equality with enabled restrictions
+and preserve disabled state. Reject unsupported captures with a location.
+Publish no candidate and call no post hook on failure. Trace
+native/compiler/cpp_codegen_random.inc and cpp_codegen_sequence_random.inc
+to tests/native/caller_constraints.cmake and verification/m10/caller-constraints.json.
+<<<

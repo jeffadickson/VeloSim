@@ -319,7 +319,41 @@
         return true;
     }
 
-    bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
+    // Resolve the caller before switching to the receiver. Only pass
+    // copied input bits across the virtual method boundary. Do not cache
+    // the values, since a call site may run repeatedly with different inputs.
+    struct InlineInputs {
+        std::string parameters, arguments;
+        std::unordered_map<Node*, std::string> names;
+    };
+    bool capture_inputs(Node* block, InlineInputs& inputs) {
+        auto attrs=lst(block,"Attributes");
+        if (attrs.size()!=1 || attrs.front()->name()!="vfe.hard_intervals.6") return true;
+        for (auto* op : lst(block,"Constraint_items")) {
+            auto operands=lst(op,"Operands");
+            if (operands.size()!=2 || operands[1]->object_type()!=OT::RefObj) continue;
+            auto* rhs=operands[1];
+            auto* io=ref1(rhs,"Actual_group");
+            if (!io || io->object_type()!=OT::IoDecl) continue;
+            auto sig=sig_by_node_.find(io);
+            if (!cur_fn_ || io->parent!=cur_fn_->node || io->name()!=rhs->name() ||
+                io->get_field_int("VpiDirection")!=V::VpiInput || sig==sig_by_node_.end() ||
+                sig->second->vkind || !sig->second->w || sig->second->w>32 ||
+                op->get_field_int("VpiOpType")!=V::VpiEqOp) return false;
+            if (!inputs.names.empty()) {
+                inputs.parameters += ", ";
+                inputs.arguments += ", ";
+            }
+            const auto name="_input_"+std::to_string(inputs.names.size());
+            if (!inputs.names.emplace(rhs,name).second) return false;
+            inputs.parameters += "uint64_t "+name;
+            inputs.arguments += and_mask(rd(sig->second),sig->second->w);
+        }
+        return !inputs.names.empty();
+    }
+
+    bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
+                       const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
                                 attrs.front()->name()=="vfe.dist.3" || attrs.front()->name()=="vfe.dist.4")) {
@@ -331,9 +365,10 @@
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
                                   attrs[0]->name() != "vfe.hard_intervals.4" &&
-                                  attrs[0]->name() != "vfe.hard_intervals.5") ||
+                                  attrs[0]->name() != "vfe.hard_intervals.5" &&
+                                  !(inputs && attrs[0]->name()=="vfe.hard_intervals.6")) ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
-        const bool labels=attrs[0]->name()=="vfe.hard_intervals.5";
+        const bool labels=attrs[0]->name()=="vfe.hard_intervals.5" || attrs[0]->name()=="vfe.hard_intervals.6";
         for (auto* op : lst(block, "Constraint_items")) {
             if (op->object_type() != OT::Operation) return false;
             auto operands = lst(op, "Operands");
@@ -347,6 +382,20 @@
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
                 if (labels && !inside && operands[1]->object_type()==OT::RefObj) {
+                    if (inputs && inputs->names.contains(operands[1])) {
+                        auto* formal=ref1(operands[1],"Actual_group");
+                        // Equal widths make equality a bit-pattern comparison
+                        // even when the two signedness flags differ.
+                        if (formal->get_field_int("VpiSize")!=field->w) {
+                            unsupported(operands[1],"RAND_CAPTURE_WIDTH: equal operand widths required");
+                            return false;
+                        }
+                        const auto& bits=inputs->names.at(operands[1]);
+                        domains.captures[field].push_back(field->sgn ?
+                            "vsim_sext("+bits+", "+std::to_string(field->w)+")" :
+                            "static_cast<int64_t>("+bits+")");
+                        continue;
+                    }
                     if (operands.size()!=2 || !enum_relation(operands[1],op->get_field_int("VpiOpType"),
                                                              field,dynamic,*target)) return false;
                     continue;
@@ -485,6 +534,11 @@
                 return {};
             }
         }
+        // A joint array draw needs its own feasibility calculation.
+        if (!domains.captures.empty() && (!domains.arrays.empty() || !domains.wide.empty())) {
+            unsupported(domains.invocation,"RAND_CAPTURE_ARRAY: coupled array draws unsupported");
+            return {};
+        }
         if (!shape_domains(domains)) {
             unsupported(domains.invocation, "unsupported dependent or unbounded array constraint");
             return {};
@@ -533,6 +587,9 @@
                 if (allowed.empty()) {
                     check += "      if (" + enabled + ") return false;\n";
                     sample += "      const int64_t " + temp + " = " + old + ";\n";
+                    if (auto input=domains.captures.find(f); input!=domains.captures.end())
+                        for (const auto& value : input->second)
+                            check += "      if ("+old+" != "+value+") return false;\n";
                     continue;
                 }
                 // A frozen array fixes the common scalar length even
@@ -551,7 +608,17 @@
                              "        if (" + fixed + " >= 0 && " + fixed + " != " + size + ") return false;\n"
                              "        " + fixed + " = " + size + ";\n      }\n";
                 }
-                if (!fixed.empty()) {
+                if (auto input=domains.captures.find(f); input!=domains.captures.end()) {
+                    const auto& pin=input->second.front();
+                    // Check pins against the full intersection before consuming
+                    // randomness. A frozen field must already equal every pin.
+                    check += "      if (" + enabled + " && !" + contains_value(allowed,pin) + ") return false;\n";
+                    for (const auto& value : input->second) {
+                        check += "      if (("+enabled+" ? "+pin+" : "+old+") != "+value+") return false;\n";
+                        verify += "      if ("+temp+" != "+value+") return false;\n";
+                    }
+                    sample += "      const int64_t "+temp+" = "+enabled+" ? "+pin+" : "+old+";\n";
+                } else if (!fixed.empty()) {
                     sample += "      const int64_t " + temp + " = !" + enabled + " ? " + old + " : " +
                               fixed + " >= 0 ? " + fixed + " : " + sequence_draw(allowed) + ";\n";
                 } else if (allowed.size() == 1) {
@@ -664,8 +731,14 @@
     std::string inline_random_call(Node* call, Cls* type, const std::string& receiver, Node* block) {
         // Sizing and expression emission may visit the same call twice.
         // Scope the cache to the concrete static specialization.
+        InlineInputs inputs;
+        if (!capture_inputs(block,inputs)) {
+            unsupported(call,"RAND_CAPTURE_INPUT: expected an input formal in the current caller");
+            return "0ULL";
+        }
         auto& methods = inline_methods_[type];
-        if (auto it = methods.find(block); it != methods.end()) return receiver + it->second + "()";
+        const auto args="("+inputs.arguments+")";
+        if (auto it = methods.find(block); it != methods.end()) return receiver + it->second + args;
         const auto method = "_inline_random_" + std::to_string(inline_serial_++);
         for (auto& entry : classes_) {
             auto* dynamic = entry.get();
@@ -680,11 +753,11 @@
                         unsupported(call, "shadowed fields in inline randomization");
                         return "0ULL";
                     }
-            if (block->object_type() != OT::Constraint || !collect_block(block, type, dynamic, domains)) {
+            if (block->object_type() != OT::Constraint || !collect_block(block, type, dynamic, domains, &inputs)) {
                 unsupported(call, "inline constraint requires visible nonstatic rand integral fields up to 32 bits");
                 return "0ULL";
             }
-            inline_draws_[dynamic] += "    virtual int " + method + "()" +
+            inline_draws_[dynamic] += "    virtual int " + method + "(" + inputs.parameters + ")" +
                 (dynamic == type ? "" : " override") + " {\n"
                 "      m_pre_randomize();\n"
                 "      const bool solved = [&]() -> bool {\n" + interval_draw(dynamic, domains) +
@@ -695,7 +768,7 @@
                 "    }\n";
         }
         methods.emplace(block, method);
-        return receiver + method + "()";
+        return receiver + method + args;
     }
 
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {

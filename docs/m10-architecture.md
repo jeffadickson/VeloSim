@@ -889,3 +889,19 @@ the same declaration set before counting candidates, preserving uniform
 selection among legal indices. Recheck enabled membership and predicates
 before publishing candidates.
 No solver dependency or change to the four-state engine.
+
+## Call-local input operands
+
+An explicit local:: name bypasses receiver lookup. The frontend stores
+the caller IoDecl as the RHS RefObj.Actual_group of a version 6 inline
+block. The ordinary field selector retains receiver lookup. The backend
+checks formal ownership and direction at the call site. Pass masked
+input bits as arguments to the generated virtual method, in operand order.
+Cache only the method name. Repeated calls read current values.
+
+Equal-width equality compares bit patterns. Interpret those bits in
+the target field's signed domain for interval checks. Intersect each
+candidate with class and inline constraints before any draw. Multiple
+equalities to the same field must agree. Recheck the candidate before
+publishing. This extends the existing sampler and uses the existing
+UHDM declaration link without adding a solver or runtime allocation.

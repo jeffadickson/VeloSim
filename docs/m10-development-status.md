@@ -1,5 +1,14 @@
 # M10 checkpoint
 
+## Focused caller-input checkpoint, December 15 UTC
+
+Frontend 8074347 with the caller backend increased focused simulations
+from 10 to 11 out of 41. No losses or retries. The VeloSim checks in
+t_randomize_local_paramed ran 20 times each. The same SV test completed
+under Verilator 5.050. All 172 C++ frontend tests and three directed
+CTest scripts passed. See caller-constraints.json. No full gate credit
+from these runs. BB uses the preceding enum implementation.
+
 ## Gate BA, December 15 UTC
 
 [AZ to BA](../verification/m10/gate-ba.json) matched the preceding
