@@ -676,3 +676,12 @@ snapshot across pre_randomize hooks. Nonrandom receiver state and
 explicit module input names have distinct bindings. Ambiguous, foreign
 or active random inputs remain unsupported. The packed graph tests
 exercise three writers. Only the C++ writer drove a simulation.
+
+## QUAL-151
+
+The active-child path assumes a non-null handle. A null probe failed
+with a null dereference diagnostic pointing to the first cached draw
+site. No claim of correct null semantics or random stream rollback.
+Exclude inheritance, callbacks, more than one active child, cross-object
+predicates and random arrays in this path. Conditional member predicates
+still block the upstream driver at this checkpoint.

@@ -1,5 +1,15 @@
 # Continue M10
 
+## Independent child, December 15
+
+Pair the active-child.json commit with 9b1936a. Check build235 and
+build237 in Ubuntu-24.04 /tmp/m10dev1212 and BE, BF, BG in order.
+Six of seven object probes pass, 20/41 simulated, no new credit.
+Next tackle GUARDED_FIELD in all three writers. Preserve both sides of
+the conditional, bind local:: separately, and check the new selector
+value even if the old selector was true. Check frozen and unsatisfiable
+targets, both branch outcomes, and t_randomize_member_select lines 40/44.
+
 ## Inline receiver inputs, December 15 20:21 UTC
 
 Use the commit adding receiver-inputs.json and frontend 9b1936a.

@@ -1087,3 +1087,10 @@ still rejected. The 41-driver group remained at 20 successes and
 21 generation failures. Next solve conditional equality on a candidate
 field and nested active object publication. Keep the state-only
 predicate checks independent from candidate generation.
+
+## QUAL-151
+
+ACTIVE_CHILD now passes after adding deferred parent assignment and
+one independent leaf solve. One of seven path probes still fails.
+t_randomize_member_select requires guard binding and candidate selection
+at lines 40 and 44 before the end-to-end effect can be measured.

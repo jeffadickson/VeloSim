@@ -2011,3 +2011,18 @@ state. Reject ambiguous qualifiers, missing fields and active random
 inputs. Trace cpp_codegen_random.inc to tests/native/caller_constraints.cmake,
 verification/m10/object-paths.sv and verification/m10/receiver-inputs.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-151
+STATUS: Draft
+TITLE: Atomic draws with one active scalar child
+STATEMENT: >>>
+For one independent, non-null rand object member and scalar-only parent
+and child without inheritance or hooks, ordinary and inline draws shall
+check both sets of constraints and frozen fields before exposing writes.
+A failed solve shall preserve both objects' field values. A successful
+draw shall preserve handle identity and nonrandom fields. Unsupported
+graphs and numeric predicates on handles shall fail before model emission.
+Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc through
+tests/native/caller_constraints.cmake and verification/m10/active-child.json.
+<<<

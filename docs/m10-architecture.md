@@ -1010,3 +1010,13 @@ name without Actual_group must resolve to a nonrandom int on the
 receiver. Both reuse the existing domain, frozen-state, verification
 and publication checks. Reject module captures across pre_randomize
 hooks since an early snapshot could become stale.
+
+## QUAL-151, nested object publication
+
+Use the same field preparation as a direct draw for a single independent
+child. Verilator v5.050 src/V3Randomize.cpp also traverses rand class
+members. VeloSim validates the concrete graph and makes the child draw
+the last fallible step after parent candidate checks. Parent writes
+then require only integral assignments. This preserves aliases to the
+child without cloning the object or allocating a graph on each draw.
+Multiple children would require a joint candidate and commit phase.

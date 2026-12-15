@@ -133,7 +133,8 @@
     // referring to a field hidden by a derived class.
     static Sig* scalar_target(Cls* scope, Cls* dynamic, const std::string& name) {
         auto* field = scope->find_field(name);
-        if (!field || field->node->get_field_int("VpiRandType") != 2 ||
+        // A rand class handle selects a child draw, never a numeric domain.
+        if (!field || field->vkind==3 || field->node->get_field_int("VpiRandType") != 2 ||
             field->w == 0 || field->w > 32 || field != dynamic->find_field(name)) return nullptr;
         return field;
     }

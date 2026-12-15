@@ -2615,3 +2615,19 @@ mutations replaced the caller with receiver state or replaced receiver
 state with zero. The fixture caught them at lines 22 and 27. Run the
 QUAL-145 mutation procedure on paths/Vt.h. StrictDoc 0.33.1 exported
 both requirements documents.
+
+## QUAL-151, one independent rand child
+
+See [active-child.json](../verification/m10/active-child.json). With the
+QUAL-150 frontend run `ctest --test-dir build -R compiler_caller_constraints --output-on-failure`
+from a checkout containing the paired build, or in an isolated test directory
+run `cmake -DCC_MODEL="$PWD/velosim_cc" -DOUT="$PWD" -P caller_constraints.cmake`
+using the copied native test. The latter succeeded. Run the recorded
+Verilator command from its generated leaf.sv directory. Verilator 5.050
+stopped at line 33. A diagnostic variant showed enabled x still 55 after
+successful inline parent selection. We require x==17 as written.
+Removing the child call and moving the parent write above the child
+call in separate generated headers were both caught. LLVM 19 measured
+70.37% lines and 51.52% branches of cpp_codegen_random.inc, 25.07% and
+15.02% of cpp_codegen_sequence_random.inc in the focused generator run.
+No new frontend changes or independent four-state result.

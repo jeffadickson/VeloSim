@@ -1046,3 +1046,10 @@ successes plus 58 without simulation are framework results only.
 No independent semantic count established. See m10-qualification.md
 for the 32 simulated gains in the separate focused run. No full
 gate has yet run on the outlining change.
+
+## QUAL-151, December 15
+
+Frontend 9b1936a unchanged. Six of seven path probes now pass. The
+same 41 pinned drivers gave 20 simulated successes, 21 generation
+failures and zero changes. BD remains the latest reconciled full gate.
+See active-child.json for hashes, mutations and reference disagreement.

@@ -159,3 +159,72 @@ reject(missing "int x" "absent" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(reference "ref int x" "x" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(width "bit [3:0] x" "x" "RAND_CAPTURE_WIDTH")
 reject(select "int x" "x[2]" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+
+# QUAL-151. The child's identity and frozen state must survive failed
+# draws. Check results and both objects after every call, including inline.
+file(WRITE "${root}/leaf.sv" [=[
+class Leaf;
+  rand int x;
+  int kept=47;
+  constraint leaf_c { x==17; }
+endclass
+class Parent;
+  rand int y;
+  rand Leaf child;
+  constraint parent_c { y==23; }
+endclass
+module t;
+  Parent p;
+  Leaf l;
+  int i;
+  initial begin
+    p=new;
+    l=new;
+    p.child=l;
+    repeat(16) begin
+      l.x=55;
+      p.y=99;
+      if (p.randomize()==0) $stop;
+      if (l.x!=17 || p.y!=23 || l.kept!=47 || p.child!=l) $stop;
+      l.x=55;
+      p.y=99;
+      l.x.rand_mode(0);
+      if (p.randomize()!=0) $stop;
+      if (p.y!=99 || l.x!=55) $stop;
+      l.x.rand_mode(1);
+      if (p.randomize() with {y==11;} != 0) $stop;
+      if (p.y!=99 || l.x!=55) $stop;
+      if (p.randomize() with {y==23;} == 0) $stop;
+      if (p.y!=23 || l.x!=17) $stop;
+    end
+    $display("child checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/leaf"
+  "${root}/leaf.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "leaf build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/leaf/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "child checked\n")
+  message(FATAL_ERROR "leaf trace ${rc} [${out}]")
+endif()
+
+# Exclude graphs for which independent leaf commits could expose partial writes.
+function(reject_graph name child parent pattern)
+  file(WRITE "${root}/${name}.sv" "class Leaf; rand int x; ${child} endclass
+class Parent; rand Leaf child; ${parent} endclass
+module t; Parent p; initial begin p=new; if (p.randomize()) $stop; end endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/${name}"
+    "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "${pattern}" OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "missing graph rejection ${name} [${rc}] ${err}")
+  endif()
+endfunction()
+reject_graph(siblings "" "rand Leaf second;" "RAND_CHILD_GRAPH")
+reject_graph(recursive "rand Leaf next_child;" "" "RAND_CHILD_GRAPH")
+reject_graph(hook "function void post_randomize(); endfunction" "" "RAND_CHILD_GRAPH")
+reject_graph(handle_scalar "" "constraint bad { child==1; }" "VSIM_UNSUPPORTED")

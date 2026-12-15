@@ -615,12 +615,21 @@
         }
         // Defer conditional scalar sampling until its selector has a candidate
         // regardless of class member declaration order.
-        std::string check, sample, verify, commit, conditional_sample;
+        std::string check, sample, verify, commit, conditional_sample, child_draw;
         for (const auto& [a, seq] : domains.arrays)
             if (allowed_intervals(seq.length).empty()) return "      return false;\n";
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
             if (f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
+            if (f->vkind==3) {
+                // prepare_random permits just one independent, scalar-only
+                // child. Its checked draw is the last fallible operation.
+                // No parent writes are visible until the child succeeds.
+                auto access=checked_instance(domains.invocation,f->cpp);
+                if (!cur_cls_) access="_g_top->"+access;
+                child_draw="      if ("+enabled+" && !"+access+"->_draw_fields()) return false;\n";
+                continue;
+            }
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
             if (domains.distributed==f)
@@ -731,7 +740,29 @@
                     sequence_code(a, it->second, check, sample, verify, commit);
                 else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
                     wide_sequence_code(a, wide->second, check, sample, verify, commit);
-        return check + sample + conditional_sample + verify + domains.literal_checks + commit + "      return true;\n";
+        return check + sample + conditional_sample + verify + domains.literal_checks + child_draw + commit + "      return true;\n";
+    }
+    // A single independent child can commit after all parent checks,
+    // without cloning objects, changing handle identity or exposing
+    // partial writes. Multiple children require a joint commit plan.
+    bool independent_child(Cls* owner, Sig* handle, Node* call) {
+        auto* child=handle->cls;
+        auto leaf=[&](Cls* c) {
+            if (!c || c->base || c->is_interface || c->find_method("randomize") ||
+                c->find_method("pre_randomize") || c->find_method("post_randomize")) return false;
+            for (auto& other:classes_)
+                if (other.get()!=c && class_assignable(other.get(),c)) return false;
+            for (auto* v:lst(c->node,"Variables"))
+                if (v->object_type()==OT::ArrayVar && v->get_field_int("VpiRandType")!=1) return false;
+            for (auto* f:c->fields)
+                if (f!=handle && f->vkind==3 && f->node->get_field_int("VpiRandType")!=1) return false;
+            return true;
+        };
+        if (!child || child==owner || !leaf(owner) || !leaf(child)) {
+            unsupported(call,"RAND_CHILD_GRAPH: expected one independent scalar child without inheritance or hooks");
+            return false;
+        }
+        return prepare_random(child,call);
     }
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {
@@ -757,7 +788,12 @@
                 return false;
             }
             if (!collect_domains(c, domains)) return false;
-            if (domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            // Even an unconstrained parent needs deferred scalar writes
+            // when a child draw can fail.
+            const bool has_child=std::any_of(c->fields.begin(),c->fields.end(),[](auto* f) {
+                return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
+            });
+            if (has_child || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
@@ -773,6 +809,11 @@
                     random_sequence(v, c->find_arr_field(v->name()))) continue;
                 const auto field = c->field_map.find(v->name());
                 const auto t = v->object_type();
+                if (kind==2 && t==OT::ClassVar && field!=c->field_map.end() && field->second->node==v &&
+                    field->second->vkind==3 && !field->second->static_prop && v->get_field_bool("VpiIsRandomized")) {
+                    if (!independent_child(c,field->second,call)) return false;
+                    continue;
+                }
                 const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
                     t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
                     t == OT::EnumVar;
@@ -911,6 +952,7 @@
             const auto enabled = "_rand_enabled_" + f->cpp;
             code += "    bool " + enabled + " = true;\n";
             mode += "      " + enabled + " = on;\n";
+            if (f->vkind==3) continue; // handled by interval_draw after verification
             draw += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
                     ">(_rng() & " + lit(maskv(f->w)) + ");\n";
         }
