@@ -1053,3 +1053,11 @@ order only affects final independent writes. Reuse the scalar solver
 against candidate storage and publish only after all children succeed.
 This costs O(n log u) time and O(u) temporary rows for n slots and u
 distinct handles. No general performance claim.
+
+## Indexed child identity
+
+The three writers normalize an identical receiver prefix, preserving a
+BitSelect then RefObj in vfe.handle_slot.1. The generator validates one
+slot, checks bounds and null at draw time and applies its projection to
+the unique staged object. Other handles use their own class domains.
+Different child indices in one call remain unsupported.

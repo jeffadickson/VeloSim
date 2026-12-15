@@ -435,6 +435,45 @@
         return true;
     }
 
+    // The frontend has removed the identical receiver prefix. Validate
+    // the remaining collection, slot and scalar member independently.
+    bool collect_handle_slot(Node* block, Domains& domains) {
+        auto* a=domains.handles;
+        auto ops=lst(block,"Constraint_items");
+        if (!a || !block->get_field_bool("VpiIsConstraintEnabled") || ops.empty()) return false;
+        for (auto* op:ops) {
+            if (!op || op->object_type()!=OT::Operation) return false;
+            auto args=lst(op,"Operands");
+            if (args.size()!=2 || !args[0] || !args[1] || args[0]->object_type()!=OT::HierPath ||
+                args[1]->object_type()!=OT::Constant) return false;
+            auto path=lst(args[0],"Path_elems");
+            if (path.size()!=2 || !path[0] || !path[1] || path[0]->object_type()!=OT::BitSelect ||
+                path[0]->name()!=a->sv_name || path[1]->object_type()!=OT::RefObj ||
+                ref1(path[1],"Actual_group")) return false;
+            auto index=interval_bound(ref1(path[0],"VpiIndex"));
+            if (!index || (domains.slot && *domains.slot!=*index)) return false;
+            domains.slot=*index;
+            auto* f=scalar_target(a->elem_cls,a->elem_cls,path[1]->name());
+            if (!f || f->static_prop || !integral_leaf(f->node)) return false;
+            auto bound=interval_bound(args[1]);
+            if (!bound) {
+                // Sized decimal literals are unsigned. Restrict these
+                // comparisons to unsigned fields and lossless literals.
+                auto text=args[1]->get_field_string("VpiValue");
+                auto width=args[1]->get_field_int("VpiSize");
+                if (f->sgn || !text.starts_with("DEC:") || width<1 || width>32) return false;
+                uint64_t n=0;
+                const auto end=text.data()+text.size();
+                auto parsed=std::from_chars(text.data()+4,end,n);
+                if (parsed.ec!=std::errc{} || parsed.ptr!=end || n>maskv(width)) return false;
+                bound=static_cast<int64_t>(n);
+            }
+            auto& term=domains.projections.try_emplace(f,integral_domain(f->w,f->sgn)).first->second;
+            if (!restrict_interval(term,op,*bound)) return false;
+        }
+        return true;
+    }
+
     bool collect_handle_foreach(Node* block, Domains& domains) {
         auto* a=domains.handles;
         auto items=lst(block,"Constraint_items");
@@ -471,6 +510,8 @@
             return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
                                         tag=="vfe.dist.3", tag=="vfe.dist.4");
         }
+        if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_slot.1")
+            return collect_handle_slot(block,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
             return collect_handle_foreach(block,domains);
         const bool guarded=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.8";
@@ -693,7 +734,17 @@
         Domains leaf;
         if (auto it=random_domains_.find(child); it!=random_domains_.end()) leaf=it->second;
         leaf.invocation=parent.invocation;
-        std::string members, bind, publish, frozen;
+        std::string members, bind, publish, frozen, select, ordinary;
+        if (parent.slot) {
+            auto index=std::to_string(*parent.slot)+"ULL";
+            select="      if (this->"+a->cpp+".size() <= "+index+") return false;\n"
+                   "      auto* _selected_object = this->"+a->cpp+"["+index+"].get();\n"
+                   "      if (!_selected_object) return false;\n";
+            // Select by identity, not by iteration index. An earlier slot
+            // can alias the requested object and must see the same pin.
+            ordinary="            if (_item != _selected_object) {\n"+interval_draw(child,leaf)+"            }\n";
+            frozen="          if (_item.get() != _selected_object) continue;\n";
+        }
         // Walk declaration order so regenerated checks are deterministic.
         for (auto* f:child->fields) {
             auto projection=parent.projections.find(f);
@@ -719,7 +770,7 @@
                   "          const bool _rand_enabled_"+name+" = _item->_rand_enabled_"+name+";\n";
             publish+="          _item->"+name+" = _row."+name+";\n";
         }
-        return "      if (_rand_enabled_"+a->cpp+") {\n"
+        return select+"      if (_rand_enabled_"+a->cpp+") {\n"
                "        struct _Candidate {\n"+members+"        };\n"
                "        std::map<"+child->cpp+"*, _Candidate> _pending;\n"
                "        for (const auto& _handle : this->"+a->cpp+") {\n"
@@ -729,7 +780,7 @@
                "          if (!_first) continue;\n"
                "          auto& _row = _entry->second;\n"
                "          auto& _rng = _item->_rng;\n"+bind+
-               "          if (![&]() -> bool {\n"+interval_draw(child,leaf)+
+               "          if (![&]() -> bool {\n"+ordinary+interval_draw(child,leaf)+
                "          }()) return false;\n"
                "        }\n"
                "        for (const auto& [_item, _row] : _pending) {\n"+publish+

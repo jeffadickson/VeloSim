@@ -2093,3 +2093,15 @@ from reference observations. Trace verification/m10/selected-handles.sv
 to selected-handles.json and the open indexed member path in the frontend
 elaborators and cpp_codegen_random.inc.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-157
+STATUS: Draft
+TITLE: Apply indexed member domains once per selected object
+STATEMENT: >>>
+Resolve one constant child slot on the chosen parent. Intersect its
+predicates with declared bounds on that same handle even when it also
+occurs at an earlier index. Preserve frozen sibling values and reject
+unsupported paths before emission. Trace cpp_codegen_random.inc to
+tests/native/handle_constraints.cmake and verification/m10/selected-solves.json.
+<<<

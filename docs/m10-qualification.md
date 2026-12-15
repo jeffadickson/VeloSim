@@ -2747,3 +2747,12 @@ sibling tag was 9, outside its declared 1 through 7 range. Retain the
 explicit checks. Random sample values themselves are observations.
 The original unmodified upstream source passed Verilator with assertions
 enabled. The driver is still blocked in VeloSim.
+
+## QUAL-157 selected handles
+
+With frontend 3ef36ab the six selected-handles.sv variants each completed
+eight draws. Both generated mutants stopped. The omission produced 47
+instead of 35 and the uniform predicate conflicted with a frozen sibling.
+Replay the handle_constraints CTest and the selected-handles.json commands.
+See selected-solves.json for coverage, hashes, original drivers and reach.
+The prior pair 1ef1366 / 7ca4e82 passed Release 57/57 in 649.87 s.

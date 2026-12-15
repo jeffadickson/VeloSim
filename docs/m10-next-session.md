@@ -1,5 +1,12 @@
 # Continue M10
 
+## QUAL-157
+
+Use frontend 3ef36ab. See selected-solves.json and surelog-18.json.
+17 of the original 18 frontend rejections remain plus the pre-existing
+backend implication failure. Next inspect this.member binding and sized
+decimal comparisons. Keep full runs serialized.
+
 ## Selected child probes, December 15 21:31 UTC
 
 Latest implementation 1ef1366 with 7ca4e82. Check build243/ct.exit

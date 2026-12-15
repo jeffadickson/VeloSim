@@ -10,6 +10,17 @@ function(check_model name source marker)
   endif()
   execute_process(COMMAND "${root}/${name}/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
   string(REPLACE "\r" "" out "${out}")
+  # Each selected-child trial must report success and an unchanged frozen
+  # sibling. The SV fixture checks the actual projection and identity.
+  if(source STREQUAL "../../verification/m10/selected-handles")
+    set(trace "ok=1 a.val=[0-9]+ a.tag=[1-7] b.val=4 b.tag=[1-7]\n")
+    string(REGEX MATCHALL "${trace}" trials "${out}")
+    list(LENGTH trials count)
+    if(NOT count EQUAL 8)
+      message(FATAL_ERROR "${name} incomplete trials [${rc}] ${out}")
+    endif()
+    string(REGEX REPLACE "${trace}" "" out "${out}")
+  endif()
   if(NOT rc STREQUAL "0" OR NOT out STREQUAL "${marker}\n")
     message(FATAL_ERROR "${name} trace [${rc}] ${out}")
   endif()
@@ -18,6 +29,10 @@ check_model(dyn handle_foreach "container identity checked" +define+DIRECT +defi
 check_model(queue handle_foreach "container identity checked" +define+QUEUE +define+DIRECT +define+DRAW)
 check_model(atomic_dyn handle_transaction "atomic draw checked" +define+STREAM_CHECK)
 check_model(atomic_queue handle_transaction "atomic draw checked" +define+QUEUE +define+STREAM_CHECK)
+
+foreach(probe IN ITEMS ALIAS_SLOT SIZED_RANGE)
+  check_model(${probe} ../../verification/m10/selected-handles "selected child checked" +define+${probe})
+endforeach()
 
 # Reject unsupported graphs and mismatched projection paths before emission.
 function(reject name extra predicate diagnostic)

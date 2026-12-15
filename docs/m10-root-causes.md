@@ -1131,3 +1131,12 @@ fails at elaboration. Start at SIMPLE_CHILD, then bind RELATIVE_CHILD
 and FULL_PATH. A restriction belongs to the object at the selected
 slot, including aliases, and must leave all sibling constraints active.
 Do not impose it on every object. SIZED_RANGE adds sized bounds.
+
+## Indexed child projection
+
+One of the 18 frontend rejections in handle-foreach.json now simulates.
+The parent index and optional receiver prefix had obscured the child slot.
+See surelog-18.json for 18 source probes with Surelog 1.87. Eleven
+exited cleanly, five reported errors and two reported syntax failures.
+The classref dump had eight vpiWith lines but no constr_foreach spelling.
+Graph presence alone cannot validate the predicate or the runtime.

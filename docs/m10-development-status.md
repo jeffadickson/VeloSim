@@ -1092,3 +1092,9 @@ The 4d2d034 / 56698d6 BH build passed 56/56 Release. Build243 for
 1ef1366 / 7ca4e82 linked and started 57 tests. No additional gate
 credit. Six selected-handles probes and three reference controls are
 recorded separately from the 2,238 drivers.
+
+## QUAL-157
+
+Frontend 3ef36ab. Matched 41 drivers, 23 simulated and 18 failed generation.
+One new success t_constraint_foreach_classref, no losses. All nine guards
+executed with matching output. No full gate credit.
