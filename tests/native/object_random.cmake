@@ -162,7 +162,21 @@ reject(inline_method "class C; rand int x; function int randomize(); return 1; e
 reject(base "class P;rand byte x;constraint bad {x==1;x!=2;} endclass class C extends P; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(derived "${plain} class D extends C; constraint bad {x!=2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(cyclic "class C; randc byte x; endclass" "if(c.randomize()) $stop;" "rand integral")
-reject(selection "${plain}" "if(c.randomize(x)) $stop;" "randomization arguments")
+# Explicit activation includes disabled fields and restores their modes.
+file(WRITE "${root}/list_activation.sv" "${plain}\nmodule t; C c; int changed; initial begin
+  c=new; c.x.rand_mode(0);
+  repeat (32) begin
+    c.x=17;
+    if (!c.randomize(x) || c.x.rand_mode()!=0) $stop;
+    if (c.x!=17) changed=1;
+  end
+  if (!changed) $stop;
+  $display(\"activation checked\"); $finish; end endmodule\n")
+simulate(list_activation 0 "^activation checked\n$")
+reject(selection_missing "${plain}" "if(c.randomize(x,missing)) $stop;" "RAND_ACTIVATION")
+reject(selection_static "class C; static int x; endclass" "if(c.randomize(x)) $stop;" "RAND_ACTIVATION")
+reject(selection_constraint "class C; rand int x; constraint fixed_x {x==4;} endclass" "if(c.randomize(x)) $stop;" "RAND_ACTIVATION")
+reject(selection_pair "class L;rand int x;endclass class C; L a,b; endclass" "if(c.randomize(a,b)) $stop;" "RAND_ACTIVATION")
 reject(wide "class C; rand bit [64:0] x; endclass" "if(c.randomize()) $stop;" "rand integral")
 reject(ordinary "class C; int x; endclass" "c.x.rand_mode(1);" "instance rand field")
 

@@ -1173,3 +1173,5 @@ mode and child-handle interactions in t_randomize_rand_mode_constr.
 * t_randomize_param_with now exercises specialized signed comparisons and live state bounds. 29 of 41 focused drivers simulated, one gain and no losses. Seven of the original 18 have passed in focused testing.
 
 * t_randomize_rand_mode_constr combined a rejected signed exclusion, a restricted child graph and two forms of property lookup. All three now execute together. 30/41 focused simulations and no losses.
+
+* t_randomize_inline_var_ctl needed explicit activation and correction of premature nested initialization. 31/41 focused successes. Nine of the requested 18 have now run successfully.

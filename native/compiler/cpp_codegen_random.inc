@@ -1415,10 +1415,110 @@
         return receiver+name+"()";
     }
 
+    // An unconstrained activation list describes a temporary set of storage
+    // locations, independent of the receiver's persistent rand_mode bits.
+    // Resolve only simple property paths. A selected handle draws its active
+    // fields through dynamic dispatch, without traversing non-rand handles.
+    std::string activation_call(Node* call, Cls* type, const std::string& receiver) {
+        auto reject=[&]() {
+            unsupported(call,"RAND_ACTIVATION: expected writable integral paths and at most one independent handle without constraints or hooks");
+            return std::string("0ULL");
+        };
+        auto& methods=inline_methods_[type];
+        if (auto it=methods.find(call);it!=methods.end()) return receiver+it->second+"()";
+
+        // Check possible dynamic types before selecting a straight-line
+        // implementation. A hidden declaration cannot reuse static storage.
+        auto independent=[&](Cls* owner, Sig* field) {
+            for (auto& item:classes_) {
+                auto* c=item.get();
+                if (!class_assignable(c,owner)) continue;
+                if ((field && c->find_field(field->sv_name)!=field) ||
+                    c->find_method("randomize") || c->find_method("pre_randomize") ||
+                    c->find_method("post_randomize")) return false;
+                for (auto* base=c;base;base=base->base) {
+                    if (!lst(base->node,"Constraints").empty()) return false;
+                    for (auto* f:base->fields)
+                        if (f->vkind==3 && f->node->get_field_int("VpiRandType")!=1) return false;
+                    for (auto* a:lst(base->node,"Variables"))
+                        if (a->object_type()==OT::ArrayVar && a->get_field_int("VpiRandType")!=1) return false;
+                }
+            }
+            return true;
+        };
+        struct Target { Sig* field; std::string owner, slot; };
+        std::vector<Target> scalars;
+        std::string child, bindings;
+        Cls* child_type=nullptr;
+        auto* prefix=ref1(call,"Prefix");
+        for (auto* arg:lst(call,"Tf_call_args")) {
+            if (!arg) return reject();
+            auto path=arg->object_type()==OT::HierPath ? path_elems(arg) : std::vector<Node*>{arg};
+            if (path.empty()) return reject();
+            // Accept an explicit receiver only with the same bound declaration.
+            // A matching spelling in a different scope is insufficient.
+            if (path.size()>1 && prefix && prefix->object_type()==OT::RefObj &&
+                ref1(prefix,"Actual_group") && ref1(path.front(),"Actual_group")==ref1(prefix,"Actual_group") &&
+                !type->find_field(path.front()->name())) path.erase(path.begin());
+            Cls* c=type;
+            std::string owner="this";
+            for (size_t i=0;i<path.size();++i) {
+                auto* part=path[i];
+                if (!part || part->object_type()!=OT::RefObj) return reject();
+                auto* f=c->find_field(part->name());
+                if (!f || !f->node || f->static_prop || !independent(c,f)) return reject();
+                const auto slot=owner+"->"+f->cpp;
+                if (f->vkind==3) {
+                    if (!f->cls || f->cls->is_interface) return reject();
+                    c=f->cls;
+                    owner=checked_instance(call,slot);
+                    if (!cur_cls_) owner="_g_top->"+owner;
+                    if (i+1==path.size()) {
+                        if (!child.empty() || !independent(c,nullptr) || !prepare_random(c,call)) return reject();
+                        child=owner;
+                        child_type=c;
+                    }
+                } else {
+                    if (i+1!=path.size() || !integral_leaf(f->node) || !f->w || f->w>32 ||
+                        f->node->get_field_bool("VpiConstantVariable")) return reject();
+                    if (std::none_of(scalars.begin(),scalars.end(),[&](const Target& t){return t.slot==slot;}))
+                        scalars.push_back({f,owner,slot});
+                }
+            }
+        }
+        // Bind every destination before writing. Alias checks compare actual
+        // storage, including a property also reached by a whole-child draw.
+        std::string writes;
+        if (!child.empty()) bindings+="      const auto& _child="+child+";\n";
+        for (size_t i=0;i<scalars.size();++i) {
+            const auto& t=scalars[i];
+            const auto slot="_slot"+std::to_string(i);
+            bindings+="      auto& "+slot+"="+t.slot+";\n";
+            std::string guard;
+            for (size_t j=0;j<i;++j)
+                if (scalars[j].field==t.field) guard+="&"+slot+"!=&_slot"+std::to_string(j)+" && ";
+            if (child_type && child_type->find_field(t.field->sv_name)==t.field &&
+                t.field->node->get_field_int("VpiRandType")==2) {
+                const auto address=t.owner=="this" ? t.owner : t.owner+".get()";
+                guard+="(static_cast<const void*>("+address+")!=static_cast<const void*>(_child.get()) || !"+
+                    "_child->_rand_enabled_"+t.field->cpp+") && ";
+            }
+            writes+="      "+(guard.empty() ? "" : "if ("+guard.substr(0,guard.size()-4)+") ")+slot+
+                "=static_cast<"+stype(t.field->w)+">(_rng() & "+lit(maskv(t.field->w))+");\n";
+        }
+        const auto name="_activate_"+std::to_string(inline_serial_++);
+        if (!child.empty()) bindings+="      if (!_child->_draw_fields()) return 0;\n";
+        inline_draws_[type]+="    int "+name+"() {\n"+bindings+writes+"      return 1;\n    }\n";
+        methods.emplace(call,name);
+        return receiver+name+"()";
+    }
+
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {
         auto args = lst(call, "Tf_call_args");
         const auto name = call->name();
         if (!prepare_random(cls, call)) return "0ULL";
+        if (!args.empty() && name=="randomize" && !ref1(call,"With"))
+            return activation_call(call,cls,receiver);
         if (args.size()==1 && name=="randomize" && ref1(call,"With"))
             return explicit_field_call(call,cls,receiver,ref1(call,"With"),args.front());
         if (args.empty() && name == "randomize") {

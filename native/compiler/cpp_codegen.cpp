@@ -1124,35 +1124,43 @@ protected:
         if (!local && s->init) init_exprs_.push_back(v);
     }
 
-    void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn) {
+    void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn, Node* startup_root=nullptr) {
         if (!st) return;
         switch (st->object_type()) {
             case OT::Begin:
             case OT::NamedBegin:
-                for (Node* v : lst(st, "Variables")) register_var(v, st, local, fn);
-                for (Node* c : lst(st, "Stmts")) collect_block_vars(c, st, local, fn);
+                for (Node* v : lst(st, "Variables")) {
+                    register_var(v,st,local,fn);
+                    // A nested sequential block can be skipped or re-entered.
+                    // Only its root initial process uses startup_inits_.
+                    if (startup_root && st!=startup_root && v->get_field_bool("VpiAutomatic")) {
+                        auto it=sig_by_node_.find(v);
+                        if (it!=sig_by_node_.end() && it->second->init) it->second->blk_init=true;
+                    }
+                }
+                for (Node* c : lst(st, "Stmts")) collect_block_vars(c, st, local, fn, startup_root);
                 break;
             case OT::ForStmt:
                 for (Node* v : lst(st, "Variables")) register_var(v, st, local, fn);
-                collect_block_vars(ref1(st, "VpiStmt"), st, local, fn);
+                collect_block_vars(ref1(st, "VpiStmt"), st, local, fn, startup_root);
                 break;
             case OT::IfStmt:
             case OT::IfElse:
-                collect_block_vars(ref1(st, "VpiStmt"), scope, local, fn);
-                collect_block_vars(ref1(st, "VpiElseStmt"), scope, local, fn);
+                collect_block_vars(ref1(st, "VpiStmt"), scope, local, fn, startup_root);
+                collect_block_vars(ref1(st, "VpiElseStmt"), scope, local, fn, startup_root);
                 break;
             case OT::CaseStmt:
-                for (Node* ci : lst(st, "Case_items")) collect_block_vars(ref1(ci, "Stmt"), scope, local, fn);
+                for (Node* ci : lst(st, "Case_items")) collect_block_vars(ref1(ci, "Stmt"), scope, local, fn, startup_root);
                 break;
             case OT::WhileStmt:
             case OT::DoWhile:
             case OT::Repeat:
             case OT::ForeverStmt:
-                collect_block_vars(ref1(st, "VpiStmt"), scope, local, fn);
+                collect_block_vars(ref1(st, "VpiStmt"), scope, local, fn, startup_root);
                 break;
             case OT::EventControl:
             case OT::DelayControl:
-                collect_block_vars(ref1(st, "Stmt"), scope, local, fn);
+                collect_block_vars(ref1(st, "Stmt"), scope, local, fn, startup_root);
                 break;
             default:
                 break;
@@ -1681,7 +1689,8 @@ protected:
         if (p->object_type() == OT::Initial || p->object_type() == OT::FinalStmt) {
             it->k = p->object_type() == OT::Initial ? IK::Initial : IK::Final;
             it->body = ref1(p, "Stmt");
-            collect_block_vars(it->body, scope, false, nullptr);
+            const bool startup=it->k==IK::Initial && !opts_.four_state && compat();
+            collect_block_vars(it->body,scope,false,nullptr,startup ? it->body : nullptr);
             if (it->k == IK::Initial && !opts_.four_state && compat() &&
                 opts_.require_executable_timing && persistent_startup_block(it->body)) {
                 // Static initializers run before processes. An automatic
@@ -6234,6 +6243,8 @@ protected:
                     auto bit = sig_by_node_.find(bv);
                     if (bit == sig_by_node_.end() || !bit->second->blk_init) continue;
                     Sig* l = bit->second;
+                    Node* saved_scope=cur_scope_;
+                    cur_scope_=s;
                     if (l->vkind == 3 && l->cls) o += I + "  " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
                     else if (l->vkind == 2) o += I + "  " + l->cpp + " = " + gen_str_expr(l->init) + ";\n";
                     else {
@@ -6243,6 +6254,7 @@ protected:
                         if (W > l->w) val = fit(val, W, false, l->w);
                         o += I + "  " + l->cpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
                     }
+                    cur_scope_=saved_scope;
                 }
                 for (Node* c : lst(s, "Stmts")) gen_stmt(c, o, in + 1, comb);
                 active_block_arrays_ = outer_arrays;
@@ -9517,8 +9529,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
     void gen_init_values() {
         std::string o;
         cur_rw_ = nullptr;
-        for (Node* v : init_exprs_)
-            if (!startup_inits_.contains(v)) emit_scalar_init(v,o);
+        for (Node* v : init_exprs_) {
+            auto it=sig_by_node_.find(v);
+            if (!startup_inits_.contains(v) && it!=sig_by_node_.end() && !it->second->blk_init)
+                emit_scalar_init(v,o);
+        }
         // Unpacked-struct member default values (struct { bit [3:0] lo = 5; }): applied to every declared struct variable.
         for (const auto& sp : sigs_) {
             Sig* s = sp.get();

@@ -1108,3 +1108,7 @@ The frontend resolves a single signed int class parameter in the declaration env
 ## Inherited activation
 
 A property mode lookup uses field_mode in both path and call resolution. A rand handle has a mode in its owner. The child's fields retain separate modes. Check every ancestor and possible derived parent before allowing an independent leaf draw. Parent candidates commit after the leaf succeeds. Decimal exclusions use the existing signed typed comparison path.
+
+## Block entry and explicit activation
+
+In two-state compatibility mode only, nested sequential blocks under initial run scalar initializers marked automatic at entry. Root startup handling remains separate. Explicit list generation resolves receiver paths to writable storage and checks all dynamic alternatives before emitting writes. Bind selected destinations before child dispatch. Suppress a duplicate draw when a child already activated the same field. Keep unselected state and persistent modes intact.

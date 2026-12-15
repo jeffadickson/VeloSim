@@ -136,3 +136,6 @@ execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "RAND_CHILD_GRAPH" OR EXISTS "${root}/derived_pair/Vt.h")
   message(FATAL_ERROR "inherited child rejection [${rc}] ${err}")
 endif()
+
+check_model(automatic_entry automatic_entry "block entry checked")
+check_model(field_list field_list "field list checked")

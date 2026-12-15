@@ -2209,3 +2209,29 @@ child declarations or recursive graphs without partial generation.
 Trace prepare_random and resolve_cls_hier to inherited_modes.sv,
 caller_constraints.cmake and verification/m10/inherited-modes.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-166
+STATUS: Draft
+TITLE: Evaluate nested automatic initializers on block entry
+STATEMENT: >>>
+In a sequential nested initial-process block in two-state compatibility
+mode, execute each scalar initializer marked automatic in declaration
+order on every entry. An untaken branch shall not trigger the initializer.
+Static declarations initialize once. Trace collect_block_vars and
+gen_stmt to automatic_entry.sv and verification/m10/field-list.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-167
+STATUS: Draft
+TITLE: Temporary property activation for independent lists
+STATEMENT: >>>
+Support receiver-relative integral properties, nested paths and a
+single unconstrained child in explicit randomize lists. Bind destinations
+before drawing, preserve modes and identities and leave unselected fields
+unchanged. Treat an explicitly selected disabled member as active even
+if the list also contains its object. Reject unsupported declarations
+and multiple children. Trace activation_call to field_list.sv,
+object_random.cmake and verification/m10/field-list.json.
+<<<

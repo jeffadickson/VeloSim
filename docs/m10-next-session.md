@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-166/167 block lifetime and activation
+
+Pair field-list.json with 58cce48. list262run gained t_randomize_inline_var_ctl and held 30 successes. Nine of the requested 18 remain, plus a separate implication failure. Check build261 and build263. Next work on filtered receiver scope in t_randomize_with_constraint and caller inputs. Keep the disabled overlap discrepancy visible.
+
 ## QUAL-165 inherited modes
 
 Pair inherited-modes.json with 58cce48. modes260run gained t_randomize_rand_mode_constr, reaching 30/41. Ten of the 18 requested drivers remain, plus the separate implication failure. Next inspect the explicit activation list in t_randomize_inline_var_ctl. build257 passed 57/57. Check builds 259 and 261 and the BG, BH and BJ queue.
