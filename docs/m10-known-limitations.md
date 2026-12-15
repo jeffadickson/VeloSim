@@ -720,3 +720,11 @@ integer comparisons is covered. More complex explicit lists including
 subobjects remain open. C# and Rust verified the external inline call
 after serialization. Full class lowering and implicit receivers in
 class methods depend on frontend issue 23.
+
+## QUAL-161
+
+Protected identifiers remain unsupported. The existing Python adapter
+ignored the protection options. The protected driver's simulator exited
+zero while its golden comparison failed at byte 93. Do not use the
+current adapter to produce protected output. Class method input captures
+in C# and Rust are tracked in frontend issue 56.

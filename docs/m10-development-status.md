@@ -1111,3 +1111,10 @@ credit from focused tests.
 The 41-driver group gained t_randomize_within_func without losses, now
 25 simulations. Four guards executed with matching output. No full
 gate credit. Fifteen of the original 18 frontend rejections remain.
+
+## QUAL-161
+
+Frontend f66b2d9, C++ 183/183. Two more focused successes, now 27/41.
+Five gains over handle-foreach.json and no losses. The last completed
+full gate is BF on an earlier revision. Release f4e3b84 and 3ef36ab
+passed 57/57 in 665.35 seconds.

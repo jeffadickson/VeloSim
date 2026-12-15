@@ -2779,3 +2779,16 @@ reject foreign comparisons, const and static fields and unsolved class
 constraints before header emission. Two generated mutants, writing
 the wrong field and leaking a mode override, stopped at lines 10 and
 15. See explicit-field.json for hashes, coverage and guard counts.
+
+## QUAL-161 input pin diagnostics
+
+Run compiler_handle_constraints. input_capture.sv checks valid pins,
+two different excluded inputs and disjoint declarations, including
+atomicity and warning order. The standalone shadow check requires
+RAND_CAPTURE_SHADOW and no emitted header. See input-capture.json
+for 41 matched driver hashes, 27 successes, 13 generation failures
+and one driver mismatch. The ordinary and nowarn .out files matched
+byte for byte. For the nowarn custom option, compared generated headers
+and the four host defines before replaying the first instrumented probe
+with +verilator+wno+unsatconstr+1. Line 388 ran once in both variants.
+The failure branch at 399 was not taken. No retry or full gate credit.

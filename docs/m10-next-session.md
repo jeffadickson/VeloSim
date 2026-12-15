@@ -1,5 +1,14 @@
 # Continue M10
 
+## Input capture
+
+Use frontend f66b2d9 and input-capture.json, pins252run. Of the 18
+original failures in surelog-18.json, five have first-run successes.
+13 remain. Count only driver_ok, since the protected output comparison
+fails despite process success. Check build251, BG and BH before starting
+any new full campaign. Prioritize failing closed on protection options,
+then class inequalities and specialization. Port gap in frontend #56.
+
 ## Explicit field activation
 
 Start from explicit-field.json and explicit250run. 25/41, fifteen

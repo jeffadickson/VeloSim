@@ -1079,3 +1079,13 @@ carries vfe.object.field.1. Validate every possible class for hidden
 fields and unsolved declarations. Use the object RNG and hooks with a
 temporary domain. Activation leaves mode bits unchanged. Wider target
 lists and member paths need a shared solve that stages all writes.
+
+## Diagnostic witnesses for interval contradictions
+
+The implicit call contract vfe.hard_intervals.9 carries a this prefix,
+the equality pins' input declarations and the source line. Unlike local::
+a bare input must survive lookup on each possible receiver. Reject
+ambiguity. Each declared integer bound records a source and an interval.
+For a rejected pin report its excluded bound and call. For disjoint
+declared intervals report a conflicting pair. This handles simple integer
+contradictions and does not compute a general unsatisfiable core.

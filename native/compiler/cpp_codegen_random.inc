@@ -385,7 +385,8 @@
             inputs.arguments=and_mask(rd(sig),32);
             return true;
         }
-        if (attrs.size()!=1 || attrs.front()->name()!="vfe.hard_intervals.6") return true;
+        if (attrs.size()!=1 || (attrs.front()->name()!="vfe.hard_intervals.6" &&
+                                attrs.front()->name()!="vfe.hard_intervals.9")) return true;
         for (auto* op : lst(block,"Constraint_items")) {
             auto operands=lst(op,"Operands");
             if (operands.size()!=2 || operands[1]->object_type()!=OT::RefObj) continue;
@@ -528,16 +529,17 @@
             return collect_handle_slot(block,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
             return collect_handle_foreach(block,domains);
+        const bool implicit=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.9";
         const bool guarded=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.8";
         const bool relation=guarded || (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.7");
-        if (attrs.size() != 1 || (!relation && attrs[0]->name() != "vfe.hard_intervals.1" &&
+        if (attrs.size() != 1 || (!relation && !implicit && attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
                                   attrs[0]->name() != "vfe.hard_intervals.4" &&
                                   attrs[0]->name() != "vfe.hard_intervals.5" &&
                                   !(inputs && attrs[0]->name()=="vfe.hard_intervals.6")) ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
-        const bool labels=attrs[0]->name()=="vfe.hard_intervals.5" || attrs[0]->name()=="vfe.hard_intervals.6";
+        const bool labels=implicit || attrs[0]->name()=="vfe.hard_intervals.5" || attrs[0]->name()=="vfe.hard_intervals.6";
         auto items=lst(block,"Constraint_items");
         // Guarded selectors are solved separately from unconditional restrictions.
         if (guarded && items.size()!=2) return false;
@@ -589,6 +591,12 @@
                 if (labels && !inside && operands[1]->object_type()==OT::RefObj) {
                     if (inputs && inputs->names.contains(operands[1])) {
                         auto* formal=ref1(operands[1],"Actual_group");
+                        // A bare name searches the object before the caller.
+                        // Never capture a same-named input through that shadow.
+                        if (implicit && receiver_declares(dynamic,operands[1]->name())) {
+                            unsupported(operands[1],"RAND_CAPTURE_SHADOW: qualify a caller input with local::");
+                            return false;
+                        }
                         // Equal widths make equality a bit-pattern comparison
                         // even when the two signedness flags differ.
                         if (formal->get_field_int("VpiSize")!=field->w) {
@@ -651,6 +659,13 @@
             if (!bound || operands.size() != 2) return false;
             const auto value = *bound;
             if (!restrict_interval(domain,op,value)) return false;
+            if (!inputs && operands[0]->object_type()==OT::RefObj) {
+                auto* field=scalar_target(scope,dynamic,operands[0]->name());
+                if (!field) return false;
+                auto local=integral_domain(field->w,field->sgn);
+                if (!restrict_interval(local,op,value)) return false;
+                domains.origins[field].push_back({block,local.lo,local.hi});
+            }
         }
         return true;
     }
@@ -809,6 +824,38 @@
                "      }"+frozen+"\n";
     }
 
+    // Only report a contradiction when both sources are available. Keep
+    // source text in the graph so a packed model need not reopen any files.
+    static std::string conflict_warning(Node* first, Node* second) {
+        std::string message;
+        for (auto* source:{first,second}) {
+            if (!source || !source->line_no || source->file.empty()) return {};
+            auto attrs=lst(source,"Attributes");
+            if (attrs.size()!=1) return {};
+            auto raw=std::string(attrs[0]->get_field_string("VpiValue"));
+            auto begin=raw.find_first_not_of(" \r\n\t");
+            if (begin==std::string::npos) return {};
+            auto text=raw.substr(begin,raw.find_last_not_of(" \r\n\t")-begin+1);
+            message+="%Warning-UNSATCONSTR: "+source->file+":"+std::to_string(source->line_no)+
+                     ": Unsatisfied constraint: '"+text+"'\n";
+            if (first==second) break;
+        }
+        std::string escaped;
+        for (char ch:cstr(message)) {
+            if (ch=='\n') escaped+="\\n";
+            else if (ch=='\r') escaped+="\\r";
+            else if (!ch) return {};
+            else escaped+=ch;
+        }
+        return "      { auto* _context=_g_top->_ctx; bool _quiet=false;\n"
+               "        if (_context) for (int _i=1;_i<_context->argc();++_i) {\n"
+               "          const std::string_view _arg(_context->argv()[_i]);\n"
+               "          if (_arg==\"+verilator+wno+unsatconstr+1\") _quiet=true;\n"
+               "          if (_arg==\"+verilator+wno+unsatconstr+0\") _quiet=false;\n"
+               "        }\n"
+               "        if (!_quiet) std::fputs(\""+escaped+"\",stdout); }\n";
+    }
+
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
@@ -878,7 +925,16 @@
             } else {
                 const auto& d = it->second;
                 const auto frozen_values = allowed_intervals(d);
-                if (frozen_values.empty()) return "      return false;\n";
+                if (frozen_values.empty()) {
+                    // For intervals a disjoint pair witnesses an empty
+                    // intersection. Never blame unrelated predicates.
+                    const auto& origins=domains.origins[f];
+                    for (size_t i=0;i<origins.size();++i)
+                        for (size_t j=i;j<origins.size();++j)
+                            if (std::max(origins[i].lo,origins[j].lo)>std::min(origins[i].hi,origins[j].hi))
+                                return conflict_warning(origins[i].block,origins[j].block)+"      return false;\n";
+                    return "      return false;\n";
+                }
                 auto allowed = frozen_values;
                 if (auto entry=domains.enum_values.find(f); entry!=domains.enum_values.end()) {
                     // Membership constrains draws only. A disabled variable
@@ -918,6 +974,19 @@
                 }
                 if (auto input=domains.captures.find(f); input!=domains.captures.end()) {
                     const auto& pin=input->second.front();
+                    // An input pin and the first declared bound excluding
+                    // it form a witness even if several fields conflict.
+                    auto* caller=domains.invocation ? ref1(domains.invocation,"With") : nullptr;
+                    if (caller && lst(caller,"Attributes").size()==1 &&
+                        lst(caller,"Attributes").front()->name()=="vfe.hard_intervals.9") {
+                        for (const auto& origin:domains.origins[f]) {
+                            auto warning=conflict_warning(origin.block,caller);
+                            if (!warning.empty())
+                                check+="      if ("+pin+" < "+std::to_string(origin.lo)+"LL || "+
+                                       pin+" > "+std::to_string(origin.hi)+"LL) {\n"+warning+
+                                       "        return false;\n      }\n";
+                        }
+                    }
                     // Check pins against the full intersection before consuming
                     // randomness. A frozen field must already equal every pin.
                     check += "      if (" + enabled + " && !" + contains_value(allowed,pin) + ") return false;\n";

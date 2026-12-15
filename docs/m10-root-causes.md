@@ -1154,3 +1154,11 @@ t_randomize_within_func required implicit receiver resolution and
 temporary activation of a non-rand field. t_randomize_inline_var_ctl
 also exercises multiple fields and nested objects, outside this slice.
 Keep it in the failed inventory.
+
+## Source-located input pins
+
+The three unsat drivers share one SV source. Input binding plus actual
+interval contradictions and exact warning control fixed two. The third
+requires identifier protection. Thirteen of the original 18 remain,
+including this output mismatch. t_constraint_implication_set is a
+separate pre-existing backend failure.

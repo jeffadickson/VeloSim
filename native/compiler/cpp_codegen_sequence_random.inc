@@ -67,7 +67,13 @@
         std::string alternate_mass; // Else arm of a common-support scalar dist.
         bool shared = false;
     };
+    struct IntervalOrigin {
+        Node* block;
+        int64_t lo, hi;
+    };
     struct Domains {
+        // Retain the declared bound behind each diagnostic witness.
+        std::unordered_map<Sig*,std::vector<IntervalOrigin>> origins;
         // Each equality pins a field to a caller value for this invocation.
         std::unordered_map<Sig*,std::vector<std::string>> captures;
         std::map<Sig*,RandSet> enum_values; // Shared by scalar and sequence-owned draws.

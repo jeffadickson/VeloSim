@@ -2142,3 +2142,17 @@ constraints, static and immutable fields. Trace cpp_codegen.cpp and
 cpp_codegen_random.inc to tests/native/explicit_field.sv and
 verification/m10/explicit-field.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-161
+STATUS: Draft
+TITLE: Preserve failure atomicity and report interval contradictions
+STATEMENT: >>>
+An implicit class randomize-with call shall compare input pins against
+the declared domain and return zero without publishing on conflict.
+Reject receiver-shadowed bare formals. For a pin excluded by a declared
+bound or two disjoint declared bounds, report the conflicting sources
+and honor the exact unsatconstr warning control. Trace cpp_codegen_random.inc
+and cpp_codegen_sequence_random.inc to input_capture.sv, handle_constraints.cmake
+and verification/m10/input-capture.json. Protected identifiers remain open.
+<<<
