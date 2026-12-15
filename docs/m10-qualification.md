@@ -2212,3 +2212,24 @@ The 72-driver v5.050 --velosim -j 2 cohort in startup-locals.json
 retained four successes and gained t_interface_typedef with 67
 generation failures. Separate replay matched output and observed
 both width and data checks in the 10-bit and 20-bit instances.
+
+## Indexed sequences (VSIM-M10-QUAL-132)
+
+AW rejected indexed.sv. Reproduce via ctest -R nested_sequences
+--output-on-failure. Clang 19 instrumented backend and frontend
+0d37e85 passed nested_sequences.cmake including two bounded queue
+negatives and seed 519 (78 writes over 12 ragged rows). Disabling
+inner append in a disposable generated header caused $stop at line
+31 before adding the seeded sweep. llvm-cov-19 measured cpp_codegen.cpp
+28.95% lines and 18.96% branches in the final script. StrictDoc HTML
+export passed. Frontend fuzz scope is recorded in M10-qualification.md.
+
+Select AW vlt_compile.log files matching unresolved method or nested
+sequence. The 71 IDs in queue-rows.json ran with --velosim -j 2.
+70 generation failures remain. t_queue reached line 35 after resolving
+rows, exposing copy-out checked against a fixed depth of zero. Using
+live size and supporting append exposed incorrect $increment at line
+54. The string sequence formatter had also fallen through to scalar
+zero at line 164. After corrections the original driver succeeded.
+All 101 generated guard sites executed once in a separate replay with
+matching output. A generated site count does not prove source coverage.

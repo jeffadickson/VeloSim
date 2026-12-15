@@ -43,3 +43,94 @@ execute_process(COMMAND "${CC_MODEL}" --cc --top t --Mdir "${root}/bad" "${root}
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*short.sv:1:.*nested fixed row length mismatch")
   message(FATAL_ERROR "missing invalid-shape diagnostic: ${rc} ${err}")
 endif()
+
+# Distinguish read-only selection from queue append, gap writes and
+# dynamic (non-growing) storage. Non-byte widths expose truncation.
+file(WRITE "${root}/indexed.sv" [=[
+module t;
+  bit [4:0] q[$][$];
+  bit [4:0] generated[$][$];
+  int seed;
+  int rows[][$] = '{'{3,4},'{}};
+  int fixed_len[][] = '{'{7},'{8,9}};
+  int i;
+  int flat[$];
+  string names[$];
+  int dyn[] = '{7};
+  function void update(ref int x);
+    x=42;
+  endfunction
+  initial begin
+    if ($increment(flat)!=-1 || $increment(dyn)!=-1) $stop;
+    if ($sformatf("%p",names)!="'{}") $stop;
+    names[0]="x";
+    names[1]="abc";
+    if ($sformatf("%p",names)!="'{\"x\", \"abc\"}") $stop;
+    flat[0]=3;
+    flat[1]++;
+    flat[3]=9;
+    update(flat[0]);
+    dyn[1]=5;
+    if(flat.size()!=2 || flat[0]!=42 || flat[1]!=1 || dyn.size()!=1) $stop;
+    if(q[0].size()!=0 || q[0][0]!=0 || q.size()!=0) $stop;
+    q[0][0]=63;
+    q[0][1]=17;
+    q[1][0]=9;
+    q[3][0]=1;
+    q[0][4]=2;
+    q[0][-1]=2;
+    if(q.size()!=2 || q[0].size()!=2 || q[1].size()!=1) $stop;
+    if(q[0][0]!=31 || q[0][1]!=17 || q[1][0]!=9) $stop;
+    rows[1][0]=77;
+    rows[2][0]=99;
+    if(rows.size()!=2 || rows[1][0]!=77 || rows[0][1]!=4) $stop;
+    fixed_len[0][1]=1;
+    if(fixed_len[0].size()!=1 || fixed_len[0][1]!=0) $stop;
+    i=0;
+    if(rows[i++][0]!=3 || i!=1) $stop;
+    // Build a ragged shape, then replay the deterministic stream.
+    seed=519;
+    for (int r=0;r<12;r++) begin
+      for (int c=0;c<=r;c++) begin
+        seed=(seed*73+17)%65521;
+        generated[r][c]=seed;
+      end
+    end
+    seed=519;
+    for (int r=0;r<12;r++) begin
+      if (generated[r].size()!=r+1) $stop;
+      for (int c=0;c<=r;c++) begin
+        seed=(seed*73+17)%65521;
+        if (generated[r][c]!=(seed%32)) $stop;
+      end
+    end
+    $display("indexed %0d %0d",q[0][0],rows[1][0]);
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/indexed"
+  "${root}/indexed.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "indexed build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/indexed/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "indexed 31 77\n")
+  message(FATAL_ERROR "indexed trace ${rc} [${out}]")
+endif()
+
+foreach(shape IN ITEMS "[$:2]" "[$][$:2]")
+  string(RANDOM LENGTH 10 id)
+  if(shape STREQUAL "[$:2]")
+    set(lhs "q[0]")
+  else()
+    set(lhs "q[0][0]")
+  endif()
+  file(WRITE "${root}/bounded.sv" "module t; int q${shape}; initial ${lhs}=1; endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/${id}"
+    "${root}/bounded.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "bounded queue indexed growth" OR EXISTS "${root}/${id}/Vt.h")
+    message(FATAL_ERROR "missed bounded shape ${shape} ${rc} ${err}")
+  endif()
+endforeach()

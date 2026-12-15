@@ -1741,3 +1741,17 @@ and reject suspension across stack-local map storage.
 Trace persistent_startup_block, emit_scalar_init and lower_startup to
 tests/native/child_delays.cmake and verification/m10/startup-locals.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-132
+STATUS: Draft
+TITLE: Indexed operations on two-dimensional sequences
+STATEMENT: >>>
+In two-state compatibility mode resolve row size, scalar read width
+and blocking indexed writes from the same dynamic or queue axes.
+Reading an absent row shall not allocate it. Append only at the next
+queue index, ignore gaps and preserve dynamic lengths. Reject tagged
+bounded indexed growth. Use live lengths during scalar copy-out,
+report ascending sequence increment and quote string pattern elements.
+Trace sequence_row and generated row helpers to nested_sequences.cmake.
+<<<

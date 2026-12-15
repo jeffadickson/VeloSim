@@ -559,3 +559,13 @@ VSIM_INVALID_DIST_WEIGHT. All-zero weights follow the original v5.050
 compatibility fixture. This does not specify other language modes.
 C# and Rust parity is tracked in
 [frontend issue 43](https://github.com/jeffadickson/velosim-frontend/issues/43).
+
+## Indexed sequence scope
+
+The two-axis path supports integral leaves through 64 bits in dynamic
+arrays and queues. Fixed inner bounds, whole-row reassignment, nested
+associative storage, nonblocking nested writes and general ref alias
+semantics remain outside this evidence. New C++ frontend metadata
+allows explicit rejection of indexed writes to tagged bounded queues.
+It does not enforce capacity on all other operations. Older graphs
+lack the marker. Re-elaborate before testing.

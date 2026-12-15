@@ -78,6 +78,7 @@ struct Arr {
     int akind = 0; // 0 = static, 1 = dynamic, 2 = queue, 3 = assoc
     struct Axis { int64_t kind; uint64_t count; };
     std::vector<Axis> axes; // Nested sequences only, including the outer dimension.
+    bool bounded_queue = false; // At least one explicit maximum across all axes.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
@@ -861,6 +862,8 @@ protected:
             auto a = std::make_unique<Arr>();
             a->id = next_id_++;
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
+            for (auto* attr : lst(v,"Attributes"))
+                if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
             Node* leaf = elems[0];
             if (leaf->object_type() == OT::ArrayVar) {
                 if (opts_.four_state || local || fn || (atype != V::VpiDynamicArray && atype != V::VpiQueueArray)) {
@@ -2833,6 +2836,15 @@ protected:
         }
     }
 
+    // Resolve one unpacked selection before treating the next index as a
+    // packed bit. Fixed rows still require declared-bound translation.
+    Arr* sequence_row(Node* row) {
+        if (!row || row->object_type()!=OT::BitSelect) return nullptr;
+        auto* a = base_of(row).arr;
+        if (!a || a->axes.size()!=2 || a->axes[1].kind==V::VpiStaticArray) return nullptr;
+        return a;
+    }
+
     Arr* resolve_arr_expr(Node* n) {
         if (!n) return nullptr;
         if (n->object_type() == OT::RefObj) {
@@ -3156,6 +3168,12 @@ protected:
             }
             return call + ")";
         }
+        if (mname=="size" && args.empty() && !ref1(n,"With")) {
+            if (auto* a = sequence_row(pfx)) {
+                if (cur_rw_) cur_rw_->reads.insert(a->id);
+                return "vsim_row_size("+acc_arr(a)+", "+as_i64(ref1(pfx,"VpiIndex"))+")";
+            }
+        }
         // 2. Fixed, dynamic, queue and associative array methods
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
@@ -3344,6 +3362,7 @@ protected:
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
+                if (auto* a = sequence_row(b.expr)) return {a->ew,a->esgn};
                 if (b.arr) return {b.arr->ew, b.arr->esgn};
                 if (b.sig && b.sig->vkind == 2) return {8, false};
                 return {1, false};
@@ -3892,6 +3911,12 @@ protected:
                     if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str(vsim_rt::sequence_pattern(" + array_access +
                             ", " + std::to_string(ar.arr->ew) + "))";
+                    continue;
+                }
+                if (ar.arr && ar.arr->akind<=2 && ar.arr->elem_is_str) {
+                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
+                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + array_access +
+                            ") { if (!_f) _s += \", \"; _f = false; _s += vsim_rt::pattern_string(_e); } return _s + \"}\"; }())";
                     continue;
                 }
                 if (ar.arr && ar.arr->akind <= 2 && !ar.arr->elem_is_str) {
@@ -4502,6 +4527,10 @@ protected:
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
+                if (auto* a = sequence_row(b.expr)) {
+                    if (cur_rw_) cur_rw_->reads.insert(a->id);
+                    return "vsim_row_rd("+acc_arr(a)+", "+as_i64(ref1(b.expr,"VpiIndex"))+", "+as_i64(idx)+")";
+                }
                 if (b.arr) {
                     if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
                     if (!b.arr->axes.empty()) {
@@ -4797,6 +4826,12 @@ protected:
                     if (fnm == "$increment" && !args.empty()) {
                         Ref r = resolve_ref(args[0]);
                         if (r.sig && r.sig->has_range) return (r.sig->left_range >= r.sig->right_range) ? "1ULL" : lit(static_cast<uint64_t>(-1LL));
+                        // Queues and dynamic arrays have ascending indices
+                        // even when empty or containing only element zero.
+                        if (r.arr && (r.arr->akind==1 || r.arr->akind==2)) {
+                            if (args.size()!=1) unsupported(n,"explicit sequence dimension query " + fnm);
+                            return "0xffffffffULL";
+                        }
                         if (r.arr) return (r.arr->left >= r.arr->right) ? "1ULL" : lit(static_cast<uint64_t>(-1LL));
                         return "1ULL";
                     }
@@ -5352,7 +5387,11 @@ protected:
             const std::string i = tmp();
             o += I + "{ const int64_t " + i + " = (" + lv.idx + ") - (" + std::to_string(a->lo) + "LL);\n";
             o += I + "  const auto " + staged + " = " + val + ";\n";
-            o += I + "  if (static_cast<uint64_t>(" + i + ") < " + std::to_string(a->depth) + "ULL) {\n";
+            // Function copy-out and packed slice updates use the current
+            // sequence length. Dynamic containers have no fixed depth.
+            const auto extent = (a->akind==1 || a->akind==2)
+                ? acc_arr(a)+".size()" : std::to_string(a->depth)+"ULL";
+            o += I + "  if (static_cast<uint64_t>(" + i + ") < " + extent + ") {\n";
             if (a->ew > 64) {
                 if (lv.slice) {
                     const std::string nt = tmp();
@@ -5803,6 +5842,23 @@ protected:
         // 4. Dynamic/Queue/Assoc (or string-element) array element write (`a[i] = v`, `q[i] = v`, `m[k] = v`)
         if (lhs && lhs->object_type() == OT::BitSelect) {
             Ref b = base_of(lhs);
+            if (auto* a = sequence_row(b.expr)) {
+                if (a->bounded_queue) unsupported(lhs,"bounded queue indexed growth");
+                if (!blocking) unsupported(lhs,"nested sequence nonblocking store");
+                if (cur_rw_) cur_rw_->writes.insert(a->id);
+                const auto outer = as_i64(ref1(b.expr,"VpiIndex"));
+                const auto inner = as_i64(ref1(lhs,"VpiIndex"));
+                const auto dst = acc_arr(a);
+                cur_scope_ = rscope;
+                const SW rs = self(rhs);
+                const auto width = std::max(a->ew,rs.w);
+                const auto val = fit(gen(rhs,width,rs.s),width,false,a->ew);
+                o += I+"vsim_row_wr<"+(a->axes[0].kind==V::VpiQueueArray ? "true" : "false")+
+                     ", "+(a->axes[1].kind==V::VpiQueueArray ? "true" : "false")+">("+
+                     dst+", "+outer+", "+inner+", "+val+");\n";
+                cur_scope_ = save;
+                return;
+            }
             if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls)) {
                 if (!b.arr->axes.empty()) {
                     unsupported(lhs, "nested sequence indexed write");
@@ -5823,7 +5879,11 @@ protected:
                 }
                 if (b.arr->akind == 3) o += I + acc_arr(b.arr) + "[" + ix + "] = " + val + ";\n";
                 else if (b.arr->akind == 0) o += I + "{ const int64_t _i = " + ix + " - " + std::to_string(b.arr->lo) + "; if (_i >= 0 && _i < " + std::to_string(b.arr->depth) + ") " + acc_arr(b.arr) + "[static_cast<size_t>(_i)] = " + val + "; }\n";
-                else o += I + "vsim_seq_wr(" + acc_arr(b.arr) + ", " + ix + ", " + val + ");\n";
+                else {
+                    if (b.arr->bounded_queue) unsupported(lhs,"bounded queue indexed growth");
+                    o += I + (b.arr->akind==2 ? "vsim_seq_wr<true>(" : "vsim_seq_wr<false>(") +
+                         acc_arr(b.arr) + ", " + ix + ", " + val + ");\n";
+                }
                 cur_scope_ = save;
                 return;
             }
@@ -8508,7 +8568,33 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  template <class T> static inline T vsim_ard_w(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? a[k] : T{}; }\n";
         if (any_oop_ || any_container_) {
             o += "  template <class C> static inline typename C::value_type vsim_seq_rd(const C& c, int64_t i) { return (i >= 0 && static_cast<size_t>(i) < c.size()) ? c[static_cast<size_t>(i)] : typename C::value_type{}; }\n";
-            o += "  template <class C, class V> static inline void vsim_seq_wr(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) < c.size()) c[static_cast<size_t>(i)] = v; }\n";
+            o += R"CPP(  template<bool Queue, class C, class V>
+  static void vsim_seq_wr(C& c, int64_t i, const V& v) {
+    if (i<0) return;
+    if (uint64_t(i)<c.size()) c[i]=v;
+    else if constexpr (Queue) { if (uint64_t(i)==c.size()) c.push_back(v); }
+  }
+)CPP";
+            // Read rows by reference. Missing rows do not materialize on a
+            // read. Validate both indices before appending to either queue.
+            o += R"CPP(  template<class C> static uint64_t vsim_row_size(const C& c, int64_t i) {
+    return i>=0 && uint64_t(i)<c.size() ? c[i].size() : 0;
+  }
+  template<class C> static uint64_t vsim_row_rd(const C& c, int64_t i, int64_t j) {
+    return j>=0 && uint64_t(j)<vsim_row_size(c,i) ? uint64_t(c[i][j]) : 0;
+  }
+  template<bool OuterQueue, bool InnerQueue, class C>
+  static void vsim_row_wr(C& c, int64_t i, int64_t j, uint64_t value) {
+    if (i<0 || j<0 || uint64_t(i)>c.size()) return;
+    if (uint64_t(i)==c.size()) {
+      if (!OuterQueue || !InnerQueue || j!=0) return;
+      c.emplace_back();
+    }
+    auto& row = c[i];
+    if (uint64_t(j)<row.size()) row[j]=value;
+    else if (InnerQueue && uint64_t(j)==row.size()) row.push_back(value);
+  }
+)CPP";
             o += "  template <class C> static inline void vsim_seq_erase(C& c, int64_t i) { if (i >= 0 && static_cast<size_t>(i) < c.size()) c.erase(c.begin() + i); }\n";
             o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) c.insert(c.begin() + i, v); }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); c.pop_back(); return v; }\n";

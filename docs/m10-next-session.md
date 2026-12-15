@@ -1,5 +1,21 @@
 # Continue M10
 
+## AX queue, December 15 UTC
+
+AW reconciled. Queue indexing uses frontend 0d37e85. Regenerate old
+packed graphs for bounded queue metadata. [Issue 48](https://github.com/jeffadickson/velosim-frontend/issues/48)
+tracks the C# and Rust gap. Check Ubuntu-24.04 /tmp/m10dev1212/build195
+logs, ct.exit and active jobs first. AX stages python2238ax and compares
+via diag162/aw-ax.json. Check t_queue against queue-rows.json and
+row194run output. Check all losses including queue and dynamic writes.
+Never overlap full gates.
+
+Next trace the remaining 10 size failures and 13 put receivers.
+Separate associative arrays of queues from struct members and class
+handles. Investigate mailbox and semaphore representation before
+implementing shared method dispatch. Require blocking semantics or
+honest rejection for calls that cannot proceed.
+
 ## AW queue, December 15 UTC
 
 AV reconciled. New startup scalar changes paired with frontend eeea16c.
