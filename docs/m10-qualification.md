@@ -2150,3 +2150,23 @@ exit 1. llvm-cov-19 measured cpp_codegen_random.inc at 81.30% lines,
 8.50%. StrictDoc HTML export passed. See frontend M10-qualification.md
 for fuzz scope. Only stable one-bit antecedents and literal tables
 are supported in this two-state path.
+
+## Decimal timing (VSIM-M10-QUAL-129)
+
+AT failed the new 1.25ns case at generation. With frontend ae3910a,
+the Clang 19 O0 instrumented backend passed timescale, delayed_edges,
+oscillators, inertial and child_delays CMake scripts. Reproduce with
+ctest -R 'compiler_(timescale|delayed_edges|oscillators|inertial|child_delays)'
+--output-on-failure in a configured build. Includes 64 generated cases
+(seed 8021) with integer ps reference, overflow, sentinel and wrong
+control-flow cases. Mutating half-up to half-down failed at 1.25ns
+(expected 13 ticks). llvm-cov-19 for these scripts measured 27.05%
+lines and 18.34% branches across cpp_codegen.cpp, 36/36 lines and
+27/34 branches in literal_ticks. No new fuzz campaign. StrictDoc
+HTML export passed. Expressions, min/typ/max and mixed time scopes
+are outside this change.
+
+Replay the IDs in literal-delays.json through v5.050 --velosim -j 2.
+The AT cohort is every compile log containing procedural delay.
+t_stream5 passed with six guard sites observed once each in a
+separate replay, with matching output. No full gate credit inferred.

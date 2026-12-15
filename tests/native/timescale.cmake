@@ -37,3 +37,40 @@ check_scale(slash bare invalid --timescale 1ns)
 check_scale(empty bare invalid --timescale=)
 check_scale(override bare invalid --timescale-override=1ps/1ps)
 check_scale(four bare invalid --4state --timescale 1ps/1ps)
+
+# The suffix supplies the literal's unit. A bare decimal uses the scope.
+foreach(pair IN ITEMS "1.25ns,13" "1250ps,13" "1249ps,12" "0.125,13"
+                      "0.00000000125s,13" "0.00125us,13" "0.00000125ms,13"
+                      "1250000fs,13" "0.95ns,10" "50ps,1")
+  string(REPLACE "," ";" fields "${pair}")
+  list(GET fields 0 literal)
+  list(GET fields 1 expected)
+  file(WRITE "${root}/literal.sv" "module t; initial #${literal} $finish; endmodule\n")
+  check_scale("literal-${literal}" literal "${expected}" --verilator-compat --timescale 10ns/100ps)
+endforeach()
+file(WRITE "${root}/large.sv" "module t; initial #18446744073709551.614ns $finish; endmodule\n")
+check_scale(large large 18446744073709551614 --verilator-compat --timescale 1ns/1ps)
+foreach(literal IN ITEMS "18446744073709.5516145ns" "18447s")
+  file(WRITE "${root}/overflow.sv" "module t; initial #${literal} $finish; endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timescale 1ns/1fs
+    --Mdir "${root}/bad-${literal}" "${root}/overflow.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "overflowing procedural delay" OR EXISTS "${root}/bad-${literal}/Vt.h")
+    message(FATAL_ERROR "accepted overflow ${literal}: ${rc} ${err}")
+  endif()
+endforeach()
+
+# Deterministic property sweep with an independent integer ps oracle.
+set(seed 8021)
+foreach(i RANGE 1 64)
+  math(EXPR seed "(48271 * ${seed}) % 2147483647")
+  math(EXPR ps "50 + ${seed} % 100000")
+  math(EXPR expected "(${ps} + 50) / 100")
+  file(WRITE "${root}/property.sv" "module t; initial #${ps}ps $finish; endmodule\n")
+  check_scale("property-${i}" property "${expected}" --verilator-compat --timescale 10ns/100ps)
+endforeach()
+file(WRITE "${root}/loop.sv" "module t; bit run; initial while(run) #1 run=0; endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --Mdir "${root}/loop" "${root}/loop.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "procedural delay context=while" OR EXISTS "${root}/loop/Vt.h")
+  message(FATAL_ERROR "missing loop diagnostic ${rc} ${err}")
+endif()

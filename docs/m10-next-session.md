@@ -1,5 +1,20 @@
 # Continue M10
 
+## AU queue, December 15 UTC
+
+AT reconciled. New two-state decimal scheduling shares one tick
+conversion with positive-only edge controls. The 72-driver time185run
+gained t_stream5. Compare its header and transcript with literal-delays.json
+and time185run. Check Ubuntu-24.04 /tmp/m10dev1212/build186 logs,
+ct.exit and running jobs first. AU stages python2238au using AT's recipe
+and compares via diag162/at-au.json. Never overlap gates.
+
+Next investigate suspending tasks (23 drivers with block/task).
+Separate straight-line no-argument tasks from ref arguments, nested
+calls, recursion, fork cancellation and automatic lifetimes. Preserve
+the caller continuation and check actual elapsed time before credit.
+Use the new per-driver context inventory for selection.
+
 ## AT queue, December 15 UTC
 
 AS reconciled. Frontend ae3910a supports vfe.dist.4, C# and Rust

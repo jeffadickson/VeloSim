@@ -1,5 +1,16 @@
 # M10 checkpoint
 
+## Gate AT, December 15 UTC
+
+[AS to AT](../verification/m10/gate-at.json) matched all 2,238 upstream
+v5.050 driver hashes with VeloSim 2f6133e and frontend ae3910a.
+Ubuntu Clang 19 Release passed 51/51 CTests. The three-worker run
+took 36m56s. 1,071 framework successes include 1,013 simulated and
+58 without simulation. 1,166 failures and one skip remain. Only
+t_constraint_dist_foreach_if gained. Its header and transcript matched
+the focused run with nine observed guards. No losses. Preserve earlier
+exclusions and separate semantic qualification from driver success.
+
 ## Gate AS, December 15 UTC
 
 [AR to AS](../verification/m10/gate-as.json) verified all 2,238

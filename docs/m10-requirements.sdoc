@@ -1699,3 +1699,18 @@ only when all guards are true. Otherwise allow the full element domain.
 Validate frozen elements without consuming RNG state. Reject random
 guards. Trace distribution_code to guards in object_random.cmake.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-129
+STATUS: Draft
+TITLE: Exact decimal scheduling for explicit time units
+STATEMENT: >>>
+Two-state timed compatibility emission shall convert decimal delay
+literals with optional s, ms, us, ns, ps or fs suffixes to precision
+ticks using a single half-up rounding. Reject overflow and reserved
+deadlines before model publication. Preserve inactive startup slots
+and positive-only edge, oscillator and inertial intervals. Include the
+enclosing control-flow context in rejected procedural delay diagnostics.
+Trace literal_ticks and delay_context to tests/native/timescale.cmake,
+delayed_edges.cmake and verification/m10/literal-delays.json.
+<<<

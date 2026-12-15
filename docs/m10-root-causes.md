@@ -903,3 +903,15 @@ These overlapping groups indicate investigation scope, not predicted gains.
 | event_control requires | 40 | t_clocking_input_default | High, typed event subscriptions and resumption | Open |
 | fork child requires | 21 | t_disable_fork2 | High, task lifetime and cancellation | Open |
 | conditional wait requires | 7 | t_mailbox_class | High, reevaluate on dependencies | Open |
+
+## AT suspension contexts
+
+[72 driver replay](../verification/m10/literal-delays.json) counts
+each matching context once per driver, walking the UHDM ancestors
+from inner to outer. 23 have block/task (e.g. t_assigndly_deep_ref),
+12 locals/initial (t_interface_typedef), seven block/initial and
+four block/always. Many have additional blockers. 99 occurrences
+of block/if/block/initial are all from t_timing_long. Task frames
+and resumable control flow are high complexity. Initial locals need
+storage-lifetime checks before splitting at suspension points.
+One focused gain from explicit unit conversion, 71 generation failures.

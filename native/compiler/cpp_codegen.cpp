@@ -2,6 +2,7 @@
 // Signals up to 64 bits use native integers; wider signals use AVX2-accelerated vsim_rt::Wide<N>.
 // Independent logic cones are partitioned automatically and can be evaluated by a lock-free worker pool.
 #include "cpp_codegen.hpp"
+#include "vfe/numeric/time.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -5843,6 +5844,37 @@ protected:
     // Stack-local maps cannot cross a suspended procedural activation.
     unsigned active_block_arrays_ = 0;
 
+    // Identify the nearest suspension boundary without guessing from source
+    // indentation. Retain ordinary block storage when it explains rejection.
+    static std::string delay_context(Node* delay) {
+        std::string path;
+        auto add = [&](const char* kind) {
+            if (!path.empty()) path += "/";
+            path += kind;
+        };
+        unsigned depth = 0;
+        for (auto* p = delay->parent; p && depth++<32; p = p->parent) {
+            switch (p->object_type()) {
+                case OT::Begin: add(lst(p,"Variables").empty() ? "block" : "locals"); break;
+                case OT::NamedBegin: add("named"); break;
+                case OT::IfStmt: case OT::IfElse: add("if"); break;
+                case OT::CaseStmt: add("case"); break;
+                case OT::ForeverStmt: add("forever"); break;
+                case OT::ForStmt: add("for"); break;
+                case OT::WhileStmt: case OT::DoWhile: add("while"); break;
+                case OT::Repeat: add("repeat"); break;
+                case OT::ForkStmt: add("fork"); break;
+                case OT::EventControl: add("event"); break;
+                case OT::DelayControl: add("delay"); break;
+                case OT::Task: add("task"); return path;
+                case OT::Always: add("always"); return path;
+                case OT::Initial: add("initial"); return path;
+                default: break;
+            }
+        }
+        return path.empty() ? "unknown" : path;
+    }
+
     // ---------------- statements ----------------
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
@@ -6369,7 +6401,7 @@ protected:
                     return;
                 }
                 if (opts_.require_executable_timing) {
-                    unsupported(s, "procedural delay");
+                    unsupported(s, "procedural delay context=" + delay_context(s));
                     return;
                 }
                 gen_stmt(ref1(s, "Stmt"), o, in, comb);
@@ -7376,24 +7408,53 @@ protected:
         return scale;
     }
 
+    // Place the decimal point directly in precision ticks. Retain the first
+    // discarded digit for half-up rounding, even when the explicit unit is
+    // smaller than one tick. UINT64_MAX is reserved by the host calendar.
+    bool literal_ticks(Node* delay, uint64_t& ticks) const {
+        const auto text = delay->get_field_string("VpiDelay");
+        std::string_view value(text);
+        if (!value.starts_with('#')) return false;
+        value.remove_prefix(1);
+        if (value.size()>=2 && value.front()=='(' && value.back()==')')
+            value = value.substr(1,value.size()-2);
+        int unit = top_tunit_;
+        const auto suffix = value.find_first_not_of("0123456789.");
+        if (suffix!=std::string_view::npos) {
+            const auto parsed = vfe::numeric::parse_time_unit(value.substr(suffix));
+            if (!parsed) return false;
+            unit = -3 * static_cast<int>(*parsed);
+            value = value.substr(0,suffix);
+        }
+        const auto dot = value.find('.');
+        if (value.empty() || dot==0 || value.back()=='.' ||
+            (dot!=std::string_view::npos && value.find('.',dot+1)!=std::string_view::npos)) return false;
+        const auto whole = dot==std::string_view::npos ? value.size() : dot;
+        const auto count = value.size() - (dot!=std::string_view::npos);
+        const auto cut = static_cast<int64_t>(whole) + unit - top_tprec_;
+        auto digit = [&](size_t index) -> unsigned {
+            if (index>=count) return 0;
+            return value[index + (index>=whole)] - '0';
+        };
+        uint64_t result = 0;
+        for (int64_t i=0; i<cut; ++i) {
+            const unsigned d = digit(static_cast<size_t>(i));
+            if (result > (UINT64_MAX-1-d)/10) return false;
+            result = result*10 + d;
+        }
+        if (cut>=0 && digit(static_cast<size_t>(cut))>=5) ++result;
+        if (result==UINT64_MAX) return false;
+        ticks = result;
+        return true;
+    }
+
     bool advance_startup(Node* delay, StartupSlot& slot) {
-        std::string text = delay->get_field_string("VpiDelay");
-        if (text.empty() || text.front() != '#') return false;
-        const char* first = text.data() + 1;
-        const char* end = text.data() + text.size();
-        // Parentheses around a decimal literal do not change the delay.
-        if (end - first >= 2 && *first == '(' && end[-1] == ')') { ++first; --end; }
         uint64_t ticks = 0;
-        auto parsed = std::from_chars(first, end, ticks);
-        if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
-        if (ticks == 0) {
+        if (!literal_ticks(delay,ticks)) return false;
+        if (!ticks) {
             ++slot.second;
             return true;
         }
-        const uint64_t scale = ticks_per_unit();
-        if (ticks > UINT64_MAX / scale) return false;
-        ticks *= scale;
-        // UINT64_MAX is the host API's no-deadline sentinel.
         if (ticks >= UINT64_MAX - slot.first) return false;
         slot = {slot.first + ticks, 0};
         return true;
@@ -7404,46 +7465,10 @@ protected:
     struct Oscillator { Item* item; Sig* target; uint64_t period; };
     std::vector<Oscillator> oscillators_;
 
-    // Convert a decimal literal directly to precision ticks. Keep the
-    // first discarded digit for half-up rounding, avoiding double rounding
-    // and floating point loss on large integer parts.
+    // Edge and inertial continuations cannot resume in an inactive slot.
     bool edge_ticks(Node* delay, uint64_t& ticks) const {
-        auto text = delay->get_field_string("VpiDelay");
-        std::string_view literal(text);
-        if (literal.empty() || literal.front() != '#') return false;
-        literal.remove_prefix(1);
-        if (literal.size() >= 2 && literal.front() == '(' && literal.back() == ')')
-            literal = literal.substr(1, literal.size() - 2);
-        const auto dot = literal.find('.');
-        const auto integer = literal.substr(0, dot);
-        if (integer.empty()) return false;
-        uint64_t whole = 0;
-        const auto end = integer.data() + integer.size();
-        const auto parsed = std::from_chars(integer.data(), end, whole);
-        const auto scale = ticks_per_unit();
-        if (parsed.ec != std::errc{} || parsed.ptr != end || !scale || whole > UINT64_MAX / scale)
-            return false;
-        uint64_t fraction = 0;
-        if (dot != std::string_view::npos) {
-            auto digits = literal.substr(dot + 1);
-            if (digits.empty()) return false;
-            uint64_t place = scale;
-            bool rounded = false;
-            for (char c : digits) {
-                if (c < '0' || c > '9') return false;
-                place /= 10;
-                if (place) fraction += (c - '0') * place;
-                else if (!rounded) {
-                    fraction += c >= '5';
-                    rounded = true;
-                }
-            }
-        }
-        if (fraction >= UINT64_MAX - whole * scale) return false;
-        ticks = whole * scale + fraction;
-        return ticks != 0;
+        return literal_ticks(delay,ticks) && ticks!=0;
     }
-
     // A delayed always process is not listening for edges while suspended.
     // Each stage reads live storage only when due. The existing active/NBA
     // dispatch snapshots it with the other processes ready at that tick.
@@ -7674,7 +7699,7 @@ protected:
             while (!stages && stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
                 if (!advance_startup(stmt, slot)) {
-                    unsupported(stmt, "nonliteral or overflowing procedural delay");
+                    unsupported(stmt, "nonliteral or overflowing procedural delay context=" + delay_context(stmt));
                     return;
                 }
                 stmt = ref1(stmt, "Stmt");
