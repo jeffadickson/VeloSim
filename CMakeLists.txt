@@ -151,6 +151,9 @@ if(VELOSIM_BUILD_COMPILER)
     target_include_directories(velosim_readmem_tests PRIVATE native/compiler)
     target_compile_features(velosim_readmem_tests PRIVATE cxx_std_20)
     add_test(NAME compiler_readmem COMMAND velosim_readmem_tests)
+    add_test(NAME compiler_display_patterns COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/display-patterns"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/display_patterns.cmake")
     add_test(NAME compiler_sequence_paths COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/sequence-paths"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/sequence_paths.cmake")

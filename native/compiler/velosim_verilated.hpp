@@ -335,6 +335,13 @@ struct FmtArg {
     }
     // Generated format and scope strings have static storage duration.
     const char* scope = nullptr;
+    const char* enum_name = nullptr; // Static literal, empty for an unnamed enum value.
+    bool real_value = false; // %p needs the source type as well as its bit pattern.
+    static FmtArg real_bits(uint64_t bits) {
+        auto arg = u64(bits, 64, true);
+        arg.real_value = true;
+        return arg;
+    }
     static FmtArg str(const char* x, const char* path = nullptr) {
         FmtArg a; a.k = S; a.s = x; a.scope = path; return a;
     }
@@ -347,10 +354,10 @@ struct FmtArg {
         FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
     }
     FmtArg() = default;
-    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), own(o.own) { if (!own.empty()) p = own.data(); }
-    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
-    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
-    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), own(o.own) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
 // Keep the logic type dependent so two-state users need no Lv header.
 // Copy unknown planes only when needed. Known data keeps the ordinary path.
@@ -378,12 +385,12 @@ inline std::string fmt_unescape(const char* s) {
 }
 struct SvDesignTime { int unit = -9, prec = -12; };
 inline SvDesignTime& sv_design_time() { static SvDesignTime d; return d; }
-struct SvTimeFmt { bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
+struct SvTimeFmt { int tick_exp = -12; bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
 inline SvTimeFmt& sv_timefmt() { static SvTimeFmt t; return t; }
 inline std::string sv_fmt_time(uint64_t now, int width) {
     auto& T = sv_timefmt();
-    const int tu = Verilated::defaultContextp() ? Verilated::defaultContextp()->timeprecision() : -12;
-    const int shift = -T.units + T.prec + tu;
+    // The model may own a context distinct from the default context.
+    const int shift = -T.units + T.prec + T.tick_exp;
     uint64_t v = now;
     if (shift < 0) { for (int i = 0; i < -shift; ++i) v /= 10; } else { for (int i = 0; i < shift; ++i) v *= 10; }
     uint64_t fp = 1; for (int i = 0; i < T.prec; ++i) fp *= 10;
@@ -504,6 +511,12 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
 }
 // Verilator pattern output uses unpadded hexadecimal integral entries
 // and quoted string entries. The original value is never a format string.
+inline std::string enum_text(const FmtArg& a, char spec, int width, bool left) {
+    std::string result = *a.enum_name ? a.enum_name : fmt_digits(a, 'd', true, 0);
+    if (spec == 's' && width > static_cast<int>(result.size()))
+        result.insert(left ? result.size() : 0, static_cast<size_t>(width) - result.size(), ' ');
+    return result;
+}
 inline std::string pattern_hex(const FmtArg& value) {
     return "'h" + fmt_digits(value, 'h', true, 0);
 }
@@ -551,6 +564,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (f[c] != '%') { out += f[c]; continue; }
             ++c; if (c >= f.size()) break;
             if (f[c] == '%') { out += '%'; continue; }
+            const bool left = f[c] == '-';
+            if (left && ++c >= f.size()) break;
             bool minw = false; int width = 0;
             if (f[c] == '0') { minw = true; ++c; }
             while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
@@ -563,8 +578,19 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (a.enum_name && (sp == 's' || sp == 'p')) {
+                out += enum_text(a, sp, width, left);
+                continue;
+            }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
-            if (sp == 'h') sp = 'x'; if (sp == 'p') sp = (a.k == FmtArg::R || a.k == FmtArg::S) ? 's' : 'd';
+            if (sp == 'h') sp = 'x';
+            if (sp == 'p') {
+                if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', width, prec);
+                else if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                else if (a.k == FmtArg::R) out += a.r;
+                else out += minw ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
+                continue;
+            }
             switch (sp) {
                 case 'p': case 'd': case 'u': case 'x': case 'b': case 'o':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
@@ -572,7 +598,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                 case 't': {
                     const uint64_t ticks = a.k == FmtArg::S ? now : a.u * scale;
                     if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
-                    else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', true, 0);
+                    else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', minw, width);
                     break;
                 }
                 case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xff)); break;
@@ -1309,6 +1335,8 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
         for (size_t c = 0; c < f.size(); ++c) {
             if (f[c] != '%') { out += f[c]; continue; }
             if (c + 1 < f.size() && f[c + 1] == '%') { out += '%'; ++c; continue; }
+            const bool left = c + 1 < f.size() && f[c + 1] == '-';
+            if (left) ++c;
             bool zpad = false; int minw = -1;
             if (c + 1 < f.size() && f[c + 1] == '0') { zpad = true; ++c; minw = 0; }
             while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) {
@@ -1324,6 +1352,10 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (a.enum_name && (sp == 's' || sp == 'p')) {
+                out += enum_text(a, sp, minw, left);
+                continue;
+            }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
             if (sp == 's') {
                 if (a.k == FmtArg::S) out += fmt_unescape(a.s);
@@ -1339,7 +1371,9 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
                 }
                 else if (a.k == FmtArg::R) out += a.r;
                 else if (sp == 'u') { const uint32_t nb = (a.w + 7) / 8; for (uint32_t k = 0; k < nb; ++k) out += static_cast<char>(((a.k == FmtArg::W ? a.p[k / 8] : a.u) >> ((k % 8) * 8)) & 0xffu); }
-                else if (sp == 'd' || sp == 'p') out += fmt_digits(a, 'd', zpad && minw == 0, minw < 0 ? 0 : minw);
+                else if (sp == 'p' && a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
+                else if (sp == 'p') out += zpad ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
+                else if (sp == 'd') out += fmt_digits(a, 'd', zpad && minw == 0, minw < 0 ? 0 : minw);
                 else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
                 else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {

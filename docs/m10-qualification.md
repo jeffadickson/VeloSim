@@ -1669,3 +1669,39 @@ t_math_pow5 simulation. One required a Verilator implementation symbol
 after simulation, one failed a simulated check and one requires a
 custom host. See integral-power.json. Four-state power remains outside
 this result.
+
+## AN follow-up, two-state expression and case contracts
+
+Use frontend a7a937a for ordered ranges. The older frontend lost the
+upper bound on dynamic and long intervals, expanded descending ones
+backwards and widened small constants. All three ports now serialize
+Left_expr and Right_expr. Reload tests check both sized endpoints.
+C++ tests 161/161, Rust cargo test --locked --offline --test uhdm_tests
+48/48, C# dotnet run --project tests/Vfe.Tests -c Release 96/96.
+Clang 19 instrumented frontend tests measured 75.65% lines and 54.60%
+branches of elaborator.cpp. No new Rust or managed coverage measurement.
+StrictDoc exported both updated requirements files.
+
+Use --binary --top t on the frontend scripts/svtests/ordered_case.sv
+and require only "ordered" and exit zero. Observed that result including
+dynamic signed bounds, descending range, selector side effect and wildcard.
+case145run at 300/900/120 seconds and two workers passed 4 of 8 original
+drivers including both time_print and timescale_default. The call-count
+driver still requires Verilator statistics. Case X and original case still
+stop and compilation-unit timescales still mismatch. Combined case profiles
+measured 36.17% lines and 23.97% branches of cpp_codegen.cpp. Four-state
+case inside and wide constant wildcards are outside this evidence.
+
+Prior focused groups on ded51cd used the same driver contracts.
+procedural-conditions.json recorded 32 framework successes of 137,
+including ten without simulation. constant-selects.json covers the two
+constant select regressions exposed by retaining procedural conditions.
+display-arithmetic.json recorded ten simulated successes of thirteen
+including wide shift counts, negative powers and typed patterns.
+Enum formatting, huge enum casts and mixed time units still fail in
+that run. compiler_display_patterns and compiler_integral_power contracts
+passed directly with the instrumented compiler. Display plus partial
+driver profiles measured 29.84% lines and 18.77% branches of cpp_codegen.cpp.
+No new mutation score. Earlier aggregate-types.json preserves the focused
+77-driver comparison. Each file records individual results against AN.
+These groups overlap. None changes the 2,238-driver checkpoint.

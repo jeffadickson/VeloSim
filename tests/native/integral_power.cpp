@@ -22,11 +22,21 @@ int main() {
             // the parity output sees the extra high bit.
             const auto reciprocal = e < 128 ? signedResult :
                 b == 1 ? 1u : b == 255 ? ((e & 1) ? 255u : 1u) : 0u;
+            // Nonzero high count bits must not wrap the shift amount.
+            if (model.shifted != 0 || model.arith != (b >= 128 ? 255 : 0) ||
+                model.selected != ((0x1234u >> (b & 7)) & 255) ||
+                model.signed_power_bits != reciprocal) return 2;
             if (model.lo != low || model.hi != high || model.narrow != (low & 255) ||
                 model.reciprocal != reciprocal || model.parity != ((b & 1) ? low : 0)) {
                 std::fprintf(stderr, "power mismatch base=%u exponent=%u\n", b, e);
                 return 1;
             }
+            model.upper = 0;
+            model.eval();
+            const auto distance = e < 8 ? e : 8;
+            const int extended = b >= 128 ? int(b) - 256 : int(b);
+            if (model.shifted != ((b << distance) & 255) ||
+                model.arith != ((extended >> distance) & 255)) return 3;
             uint64_t carry = 0;
             for (auto& word : words) {
                 const uint64_t product = uint64_t(word) * b + carry;

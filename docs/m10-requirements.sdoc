@@ -1437,3 +1437,30 @@ modulo the result width, including results wider than 64 bits.
 Trace gen_power and generated vsim_pow to compiler_integral_power,
 tests/native/integral_power.cpp and verification/m10/integral-power.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-113
+STATUS: Draft
+TITLE: Preserve expression and output types through two-state lowering
+STATEMENT: >>>
+Constant select bases shall survive procedural branch retention. Shift
+amounts shall account for high words and signed minus one shall retain
+its power parity with negative exponents. Formatting shall distinguish
+real and signed pattern values and direct enum labels from raw bits,
+and respect retained time formatting parameters and design precision.
+Trace resolve_actual, shift_amount, gen_power and gen_fmt_list to
+compiler_integral_power, compiler_display_patterns and
+verification/m10/constant-selects.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-114
+STATUS: Draft
+TITLE: Ordered case membership
+STATEMENT: >>>
+In two-state mode evaluate an integral case inside selector once.
+Use inclusive ordered bounds without reversing empty intervals.
+Match question marks and unknown bits in sized integral items as
+wildcards. Preserve first-match order and default semantics.
+Trace CaseStmt emission to VFE-M10-CASE-RANGE-001 and ordered_case.sv.
+<<<

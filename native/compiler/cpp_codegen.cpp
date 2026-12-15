@@ -1721,6 +1721,9 @@ protected:
                     r.expr = actual;
                     return r;
                 }
+                // A folded concatenation or packed member can be the
+                // anonymous base of a selection. Preserve its explicit width.
+                case OT::Constant:
                 case OT::BitSelect:
                 case OT::PartSelect:
                 case OT::IndexedPartSelect:
@@ -3777,6 +3780,17 @@ protected:
             if (a->object_type() == OT::RefObj) {
                 // Whole unpacked array as an argument (implied %p): '{'h1, 'h2}
                 Ref ar = resolve_ref(a);
+                // Preserve the numeric value for radix conversions. Only
+                // string and pattern formats request the member name.
+                if (ar.sig && ar.sig->w <= 64 && !ar.sig->enum_vals.empty()) {
+                    const auto width = std::to_string(ar.sig->w);
+                    list += "[&]() { auto _enum = vsim_rt::FmtArg::u64(" + rd(ar.sig) + ", " +
+                            width + ", " + (ar.sig->sgn ? "true" : "false") + "); switch (_enum.u) { ";
+                    for (const auto& [value, name] : ar.sig->enum_vals)
+                        list += "case " + lit(value & maskv(ar.sig->w)) + ": _enum.enum_name = \"" + cstr(name) + "\"; break; ";
+                    list += "default: _enum.enum_name = \"\"; } return _enum; }()";
+                    continue;
+                }
                 if (ar.arr && ar.arr->akind == 3) {
                     // Keep the two types independent. A string key says nothing
                     // about the value and must not trigger scalar lowering.
@@ -3837,6 +3851,10 @@ protected:
             SW sw = self(a);
             const uint32_t W = std::max<uint32_t>(sw.w, 1);
             std::string e = gen(a, W, sw.s);
+            if (is_real_expr(a)) {
+                list += "vsim_rt::FmtArg::real_bits(static_cast<uint64_t>(" + e + "))";
+                continue;
+            }
             const std::string sg = sw.s ? "true" : "false";
             if (W > 64 && pre_out) {
                 const std::string t = "_pa" + std::to_string(k++);
@@ -4254,7 +4272,7 @@ protected:
         if (width <= 64) x = "static_cast<uint64_t>(" + x + ")";
         const auto y = gen(exponent, ew.w, ew.s);
         const auto value = "vsim_pow<" + std::to_string(width) + ", " + std::to_string(ew.w) +
-            ">(" + x + ", " + y + ", " + (sign ? "true" : "false") + ", " + (ew.s ? "true" : "false") + ")";
+            ">(" + x + ", " + y + ", " + (self(base).s ? "true" : "false") + ", " + (ew.s ? "true" : "false") + ")";
         return width > 64 ? value : and_mask(value, width);
     }
     // Value of the expression evaluated in a W-bit context with signedness S; type is ty(W).
@@ -4315,19 +4333,22 @@ protected:
                 case V::VpiLShiftOp:
                 case V::VpiArithLShiftOp: {
                     SW sb = self(op(1));
-                    std::string sh = to64(gen(op(1), sb.w, false), sb.w);
+                    std::string sh = gen(op(1), sb.w, false);
+                    if (sb.w > 64) sh = "(" + sh + ").shift_amount()";
                     if (wide) return "(" + gen(op(0), W, S) + ").shl(" + sh + ")";
                     return and_mask("vsim_shl(" + gen(op(0), W, S) + ", " + sh + ")", W);
                 }
                 case V::VpiRShiftOp: {
                     SW sb = self(op(1));
-                    std::string sh = to64(gen(op(1), sb.w, false), sb.w);
+                    std::string sh = gen(op(1), sb.w, false);
+                    if (sb.w > 64) sh = "(" + sh + ").shift_amount()";
                     if (wide) return "(" + gen(op(0), W, S) + ").shr(" + sh + ")";
                     return "vsim_shr(" + gen(op(0), W, S) + ", " + sh + ")";
                 }
                 case V::VpiArithRShiftOp: {
                     SW sb = self(op(1));
-                    std::string sh = to64(gen(op(1), sb.w, false), sb.w);
+                    std::string sh = gen(op(1), sb.w, false);
+                    if (sb.w > 64) sh = "(" + sh + ").shift_amount()";
                     if (wide) return S ? "(" + gen(op(0), W, S) + ").sar(" + sh + ")" : "(" + gen(op(0), W, S) + ").shr(" + sh + ")";
                     if (S) {
                         return and_mask("static_cast<uint64_t>(vsim_sar(vsim_sext(" + gen(op(0), W, S) + ", " + std::to_string(W) + "), " + sh + "))", W);
@@ -5887,8 +5908,9 @@ protected:
                 }
                 const bool is_z = (ct == V::VpiCaseZ);
                 const bool is_x = (ct == V::VpiCaseX);
-                if (ct != V::VpiCaseExact && !is_z && !is_x) {
-                    err("only exact/casez/casex 'case' statements are supported");
+                const bool inside = ct == V::VpiCaseInside;
+                if (ct != V::VpiCaseExact && !is_z && !is_x && !inside) {
+                    unsupported(s, "case statement kind");
                     return;
                 }
                 Node* c = ref1(s, "VpiCondition");
@@ -5897,9 +5919,18 @@ protected:
                 bool Sg = sc.s;
                 for (Node* ci : lst(s, "Case_items"))
                     for (Node* e : lst(ci, "VpiExprs")) {
-                        SW se = self(e);
-                        W = std::max(W, se.w);
-                        Sg = Sg && se.s;
+                        // Use a common comparison type and evaluate the selector once.
+                        auto include = [&](Node* term) {
+                            SW se = self(term);
+                            W = std::max(W, se.w);
+                            Sg = Sg && se.s;
+                        };
+                        if (inside && e->object_type() == OT::Range) {
+                            Node* l = ref1(e, "Left_expr"), *r = ref1(e, "Right_expr");
+                            if (!l || !r) { unsupported(e, "incomplete case inside range"); return; }
+                            include(l);
+                            include(r);
+                        } else include(e);
                     }
                 const std::string cv = tmp();
                 o += I + "{ const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
@@ -5917,12 +5948,35 @@ protected:
                     for (Node* e : es) {
                         if (!cond.empty()) cond += " || ";
                         bool handled = false;
-                        if ((is_z || is_x) && W <= 64 && e->object_type() == OT::Constant) {
+                        if (inside && e->object_type() == OT::Range) {
+                            // Never reorder bounds. A descending interval is empty.
+                            auto bound = [&](bool lower) {
+                                std::string x = gen(ref1(e, lower ? "Left_expr" : "Right_expr"), W, Sg);
+                                if (W > 64) return cv + (Sg ? ".s" : ".u") + (lower ? "ge(" : "le(") + x + ")";
+                                auto cast = [&](const std::string& v) {
+                                    return Sg ? "vsim_sext(" + v + ", " + std::to_string(W) + ")" : v;
+                                };
+                                return "(" + cast(cv) + (lower ? " >= " : " <= ") + cast(x) + ")";
+                            };
+                            cond += "(" + bound(true) + " && " + bound(false) + ")";
+                            continue;
+                        }
+                        if (inside && W > 64 && e->object_type() == OT::Constant) {
+                            const auto k = parse_const(e);
+                            if (std::any_of(k.b4.begin(), k.b4.end(), [](auto v) { return v != 0; })) {
+                                unsupported(e, "wide case inside wildcard"); return;
+                            }
+                        }
+                        if ((is_z || is_x || inside) && W <= 64 && e->object_type() == OT::Constant) {
                             ConstVal k = parse_const(e);
                             if (k.ok && !k.fill) {
                                 uint64_t a4 = k.a4.empty() ? 0 : k.a4[0];
                                 uint64_t b4 = k.b4.empty() ? 0 : k.b4[0];
-                                uint64_t dc = is_x ? b4 : (b4 & ~a4);
+                                uint64_t dc = (is_x || inside) ? b4 : (b4 & ~a4);
+                                if (inside && !dc) {
+                                    cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
+                                    continue;
+                                }
                                 uint64_t care = (~dc) & maskv(W);
                                 cond += "((" + cv + " & " + lit(care) + ") == " + lit(a4 & care) + ")";
                                 handled = true;
@@ -6532,12 +6586,31 @@ protected:
         if (fnm == "$readmemb" || fnm == "$readmemh" || fnm == "$writememb" || fnm == "$writememh") return gen_readmem(fnm, args);
         if (fnm == "$system") return have(0) ? r32("vsim_rt::sv_system(" + str_arg(args[0]) + ")") : "0ULL";
         if (fnm == "$timeformat") {
-            if (args.empty()) return blk("vsim_rt::sv_timefmt() = vsim_rt::SvTimeFmt{};");
-            return blk("auto& _t = vsim_rt::sv_timefmt(); _t.set = true; _t.units = static_cast<int>(" + as_i64(args[0]) + "); _t.prec = " +
-                       (have(1) ? "static_cast<int>(" + as_i64(args[1]) + ")" : "0") + "; _t.suffix = " + (have(2) ? str_arg(args[2]) : "std::string()") +
-                       "; _t.minw = " + (have(3) ? "static_cast<int>(" + as_i64(args[3]) + ")" : "20") + ";");
+            // Omitted arguments retain the current formatting settings.
+            std::string body = "auto& _t = vsim_rt::sv_timefmt(); _t.tick_exp = " + std::to_string(top_tprec_) + ";";
+            if (have(0)) body += " _t.set = true; _t.units = static_cast<int>(" + as_i64(args[0]) + ");";
+            if (have(1)) body += " _t.prec = static_cast<int>(" + as_i64(args[1]) + ");";
+            if (have(2)) body += " _t.suffix = " + str_arg(args[2]) + ";";
+            if (have(3)) body += " _t.minw = static_cast<int>(" + as_i64(args[3]) + ");";
+            return blk(body);
         }
-        if (fnm == "$printtimescale") return blk("vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(std::string(\"Time scale of (\") + \"" + cstr(top_name_()) + "\" + \") is \" + vsim_rt::sv_timescale_str(" + cp + " ? " + cp + "->timeprecision() : -12))});");
+        if (fnm == "$printtimescale") {
+            // Resolve in the declaring scope. Reject other explicit paths until
+            // they can be bound to a specific instance.
+            Node* scope = cur_scope_;
+            while (scope && scope->object_type() != OT::ModuleInst) scope = scope->parent;
+            if (!scope) scope = top_node_;
+            std::string name = scope == top_node_ ? top_def_name_ : tail_name(scope->name());
+            if (have(0) && args[0]->name() != name) {
+                unsupported(args[0], "nonlocal $printtimescale target");
+                return "0ULL";
+            }
+            const auto unit = scope->get_field_int("VpiTimeUnit");
+            const auto precision = scope->get_field_int("VpiTimePrecision");
+            return blk("vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(std::string(\"Time scale of " +
+                       cstr(name) + " is \") + vsim_rt::sv_timescale_str(" + std::to_string(unit ? unit : top_tunit_) +
+                       ") + \" / \" + vsim_rt::sv_timescale_str(" + std::to_string(precision ? precision : top_tprec_) + "))});");
+        }
         if (fnm == "$timeunit") return r32(std::to_string(top_tunit_));
         if (fnm == "$timeprecision") return r32(std::to_string(top_tprec_));
         if (fnm == "$get_initial_random_seed") return "0ULL";
@@ -8087,6 +8160,12 @@ template <unsigned Bits> struct Wide {
   static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
   template <class... A> static Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
   uint64_t low64() const { return w[0]; }
+  // The full unsigned RHS determines whether a shift exceeds the width.
+  // Saturate high words instead of wrapping them to small host counts.
+  uint64_t shift_amount() const {
+    for (unsigned i = 1; i < Words; ++i) if (w[i]) return UINT64_MAX;
+    return w[0];
+  }
   // value conversion to/from IEEE double (IEEE 1800 6.12): `sgn` reads the vector as two's complement
   double to_double(bool sgn) const {
     Wide m = *this; bool neg = sgn && top_bit();
