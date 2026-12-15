@@ -1848,3 +1848,23 @@ The public-port model harness now allows 1,200 seconds for builds and
 120 seconds for host execution, matching other busy-host checks.
 No oracle changed. Both CMake configurations exercised. CMake script
 line and branch coverage are unmeasured.
+
+## Real array elements after AO
+
+VSIM-M10-QUAL-119. AO passed t_real_out_of_bounds with integer pattern
+formatting for a zero value. A private nonzero control failed at line
+19 of display_patterns.sv on the old emitter. The corrected backend
+with frontend 3ec77bb passed the exact transcript, signed integer
+conversion, fractional arithmetic, pattern and out-of-range checks,
+then the extended fixture with a real scan. Changing 1.25 to 1.5 with
+the original sum oracle failed at line 19. compiler_codegen passed.
+
+Ubuntu Clang 19, instrumented codegen at -O0 with -fprofile-instr-generate
+-fcoverage-mapping. Run cmake -DCC_MODEL=<compiler> -DOUT=<scratch>
+-P tests/native/display_patterns.cmake. Run the eight IDs recorded in
+real-elements.json through the v5.050 adapter with -j 2 in a fresh tree.
+All eight simulated successfully. The generated %p argument now uses
+real_bits. LLVM coverage of cpp_codegen.cpp across compiler_codegen,
+both positive fixtures and the eight drivers was 65.42% lines and
+48.25% branches. No new fuzz or random campaign for this correction.
+This focused check does not revise AO.

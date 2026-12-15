@@ -85,6 +85,7 @@ struct Arr {
     bool key_signed = false;
     Cls* key_cls = nullptr; // strong handle keys retain identity until erased
     bool elem_is_str = false;
+    bool elem_is_real = false; // Stored IEEE double bits must survive element selection.
     Cls* elem_cls = nullptr;
     Node* ets = nullptr; // element typespec (struct/union members of `a[i].f`)
     bool nba = false;
@@ -547,7 +548,7 @@ protected:
                a->key_cls == b->key_cls && a->assoc_str_key == b->assoc_str_key &&
                a->wildcard_key == b->wildcard_key && a->key_width == b->key_width &&
                a->key_signed == b->key_signed && a->elem_cls == b->elem_cls &&
-               a->elem_is_str == b->elem_is_str && a->ew == b->ew && a->esgn == b->esgn;
+               a->elem_is_str == b->elem_is_str && a->elem_is_real == b->elem_is_real && a->ew == b->ew && a->esgn == b->esgn;
     }
 
     std::string map_key_type(const Arr* a) const {
@@ -561,7 +562,7 @@ protected:
     static bool same_fixed_domain(const Arr* a, const Arr* b) {
         return a && b && !a->akind && !b->akind && a->depth == b->depth &&
                a->left == b->left && a->right == b->right && a->ew == b->ew &&
-               a->esgn == b->esgn && a->elem_is_str == b->elem_is_str && !a->elem_cls && !b->elem_cls;
+               a->esgn == b->esgn && a->elem_is_str == b->elem_is_str && a->elem_is_real == b->elem_is_real && !a->elem_cls && !b->elem_cls;
     }
 
     std::string local_storage(const Arr* a) const {
@@ -900,6 +901,8 @@ protected:
             if (a->ew > 64) any_wide_ = true;
             a->esgn = is_signed_var(leaf);
             a->ets = unwrap_ts(ref1(leaf, "Typespec"));
+            a->elem_is_real = a->ew == 64 && (leaf->object_type() == OT::RealVar ||
+                (a->ets && a->ets->object_type() == OT::RealTypespec));
             if (elems[0]->object_type() == OT::ClassVar) {
                 a->elem_cls = resolve_class_of_var(elems[0]);
                 any_oop_ = true;
@@ -2830,7 +2833,7 @@ protected:
         if (sequence(a) || sequence(b)) {
             if (four || !valid || !sequence(a) || !sequence(b) ||
                 !a->axes.empty() || !b->axes.empty() || a->elem_cls != b->elem_cls ||
-                a->elem_is_str != b->elem_is_str ||
+                a->elem_is_str != b->elem_is_str || a->elem_is_real != b->elem_is_real ||
                 (!a->elem_cls && !a->elem_is_str &&
                  (a->ew != b->ew || a->esgn != b->esgn || a->ew > 64))) {
                 unsupported(n, "unsupported or incompatible sequence comparison");
@@ -3550,6 +3553,10 @@ protected:
     bool is_real_expr(Node* n) {
         if (!n) return false;
         switch (n->object_type()) {
+            case OT::BitSelect: {
+                const auto base = base_of(n);
+                return base.arr && base.arr->elem_is_real;
+            }
             case OT::Constant: return n->get_field_int("VpiConstType") == V::VpiRealConst || n->get_field_string("VpiValue").rfind("REAL:", 0) == 0;
             case OT::RefObj: {
                 Ref r = resolve_ref(n);
@@ -5787,7 +5794,8 @@ protected:
         }
         LV lv = parse_lv(lhs);
         cur_scope_ = rscope;
-        if (!lv.concat && lv.sig && !lv.slice && lv.sig->vkind == 1) {
+        if (!lv.concat && !lv.slice && ((lv.sig && lv.sig->vkind == 1) ||
+                                       (lv.arr && lv.arr->elem_is_real))) {
             // real target: convert the RHS by value (IEEE 1800 6.12.1)
             std::string v = "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(rhs) + "))";
             cur_scope_ = lscope;
@@ -6433,6 +6441,7 @@ protected:
             if (r.sig && r.sig->vkind == 1) ti.real = true;
         }
         ti.lv = parse_lv(t);
+        if (ti.lv.arr && !ti.lv.slice && ti.lv.arr->elem_is_real) ti.real = true;
         ti.w = ti.real ? 64 : ti.lv.w;
         return ti;
     }

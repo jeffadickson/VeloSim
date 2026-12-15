@@ -1518,3 +1518,16 @@ vfe_cpp_tests executable. The standalone frontend tools remain optional.
 Trace velosim_frontend_checks in CMakeLists.txt to a clean default Ninja
 build and the registered vfe_cpp_tests CTest.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-119
+STATUS: Draft
+TITLE: Preserve real values across fixed array element access
+STATEMENT: >>>
+In two-state mode, assignment to an unpacked real array element shall
+convert integral operands by numeric value. Reads shall preserve the
+real type for arithmetic and pattern formatting. A successful real
+scan shall store the parsed value at the selected index.
+Trace Arr, is_real_expr and TgtInfo in cpp_codegen.cpp to
+tests/native/display_patterns.sv and verification/m10/real-elements.json.
+<<<
