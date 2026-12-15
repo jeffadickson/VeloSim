@@ -331,10 +331,19 @@
         std::string parameters, arguments;
         std::unordered_map<Node*, std::string> names;
     };
-    bool capture_inputs(Node* block, InlineInputs& inputs) {
+    // Unqualified names search the receiver first, including names
+    // whose types cannot participate in an integral equality. Never
+    // bypass such a declaration by selecting a caller field instead.
+    static bool receiver_declares(Cls* type, const std::string& name) {
+        uint64_t unused=0;
+        return type->find_field(name) || type->find_arr_field(name) ||
+               type->find_method(name) || type->find_param(name,unused);
+    }
+
+    bool capture_inputs(Node* block, Cls* receiver, InlineInputs& inputs) {
         auto attrs=lst(block,"Attributes");
-        // Declaration-bound local:: module references are captured at the
-        // call. A bare name is intentionally resolved later on the receiver.
+        // Explicit local:: captures retain their declaration. A bare name
+        // absent on the receiver can refer to the enclosing object instead.
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.hard_intervals.7" ||
                                 attrs.front()->name()=="vfe.hard_intervals.8")) {
             auto items=lst(block,"Constraint_items");
@@ -342,12 +351,21 @@
             auto pair=lst(items.back(),"Operands");
             if (pair.size()!=2 || !pair[1]) return false;
             auto* rhs=pair[1];
-            if (rhs->object_type()!=OT::RefObj || !ref1(rhs,"Actual_group")) return true;
+            if (rhs->object_type()!=OT::RefObj) return true;
             auto* decl=ref1(rhs,"Actual_group");
-            if (!decl->parent || decl->parent->object_type()!=OT::ModuleInst ||
-                decl->object_type()!=OT::IntVar || !bound_draw_path(rhs)) return false;
+            if (!decl && receiver_declares(receiver,rhs->name())) return true;
             auto* sig=resolve_ref(rhs).sig;
             if (!sig || sig->vkind || sig->w!=32 || sig->is_net) return false;
+            if (decl) {
+                if (!decl->parent || decl->parent->object_type()!=OT::ModuleInst ||
+                    decl->object_type()!=OT::IntVar || !bound_draw_path(rhs)) return false;
+            } else {
+                // Require the lexical lookup and the caller field map to
+                // agree. A local, formal or static context can shadow it.
+                if (!cur_cls_ || !cur_fn_ || cur_fn_->is_static || sig->static_prop ||
+                    sig!=cur_cls_->find_field(rhs->name()) || !sig->node ||
+                    sig->node->object_type()!=OT::IntVar) return false;
+            }
             inputs.names.emplace(rhs,"_caller_bits");
             inputs.parameters="uint64_t _caller_bits";
             inputs.arguments=and_mask(rd(sig),32);
@@ -446,7 +464,9 @@
                     if (op->get_field_int("VpiOpType")!=V::VpiEqOp || field->w!=32 ||
                         field->node->object_type()==OT::EnumVar) return false;
                     std::string bits;
-                    if (ref1(rhs,"Actual_group")) {
+                    if (ref1(rhs,"Actual_group") || inputs->names.contains(rhs)) {
+                        // A derived receiver must not change lexical lookup.
+                        if (!ref1(rhs,"Actual_group") && receiver_declares(dynamic,rhs->name())) return false;
                         // A callback could modify caller storage between
                         // argument evaluation and solving. Reject that case.
                         if (!inputs->names.contains(rhs) || dynamic->find_method("pre_randomize")) return false;
@@ -912,8 +932,8 @@
         // Sizing and expression emission may visit the same call twice.
         // Scope the cache to the concrete static specialization.
         InlineInputs inputs;
-        if (!capture_inputs(block,inputs)) {
-            unsupported(call,"RAND_CAPTURE_INPUT: expected an input formal in the current caller");
+        if (!capture_inputs(block,type,inputs)) {
+            unsupported(call,"RAND_CAPTURE_INPUT: expected a bound input formal or an unambiguous caller int");
             return "0ULL";
         }
         auto& methods = inline_methods_[type];

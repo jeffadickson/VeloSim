@@ -309,3 +309,86 @@ reject_path(guard_self "" "if (x==1) x==3" "RAND_GUARD_DOMAIN")
 reject_path(guard_unknown "" "if (missing==1) x==3" "RAND_GUARD_DOMAIN")
 reject_path(guard_else "int sel;" "if (sel==1) x==3; else x==4" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject_path(guard_width "rand bit [2:0] sel;" "if (sel==1) x==3" "RAND_GUARD_DOMAIN")
+
+# QUAL-154. The same method called on separate objects must capture fresh bits.
+file(WRITE "${root}/fields.sv" [=[
+class Item;
+  rand int x;
+  int own=17;
+  rand int sel;
+  constraint allowed { x inside {[0:31]}; sel inside {[0:2]}; }
+endclass
+class Caller;
+  rand int requested;
+  int own=29;
+  Item item;
+  function new(); item=new; endfunction
+  function int apply();
+    return item.randomize() with { x==requested; };
+  endfunction
+  function int shadow();
+    return item.randomize() with { x==own; };
+  endfunction
+  function int conditional();
+    return item.randomize() with { if (sel==1) x==requested; };
+  endfunction
+endclass
+module t;
+  Caller a,b;
+  int n, ok;
+  initial begin
+    a=new;
+    b=new;
+    b.requested=13;
+    for (n=0;n<=35;n++) begin
+      a.requested=n;
+      a.item.x=42;
+      ok=a.apply();
+      if ((ok!=0)!=(n<=31)) $stop;
+      if (ok!=0 && a.item.x!=n) $stop;
+      if (ok==0 && a.item.x!=42) $stop;
+      if (b.apply()==0 || b.item.x!=13) $stop;
+      if (a.shadow()==0 || a.item.x!=17) $stop;
+      if (a.requested!=n || a.own!=29 || b.requested!=13) $stop;
+      if (a.conditional()==0) $stop;
+      if (a.item.sel==1 && a.item.x!=n) $stop;
+      if (a.item.x<0 || a.item.x>31) $stop;
+    end
+    a.item.x=8;
+    a.item.x.rand_mode(0);
+    a.requested=9;
+    if (a.apply()!=0 || a.item.x!=8) $stop;
+    a.requested=8;
+    if (a.apply()==0 || a.item.x!=8) $stop;
+    $display("caller fields checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/fields"
+  "${root}/fields.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "fields build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/fields/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "caller fields checked\n")
+  message(FATAL_ERROR "fields trace ${rc} [${out}]")
+endif()
+
+# A similarly named declaration cannot be bypassed to make a draw work.
+function(reject_caller name receiver field formal pattern)
+  file(WRITE "${root}/${name}.sv" "class Item; rand int x; ${receiver} endclass
+class Caller; ${field} Item item;
+function int apply(${formal}); return item.randomize() with { x==requested; }; endfunction
+endclass module t; Caller c; initial c=new; endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/${name}"
+    "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "${pattern}" OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "missing caller field rejection ${name} [${rc}] ${err}")
+  endif()
+endfunction()
+reject_caller(random_shadow "rand int requested;" "int requested;" "" "VSIM_UNSUPPORTED")
+reject_caller(short_caller "" "bit [7:0] requested;" "" "RAND_CAPTURE_INPUT")
+reject_caller(formal_shadow "" "int requested;" "int requested" "RAND_CAPTURE_INPUT")
+reject_caller(callback_input "function void pre_randomize(); endfunction" "int requested;" "" "VSIM_UNSUPPORTED")

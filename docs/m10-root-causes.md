@@ -1105,3 +1105,11 @@ next steps include caller-field fallback in t_randomize_from_randomized_class
 t_constraint_global_nested_member (line 34, sized literal, high) and
 arrays of object handles in t_constraint_foreach_classref (line 49,
 joint transaction with alias handling, high). No closure assigned.
+
+## QUAL-154
+
+t_randomize_from_randomized_class failed because the bare operand
+belonged to the caller. Resolving that operand passed the driver
+with both guards reached. Of 41 drivers, 19 still fail at generation.
+Next isolate container storage and alias identity before lowering
+foreach constraints on class handles.

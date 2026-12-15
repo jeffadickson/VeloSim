@@ -2670,3 +2670,33 @@ to semantic qualification. Infrastructure and flakiness counts remain
 unknown. Use the QUAL-152 reach invocation on the two changed IDs
 with the BE test_regress directory. All eight and 22 guards respectively
 ran 20 and five times each. Both output digests matched.
+
+## QUAL-154, method caller inputs
+
+See [caller-fields.json](../verification/m10/caller-fields.json).
+Repeat the QUAL-151 CMake command with the updated caller_constraints
+test. Run the reference command in the generated fields.sv directory.
+Both tools passed 36 request values on separate callers, receiver
+shadowing, conditional draws and two frozen checks. The previous
+compiler failed at lines 13 and 19. Four new rejection checks passed.
+Substituting zero for the caller input and using the caller's value
+for the receiver in generated code stopped at lines 36 and 37.
+LLVM 19 measured 73.23% lines and 53.71% branches of cpp_codegen_random.inc
+in the focused generator run. Both original driver guards ran once
+and replay output matched. Run this from the checkout with CC_MODEL
+set to the compiler path and run set to a fresh existing directory
+on a Linux filesystem. The byte actions compare both objects against
+an independent integer state machine. Observed fuzz length limit was
+32 bytes at 8192 executions.
+
+```sh
+test -d tests/native && test -d "$run" && test -x "$CC_MODEL" || exit 1
+test ! -e "$run/clock" && test ! -e "$run/seeds" || exit 1
+"$CC_MODEL" --cc --verilator-compat --top t --Mdir "$run/clock" tests/native/caller_field_clock.sv || exit 1
+test -d "$run/clock" || exit 1
+clang++-19 -std=c++20 -O1 -pthread -I"$run/clock" -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all tests/native/caller_field_fuzz.cpp -o "$run/fuzz" || exit 1
+mkdir "$run/seeds" && test -d "$run/seeds" || exit 1
+echo 001f0000000100000000021f0000000301000000 | xxd -r -p > "$run/seeds/modes"
+echo 04ffffffff071100000001ffffffff | xxd -r -p > "$run/seeds/own"
+timeout 480 "$run/fuzz" -seed=2238 -runs=8192 -max_len=160 -rss_limit_mb=0 "$run/seeds"
+```

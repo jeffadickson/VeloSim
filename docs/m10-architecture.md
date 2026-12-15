@@ -1031,3 +1031,12 @@ the selector domain. A frozen selector is checked directly. Otherwise
 sample a legal selector first, independently of declaration order. Use
 the target's original domain on the false arm and recheck the implication
 against both candidates before invoking the child and publishing.
+
+## QUAL-154, caller and receiver identity
+
+For an unbound right operand in .7 or .8, first check the receiver's
+fields, arrays, methods and parameters. A caller capture requires
+agreement between lexical lookup and the enclosing class field map.
+Pass copied bits at invocation, never cache a value across calls.
+Reject conflicting derived receiver names. Existing packed graphs
+already represent the distinction. No frontend writer changed.

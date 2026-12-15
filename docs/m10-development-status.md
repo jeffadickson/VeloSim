@@ -1071,3 +1071,10 @@ for, 1,092 framework successes, 1,145 failures, one skip, no losses.
 See gate-be-replay.json. Later paired releases 790185b / 9b1936a
 and fd8325a / 56698d6 passed 56/56 CTests each. BF started after BE.
 Do not attribute these older full results to the current development pair.
+
+## QUAL-154, December 15
+
+Backend-only change paired with 56698d6. Focused cohort now 22/41
+with one gain and zero losses. The 8192-run generated-model fuzz
+campaign completed with address and undefined behavior sanitizers.
+BE remains the latest reconciled full campaign. See caller-fields.json.

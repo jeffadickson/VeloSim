@@ -1,5 +1,14 @@
 # Continue M10
 
+## Caller fields, December 15
+
+Pair the caller-fields.json commit with 56698d6. Check build241 and
+serialized BF, BG and any BH launcher before scheduling more work.
+Use caller240run as the focused 41-driver baseline (22 simulations).
+Next separate storage, indexed reads and writes, alias identity,
+and constraint propagation in t_constraint_foreach_classref.
+Do not publish child values one at a time when a later solve can fail.
+
 ## BE reconciled, December 15 21:09 UTC
 
 Checked build237 and build239, both 56/56. BE ledger and both gained

@@ -694,3 +694,11 @@ or literal. Reject dependent arrays, self guards, unsupported widths,
 distributions and solve order combinations. No probability distribution
 claim. C# and Rust coverage stops at packed graph reload. The simulator
 tests used the C++ frontend in two-state compatibility mode.
+
+## QUAL-154
+
+Bare caller fallback covers 32-bit int instance fields in methods.
+A shadowing formal, unsupported receiver type, static context or
+pre_randomize callback blocks this path. The existing explicitly
+bound local:: formal mechanism stays separate. No new support for
+nested handles or cross-object cyclic constraints.

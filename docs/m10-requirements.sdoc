@@ -2052,3 +2052,16 @@ success from semantic qualification. Trace tools/M10Qualification
 comparison and velosim_reach.py to gate-be.json and gate-be-replay.json
 under verification/m10.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-154
+STATUS: Draft
+TITLE: Resolve bare integer inputs across object boundaries
+STATEMENT: >>>
+For inline object member equalities, search the receiver before the
+calling instance. When no receiver member exists, capture an unambiguous
+32-bit int field on the current calling instance at each invocation.
+Do not bypass shadowing declarations or publish on a failed solve.
+Trace cpp_codegen_random.inc to tests/native/caller_constraints.cmake
+and verification/m10/caller-fields.json.
+<<<
