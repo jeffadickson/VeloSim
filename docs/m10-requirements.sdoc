@@ -1412,3 +1412,16 @@ callback for that word. A fatal load error shall abort the model.
 Trace sv_readmem and gen_readmem to compiler_readmem in CMakeLists.txt,
 tests/native/readmem_tests.cpp and verification/m10/readmem.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-111
+STATUS: Draft
+TITLE: Preserve finite temporal alternatives and logical equivalence
+STATEMENT: >>>
+A two-state implication must distinguish overlapping attempts, retain
+all legal bounded delays and require a common endpoint for intersect.
+Disable must cancel pending matches. Logical equivalence compares
+truth values independently of operand width. Trace cpp_codegen_sequences.inc,
+cpp_codegen.cpp and vsim_rt::sva::Prop to compiler_sequence_paths and
+verification/m10/sequence-paths.json.
+<<<

@@ -784,3 +784,20 @@ and ts_width multiplies extents. A simulator-only check can therefore
 miss a malformed public type. Read the serialized typespec independently
 and compare with both Surelog and Slang. Preserve nonzero origins,
 ascending axes and singleton axes even if storage is unchanged.
+
+## Finite concurrent assertion paths
+
+Compile a temporal composition to alternatives of sampled leaves at
+relative tick offsets. Intersect keeps equal endpoints. Temporal and
+requires both paths, or admits either path. Within offsets the inner
+sequence inside its container. Throughout constrains every covered tick.
+Named parameterless references reuse the existing declaration, with a
+cycle guard. The generated runtime gives each alternative a distinct
+entry and terminal step in the existing assertion thread scheduler.
+The first successful alternative satisfies the consequent for that
+attempt. No common intersection endpoint means no possible match.
+Only fixed-end first_match is supported in this expansion. Reject
+unsupported bounds or budget exhaustion. Linear sequences continue
+using the existing step machine. Future work includes distinguishing
+property and sequence operators in UHDM, unbounded matching, vacuity
+controls and final scheduling of reactive actions.

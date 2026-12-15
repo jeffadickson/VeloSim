@@ -1619,3 +1619,25 @@ produced byte-identical golden diagnostics but the non-Verilator scenario
 expects exit zero. The model returned 1, so all remain failures. Do not
 weaken the exit check. Associative serialization and four-state output
 also failed. This loader is for two-state data only. No retries credited.
+
+## VSIM-M10-QUAL-111
+
+Frontend a685d4e and VeloSim 9465273 plus finite path changes.
+The 46-driver run (same recipe as outline.json, use sequence-paths.json)
+preserved all 11 framework successes and added six simulations. The
+gains cover named sequence references, fixed-end first_match, two
+intersect cases and two property sequences. One of 17 successes
+did not simulate. All 29 failures remain, including unbounded composition,
+missing clock handling, wrong totals and unsupported assertion controls.
+In t_sequence_sexpr_throughout at line 95 the computed 36 agrees with
+the source comment for Questa, while the mandatory golden value is 25.
+Keep this as a failure. No independent Questa execution.
+
+Run cmake -DCC_MODEL=<absolute-compiler> -DOUT=<fresh-root>
+-P tests/native/sequence_paths.cmake. The positive run matched once
+with zero failures, both changed-data and disjoint-endpoint mutations
+built, reached $stop and exited 1. The Clang 19 LLVM profiles across
+these tests and the 46 drivers gave cpp_codegen_sequences.inc 100%
+lines and 81.76% branches, cpp_codegen.cpp 43.46% lines and 28.63%
+branches. The generated runtime was not instrumented. No new fuzzing.
+Strictly two-state. Expression and temporal support remain partial.

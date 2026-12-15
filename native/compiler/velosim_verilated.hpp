@@ -1363,9 +1363,18 @@ inline uint64_t sv_sformatf_u64(std::initializer_list<FmtArg> list, uint64_t now
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {
-struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; };
+struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; };
 struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; };
-struct Seq { std::vector<Step> steps; };
+struct Seq {
+    std::vector<Step> steps;
+    // A normal linear sequence starts at zero. Composed sequences may
+    // have additional alternatives with their own terminal markers.
+    std::vector<uint16_t> alternatives;
+    void begin(std::vector<Thread>& threads) const {
+        threads.emplace_back();
+        for (auto index : alternatives) threads.push_back(Thread{index});
+    }
+};
 struct Group { std::vector<Thread> th; };
 struct Prop {
     int kind = 0;  // 0 assert, 1 assume, 2 cover
@@ -1396,10 +1405,12 @@ struct Prop {
             t.fresh = false;
             if (!evalNow) { out.push_back(t); continue; }
             const bool v = leaf[static_cast<size_t>(st.leaf)]();
-            if (!v) { if (t.rep == 0 && t.d < st.dmax) out.push_back(t); continue; }
+            // A match now does not consume later legal delay choices.
+            if (t.rep == 0 && t.d < st.dmax) out.push_back(t);
+            if (!v) continue;
             const int rep = t.rep + 1;
             if (rep >= st.rmin) {
-                if (static_cast<size_t>(t.s) + 1 == q.steps.size()) ++matches;
+                if (st.terminal || static_cast<size_t>(t.s) + 1 == q.steps.size()) ++matches;
                 else {
                     Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
                     if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
@@ -1411,14 +1422,14 @@ struct Prop {
         th.swap(out);
         return matches;
     }
-    static Group fresh_group() { Group g; Thread t; t.fresh = true; g.th.push_back(t); return g; }
+    Group fresh_group() const { Group g; cons.begin(g.th); return g; }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
         if (disable && disable()) { ante_th.clear(); groups.clear(); pending.clear(); return false; }
         for (auto& g : pending) groups.push_back(std::move(g));
         pending.clear();
         if (has_ante) {
-            Thread t; t.fresh = true; ante_th.push_back(t);
+            ante.begin(ante_th);
             const int m = advance(ante, ante_th);
             for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
         } else groups.push_back(fresh_group());

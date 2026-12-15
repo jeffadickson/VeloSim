@@ -3407,6 +3407,7 @@ protected:
             case V::VpiLeOp:
             case V::VpiLogAndOp:
             case V::VpiLogOrOp:
+            case V::VpiIffOp:
                 return {1, false};
             case V::VpiSubOp:
             case V::VpiDivOp:
@@ -3642,6 +3643,7 @@ protected:
             case V::VpiLtOp: cmp = "<"; break;
             case V::VpiLeOp: cmp = "<="; break;
             case V::VpiNotOp: return "static_cast<uint64_t>(" + gen_real(op(0)) + " == 0.0)";
+            case V::VpiIffOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) == (" + gen_real(op(1)) + " != 0.0))";
             case V::VpiLogAndOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) && (" + gen_real(op(1)) + " != 0.0))";
             case V::VpiLogOrOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) || (" + gen_real(op(1)) + " != 0.0))";
             default: break;
@@ -4962,6 +4964,12 @@ protected:
                            std::to_string(Wc) + "))";
                 }
                 return "static_cast<uint64_t>(" + x + " " + cmp + " " + y + ")";
+            }
+            case V::VpiIffOp: {
+                // Logical equivalence compares truth values, not bit patterns.
+                SW a = self(op(0)), b = self(op(1));
+                return "static_cast<uint64_t>(static_cast<bool>(" + nz(gen(op(0), a.w, false), a.w) +
+                       ") == static_cast<bool>(" + nz(gen(op(1), b.w, false), b.w) + "))";
             }
             case V::VpiLogAndOp:
             case V::VpiLogOrOp: {
@@ -6610,7 +6618,7 @@ protected:
     }
 
     // ---------------- SVA (concurrent assertions) ----------------
-    struct SvaStep { int dmin, dmax, leaf, rmin, rmax; };
+    struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; };
     struct SvaHist { int depth; std::string expr; };
     struct SvaCtx { int idx = 0; std::vector<std::string> leaves; std::vector<SvaStep> ante, cons; std::vector<SvaHist> hist; bool ok = true; };
     std::vector<std::pair<Node*, Node*>> sva_items_;
@@ -6643,9 +6651,11 @@ protected:
         sva_ctx_->leaves.push_back("[this]() -> bool { return " + nz(gen(e, std::max<uint32_t>(sw.w, 1), false), std::max<uint32_t>(sw.w, 1)) + "; }");
         return static_cast<int>(sva_ctx_->leaves.size()) - 1;
     }
+#include "cpp_codegen_sequences.inc"
     // Flattens a sequence expression into steps; (pmin,pmax) is the delay owed before its first step.
     void sva_seq(Node* n, std::vector<SvaStep>& steps, int pmin, int pmax) {
         if (!n) { sva_ctx_->ok = false; return; }
+        if (requires_paths(n)) { compose_sequence(n, steps); return; }
         if (n->object_type() == OT::Operation) {
             const int64_t t = n->get_field_int("VpiOpType");
             auto ops = lst(n, "Operands");
@@ -6782,7 +6792,10 @@ protected:
             sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
             for (auto& l : cx.leaves) sva_init_ += "      P.leaf.push_back(" + l + ");\n";
             auto steps = [&](const char* nm, const std::vector<SvaStep>& v) {
-                for (auto& s : v) sva_init_ += std::string("      P.") + nm + ".steps.push_back({" + std::to_string(s.dmin) + ", " + std::to_string(s.dmax) + ", " + std::to_string(s.leaf) + ", " + std::to_string(s.rmin) + ", " + std::to_string(s.rmax) + "});\n";
+                for (size_t i = 1; i < v.size(); ++i)
+                    if (v[i - 1].terminal)
+                        sva_init_ += std::string("      P.") + nm + ".alternatives.push_back(" + std::to_string(i) + ");\n";
+                for (auto& s : v) sva_init_ += std::string("      P.") + nm + ".steps.push_back({" + std::to_string(s.dmin) + ", " + std::to_string(s.dmax) + ", " + std::to_string(s.leaf) + ", " + std::to_string(s.rmin) + ", " + std::to_string(s.rmax) + (s.terminal ? ", true" : "") + "});\n";
             };
             steps("ante", cx.ante); steps("cons", cx.cons);
             sva_init_ += std::string("      P.has_ante = ") + (has_ante ? "true" : "false") + "; P.nonoverlap = " + (nonov ? "true" : "false") + "; P.neg = " + (neg ? "true" : "false") + ";\n      P.disable = " + dis + ";\n      _svaprev" + I + " = static_cast<uint8_t>(" + clk + ");\n    }\n";
