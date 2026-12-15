@@ -123,3 +123,16 @@ if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED" OR EXISTS "${root}/
 endif()
 
 check_model(state_bounds state_bounds "state bounds checked")
+
+check_model(inherited_modes inherited_modes "inherited modes checked")
+
+# A second leaf in a derived parent cannot be committed independently.
+file(WRITE "${root}/derived_pair.sv" "class Leaf; rand int x; endclass
+class Parent; rand Leaf first; endclass
+class Child extends Parent; rand Leaf second; endclass
+module t; Child c; initial begin c=new; if (c.randomize()) $stop; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${root}/derived_pair"
+  "${root}/derived_pair.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "RAND_CHILD_GRAPH" OR EXISTS "${root}/derived_pair/Vt.h")
+  message(FATAL_ERROR "inherited child rejection [${rc}] ${err}")
+endif()

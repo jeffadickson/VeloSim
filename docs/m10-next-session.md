@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-165 inherited modes
+
+Pair inherited-modes.json with 58cce48. modes260run gained t_randomize_rand_mode_constr, reaching 30/41. Ten of the 18 requested drivers remain, plus the separate implication failure. Next inspect the explicit activation list in t_randomize_inline_var_ctl. build257 passed 57/57. Check builds 259 and 261 and the BG, BH and BJ queue.
+
 ## QUAL-164 state bounds
 
 Use bd2da30 and the VeloSim revision containing state-bounds.json. state258run gained t_randomize_param_with and held the previous 28 simulations. Eleven of the requested 18 remain plus the separate implication failure. Check build257, build259 and the serialized gates. Next investigate inherited rand_mode and independent child activation in t_randomize_rand_mode_constr.

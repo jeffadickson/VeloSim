@@ -2194,3 +2194,18 @@ Apply the specialized signed limit to the same candidate. Preserve
 the previous value on an empty interval, including disabled fields.
 Trace cpp_codegen_random.inc to state_bounds.sv and state-bounds.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-165
+STATUS: Draft
+TITLE: Distinguish child activation from child member modes
+STATEMENT: >>>
+In single-thread two-state compatibility mode, an inherited scalar
+rand handle has a mode independent of the referenced object's
+member modes. Parent and property setters and both forms of mode
+query shall address the same storage. A failed ordered parent draw
+shall leave the independent child untouched. Reject multiple active
+child declarations or recursive graphs without partial generation.
+Trace prepare_random and resolve_cls_hier to inherited_modes.sv,
+caller_constraints.cmake and verification/m10/inherited-modes.json.
+<<<

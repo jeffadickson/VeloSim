@@ -1156,19 +1156,27 @@
     // partial writes. Multiple children require a joint commit plan.
     bool independent_child(Cls* owner, Sig* handle, Node* call) {
         auto* child=handle->cls;
-        auto leaf=[&](Cls* c) {
-            if (!c || c->base || c->is_interface || c->find_method("randomize") ||
+        auto independent=[&](Cls* c) {
+            if (c->is_interface || c->find_method("randomize") ||
                 c->find_method("pre_randomize") || c->find_method("post_randomize")) return false;
-            for (auto& other:classes_)
-                if (other.get()!=c && class_assignable(other.get(),c)) return false;
             for (auto* v:lst(c->node,"Variables"))
                 if (v->object_type()==OT::ArrayVar && v->get_field_int("VpiRandType")!=1) return false;
             for (auto* f:c->fields)
                 if (f!=handle && f->vkind==3 && f->node->get_field_int("VpiRandType")!=1) return false;
             return true;
         };
-        if (!child || child==owner || !leaf(owner) || !leaf(child)) {
-            unsupported(call,"RAND_CHILD_GRAPH: expected one independent scalar child without inheritance or hooks");
+        // The leaf commits last. Every dynamic parent sharing this
+        // declaration must have exactly this one random handle, and
+        // the leaf must not dispatch to a different draw implementation.
+        bool safe=child && !child->base && child!=owner && independent(child);
+        for (const auto& entry:classes_) {
+            auto* c=entry.get();
+            if (safe && c!=child && class_assignable(c,child)) safe=false;
+            if (class_assignable(c,owner) || class_assignable(owner,c))
+                safe=safe && c!=child && independent(c);
+        }
+        if (!safe) {
+            unsupported(call,"RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks");
             return false;
         }
         return prepare_random(child,call);
@@ -1199,9 +1207,11 @@
             if (!collect_domains(c, domains)) return false;
             // Even an unconstrained parent needs deferred scalar writes
             // when a child draw can fail.
-            const bool has_child=std::any_of(c->fields.begin(),c->fields.end(),[](auto* f) {
-                return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
-            });
+            bool has_child=false;
+            for (auto* scope=c; scope && !has_child; scope=scope->base)
+                has_child=std::any_of(scope->fields.begin(),scope->fields.end(),[](auto* f) {
+                    return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
+                });
             if (has_child || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {

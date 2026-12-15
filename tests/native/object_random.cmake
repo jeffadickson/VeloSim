@@ -139,7 +139,15 @@ module t;
 endmodule
 ]=])
 simulate(inline 0 "^inline 60 322 325\n$")
-reject(inline_mixed "${plain}" "c.randomize() with {x==1; x!=2;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+file(WRITE "${root}/inline_mixed.sv" "${plain}\nmodule t; C c; initial begin
+  c=new; c.x=2;
+  c.randomize() with {x==1; x!=2;};
+  if (c.x!=1) $stop;
+  if (c.randomize() with {x==1; x!=1;}) $stop;
+  if (c.x!=1) $stop;
+  $display(\"decimal exclusion checked\"); $finish; end endmodule\n")
+simulate(inline_mixed 0 "^decimal exclusion checked\n$")
+reject(inline_mixed_soft "${plain}" "c.randomize() with {x==1; soft x!=2;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(inline_expr "${plain}" "if(c.randomize() with {soft x==1;}) $stop;" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(inline_unknown "${plain}" "if(c.randomize() with {z==1;}) $stop;" "inline constraint requires visible")
 # The selected call must now execute and keep its transient activation.

@@ -1127,3 +1127,5 @@ without losses. Twelve of the 18 requested failures remain. No full
 gate credit from the focused runs.
 
 * QUAL-164 paired with bd2da30. 29/41 simulated in 108 s, 11 generation failures and one unsupported driver. No change to the full gate count.
+
+* QUAL-165 paired with 58cce48. 30 simulated, ten generation failures and one unsupported in 126 s. Eight of the original 18 passed in the focused campaign. Earlier 9a7225c and 32262d1 passed clean Release 57/57 in 700.18 s.

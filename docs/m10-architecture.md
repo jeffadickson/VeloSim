@@ -1104,3 +1104,7 @@ is biased by topological order. No uniform tuple distribution is claimed.
 ## Signed state endpoints
 
 The frontend resolves a single signed int class parameter in the declaration environment before field ordering. The generator reads ordinary int endpoints as fixed singleton domains per invocation. Only enabled random fields get sampled and committed. An impossible graph exits before emitting candidate-dependent postconditions.
+
+## Inherited activation
+
+A property mode lookup uses field_mode in both path and call resolution. A rand handle has a mode in its owner. The child's fields retain separate modes. Check every ancestor and possible derived parent before allowing an independent leaf draw. Parent candidates commit after the leaf succeeds. Decimal exclusions use the existing signed typed comparison path.

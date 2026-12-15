@@ -2468,9 +2468,60 @@ protected:
                std::to_string(loc ? loc->line_no : 0) + ")";
     }
 
-    ClsAccess resolve_cls_hier(Node* n) {
+    // Resolve property mode storage for both method calls and the
+    // parenthesis-free path form. Never follow the final handle here.
+    std::optional<std::string> field_mode(Node* n, Node* pfx, bool trim_mode) {
+        Cls* owner = nullptr;
+        Sig* field = nullptr;
+        Arr* sequence = nullptr;
+        std::string receiver;
+        if (pfx->object_type() == OT::HierPath) {
+            auto access = resolve_cls_hier(pfx, trim_mode);
+            if (access.ok && !access.is_slice) {
+                field = access.field_sig;
+                sequence = access.field_arr;
+                owner = access.field_owner;
+                receiver = access.field_receiver;
+            }
+        } else if (cur_cls_ && pfx->object_type() == OT::RefObj) {
+            if (auto* a = cur_cls_->find_arr_field(pfx->name()); a && resolve_ref(pfx).arr == a) {
+                sequence = a;
+                owner = cur_cls_;
+                receiver = "this->";
+            }
+            auto* candidate = cur_cls_->find_field(pfx->name());
+            if (candidate && resolve_ref(pfx).sig == candidate) {
+                field = candidate;
+                owner = cur_cls_;
+                receiver = "this->";
+            }
+        }
+        bool random_array = false;
+        if (owner && sequence && !sequence->static_prop) {
+            for (auto* v : lst(owner->node, "Variables"))
+                if (v->name()==sequence->sv_name && v->get_field_int("VpiRandType")==2 &&
+                    (random_sequence(v, sequence) || handle_sequence(v, sequence))) random_array = true;
+        }
+        if (!owner || (!random_array && (!field || field->static_prop ||
+            field->node->get_field_int("VpiRandType")!=2))) return std::nullopt;
+        if (!prepare_random(owner,n)) return std::nullopt;
+        return receiver + "_rand_enabled_" + (random_array ? sequence->cpp : field->cpp);
+    }
+
+    ClsAccess resolve_cls_hier(Node* n, bool trim_mode=false) {
         ClsAccess out;
         auto elems = path_elems(n);
+        if (trim_mode && !elems.empty()) elems.pop_back();
+        else if (elems.size()>=2 && elems.back()->name()=="rand_mode") {
+            auto bit=field_mode(n,elems.size()==2 ? elems.front() : n,elems.size()!=2);
+            if (bit) {
+                out.ok=true;
+                out.is_container_query=true;
+                out.query_w=32;
+                out.expr="static_cast<uint64_t>(" + *bit + ")";
+                return out;
+            }
+        }
         if (elems.size() < 2) return out;
         // Parenthesis-free container or string zero-arg method calls (`a.size`, `foo.or`, `s.len`)
         if (elems.size() == 2) {
@@ -3179,53 +3230,22 @@ protected:
                 return "0ULL";
             }
         }
-        // A random variable's mode belongs to its containing object.
-        // Resolve the receiver before integral methods or array lookups.
-        if (mname == "rand_mode" && pfx && !infer_cls(pfx)) {
-            Cls* owner = nullptr;
-            Sig* field = nullptr;
-            Arr* sequence = nullptr;
-            std::string receiver;
-            if (pfx->object_type() == OT::HierPath) {
-                auto access = resolve_cls_hier(pfx);
-                if (access.ok && !access.is_slice) {
-                    field = access.field_sig;
-                    sequence = access.field_arr;
-                    owner = access.field_owner;
-                    receiver = access.field_receiver;
+        // A rand handle's activation belongs to its containing object.
+        // A non-rand class receiver still selects the whole-object setter.
+        if (mname == "rand_mode" && pfx) {
+            auto bit=field_mode(n,pfx,false);
+            if (bit) {
+                if (args.empty()) return "static_cast<uint64_t>(" + *bit + ")";
+                if (args.size()!=1 || n->object_type()!=OT::MethodTaskCall) {
+                    unsupported(n,"rand_mode setter used as a value or invalid arity");
+                    return "0ULL";
                 }
-            } else if (cur_cls_ && pfx->object_type() == OT::RefObj) {
-                if (auto* a = cur_cls_->find_arr_field(pfx->name()); a && resolve_ref(pfx).arr == a) {
-                    sequence = a;
-                    owner = cur_cls_;
-                    receiver = "this->";
-                }
-                auto* candidate = cur_cls_->find_field(pfx->name());
-                if (candidate && resolve_ref(pfx).sig == candidate) {
-                    field = candidate;
-                    owner = cur_cls_;
-                    receiver = "this->";
-                }
+                return "(" + *bit + " = ((" + gen(args[0],32,false) + ") & 1ULL) != 0)";
             }
-            bool random_array = false;
-            if (owner && sequence && !sequence->static_prop) {
-                for (auto* v : lst(owner->node, "Variables"))
-                    if (v->name()==sequence->sv_name && v->get_field_int("VpiRandType")==2 &&
-                        (random_sequence(v, sequence) || handle_sequence(v, sequence))) random_array = true;
-            }
-            if (!owner || (!random_array && (!field || field->static_prop || field->node->get_field_int("VpiRandType") != 2)) ||
-                args.size() > 1) {
-                unsupported(n, "rand_mode needs an instance rand field");
+            if (!infer_cls(pfx)) {
+                unsupported(n,"rand_mode needs an instance rand field");
                 return "0ULL";
             }
-            if (!prepare_random(owner, n)) return "0ULL";
-            auto enabled = receiver + "_rand_enabled_" + (random_array ? sequence->cpp : field->cpp);
-            if (args.empty()) return "static_cast<uint64_t>(" + enabled + ")";
-            if (n->object_type() != OT::MethodTaskCall) {
-                unsupported(n, "rand_mode setter used as a value");
-                return "0ULL";
-            }
-            return "(" + enabled + " = ((" + gen(args[0], 32, false) + ") & 1ULL) != 0)";
         }
         // 1. Class handle method call
         if (Cls* pc = infer_cls(pfx)) {

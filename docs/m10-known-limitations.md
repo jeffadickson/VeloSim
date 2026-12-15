@@ -743,3 +743,5 @@ sampling. Verilator emits additional warnings on infeasible cases.
 Do not promote a checkpoint until Release tests pass.
 
 * QUAL-164 covers signed int endpoints and one signed int specialization parameter. Other parameter forms, four-state behavior and C# and Rust class declaration support remain unqualified. See frontend issue 57.
+
+* QUAL-165 accepts one independent scalar child without hooks. Multiple child declarations and recursive graphs are rejected. Verilator 5.050 failed code generation on the independent directed fixture. The differential result covers the original upstream design.
