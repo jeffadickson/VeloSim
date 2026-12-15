@@ -6412,7 +6412,8 @@ protected:
         return b;
     }
     std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
-        if (args.size() < 2) return "0ULL";
+        if (args.size() < 2 || args.size() > 4) { err("invalid argument count for " + fnm); return "0ULL"; }
+        const std::string read_end = std::string("  })) ") + (cur_cls_ ? "_g_top->" : "") + "_record_task(true, true);\n";
         auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
         Arr* a = resolve_arr_expr(args[1]);
         if (!a || a->akind > 3 || a->elem_is_str || a->assoc_str_key) { err("unsupported $" + fnm.substr(1) + " target"); return "0ULL"; }
@@ -6426,11 +6427,11 @@ protected:
             std::string b = "[&]() -> uint64_t {\n  const std::string _fn = " + str_arg(args[0]) + ";\n";
             if (rd_) {
                 note_write(a->id);
-                b += "  " + ac + ".clear();\n  vsim_rt::sv_readmem(_fn, " + std::string(hex ? "true" : "false") + ", " + std::to_string(a->ew) + ", INT64_MIN / 2, INT64_MAX / 2, " +
+                b += "  " + ac + ".clear();\n  if (!vsim_rt::sv_readmem(_fn, " + std::string(hex ? "true" : "false") + ", " + std::to_string(a->ew) + ", 0, INT64_MAX, " +
                      (have(2) ? "true" : "false") + ", " + st + ", " + (have(3) ? "true" : "false") + ", " + fi + ", [&](int64_t _i, const std::vector<uint64_t>& _w) {\n";
-                if (a->ew > 64) b += "    " + T + " _t{}; for (unsigned _k = 0; _k < " + T + "::Words; ++_k) _t.w[_k] = _w[_k]; _t.norm(); " + ac + "[_i + INT64_MIN / 2] = _t;\n";
-                else b += "    " + ac + "[_i + INT64_MIN / 2] = static_cast<" + T + ">(_w[0]);\n";
-                b += "  });\n";
+                if (a->ew > 64) b += "    " + T + " _t{}; for (unsigned _k = 0; _k < " + T + "::Words; ++_k) _t.w[_k] = _w[_k]; _t.norm(); " + ac + "[_i] = _t;\n";
+                else b += "    " + ac + "[_i] = static_cast<" + T + ">(_w[0]);\n";
+                b += read_end;
             } else {
                 b += "  std::ofstream _o(_fn, std::ios::binary);\n  int64_t _next = INT64_MIN;\n  for (const auto& [_k, _v] : " + ac +
                      ") {\n    if (_k != _next) _o << \"@\" << std::hex << _k << std::dec << \"\\n\";\n    _next = _k + 1;\n";
@@ -6448,10 +6449,10 @@ protected:
         std::string b = "[&]() -> uint64_t {\n  const std::string _fn = " + str_arg(args[0]) + ";\n";
         if (rd_) {
             note_write(a->id);
-            b += "  vsim_rt::sv_readmem(_fn, " + common + ", [&](int64_t _i, const std::vector<uint64_t>& _w) {\n    if (_i < 0 || _i >= " + arr_size_expr(a) + ") return;\n";
+            b += "  if (!vsim_rt::sv_readmem(_fn, " + common + ", [&](int64_t _i, const std::vector<uint64_t>& _w) {\n    if (_i < 0 || _i >= " + arr_size_expr(a) + ") return;\n";
             if (a->ew > 64) b += "    " + T + " _t{}; for (unsigned _k = 0; _k < " + T + "::Words; ++_k) _t.w[_k] = _w[_k]; _t.norm(); " + acc_arr(a) + "[_i] = _t;\n";
             else b += "    " + acc_arr(a) + "[_i] = static_cast<" + T + ">(_w[0]);\n";
-            b += "  });\n";
+            b += read_end;
         } else {
             b += "  vsim_rt::sv_writemem(_fn, " + common + ", [&](int64_t _i) -> std::vector<uint64_t> {\n";
             if (a->ew > 64) b += "    const auto& _x = " + acc_arr(a) + "[_i]; return std::vector<uint64_t>(_x.w, _x.w + " + T + "::Words);\n";

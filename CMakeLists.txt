@@ -147,6 +147,10 @@ if(VELOSIM_BUILD_COMPILER)
       target_link_options(velosim_compiler_tests PRIVATE "LINKER:/STACK:16777216")
     endif()
     add_test(NAME compiler_codegen COMMAND velosim_compiler_tests)
+    add_executable(velosim_readmem_tests tests/native/readmem_tests.cpp)
+    target_include_directories(velosim_readmem_tests PRIVATE native/compiler)
+    target_compile_features(velosim_readmem_tests PRIVATE cxx_std_20)
+    add_test(NAME compiler_readmem COMMAND velosim_readmem_tests)
     foreach(contract signed_div live_input countbits countbits_four)
       add_test(NAME compiler_${contract} COMMAND ${CMAKE_COMMAND}
         "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/${contract}-test"

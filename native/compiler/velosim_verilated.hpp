@@ -898,45 +898,92 @@ inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd,
 }
 // $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
 template <class Set>
-inline void sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set) {
+inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set) {
+    // Report the zero-based record number used by the compatibility CLI.
+    // Reject malformed digits before invoking the model's storage callback.
+    size_t line = 0;
+    auto error = [&](const char* what) {
+        std::fprintf(stderr, "%%Error: %s:%zu: %s\nAborting...\n", fn.c_str(), line, what);
+        return false;
+    };
     std::ifstream in(fn, std::ios::binary);
-    if (!in) { std::fprintf(stderr, "%%Warning: $readmem file not found: %s\n", fn.c_str()); return; }
-    std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (!in) {
+        std::fprintf(stderr, "%%Warning: %s:0: $readmem file not found\n", fn.c_str());
+        return true;
+    }
+    const std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     int64_t addr = has_start ? start : lo;
-    const int64_t last = has_finish ? finish : lo + depth - 1;
-    const unsigned nw = (width + 63) / 64;
+    const int step = has_finish && finish < addr ? -1 : 1;
+    bool sparse = false, reached = false, overflow = false;
     size_t i = 0;
     while (i < txt.size()) {
         const char c = txt[i];
-        if (std::isspace(static_cast<unsigned char>(c))) { ++i; continue; }
-        if (c == '/' && i + 1 < txt.size() && txt[i + 1] == '/') { while (i < txt.size() && txt[i] != '\n') ++i; continue; }
-        if (c == '/' && i + 1 < txt.size() && txt[i + 1] == '*') { i += 2; while (i + 1 < txt.size() && !(txt[i] == '*' && txt[i + 1] == '/')) ++i; i += 2; continue; }
-        size_t j = i;
-        while (j < txt.size() && !std::isspace(static_cast<unsigned char>(txt[j]))) ++j;
-        std::string tok = txt.substr(i, j - i);
-        i = j;
-        if (tok[0] == '@') {
-            int64_t a = 0;
-            for (size_t k = 1; k < tok.size(); ++k) { const char d = tok[k]; if (d == '_') continue; a = a * 16 + (std::isdigit(static_cast<unsigned char>(d)) ? d - '0' : (std::tolower(d) - 'a' + 10)); }
-            addr = a;
+        if (std::isspace(static_cast<unsigned char>(c))) { line += c == '\n'; ++i; continue; }
+        if (c == '#' || txt.compare(i, 2, "//") == 0) {
+            while (i < txt.size() && txt[i] != '\n') ++i;
             continue;
         }
-        if (addr > last || addr < lo || addr >= lo + depth) { if (addr > last) break; ++addr; continue; }
-        std::vector<uint64_t> w(nw, 0);
-        const unsigned bpd = hex ? 4 : 1;
-        unsigned bit = 0;
-        for (size_t k = tok.size(); k-- > 0;) {
-            const char d = tok[k];
-            if (d == '_') continue;
-            unsigned v = 0;
-            if (std::isdigit(static_cast<unsigned char>(d))) v = static_cast<unsigned>(d - '0');
-            else if (std::isxdigit(static_cast<unsigned char>(d))) v = static_cast<unsigned>(std::tolower(d) - 'a' + 10);
-            else v = 0;  // x/z/? -> 0 in two-state
-            for (unsigned b = 0; b < bpd; ++b, ++bit) if (bit < width && ((v >> b) & 1u)) w[bit / 64] |= 1ULL << (bit % 64);
+        if (txt.compare(i, 2, "/*") == 0) {
+            i += 2;
+            while (i < txt.size() && txt.compare(i, 2, "*/") != 0) line += txt[i++] == '\n';
+            if (i == txt.size()) return error("$readmem unterminated comment");
+            i += 2;
+            continue;
         }
-        set(addr - lo, w);
-        ++addr;
+        const bool address = c == '@';
+        if (address) ++i;
+        const size_t begin = i;
+        uint64_t a = 0;
+        bool any = false;
+        while (i < txt.size()) {
+            const unsigned char d = txt[i];
+            if (std::isspace(d) || d == '/' || d == '#') break;
+            ++i;
+            if (d == '_') continue;
+            any = true;
+            if (d == 'x' || d == 'X' || d == 'z' || d == 'Z' || d == '?') {
+                if (address) return error("$readmem address contains 4-state characters");
+                continue;
+            }
+            if (!std::isxdigit(d)) return error("$readmem invalid character");
+            const unsigned v = std::isdigit(d) ? d - '0' : std::tolower(d) - 'a' + 10;
+            if (address) {
+                if (a > (uint64_t(INT64_MAX) - v) / 16) return error("$readmem address overflow");
+                a = a * 16 + v;
+            } else if (!hex && v > 1) return error("$readmemb (binary) file contains hex characters");
+        }
+        if (!any) return error("$readmem missing digits");
+        if (address) {
+            addr = static_cast<int64_t>(a);
+            sparse = true;
+            overflow = false;
+            continue;
+        }
+        // Compare in unsigned arithmetic so even extreme declared bounds
+        // cannot overflow an intermediate signed subtraction.
+        const auto offset = uint64_t(addr) - uint64_t(lo);
+        if (overflow || depth <= 0 || addr < lo || offset >= uint64_t(depth))
+            return error("$readmem file address beyond bounds of array");
+        if (has_finish && (step > 0 ? addr > finish : addr < finish)) break;
+        std::vector<uint64_t> w((size_t(width) + 63) / 64, 0);
+        const unsigned bpd = hex ? 4 : 1;
+        size_t bit = 0;
+        for (size_t k = i; k-- > begin && bit < width;) {
+            const unsigned char d = txt[k];
+            if (d == '_') continue;
+            // Only validated four-state data digits map to zero here.
+            unsigned v = std::isdigit(d) ? d - '0' : std::isxdigit(d) ? std::tolower(d) - 'a' + 10 : 0;
+            for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit)
+                if ((v >> b) & 1u) w[bit / 64] |= 1ULL << (bit % 64);
+        }
+        set(static_cast<int64_t>(offset), w);
+        if (has_finish && addr == finish) { reached = true; break; }
+        overflow = step > 0 ? addr == INT64_MAX : addr == INT64_MIN;
+        if (!overflow) addr += step;
     }
+    if (has_finish && !sparse && !reached)
+        std::fprintf(stderr, "%%Warning: %s:%zu: $readmem file ended before specified final address (IEEE 1800-2023 21.4)\n", fn.c_str(), line);
+    return true;
 }
 template <class Get>
 inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Get get) {

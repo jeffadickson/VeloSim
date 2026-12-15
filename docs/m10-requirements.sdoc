@@ -1400,3 +1400,15 @@ model-driven binary requests through the built-in host when compatible.
 Trace EmitOptions::inline_processes and velosim_backend.py to
 compiler_tests.cpp, velosim_contracts.py and verification/m10/outline.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-110
+STATUS: Draft
+TITLE: Validate two-state memory files before applying each word
+STATEMENT: >>>
+The two-state runtime shall recognize line and block comments, validate
+radix and address, and reject malformed data before invoking the storage
+callback for that word. A fatal load error shall abort the model.
+Trace sv_readmem and gen_readmem to compiler_readmem in CMakeLists.txt,
+tests/native/readmem_tests.cpp and verification/m10/readmem.json.
+<<<

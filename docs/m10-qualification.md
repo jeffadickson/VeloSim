@@ -1600,3 +1600,22 @@ The complete corrected script passed with the same release binary
 using cmake -DCC_MODEL=<absolute-compiler> -DOUT=<fresh-root>
 -P tests/native/object_random.cmake. Trace VSIM-M10-QUAL-108.
 No change to upstream drivers.
+
+## VSIM-M10-QUAL-110
+
+Clang 19, C++20, -O0 -fsanitize=address,undefined
+-fprofile-instr-generate -fcoverage-mapping on tests/native/readmem_tests.cpp
+with -Inative/compiler passed comment and address checks, 11 malformed
+cases and 256 truncation samples using mt19937 seed 126. Changing the
+binary digit limit to 15 produced exit 2. llvm-cov-19 on this single
+fixture measured sv_readmem 95.12% lines and 76.32% branches. Test file
+100% lines and 60% branches. No whole-compiler coverage claim.
+
+Same driver recipe as outline.json with readmem.json keys and compiler
+built on 3d633dc plus memory changes with the pre-header-guard interface
+frontend. Six of 16 drivers passed, five gains versus AN. Five unrelated
+randsequence cases still failed generation. All three malformed inputs
+produced byte-identical golden diagnostics but the non-Verilator scenario
+expects exit zero. The model returned 1, so all remain failures. Do not
+weaken the exit check. Associative serialization and four-state output
+also failed. This loader is for two-state data only. No retries credited.
