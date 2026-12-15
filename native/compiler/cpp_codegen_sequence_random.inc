@@ -29,7 +29,38 @@
         bool distinct_ends = false;
         int64_t dst = -1, src = -1, offset = 0;
     };
+    // Wide elements have no int64 interval representation. Keep equality
+    // obligations in source order, including conflicting duplicates.
+    using WidePins = std::vector<std::pair<int64_t, int64_t>>;
+    static void wide_sequence_code(Arr* a, const WidePins& pins, std::string& check,
+                                   std::string& sample, std::string& verify, std::string& commit) {
+        const auto enabled = "_rand_enabled_" + a->cpp;
+        const auto tmp = "_next_" + a->cpp;
+        const auto type = stype(a->ew);
+        std::map<int64_t, int64_t> assigned;
+        for (const auto& [index, value] : pins) {
+            auto [it, inserted] = assigned.emplace(index, value);
+            if (!inserted && it->second != value) check += "      return false;\n";
+            const auto sub = std::to_string(index);
+            const auto required = type + "::from_u64(" + std::to_string(value) + "ULL)";
+            check += "      if (" + a->cpp + ".size() <= " + sub + " || (!" + enabled +
+                     " && !(" + a->cpp + "[" + sub + "] == " + required + "))) return false;\n";
+            verify += "      if (!(" + tmp + "[" + sub + "] == " + required + ")) return false;\n";
+        }
+        // Retain the current sequence size. Draw each free bit from the
+        // object's replayable engine, then mask unused bits in the high limb.
+        sample += "      auto " + tmp + " = " + a->cpp + ";\n"
+                  "      if (" + enabled + ") for (size_t _i=0; _i<" + tmp + ".size(); ++_i) {\n"
+                  "        auto& _v = " + tmp + "[_i];\n";
+        for (const auto& [index, value] : assigned)
+            sample += "        if (_i==" + std::to_string(index) + ") { _v = " + type +
+                      "::from_u64(" + std::to_string(value) + "ULL); continue; }\n";
+        sample += "        for (unsigned _j=0; _j<" + type + "::Words; ++_j) _v.w[_j] = _rng();\n"
+                  "        _v.norm();\n      }\n";
+        commit += "      if (" + enabled + ") " + a->cpp + " = std::move(" + tmp + ");\n";
+    }
     struct Domains {
+        std::map<Arr*, WidePins> wide;
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.
         std::unordered_map<Sig*, RandDomain> scalars;
         std::map<Arr*, SequenceDomain> arrays;
@@ -56,7 +87,8 @@
 
     static bool random_sequence(Node* v, Arr* a) {
         if (!a || a->static_prop || (a->akind < 0 || a->akind > 3) || !a->axes.empty() ||
-            a->ew == 0 || a->ew > 32 || !v->get_field_bool("VpiIsRandomized")) return false;
+            a->ew == 0 || (a->ew > 32 && (a->ew <= 64 || a->akind == 3 || (!a->akind && a->lo != 0))) ||
+            !v->get_field_bool("VpiIsRandomized")) return false;
         auto leaves = lst(v, "Variables");
         if (leaves.size()!=1 || !integral_leaf(leaves.front())) return false;
         // Associative draws preserve every existing key. Do not treat a
@@ -210,7 +242,17 @@
             return true;
         }
         auto* a = scope->find_arr_field(parts[0]->name());
-        if (!a || dynamic->find_arr_field(parts[0]->name()) != a || !domains.arrays.contains(a)) return false;
+        if (!a || dynamic->find_arr_field(parts[0]->name()) != a) return false;
+        if (auto it = domains.wide.find(a); it != domains.wide.end()) {
+            if (selector->name() != "vfe.array.at" || parts.size() != 2 || args.size() != 2 ||
+                op->get_field_int("VpiOpType") != V::VpiEqOp) return false;
+            const auto index = interval_bound(parts[1]);
+            const auto value = interval_bound(args[1]);
+            if (!index || !value) return false;
+            it->second.emplace_back(*index, *value);
+            return true;
+        }
+        if (!domains.arrays.contains(a)) return false;
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");

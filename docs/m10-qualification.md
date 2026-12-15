@@ -1923,3 +1923,32 @@ array shapes and one typed domain. See rand-declarations.json. The
 instrumented Clang 19 build with these two checks covered 96.02% lines
 and 83.51% branches in cpp_codegen_random.inc. No new fuzz or mutation
 campaign for diagnostic wording.
+
+## VSIM-M10-QUAL-122
+
+At 4aadeb3 both 66-bit original drivers failed with RAND_ARRAY_SHAPE.
+An intermediate backend passed the unpacked driver's checks but printed
+Unpacked: 0. The queue also needed typed replication. With instance-aware
+display and wide replication both now print the three hex elements 0, 1, 2.
+Separate LLVM instrumented replays matched both full logs and reached all
+eight generated guard conditions once each.
+
+Use frontend 3ec77bb and the same object_random.cmake command as QUAL-121.
+The full directed harness passed. The new wide_draw fixture compares
+128 paired draws at seed 8137, checks all 130 and 66 bit positions for
+activity, checks full-pattern replication, verifies frozen high bits,
+and checks failure without publication on incompatible equalities.
+Two generated-model mutations compiled with clang++-19 -std=c++20 -O0
+-march=native Vt__main.cpp -pthread both exited 1. Limiting the 130-bit
+loop to one limb stopped at line 32. Removing both frozen equality checks
+stopped at line 36. This is a finite stream check, no distribution proof
+or new input fuzz campaign.
+
+Replay the IDs in wide-random.json through the v5.050 Python adapter -j 2
+in two fresh directories. Of 49 previously failing drivers two simulated
+successfully and 47 still failed generation. All 33 previously successful
+randomize, constraint, display_p and queue prefix drivers passed.
+No full-gate credit. LLVM coverage across object_random and the 49-driver
+group with instrumented Clang 19 codegen was 99.05% lines / 69.80%
+branches for cpp_codegen_sequence_random.inc, 96.09% / 83.86% for
+cpp_codegen_random.inc and 48.34% / 34.55% for cpp_codegen.cpp.

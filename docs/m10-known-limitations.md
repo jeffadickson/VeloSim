@@ -534,3 +534,12 @@ Zero-only pattern output hid incorrect typing in t_real_out_of_bounds.
 The focused correction covers fixed real array elements in two-state
 mode. Four-state behavior, whole-array conversions and dynamic containers
 remain unverified. Prior delayed checks and t_math_cv_bitop remain withheld.
+
+## Wide sequence constraints
+
+The wide path supports indexed equalities to nonnegative decimal int
+constants and unconstrained elements. It does not solve size changes,
+arbitrary expressions, associative wide values or nonzero fixed lower
+bounds. Element widths 33 through 64 remain outside both sequence solvers.
+Fixed arrays and queues were exercised. Dynamic wide array behavior
+requires separate confirmation. No four-state randomization claim.

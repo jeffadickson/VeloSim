@@ -3812,9 +3812,21 @@ protected:
                     continue;
                 }
             }
-            if (a->object_type() == OT::RefObj) {
-                // Whole unpacked array as an argument (implied %p): '{'h1, 'h2}
-                Ref ar = resolve_ref(a);
+            if (a->object_type() == OT::RefObj || a->object_type() == OT::HierPath) {
+                // Keep the receiver attached when formatting a whole class
+                // array. A bare field name cannot identify the instance.
+                Ref ar;
+                std::string array_access;
+                if (a->object_type() == OT::RefObj) {
+                    ar = resolve_ref(a);
+                    if (ar.arr) array_access = acc_arr(ar.arr);
+                } else {
+                    const auto member = resolve_cls_hier(a);
+                    if (member.ok && member.field_arr) {
+                        ar.arr = member.field_arr;
+                        array_access = member.expr;
+                    }
+                }
                 // Preserve the numeric value for radix conversions. Only
                 // string and pattern formats request the member name.
                 if (ar.sig && ar.sig->w <= 64 && !ar.sig->enum_vals.empty()) {
@@ -3848,13 +3860,13 @@ protected:
                             ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.first.w, " + std::to_string(map->key_width) + ", false))"
                             : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), " +
                               std::to_string(map->key_width ? map->key_width : 64) + ", false))";
-                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
+                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + array_access +
                             ") { if (!_f) _s += \", \"; _f = false; _s += " + key + " + \":\" + " + value + "; } return _s + \"}\"; }())";
                     continue;
                 }
                 if (ar.arr && !ar.arr->axes.empty()) {
                     if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
-                    list += "vsim_rt::FmtArg::raw_str(vsim_rt::sequence_pattern(" + acc_arr(ar.arr) +
+                    list += "vsim_rt::FmtArg::raw_str(vsim_rt::sequence_pattern(" + array_access +
                             ", " + std::to_string(ar.arr->ew) + "))";
                     continue;
                 }
@@ -3862,7 +3874,7 @@ protected:
                     const std::string el = ar.arr->ew > 64
                         ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
                         : "vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e), " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)";
-                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + acc_arr(ar.arr) +
+                    list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + array_access +
                             ") { if (!_f) _s += \", \"; _f = false; _s += \"'h\" + " + el + "; } return _s + \"}\"; }())";
                     continue;
                 }
@@ -5391,7 +5403,7 @@ protected:
             lst(rhs,"Attributes").front()->name()=="vfe.pattern.repeat_one") {
             auto ops = lst(rhs, "Operands");
             if (ops.size()==2 && ops[1]->object_type()==OT::Constant && !la->elem_cls &&
-                !la->elem_is_str && la->ew<=64) {
+                !la->elem_is_str && !la->elem_is_real) {
                 auto count = parse_const(ops[0]);
                 auto rs = self(ops[1]);
                 auto width = std::max(la->ew,rs.w);

@@ -150,6 +150,10 @@
                 auto* a = c->find_arr_field(v->name());
                 if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a)
                     return reject(v, "RAND_ARRAY_SHAPE");
+                if (a->ew > 64) {
+                    domains.wide.try_emplace(a);
+                    continue;
+                }
                 auto& seq = domains.arrays[a];
                 seq.each = integral_domain(a->ew, a->esgn);
             }
@@ -259,6 +263,8 @@
             for (auto* a : scope->arr_fields)
                 if (auto it = domains.arrays.find(a); it != domains.arrays.end())
                     sequence_code(a, it->second, check, sample, verify, commit);
+                else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
+                    wide_sequence_code(a, wide->second, check, sample, verify, commit);
         return check + sample + verify + commit + "      return true;\n";
     }
     std::unordered_set<Cls*> random_classes_;
@@ -285,7 +291,7 @@
                 return false;
             }
             if (!collect_domains(c, domains)) return false;
-            if (!domains.scalars.empty() || !domains.arrays.empty()) {
+            if (!domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
@@ -437,7 +443,8 @@
         }
         for (auto* a : c->arr_fields) {
             auto it = random_domains_.find(c);
-            if (it == random_domains_.end() || !it->second.arrays.contains(a)) continue;
+            if (it == random_domains_.end() ||
+                (!it->second.arrays.contains(a) && !it->second.wide.contains(a))) continue;
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }

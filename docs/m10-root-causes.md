@@ -865,3 +865,11 @@ message. Fixing one stage can expose later failures.
 
 The 49 class and 33 inline failures are disjoint by first diagnostic.
 They are independent of the sv-tests chapter 18 rejection count.
+
+## Randomization follow-up
+
+The 49 generic class failures split into 42 source-only blocks, six
+unsupported shapes and one typed domain failure at 4aadeb3. Wide arrays
+accounted for two shape failures. Both now pass focused replay. The
+remaining 47 and the separate 33 inline failures still need investigation.
+Do not infer that lowering alone will solve opaque blocks.

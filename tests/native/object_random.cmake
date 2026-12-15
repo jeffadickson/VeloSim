@@ -906,3 +906,55 @@ reject(wide_index "class C; rand bit a[2]; rand bit [1:0] i; rand bit x; constra
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
 reject(shared_index "class C; rand bit a[2],b[2]; rand bit i,x,y; constraint k {a[i]==x; b[i]==y;} endclass"
   "if(c.randomize()) $stop;" "VSIM_UNSUPPORTED")
+
+# Wide draws exercise all limbs and compare full values for frozen fields.
+file(WRITE "${root}/wide_draw.sv" [=[
+class WideData;
+  rand bit [129:0] a[3];
+  rand bit [65:0] q[$];
+  constraint exact { a[1] == 27; q[0] == 5; }
+endclass
+class Conflict;
+  rand bit [66:0] a[2];
+  constraint both { a[0] == 1; a[0] == 2; }
+endclass
+module t;
+  WideData x, y;
+  Conflict z;
+  bit [129:0] seen;
+  bit [65:0] qseen;
+  string state;
+  initial begin
+    x=new; y=new; z=new;
+    x.srandom(8137); y.srandom(8137);
+    state=x.get_randstate();
+    if (x.randomize() || state!=x.get_randstate()) $stop;
+    x.q = '{3{66'h20000000000000001}};
+    y.q = '{3{66'h20000000000000001}};
+    if ($sformatf("%p",x.q) != "'{'h20000000000000001, 'h20000000000000001, 'h20000000000000001}") $stop;
+    repeat(128) begin
+      if (!x.randomize() || !y.randomize()) $stop;
+      if (x.a[0]!=y.a[0] || x.a[1]!=27 || x.q[0]!=5) $stop;
+      seen |= x.a[0];
+      qseen |= x.q[1];
+      if (x.q[1]!=y.q[1]) $stop;
+    end
+    if (qseen != {66{1'b1}}) $stop;
+    if (seen != {130{1'b1}}) $stop;
+    x.a.rand_mode(0);
+    x.a[1]=130'h10000000000000000000000000000001b;
+    state=x.get_randstate();
+    if (x.randomize() || state!=x.get_randstate()) $stop;
+    if (x.a[1]!=130'h10000000000000000000000000000001b) $stop;
+    z.a[0]=9;
+    if (z.randomize() || z.a[0]!=9) $stop;
+    $display("wide draws 128");
+    $finish;
+  end
+endmodule
+]=])
+simulate(wide_draw 0 "^wide draws 128\n$")
+reject(wide_range "class C; rand bit [65:0] q[$]; constraint k { q[0]<5; } endclass"
+  "if(c.randomize()) $stop;" "RAND_DOMAIN")
+reject(wide_shape "class C; rand bit [65:0] q[2:1]; endclass"
+  "if(c.randomize()) $stop;" "RAND_ARRAY_SHAPE")

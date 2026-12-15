@@ -1556,3 +1556,20 @@ domains, inherited duplicate names and unsupported array shapes.
 Trace collect_domains in cpp_codegen_random.inc to object_random.cmake
 and verification/m10/rand-declarations.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-122
+STATUS: Draft
+TITLE: Preserve wide sequence values during randomization
+STATEMENT: >>>
+In single-thread two-state compatibility mode, randomization of supported
+zero-based fixed arrays and existing-size dynamic arrays and queues with
+integral elements wider than 64 bits shall sample all unconstrained
+limbs, enforce indexed equalities to nonnegative decimal int constants,
+and check frozen values at full width before publication. A conflicting
+equality shall fail without advancing the object stream. Whole-array
+pattern output shall read the selected instance.
+Trace wide_sequence_code in cpp_codegen_sequence_random.inc and
+emit_sequence_pattern in cpp_codegen.cpp to object_random.cmake and
+verification/m10/wide-random.json.
+<<<
