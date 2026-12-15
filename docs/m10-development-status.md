@@ -1,5 +1,17 @@
 # M10 checkpoint
 
+## Gate BB, December 15 UTC
+
+[BA to BB](../verification/m10/gate-bb.json) matched all 2,238 v5.050
+IDs and driver hashes and the BA ledger. Release 9d3c8a7 with a5c2365
+passed 54/54 CTests. In 41m40s BB recorded 1,083 framework successes,
+including 1,025 simulations and 58 without simulation, 1,154 failures
+and one skip. The only change was t_randomize_prepost from generation
+failure to simulated success. Its header and log matched enum215run
+byte for byte. All 18 guards were observed in the focused replay.
+No simulation losses, retries or automatic qualification. BC started
+at 18:09 UTC after 55/55 CTests passed on 58bf2cc and 8074347.
+
 ## Focused caller-input checkpoint, December 15 UTC
 
 Frontend 8074347 with the caller backend increased focused simulations
