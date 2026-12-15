@@ -1,0 +1,88 @@
+{
+  "requirement": "VSIM-M10-QUAL-158",
+  "date_utc": "2026-12-15",
+  "velosim": "cd4c532d5e44cd010ceacbb1811ae019b0edbe20",
+  "frontend": "a7fbbe7d236e8bd4d91306017693c7f6fa4fc3b5",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "configuration": "Ubuntu 24.04 Release Clang 19, 3 workers, two-state compatibility",
+  "ledger": "1861c1f29d3a145df7e02f58f91ba531e8ca8b7939acd916d07467492937b295",
+  "seconds": 2985,
+  "clean_framework_successes": 1093,
+  "simulated_successes": 1035,
+  "no_simulation": 58,
+  "failures": 1144,
+  "skipped": 1,
+  "qualified": false,
+  "retries_credited": 0,
+  "flakiness": null,
+  "semantic_failures": null,
+  "infrastructure_failures": null,
+  "sha256_reach": "26e955d1f6ac8b80adca0c6ccfd453efc8fa1516bd7fc6fd35e424332a814770",
+  "observations": [
+    {
+      "id": "t_std_randomize_with",
+      "header": "5338d2b8549db4b92c814dced486673bc0dea1f7fcafbef1a4c1c9b9b276b974",
+      "guards": [
+        [
+          250,
+          217
+        ],
+        [
+          255,
+          254
+        ],
+        [
+          298,
+          263
+        ],
+        [
+          303,
+          302
+        ],
+        [
+          339,
+          310
+        ],
+        [
+          344,
+          343
+        ],
+        [
+          386,
+          352
+        ],
+        [
+          391,
+          390
+        ],
+        [
+          439,
+          398
+        ],
+        [
+          444,
+          443
+        ],
+        [
+          469,
+          468
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ]
+}

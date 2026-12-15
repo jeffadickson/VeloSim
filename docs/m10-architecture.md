@@ -1061,3 +1061,12 @@ BitSelect then RefObj in vfe.handle_slot.1. The generator validates one
 slot, checks bounds and null at draw time and applies its projection to
 the unique staged object. Other handles use their own class domains.
 Different child indices in one call remain unsupported.
+
+## Receiver bounds
+
+An explicit this on the left of an object inline comparison resolves
+against the receiver. The frontend leaves this reference unbound until
+the solver selects the receiver class. Scalar unsigned decimal ranges
+carry both endpoint widths and unsigned values. The consumer validates
+these before sharing the normal interval solver. Scope randomization
+continues to require its own target binding.

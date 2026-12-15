@@ -51,3 +51,5 @@ reject(missing "" "items[i].missing>0" "VSIM_UNSUPPORTED")
 reject(fixed "int state;" "items[i].state>0" "VSIM_UNSUPPORTED")
 reject(nested "rand E child;" "items[i].x>0" "RAND_HANDLE_GRAPH")
 reject(hook "function void pre_randomize(); endfunction" "items[i].x>0" "RAND_HANDLE_GRAPH")
+
+check_model(receiver_bounds receiver_bounds "receiver bounds checked")

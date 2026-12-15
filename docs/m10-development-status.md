@@ -1098,3 +1098,10 @@ recorded separately from the 2,238 drivers.
 Frontend 3ef36ab. Matched 41 drivers, 23 simulated and 18 failed generation.
 One new success t_constraint_foreach_classref, no losses. All nine guards
 executed with matching output. No full gate credit.
+
+## BF and receiver bounds
+
+BF cd4c532 / a7fbbe7, Release, 2985 seconds, 1035 simulated plus 58
+other framework successes, 1144 failures and one skip. The later focused
+group gained t_randomize_this_inline at 24/41. No retry or full gate
+credit from focused tests.

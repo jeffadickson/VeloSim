@@ -1140,3 +1140,10 @@ See surelog-18.json for 18 source probes with Surelog 1.87. Eleven
 exited cleanly, five reported errors and two reported syntax failures.
 The classref dump had eight vpiWith lines but no constr_foreach spelling.
 Graph presence alone cannot validate the predicate or the runtime.
+
+## Receiver bounds
+
+One original driver needed both receiver-relative this and declared
+unsigned ranges. These two changes removed t_randomize_this_inline from
+the 18-source frontend inventory. Sixteen remain plus the separate
+backend implication failure.

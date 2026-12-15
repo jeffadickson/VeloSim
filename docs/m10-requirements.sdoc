@@ -2105,3 +2105,25 @@ occurs at an earlier index. Preserve frozen sibling values and reject
 unsupported paths before emission. Trace cpp_codegen_random.inc to
 tests/native/handle_constraints.cmake and verification/m10/selected-solves.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-158
+STATUS: Draft
+TITLE: Reconcile the joint randomization gate
+STATEMENT: >>>
+Require all 2238 matching IDs and hashes, report simulated outcomes apart
+from framework success and check generated reach on every simulation gain.
+Trace velosim_reach.py to gate-bf.json and gate-bf-replay.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-159
+STATUS: Draft
+TITLE: Intersect unsigned scalar ranges with receiver predicates
+STATEMENT: >>>
+The generator shall apply declared unsigned sized decimal endpoints
+inclusively to unsigned fields and intersect them with receiver-relative
+inline comparisons. Preserve caller and receiver storage when infeasible.
+Trace cpp_codegen_random.inc to tests/native/receiver_bounds.sv and
+verification/m10/receiver-bounds.json.
+<<<

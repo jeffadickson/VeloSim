@@ -1,5 +1,12 @@
 # Continue M10
 
+## Receiver bounds
+
+Use receiver-bounds.json for the latest pair and self248run as the
+41-driver baseline. BF reconciled. BG and BH remain serialized. Sixteen
+of the 18 remain. Inspect implicit class calls randomize(field) with
+a conjunction, using t_randomize_within_func and negative controls.
+
 ## QUAL-157
 
 Use frontend 3ef36ab. See selected-solves.json and surelog-18.json.

@@ -55,6 +55,20 @@
         return value;
     }
 
+    // A scalar inside range can have unsigned, sized decimal endpoints.
+    // Keep their declared width until both bounds and the field agree.
+    static std::optional<int64_t> unsigned_endpoint(Node* c, int64_t width) {
+        if (!c || c->object_type()!=OT::Constant || width<1 || width>31 ||
+            c->get_field_int("VpiSize")!=width) return {};
+        auto text=c->get_field_string("VpiValue");
+        if (!text.starts_with("UINT:")) return {};
+        uint64_t n=0;
+        auto end=text.data()+text.size();
+        auto result=std::from_chars(text.data()+5,end,n);
+        if (result.ec!=std::errc{} || result.ptr!=end || n>maskv(width)) return {};
+        return static_cast<int64_t>(n);
+    }
+
     static std::string contains_value(const RandSet& set, const std::string& value) {
         std::string test;
         for (const auto& [lo, hi] : set) {
@@ -608,8 +622,15 @@
                 RandSet set;
                 for (size_t i = 1; i < operands.size(); ++i) {
                     if (operands[i]->object_type() != OT::Range) return false;
-                    const auto lo = interval_bound(ref1(operands[i], "Left_expr"));
-                    const auto hi = interval_bound(ref1(operands[i], "Right_expr"));
+                    auto* left=ref1(operands[i], "Left_expr");
+                    auto* right=ref1(operands[i], "Right_expr");
+                    auto lo=interval_bound(left), hi=interval_bound(right);
+                    if (!lo && !hi && left && !domain.signed_field &&
+                        operands[0]->object_type()==OT::RefObj && attrs[0]->name()=="vfe.hard_intervals.4") {
+                        auto width=left->get_field_int("VpiSize");
+                        lo=unsigned_endpoint(left,width);
+                        hi=unsigned_endpoint(right,width);
+                    }
                     if (!lo || !hi || *lo > *hi) return false;
                     if (hex_width) {
                         const int64_t span = int64_t{1} << hex_width;

@@ -2756,3 +2756,15 @@ instead of 35 and the uniform predicate conflicted with a frozen sibling.
 Replay the handle_constraints CTest and the selected-handles.json commands.
 See selected-solves.json for coverage, hashes, original drivers and reach.
 The prior pair 1ef1366 / 7ca4e82 passed Release 57/57 in 649.87 s.
+
+## QUAL-158 and QUAL-159
+
+BF matched all 2238 driver hashes against BE, with no retry credit. See
+gate-bf.json and gate-bf-replay.json. The new simulation t_std_randomize_with
+reached all 11 checks and reproduced its output. No lost simulations.
+
+For QUAL-159 run compiler_handle_constraints. The receiver_bounds fixture
+performs 32 cycles of a lower endpoint, an unsatisfiable draw and an upper
+endpoint. The original three calls were rejected by f4e3b84. Making 200
+exclusive or retaining the old x killed the generated mutants at lines 30
+and 25. See receiver-bounds.json for the separate 41-driver comparison.
