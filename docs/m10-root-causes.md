@@ -882,3 +882,10 @@ generated guards, including 20 all-zero trials. The remaining 46 of 49
 original class-solver failures in this replay still fail. The next
 distribution group needs foreach element binding, field-dependent bounds
 and signed ranges. Do not count this focused gain in AP.
+
+## Fixed foreach and range distributions
+
+t_constraint_dist_range previously stopped at opaque constraints.
+Both this driver and t_constraint_dist_weight now pass focused runs.
+t_randomize_dist_foreach still needs random weight dependencies and
+joint solving with scalar bounds. Preserve issue 44 for C# and Rust.

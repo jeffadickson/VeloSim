@@ -43,7 +43,7 @@
         return result;
     }
 
-    static std::optional<int64_t> interval_bound(Node* bound) {
+    static std::optional<int64_t> interval_bound(Node* bound, bool allow_negative = false) {
         if (!bound || bound->object_type() != OT::Constant || bound->get_field_int("VpiSize") != 32)
             return std::nullopt;
         const auto text = bound->get_field_string("VpiValue");
@@ -51,7 +51,7 @@
         int32_t value = 0;
         const auto end = text.data() + text.size();
         const auto parsed = std::from_chars(text.data() + 4, end, value);
-        if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0) return std::nullopt;
+        if (parsed.ec != std::errc{} || parsed.ptr != end || (!allow_negative && value < 0)) return std::nullopt;
         return value;
     }
 
@@ -68,72 +68,115 @@
 #include "cpp_codegen_sequence_random.inc"
     std::unordered_map<Cls*, Domains> random_domains_;
 
-    // The frontend owns syntax. Accept only a fully typed scalar block
-    // with disjoint intervals and stable (non-random) weight inputs.
-    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
-        if (!block->get_field_bool("VpiIsConstraintEnabled") || domains.distributed) return false;
+    // Fixed-array foreach and scalar distributions share the same
+    // distribution table. The iterator is bound and checked in the frontend.
+    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended) {
+        if (!block->get_field_bool("VpiIsConstraintEnabled") || domains.distributed || domains.dist_array)
+            return false;
+        auto stable = [&](Node* arg) -> std::string {
+            if (arg->object_type()!=OT::RefObj) return {};
+            auto* input = scope->find_field(arg->name());
+            if (!input || input->static_prop || !integral_leaf(input->node) || input->w>32 ||
+                input->node->get_field_int("VpiRandType")!=1 ||
+                dynamic->find_field(arg->name())!=input) return {};
+            return input->node->get_field_bool("VpiSigned")
+                ? "vsim_sext("+input->cpp+","+std::to_string(input->w)+")"
+                : "static_cast<int64_t>("+input->cpp+")";
+        };
         for (auto* item : lst(block, "Constraint_items")) {
             const auto args = lst(item, "Tf_call_args");
-            if (item->object_type() != OT::SysFuncCall || args.size()!=4 ||
-                args[0]->object_type()!=OT::RefObj ||
-                (item->name()!="vfe.dist.each" && item->name()!="vfe.dist.range")) return false;
-            auto* f = scalar_target(scope, dynamic, args[0]->name());
-            if (!f || f->static_prop || (domains.distributed && domains.distributed!=f)) return false;
-            domains.distributed = f;
-            const auto lo = interval_bound(args[1]), hi = interval_bound(args[2]);
-            if (!lo || !hi || *lo>*hi || *hi>integral_domain(f->w, f->node->get_field_bool("VpiSigned")).hi)
-                return false;
+            const bool each = extended && (item->name()=="vfe.dist.foreach.each" || item->name()=="vfe.dist.foreach.range");
+            if (item->object_type()!=OT::SysFuncCall || args.size()!=4 || args[0]->object_type()!=OT::RefObj ||
+                (!each && item->name()!="vfe.dist.each" && item->name()!="vfe.dist.range")) return false;
+            if (each) {
+                auto* a = scope->find_arr_field(args[0]->name());
+                if (!a || a->akind || dynamic->find_arr_field(args[0]->name())!=a || !domains.arrays.contains(a) ||
+                    domains.distributed || (domains.dist_array && domains.dist_array!=a)) return false;
+                domains.dist_array = a;
+            } else {
+                auto* f = scalar_target(scope,dynamic,args[0]->name());
+                if (!f || f->static_prop || domains.dist_array || (domains.distributed && domains.distributed!=f)) return false;
+                domains.distributed = f;
+            }
+            auto* f = domains.distributed;
+            auto range = f ? integral_domain(f->w, f->node->get_field_bool("VpiSigned")) :
+                             integral_domain(domains.dist_array->ew, domains.dist_array->esgn);
+            auto endpoint = [&](Node* arg, std::optional<int64_t>& literal) -> std::string {
+                literal = interval_bound(arg, extended);
+                if (!literal) return extended ? stable(arg) : std::string{};
+                if (*literal<range.lo || *literal>range.hi) return {};
+                return std::to_string(*literal)+"LL";
+            };
+            Weight w;
+            w.low = endpoint(args[1],w.lo);
+            w.high = endpoint(args[2],w.hi);
+            if (w.low.empty() || w.high.empty() || (w.lo && w.hi && *w.lo>*w.hi)) return false;
             for (const auto& prev : domains.weights)
-                if (*lo<=prev.hi && prev.lo<=*hi) return false;
-            std::string weight;
-            if (auto literal = interval_bound(args[3])) weight = std::to_string(*literal)+"LL";
-            else if (args[3]->object_type()==OT::RefObj) {
-                auto* input = scope->find_field(args[3]->name());
-                if (!input || input->static_prop || !integral_leaf(input->node) || input->w>32 ||
-                    input->node->get_field_int("VpiRandType")!=1 ||
-                    dynamic->find_field(args[3]->name())!=input) return false;
-                weight = input->node->get_field_bool("VpiSigned")
-                    ? "vsim_sext("+input->cpp+","+std::to_string(input->w)+")"
-                    : "static_cast<int64_t>("+input->cpp+")";
-            } else return false;
-            domains.weights.push_back({*lo,*hi,weight,item->name()=="vfe.dist.range"});
+                if (prev.lo && prev.hi && w.lo && w.hi && *w.lo<=*prev.hi && *prev.lo<=*w.hi) return false;
+            if (auto literal=interval_bound(args[3])) w.weight=std::to_string(*literal)+"LL";
+            else w.weight=stable(args[3]);
+            if (w.weight.empty()) return false;
+            w.shared = item->name()=="vfe.dist.range" || item->name()=="vfe.dist.foreach.range";
+            domains.weights.push_back(std::move(w));
         }
         return !domains.weights.empty();
     }
 
-    // Build a fresh table after pre_randomize. Validate membership before
-    // committing, even for fields whose rand_mode is off.
+    // Validate all live ranges and every frozen element before advancing
+    // the stream. Compare signed numeric values, store only their packed bits.
     static void distribution_code(const Domains& d, std::string& check, std::string& sample,
-                                  std::string& verify) {
-        const auto name = d.distributed->cpp;
+                                  std::string& verify, std::string& commit) {
+        auto* a = d.dist_array;
+        const auto name = a ? a->cpp : d.distributed->cpp;
+        const auto width = a ? a->ew : d.distributed->w;
+        const bool sign = a ? a->esgn : d.distributed->node->get_field_bool("VpiSigned");
+        const auto range = integral_domain(width,sign);
         const auto enabled = "_rand_enabled_"+name;
         const auto temp = "_next_"+name;
+        const auto mask = lit(maskv(width));
         check += "      const std::initializer_list<vsim_rt::DistItem> _items = {\n";
         for (const auto& w : d.weights)
-            check += "        {"+std::to_string(w.lo)+","+std::to_string(w.hi)+","+w.weight+","+
-                     (w.shared ? "true" : "false")+"},\n";
-        check += "      };\n"
-                 "      bool _positive = false, _allowed = false;\n"
-                 "      for (const auto& _item : _items) {\n"
-                 "        if (_item.weight < 0) { std::fputs(\"VSIM_INVALID_DIST_WEIGHT\\n\",stderr); _g_top->_record_task(true,true); return false; }\n"
-                 "        if (_item.weight > 0) { _positive = true;\n"
-                 "          if ("+name+" >= _item.lo && "+name+" <= _item.hi) _allowed = true; }\n"
-                 "      }\n"
-                 "      if (!"+enabled+" && _positive && !_allowed) return false;\n";
+            check += "        {"+w.low+","+w.high+","+w.weight+","+(w.shared ? "true" : "false")+"},\n";
+        check += R"CPP(      };
+      bool _positive = false;
+      for (auto _it=_items.begin(); _it!=_items.end(); ++_it) {
+        if (_it->weight<0) { std::fputs("VSIM_INVALID_DIST_WEIGHT\n",stderr); _g_top->_record_task(true,true); return false; }
+)CPP";
+        check += "        if (_it->lo<"+std::to_string(range.lo)+"LL || _it->hi>"+std::to_string(range.hi)+"LL || _it->lo>_it->hi) return false;\n";
+        check += R"CPP(        for (auto _p=_items.begin(); _p!=_it; ++_p)
+          if (_p->lo<=_it->hi && _it->lo<=_p->hi) {
+            std::fputs("VSIM_UNSUPPORTED_DIST_OVERLAP\n",stderr); _g_top->_record_task(true,true); return false;
+          }
+        _positive |= _it->weight>0;
+      }
+      auto _allowed = [&](uint64_t _bits) {
+)CPP";
+        check += "        const int64_t _v = "+(sign ? "vsim_sext(_bits,"+std::to_string(width)+")" :
+                                                      std::string("static_cast<int64_t>(_bits)"))+";\n";
+        check += R"CPP(        return !_positive || std::any_of(_items.begin(), _items.end(), [&](const auto& _item) {
+          return _item.weight>0 && _v>=_item.lo && _v<=_item.hi; });
+      };
+)CPP";
+        auto allowed = [&](const std::string& value) {
+            return a ? "std::all_of("+value+".begin(),"+value+".end(),_allowed)" : "_allowed("+value+")";
+        };
+        check += "      if (!"+enabled+" && !"+allowed(name)+") return false;\n";
         // v5.050 compatibility treats an all-zero list as unconstrained.
-        sample += "      int64_t "+temp+" = "+name+";\n"
-                  "      if ("+enabled+") {\n"
-                  "        if (!_positive) "+temp+" = _rng() & "+lit(maskv(d.distributed->w))+";\n"
-                  "        else if (vsim_rt::draw_dist(_rng,_items,"+temp+") != vsim_rt::DistStatus::selected) return false;\n"
-                  "      }\n";
-        verify += "      if (_positive && !std::any_of(_items.begin(), _items.end(), [&](const auto& _item) {\n"
-                  "        return _item.weight>0 && "+temp+">=_item.lo && "+temp+"<=_item.hi; })) return false;\n";
+        sample += "      auto "+temp+" = "+name+";\n      if ("+enabled+") ";
+        if (a) sample += "for (auto& _element : "+temp+") ";
+        sample += "{\n        int64_t _draw = 0;\n"
+                  "        if (!_positive) _draw = _rng() & "+mask+";\n"
+                  "        else if (vsim_rt::draw_dist(_rng,_items,_draw) != vsim_rt::DistStatus::selected) return false;\n"
+                  "        "+(a ? "_element" : temp)+" = static_cast<uint64_t>(_draw) & "+mask+";\n      }\n";
+        verify += "      if (!"+allowed(temp)+") return false;\n";
+        if (a) commit += "      if ("+enabled+") "+name+" = std::move("+temp+");\n";
     }
 
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
-        if (attrs.size()==1 && attrs.front()->name()=="vfe.dist.1")
-            return collect_distribution(block, scope, dynamic, domains);
+        if (domains.dist_array) return false;
+        if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2"))
+            return collect_distribution(block, scope, dynamic, domains, attrs.front()->name()=="vfe.dist.2");
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3") ||
@@ -226,6 +269,9 @@
         for (auto* scope = dynamic; scope; scope = scope->base) {
             for (auto* block : lst(scope->node, "Constraints")) {
                 if (!names.insert(block->name()).second) return reject(block, "RAND_OVERRIDE");
+                auto tags = lst(block, "Attributes");
+                if (names.size()>1 && tags.size()==1 && tags.front()->name()=="vfe.dist.2")
+                    return reject(block, "RAND_COMBINED_DIST");
                 if (!collect_block(block, scope, dynamic, domains)) {
                     auto attrs = lst(block, "Attributes");
                     if (attrs.size() == 1 && attrs.front()->name() == "vfe.unsolved_constraint")
@@ -257,7 +303,7 @@
             const auto enabled = "_rand_enabled_" + f->cpp;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
-            if (domains.distributed==f) distribution_code(domains, check, sample, verify);
+            if (domains.distributed==f) distribution_code(domains, check, sample, verify, commit);
             // The array sampler owns the index draw, including frozen-element filtering.
             else if (std::any_of(domains.arrays.begin(),domains.arrays.end(),
                             [f](const auto& pair) { return pair.second.subscript==f; }))
@@ -331,7 +377,8 @@
         }
         for (auto* scope = c; scope; scope = scope->base)
             for (auto* a : scope->arr_fields)
-                if (auto it = domains.arrays.find(a); it != domains.arrays.end())
+                if (a==domains.dist_array) distribution_code(domains,check,sample,verify,commit);
+                else if (auto it = domains.arrays.find(a); it != domains.arrays.end())
                     sequence_code(a, it->second, check, sample, verify, commit);
                 else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
                     wide_sequence_code(a, wide->second, check, sample, verify, commit);

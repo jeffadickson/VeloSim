@@ -2063,3 +2063,26 @@ drivers simulated successfully. LLVM 19 across these two groups and
 focused distribution contracts covered 90.02% lines and 75.43% branches
 in cpp_codegen_random.inc, 98.64% lines and 67.70% branches in
 cpp_codegen_sequence_random.inc.
+
+## VSIM-M10-QUAL-125
+
+With frontend 6b1a22e, same Clang 19 instrumentation and focused
+CMake distribution harness as QUAL-124, both prior and new distribution
+contracts passed. Before the change the dist171 compiler rejected both
+classes with RAND_OPAQUE. The new fixture checks 4000 paired draws
+(seeds 8137 and 2238), frequency bounds, independent element activity,
+negative endpoints, a live upper bound changed between draws, frozen
+elements and stream conservation. Three new compile rejection controls
+passed. Changing the generated per-range mass multiplier to per-value
+failed at line 30. The frontend report records 164 C++ checks and
+the corrected 4096-case fuzz harness. Both StrictDoc exports succeeded.
+
+Run the 74 original v5.050 drivers listed in range-dist.json using the
+standard adapter with -j 2. Against AP all 27 previous simulated successes
+remained and two additional drivers simulated successfully. 45 failed
+generation. Separate velosim_reach.py runs matched the output and reached
+19/19 range and 16/16 weight guard conditions. LLVM coverage across
+the focused CMake distribution contracts, direct model and original
+drivers was 91.06% lines and 77.09% branches in cpp_codegen_random.inc,
+98.64% lines and 67.70% branches in cpp_codegen_sequence_random.inc.
+No additional full-gate credit until a clean campaign completes.

@@ -59,9 +59,14 @@
                   "        _v.norm();\n      }\n";
         commit += "      if (" + enabled + ") " + a->cpp + " = std::move(" + tmp + ");\n";
     }
-    struct Weight { int64_t lo, hi; std::string weight; bool shared; };
+    struct Weight {
+        std::optional<int64_t> lo, hi; // static bounds enable early rejection
+        std::string low, high, weight;
+        bool shared = false;
+    };
     struct Domains {
         Sig* distributed = nullptr;
+        Arr* dist_array = nullptr;
         std::vector<Weight> weights;
         std::map<Arr*, WidePins> wide;
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.

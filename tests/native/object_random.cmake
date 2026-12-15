@@ -1031,3 +1031,60 @@ module t;
 endmodule
 ]=])
 simulate(dist_negative 1 "VSIM_INVALID_DIST_WEIGHT")
+
+# Distinct element draws, signed comparisons and per-call live bounds.
+file(WRITE "${root}/dist_range.sv" [=[
+class Group;
+  rand bit [3:0] a[4];
+  int hi;
+  constraint group_c { foreach(a[i]) a[i] dist {0 := 1, [1:hi] :/ 1}; }
+endclass
+class SignedRange;
+  rand int x;
+  constraint neg { x dist {[-9:-1]}; }
+endclass
+module t;
+  Group g;
+  SignedRange s;
+  string state;
+  int zero, diverged, lo, top;
+  initial begin
+    g=new; s=new;
+    g.srandom(8137); s.srandom(2238);
+    g.hi=3;
+    repeat (4000) begin
+      if (!g.randomize() || !s.randomize()) $stop;
+      if (s.x < -9 || s.x > -1) $stop;
+      if (s.x == -9) lo++;
+      if (s.x == -1) top++;
+      foreach (g.a[i]) begin
+        if (g.a[i]>3) $stop;
+        if (!g.a[i]) zero++;
+      end
+      if (g.a[0]!=g.a[3]) diverged++;
+    end
+    if (zero<7500 || zero>8500 || diverged<1000 || lo<300 || top<300) $stop;
+    g.hi=1;
+    repeat (100) begin
+      if (!g.randomize()) $stop;
+      foreach (g.a[i]) if (g.a[i]>1) $stop;
+    end
+    g.a.rand_mode(0);
+    state=g.get_randstate();
+    if (!g.randomize() || state!=g.get_randstate()) $stop;
+    g.a[3]=12;
+    if (g.randomize() || state!=g.get_randstate() || g.a[3]!=12) $stop;
+    s.x.rand_mode(0);
+    if (!s.randomize()) $stop;
+    $display("range 4000");
+    $finish;
+  end
+endmodule
+]=])
+simulate(dist_range 0 "^range 4000\n$")
+reject(dist_bad_iterator "class C; rand int a[4]; constraint d { foreach(a[i]) a[j] dist {1,2}; } endclass"
+  "if(c.randomize()) $stop;" "RAND_OPAQUE")
+reject(dist_unsigned_negative "class C; rand bit [3:0] x; constraint d { x dist {[-3:2]}; } endclass"
+  "if(c.randomize()) $stop;" "RAND_DOMAIN")
+reject(dist_random_bound "class C; rand int x,hi; constraint d { x dist {[0:hi]}; } endclass"
+  "if(c.randomize()) $stop;" "RAND_DOMAIN")

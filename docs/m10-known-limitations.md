@@ -548,10 +548,13 @@ on the focused compiler. No four-state randomization claim.
 ## Scalar distribution boundary
 
 Supports one distribution with disjoint intervals, a simple rand
-integral field up to 32 bits, nonnegative decimal bounds up to INT_MAX
-and literal or non-random integral field weights. No foreach, negative
-ranges, overlap semantics, combined distributions, nested objects or
-four-state sampling. A negative live weight terminates with
+integral field or fixed-array foreach elements up to 32 bits, signed
+unsized decimal or non-random integral field bounds, and literal or
+non-random integral field weights. The loop must select its own array
+with its own index. No iterator-dependent weights, overlap semantics,
+random weight inputs, combined constraints, nested objects or four-state
+sampling. [Issue 44](https://github.com/jeffadickson/velosim-frontend/issues/44)
+tracks the distribution extension in C# and Rust. A negative live weight terminates with
 VSIM_INVALID_DIST_WEIGHT. All-zero weights follow the original v5.050
 compatibility fixture. This does not specify other language modes.
 C# and Rust parity is tracked in

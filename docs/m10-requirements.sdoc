@@ -1644,3 +1644,17 @@ field bounds and unsupported combinations.
 Trace collect_distribution and distribution_code in cpp_codegen_random.inc
 to compiler_object_random and the original t_constraint_dist_weight driver.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-125
+STATUS: Draft
+TITLE: Fixed array distributions and signed endpoints
+STATEMENT: >>>
+For a supported standalone distribution in two-state compatibility
+mode, generate one draw per enabled fixed-array element. Preserve
+signed values during checks, evaluate non-random bounds after pre_randomize,
+and validate every frozen element before consuming any draws.
+Reject unsupported random bounds and incorrect binder references.
+Trace distribution_code to dist_range in object_random.cmake and
+t_constraint_dist_range in verification/m10/range-dist.json.
+<<<
