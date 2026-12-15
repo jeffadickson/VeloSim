@@ -17,7 +17,11 @@ corrected real array elements. real160 and real160run have focused checks
 only on this newer pair. Use the latest source for a fresh Release build
 before the next gate. Keep three workers and 300/900/120 second limits.
 
-Next group the 634 generation failures by first actionable diagnostic.
+The AO generation index is complete (ao-generation.json, diag162).
+49 class solver and 33 inline constraint errors lead the randomization
+work. Inspect collect_domains and expression retention across ports.
+Start with t_constraint_countones, t_randomize_pow2 and t_constraint_cond.
+Check the retained constraints before implementing a solver path.
 Prioritize shared causes in class specialization, callbacks and inline
 constraints. Validate with the 134 chapter 18 cases on each frontend and
 original drivers. Keep issues 28–42 open where parity is outstanding.

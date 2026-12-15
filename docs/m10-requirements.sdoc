@@ -1531,3 +1531,16 @@ scan shall store the parsed value at the selected index.
 Trace Arr, is_real_expr and TgtInfo in cpp_codegen.cpp to
 tests/native/display_patterns.sv and verification/m10/real-elements.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-120
+STATUS: Draft
+TITLE: Account for generation failures by first diagnostic
+STATEMENT: >>>
+A generation report shall retain every generation-failure driver ID
+exactly once and preserve specific reasons inside VSIM_UNSUPPORTED.
+The report shall reject missing failed events or logs outside the
+driver's output directory and leave verdicts unchanged.
+Trace velosim_diagnostics.py to DiagnosticTests in velosim_contracts.py
+and verification/m10/ao-generation.json.
+<<<

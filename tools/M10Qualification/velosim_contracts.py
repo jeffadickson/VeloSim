@@ -420,5 +420,39 @@ class Reachability(unittest.TestCase):
                 self.assertEqual((base / name / "t" / "input.mem").read_bytes(), b"11")
 
 
+class DiagnosticTests(unittest.TestCase):
+    """Keep failing-stage evidence distinct even in multi-error logs."""
+
+    def test_messages(self):
+        from velosim_diagnostics import diagnostic
+        self.assertEqual(diagnostic(""), "empty log")
+        self.assertEqual(diagnostic("notice\nt/x.sv:3:2: error: expected 'x'"), "parser: expected")
+        self.assertEqual(diagnostic("codegen error: unresolved function call 'new'"),
+                         "codegen error: unresolved function call 'new'")
+        rng = random.Random(162)
+        for _ in range(100):
+            tag = f"t/v{rng.randrange(100)}.v:{rng.randrange(999)}:7"
+            self.assertEqual(diagnostic(f"codegen error: VSIM_UNSUPPORTED {tag} delay\nerror: later"),
+                             "unsupported: delay")
+
+    def test_evidence(self):
+        from velosim_diagnostics import group
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = Path("obj_velosim/t_a/a.log")
+            (root / log.parent).mkdir(parents=True)
+            (root / log).write_text("error: primary")
+            event = dict(phase="generate", status=1, log=str(log))
+            rows = dict(t_a=dict(kind="generate-failure", events=[event]),
+                        t_b=dict(kind="simulate-failure"))
+            self.assertEqual(group(root, rows), [dict(message="error: primary", count=1, drivers=["t_a"])])
+            event["log"] = "obj_velosim/t_b/b.log"
+            with self.assertRaises(ValueError):
+                group(root, rows)
+            event["status"] = 0
+            with self.assertRaises(ValueError):
+                group(root, rows)
+
+
 if __name__ == "__main__":
     unittest.main()

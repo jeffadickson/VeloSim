@@ -847,3 +847,21 @@ the simulation gains needs special scrutiny for zero-only values, see
 QUAL-119. AO still has 634 generation, 206 unsupported, 206 simulation,
 10 native, 88 driver and 29 expectation or driver failures. These are
 first failing stages. Group diagnostics before assigning a language cause.
+
+## AO generation inventory
+
+[All 634 IDs](../verification/m10/ao-generation.json) map to 124
+first-diagnostic groups. Multiple underlying defects may share one
+message. Fixing one stage can expose later failures.
+
+| First diagnostic | Drivers | Example | Next investigation |
+|---|---:|---|---|
+| Class constraint solving | 49 | t_constraint_countones | Inspect collect_domains and retained UHDM expressions |
+| Hierarchical reference | 44 | t_assoc_method | Resolve container and receiver type |
+| Named event trigger | 36 | t_array_event | Preserve event identity and wake waiting processes |
+| Unresolved reference | 33 | t_bind | Classify by scope before changing lookup |
+| Inline constraint | 33 | t_constraint_foreach_classref | Retain iterator binding and capture scope in each port |
+| Procedural delay | 31 | t_assign_deassign_concat | Inspect process suspension and resume points |
+
+The 49 class and 33 inline failures are disjoint by first diagnostic.
+They are independent of the sv-tests chapter 18 rejection count.

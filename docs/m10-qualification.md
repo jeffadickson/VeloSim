@@ -1893,3 +1893,19 @@ semantic qualification is inferred from framework success.
 
 Separately, ctest --test-dir build --output-on-failure -j 1 in build158
 passed 50/50 in 1030.61 seconds before the real array change.
+
+## VSIM-M10-QUAL-120
+
+Stage velosim_diagnostics.py with the other qualification Python
+modules in a separate prepared v5.050 test_regress tree. In Ubuntu
+the coverage virtual environment needed PYTHONPATH=/usr/lib/python3/dist-packages
+for distro. Run coverage run --branch velosim_contracts.py and
+coverage run --branch -a velosim_diagnostics.py ../../python2238ao
+with stdout from the latter saved as ao-generation.json. Run
+coverage report -m velosim_diagnostics.py. All 24 contracts passed,
+including 100 seeded (162) variations of source positions and checks
+for absent failure events and cross-driver log attribution. The indexer
+covered 40/40 statements and 14/14 branches. Inverting the path check
+in a private copy failed DiagnosticTests.test_evidence. Coverage is
+limited to the indexer. The ledger digest binds the index to AO,
+but the original event logs themselves were not hashed at launch.
