@@ -1,5 +1,16 @@
 # Continue M10
 
+## Object sequences, December 15
+
+Use the handle-foreach.json commit with 7ca4e82. Check build243 (57
+CTests after adding compiler_handle_constraints). Check build241 (56)
+and the BF, BG and BH launchers. BH is for 4d2d034 / 56698d6 only.
+In Ubuntu-24.04 /tmp/m10dev1212 use batch242run as the focused baseline.
+Next address t_constraint_foreach_classref line 113. Preserve selected
+parent identity and distinguish a single indexed child from uniform
+foreach constraints. Check all three ports and keep aliases consistent.
+Do not claim upstream success based on the smaller probes.
+
 ## Caller fields, December 15
 
 Pair the caller-fields.json commit with 56698d6. Check build241 and

@@ -229,6 +229,9 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_scope_constraints COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/scope-constraints-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/scope_constraints.cmake")
+    add_test(NAME compiler_handle_constraints COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/handle-constraints-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/handle_constraints.cmake")
     add_test(NAME compiler_caller_constraints COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/caller-constraints-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/caller_constraints.cmake")

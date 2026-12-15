@@ -702,3 +702,13 @@ A shadowing formal, unsupported receiver type, static context or
 pre_randomize callback blocks this path. The existing explicitly
 bound local:: formal mechanism stays separate. No new support for
 nested handles or cross-object cyclic constraints.
+
+## QUAL-155
+
+One non-null layer of scalar objects in an existing dynamic array or
+unbounded queue, uniform hard member comparisons to decimal integers,
+single-thread two-state compatibility only. Null entries fail the draw.
+No guarantee of random stream rollback. Excludes callbacks, inheritance,
+multiple sequences, size solving, dependent elements and per-index
+restrictions. Packed reload checks cover the three writers. Runtime
+execution used only the C++ writer.

@@ -82,6 +82,8 @@
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.
         std::unordered_map<Sig*, RandDomain> scalars;
         std::map<Arr*, SequenceDomain> arrays;
+        Arr* handles = nullptr; // Existing identities, no length or element replacement.
+        std::unordered_map<Sig*, RandDomain> projections; // Uniform foreach restrictions on scalar members.
         std::vector<std::pair<Sig*, Sig*>> solve_order;
     };
 

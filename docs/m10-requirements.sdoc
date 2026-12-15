@@ -2065,3 +2065,18 @@ Do not bypass shadowing declarations or publish on a failed solve.
 Trace cpp_codegen_random.inc to tests/native/caller_constraints.cmake
 and verification/m10/caller-fields.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-155
+STATUS: Draft
+TITLE: Preserve identity and atomicity in random object sequences
+STATEMENT: >>>
+For one existing dynamic array or unbounded queue of non-null scalar
+objects with independent integral hard constraints, a draw shall retain
+order, size and handle identity. It shall apply supported uniform foreach
+restrictions to each distinct active object once. No scalar value shall
+be published until all candidates satisfy the active constraints, including
+frozen values. Unsupported graphs and selectors shall be diagnosed.
+Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc through
+compiler_handle_constraints to verification/m10/handle-foreach.json.
+<<<

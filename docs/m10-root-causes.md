@@ -1113,3 +1113,12 @@ belonged to the caller. Resolving that operand passed the driver
 with both guards reached. Of 41 drivers, 19 still fail at generation.
 Next isolate container storage and alias identity before lowering
 foreach constraints on class handles.
+
+## QUAL-155
+
+t_constraint_foreach_classref formerly rejected four inline calls.
+The two dynamic foreach cases and queue case no longer report lowering
+errors. The final indexed parent and selected child at line 113 still
+block generation. The original driver remains a failure. Next bind the
+parent index once and project restrictions only onto the selected object,
+including aliases. Check explicitly sized comparisons and empty inputs.

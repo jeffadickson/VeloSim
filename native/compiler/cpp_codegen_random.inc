@@ -416,6 +416,52 @@
         return path.back()->name();
     }
 
+    // Preserve the source comparison as a postcondition as well as
+    // intersecting the finite integral domain used for sampling.
+    static bool restrict_interval(RandDomain& domain, Node* op, int64_t value) {
+        std::string cmp;
+        switch (op->get_field_int("VpiOpType")) {
+            case V::VpiEqOp:
+                domain.lo = std::max(domain.lo, value);
+                domain.hi = std::min(domain.hi, value);
+                cmp = "=="; break;
+            case V::VpiLtOp: domain.hi = std::min(domain.hi, value - 1); cmp = "<"; break;
+            case V::VpiLeOp: domain.hi = std::min(domain.hi, value); cmp = "<="; break;
+            case V::VpiGtOp: domain.lo = std::max(domain.lo, value + 1); cmp = ">"; break;
+            case V::VpiGeOp: domain.lo = std::max(domain.lo, value); cmp = ">="; break;
+            default: return false;
+        }
+        domain.comparisons.push_back(cmp + std::to_string(value) + "LL");
+        return true;
+    }
+
+    bool collect_handle_foreach(Node* block, Domains& domains) {
+        auto* a=domains.handles;
+        auto items=lst(block,"Constraint_items");
+        if (!a || !block->get_field_bool("VpiIsConstraintEnabled") ||
+            items.size()!=1 || !items[0] || items[0]->object_type()!=OT::ConstrForeach) return false;
+        auto* loop=items[0];
+        auto* var=ref1(loop,"Variable");
+        auto binder=lst(loop,"VpiLoopVars");
+        auto ops=lst(loop,"Constraint_exprs");
+        if (!var || var->object_type()!=OT::RefObj || ref1(var,"Actual_group") ||
+            var->name()!=a->sv_name || binder.size()!=1 || !binder[0] ||
+            binder[0]->object_type()!=OT::IntVar || binder[0]->name().empty() ||
+            binder[0]->name()==a->sv_name || ops.empty()) return false;
+        for (auto* op:ops) {
+            if (!op || op->object_type()!=OT::Operation) return false;
+            auto args=lst(op,"Operands");
+            if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj ||
+                ref1(args[0],"Actual_group")) return false;
+            auto* field=scalar_target(a->elem_cls,a->elem_cls,args[0]->name());
+            const auto bound=interval_bound(args[1]);
+            if (!field || !bound || !integral_leaf(field->node) || field->static_prop) return false;
+            auto& term=domains.projections.try_emplace(field,integral_domain(field->w,field->sgn)).first->second;
+            if (!restrict_interval(term,op,*bound)) return false;
+        }
+        return true;
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
@@ -425,6 +471,8 @@
             return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
                                         tag=="vfe.dist.3", tag=="vfe.dist.4");
         }
+        if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
+            return collect_handle_foreach(block,domains);
         const bool guarded=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.8";
         const bool relation=guarded || (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.7");
         if (attrs.size() != 1 || (!relation && attrs[0]->name() != "vfe.hard_intervals.1" &&
@@ -540,19 +588,7 @@
             const auto bound = interval_bound(operands[1]);
             if (!bound || operands.size() != 2) return false;
             const auto value = *bound;
-            std::string cmp;
-            switch (op->get_field_int("VpiOpType")) {
-                case V::VpiEqOp:
-                    domain.lo = std::max(domain.lo, value);
-                    domain.hi = std::min(domain.hi, value);
-                    cmp = "=="; break;
-                case V::VpiLtOp: domain.hi = std::min(domain.hi, value - 1); cmp = "<"; break;
-                case V::VpiLeOp: domain.hi = std::min(domain.hi, value); cmp = "<="; break;
-                case V::VpiGtOp: domain.lo = std::max(domain.lo, value + 1); cmp = ">"; break;
-                case V::VpiGeOp: domain.lo = std::max(domain.lo, value); cmp = ">="; break;
-                default: return false;
-            }
-            domain.comparisons.push_back(cmp + std::to_string(value) + "LL");
+            if (!restrict_interval(domain,op,value)) return false;
         }
         return true;
     }
@@ -586,6 +622,12 @@
                 }
                 if (v->object_type()!=OT::ArrayVar) continue;
                 auto* a = c->find_arr_field(v->name());
+                if (handle_sequence(v,a)) {
+                    if (domains.handles || !prepare_handle_sequence(dynamic,a,domains.invocation))
+                        return reject(v,"RAND_HANDLE_GRAPH");
+                    domains.handles=a;
+                    continue;
+                }
                 if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a)
                     return reject(v, "RAND_ARRAY_SHAPE");
                 if (a->ew > 64) {
@@ -610,6 +652,89 @@
             }
         }
         return true;
+    }
+
+    // Class handles have no integral element width. Keep their shape
+    // separate from the resizable integral sequence solver.
+    static bool handle_sequence(Node* v, Arr* a) {
+        return a && a->elem_cls && !a->static_prop && !a->bounded_queue &&
+               (a->akind==1 || a->akind==2) && a->axes.empty() &&
+               v->get_field_bool("VpiIsRandomized");
+    }
+
+    // Admit a single layer of independent scalar objects. Check the
+    // entire graph before recursively preparing an element type.
+    bool prepare_handle_sequence(Cls* owner, Arr* a, Node* call) {
+        auto* child=a->elem_cls;
+        if (child==owner) return false;
+        for (auto* c : {owner,child}) {
+            if (c->base || c->is_interface || c->find_method("randomize") ||
+                c->find_method("pre_randomize") || c->find_method("post_randomize")) return false;
+            for (auto& other:classes_)
+                if (other.get()!=c && class_assignable(other.get(),c)) return false;
+            for (auto* v:lst(c->node,"Variables")) {
+                if (v->get_field_int("VpiRandType")==1) continue;
+                if (v->object_type()==OT::ArrayVar && c==owner && c->find_arr_field(v->name())==a) continue;
+                if (!integral_leaf(v)) return false;
+            }
+        }
+        if (!prepare_random(child,call)) return false;
+        auto it=random_domains_.find(child);
+        return it==random_domains_.end() || (!it->second.distributed && !it->second.dist_array &&
+               it->second.solve_order.empty() && it->second.captures.empty());
+    }
+
+    // A handle may occur at several indices. Sample each distinct
+    // object once, in first-occurrence order. Map keys are valid for
+    // the entire draw because the original sequence retains ownership.
+    std::string handle_sequence_draw(const Domains& parent) {
+        auto* a=parent.handles;
+        auto* child=a->elem_cls;
+        Domains leaf;
+        if (auto it=random_domains_.find(child); it!=random_domains_.end()) leaf=it->second;
+        leaf.invocation=parent.invocation;
+        std::string members, bind, publish, frozen;
+        // Walk declaration order so regenerated checks are deterministic.
+        for (auto* f:child->fields) {
+            auto projection=parent.projections.find(f);
+            if (projection==parent.projections.end()) continue;
+            const auto& term=projection->second;
+            auto& field=leaf.scalars.try_emplace(f,integral_domain(f->w,f->sgn)).first->second;
+            intersect_domain(field,term);
+            // When the entire sequence is disabled, only the explicit
+            // caller predicate applies to the existing state.
+            const auto current=f->sgn ? "vsim_sext(_item->"+f->cpp+","+std::to_string(f->w)+")" :
+                                        "static_cast<int64_t>(_item->"+f->cpp+")";
+            for (const auto& cmp:term.comparisons)
+                frozen+="          if (!("+current+" "+cmp+")) return false;\n";
+        }
+        if (!frozen.empty()) frozen=" else {\n        for (const auto& _item : this->"+a->cpp+") {\n"
+            "          if (!_item) return false;\n"+frozen+"        }\n      }";
+        for (auto* f:child->fields) {
+            if (f->node->get_field_int("VpiRandType")!=2) continue;
+            const auto& name=f->cpp;
+            members+="          "+stype(f->w)+" "+name+";\n";
+            bind+="          auto& "+name+" = _row."+name+";\n"
+                  "          "+name+" = _item->"+name+";\n"
+                  "          const bool _rand_enabled_"+name+" = _item->_rand_enabled_"+name+";\n";
+            publish+="          _item->"+name+" = _row."+name+";\n";
+        }
+        return "      if (_rand_enabled_"+a->cpp+") {\n"
+               "        struct _Candidate {\n"+members+"        };\n"
+               "        std::map<"+child->cpp+"*, _Candidate> _pending;\n"
+               "        for (const auto& _handle : this->"+a->cpp+") {\n"
+               "          if (!_handle) return false;\n"
+               "          auto* _item = _handle.get();\n"
+               "          auto [_entry, _first] = _pending.try_emplace(_item);\n"
+               "          if (!_first) continue;\n"
+               "          auto& _row = _entry->second;\n"
+               "          auto& _rng = _item->_rng;\n"+bind+
+               "          if (![&]() -> bool {\n"+interval_draw(child,leaf)+
+               "          }()) return false;\n"
+               "        }\n"
+               "        for (const auto& [_item, _row] : _pending) {\n"+publish+
+               "        }\n"
+               "      }"+frozen+"\n";
     }
 
     // Preflight disabled fields, sample enabled fields into temporaries,
@@ -772,6 +897,7 @@
                     sequence_code(a, it->second, check, sample, verify, commit);
                 else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
                     wide_sequence_code(a, wide->second, check, sample, verify, commit);
+        if (domains.handles) child_draw=handle_sequence_draw(domains);
         return check + sample + conditional_sample + verify + domains.literal_checks + child_draw + commit + "      return true;\n";
     }
     // A single independent child can commit after all parent checks,
@@ -825,7 +951,7 @@
             const bool has_child=std::any_of(c->fields.begin(),c->fields.end(),[](auto* f) {
                 return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
             });
-            if (has_child || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            if (has_child || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
@@ -838,7 +964,8 @@
                 const auto kind = v->get_field_int("VpiRandType");
                 if (kind == 1) continue;
                 if (kind==2 && v->object_type()==OT::ArrayVar &&
-                    random_sequence(v, c->find_arr_field(v->name()))) continue;
+                    (random_sequence(v, c->find_arr_field(v->name())) ||
+                     handle_sequence(v,c->find_arr_field(v->name())))) continue;
                 const auto field = c->field_map.find(v->name());
                 const auto t = v->object_type();
                 if (kind==2 && t==OT::ClassVar && field!=c->field_map.end() && field->second->node==v &&
@@ -1054,7 +1181,7 @@
         for (auto* a : c->arr_fields) {
             auto it = random_domains_.find(c);
             if (it == random_domains_.end() ||
-                (!it->second.arrays.contains(a) && !it->second.wide.contains(a))) continue;
+                (a!=it->second.handles && !it->second.arrays.contains(a) && !it->second.wide.contains(a))) continue;
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }

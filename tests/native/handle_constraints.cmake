@@ -1,0 +1,38 @@
+# QUAL-155. Exercise the actual generated models in separate directories.
+string(RANDOM LENGTH 12 run)
+set(root "${OUT}/${run}")
+file(MAKE_DIRECTORY "${root}")
+function(check_model name source marker)
+  execute_process(COMMAND "${CC_MODEL}" --binary --top t --verilator-compat --Mdir "${root}/${name}"
+    ${ARGN} "${CMAKE_CURRENT_LIST_DIR}/${source}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+  if(NOT rc STREQUAL "0")
+    message(FATAL_ERROR "${name} build failed [${rc}] ${err}")
+  endif()
+  execute_process(COMMAND "${root}/${name}/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+  string(REPLACE "\r" "" out "${out}")
+  if(NOT rc STREQUAL "0" OR NOT out STREQUAL "${marker}\n")
+    message(FATAL_ERROR "${name} trace [${rc}] ${out}")
+  endif()
+endfunction()
+check_model(dyn handle_foreach "container identity checked" +define+DIRECT +define+DRAW)
+check_model(queue handle_foreach "container identity checked" +define+QUEUE +define+DIRECT +define+DRAW)
+check_model(atomic_dyn handle_transaction "atomic draw checked" +define+STREAM_CHECK)
+check_model(atomic_queue handle_transaction "atomic draw checked" +define+QUEUE +define+STREAM_CHECK)
+
+# Reject unsupported graphs and mismatched projection paths before emission.
+function(reject name extra predicate diagnostic)
+  file(WRITE "${root}/${name}.sv" "class E; rand int x; ${extra} endclass
+class B; rand E items[]; endclass
+module t; B b; initial if (b.randomize() with {foreach(items[i]) { ${predicate}; }}) $stop; endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${root}/${name}"
+    "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "${diagnostic}" OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "missing rejection ${name} [${rc}] ${err}")
+  endif()
+endfunction()
+reject(wrong_index "" "items[j].x>0" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(wrong_base "" "other[i].x>0" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject(missing "" "items[i].missing>0" "VSIM_UNSUPPORTED")
+reject(fixed "int state;" "items[i].state>0" "VSIM_UNSUPPORTED")
+reject(nested "rand E child;" "items[i].x>0" "RAND_HANDLE_GRAPH")
+reject(hook "function void pre_randomize(); endfunction" "items[i].x>0" "RAND_HANDLE_GRAPH")

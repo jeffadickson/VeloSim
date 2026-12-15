@@ -1078,3 +1078,10 @@ Backend-only change paired with 56698d6. Focused cohort now 22/41
 with one gain and zero losses. The 8192-run generated-model fuzz
 campaign completed with address and undefined behavior sanitizers.
 BE remains the latest reconciled full campaign. See caller-fields.json.
+
+## QUAL-155, December 15
+
+Frontend 7ca4e82 and the matching handle-foreach.json commit passed the
+new native script. Focused 22/41 simulations unchanged, no new credit.
+BE is the latest reconciled full ledger. BH is queued on the earlier
+caller-field pair, contingent on successful CTest and BG reconciliation.

@@ -2700,3 +2700,32 @@ echo 001f0000000100000000021f0000000301000000 | xxd -r -p > "$run/seeds/modes"
 echo 04ffffffff071100000001ffffffff | xxd -r -p > "$run/seeds/own"
 timeout 480 "$run/fuzz" -seed=2238 -runs=8192 -max_len=160 -rss_limit_mb=0 "$run/seeds"
 ```
+
+## QUAL-155, arrays and queues of handles
+
+[Evidence](../verification/m10/handle-foreach.json) pairs the new compiler
+with frontend 7ca4e82. In the existing test directory containing copies of
+handle_constraints.cmake, handle_foreach.sv, handle_transaction.sv and
+velosim_cc run `cmake -DCC_MODEL="$PWD/velosim_cc" -DOUT="$PWD/cases" -P handle_constraints.cmake`.
+Four model runs and six rejection tests passed. The new CTest is
+compiler_handle_constraints. Mutating the generated header to visit
+duplicate handles again stopped at line 61, and binding the proposed
+val directly to live storage stopped at line 46. Compiler coverage in
+the focused work measured 38.62% lines / 26.86% branches in cpp_codegen.cpp,
+74.09% / 53.93% in cpp_codegen_random.inc and 25.07% / 15.50% in
+cpp_codegen_sequence_random.inc. See the paired frontend log for
+three separate writer scopes and token fuzzing.
+
+From a prepared native fixture directory use
+`verilator --binary --timing -j 1 --top-module t --Mdir ref handle_foreach.sv`
+and run the resulting Vt. Repeat with distinct fresh model directories
+for no define, +define+DIRECT and +define+DRAW, each with and without
++define+QUEUE. The separate six-way run used the same source with LF
+endings and the generator before deterministic check ordering. All
+six passed both tools. The final native run combined DIRECT and DRAW.
+For handle_transaction.sv omit STREAM_CHECK on Verilator. The reference
+run used lines through the repeated draw followed by the final display
+and finish, before adding the conditional stream check. On both container
+types Verilator 5.050 returned failure but modified the parent and first
+element. A display inserted after the failed call exposed stamp=42 and
+a.val=37. Require the original values 71 and 7. No reference waiver.

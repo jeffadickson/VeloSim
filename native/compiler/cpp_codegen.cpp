@@ -3211,7 +3211,7 @@ protected:
             if (owner && sequence && !sequence->static_prop) {
                 for (auto* v : lst(owner->node, "Variables"))
                     if (v->name()==sequence->sv_name && v->get_field_int("VpiRandType")==2 &&
-                        random_sequence(v, sequence)) random_array = true;
+                        (random_sequence(v, sequence) || handle_sequence(v, sequence))) random_array = true;
             }
             if (!owner || (!random_array && (!field || field->static_prop || field->node->get_field_int("VpiRandType") != 2)) ||
                 args.size() > 1) {

@@ -1040,3 +1040,16 @@ agreement between lexical lookup and the enclosing class field map.
 Pass copied bits at invocation, never cache a value across calls.
 Reject conflicting derived receiver names. Existing packed graphs
 already represent the distinction. No frontend writer changed.
+
+## QUAL-155, one candidate per object
+
+A ConstrForeach under vfe.handle_foreach.1 represents a uniform restriction
+across an existing sequence. Resolve member names in the element class.
+Intersect each comparison with the declared scalar intervals and recheck
+original predicates. During a draw, a std::map indexed by non-owning
+object pointers holds proposed integral values. The owning sequence
+remains unchanged. First occurrence order controls sampling, pointer
+order only affects final independent writes. Reuse the scalar solver
+against candidate storage and publish only after all children succeed.
+This costs O(n log u) time and O(u) temporary rows for n slots and u
+distinct handles. No general performance claim.
