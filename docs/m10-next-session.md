@@ -1,5 +1,15 @@
 # Continue M10
 
+## Replay and gate queue, December 15 UTC
+
+Use the QUAL-147 velosim_reach.py for future diagnostics. The four new
+focused successes have 43 observed stop conditions in selection-replay.json.
+The latest runtime is 4f8589f with frontend f2cca9f. The earlier BF
+pair passed Release 56/56. Check build231/ct.exit for this pair.
+After BF, build231/waiting gates python2238bg on the validated BF
+ledger and Release CTest. Check diag162/bf-bg.json once finished.
+Preserve all previous ledgers. Do not run a second gate in parallel.
+
 ## Conditional member resolution, December 15 UTC
 
 Use the commit adding guarded-constraints.json with frontend f2cca9f.

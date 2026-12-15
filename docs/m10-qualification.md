@@ -2532,3 +2532,29 @@ guard/Vt.h. Changing the static condition from >1 to >-1 stops at line
 18. Removing rank expansion for the excluded value 1 stops at line 50.
 Both StrictDoc exports passed. See the frontend qualification document
 for packed reload checks and scoped coverage.
+
+## VSIM-M10-QUAL-147, December 15 UTC
+
+[Selection replay](../verification/m10/selection-replay.json) supersedes
+automatic guard counts for the four focused gains only. Preserve prior
+raw results. All 43 stop-site conditions were observed and all four
+output hashes matched. The indexed static case now measures 42 calls
+at line 183 instead of 21 method entries at 175. LLVM branch counts
+confirm 40 active and two inactive calls. This diagnostic recognizes
+the current emitter shape, cannot establish predicate correctness and
+does not award credit.
+
+From a verified clean v5.050 test_regress directory with the VeloSim
+adapter and qualification scripts installed, run coverage run --branch
+-m unittest velosim_contracts. In the completed QUAL-146 campaign's
+test_regress directory run coverage run --append --branch with the
+same absolute COVERAGE_FILE and path to that velosim_reach.py, a fresh
+external output directory and a file containing the four replay IDs,
+one per line. Use coverage json for velosim_reach.py. The isolated
+Coverage.py 7.18.0 environment also needs the driver dependencies.
+An initial unpopulated directory lacked driver fixtures and the venv
+needed Ubuntu's distro module. With both restored 25/25 tests passed.
+Line coverage was 101/108 and branches 48/54. Seed 2238 exercises
+100 multiline layouts and 100 malformed endings. Both mutants failed
+the new test, one selecting the closing line and one terminating at
+an inner lambda. StrictDoc 0.33.1 export succeeded.

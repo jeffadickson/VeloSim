@@ -1960,3 +1960,15 @@ preserve state on an empty domain. Diagnose unsupported guard inputs.
 Trace cpp_codegen_scope_random.inc and tests/native/scope_constraints.cmake
 to verification/m10/guarded-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-147
+STATUS: Draft
+TITLE: Attribute generated multiline draw checks to the invocation
+STATEMENT: >>>
+For the supported multiline draw shape, report observed hits on the
+opening if line. A nested candidate lambda must not terminate the outer
+draw. Keep ambiguous endings unverified. Never turn reachability into
+qualification credit. Trace tools/M10Qualification/velosim_reach.py to
+velosim_contracts.py and verification/m10/selection-replay.json.
+<<<

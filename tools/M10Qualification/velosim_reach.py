@@ -21,16 +21,35 @@ def guards(header):
     """
     active = []
     sites = []
+    pending = None
     for n, line in enumerate(header.splitlines(), 1):
         indent = len(line) - len(line.lstrip())
+        stop = "Verilog $stop" in line and "sv_print(" in line
+        # The emitter gives the generated lambda its own indentation.
+        # Only its opening line counts calls. Never count the outer method
+        # guard or an internal range check in its place.
+        if pending is not None:
+            if stop:
+                sites.append((n, None))
+            # Inline candidate and offset lambdas open and close on the
+            # same line. Their invocation can be followed by a bounds check.
+            if "}()" in line and "[&]" not in line:
+                level, entry = pending
+                valid = re.search(r"\}\(\) (?:==|!=) 0x[01]ULL\) != 0\)\) \{$", line)
+                active.append((level, entry if valid else None))
+                pending = None
+            continue
         # The else arm shares the condition, even when it contains only a stop.
         while active and indent <= active[-1][0]:
             if indent == active[-1][0] and line.strip() == "} else {":
                 break
             active.pop()
+        if line.lstrip().startswith("if ((static_cast<uint64_t>([&]() -> uint64_t {") and "}()" not in line:
+            pending = (indent, n)
+            continue
         if re.fullmatch(r"\s*if \(.*\) \{", line):
             active.append((indent, n))
-        if "Verilog $stop" in line and "sv_print(" in line:
+        if stop:
             sites.append((n, active[-1][1] if active else None))
     return sites
 

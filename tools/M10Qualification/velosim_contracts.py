@@ -352,6 +352,29 @@ class Reachability(unittest.TestCase):
                               gap + "}", gap + marker, "}", marker])
             self.assertEqual(guards(text), [(3, 2), (5, 1), (7, None)])
 
+    def test_multiline_draw(self):
+        """A call per element can execute more often than its outer branch."""
+        from velosim_reach import guards
+        marker = 'vsim_rt::sv_print("Verilog $stop");'
+        rng = random.Random(2238)
+        for _ in range(100):
+            outer = " " * rng.randint(1, 16)
+            body = " " * rng.randint(1, 16)
+            suffix = rng.choice(("== 0x0ULL", "!= 0x1ULL"))
+            opening = outer + "if ((static_cast<uint64_t>([&]() -> uint64_t {"
+            if rng.getrandbits(1):
+                opening += " auto& _rng=vsim_rt::sv_rng();"
+            lines = ["if (enabled) {", opening, body + "if (limit) {",
+                     body + rng.choice(("  auto x = [&]() { return draw(); }();",
+                                        "  auto x=([&]() { return ix(); }()); if (x<0) return 0;")),
+                     body + "}",
+                     body + "return 1ULL; }() " + suffix + ") != 0)) {",
+                     outer + "  " + marker, outer + "}", outer + marker, "}"]
+            self.assertEqual(guards("\n".join(lines)), [(7, 2), (9, 1)])
+            # A damaged end must never attribute the site to the parent.
+            lines[5] = body + "return 1ULL; }() ??? {"
+            self.assertEqual(guards("\n".join(lines))[0], (7, None))
+
     def test_companion_sources(self):
         from velosim_companions import variants
 
