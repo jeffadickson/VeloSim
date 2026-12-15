@@ -541,5 +541,6 @@ The wide path supports indexed equalities to nonnegative decimal int
 constants and unconstrained elements. It does not solve size changes,
 arbitrary expressions, associative wide values or nonzero fixed lower
 bounds. Element widths 33 through 64 remain outside both sequence solvers.
-Fixed arrays and queues were exercised. Dynamic wide array behavior
-requires separate confirmation. No four-state randomization claim.
+Fixed arrays and queues were exercised. Replacing q[$] with q[] in the
+wide_draw fixture passed 128 paired draws with the same seed and checks
+on the focused compiler. No four-state randomization claim.

@@ -1,5 +1,31 @@
 # Continue M10
 
+## After AO, December 15 UTC
+
+Check Ubuntu-24.04 /tmp/m10dev1212/build166 first. VeloSim 080201d,
+frontend 3ec77bb. The fresh Clang 19 Ninja Release build passed 59/59
+steps. The compiler SHA256 is
+302bae643db9cec3272d5b11781f58223a435eca9e0442fb12b6284c37529ba6.
+Session 27106 runs ctest --test-dir build --output-on-failure -j 1.
+Check ct.log and ct.exit. Only on success it stages a fresh python2238ap
+and starts the original full gate automatically. Do not duplicate.
+Check live jobs, started, campaign.log, ended, exit and summary.json.
+For exit 0 or 10 the job runs velosim_results.py once and compares
+both ledgers from diag162/test_regress into diag162/ao-ap.json.
+Keep AO immutable. Verify headers, original output and all losses
+before reporting a fresh total. Recheck t_real_out_of_bounds explicitly.
+
+Randomization diagnostics 4aadeb3 split the 49 into 42 opaque blocks,
+six array shape errors and one typed domain rejection. See
+rand-declarations.json. At 080201d the two wide array drivers passed
+full transcript and guard checks. The other 47 still fail. See
+wide-random.json. The 33 retention drivers all passed. For source-only
+blocks inspect lower_hard_intervals and the vfe.unsolved_constraint
+tag before backend changes. Start with weight and range handling in
+t_constraint_dist_weight and t_constraint_dist_range. Preserve nonzero
+weights and distinguish per-value from per-range allocation. Keep ports
+aligned or track explicit issues before changing frontend support.
+
 ## AO reconciled, December 15 UTC
 
 See verification/m10/gate-ao.json and ao-probes.json. At a53ae81
