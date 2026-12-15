@@ -2080,3 +2080,16 @@ frozen values. Unsupported graphs and selectors shall be diagnosed.
 Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc through
 compiler_handle_constraints to verification/m10/handle-foreach.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-156
+STATUS: Draft
+TITLE: Distinguish indexed parent lookup from selected child constraints
+STATEMENT: >>>
+Check the target object's identity, every alias of the selected slot,
+the frozen state and declared bounds of the other object, and isolation
+of unrelated parents. Preserve failed and unsupported outcomes separately
+from reference observations. Trace verification/m10/selected-handles.sv
+to selected-handles.json and the open indexed member path in the frontend
+elaborators and cpp_codegen_random.inc.
+<<<

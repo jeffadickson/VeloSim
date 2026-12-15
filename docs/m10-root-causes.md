@@ -1122,3 +1122,12 @@ errors. The final indexed parent and selected child at line 113 still
 block generation. The original driver remains a failure. Next bind the
 parent index once and project restrictions only onto the selected object,
 including aliases. Check explicitly sized comparisons and empty inputs.
+
+## QUAL-156
+
+PARENT_ONLY confirms a parent selected by runtime index can already
+perform a plain draw. Even a simple parent and constant child slot
+fails at elaboration. Start at SIMPLE_CHILD, then bind RELATIVE_CHILD
+and FULL_PATH. A restriction belongs to the object at the selected
+slot, including aliases, and must leave all sibling constraints active.
+Do not impose it on every object. SIZED_RANGE adds sized bounds.

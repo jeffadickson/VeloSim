@@ -1085,3 +1085,10 @@ Frontend 7ca4e82 and the matching handle-foreach.json commit passed the
 new native script. Focused 22/41 simulations unchanged, no new credit.
 BE is the latest reconciled full ledger. BH is queued on the earlier
 caller-field pair, contingent on successful CTest and BG reconciliation.
+
+## QUAL-156, December 15
+
+The 4d2d034 / 56698d6 BH build passed 56/56 Release. Build243 for
+1ef1366 / 7ca4e82 linked and started 57 tests. No additional gate
+credit. Six selected-handles probes and three reference controls are
+recorded separately from the 2,238 drivers.

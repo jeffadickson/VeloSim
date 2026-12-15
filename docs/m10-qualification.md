@@ -2729,3 +2729,21 @@ and finish, before adding the conditional stream check. On both container
 types Verilator 5.050 returned failure but modified the parent and first
 element. A display inserted after the failed call exposed stamp=42 and
 a.val=37. Require the original values 71 and 7. No reference waiver.
+
+## QUAL-156, selected child differential
+
+[Results and commands](../verification/m10/selected-handles.json) pair
+with [the fixture](../verification/m10/selected-handles.sv). Copy the
+fixture as isolate.sv into a fresh Linux directory with LF endings.
+Use the recorded commands with each CASE and a fresh MODEL directory,
+then execute the model on successful compilation. Use +define+DISTINCT
+and/or +define+MOVABLE only with SIMPLE_CHILD for the reference controls.
+All six primary cases ran against both compilers. PARENT_ONLY passed
+both. The other five were rejected during VeloSim elaboration. All five
+reported successful draws in Verilator while the frozen sibling changed
+from 4 to 133. SIMPLE_CHILD also returned 194 for a required value of
+35. With three distinct objects the selected value became 35 but the
+sibling tag was 9, outside its declared 1 through 7 range. Retain the
+explicit checks. Random sample values themselves are observations.
+The original unmodified upstream source passed Verilator with assertions
+enabled. The driver is still blocked in VeloSim.

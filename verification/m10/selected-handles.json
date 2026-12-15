@@ -1,0 +1,190 @@
+{
+  "requirement": "VSIM-M10-QUAL-156",
+  "status": "open",
+  "velosim": "1ef136685aacd3393ae1d522eea75a9ee50c876a",
+  "frontend": "7ca4e82483f4d0ef282412022fa3d4b62b8df63f",
+  "reference": "Verilator 5.050 with Z3 4.8.12",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "sha256": {
+    "sourceLF": "48dac7b4ffe6b95b0400c48972d4d2b21af893ed017638abd1059acc200ff9bd",
+    "compiler": "9746099a880da480dfadb6a90a836c8fd159b160153b176975614c391fdcf3df",
+    "upstream": "27ed0994b3ed56a10adb13372c5ee9a8bcb5a2dacdd4cba26001ecda4cf60180"
+  },
+  "commands": {
+    "velosim": "velosim_cc --binary --verilator-compat --top t --Mdir MODEL +define+CASE isolate.sv",
+    "verilator": "verilator --binary --timing -j 1 --top-module t --Mdir MODEL +define+CASE isolate.sv",
+    "execute": "timeout 60 ./MODEL/Vt",
+    "upstream": "verilator --binary --timing --assert -j 1 --top-module t --Mdir upstream t/t_constraint_foreach_classref.v && timeout 120 ./upstream/Vt"
+  },
+  "upstream": {
+    "referenceExit": 0,
+    "referenceMarker": "*-* All Finished *-*",
+    "velosim": "VFE_UNSUPPORTED_INLINE_CONSTRAINT at line 113",
+    "qualified": false
+  },
+  "observations": [
+    {
+      "id": "PARENT_ONLY",
+      "velosim": {
+        "simulationExit": 0,
+        "marker": "selected child checked"
+      },
+      "reference": {
+        "simulationExit": 0,
+        "marker": "selected child checked"
+      }
+    },
+    {
+      "id": "SIMPLE_CHILD",
+      "velosim": {
+        "generateExit": 1,
+        "diagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+        "line": 45
+      },
+      "reference": {
+        "simulationExit": 1,
+        "stop": 65,
+        "firstDraw": {
+          "ok": 1,
+          "aValue": 194,
+          "aTag": 6,
+          "bValue": 133,
+          "bTag": 1
+        },
+        "expectedFrozenB": 4
+      }
+    },
+    {
+      "id": "RELATIVE_CHILD",
+      "velosim": {
+        "generateExit": 1,
+        "diagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+        "line": 47
+      },
+      "reference": {
+        "simulationExit": 1,
+        "stop": 65,
+        "firstDraw": {
+          "ok": 1,
+          "aValue": 194,
+          "aTag": 6,
+          "bValue": 133,
+          "bTag": 1
+        },
+        "expectedFrozenB": 4
+      }
+    },
+    {
+      "id": "FULL_PATH",
+      "velosim": {
+        "generateExit": 1,
+        "diagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+        "line": 49
+      },
+      "reference": {
+        "simulationExit": 1,
+        "stop": 65,
+        "firstDraw": {
+          "ok": 1,
+          "aValue": 194,
+          "aTag": 6,
+          "bValue": 133,
+          "bTag": 1
+        },
+        "expectedFrozenB": 4
+      }
+    },
+    {
+      "id": "ALIAS_SLOT",
+      "velosim": {
+        "generateExit": 1,
+        "diagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+        "line": 51
+      },
+      "reference": {
+        "simulationExit": 1,
+        "stop": 65,
+        "firstDraw": {
+          "ok": 1,
+          "aValue": 35,
+          "aTag": 6,
+          "bValue": 133,
+          "bTag": 1
+        },
+        "expectedFrozenB": 4
+      }
+    },
+    {
+      "id": "SIZED_RANGE",
+      "velosim": {
+        "generateExit": 1,
+        "diagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+        "line": 53
+      },
+      "reference": {
+        "simulationExit": 1,
+        "stop": 65,
+        "firstDraw": {
+          "ok": 1,
+          "aValue": 194,
+          "aTag": 6,
+          "bValue": 133,
+          "bTag": 1
+        },
+        "expectedFrozenB": 4
+      }
+    }
+  ],
+  "sensitivity": [
+    {
+      "id": "SIMPLE_CHILD",
+      "extraDefines": [
+        "DISTINCT"
+      ],
+      "referenceExit": 1,
+      "stop": 63,
+      "firstDraw": {
+        "ok": 1,
+        "aValue": 35,
+        "aTag": 3,
+        "bValue": 234,
+        "bTag": 9
+      },
+      "velosim": "unrun"
+    },
+    {
+      "id": "SIMPLE_CHILD",
+      "extraDefines": [
+        "MOVABLE"
+      ],
+      "referenceExit": 1,
+      "stop": 79,
+      "firstDraw": {
+        "ok": 1,
+        "aValue": 194,
+        "aTag": 6,
+        "bValue": 133,
+        "bTag": 1
+      },
+      "velosim": "unrun"
+    },
+    {
+      "id": "SIMPLE_CHILD",
+      "extraDefines": [
+        "DISTINCT",
+        "MOVABLE"
+      ],
+      "referenceExit": 1,
+      "stop": 63,
+      "firstDraw": {
+        "ok": 1,
+        "aValue": 35,
+        "aTag": 3,
+        "bValue": 234,
+        "bTag": 9
+      },
+      "velosim": "unrun"
+    }
+  ],
+  "scope": "Independent two-state probes. No new qualification credit. Values are observations for the specified run. Only explicit source predicates are oracles."
+}

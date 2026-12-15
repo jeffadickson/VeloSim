@@ -1,5 +1,17 @@
 # Continue M10
 
+## Selected child probes, December 15 21:31 UTC
+
+Latest implementation 1ef1366 with 7ca4e82. Check build243/ct.exit
+and ct.log (57 tests). BF is running. BG and BH wait in order. No BI
+scheduled. First reproduce verification/m10/selected-handles.sv as
+isolate.sv using selected-handles.json. WSL slot244 holds the probe
+artifacts. Start with SIMPLE_CHILD, which fails even without a parent
+index. Preserve the selected object's identity across aliases. Keep
+the sibling frozen and declared constraints active. The reference tool
+reported success with a changed frozen sibling. Continue to require
+the explicit predicates. Re-run batch242run's 41 original IDs.
+
 ## Object sequences, December 15
 
 Use the handle-foreach.json commit with 7ca4e82. Check build243 (57
