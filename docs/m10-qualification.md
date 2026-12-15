@@ -2830,3 +2830,93 @@ Use frontend 58cce48. The original t_randomize_rand_mode_constr driver failed in
 ## QUAL-166 and QUAL-167 block lifetime and field lists
 
 Frontend 58cce48. t_randomize_inline_var_ctl first rejected seven calls. After list lowering, a loop-local initializer dereferenced a handle before construction. The independent automatic_entry.sv reproduced a null at line 15 in an untaken branch. Both it and the upstream source passed in VeloSim and Verilator 5.050 after the block-entry fix. The extra field_list.sv case disagrees on a disabled nested target. Keep this open. VeloSim passed the activation, block and nested probes plus four fail-closed cases. Stale initializer and omitted child mutants stopped at lines 24 and 60 respectively. All 34 guards in the new driver success were reached with matching output. See verification/m10/field-list.json. Rerun compiler_object_random and compiler_handle_constraints.
+
+## QUAL-168 | C# source through packed UHDM into VeloSim
+
+Use frontend 6818a5b2a47411f8629f085fb43ee18aa4535137. Build the
+Release CLI using its M10-qualification.md. The shared compiler links
+the native VFE library for the graph reader. Only C# reads SystemVerilog
+in this qualification path. No changes were made to either other
+frontend. The C# route is opt-in for CTest and does not replace the
+default source compiler or the Python driver gate.
+
+### Run the C# integration test
+
+On Linux or WSL, set VFE_ROOT to the frontend checkout, CLI to the
+absolute Linux path of vfe-cs.dll and BUILD to a fresh native build
+directory. Set DOTNET=dotnet.exe for an existing Windows .NET 11
+installation under WSL. Native Linux .NET 11 can use the default.
+Run in the VeloSim checkout.
+
+```bash
+set -eu
+test -d tests/native && test -d native/compiler && test -d "$VFE_ROOT/cpp" || exit 2
+test -d "$(dirname "$CLI")" && test -f "$CLI" || exit 2
+test -d "$(dirname "$BUILD")" && test ! -e "$BUILD" || exit 2
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_COMPILER=clang++-19 -DVELOSIM_BUILD_COMPILER=ON \
+  -DVELOSIM_BUILD_UHDM=OFF -DVELOSIM_VFE_CPP_DIR="$VFE_ROOT/cpp" \
+  -DVELOSIM_CSHARP_CLI="$CLI" -DVELOSIM_CSHARP_DOTNET="${DOTNET:-dotnet}"
+test -d "$BUILD"
+cmake --build "$BUILD" --target velosim_csharp_uhdm -j 3
+ctest --test-dir "$BUILD" -V -R '^compiler_csharp_packed$' --no-tests=error
+```
+
+Keep -V and -R as separate arguments. A combined -VR in a target-only
+build selected all 58 entries. The C# test passed, 57 unrelated entries
+failed or could not run because their executables were absent. The
+correctly filtered run passed 1/1. This is not a full CTest result.
+
+The directed oracle sweeps 100 pairs in [-5,4] and requires exactly
+28 feasible ordered draws and 72 infeasible draws with both old values
+retained. A separate bare stop must exit 1 without the following display.
+A marker followed by quiescence must exit 3. Every case also exercises
+refusal to overwrite an existing model. A truncated 17-byte graph was
+rejected with code 6 and no output file.
+
+### Replay a standalone upstream source
+
+Use the file and SHA-256 in verification/m10/csharp-packed.json from
+Verilator 848d926ebd4addacacd294dc84e35d9d4ae8078c. Run the managed
+command on the .NET host with native paths. Under WSL, use wslpath -w
+for the DLL, input and graph paths when using dotnet.exe. Input paths
+are embedded in the graph and diagnostics, so output hashes are specific
+to a replay location. Set SOURCE to an unmodified .v file, CASE to a new
+directory and BUILD to the completed build above.
+
+```bash
+set -eu
+test -d "$BUILD/bin" && test -d native/compiler && test -d tests/native || exit 2
+test -d "$(dirname "$CLI")" && test -d "$(dirname "$SOURCE")" || exit 2
+test -d "$(dirname "$CASE")" && test ! -e "$CASE" || exit 2
+mkdir "$CASE"
+test -d "$CASE"
+managed_path() {
+  case "${DOTNET:-dotnet}" in
+    *.exe) wslpath -w "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+timeout 180 "${DOTNET:-dotnet}" "$(managed_path "$CLI")" --no-skip-identical \
+  --uhdm "$(managed_path "$CASE/input.uhdm")" "$(managed_path "$SOURCE")"
+timeout 180 "$BUILD/bin/velosim_csharp_uhdm" "$CASE/input.uhdm" "$CASE/Vt.h"
+clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread \
+  -I"$CASE" -Inative/compiler tests/native/csharp_host.cpp -o "$CASE/Vt"
+timeout 120 "$CASE/Vt" >"$CASE/out" 2>&1
+grep -F '*-* All Finished *-*' "$CASE/out"
+clang++-19 -std=c++20 -O1 -fprofile-instr-generate -fcoverage-mapping -pthread \
+  -I"$CASE" -Inative/compiler tests/native/csharp_host.cpp -o "$CASE/traced"
+LLVM_PROFILE_FILE="$CASE/t.profraw" timeout 120 "$CASE/traced" >"$CASE/t.out" 2>&1
+cmp "$CASE/out" "$CASE/t.out"
+llvm-profdata-19 merge -sparse "$CASE/t.profraw" -o "$CASE/t.dat"
+llvm-cov-19 show "$CASE/traced" -instr-profile="$CASE/t.dat" "$CASE/Vt.h" >"$CASE/show"
+awk -F'|' '/ if \(/ {n=$2} /Verilog .stop/ {g++;if(n+0>0) h++;t+=n} END {print g,h,t}' "$CASE/show"
+```
+
+The last three counts describe generated stop sites, nearest preceding
+conditional lines executed, and their total visits. This is a local
+control-flow check for these fixtures. It cannot discover a missing
+guard by itself or establish the full original driver contract. Inspect
+source checks, preserved calls and expected output separately. In the
+filtered test, changing the first generated x commit to zero triggered
+the original range failure at line 84 with exit 1.

@@ -146,6 +146,23 @@ if(VELOSIM_BUILD_COMPILER)
     if(TARGET vfe_cpp_tests)
       add_custom_target(velosim_frontend_checks ALL DEPENDS vfe_cpp_tests)
     endif()
+    # Consume a packed C# graph directly without parsing the source again.
+    add_executable(velosim_csharp_uhdm tests/native/csharp_uhdm.cpp)
+    target_link_libraries(velosim_csharp_uhdm PRIVATE velosim_compiler)
+    set(VELOSIM_CSHARP_CLI "" CACHE FILEPATH "Optional C# vfe-cs.dll for packed graph qualification")
+    set(VELOSIM_CSHARP_DOTNET "dotnet" CACHE STRING "Host for vfe-cs.dll")
+    if(VELOSIM_CSHARP_CLI AND UNIX)
+      add_test(NAME compiler_csharp_packed COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"
+        "-DREADER=$<TARGET_FILE:velosim_csharp_uhdm>" "-DCXX=${CMAKE_CXX_COMPILER}"
+        "-DHOST=${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_host.cpp"
+        "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler" "-DOUTPUT=${CMAKE_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_packed.cmake")
+      set_tests_properties(compiler_csharp_packed PROPERTIES TIMEOUT 3200)
+    endif()
+    if(WIN32)
+      target_link_options(velosim_csharp_uhdm PRIVATE "LINKER:/STACK:16777216")
+    endif()
     add_executable(velosim_compiler_tests tests/native/compiler_tests.cpp)
     target_link_libraries(velosim_compiler_tests PRIVATE velosim_compiler)
     if(WIN32)

@@ -74,6 +74,10 @@
     struct Domains {
         // Strict edges are normalized to (smaller, larger) at binding.
         std::vector<std::pair<Sig*,Sig*>> order;
+        // A filtered inline block may compare a field to a signed caller
+        // input or constant. Keep both the bound and strict direction.
+        struct Bound { Sig* field; bool lower; std::string endpoint; };
+        std::vector<Bound> order_bounds;
         // Retain the declared bound behind each diagnostic witness.
         std::unordered_map<Sig*,std::vector<IntervalOrigin>> origins;
         // Each equality pins a field to a caller value for this invocation.

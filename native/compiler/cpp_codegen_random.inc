@@ -385,11 +385,12 @@
             inputs.arguments=and_mask(rd(sig),32);
             return true;
         }
-        if (attrs.size()!=1 || (attrs.front()->name()!="vfe.hard_intervals.6" &&
-                                attrs.front()->name()!="vfe.hard_intervals.9")) return true;
+        const bool filtered=attrs.size()==1 && attrs.front()->name()=="vfe.field_order.2";
+        if (!filtered && (attrs.size()!=1 || (attrs.front()->name()!="vfe.hard_intervals.6" &&
+                                attrs.front()->name()!="vfe.hard_intervals.9"))) return true;
         for (auto* op : lst(block,"Constraint_items")) {
             auto operands=lst(op,"Operands");
-            if (operands.size()!=2 || operands[1]->object_type()!=OT::RefObj) continue;
+            if (operands.size()!=2 || !operands[1] || operands[1]->object_type()!=OT::RefObj) continue;
             auto* rhs=operands[1];
             auto* io=ref1(rhs,"Actual_group");
             if (!io || io->object_type()!=OT::IoDecl) continue;
@@ -397,7 +398,8 @@
             if (!cur_fn_ || io->parent!=cur_fn_->node || io->name()!=rhs->name() ||
                 io->get_field_int("VpiDirection")!=V::VpiInput || sig==sig_by_node_.end() ||
                 sig->second->vkind || !sig->second->w || sig->second->w>32 ||
-                op->get_field_int("VpiOpType")!=V::VpiEqOp) return false;
+                (filtered ? (sig->second->w!=32 || !sig->second->sgn) :
+                 op->get_field_int("VpiOpType")!=V::VpiEqOp)) return false;
             if (!inputs.names.empty()) {
                 inputs.parameters += ", ";
                 inputs.arguments += ", ";
@@ -407,7 +409,7 @@
             inputs.parameters += "uint64_t "+name;
             inputs.arguments += and_mask(rd(sig->second),sig->second->w);
         }
-        return !inputs.names.empty();
+        return filtered || !inputs.names.empty();
     }
 
     // Match declaration identity as well as member spelling. In an
@@ -525,16 +527,28 @@
             return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
                                         tag=="vfe.dist.3", tag=="vfe.dist.4");
         }
-        if (attrs.size()==1 && attrs.front()->name()=="vfe.field_order.1") {
+        const bool filtered=inputs && attrs.size()==1 && attrs.front()->name()=="vfe.field_order.2";
+        if (filtered || (attrs.size()==1 && attrs.front()->name()=="vfe.field_order.1")) {
             auto items=lst(block,"Constraint_items");
             if (items.empty() || !block->get_field_bool("VpiIsConstraintEnabled")) return false;
             for (auto* op:items) {
                 if (!op || op->object_type()!=OT::Operation) return false;
                 auto pair=lst(op,"Operands");
                 if (pair.size()!=2) return false;
-                Sig* fields[2];
+                Sig* fields[2]{};
                 for (unsigned i=0;i<2;++i) {
                     auto* r=pair[i];
+                    if (i==1 && filtered && r && (r->object_type()==OT::Constant || ref1(r,"Actual_group"))) {
+                        const auto kind=op->get_field_int("VpiOpType");
+                        if (kind!=V::VpiGtOp && kind!=V::VpiLtOp) return false;
+                        std::string endpoint;
+                        if (auto bound=interval_bound(r)) endpoint=std::to_string(*bound)+"LL";
+                        else if (inputs->names.contains(r) && !dynamic->find_method("pre_randomize"))
+                            endpoint="vsim_sext("+inputs->names.at(r)+",32)";
+                        else return false;
+                        domains.order_bounds.push_back({fields[0],kind==V::VpiGtOp,endpoint});
+                        break;
+                    }
                     if (!r || r->object_type()!=OT::RefObj || ref1(r,"Actual_group")) return false;
                     // A non-rand receiver property is state. It fixes one
                     // endpoint for this invocation and must never be written.
@@ -546,6 +560,7 @@
                     domains.scalars.try_emplace(f,integral_domain(32,true));
                     fields[i]=f;
                 }
+                if (!fields[1]) continue;
                 const auto kind=op->get_field_int("VpiOpType");
                 if (kind==V::VpiGtOp) std::swap(fields[0],fields[1]);
                 else if (kind!=V::VpiLtOp) return false;
@@ -889,7 +904,7 @@
     // contribute singleton intervals before we consume any random numbers.
     bool order_draw(const Domains& domains, std::string& check, std::string& sample,
                     std::string& verify, std::string& commit, bool& impossible) {
-        if (domains.order.empty()) return true;
+        if (domains.order.empty() && domains.order_bounds.empty()) return true;
         if (!domains.arrays.empty() || !domains.wide.empty() || domains.distributed ||
             domains.dist_array || domains.handles || !domains.solve_order.empty() ||
             !domains.captures.empty()) return false;
@@ -897,6 +912,8 @@
         for (auto [a,b]:domains.order)
             for (auto* f:{a,b})
                 if (std::find(pending.begin(),pending.end(),f)==pending.end()) pending.push_back(f);
+        for (const auto& bound:domains.order_bounds)
+            if (std::find(pending.begin(),pending.end(),bound.field)==pending.end()) pending.push_back(bound.field);
         while (!pending.empty()) {
             auto next=std::find_if(pending.begin(),pending.end(),[&](Sig* field) {
                 return std::none_of(domains.order.begin(),domains.order.end(),[&](auto edge) {
@@ -928,6 +945,14 @@
                    "      if (!"+enabled+") {\n"
                    "        if ("+old+" < "+lo(f)+" || "+old+" > "+hi(f)+") return false;\n"
                    "        "+lo(f)+"="+hi(f)+"="+old+";\n      }\n";
+        }
+        // Apply caller bounds after freezing state and before reserving
+        // successor space. Promote strict endpoint arithmetic to int64_t.
+        for (const auto& [f,lower,endpoint]:domains.order_bounds) {
+            const auto limit=lower ? lo(f) : hi(f);
+            check+="      "+limit+"=std::"+(lower ? "max" : "min")+"<int64_t>("+
+                limit+", "+endpoint+(lower ? "+1" : "-1")+");\n";
+            verify+="      if (!("+value(f)+(lower ? " > " : " < ")+endpoint+")) return false;\n";
         }
         // Reserve space for all successors. Integer endpoints are 32-bit,
         // so the extra unit on each strict edge is safe in int64_t.
@@ -1015,7 +1040,8 @@
             }
             if (std::any_of(domains.order.begin(),domains.order.end(),[f](auto edge) {
                 return edge.first==f || edge.second==f;
-            })) continue;
+            }) || std::any_of(domains.order_bounds.begin(),domains.order_bounds.end(),
+                              [f](const auto& bound){return bound.field==f;})) continue;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
             if (domains.distributed==f)

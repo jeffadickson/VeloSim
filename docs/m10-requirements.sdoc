@@ -2235,3 +2235,18 @@ if the list also contains its object. Reject unsupported declarations
 and multiple children. Trace activation_call to field_list.sv,
 object_random.cmake and verification/m10/field-list.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-168
+STATUS: Draft
+TITLE: Consume packed C# graphs with signed order constraints
+STATEMENT: >>>
+In single-thread two-state qualification, read one packed elaborated
+design with one top and no errors. Do not invoke another source frontend,
+reuse model files or accept quiescence as explicit finish. For
+vfe.field_order.2, capture signed int inputs from the calling function,
+apply strict bounds before sampling and verify all predicates before
+committing. Unsatisfiable draws shall preserve the prior fields.
+Trace csharp_uhdm, csharp_host and order_draw to compiler_csharp_packed
+and verification/m10/csharp-packed.json.
+<<<
