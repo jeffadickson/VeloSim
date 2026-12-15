@@ -193,6 +193,15 @@ public:
     void errorCount(int count) { errors_ = count; }
     void errorCountInc() { if (errors_ < std::numeric_limits<int>::max()) ++errors_; }
     void recordError() { gotError(true); errorCountInc(); }
+    // Record the HDL request separately from host-owned trace handles.
+    void requestDumpFile(const std::string& path) {
+        if (dump_requested_) {
+            std::fputs("VSIM_DUMPFILE_AFTER_DUMPVARS\n", stderr);
+            recordError();
+        } else dump_path_ = path;
+    }
+    void requestDumpVars() { dump_requested_ = true; }
+    const char* dumpPath() const { return dump_requested_ ? dump_path_.c_str() : nullptr; }
     void traceEverOn(bool v) { trace_on_ = v; }
     bool traceEverOn() const { return trace_on_; }
     int timeprecision() const { return prec_; }
@@ -212,6 +221,8 @@ public:
 private:
     uint64_t time_ = 0;
     bool finish_ = false, trace_on_ = false;
+    bool dump_requested_ = false;
+    std::string dump_path_ = "dump.vcd";
     bool error_ = false;
     bool assertions_ = true;
     int errors_ = 0;
@@ -1037,7 +1048,8 @@ inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t
 inline std::string sv_timescale_str(int p) {
     // p = power of ten in seconds (-12 = 1ps) -> "1ps". Magnitudes are 1/10/100 of the unit at 3-decade steps.
     static const char* const un[] = {"s", "ms", "us", "ns", "ps", "fs"};
-    const int e = p > 0 ? 0 : (-p > 15 ? 15 : -p);
+    if (p > 0) return p == 1 ? "10s" : "100s";
+    const int e = p < -15 ? 15 : -p;
     const int g = e / 3, r = e % 3;
     return std::string(r == 0 ? "1" : r == 1 ? "100" : "10") + un[r == 0 ? g : std::min(g + 1, 5)];
 }
@@ -2480,6 +2492,14 @@ public:
     void attach(vsim_rt::Runtime* rt) { rt_ = rt; }
     void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; }
     bool isOpen() const { return f_ != nullptr; }
+    bool closeChecked() {
+        const bool good = !f_ || !std::ferror(f_);
+        const bool closed = !f_ || std::fclose(f_) == 0;
+        f_ = nullptr;
+        header_ = false;
+        first_ = true;
+        return good && closed;
+    }
     void set_time_unit(const char*) {}
     void set_time_resolution(const char*) {}
     void spTrace(void*) {}
@@ -2500,7 +2520,7 @@ public:
         }
         first_ = false;
     }
-    void close() { if (f_) { std::fclose(f_); f_ = nullptr; } header_ = false; first_ = true; }
+    void close() { (void)closeChecked(); }
 private:
     static std::string ident(size_t i) { std::string s; do { s += static_cast<char>(33 + i % 94); i /= 94; } while (i); return s; }
     void emit(size_t i, const std::vector<uint64_t>& ab, uint32_t width) {
@@ -2511,6 +2531,9 @@ private:
         bool started = false;
         for (uint32_t k = width; k-- > 0;) {
             const char c = vsim_rt::ab_char(vsim_rt::bit_of(a, k), vsim_rt::bit_of(b, k));
+            // A VCD reader extends a leading X or Z across omitted bits.
+            // Keep one known zero when trimming 00x... or 00z....
+            if (!started && (c == 'x' || c == 'z') && k + 1 < width) bits += '0';
             if (c != '0') started = true;
             if (started) bits += c;
         }
@@ -2530,7 +2553,8 @@ private:
         std::fprintf(f_, "$upscope $end\n");
     }
     void write_header() {
-        std::fprintf(f_, "$version VeloSim $end\n$timescale 1ps $end\n");
+        const auto scale = vsim_rt::sv_timescale_str(rt_->ctx ? rt_->ctx->timeprecision() : -12);
+        std::fprintf(f_, "$version VeloSim $end\n$timescale %s $end\n", scale.c_str());
         if (!rt_->scopes.empty()) scope(0);
         std::fprintf(f_, "$enddefinitions $end\n");
         prev_.assign(rt_->sigs.size(), std::vector<uint64_t>());

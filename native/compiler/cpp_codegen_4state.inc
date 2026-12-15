@@ -26,6 +26,7 @@ public:
             cls = "V" + sanitize(nm);
         }
         res_.class_name = cls;
+        if (!set_time_scale(top)) return std::move(res_);
         for (Node* pkg : lst(designs[0], "AllPackages")) {
             for (Node* pa : lst(pkg, "Param_assigns"))
                 if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
@@ -59,6 +60,11 @@ public:
         // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
         gen_all4();
         gen_all4();
+        if (has_delay_ && (!compat4() || !opts_.allow_delays || !opts_.uniform_timescale ||
+            opts_.emit_vpi || mixed_clock_scope_ || opts_.threads != 1 || !edge_code4_.empty() ||
+            std::ranges::any_of(sigs_, [](const auto& s) { return s->nba; }) ||
+            std::ranges::any_of(arrs_, [](const auto& a) { return a->nba; })))
+            unsupported(top, "four-state timed startup requires single-thread blocking processes with uniform timing and no VPI or edges");
         if (!sva_items_.empty())
             unsupported(sva_items_.front().first, "four-state concurrent assertion");
         gen_init4();
@@ -631,6 +637,11 @@ private:
                 return;
             case OT::ReturnStmt: {
                 if (!cur_fn_) { err("return outside of a function"); return; }
+                if (cur_fn_->is_task) {
+                    if (ref1(s, "VpiCondition")) unsupported(s, "task cannot return a value");
+                    else o += I + "return;\n";
+                    return;
+                }
                 if (Node* v = ref1(s, "VpiCondition")) {
                     SW sv = self(v);
                     uint32_t W = std::max(sv.w, cur_fn_->rw);
@@ -643,7 +654,34 @@ private:
             case OT::Assignment:
                 gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
+            case OT::TaskCall: {
+                Fn* f = resolve_fn(s);
+                if (!f) return;
+                const auto args = lst(s, "Tf_call_args");
+                // Copy inputs before running the body. A task may modify
+                // the signal that supplied its argument.
+                if (!f->is_task || !f->node->get_field_bool("VpiAutomatic") || f->owner_cls ||
+                    args.size() != f->params.size() || f->interface_inputs ||
+                    std::ranges::any_of(f->param_dirs, [](int dir) { return dir != 1; }) ||
+                    std::ranges::any_of(f->params, [](Sig* p) { return p->vkind || p->parr; }) ||
+                    std::ranges::any_of(f->locals, [](Sig* p) { return p->vkind || p->init; })) {
+                    unsupported(s, "four-state task requires automatic lifetime and packed input arguments");
+                    return;
+                }
+                gen_fn4(f);
+                o += I + f->cpp + "(";
+                for (size_t i = 0; i < args.size(); ++i) {
+                    if (!args[i]) { unsupported(s, "missing four-state task argument"); return; }
+                    if (i) o += ", ";
+                    SW a = self(args[i]);
+                    uint32_t width = std::max(a.w, f->params[i]->w);
+                    o += fit4(gen4(args[i], width, a.s), width, false, f->params[i]->w);
+                }
+                o += ");\n";
+                return;
+            }
             case OT::SysTaskCall: {
+                if (trace_task(s, o, I)) return;
                 std::string nm = s->name();
                 const bool diagnostic = nm == "$error" || nm == "$fatal" || nm == "$stop";
                 if ((nm == "$display" || nm == "$write" || diagnostic) && compat4()) {
@@ -711,15 +749,18 @@ private:
         cur_scope_ = f->node;
         std::string body;
         gen_stmt4(ref1(f->node, "Stmt"), body, 2, false);
-        std::string c = "  " + LT(f->rw) + " " + f->cpp + "(";
+        std::string c = "  " + (f->is_task ? "void" : LT(f->rw)) + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
-            c += "const " + LT(f->params[i]->w) + "& " + f->params[i]->cpp;
+            const auto type = LT(f->params[i]->w);
+            c += (f->is_task ? type + " " : "const " + type + "& ") + f->params[i]->cpp;
         }
-        c += ") {\n    " + LT(f->rw) + " _ret = " + LT(f->rw) + "::allx();\n";
+        c += ") {\n";
+        if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + "::allx();\n";
         for (Sig* l : f->locals) c += "    " + LT(l->w) + " " + l->cpp + " = " + initv(l) + ";\n";
         c += body;
-        c += "    return _ret;\n  }\n";
+        if (!f->is_task) c += "    return _ret;\n";
+        c += "  }\n";
         fn_code4_.emplace_back(f, std::move(c));
         cur_fn_ = save_fn;
         cur_scope_ = save_scope;
@@ -765,14 +806,40 @@ private:
             case IK::Periodic:
                 unsupported(it.body, "four-state periodic process");
                 break;
+            case IK::Initial: {
+                // Share literal conversion, slot ordering and missed-deadline
+                // checks with Gen. Keep nested suspension points unsupported.
+                StartupSlot slot{};
+                auto append = [&](Node* stmt) {
+                    while (stmt && stmt->object_type() == OT::DelayControl) {
+                        if (!advance_startup(stmt, slot) || slot.second) {
+                            unsupported(stmt, "four-state procedural delay requires positive literal ticks");
+                            return;
+                        }
+                        has_delay_ = true;
+                        stmt = ref1(stmt, "Stmt");
+                    }
+                    if (!slot.first) gen_stmt4(stmt, it.code, 2, false);
+                    else {
+                        std::string body;
+                        gen_stmt4(stmt, body, 3, false);
+                        startup_[slot].push_back("      {\n" + body + "      }\n");
+                    }
+                };
+                if (persistent_startup_block(it.body))
+                    for (Node* stmt : lst(it.body, "Stmts")) append(stmt);
+                else append(it.body);
+                break;
+            }
             case IK::Final:
-            case IK::Initial:
                 gen_stmt4(it.body, it.code, 2, false);
                 break;
         }
     }
 
     void gen_all4() {
+        startup_.clear();
+        has_delay_ = false;
         edge_code4_.clear();
         edge_ids4_.clear();
         fn_started4_.clear();
@@ -807,8 +874,9 @@ private:
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
-        o += "  bool eventsPending() const { return false; }\n";
-        o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        if (has_delay_) o += startup_members();
+        else o += "  bool eventsPending() const { return false; }\n"
+                  "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
         o += "  void eval_step() { eval(); }\n";
         if (!vpi4()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
@@ -887,6 +955,7 @@ private:
         if (compat4()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
             o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n";
+            o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n";
         }
@@ -896,7 +965,7 @@ private:
             o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + "::allx());\n";
         }
         o += "    try {\n    init_var_values();\n";
-        o += initial_code();
+        o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
@@ -906,7 +975,9 @@ private:
         o += "  void init_var_values() {\n" + init_code4_ + "  }\n";
         // A host may call eval again after termination. Never restart a
         // stopped process or commit the interrupted edge's pending writes.
-        o += "  void eval() {\n    if (_finished) return;\n    try {\n    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
+        o += "  void eval() {\n    if (_finished) return;\n    try {\n";
+        if (has_delay_) o += "    resume_initial(); if (_finished) return;\n";
+        o += "    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
         int j = 0;
         std::string any;

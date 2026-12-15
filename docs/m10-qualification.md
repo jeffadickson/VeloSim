@@ -2382,3 +2382,14 @@ matched output and executed all 15 generated guard sites. No additional
 full-gate credit. llvm-cov-19 over the probe, directed test and drivers
 reported 63.44% lines and 44.20% branches for cpp_codegen_random.inc,
 25.03% and 13.84% for cpp_codegen_sequence_random.inc.
+
+## VSIM-M10-QUAL-137 / WaveForge
+
+See [capture and comparison instructions](waveforge.md) and
+[measured evidence](../verification/m10/waveforge.json). Eight Release
+CTests passed. Both generated hosts passed WaveForge's original 11-event
+consumer test. The new 13-event four-state example agreed with Icarus.
+The consumer rejected 32 damaged metadata captures. An unknown-to-pass
+mutant exposed precision loss in CMake numeric comparison. Exact decimal
+word comparison detected it on rerun. No additional compatibility-gate
+passes are claimed.

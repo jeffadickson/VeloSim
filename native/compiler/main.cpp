@@ -694,14 +694,22 @@ int main(int argc, char** argv) {
                     "  VerilatedContext context;\n"
                     "  context.commandArgs(argc, argv);\n"
                     "  " + cls + " model(&context);\n"
-                    "  while (!context.gotFinish()) {\n"
-                    "    model.eval();\n"
+                    + (trace ? "  VerilatedVcdC trace;\n  model.trace(&trace);\n" : "") +
+                    "  for (;;) {\n"
+                    "    if (!context.gotFinish()) model.eval();\n"
+                    + (trace ?
+                    "    if (const char* path = context.dumpPath()) {\n"
+                    "      if (!trace.isOpen()) trace.open(path);\n"
+                    "      if (!trace.isOpen()) { std::perror(path); context.recordError(); break; }\n"
+                    "      trace.dump(context.time());\n"
+                    "    }\n" : "") +
                     "    if (context.gotFinish() || !model.eventsPending()) break;\n"
                     "    const auto next = model.nextTimeSlot();\n"
                     "    if (next <= context.time()) { std::fputs(\"VSIM_INVALID_DEADLINE\\n\", stderr); return 2; }\n"
                     "    context.time(next);\n"
                     "  }\n"
                     "  model.final();\n"
+                    + (trace ? "  if (!trace.closeChecked()) { std::fputs(\"VSIM_TRACE_WRITE_FAILED\\n\", stderr); context.recordError(); }\n" : "") +
                     "  return (model._aborted || context.gotError()) ? 1 : 0;\n"
                     "}\n");
                 cpp_files.push_back(path.string());

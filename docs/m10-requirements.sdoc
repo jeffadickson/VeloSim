@@ -1817,3 +1817,20 @@ and dispatch hooks through the dynamic class. Trace VFE-M10-INTERVAL-004
 and cpp_codegen_random.inc sized_comparison to sized_constraints.cmake
 and verification/m10/sized-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-137
+STATUS: Draft
+TITLE: Preserve source-linked WaveForge events on the model clock
+STATEMENT: >>>
+A trace-enabled generated host shall capture module-local WF_NOTE,
+WF_ASSERT, WF_BEGIN, WF_END, WF_COVER, WF_STATE and WF_CHECKPOINT
+events with their source ID, source line, ordinal and message at the
+executing precision tick. Preserve the four-state unknown verdict.
+Repeated transaction keys shall allow FIFO latency recovery and repeated
+bins shall retain every hit under the one-event-per-scope-per-tick
+contract. Report unsupported trace controls and trace I/O failures.
+Trace examples/velosim_waveforge.svh, Gen::trace_task, Gen4::gen_stmt4,
+main.cpp and VerilatedVcdC to tests/native/waveforge.cmake and
+verification/m10/waveforge.json. See docs/waveforge.md for scope.
+<<<

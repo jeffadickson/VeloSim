@@ -1552,7 +1552,7 @@ protected:
                 current->segment.push_back(stmt);
                 continue;
             }
-            if (!opts_.allow_delays || opts_.threads != 1 || vpi()) {
+            if (!opts_.allow_delays || opts_.threads != 1 || opts_.emit_vpi) {
                 unsupported(control, "initial edge wait requires single-thread timing without VPI");
                 return true;
             }
@@ -6477,6 +6477,7 @@ protected:
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
                 const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
+                if (trace_task(s, o, I, ctx_owner)) return;
                 // Termination belongs to the model, including calls from worker threads.
                 if (nm == "$cast") {
                     if (args.size() != 2) {
@@ -6815,6 +6816,34 @@ protected:
         }
         return b + "  return 0ULL;\n}()";
     }
+    // A trace request belongs to the executing model. The generated host
+    // samples settled signals once per tick, including the terminating tick.
+    bool trace_task(Node* s, std::string& out, const std::string& indent, const std::string& owner = {}) {
+        if (!opts_.emit_trace || !s->name().starts_with("$dump")) return false;
+        const auto args = lst(s, "Tf_call_args");
+        if (s->name() == "$dumpfile" && args.size() == 1 && args[0] && args[0]->object_type() == OT::Constant) {
+            const auto path = args[0]->get_field_string("VpiValue");
+            if (path.starts_with("STRING:") && path.size() > 7) {
+                out += indent + owner + "_ctx->requestDumpFile(vsim_rt::fmt_unescape(\"" + clit(path.substr(7)) + "\"));\n";
+                return true;
+            }
+        }
+        if (s->name() == "$dumpvars" && args.size() <= 2) {
+            bool full = args.empty();
+            if (!full && args[0] && args[0]->object_type() == OT::Constant) {
+                const auto depth = parse_const(args[0]);
+                full = depth.ok && depth.w <= 64 && !depth.v() &&
+                       std::ranges::all_of(depth.b4, [](auto word) { return word == 0; });
+            }
+            if (full && (args.size() < 2 || (args[1] && args[1]->name() == scope_meta_.front().name))) {
+                out += indent + owner + "_ctx->requestDumpVars();\n";
+                return true;
+            }
+        }
+        unsupported(s, "VCD tracing supports a literal $dumpfile and full-design $dumpvars");
+        return true;
+    }
+
     // Returns the C++ expression for an I/O-style system function/task, or "" when `fnm` is not one of them.
     std::string gen_io_func(const std::string& fnm, std::span<Node* const> args) {
         auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
@@ -7355,7 +7384,7 @@ protected:
         Sig* dest = it.lhs && it.lhs->object_type() == OT::RefObj ? resolve_ref(it.lhs).sig : nullptr;
         if (!dest || dest->w > 64 || dest->vkind || dest->nba || dest->forced ||
             opts_.four_state || opts_.threads != 1 || !compat() || !opts_.allow_delays ||
-            !opts_.uniform_timescale || mixed_clock_scope_ || vpi() || is_real_expr(it.rhs)) {
+            !opts_.uniform_timescale || mixed_clock_scope_ || opts_.emit_vpi || is_real_expr(it.rhs)) {
             unsupported(loc, "inertial delay requires direct integral two-state uniform single-thread timing");
             return true;
         }
@@ -7531,7 +7560,7 @@ protected:
         }
         for (auto& it : items_) gen_item(*it);
         for (const auto& osc : oscillators_) {
-            if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || vpi() || !opts_.allow_delays ||
+            if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || opts_.emit_vpi || !opts_.allow_delays ||
                 mixed_clock_scope_ || !opts_.uniform_timescale || osc.target->forced || osc.target->nba)
                 unsupported(osc.item->body, "oscillator requires single-thread uniform timing without VPI, force, delayed or NBA clock writes");
             for (const auto& other : items_)
@@ -7553,7 +7582,7 @@ protected:
                 unsupported(mixed_clock_scope_, "mixed scope timescales");
             if (!opts_.allow_delays || !opts_.uniform_timescale)
                 unsupported(top_node_, "disabled timing or mixed source timescales");
-            if (opts_.threads != 1 || vpi() || (res_.stats.seq_procs != 0 && oscillators_.empty() && !startup_edges_))
+            if (opts_.threads != 1 || opts_.emit_vpi || (res_.stats.seq_procs != 0 && oscillators_.empty() && !startup_edges_))
                 unsupported(top_node_, "timed startup with workers, VPI or external-only edge processes");
         }
         if (has_delay_ || !force_links_.empty()) {
@@ -7606,6 +7635,19 @@ protected:
     std::map<StartupSlot, std::vector<std::string>> startup_;
     std::set<int> delayed_writes_;
     Node* mixed_clock_scope_ = nullptr;
+    // The scheduler, context and VCD header must agree on the same tick.
+    bool set_time_scale(Node* top) {
+        top_tunit_ = opts_.time_unit_exponent;
+        top_tprec_ = opts_.time_precision_exponent;
+        if (const int64_t tu = top->get_field_int("VpiTimeUnit"); tu != 0) top_tunit_ = static_cast<int>(tu);
+        if (const int64_t tp = top->get_field_int("VpiTimePrecision"); tp != 0) top_tprec_ = static_cast<int>(tp);
+        if (top_tprec_ < -15 || top_tunit_ > 2 || top_tprec_ > top_tunit_) {
+            unsupported(top, "invalid timing exponents");
+            return false;
+        }
+        return true;
+    }
+
     bool has_delay_ = false;
     bool timed_masks_ = false; // Fixed after discovery, before emitting any method.
 
@@ -8113,8 +8155,10 @@ protected:
     // checks prevent a host from silently executing a skipped slot late.
     std::string startup_members() const {
         std::string code;
-        for (Sig* s : parts_[0].nba_sigs)
-            code += "  uint64_t _pending" + std::to_string(s->id) + " = 0;\n";
+        if (!opts_.four_state) {
+            for (Sig* s : parts_[0].nba_sigs)
+                code += "  uint64_t _pending" + std::to_string(s->id) + " = 0;\n";
+        }
         code += "  bool _startup_peer_pending = false;\n";
         code += "  unsigned _slot = 0;\n  static constexpr uint64_t _deadlines[] = {0ULL";
         uint64_t previous = 0;
@@ -8140,13 +8184,16 @@ protected:
                     "    if (due == ~0ULL || _ctx->time() < due) { _settle_conditions(); return; }\n";
         else code += "    if (due == ~0ULL || _ctx->time() < due) return;\n";
         code += "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
-                "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n"
-                "    snap0();\n    try { _run_startup_slot();\n";
+                "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n";
+        code += opts_.four_state ? "    snap();\n" : "    snap0();\n";
+        code += "    try { _run_startup_slot();\n";
         if (waiting) {
             // Active wakeups precede NBA. A commit may in turn release
             // another blocked process, requiring a fresh NBA snapshot.
             code += "      _wake_conditions();\n"
                     "      commit0(); _settle_conditions();\n";
+        } else if (opts_.four_state) {
+            code += "      if (!_finished) { commit(); settle(); }\n";
         } else if (startup_edges_) {
             // Blocking clock changes wake readers before the pending NBA
             // writes commit. The first active pass shares this slot's snapshot.
@@ -9271,6 +9318,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         return o;
     }
 
+    // Read-only tracing shares VPI registration. Only active VPI can drive timed signals.
     bool vpi() const { return opts_.emit_vpi || opts_.emit_trace; }
     bool compat() const { return opts_.verilator_compat || vpi(); }
 
@@ -9478,14 +9526,7 @@ EmitResult Gen::run() {
         err("no top module in the elaborated design");
         return std::move(res_);
     }
-    top_tunit_ = opts_.time_unit_exponent;
-    top_tprec_ = opts_.time_precision_exponent;
-    if (const int64_t tu = top->get_field_int("VpiTimeUnit"); tu != 0) top_tunit_ = static_cast<int>(tu);
-    if (const int64_t tp = top->get_field_int("VpiTimePrecision"); tp != 0) top_tprec_ = static_cast<int>(tp);
-    if (top_tprec_ < -15 || top_tunit_ > 2 || top_tprec_ > top_tunit_) {
-        unsupported(top, "invalid timing exponents");
-        return std::move(res_);
-    }
+    if (!set_time_scale(top)) return std::move(res_);
     {
         std::string dn = top->def_name();
         if (dn.empty()) dn = top->name();

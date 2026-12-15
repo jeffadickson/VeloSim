@@ -262,6 +262,10 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_root_selection COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/root-test"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/root_selection.cmake")
+    add_test(NAME compiler_waveforge COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/waveforge-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/waveforge.cmake")
+    set_tests_properties(compiler_waveforge PROPERTIES TIMEOUT 4200)
     add_test(NAME compiler_binary COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/binary-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/binary.cmake")
