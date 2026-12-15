@@ -1580,3 +1580,23 @@ The native compiler checks passed and the frontend baseline passed
 157/157. LLVM 19 unit plus focused profiles gave cpp_codegen.cpp
 66.53% lines and 49.56% branches. No main.cpp coverage or new fuzz
 or mutation score established. Focused successes do not change AN.
+
+## Specialized interface aliases and finite sequence contract
+
+Frontend a685d4e adds specialized aliases and packed reload checks.
+With VeloSim 969eb8a and the frontend just before its additional
+header guard, 24/24 original t_lparam_assign_iface drivers passed
+in 5m21s including 21 new simulations. See interface-alias.json.
+Two earlier attempts omitted the native host source. A subsequent
+complete setup passed 23/24 before array formal indexing was fixed.
+No full-gate substitution. Issue 40 tracks C# and Rust binding.
+
+The release build with 12eb503 passed compiler_codegen and
+compiler_nested_sequences but failed compiler_object_random on
+a stale expectation that a finite randsequence must be rejected.
+The exact stimulus now runs and must exit 1 at $stop. A recursive
+production must fail generation with VFE_UNSUPPORTED_RANDSEQUENCE.
+The complete corrected script passed with the same release binary
+using cmake -DCC_MODEL=<absolute-compiler> -DOUT=<fresh-root>
+-P tests/native/object_random.cmake. Trace VSIM-M10-QUAL-108.
+No change to upstream drivers.

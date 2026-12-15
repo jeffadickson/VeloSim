@@ -287,7 +287,11 @@ module t;
 endmodule
 ]=])
 simulate(weighted 0 "^weighted checks\n$")
-reject(sequence_stmt "${plain}" "randsequence (a) a : { $stop; }; endsequence" "VFE_UNSUPPORTED_RANDSEQUENCE")
+# A finite production is executable. The exact old rejection case must
+# now stop the model before the following finish. Recursion remains invalid.
+file(WRITE "${root}/sequence_stmt.sv" "${plain}\nmodule t; C c; initial begin c=new; randsequence (a) a : { $stop; }; endsequence $finish; end endmodule\n")
+simulate(sequence_stmt 1 "Verilog [$]stop")
+reject(sequence_cycle "${plain}" "randsequence (a) a : a; endsequence" "VFE_UNSUPPORTED_RANDSEQUENCE")
 reject(real_weight "${plain}" "randcase 1.5: ; endcase" "integral weight")
 execute_process(COMMAND "${CC_MODEL}" --cc --4state --verilator-compat --top t --Mdir "${root}/weighted_four"
   "${root}/weighted.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
