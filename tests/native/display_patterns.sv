@@ -5,6 +5,13 @@ module t;
   logic signed [8:0] number;
   initial begin
     state=Busy;
+    if ($cast(state, 8'd10)) $stop;
+    if (state != Busy) $stop;
+    if (!$cast(state, 8'd7)) $stop;
+    if (state != Idle) $stop;
+    $cast(state, 8'd13);
+    $display("%04d %08x", -3, 32'h123);
+    $display("extra", 8'd4);
     $display("state %p/%s/%0d", state, state, state);
     val=0.125;
     number=-3;

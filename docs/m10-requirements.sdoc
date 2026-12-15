@@ -1464,3 +1464,16 @@ Match question marks and unknown bits in sized integral items as
 wildcards. Preserve first-match order and default semantics.
 Trace CaseStmt emission to VFE-M10-CASE-RANGE-001 and ordered_case.sv.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-115
+STATUS: Draft
+TITLE: Checked conversion to scalar enumerations
+STATEMENT: >>>
+A direct scalar enum destination in two-state mode shall retain its
+original value when a dynamic integral cast fails membership. Evaluate
+the source once and only store a valid member. A failed function cast
+returns zero. A failed task cast reports a runtime error.
+Trace checked_cast and emit_store to compiler_display_patterns and
+verification/m10/dynamic-enum.json. Scope is up to 64 bits.
+<<<

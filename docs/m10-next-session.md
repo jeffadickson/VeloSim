@@ -1,5 +1,23 @@
 # Continue M10
 
+## Pre-AO work following AN
+
+The two-state focused groups through cast146run contain 100 distinct
+new original driver successes with simulation relative to AN. These
+are candidates on different compiler revisions. Do not total them as
+a full run. Review dynamic-enum.json, ordered-case.json, display-arithmetic.json,
+procedural-conditions.json and the earlier reports. Reconcile all
+losses and preserve the delayed-check withholds before notifying Jeff.
+
+Use Ubuntu-24.04 /tmp/m10dev1212. Inspect cast146/build.log, vfe.log,
+ct.log, str148/unit.log, str148run/campaign.log, regen148/gen.log
+and python2238ao before launching anything. cast146 uses a7a937a
+and the checked enum backend. str148 is the C++ constant string
+experiment, with C# and Rust covered by
+[issue 42](https://github.com/jeffadickson/velosim-frontend/issues/42).
+Issues 40 and 41 cover interface specialization. callback119 matched
+rand118. Keep unsupported paths visible.
+
 ## AN reconciled, new target at least 100 additional simulations
 
 See verification/m10/gate-an.json. No full gate currently running.

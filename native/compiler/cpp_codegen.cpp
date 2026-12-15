@@ -1024,7 +1024,8 @@ protected:
             if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
                 for (Node* ec : lst(ets, "Enum_consts")) {
                     ConstVal cv = parse_const(ec);
-                    s->enum_vals.emplace_back(cv.ok ? cv.v() : 0ULL, ec->name());
+                    if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
+                    s->enum_vals.emplace_back(cv.v(), ec->name());
                 }
             }
         }
@@ -2516,6 +2517,33 @@ protected:
         return "[&](auto& dst, uint64_t pos, auto val) { if (pos < dst.size()) dst[pos] = val;" +
             std::string(a->akind == 2 ? " else if (pos == dst.size()) dst.push_back(val);" : "") +
             " }(" + array + ", " + offset + ", " + value + "); ";
+    }
+
+    // Both forms of $cast evaluate the source once. Failed enum membership
+    // cannot modify the destination, even transiently in a combinational block.
+    std::string checked_cast(Node* lhs, Node* rhs, bool comb) {
+        if (Cls* target = infer_cls(lhs)) return class_cast(lhs, rhs, target);
+        if (lhs->object_type() != OT::RefObj) return {};
+        Sig* dest = resolve_ref(lhs).sig;
+        if (!dest || dest->enum_vals.empty()) return {};
+        const SW sw = self(rhs);
+        const auto width = std::max(sw.w, dest->w);
+        if (width > 64) {
+            unsupported(lhs, "wide dynamic enum cast");
+            return "0ULL";
+        }
+        const bool sign = dest->sgn && sw.s;
+        std::string out = "[&]() -> uint64_t { const uint64_t _candidate = " +
+                          gen(rhs, width, sign) + "; switch (_candidate) { ";
+        for (const auto& member : dest->enum_vals) {
+            auto bits = member.first & maskv(dest->w);
+            if (sign && dest->w && ((bits >> (dest->w - 1)) & 1ULL))
+                bits |= maskv(width) & ~maskv(dest->w);
+            out += "case " + lit(bits) + ": ";
+        }
+        out += "{ ";
+        emit_store(parse_lv(lhs), and_mask("_candidate", dest->w), false, comb, out, 0);
+        return out + "return 1ULL; } default: return 0ULL; } }()";
     }
 
     std::string class_cast(Node* lhs, Node* rhs, Cls* target) {
@@ -4642,9 +4670,7 @@ protected:
                     }
                     if (fnm == "$cast") {
                         if (args.size() == 2) {
-                            if (Cls* dc = infer_cls(args[0])) {
-                                return class_cast(args[0], args[1], dc);
-                            }
+                            if (auto check = checked_cast(args[0], args[1], false); !check.empty()) return check;
                             std::string st;
                             gen_assign(args[0], args[1], true, false, st, 0, cur_scope_, cur_scope_);
                             return "[&]() -> uint64_t { " + st + " return 1ULL; }()";
@@ -6200,12 +6226,12 @@ protected:
                         unsupported(s, "$cast requires a destination and a source");
                         return;
                     }
-                    if (Cls* dc = infer_cls(args[0])) {
-                        o += I + "if (!(" + class_cast(args[0], args[1], dc) + ")) {\n";
+                    if (auto check = checked_cast(args[0], args[1], comb); !check.empty()) {
+                        o += I + "if (!(" + check + ")) {\n";
                         if (compat()) {
                             o += I + "  " + ctx_owner + "_ctx->recordError();\n";
                             o += I + "  std::fprintf(stderr, \"VSIM_CAST_FAILED %s:" + std::to_string(s->line_no) +
-                                 " incompatible class handle\\n\", \"" + cstr(s->file) + "\");\n";
+                                 " incompatible cast source\\n\", \"" + cstr(s->file) + "\");\n";
                         }
                         o += I + "  " + ctx_owner + "_aborted = true;\n" + I + "}\n";
                     } else {

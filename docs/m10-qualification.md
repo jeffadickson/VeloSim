@@ -1705,3 +1705,25 @@ driver profiles measured 29.84% lines and 18.77% branches of cpp_codegen.cpp.
 No new mutation score. Earlier aggregate-types.json preserves the focused
 77-driver comparison. Each file records individual results against AN.
 These groups overlap. None changes the 2,238-driver checkpoint.
+
+## Checked enum casts and numeric fields
+
+With frontend a7a937a, the expanded display_patterns.sv failed at
+line 8 with 1c38207. It caught unconditional success on a nonmember.
+The new compiler passed the same program with exact output, checking
+no write on failure, successful task and function casts, sign-aware
+zero padding, explicit hexadecimal width and adjacent arguments.
+Replacing the first generated failed-cast return with success and
+recompiling using clang++-19 -std=c++20 -O0 -pthread Vt__main.cpp
+killed that mutation at the same line, exit 1. LLVM profiles for
+the directed build and early cast group covered 27.95% of codegen
+lines and 18.44% of branches. No runtime coverage percentage measured.
+
+dynamic-enum.json records the focused 19 drivers using two workers,
+12 framework successes and seven failures. Four additional simulated
+successes over preceding groups on the same inventory are castdyn_enum,
+enum_huge_methods, display_concat2 and display_recurse. display_merge
+now matches golden text but lacks optimizer statistics and still fails.
+Explicit checked casts to class handles retain their earlier policy.
+Enum element lvalues, widths above 64 and four-state semantics require
+separate qualification.

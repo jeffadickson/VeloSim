@@ -493,8 +493,10 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
         }
         if (neg) r.insert(r.begin(), '-');
         size_t maxd = decimal_columns(w, spec == 'd' && a.sg);
-        size_t tgt = minw ? 0 : (width > 0 ? static_cast<size_t>(width) : maxd);
-        if (r.size() < tgt) r.insert(0, tgt - r.size(), ' ');
+        // %0d requests minimal digits, while %04d requests at least
+        // four columns with zeroes following any leading minus sign.
+        size_t tgt = width > 0 ? static_cast<size_t>(width) : (minw ? 0 : maxd);
+        if (r.size() < tgt) r.insert(minw && neg ? 1 : 0, tgt - r.size(), minw ? '0' : ' ');
         return r;
     }
     const int bits = spec == 'b' ? 1 : spec == 'o' ? 3 : 4;
@@ -506,7 +508,7 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
         r.insert(r.begin(), dig[x]);
     }
     if (minw) { size_t i = 0; while (i + 1 < r.size() && r[i] == '0') ++i; r.erase(0, i); }
-    else if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
+    if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
     return r;
 }
 // Verilator pattern output uses unpadded hexadecimal integral entries
@@ -553,6 +555,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
     auto bare = [&](const FmtArg& a) {
         if (a.k == FmtArg::S) out += fmt_unescape(a.s);
         else if (a.k == FmtArg::R) out += a.r;
+        else if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
         // Bare operands use their declared width. Only explicit %0
         // conversions request minimal digits.
         else out += fmt_digits(a, radix, false, 0);
@@ -615,7 +618,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             }
         }
     }
-    for (; i < args.size(); ++i) { if (i > 0 && !out.empty() && args[i].k != FmtArg::S) out += ' '; bare(args[i]); }
+    // Adjacent arguments supply their own padding. No extra separator.
+    for (; i < args.size(); ++i) bare(args[i]);
     if (nl) out += '\n';
     return out;
 }
@@ -1373,7 +1377,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
                 else if (sp == 'u') { const uint32_t nb = (a.w + 7) / 8; for (uint32_t k = 0; k < nb; ++k) out += static_cast<char>(((a.k == FmtArg::W ? a.p[k / 8] : a.u) >> ((k % 8) * 8)) & 0xffu); }
                 else if (sp == 'p' && a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
                 else if (sp == 'p') out += zpad ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
-                else if (sp == 'd') out += fmt_digits(a, 'd', zpad && minw == 0, minw < 0 ? 0 : minw);
+                else if (sp == 'd') out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
                 else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
                 else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
