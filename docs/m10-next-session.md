@@ -1,5 +1,19 @@
 # Continue M10
 
+## Fixed matrix and subobject checks, December 15 UTC
+
+Use the commit adding member-constraints.json with frontend aa8af25.
+Both focused gains held in member224run, 18/41 simulated, 23 generation
+failures. Compare against scope220run and path222run. No gate credit.
+In Ubuntu-24.04 /tmp/m10dev1212 check python2238bd, diag162/bc-bd.json,
+build225/ct.exit and the waiting PID before starting anything. The next
+gate is python2238be after BD reconciliation and a clean Release CTest.
+Never overlap runs. Compare all hashes and inspect diag162/bd-be.json.
+Next target t_std_randomize_with needs joint scalar comparisons, alias
+checks and a dynamic array member. Preserve receiver identity and atomic
+publication. Frontend issue 55 stays open beyond the shared selection
+tests. See VFE-M10-SCOPE-003 and VSIM-M10-QUAL-144.
+
 ## Selected membership, December 15 UTC
 
 BD passed 56/56 Release CTests on 4c8cf86 and 02f4422. Check

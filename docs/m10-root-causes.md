@@ -1018,3 +1018,13 @@ matrix selection and object-state constraints. t_std_randomize_with
 requires joint comparisons, including a runtime bound. t_std_randomize
 also requires wide arrays. t_std_randomize_static_member requires a
 conditional predicate on an indexed class handle.
+
+## Fixed matrix and subobject checks, December 15 UTC
+
+t_randomize_arraysel_membersel passed after repairing ordinary matrix
+access, checked selected draws and read-only subobject constraints.
+All previous 17 controls survived. The 23 remaining failures occur
+during generation. The next general step is binding a tuple of
+writable scalar paths and distinguishing each one from captured inputs
+before solving relational constraints. Check t_std_randomize_with
+and the wide cases in t_std_randomize separately.

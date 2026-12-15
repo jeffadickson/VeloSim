@@ -126,6 +126,69 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "checked selections\n")
   message(FATAL_ERROR "selection trace ${rc} [${out}]")
 endif()
 
+# VSIM-M10-QUAL-144. A valid column in the next row must not alias
+# an invalid index. The last two calls observe a non-rand member.
+file(WRITE "${root}/grid.sv" [=[
+class Grid;
+  int a[4:3][1:3];
+endclass
+class OuterGrid;
+  Grid child;
+endclass
+module t;
+  OuterGrid holder;
+  Grid g;
+  int i,j;
+  initial begin
+    g=new;
+    holder=new;
+    holder.child=g;
+    for(i=3;i<=4;i++) for(j=1;j<=3;j++) g.a[i][j]=100*i+j;
+    for(i=3;i<=4;i++) for(j=1;j<=3;j++) begin
+      if (g.a[i][j]!=100*i+j) $stop;
+      if (!std::randomize(g.a[i][j]) with {g.a[i][j] inside {[42:42]};}) $stop;
+      if (g.a[i][j]!=42) $stop;
+      g.a[i][j]=100*i+j;
+    end
+    i=3; j=4;
+    if(std::randomize(g.a[i][j]) with {g.a[i][j] inside {[1:9]};}) $stop;
+    g.a[i][j]=0;
+    if (g.a[4][1]!=401 || g.a[4][3]!=403 || g.a[3][1]!=301 || g.a[3][3]!=303) $stop;
+    // A state variable cannot be moved into range by object randomization.
+    if(holder.randomize(child) with {child.a[4][2] inside {[1:6]};}) $stop;
+    if(g.a[4][2]!=402) $stop;
+    if(!holder.randomize(child) with {child.a[4][2] inside {[401:403]};}) $stop;
+    if(g.a[4][2]!=402) $stop;
+    $display("matrix checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/grid"
+  "${root}/grid.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "matrix build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/grid/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "matrix checked\n")
+  message(FATAL_ERROR "matrix trace ${rc} [${out}]")
+endif()
+
+# A read-only predicate cannot replace a class solver or its callbacks.
+foreach(qualifier IN ITEMS "rand int field;" "function void pre_randomize(); endfunction" "constraint c { d[0]>0; }")
+  string(MD5 id "${qualifier}")
+  file(WRITE "${root}/state-${id}.sv" "class Leaf; int d[2]; ${qualifier} endclass
+class Root; Leaf child; endclass module t; Root r; int ok;
+initial ok=r.randomize(child) with {child.d[1] inside {[2:6]};}; endmodule")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/state-${id}"
+    "${root}/state-${id}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "RAND_SCOPE: selected object" OR
+     NOT err MATCHES "\\.sv:3" OR EXISTS "${root}/state-${id}/Vt.h")
+    message(FATAL_ERROR "unsafe read-only predicate ${qualifier} ${rc} [${err}]")
+  endif()
+endforeach()
+
 function(reject name expression pattern)
   file(WRITE "${root}/${name}.sv" "module t; int x,y; const int k=3; int q[$]; bit [7:0] d[];
 initial if (${expression}) $stop; endmodule\n")

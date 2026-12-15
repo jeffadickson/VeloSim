@@ -85,6 +85,7 @@ struct Arr {
         bool descending = false;
     };
     std::vector<Axis> axes; // Nested sequences only, including the outer dimension.
+    std::vector<std::pair<int64_t,uint64_t>> fixed_axes; // Low and extent of each flattened axis.
     bool constant_storage = false; // A selected draw cannot write through a const declaration.
     bool bounded_queue = false; // At least one explicit maximum across all axes.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
@@ -1006,6 +1007,36 @@ protected:
                 a->left = first_l; a->right = first_r;
                 a->lo = (ranges.size() == 1) ? first_lo : 0;
                 a->depth = total_depth;
+                // Recover the original signed bounds only from complete,
+                // well-formed metadata agreeing with the physical extent.
+                uint64_t depth=1;
+                for (auto* attr:lst(v,"Attributes")) {
+                    if (attr->name()!="vfe.fixed_axis.1") continue;
+                    auto bounds=attr->get_field_string("VpiValue");
+                    const auto colon=bounds.find(':');
+                    auto read=[](std::string_view s,int64_t& value) {
+                        auto r=std::from_chars(s.data(),s.data()+s.size(),value);
+                        return r.ec==std::errc{} && r.ptr==s.data()+s.size();
+                    };
+                    int64_t l=0,r=0;
+                    if (colon==std::string_view::npos || !read(bounds.substr(0,colon),l) ||
+                        !read(bounds.substr(colon+1),r)) {
+                        unsupported(v,"malformed fixed array bounds");
+                        return;
+                    }
+                    const auto low=std::min(l,r);
+                    const uint64_t count=uint64_t(std::max(l,r))-uint64_t(low)+1;
+                    if (!count || count>uint64_t(total_depth)/depth) {
+                        unsupported(v,"invalid fixed array extent");
+                        return;
+                    }
+                    depth*=count;
+                    a->fixed_axes.emplace_back(low,count);
+                }
+                if (!a->fixed_axes.empty() && (depth!=uint64_t(total_depth) || a->fixed_axes.size()<2)) {
+                    unsupported(v,"fixed array shape disagrees with storage");
+                    return;
+                }
             }
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
@@ -2877,6 +2908,53 @@ protected:
         }
     }
 
+    // Each axis uses the numeric low endpoint. A valid total offset alone
+    // cannot distinguish an invalid column from the next physical row.
+    std::string fixed_offset(Arr* a, std::span<Node* const> indices, Node* use) {
+        if (indices.size()!=a->fixed_axes.size()) {
+            unsupported(use,"incomplete fixed array selection");
+            return "int64_t{-1}";
+        }
+        std::string code="([&]() -> int64_t { uint64_t _off=0; bool _valid=true; ";
+        for (size_t i=0;i<indices.size();++i) {
+            auto* ix=indices[i];
+            if (!ix || self(ix).w>64 || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix)) {
+                unsupported(use,"expected integral fixed array index");
+                return "int64_t{-1}";
+            }
+            const auto [low,count]=a->fixed_axes[i];
+            code+="{ const uint64_t _axis=uint64_t("+as_i64(ix)+")-"+lit(uint64_t(low))+
+                "; _valid &= _axis<"+lit(count)+"; _off=_off*"+lit(count)+"+_axis; } ";
+        }
+        return code+"return _valid ? int64_t(_off) : int64_t{-1}; }())";
+    }
+
+    // Lexical arrays already have a checked flat index. A class member
+    // instead arrives as nested BitSelect nodes rooted in a HierPath.
+    struct FixedMember {
+        Arr* array;
+        std::string storage;
+        std::vector<Node*> indices;
+    };
+    std::optional<FixedMember> fixed_member(Node* n) {
+        std::vector<Node*> reversed;
+        auto* base=n;
+        while (base && base->object_type()==OT::BitSelect) {
+            reversed.push_back(ref1(base,"VpiIndex"));
+            base=ref1(base,"Actual_group");
+        }
+        if (!base || base->object_type()!=OT::HierPath || reversed.size()<2) return {};
+        auto access=resolve_cls_hier(base);
+        auto* a=access.field_arr;
+        if (!a || a->fixed_axes.empty() || reversed.size()!=a->fixed_axes.size()) return {};
+        if (a->ew>64 || a->elem_is_real || a->elem_is_str || a->elem_cls) {
+            unsupported(n,"unsupported fixed member element type");
+            return {};
+        }
+        std::reverse(reversed.begin(),reversed.end());
+        return FixedMember{a,access.expr,std::move(reversed)};
+    }
+
     // Resolve one unpacked selection before treating the next index as a
     // packed bit. Fixed rows still require declared-bound translation.
     Arr* sequence_row(Node* row) {
@@ -3455,6 +3533,7 @@ protected:
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
+                if (b.expr) if (auto m=fixed_member(n)) return {m->array->ew,m->array->esgn};
                 if (auto* a = sequence_row(b.expr)) return {a->ew,a->esgn};
                 if (b.arr) return {b.arr->ew, b.arr->esgn};
                 if (b.sig && b.sig->vkind == 2) return {8, false};
@@ -4630,6 +4709,10 @@ protected:
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
+                if (b.expr) if (auto m=fixed_member(n)) {
+                    if (cur_rw_) cur_rw_->reads.insert(m->array->id);
+                    return "vsim_ard("+m->storage+", "+fixed_offset(m->array,m->indices,n)+", 0)";
+                }
                 if (auto* a = sequence_row(b.expr)) {
                     const auto access = bind_row(a,b.expr);
                     return "[&]() -> uint64_t { auto* _row="+access.pointer(false)+
@@ -5955,6 +6038,20 @@ protected:
         // 4. Dynamic/Queue/Assoc (or string-element) array element write (`a[i] = v`, `q[i] = v`, `m[k] = v`)
         if (lhs && lhs->object_type() == OT::BitSelect) {
             Ref b = base_of(lhs);
+            if (b.expr) if (auto m=fixed_member(lhs)) {
+                auto* a=m->array;
+                if (!blocking || a->constant_storage) unsupported(lhs,"nonblocking or constant fixed member store");
+                const auto off=fixed_offset(a,m->indices,lhs);
+                note_write(a->id);
+                cur_scope_=rscope;
+                auto rs=self(rhs);
+                auto width=std::max(a->ew,rs.w);
+                auto value=fit(gen(rhs,width,rs.s),width,false,a->ew);
+                o+=I+"{ const auto _value="+value+"; const uint64_t _ix=uint64_t("+off+"); if (_ix<"+
+                    lit(a->depth)+") "+m->storage+"[_ix]=_value; }\n";
+                cur_scope_=save;
+                return;
+            }
             if (auto* row = sequence_row(lhs)) {
                 if (!blocking || row->bounded_queue) unsupported(lhs,"bounded or nonblocking row store");
                 if (cur_rw_) cur_rw_->writes.insert(row->id);

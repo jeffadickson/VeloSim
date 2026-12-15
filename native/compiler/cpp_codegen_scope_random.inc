@@ -1,7 +1,8 @@
 // Included in Gen. Scope randomization has no receiver hooks or object
 // constraints. It uses the same interval algebra but the scope RNG stream.
     static bool is_scope_draw(Node* n) {
-        return n && (n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2");
+        return n && (n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
+                     n->name()=="vfe.object.selection.1");
     }
 
     // Membership scans accept fixed storage too. A whole-array draw has
@@ -48,6 +49,23 @@
                ") == _key) return 1ULL; return 0ULL; }()";
     }
 
+    // An explicit handle argument can designate a subobject whose fields
+    // are all state variables. In this restricted case solving consists of
+    // checking the existing value. Require complete metadata, a closed
+    // family, and no user callbacks before treating the call as read-only.
+    bool state_only_class(Cls* type) {
+        if (!type || type->is_interface || type->base || type->find_method("randomize") ||
+            type->find_method("pre_randomize") || type->find_method("post_randomize") ||
+            !lst(type->node,"Constraints").empty()) return false;
+        for (const auto& c:classes_)
+            if (c.get()!=type && class_assignable(c.get(),type)) return false;
+        for (auto* v:lst(type->node,"Variables"))
+            if (v->get_field_int("VpiRandType")!=1) return false;
+        for (auto* attr:lst(type->node,"Attributes"))
+            if (attr->name()=="vfe.random_fields" && attr->get_field_string("VpiValue")=="1") return true;
+        return false;
+    }
+
     // Validate every selector and bound before emitting any storage change.
     // An empty scalar domain fails. A foreach over zero elements is vacuous.
     std::string scope_random_call(Node* call) {
@@ -58,7 +76,8 @@
         if (!compat() || opts_.four_state || opts_.threads!=1)
             return reject("requires single-thread two-state compatibility mode");
         auto* prefix=ref1(call,"Prefix");
-        const bool selected=call->name()=="vfe.std.randomize.2";
+        const bool frozen=call->name()=="vfe.object.selection.1";
+        const bool selected=frozen || call->name()=="vfe.std.randomize.2";
         auto indices=lst(call,"Tf_call_args");
         if (!bound_draw_path(prefix) || (!selected && (!indices.empty() || prefix->object_type()!=OT::RefObj)))
             return reject("unbound target");
@@ -70,6 +89,17 @@
         if (member && (!field.ok || field.expr.empty())) return reject("unresolved target member");
         auto* decl=s ? s->node : ref1(prefix,"Actual_group");
         const bool element=!indices.empty();
+        if (frozen) {
+            auto parts=lst(prefix,"Path_elems");
+            auto* owner=parts.size()==3 ? infer_cls(parts[0]) : nullptr;
+            auto* handle=owner ? owner->find_field(parts[1]->name()) : nullptr;
+            if (!element || !a || a->static_prop || !state_only_class(owner) ||
+                !handle || handle->static_prop || !state_only_class(handle->cls) ||
+                handle->cls->find_arr_field(parts[2]->name())!=a)
+                return reject("selected object requires a state-only class and subobject");
+            for (auto* ix:indices) if (!ix || ix->object_type()!=OT::Constant)
+                return reject("object selection requires constant indices");
+        }
         if (s) {
             if (a || element || !decl || decl->get_field_bool("VpiConstantVariable") ||
                 s->vkind || s->is_net || s->forced || s->dir || !s->w || s->w>32)
@@ -77,7 +107,7 @@
         } else if (!a || a->constant_storage || a->nba || a->bounded_queue ||
                    (!element && (!plain_sequence(a) || selected)) ||
                    (element && (a->akind==3 || a->elem_cls || a->elem_is_str || a->elem_is_real ||
-                                !a->ew || a->ew>32 || indices.size()!=std::max<size_t>(1,a->axes.size()))))
+                                !a->ew || a->ew>32 || indices.size()!=(a->fixed_axes.empty()?std::max<size_t>(1,a->axes.size()):a->fixed_axes.size()))))
             return reject("expected writable integral sequence with matching index rank");
         const auto width=field.is_slice ? field.slice_w : s ? s->w : a->ew;
         const bool sign=field.is_slice ? field.slice_sgn : s ? s->sgn : a->esgn;
@@ -87,10 +117,16 @@
         std::string prepare;
         if (element) {
             if (cur_rw_) cur_rw_->reads.insert(a->id);
-            note_write(a->id);
+            if (!frozen) note_write(a->id);
             prepare="      auto& _base="+arr_expr_cpp(prefix)+";\n";
             std::string base="_base";
-            for (size_t i=0;i<indices.size();++i) {
+            if (!a->fixed_axes.empty()) {
+                for (auto* ix:indices)
+                    if (!ix || (ix->object_type()!=OT::RefObj && ix->object_type()!=OT::Constant))
+                        return reject("expected pure fixed array index");
+                prepare+="      const auto _flat="+fixed_offset(a,indices,call)+"; if (_flat<0) return 0ULL;\n";
+                base+="[_flat]";
+            } else for (size_t i=0;i<indices.size();++i) {
                 auto* ix=indices[i];
                 if (!ix || (ix->object_type()!=OT::RefObj && ix->object_type()!=OT::Constant) ||
                     self(ix).w>64 || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix))
@@ -172,6 +208,13 @@
             if (!a || element) return "0ULL";
             if (cur_rw_) cur_rw_->reads.insert(a->id);
             return "static_cast<uint64_t>("+acc_arr(a)+".empty())";
+        }
+        if (frozen) {
+            if (!source.empty()) return reject("object selection requires literal membership");
+            const auto bits="(uint64_t(_destination)&"+lit(maskv(width))+")";
+            const auto value=sign ? "vsim_sext("+bits+","+std::to_string(width)+")" : "int64_t("+bits+")";
+            return "[&]() -> uint64_t {\n"+prepare+"      const int64_t _existing="+value+
+                "; return uint64_t("+contains_value(allowed,"_existing")+"); }()";
         }
         any_container_=true;
         const auto mask=lit(maskv(width));

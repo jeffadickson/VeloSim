@@ -641,3 +641,11 @@ whole queue randomization and execution parity are still open.
 A separate probe exposed incorrect ordinary two-dimensional class array
 access where a second subscript becomes a packed bit. Keep that shape
 outside qualification until checked reads and writes agree.
+
+## Matrix correction, December 15 UTC
+
+QUAL-144 fixes the earlier matrix probe for complete coordinates on
+supported integral fixed members. Regenerate older serialized input to
+retain the original axes. Partial subarrays, arbitrary indexed receiver
+chains, four-state draws, mixed joint solving and general recursive
+class randomization remain outside the demonstrated subset.

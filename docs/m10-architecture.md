@@ -938,3 +938,22 @@ The sampler and postcheck reuse the scalar interval and membership logic.
 The source review covered [Verilator V3Randomize](https://github.com/verilator/verilator/blob/848d926ebd4addacacd294dc84e35d9d4ae8078c/src/V3Randomize.cpp#L177-L205)
 for variable identity and [Icarus netmisc](https://github.com/steveicarus/iverilog/blob/v12_0/netmisc.cc#L584-L613)
 for independent axis checks. No third-party source was imported.
+
+## Fixed class arrays and state variables, December 15 UTC
+
+All ports retain the ordered declaration bounds in vfe.fixed_axis.1
+attributes when flattening resolved fixed arrays. The compiler checks
+the product of extents against physical depth. Reads, blocking stores and
+selected draws use the same checked offset for a complete class array
+coordinate. Unsigned subtraction from each numeric low bound prevents
+a bad column from aliasing the next row. Existing lexical array lowering
+remains in use.
+
+vfe.object.selection.1 distinguishes a receiver-relative predicate from
+a scope draw. Require the complete random-field metadata on the owning
+and selected classes. Exclude inheritance, possible subtypes, active
+random fields, callbacks, user randomize methods and class constraints.
+With no variables to change, evaluate the predicate against the existing
+element. The negative membership case must return failure and preserve
+the value. This matches the frozen predicate observed in Verilator 5.050
+for the explicit handle case.

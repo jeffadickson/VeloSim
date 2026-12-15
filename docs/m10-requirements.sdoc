@@ -1918,3 +1918,17 @@ and preserve all source values and neighbors. Reject unsupported ranks.
 Trace cpp_codegen_scope_random.inc to tests/native/scope_constraints.cmake
 and verification/m10/selected-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-144
+STATUS: Draft
+TITLE: Share fixed member coordinates and check state-only subobjects
+STATEMENT: >>>
+Translate each supported fixed class array coordinate relative to its
+numeric low bound. Validate all axes before reading, writing or publishing
+a draw. Do not reinterpret the column as a packed bit. For explicit handle
+predicates on fully known state-only classes, evaluate membership without
+modification. Reject active random fields, callbacks or class constraints
+on this path. Trace cpp_codegen.cpp and cpp_codegen_scope_random.inc
+to tests/native/scope_constraints.cmake and verification/m10/member-constraints.json.
+<<<

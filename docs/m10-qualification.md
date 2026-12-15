@@ -2480,3 +2480,15 @@ for this case and two remaining drivers reached finish under Verilator.
 The directed mutation replaced a selected index with zero. A neighboring
 sentinel caught it. The portable graph tests and coverage for each port
 are recorded in frontend M10-qualification.md. Only C++ simulated.
+
+## VSIM-M10-QUAL-144, December 15 UTC
+
+[Member selection evidence](../verification/m10/member-constraints.json)
+uses frontend aa8af25. Run compiler_scope_constraints and
+compiler_indexed_updates. Replay the same 41 IDs as QUAL-143.
+t_randomize_arraysel_membersel had eleven result guards and eleven
+multiline call checks, each reached five times. The generated-model
+mutations deliberately accepted invalid columns or unsatisfied object
+predicates. Both stopped. A separate six-coordinate lexical array probe
+matched Icarus 12.0. Icarus rejected the constrained grid syntax.
+Verilator 5.050 reached finish on the unchanged upstream example.
