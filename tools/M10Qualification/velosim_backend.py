@@ -92,6 +92,17 @@ def install(namespace):
         def compile(self, **kwargs):
             p = {**vars(self), **kwargs}
             self.binary = None
+            # Refuse protection requests before creating build directories,
+            # compiling plain source or recording a key in the event ledger.
+            for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
+                          "driver_verilator_flags", "v_flags", "v_flags2", "v_other_filenames"):
+                for value in p.get(group, []):
+                    for token in shlex.split(value):
+                        if token.partition("=")[0] in ("--protect-ids", "-protect-ids",
+                                                       "--protect-key", "-protect-key",
+                                                       "--protect-lib", "-protect-lib"):
+                            self.unsupported("identifier protection requires backend support")
+                            return
             options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
             # --binary without a harness requests a model-driven clock.
             # Never substitute this path for external mains, PLI or tracing.

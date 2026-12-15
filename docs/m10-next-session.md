@@ -1,5 +1,12 @@
 # Continue M10
 
+## Protection adapter
+
+See protection-adapter.json. BI will use the updated adapter with
+3653261 / f66b2d9 after BH and 57 clean CTests. The 41-case baseline
+is protection254run with 27 successes. Test class ordering constraints
+against t_constraint_inheritance_with and frozen-member controls.
+
 ## Input capture
 
 Use frontend f66b2d9 and input-capture.json, pins252run. Of the 18

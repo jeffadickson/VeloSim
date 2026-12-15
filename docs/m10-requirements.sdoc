@@ -2156,3 +2156,15 @@ and honor the exact unsatconstr warning control. Trace cpp_codegen_random.inc
 and cpp_codegen_sequence_random.inc to input_capture.sv, handle_constraints.cmake
 and verification/m10/input-capture.json. Protected identifiers remain open.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-162
+STATUS: Draft
+TITLE: Reject protection flags before ordinary compilation
+STATEMENT: >>>
+Until protected output is supported, the qualification adapter shall
+reject protection flags before producing artifacts or emitting any
+build command. Diagnostics shall omit option operands. A macro value
+containing the same text shall not trigger rejection. Trace
+velosim_backend.py to velosim_contracts.py and protection-adapter.json.
+<<<

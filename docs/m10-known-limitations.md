@@ -728,3 +728,9 @@ ignored the protection options. The protected driver's simulator exited
 zero while its golden comparison failed at byte 93. Do not use the
 current adapter to produce protected output. Class method input captures
 in C# and Rust are tracked in frontend issue 56.
+
+## QUAL-162
+
+The adapter now rejects protection options in the driver flag lists.
+Protected output is still unavailable. Earlier gates up to BH use the
+prior adapter and must be interpreted accordingly.

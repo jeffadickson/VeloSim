@@ -2792,3 +2792,13 @@ byte for byte. For the nowarn custom option, compared generated headers
 and the four host defines before replaying the first instrumented probe
 with +verilator+wno+unsatconstr+1. Line 388 ran once in both variants.
 The failure branch at 399 was not taken. No retry or full gate credit.
+
+## QUAL-162 protection options
+
+Run velosim_contracts in a prepared upstream tree with the driver and
+its dependencies. The original adapter failed 30 negative subcases.
+All 27 tests now pass. Removing --protect-ids detection killed the
+mutant. Coverage.py measured 144/153 lines and 72/76 branches in the
+adapter. The fresh 41-driver comparison retained all 27 successes.
+The protected request now produces no compilation events. This makes
+the unsupported option explicit. See protection-adapter.json.

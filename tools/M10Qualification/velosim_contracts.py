@@ -58,6 +58,23 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_protection_requires_a_protected_backend(self):
+        # Never publish plain source or echo the key when protection was requested.
+        for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
+                      "driver_verilator_flags", "v_flags", "v_flags2"):
+            for option in ("--protect-ids", "-protect-ids", "--protect-lib name",
+                           "--protect-key placeholder", "-protect-key=placeholder"):
+                with self.subTest(group=group, option=option):
+                    with self.assertRaisesRegex(RuntimeError, "identifier protection") as caught:
+                        self.test.compile(**{group: [option]})
+                    self.assertNotIn("placeholder", str(caught.exception))
+                    self.assertIsNone(self.test.binary)
+                    self.assertEqual(self.test.phase, "unsupported")
+                    self.assertEqual(self.test.events, [])
+        # A literal containing the option in a macro is still an ordinary flag.
+        self.test.compile(v_flags2=["+define+LABEL=--protect-ids"])
+        self.assertTrue(self.test.binary)
+
     def test_busy_host_timeouts(self):
         # Check both the enforced shell deadline and the recorded evidence.
         log = self.root / "simulation.log"
