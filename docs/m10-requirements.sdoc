@@ -1932,3 +1932,17 @@ modification. Reject active random fields, callbacks or class constraints
 on this path. Trace cpp_codegen.cpp and cpp_codegen_scope_random.inc
 to tests/native/scope_constraints.cmake and verification/m10/member-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-145
+STATUS: Draft
+TITLE: Solve bounded signed relations as one atomic scope draw
+STATEMENT: >>>
+In single-thread two-state compatibility mode, bind supported signed
+32-bit targets and captures once, account for aliased storage and check
+all hard relations before publication. For inconsistent bounds return
+failure and leave every destination unchanged. Diagnose potentially
+wrapping additions outside the supported fragment. Trace
+cpp_codegen_scope_random.inc to tests/native/scope_constraints.cmake
+and verification/m10/joint-constraints.json.
+<<<

@@ -1,7 +1,7 @@
 // Included in Gen. Scope randomization has no receiver hooks or object
 // constraints. It uses the same interval algebra but the scope RNG stream.
     static bool is_scope_draw(Node* n) {
-        return n && (n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
+        return n && (n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
                      n->name()=="vfe.object.selection.1");
     }
 
@@ -66,9 +66,150 @@
         return false;
     }
 
+    // Solve conjunctions x-y <= c over signed int storage. Index zero is
+    // a fixed origin. This path is deliberately bounded so all per-draw
+    // state lives on the stack and no solver is linked into other models.
+    std::string joint_draw_call(Node* call) {
+        auto reject=[&](const std::string& why) {
+            unsupported(call,"RAND_JOINT: "+why);
+            return std::string("0ULL");
+        };
+        if (!compat() || opts_.four_state || opts_.threads!=1) return reject("requires single-thread two-state compatibility");
+        auto* block=ref1(call,"With");
+        if (!block || block->object_type()!=OT::Constraint || !block->get_field_bool("VpiIsConstraintEnabled") ||
+            lst(block,"Constraint_items").empty()) return reject("empty relational constraint");
+        std::vector<Node*> nodes{ref1(call,"Prefix")};
+        for (auto* arg:lst(call,"Tf_call_args")) nodes.push_back(arg);
+        if (nodes.size()>8) return reject("more than eight targets");
+
+        // Match both the resolved root declaration and every path component.
+        // Two different roots can designate one runtime object. Equal storage
+        // addresses add equality constraints before drawing any candidates.
+        using Path=std::pair<Node*,std::vector<std::string>>;
+        auto path=[&](Node* n)->Path {
+            if (!bound_draw_path(n)) return {};
+            Path p;
+            if (n->object_type()==OT::RefObj) p.first=ref1(n,"Actual_group");
+            else {
+                auto parts=lst(n,"Path_elems");
+                p.first=ref1(parts.front(),"Actual_group");
+                for (size_t i=1;i<parts.size();++i) p.second.push_back(parts[i]->name());
+            }
+            return p;
+        };
+        auto integral=[](Sig* s) {
+            return s && s->node && s->w==32 && s->sgn && !s->vkind && !s->is_net &&
+                (s->node->object_type()==OT::IntVar || s->node->object_type()==OT::IntegerVar);
+        };
+        std::vector<Path> paths;
+        std::string bind,edges,checks,publish;
+        for (auto* n:nodes) {
+            auto key=path(n);
+            if (!key.first || std::find(paths.begin(),paths.end(),key)!=paths.end()) return reject("duplicate or unresolved target");
+            paths.push_back(key);
+            const bool member=n->object_type()==OT::HierPath;
+            auto field=member?resolve_cls_hier(n):ClsAccess{};
+            auto* s=member?field.field_sig:resolve_ref(n).sig;
+            if (!integral(s) || s->forced || s->dir || s->nba || s->node->get_field_bool("VpiConstantVariable") ||
+                (member && (!field.ok || field.is_slice || field.expr.empty())))
+                return reject("expected mutable signed int target");
+            note_write(s->id);
+            auto i=std::to_string(paths.size());
+            bind+="      auto& _dst"+i+"="+(member?field.expr:rd_raw(s))+";\n";
+            for (size_t j=1;j<paths.size();++j) {
+                auto b=std::to_string(j);
+                edges+="      if (&_dst"+b+"==&_dst"+i+") { _edge("+b+","+i+",0); _edge("+i+","+b+",0); }\n";
+            }
+            publish+="      _dst"+i+"=static_cast<uint32_t>(_v["+i+"]);\n";
+        }
+        struct Term {
+            size_t id=0;
+            int64_t offset=0;
+            std::string capture;
+            std::string delta() const {return capture.empty()?std::to_string(offset)+"LL":capture;}
+            std::string value() const {return "(_v["+std::to_string(id)+"]+"+delta()+")";}
+        };
+        size_t captures=0;
+        auto operand=[&](Node* e,Term& t)->bool {
+            if (!e) return false;
+            if (auto c=interval_bound(e)) {t.offset=*c;return true;}
+            const bool sum=e->object_type()==OT::Operation;
+            if (sum) {
+                auto args=lst(e,"Operands");
+                if (args.size()!=2 || e->get_field_int("VpiOpType")!=V::VpiAddOp) return false;
+                auto c=interval_bound(args[1]);
+                if (!c) return false;
+                t.offset=*c;
+                e=args[0];
+            }
+            auto key=path(e);
+            if (!key.first) return false;
+            auto found=std::find(paths.begin(),paths.end(),key);
+            if (found!=paths.end()) {t.id=size_t(found-paths.begin())+1;return true;}
+            if (sum || e->object_type()!=OT::RefObj) return false;
+            auto* s=resolve_ref(e).sig;
+            if (!integral(s)) return false;
+            t.capture="_input"+std::to_string(++captures);
+            bind+="      const int64_t "+t.capture+"=vsim_sext("+rd(s)+",32);\n";
+            return true;
+        };
+        std::vector<int64_t> upper(paths.size()+1,INT32_MAX),extra(paths.size()+1,0);
+        auto bound=[&](const Term& l,const Term& r,bool strict) {
+            if (l.id && !l.offset && !r.id && r.capture.empty())
+                upper[l.id]=std::min(upper[l.id],r.offset-int64_t(strict));
+            edges+="      _edge("+std::to_string(l.id)+","+std::to_string(r.id)+","+
+                r.delta()+"-"+l.delta()+(strict?"-1LL":"")+");\n";
+        };
+        for (auto* op:lst(block,"Constraint_items")) {
+            auto args=lst(op,"Operands");
+            Term l,r;
+            if (!op || op->object_type()!=OT::Operation || args.size()!=2 ||
+                !operand(args[0],l) || !operand(args[1],r) || (!l.id && !r.id))
+                return reject("unsupported signed operand or predicate without a target");
+            extra[l.id]=std::max(extra[l.id],l.offset);
+            extra[r.id]=std::max(extra[r.id],r.offset);
+            std::string cmp;
+            switch (op->get_field_int("VpiOpType")) {
+                case V::VpiLtOp: bound(l,r,true);cmp="<";break;
+                case V::VpiLeOp: bound(l,r,false);cmp="<=";break;
+                case V::VpiGtOp: bound(r,l,true);cmp=">";break;
+                case V::VpiGeOp: bound(r,l,false);cmp=">=";break;
+                case V::VpiEqOp: bound(l,r,false);bound(r,l,false);cmp="==";break;
+                default:return reject("unsupported relation");
+            }
+            checks+="      if (!("+l.value()+cmp+r.value()+")) return 0ULL;\n";
+        }
+        // Mathematical difference bounds agree with SV addition only when
+        // the original signed operation is known not to wrap.
+        for (size_t i=1;i<upper.size();++i)
+            if (upper[i]+extra[i]>INT32_MAX) return reject("addition may overflow signed int");
+        const auto size=std::to_string(paths.size()+1);
+        return "[&]() -> uint64_t {\n"+bind+"      constexpr size_t _n="+size+";\n"+R"joint(
+      int64_t _d[_n][_n], _v[_n]{};
+      for (size_t i=0;i<_n;++i) for (size_t j=0;j<_n;++j)
+        _d[i][j]=i==j?0:(i==0?2147483648LL:(j==0?2147483647LL:4294967295LL));
+      auto _edge=[&](size_t i,size_t j,int64_t c){if (c<_d[i][j]) _d[i][j]=c;};
+)joint"+edges+R"joint(
+      // Close all difference bounds before each projection. A negative
+      // diagonal means no model. Fixing a value inside a closed projection
+      // leaves a feasible difference system for the remaining variables.
+      for (size_t x=1;x<_n;++x) {
+        for (size_t k=0;k<_n;++k) {
+          for (size_t i=0;i<_n;++i) for (size_t j=0;j<_n;++j)
+            _edge(i,j,_d[i][k]+_d[k][j]);
+          for (size_t i=0;i<_n;++i) if (_d[i][i]<0) return 0ULL;
+        }
+        _v[x]=std::uniform_int_distribution<int64_t>(-_d[0][x],_d[x][0])(vsim_rt::sv_rng());
+        _edge(x,0,_v[x]);
+        _edge(0,x,-_v[x]);
+      }
+)joint"+checks+publish+"      return 1ULL; }()";
+    }
+
     // Validate every selector and bound before emitting any storage change.
     // An empty scalar domain fails. A foreach over zero elements is vacuous.
     std::string scope_random_call(Node* call) {
+        if (call->name()=="vfe.std.joint.1") return joint_draw_call(call);
         auto reject=[&](const std::string& reason) {
             unsupported(call,"RAND_SCOPE: "+reason);
             return std::string("0ULL");

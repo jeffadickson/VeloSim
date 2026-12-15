@@ -1028,3 +1028,14 @@ during generation. The next general step is binding a tuple of
 writable scalar paths and distinguishing each one from captured inputs
 before solving relational constraints. Check t_std_randomize_with
 and the wide cases in t_std_randomize separately.
+
+## QUAL-145, joint operands
+
+One of the previous 23 generation failures required resolving more than
+one target, mixed local and instance storage and a captured caller limit.
+t_std_randomize_with now simulates and checks the dynamic array member
+too. 22 generation failures remain in the same group. Examples include
+t_std_randomize_static_member (conditional bounds via a queue element)
+and t_randomize_member_select (receiver and inline constraint interaction).
+Both require preserving selection context across scope boundaries. Neither
+is covered by the scalar relation solver.

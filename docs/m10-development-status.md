@@ -1,5 +1,22 @@
 # M10 checkpoint
 
+## Joint signed relations, December 15 UTC
+
+Pair the commit adding joint-constraints.json with frontend a7fbbe7.
+joint226run gained t_std_randomize_with over member224run. 19/41
+simulated with no losses. No full-gate credit. BC remains the last
+reconciled checkpoint (1084 framework successes, 1026 simulated).
+In Ubuntu-24.04 /tmp/m10dev1212 verify python2238bd, diag162/bc-bd.json
+and build225/ct.exit. The original BE wait command has an unmatched
+quote. build225/waiting_checked holds the corrected fallback PID which
+waits for the old launcher to exit. Check python2238be and bd-be.json
+before any subsequent paired Release run (build227 and python2238bf).
+Never overlap gates. Check all 2238 identities and hashes.
+Next trace t_std_randomize_static_member from the foreach index through
+queue element type and static field to both branches of the constraint.
+Keep t_randomize_arraysel_membersel and t_std_randomize_with as controls.
+See VFE-M10-SCOPE-004, VSIM-M10-QUAL-145 and frontend issue 55.
+
 ## Fixed matrix and subobject checks, December 15 UTC
 
 Use the commit adding member-constraints.json with frontend aa8af25.

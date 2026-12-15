@@ -957,3 +957,24 @@ With no variables to change, evaluate the predicate against the existing
 element. The negative membership case must return failure and preserve
 the value. This matches the frozen predicate observed in Verilator 5.050
 for the explicit handle case.
+
+## Joint signed scope draws (QUAL-145)
+
+The three elaborators retain vfe.std.joint.1 as a method with the first
+target in Prefix, remaining ordered targets in Tf_call_args and ordinary
+relations under With. Resolve paths by declaration and member names.
+Capture caller values once and bind destination references before solving.
+Different roots can reach the same field. Equal addresses add equality
+in both directions. Duplicate syntactic paths are rejected earlier.
+
+For up to eight signed 32-bit targets, each relation contributes bounds
+on x minus y. Index zero denotes a fixed zero. Initialize with finite
+int bounds, close via Floyd-Warshall and reject negative diagonal entries.
+For integral difference constraints every integer in a closed projection
+has an extension. Draw from that interval with the existing scope RNG,
+fix the chosen coordinate and close again. Check the original relations
+on the complete tuple before writing any destination. The generated
+matrix uses at most 81 signed 64-bit entries on the stack. No new solver
+dependency. Preserve the existing interval and selected-array paths.
+This projection order does not establish a uniform distribution over
+models. Direct upper bounds must exclude signed overflow in x + literal.

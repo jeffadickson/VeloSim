@@ -189,6 +189,65 @@ initial ok=r.randomize(child) with {child.d[1] inside {[2:6]};}; endmodule")
   endif()
 endforeach()
 
+# VSIM-M10-QUAL-145. The finite oracle counts models independently
+# of the generator. Distinct handles can alias one field at runtime.
+file(WRITE "${root}/joint.sv" [=[
+class Pair;
+  int x,y;
+endclass
+module t;
+  Pair p,q;
+  int a,b,lo,hi,i,j,solutions,ok,checked;
+  initial begin
+    p=new;
+    q=p;
+    checked=0;
+    // Independent finite oracle. All possible solutions are contained
+    // in the enumerated domain because 0<=lo and b<=4.
+    for(lo=0;lo<=5;lo++) for(hi=0;hi<=6;hi++) begin
+      solutions=0;
+      for(i=0;i<=4;i++) for(j=0;j<=4;j++)
+        if (i>lo && i<hi && j>i && j<=4) solutions++;
+      repeat(8) begin
+        a=77; b=88;
+        ok=std::randomize(a,b) with { a>lo; a<hi; b>a; b<=4; };
+        if (ok!=(solutions!=0)) $stop;
+        if (ok) begin
+          if (!(a>lo && a<hi && b>a && b<=4)) $stop;
+        end else if (a!=77 || b!=88) $stop;
+        checked++;
+      end
+    end
+    if (checked!=336) $stop;
+    p.x=44; p.y=55;
+    if(std::randomize(p.x,q.x) with { p.x<q.x; }) $stop;
+    if(p.x!=44 || p.y!=55) $stop;
+    if(!std::randomize(p.x,q.x) with { p.x==9; q.x==9; }) $stop;
+    if(p.x!=9 || p.y!=55) $stop;
+    if(std::randomize(p.x,p.y) with { p.x<p.y; p.y<=p.x; }) $stop;
+    if(p.x!=9 || p.y!=55) $stop;
+    repeat(32) begin
+      if(!std::randomize(a,p.x,p.y) with { 1<a; a<8; p.x==a+1; p.y>p.x; p.y<a+4; }) $stop;
+      if(!(1<a && a<8 && p.x==a+1 && p.y>p.x && p.y<a+4)) $stop;
+    end
+    if(!std::randomize(a,b) with { a<0; b==a; }) $stop;
+    if (a>=0 || b!=a) $stop;
+    $display("joint checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/joint"
+  "${root}/joint.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "joint build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/joint/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "joint checked\n")
+  message(FATAL_ERROR "joint trace ${rc} [${out}]")
+endif()
+
 function(reject name expression pattern)
   file(WRITE "${root}/${name}.sv" "module t; int x,y; const int k=3; int q[$]; bit [7:0] d[];
 initial if (${expression}) $stop; endmodule\n")
@@ -198,6 +257,9 @@ initial if (${expression}) $stop; endmodule\n")
     message(FATAL_ERROR "missing rejection ${name} [${rc}] ${err}")
   endif()
 endfunction()
+reject(duplicate "std::randomize(x,x) with { x>1; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
+reject(wrap "std::randomize(x,y) with { x==y+1; }" "RAND_JOINT: addition may overflow")
+reject(product "std::randomize(x,y) with { x==y*2; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(mismatched_element "std::randomize(q[0]) with { q[1] inside {[1:3]}; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(sliced "std::randomize(d[0][1:0]) with { d[0][1:0] inside {[1:3]}; }" "VFE_UNSUPPORTED_SCOPE_RANDOMIZE")
 reject(overspecified "std::randomize(d[0][1]) with { d[0][1] inside {[0:1]}; }" "RAND_SCOPE")

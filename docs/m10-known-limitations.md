@@ -649,3 +649,13 @@ supported integral fixed members. Regenerate older serialized input to
 retain the original axes. Partial subarrays, arbitrary indexed receiver
 chains, four-state draws, mixed joint solving and general recursive
 class randomization remain outside the demonstrated subset.
+
+## Joint signed draws (QUAL-145)
+
+Only single-thread two-state compatibility mode has this lowering.
+The bounded relational path excludes nonlinear arithmetic, unresolved
+overflow, unsigned and wide tuples, indexed tuple destinations and
+conditional clauses. The supported RHS addition is target plus a
+nonnegative decimal literal. No statistical distribution claim. Three
+ports share packed graph fixtures, with simulation via C++ only. See
+frontend issue 55 for remaining parity gaps.

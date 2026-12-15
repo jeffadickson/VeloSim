@@ -2492,3 +2492,23 @@ mutations deliberately accepted invalid columns or unsatisfied object
 predicates. Both stopped. A separate six-coordinate lexical array probe
 matched Icarus 12.0. Icarus rejected the constrained grid syntax.
 Verilator 5.050 reached finish on the unchanged upstream example.
+
+## VSIM-M10-QUAL-145, December 15 UTC
+
+[Joint scope evidence](../verification/m10/joint-constraints.json)
+pairs this change with frontend a7fbbe7. Reuse the QUAL-141 inventory
+and adapter, two workers, then velosim_reach.py on the gain. All 41
+driver hashes matched QUAL-144. 19 simulated and 22 failed generation.
+All six result guards and five multiline entries ran once with matching
+output. Verilator 5.050 also reached finish on t_std_randomize_with.
+No focused or replay result adds full-gate credit.
+
+Run ctest --test-dir "$build" -R compiler_scope_constraints --output-on-failure
+after checking the paired build directory exists. joint.sv enumerates
+witnesses for 42 domains and compares 336 solver outcomes. Repeat
+the test with address-equality edges removed from the generated header,
+then separately omit the second destination store. Rebuild each Vt__main.cpp
+with clang++-19 -std=c++20 -O0 -pthread and the original include directory.
+The mutants stopped at lines 29 and 22. See the JSON for coverage by
+file and frontend M10-qualification.md for graph tests. Both StrictDoc
+documents exported with 0.33.1.
