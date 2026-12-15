@@ -1,5 +1,25 @@
 # Continue M10
 
+## Scope calls, December 15 UTC
+
+BC reconciled in 63460ee. The next pair is the commit introducing
+scope-constraints.json and frontend 02f4422. First check Ubuntu-24.04
+/tmp/m10dev1212/build221 for v.sha, f.sha, build.log, ct.log and ct.exit.
+The BD launcher checks the BC ledger against diag162/bb-bc.json and
+requires clean CTest before starting python2238bd. Inspect waiting,
+started, campaign.log, exit and diag162/bc-bd.json before any new run.
+Never overlap gates or reuse a ledger. Require all 2238 IDs and hashes.
+
+Compare with scope220run, 16/41 simulated including five new successes.
+See verification/m10/scope-constraints.json for all names and diagnostics.
+Check any four-state rejections independently. The missing lowering probe
+must never reach simulation. Review t_std_randomize_with and
+t_randomize_arraysel_membersel against passing t_std_randomize_queue.
+Trace selected writable storage from CST through UHDM and reject aliases
+before joint publication. Check t_constraint_inside_typedef_array for
+member sources and t_constraint_implication_set for lost predicates.
+Maintain parity tracking through frontend issue 55.
+
 ## Caller inputs, December 15 UTC
 
 BA reconciled in ffdd12a. BB uses 9d3c8a7 and a5c2365 after 54/54

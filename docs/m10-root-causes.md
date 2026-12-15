@@ -991,3 +991,20 @@ causes. No retry or additive gate credit.
 
 Ten prior simulations were retained. The 29 are a diagnostic group,
 not evidence of a single cause. See caller-constraints.json.
+
+## Scope calls in the 41-driver group, December 15 UTC
+
+Counts below partition the 25 remaining generation failures by observed
+diagnostic combination. They describe the first visible obstacles.
+
+| Shape | Drivers | Example | Dependency and next step | Complexity |
+|---|---:|---|---|---|
+| Inline object constraints only | 19 | t_randomize_member_select | Bind member paths and captured values to typed storage | High |
+| Scope target only | 4 | t_std_randomize_with | Extend target representation to checked selections and joint updates | High |
+| Both families | 1 | t_randomize_arraysel_membersel | Share selection and alias checks across object and scope calls | High |
+| Opaque implication | 1 | t_constraint_implication_set | Preserve the predicate tree before solving | Medium |
+
+Compare against t_randomize_inside_cond, t_randomize_std_inside_queue and
+t_std_randomize_queue for simple declarations, runtime membership and
+foreach. All five gains and the 11 controls have focused execution
+evidence in scope-constraints.json. No credit inferred for the full gate.

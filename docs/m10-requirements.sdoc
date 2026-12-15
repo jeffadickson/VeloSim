@@ -1876,3 +1876,31 @@ Publish no candidate and call no post hook on failure. Trace
 native/compiler/cpp_codegen_random.inc and cpp_codegen_sequence_random.inc
 to tests/native/caller_constraints.cmake and verification/m10/caller-constraints.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-141
+STATUS: Draft
+TITLE: Constrain scope variables and preserve sequence source state
+STATEMENT: >>>
+In single-thread two-state compatibility mode, sample supported explicit
+std::randomize targets from the intersection of all hard predicates.
+Check candidate values before publishing. Return failure without changing
+the target when no solution exists. Preserve array length and source
+contents. Treat empty foreach as vacuous. Distinguish empty membership
+from unconstrained draws. Trace cpp_codegen_scope_random.inc and
+cpp_codegen_random.inc to tests/native/scope_constraints.cmake and
+verification/m10/scope-constraints.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-142
+STATUS: Draft
+TITLE: Reject unimplemented four-state expression lowering
+STATEMENT: >>>
+The four-state expression and operator dispatchers shall reject missing
+lowerings with a located diagnostic before model publication. In particular,
+an unsupported randomization call must not return a fabricated X that
+bypasses a conditional stop. Preserve valid X and Z data. Trace
+native/compiler/cpp_codegen_4state.inc to tests/native/scope_constraints.cmake,
+compiler_countbits_four, compiler_waveforge and verification/m10/scope-constraints.json.
+<<<

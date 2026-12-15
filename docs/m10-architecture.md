@@ -905,3 +905,23 @@ candidate with class and inline constraints before any draw. Multiple
 equalities to the same field must agree. Recheck the candidate before
 publishing. This extends the existing sampler and uses the existing
 UHDM declaration link without adding a solver or runtime allocation.
+
+## Scope randomization and four-state diagnostics, December 15 UTC
+
+The C++ elaborator marks an explicit std::randomize call with
+`vfe.std.randomize.1`. Its Prefix points to the writable declaration.
+Each selector in With must resolve to that same declaration. Ordinary
+sequence membership retains VpiInsideOp so an independent read-only scan
+can check a generated value. Name similarity never grants write access.
+
+In cpp_codegen_scope_random.inc the scope path shares typed comparisons
+and interval algebra with object randomization. It uses the runtime RNG
+without class callbacks. For a dynamic set, filter and deduplicate the
+source, sample the intersection and rescan the source before committing.
+For foreach, draw into a copy and publish once. Zero iterations succeed
+even for an impossible element predicate. An empty scalar set fails.
+
+The four-state emitter rejects missing expression and operator lowerings
+before publishing a model. A fabricated X here could hide a conditional
+stop because an unknown condition does not enter the true arm. Valid
+four-state values still propagate through supported operations.

@@ -3086,6 +3086,7 @@ protected:
 #include "cpp_codegen_random.inc"
 
     std::string gen_method_call_expr(Node* n) {
+        if (n->name()=="vfe.std.randomize.1") return scope_random_call(n);
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
         auto args = lst(n, "Tf_call_args");
@@ -3488,6 +3489,7 @@ protected:
                 return {f->rw, f->rsgn};
             }
             case OT::MethodFuncCall: {
+                if (n->name()=="vfe.std.randomize.1") return {32,true};
                 Node* pfx = ref1(n, "Prefix");
                 if (Fn* sf = resolve_scope_fn(n)) return {sf->rw, sf->rsgn};
                 if (Cls* pc = infer_cls(pfx)) {
@@ -3566,6 +3568,7 @@ protected:
             case V::VpiNeqOp:
             case V::VpiCaseEqOp:
             case V::VpiCaseNeqOp:
+            case V::VpiInsideOp:
             case V::VpiWildEqOp:
             case V::VpiWildNeqOp:
             case V::VpiGtOp:
@@ -4292,7 +4295,7 @@ protected:
     // interface or generate scope; returns the Fn registered in that scope (Phase 1d hierarchical calls).
     Fn* resolve_scope_fn(Node* call) {
         // A hierarchical user function must not swallow a constrained call.
-        if (call->name() == "randomize" && ref1(call, "With")) return nullptr;
+        if (call->name()=="vfe.std.randomize.1" || (call->name() == "randomize" && ref1(call, "With"))) return nullptr;
         Node* pfx = ref1(call, "Prefix");
         if (!pfx) return nullptr;
         std::vector<std::string> names;
@@ -5088,6 +5091,8 @@ protected:
         int64_t t = n->get_field_int("VpiOpType");
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
         switch (t) {
+            case V::VpiInsideOp:
+                return sequence_membership(n,op(0),op(1));
             case V::VpiNotOp: {
                 SW a = self(op(0));
                 return "static_cast<uint64_t>(!" + nz(gen(op(0), a.w, false), a.w) + ")";

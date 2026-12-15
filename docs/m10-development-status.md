@@ -1,5 +1,15 @@
 # M10 checkpoint
 
+## Scope randomization, December 15 UTC
+
+BC remains the latest reconciled gate. With frontend 02f4422, the
+focused group advanced from 11 to 16 simulated successes out of 41
+with no losses. Twenty-five drivers still fail generation. A four-state
+false success now fails explicitly before publication. See
+[the focused evidence](../verification/m10/scope-constraints.json).
+Release CTest and full BD comparison are pending for this change.
+C# and Rust parity is open in frontend issue 55.
+
 ## Gate BC, December 15 UTC
 
 [BB to BC](../verification/m10/gate-bc.json) matched all 2,238 pinned

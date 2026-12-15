@@ -2446,3 +2446,26 @@ Replacing the captured x candidate with zero triggered line 28.
 For driver replay select the 41 IDs in enum-constraints.json groups[0].
 Use a fresh v5.050 adapter with --velosim -j 1 and compare all ID hashes.
 Keep the separate reach replay and reference run outside the gate.
+
+## VSIM-M10-QUAL-141 and 142, December 15 UTC
+
+Pair the compiler with frontend 02f4422. See
+[scope evidence](../verification/m10/scope-constraints.json) for hashes,
+commands, all 41 outcomes, reference runs and guard counters. Run CTest
+with `-R 'compiler_(scope_constraints|caller_constraints|enum_constraints|sized_constraints|countbits_four|waveforge)|four_state_truth_table'`
+on a configured build. For focused driver replay use the IDs in
+enum-constraints.json groups[0].drivers with the v5.050 adapter.
+
+All 11 controls survived and five more simulations succeeded. The five
+also reached finish under Verilator 5.050 with Z3 4.8.12. Verilator
+reported UNSATCONSTR on lines 15 and 21 of t_randomize_inside_cond.
+The VeloSim counters show both expected paths ran once. Five multiline
+queue conditions needed direct line inspection. Unmatched automatic
+counts remain null. No claim of matching RNG streams or diagnostics.
+
+The directed test killed two generated-model mutations, missing queue
+publication and success for an empty set. An unsupported four-state call
+previously exited 0 with x still zero despite requiring x equal to two.
+It now fails generation with a location and no header. Coverage on the
+new emitter was 93.75% lines and 63.44% branches across 76 profiles.
+These are focused observations only.

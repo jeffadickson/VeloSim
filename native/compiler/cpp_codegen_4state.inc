@@ -210,11 +210,19 @@ private:
         return LT(1) + "::allx()";
     }
 
+    // An unknown SV value is valid data. A missing lowering is a compiler
+    // error, since substituting X can bypass a failure branch. Keep a
+    // well-typed expression only to continue collecting diagnostics.
+    std::string reject_value4(Node* n, SW sw, const std::string& reason) {
+        unsupported(n,"four-state "+reason);
+        return LT(sw.w)+"::allx()";
+    }
+
     std::string gen_self4(Node* n, SW sw) {
         switch (n->object_type()) {
             case OT::Constant: {
                 ConstVal cv = parse_const(n);
-                if (!cv.ok) return LT(sw.w) + "::allx()";
+                if (!cv.ok) return reject_value4(n,sw,"unparsed constant");
                 return const_expr4(cv, sw.w, false);
             }
             case OT::RefObj: {
@@ -224,11 +232,11 @@ private:
                     ConstVal cv = parse_const(r.param);
                     if (cv.ok) return const_expr4(cv, sw.w, false);
                 }
-                return LT(sw.w) + "::allx()";
+                return reject_value4(n,sw,"unresolved reference "+n->name());
             }
             case OT::HierPath: {
                 Slice s = resolve_hier(n);
-                if (!s.ok) return LT(sw.w) + "::allx()";
+                if (!s.ok) return reject_value4(n,sw,"unresolved hierarchy "+n->name());
                 return slice_read4(s.sig->cpp, s.w, "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")");
             }
             case OT::BitSelect: {
@@ -259,13 +267,15 @@ private:
             }
             case OT::FuncCall: {
                 Fn* f = resolve_fn(n);
-                if (!f) return LT(sw.w) + "::allx()";
-                gen_fn4(f);
+                if (!f) return reject_value4(n,sw,"unresolved function "+n->name());
                 auto args = lst(n, "Tf_call_args");
+                if (args.size()!=f->params.size())
+                    return reject_value4(n,sw,"function argument count "+n->name());
+                gen_fn4(f);
                 std::string call = f->cpp + "(";
                 for (size_t i = 0; i < f->params.size(); ++i) {
                     if (i) call += ", ";
-                    if (i >= args.size()) { call += LT(f->params[i]->w) + "::allx()"; continue; }
+                    if (!args[i]) return reject_value4(n,sw,"missing function argument");
                     SW a = self(args[i]);
                     uint32_t W = std::max(a.w, f->params[i]->w);
                     call += fit4(gen4(args[i], W, a.s), W, false, f->params[i]->w);
@@ -296,8 +306,11 @@ private:
             }
             case OT::Operation:
                 return gen_op_self4(n, sw);
+            case OT::MethodFuncCall:
+                return reject_value4(n,sw,n->name()=="vfe.std.randomize.1"
+                    ? "std::randomize" : "method "+n->name());
             default:
-                return LT(sw.w) + "::allx()";
+                return reject_value4(n,sw,"expression "+std::string(n->class_name()));
         }
     }
 
@@ -367,7 +380,7 @@ private:
             case V::VpiMultiConcatOp: {
                 ConstVal c = parse_const(op(0));
                 uint32_t bw = self_concat_w(op(1));
-                if (!c.ok || bw == 0) return LT(sw.w) + "::allx()";
+                if (!c.ok || bw == 0) return reject_value4(n,sw,"invalid replication");
                 const uint64_t total = c.v() * bw;
                 return "vsim_rt::lv_rep<" + std::to_string(total == 0 ? 1 : total) + ">(" + gen4(op(1), bw, false) + ", " + std::to_string(c.v()) + "ULL)";
             }
@@ -378,7 +391,7 @@ private:
                 return gen4(op(0), a.w, a.s);
             }
             default:
-                return LT(sw.w) + "::allx()";
+                return reject_value4(n,sw,"operator "+std::to_string(t));
         }
     }
 
@@ -654,9 +667,13 @@ private:
             case OT::Assignment:
                 gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
+            case OT::MethodTaskCall:
+                unsupported(s,s->name()=="vfe.std.randomize.1" ? "four-state std::randomize" :
+                            "four-state method task "+s->name());
+                return;
             case OT::TaskCall: {
                 Fn* f = resolve_fn(s);
-                if (!f) return;
+                if (!f) { unsupported(s,"four-state unresolved task "+s->name()); return; }
                 const auto args = lst(s, "Tf_call_args");
                 // Copy inputs before running the body. A task may modify
                 // the signal that supplied its argument.

@@ -226,10 +226,13 @@
     // Map a sized comparison back into the field's native integer domain.
     // Signed negative values form a second monotone segment when an
     // unsigned operand forces zero extension of both operands.
-    static bool sized_comparison(Node* rhs, int64_t op, Sig* field, RandDomain& domain, Domains& domains) {
+    // The same typed comparison applies to object fields, scope variables
+    // and sequence elements. Keep the candidate independent of storage.
+    static bool sized_comparison(Node* rhs, int64_t op, uint32_t field_width, const std::string& candidate,
+                                 RandDomain& domain, Domains& domains) {
         if (!rhs || rhs->object_type()!=OT::Constant) return false;
         const auto width = rhs->get_field_int("VpiSize");
-        if (width<1 || width>32 || !field->w || field->w>32) return false;
+        if (width<1 || width>32 || !field_width || field_width>32) return false;
         const auto text = rhs->get_field_string("VpiValue");
         const bool sign = text.starts_with("INT:");
         if (!sign && !text.starts_with("UINT:")) return false;
@@ -238,7 +241,7 @@
         const auto result = std::from_chars(text.data()+(sign ? 4 : 5),end,bits);
         if (result.ec!=std::errc{} || result.ptr!=end || bits>maskv(width)) return false;
         const bool signed_compare = sign && domain.signed_field;
-        const int64_t span = int64_t{1} << field->w;
+        const int64_t span = int64_t{1} << field_width;
         const int64_t bound = signed_compare && (bits & (uint64_t{1} << (width-1)))
             ? static_cast<int64_t>(bits)-(int64_t{1} << width) : static_cast<int64_t>(bits);
         std::string cmp;
@@ -269,8 +272,8 @@
 
         // Independently evaluate the original relation on the candidate's
         // stored bits before publishing any field, including frozen fields.
-        const auto raw = "(static_cast<uint64_t>(_next_"+field->cpp+") & "+lit(maskv(field->w))+")";
-        const auto value = signed_compare ? "vsim_sext("+raw+","+std::to_string(field->w)+")"
+        const auto raw = "(static_cast<uint64_t>("+candidate+") & "+lit(maskv(field_width))+")";
+        const auto value = signed_compare ? "vsim_sext("+raw+","+std::to_string(field_width)+")"
                                           : "static_cast<int64_t>("+raw+")";
         domains.literal_checks += "      if (!("+value+" "+cmp+" "+std::to_string(bound)+"LL)) return false;\n";
         return true;
@@ -318,6 +321,8 @@
         d.comparisons.push_back(std::string(op==V::VpiEqOp ? "==" : "!=")+std::to_string(*value)+"LL");
         return true;
     }
+
+#include "cpp_codegen_scope_random.inc"
 
     // Resolve the caller before switching to the receiver. Only pass
     // copied input bits across the virtual method boundary. Do not cache
@@ -402,7 +407,7 @@
                 }
                 if (!inside && (labels || attrs[0]->name()=="vfe.hard_intervals.4")) {
                     if (operands.size()!=2 || !sized_comparison(operands[1],op->get_field_int("VpiOpType"),
-                                                               field,*target,domains)) return false;
+                                                               field->w,"_next_"+field->cpp,*target,domains)) return false;
                     continue;
                 }
             } else if ((labels || attrs[0]->name()=="vfe.hard_intervals.3" || attrs[0]->name()=="vfe.hard_intervals.4") &&

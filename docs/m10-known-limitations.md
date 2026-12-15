@@ -619,3 +619,15 @@ state, implicit capture, selectors, inequalities, local:: on the left,
 or a solve combining captures and array domains. C# and Rust still need
 [issue 54](https://github.com/jeffadickson/velosim-frontend/issues/54).
 The supported path requires single-thread two-state compatibility mode.
+
+## Scope calls, December 15 UTC
+
+Explicit std::randomize is limited to a single simple mutable 1–32 bit
+integral variable or an unbounded queue or dynamic array of such elements
+in single-thread two-state compatibility mode. No size changes, general
+joint solving, process RNG isolation, arbitrary lvalues or four-state
+support are established. Dynamic membership requires equal element and
+target widths. Unsupported four-state expressions can now surface as
+compilation errors where an earlier build emitted X. This is an intentional
+qualification change. [Frontend issue 55](https://github.com/jeffadickson/velosim-frontend/issues/55)
+tracks C# and Rust parity.
