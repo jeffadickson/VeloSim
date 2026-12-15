@@ -1,5 +1,13 @@
 # M10 checkpoint
 
+## Sized literals, December 15 UTC
+
+The [41-driver focused run](../verification/m10/sized-constraints.json)
+on 2fcafb7 preserved eight passing controls and gained one simulation.
+AY remains the last reconciled full result. AZ started after 51/51
+CTests on the preceding shape checkpoint. BA will include typed
+constraints, iterator binding and structural profiling.
+
 ## Gate AY and structural grouping, December 15 UTC
 
 [AX to AY](../verification/m10/gate-ay.json) matched all 2,238 v5.050

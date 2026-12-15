@@ -591,3 +591,11 @@ profile contains aggregate syntax and graph features, without source
 correspondence or execution frequency. The AX replay left ten generation
 inputs unobserved because file reads failed. Another 208 IDs had no
 generation command to replay. Keep all 2,238 IDs in the denominator.
+
+## Typed hard scalar literals
+
+Known 1 to 32 bit sized right operands in supported scalar comparisons
+are covered in two-state object randomization. This does not add sized
+range endpoints, symbolic operands, arithmetic constraint expressions,
+general std::randomize, or four-state solving. Re-elaborate older inputs.
+C# and Rust parity remains open in issue 52.

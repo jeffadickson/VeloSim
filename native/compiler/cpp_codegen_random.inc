@@ -223,6 +223,59 @@
         if (a) commit += "      if ("+enabled+") "+name+" = std::move("+temp+");\n";
     }
 
+    // Map a sized comparison back into the field's native integer domain.
+    // Signed negative values form a second monotone segment when an
+    // unsigned operand forces zero extension of both operands.
+    static bool sized_comparison(Node* rhs, int64_t op, Sig* field, RandDomain& domain, Domains& domains) {
+        if (!rhs || rhs->object_type()!=OT::Constant) return false;
+        const auto width = rhs->get_field_int("VpiSize");
+        if (width<1 || width>32 || !field->w || field->w>32) return false;
+        const auto text = rhs->get_field_string("VpiValue");
+        const bool sign = text.starts_with("INT:");
+        if (!sign && !text.starts_with("UINT:")) return false;
+        const auto end = text.data()+text.size();
+        uint64_t bits=0;
+        const auto result = std::from_chars(text.data()+(sign ? 4 : 5),end,bits);
+        if (result.ec!=std::errc{} || result.ptr!=end || bits>maskv(width)) return false;
+        const bool signed_compare = sign && domain.signed_field;
+        const int64_t span = int64_t{1} << field->w;
+        const int64_t bound = signed_compare && (bits & (uint64_t{1} << (width-1)))
+            ? static_cast<int64_t>(bits)-(int64_t{1} << width) : static_cast<int64_t>(bits);
+        std::string cmp;
+        switch (op) {
+            case V::VpiEqOp: cmp="=="; break;
+            case V::VpiNeqOp: cmp="!="; break;
+            case V::VpiLtOp: cmp="<"; break;
+            case V::VpiLeOp: cmp="<="; break;
+            case V::VpiGtOp: cmp=">"; break;
+            case V::VpiGeOp: cmp=">="; break;
+            default: return false;
+        }
+        RandSet ranges;
+        auto segment = [&](int64_t lo,int64_t hi,int64_t bias) {
+            const auto pivot = bound-bias;
+            if (cmp=="!=") {
+                if (lo<pivot) ranges.emplace_back(lo,std::min(hi,pivot-1));
+                if (hi>pivot) ranges.emplace_back(std::max(lo,pivot+1),hi);
+                return;
+            }
+            if (cmp==">" || cmp==">=" || cmp=="==") lo=std::max(lo,pivot+(cmp==">"));
+            if (cmp=="<" || cmp=="<=" || cmp=="==") hi=std::min(hi,pivot-(cmp=="<"));
+            if (lo<=hi) ranges.emplace_back(lo,hi);
+        };
+        if (domain.signed_field) segment(-span/2,-1,signed_compare ? 0 : span);
+        segment(0,(domain.signed_field ? span/2 : span)-1,0);
+        domain.memberships.push_back(std::move(ranges));
+
+        // Independently evaluate the original relation on the candidate's
+        // stored bits before publishing any field, including frozen fields.
+        const auto raw = "(static_cast<uint64_t>(_next_"+field->cpp+") & "+lit(maskv(field->w))+")";
+        const auto value = signed_compare ? "vsim_sext("+raw+","+std::to_string(field->w)+")"
+                                          : "static_cast<int64_t>("+raw+")";
+        domains.literal_checks += "      if (!("+value+" "+cmp+" "+std::to_string(bound)+"LL)) return false;\n";
+        return true;
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
@@ -233,7 +286,8 @@
         }
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
-                                  attrs[0]->name() != "vfe.hard_intervals.3") ||
+                                  attrs[0]->name() != "vfe.hard_intervals.3" &&
+                                  attrs[0]->name() != "vfe.hard_intervals.4") ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
         for (auto* op : lst(block, "Constraint_items")) {
             if (op->object_type() != OT::Operation) return false;
@@ -247,7 +301,12 @@
                 if (!field) return false;
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
-            } else if (attrs[0]->name()=="vfe.hard_intervals.3" &&
+                if (!inside && attrs[0]->name()=="vfe.hard_intervals.4") {
+                    if (operands.size()!=2 || !sized_comparison(operands[1],op->get_field_int("VpiOpType"),
+                                                               field,*target,domains)) return false;
+                    continue;
+                }
+            } else if ((attrs[0]->name()=="vfe.hard_intervals.3" || attrs[0]->name()=="vfe.hard_intervals.4") &&
                        operands[0]->object_type()==OT::SysFuncCall &&
                        array_term(op, scope, dynamic, domains, target, hex_width)) {
                 domains.array_terms = true;
@@ -454,7 +513,7 @@
                     sequence_code(a, it->second, check, sample, verify, commit);
                 else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
                     wide_sequence_code(a, wide->second, check, sample, verify, commit);
-        return check + sample + conditional_sample + verify + commit + "      return true;\n";
+        return check + sample + conditional_sample + verify + domains.literal_checks + commit + "      return true;\n";
     }
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {

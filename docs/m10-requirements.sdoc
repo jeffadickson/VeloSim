@@ -1803,3 +1803,17 @@ shadowing and empty rows. Trace main.cpp, lowering_profile.hpp,
 Lowering.cs, LoweringTests.cs and nested_sequences.cmake to
 verification/m10/lowering-ax.json and iterator-owners.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-136
+STATUS: Draft
+TITLE: Solve and verify sized scalar predicates in object randomization
+STATEMENT: >>>
+In two-state compatibility mode, intersect hard scalar field and
+inline constraints in the declared field domain. Apply signed comparison
+only for two signed operands. Preserve disabled fields, reject empty
+intersections, verify the relation on candidate bits before publishing
+and dispatch hooks through the dynamic class. Trace VFE-M10-INTERVAL-004
+and cpp_codegen_random.inc sized_comparison to sized_constraints.cmake
+and verification/m10/sized-constraints.json.
+<<<

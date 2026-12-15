@@ -1,5 +1,18 @@
 # Continue M10
 
+## Sized scalar constraints, December 15 UTC
+
+AZ passed 51/51 CTests and started python2238az at 15:44 UTC. Check
+build203 and diag162/ay-az.json as below. BA pairs the typed literal
+backend with frontend 2fcafb7. Check build209 build.log, ct.log and
+ct.exit. Only stage python2238ba after AZ has finished and the AY to AZ
+comparison matches 2,238 IDs. Check t_randomize_prepost_with_baseref
+against typed208run and sized-constraints.json. Never overlap full runs.
+[Issue 52](https://github.com/jeffadickson/velosim-frontend/issues/52)
+tracks C# and Rust. Next trace named constants, enum ownership and
+call-site capture using t_randomize_prepost, t_constraint_implication_set
+and t_randomize_local_paramed. Preserve the eight passing controls.
+
 ## After AY, December 15 UTC
 
 Reconciled AY. Check Ubuntu-24.04 /tmp/m10dev1212/build203 ct.exit

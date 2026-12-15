@@ -67,6 +67,7 @@
         bool shared = false;
     };
     struct Domains {
+        std::string literal_checks; // Postconditions for width-aware scalar relations.
         Sig* distributed = nullptr;
         Sig* dist_guard = nullptr;
         std::vector<Sig*> foreach_gates; // Stable one-bit fields, all required.

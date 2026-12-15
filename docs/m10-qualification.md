@@ -2358,3 +2358,27 @@ Added checks for those behaviors. The post-change Ubuntu .NET run
 passed 64/64. Coverlet Lowering 100% lines and branches, Groups 90.9%
 and 92.85%, Run 65.3% and 47.82%. Live process paths still need
 stronger unit coverage. No post-change mutation score is claimed.
+
+## VSIM-M10-QUAL-136 • sized scalar constraints
+
+The 3b0e37a frontend rejected both sized calls at lines 73 and 83 in
+t_randomize_prepost_with_baseref. Pair the new backend with 2fcafb7.
+Ubuntu clang++-19 instrumented O0 typed208 passed sized_constraints.cmake
+using cmake -DCC_MODEL="$PWD/velosim_cc" -DOUT="$PWD/fork" -DEXT= -P
+"$src/tests/native/sized_constraints.cmake". Checks cover 16 frozen
+field patterns times six relations, a 32-bit unsigned endpoint, signed
+extension, literal truncation, unsatisfiable intersection, dynamic hooks
+and 128 seeded draws across two disjoint ranges. In an isolated generated
+copy change (-1LL, -1LL)(_rng) to (0LL, 0LL)(_rng) and rebuild with
+clang++-19 -std=c++20 -O0 -pthread Vt__main.cpp -o altered. It stopped
+at sized.sv line 19 (exit 1). StrictDoc export passed.
+
+The 41 IDs in sized-constraints.json comprise the 33 AX logs containing
+VFE_UNSUPPORTED_INLINE_CONSTRAINT plus eight passing object controls.
+Run python3 -u velosim_driver.py --velosim -j 1 with those t/*.py paths.
+9 successes and 32 generation failures. No lost control successes.
+Separate velosim_reach.py replay of t_randomize_prepost_with_baseref
+matched output and executed all 15 generated guard sites. No additional
+full-gate credit. llvm-cov-19 over the probe, directed test and drivers
+reported 63.44% lines and 44.20% branches for cpp_codegen_random.inc,
+25.03% and 13.84% for cpp_codegen_sequence_random.inc.

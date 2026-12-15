@@ -959,3 +959,12 @@ Treat these as different dependency directions.
 These are historical driver outcomes. Group counts alone cannot assign
 the cause of a failure to a syntax node. No driver receives qualification
 credit automatically.
+
+## Inline operand classification
+
+The typed208run cohort preserved eight positive controls and advanced
+one of 33 AX failures. t_constraint_implication_set advanced from a
+sized literal at line 142 to an enum at line 148. t_randomize_prepost
+requires named constant resolution. Distinguish object-visible names
+from local:: captures and from the std::randomize target list. Do not
+replace unknown names with a default or infer local scope from spelling.

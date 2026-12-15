@@ -858,3 +858,19 @@ executed cone. Counts cannot establish reachability or causal links.
 The C# qualification tool joins observations by driver ID with SHA-256
 checks and keeps replays outside the driver output. Multiple events are
 counted once per group per driver. Co-occurrence is a triage hint.
+
+## Sized scalar constraints • VSIM-M10-QUAL-136
+
+Use the existing frontend constant bit parser and RandDomain interval
+intersection. VFE-M10-INTERVAL-004 carries the original sign and masked
+payload. If both operands are signed, decode each in its own width and
+compare the mathematical values. Otherwise zero extend both bit patterns.
+For signed fields in unsigned comparisons, the negative segment has a
+bias of 2^field_width. Split at zero before clipping the intervals.
+Excluding a value can further split each segment. Use int64 for all
+endpoints and ranks including 32-bit unsigned values.
+
+Check the source operator against the candidate bit pattern separately
+from interval membership. Frozen fields retain their value. Existing
+pre/post dispatch and all-field commit rules remain in force. No solver
+dependency or rejection sampling is needed for this comparison family.
