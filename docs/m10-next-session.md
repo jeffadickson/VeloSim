@@ -1,5 +1,15 @@
 # Continue M10
 
+## Shape owners, December 15 UTC
+
+Pair with frontend 07b454c. [Issue 50](https://github.com/jeffadickson/velosim-frontend/issues/50)
+tracks procedural patterns on C# and Rust. Full AY is on the older
+0eba13a/dbfcb01 pair. Check its ledger before launching AZ. Focused
+shape202run gained t_dynarray_unpacked and t_queue_assignment and
+retained t_queue_array. Compare with shape-owners.json. Follow the
+remaining t_constraint_dyn_queue_basic errors through two-index foreach
+and mixed constraint shapes. Keep unsupported inner predicates explicit.
+
 ## AY queue rows, December 15 UTC
 
 AX reconciled. Pair queue rows with frontend dbfcb01. Regenerate UHDM.

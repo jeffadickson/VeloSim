@@ -99,10 +99,18 @@
     }
 
     static bool random_sequence(Node* v, Arr* a) {
-        if (!a || a->static_prop || (a->akind < 0 || a->akind > 3) || !a->axes.empty() ||
+        if (!a || a->static_prop || (a->akind < 0 || a->akind > 3) || a->bounded_queue ||
             a->ew == 0 || (a->ew > 32 && (a->ew <= 64 || a->akind == 3 || (!a->akind && a->lo != 0))) ||
             !v->get_field_bool("VpiIsRandomized")) return false;
         auto leaves = lst(v, "Variables");
+        if (!a->axes.empty()) {
+            // Nested storage is established by registration. Require the same
+            // rank and a scalar leaf before accepting an outer length domain.
+            if (a->axes.size()!=2 || a->ew>32 || (a->akind!=1 && a->akind!=2) ||
+                leaves.size()!=1 || leaves.front()->object_type()!=OT::ArrayVar) return false;
+            auto inner = lst(leaves.front(),"Variables");
+            return inner.size()==1 && integral_leaf(inner.front());
+        }
         if (leaves.size()!=1 || !integral_leaf(leaves.front())) return false;
         // Associative draws preserve every existing key. Do not treat a
         // map as a resizable, zero-based sequence.
@@ -269,6 +277,7 @@
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
+        if (!a->axes.empty() && kind!="vfe.array.size") return false;
         if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
         if (seq.subscript && kind!="vfe.array.each") return false;
         if (kind=="vfe.array.select") {
@@ -760,7 +769,15 @@
         sample += "      const int64_t " + length + " = " + enabled + " ? " + candidate + " : " + size + ";\n"
                   "      decltype(" + a->cpp + ") " + temp + "{};\n"
                   "      if (" + enabled + ") {\n";
-        if (a->akind == 3) {
+        if (!a->axes.empty()) {
+            // Preserve each retained row's independent length. New dynamic
+            // rows are empty, fixed rows have their declared extent. Publish
+            // only after the common size checks and all sibling checks.
+            sample += "        "+temp+" = "+a->cpp+";\n"
+                      "        "+temp+".resize(static_cast<size_t>("+length+"));\n"
+                      "        for (auto& _row : "+temp+") for (auto& _v : _row) _v = _rng() & "+
+                      lit(maskv(a->ew))+";\n";
+        } else if (a->akind == 3) {
             // Copy both keys and fallback. Only mapped values participate
             // in a draw. Empty domains passed preflight only for empty maps.
             sample += "        " + temp + " = " + a->cpp + ";\n";
@@ -770,7 +787,7 @@
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
         const bool search = !s.predicates.empty() && s.reads_value;
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
-        if (a->akind != 3 && !values.empty() && s.occurrences<0) {
+        if (a->axes.empty() && a->akind != 3 && !values.empty() && s.occurrences<0) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = s.index_scale>=0
                 ? "std::uniform_int_distribution<int64_t>(0, _i * "+number(s.index_scale)+")(_rng)"

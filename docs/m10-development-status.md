@@ -1,5 +1,12 @@
 # M10 checkpoint
 
+## Shape integration, December 15 UTC
+
+The focused [70-driver replay](../verification/m10/shape-owners.json)
+on frontend 07b454c produced three successes including two new focused
+gains. See VSIM-M10-QUAL-134. AX remains the last reconciled full run
+at this checkpoint. AY covers the previous pair only.
+
 ## Gate AX, December 15 UTC
 
 [AW to AX](../verification/m10/gate-ax.json) matched all 2,238 v5.050

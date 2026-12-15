@@ -2255,3 +2255,25 @@ one driver failure (t_select_bound4 missing statistics). t_queue_array
 gained, t_queue retained. Separate velosim_reach.py replay in outer199run
 observed all nine generated guards with identical output. No additional
 full gate or semantic qualification credit.
+
+## VSIM-M10-QUAL-134 • shape202
+
+Use frontend 07b454c. Prior build198 rejected the class field and
+dynamic allocation in scope.sv. The first backend prototype still
+failed on singleton assignments with dbfcb01. Ubuntu clang++-19 O0
+instrumented shape202 passed nested_sequences.cmake, including 32
+same-seed draws (2238), frozen rejection, cross-instance indexing,
+negative and descending bounds and rejection of opaque inner constraints.
+Compile the generated scope model after replacing _next_f_data = f_data
+with _next_f_data.clear() using clang++-19 -O0 -std=c++20 -pthread
+Vt__main.cpp -o altered. The separate probe stopped on line 23 (exit 1).
+StrictDoc export passed. See shape-owners.json for llvm-cov-19 on the
+scope probe and CMake script, source hashes and driver outcomes.
+
+Select AX vlt_compile.log files matching the extended regular expression
+`nested sequence|class randomization|unresolved method size|array pattern|sequence comparison`.
+Use the recorded 70 IDs with python3 -u velosim_driver.py --velosim -j 1
+and their original t/*.py paths. 3 successes, 67 generation failures.
+Separate velosim_reach.py replay on each success matched output.
+t_queue_array was already observed in outer199run. The two additional
+successes are focused results only. No semantic qualification credit.

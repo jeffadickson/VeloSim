@@ -160,6 +160,8 @@ module t;
     lanes[2].push_back(9);
     if (lanes[2].size()!=0 || lanes[5].pop_front()!=22) $stop;
     if (lanes[3][0]!=31) $stop;
+    lanes[4][0]=35;
+    if (lanes[4][0]!=3 || lanes[3][0]!=31) $stop;
     $display("row %p",lanes[3]);
     $display("map %p",mapped);
     $finish;
@@ -183,4 +185,88 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${
   "${root}/badrow.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "indexed queue element store" OR EXISTS "${root}/badrow/Vt.h")
   message(FATAL_ERROR "missed unsupported row store ${rc} ${err}")
+endif()
+
+# Cross the same shape through object and module scopes. A new[N]
+# allocation must clear retained rows even when the length is unchanged.
+file(WRITE "${root}/scope.sv" [=[
+class Packet;
+  rand bit [4:0] data[$][$];
+  constraint count { data.size() == 2; }
+  function void fill();
+    data = '{'{31,2},'{4},'{8}};
+  endfunction
+endclass
+module t;
+  Packet a,b;
+  bit [4:0] m[][3:2];
+  bit [4:0] neg[][-2:0];
+  int changed;
+  initial begin
+    a=new; b=new;
+    a.fill();
+    if (a.data.size()!=3 || b.data.size()!=0) $stop;
+    if (a.data[0][1]!=2 || a.data[1].size()!=1) $stop;
+    a.rand_mode(0);
+    if (a.randomize() || a.data.size()!=3 || a.data[0][0]!=31) $stop;
+    a.rand_mode(1);
+    a.srandom(2238);
+    if (!a.randomize()) $stop;
+    if (a.data.size()!=2 || a.data[0].size()!=2 || a.data[1].size()!=1) $stop;
+    if (b.data.size()!=0) $stop;
+    b.fill();
+    b.srandom(2238);
+    if (!b.randomize()) $stop;
+    changed=0;
+    repeat (32) begin
+      if (a.data[0][1]!=b.data[0][1] || a.data[1][0]!=b.data[1][0]) $stop;
+      if (a.data[0][0]!=31) changed=1;
+      if (!a.randomize() || !b.randomize()) $stop;
+    end
+    if (!changed) $stop;
+    b.fill();
+    a.data[b.data[0][1]-2][1]=17;
+    if (a.data[0][1]!=17 || b.data[0][1]!=2) $stop;
+    neg=new[1];
+    neg[0]='{6,7,8};
+    if (neg[0][-2]!=6 || neg[0][-1]!=7 || neg[0][0]!=8) $stop;
+    m=new[1];
+    m[0]='{39,5};
+    if (m[0][3]!=7 || m[0][2]!=5 || m[0][1]!=0) $stop;
+    m[0][2]=21;
+    if (m[0][2]!=21 || m[0][3]!=7) $stop;
+    m=new[1];
+    if (m[0][2]!=0) $stop;
+    $display("shape ok");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/scope"
+  "${root}/scope.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "scope build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/scope/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "shape ok\n")
+  message(FATAL_ERROR "scope trace ${rc} [${out}]")
+endif()
+
+# A nested predicate must never silently become a length-only draw.
+file(WRITE "${root}/unsupported.sv" [=[
+class Packet;
+  rand int data[$][$];
+  constraint c { foreach (data[i,j]) data[i][j] == i+j; }
+endclass
+module t;
+  Packet a;
+  initial begin a=new; if (!a.randomize()) $stop; end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/unsupported"
+  "${root}/unsupported.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*unsupported.sv:7:.*RAND_(OPAQUE|DOMAIN)"
+   OR EXISTS "${root}/unsupported/Vt.h")
+  message(FATAL_ERROR "missed nested predicate ${rc} ${err}")
 endif()

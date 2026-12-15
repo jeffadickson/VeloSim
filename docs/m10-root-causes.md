@@ -925,3 +925,15 @@ operations. The AV compile logs show 67 distinct drivers with unresolved
 methods. Counting each name once per driver gives 13 put, 12 size,
 11 get and six push_back. These groups overlap. Inspect receiver
 types before separating mailbox operations from container lookup.
+
+## Nested sequences, December 15
+
+70 AX drivers had generation logs matching the shape cohort. 67 still
+failed generation in shape202run. The following examples overlap.
+
+| Problem | Drivers demonstrated | Dependency and approach | Complexity | Status |
+|---|---:|---|---|---|
+| Lost fixed row direction in t_dynarray_unpacked | 1 | Preserve first index and stride | Medium | Six checks observed |
+| Procedural pattern collapse in t_queue_assignment | 1 | Residual rank and automatic storage | Medium | Twelve comparisons observed |
+| Two-index loops, e.g. t_constraint_dyn_queue_basic | 6 AX logs with unresolved j, cause unconfirmed for others | Bind each iterator to an axis | High | Open |
+| t_randomize_queue_size | 1 | Relational length constraints and object arrays | High | Outer rank-two length now exercised independently |

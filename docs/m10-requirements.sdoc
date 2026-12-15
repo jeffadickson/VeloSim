@@ -1770,3 +1770,21 @@ row state. Diagnose unsupported direct indexed stores.
 Trace cpp_codegen.cpp row_pointer to nested_sequences.cmake and
 verification/m10/outer-queues.json. Requires VFE-M10-QUEUE-002.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-134
+STATUS: Draft
+TITLE: Share nested sequence shape across owners and randomization
+STATEMENT: >>>
+In two-state compatibility mode, bind a selected rank-two integral
+sequence to its receiver before resolving the index. Respect fixed
+inner range direction and origin on reads and writes. Construct
+positional rows consistently in module, class and automatic task
+storage. Dynamic new without a copy shall replace old contents.
+For supported nested random arrays constrain the outer length,
+retain surviving row lengths, draw each leaf in its declared width
+and publish only verified candidates. Reject unsupported element
+constraints. Trace cpp_codegen.cpp RowAccess and sequence_value,
+cpp_codegen_sequence_random.inc sequence_code and VFE-M10-QUEUE-003
+to nested_sequences.cmake and verification/m10/shape-owners.json.
+<<<

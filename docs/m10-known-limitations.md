@@ -569,3 +569,12 @@ semantics remain outside this evidence. New C++ frontend metadata
 allows explicit rejection of indexed writes to tagged bounded queues.
 It does not enforce capacity on all other operations. Older graphs
 lack the marker. Re-elaborate before testing.
+
+## Scope update for VSIM-M10-QUAL-134
+
+Rank-two fixed inner bounds and positional row replacement now have
+directed evidence. Randomization covers outer lengths on unbounded
+dynamic or queue fields with integral leaves through 32 bits. Nested
+per-element constraints, arrays of handles, associative indexed stores,
+general subarray copies and arbitrary hierarchical pattern targets remain
+open. No four-state extension or cross-port parity claim.

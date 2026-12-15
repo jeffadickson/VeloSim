@@ -814,3 +814,26 @@ value in its interval. Sample after pre_randomize and validate the
 result against the evaluated table before publishing any fields.
 Zero mass means an unconstrained draw only in this compatibility path.
 No solver, replay or sampling work occurs in ordinary non-random models.
+
+## Rank and receiver binding • VSIM-M10-QUAL-134
+
+The frontend counts residual ArrayVar nodes for direct procedural
+targets. Consuming a selector or pushing one element removes one axis.
+Keep singleton operands until reaching a packed leaf. Re-elaborate
+older source because the lost boundary cannot be inferred from a scalar.
+
+Use Arr::Axis for the declaration and RowAccess for the storage and
+outer selector of a particular expression. Capture the receiver before
+lowering an index that can select the same field on another instance.
+Module, class and automatic storage use sequence_value for nested
+construction. Existing outer fixed storage starts at its numeric low
+bound. Inner fixed rows store pattern order and translate indices from
+the declared first bound with unsigned subtraction. Range checks
+precede growth. A dynamic new without a copy constructs fresh storage.
+
+Randomization shares the declared shape and the existing interval
+sampler. Copy to a candidate, resize the outer domain only, sample
+integral leaves, verify the length predicates and commit after sibling
+checks. No extra work is emitted in models without randomization.
+The next iterator must consume this same shape and visit each live
+row, including rows with zero elements.

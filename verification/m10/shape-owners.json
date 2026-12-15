@@ -1,0 +1,279 @@
+{
+  "baseline": "AX",
+  "frontend": "07b454c2ae513e99c993e86e8d977f853cfedfc4",
+  "compiler": "68d844b14be5027fc78f31b84d4e31501034ff3870f1cac59a5766813ea1308c",
+  "backend": "8aa85a2652d33ce8191106e2345a9aa5eab4a7c7493c6650c7f236cd9bee6d52",
+  "elaborator": "a2773596dfce2e6be4724490f5b2091de763b6de7e5d6d3cced10770a90806a8",
+  "qualified": false,
+  "sequence": "90ae89e11caebc798b749e22173f48ea13f940796f5d53201a822393158bbf9f",
+  "seed": 2238,
+  "mutation": "clear retained rows instead of copying, stop probe.sv:23",
+  "requirement": "VSIM-M10-QUAL-134",
+  "coveragePercent": {
+    "scope": "scope probe plus nested_sequences.cmake, llvm-cov-19 O0",
+    "cpp_codegen.cpp": {
+      "lines": 35.28,
+      "branches": 23.69
+    },
+    "cpp_codegen_sequence_random.inc": {
+      "lines": 20.48,
+      "branches": 11.31
+    }
+  },
+  "driverHashes": {
+    "t_array_pattern_unpacked": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_assign_pattern_cmp": "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+    "t_cast_string": "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+    "t_constraint_assoc_arr_basic": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_assoc_arr_wide": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_cls_arr_member": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_cond": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_countones": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_dist": "5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f",
+    "t_constraint_dyn_queue_basic": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_extern": "5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f",
+    "t_constraint_foreach": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_func_call": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_func_call_root_varref": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_global_cls_arr": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_global_nested": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_global_nested_randmode": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_global_randMode": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_global_randmode_subobj": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_global_random_simple": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_global_subobj": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_inheritance": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_mode": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_mode_static": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_operators": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_redops": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_solve_before": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_state": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_struct": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_struct_complex": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_sysfunc": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_unpacked_array": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_unq_arr_derived": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_cover_toggle": "7e033e087cec4ae63ed2b7796534f1a6d08af4daffefc077729364ad68baae1c",
+    "t_cover_toggle_underscore": "edcf214c201a6978727fffd0ead86208b6253430f1cee427b2ea1cf16de6e7d7",
+    "t_dynarray_multid": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_dynarray_unpacked": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_foreach": "b1eb565499aa307638a2b2975208466bd8193b4d8648baef904cda4d8f544718",
+    "t_foreach_nested": "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+    "t_foreach_sideeff_uvm": "9c2b1dde349d2fdd93d7f8ff72d9fabd4fdc0fc2f326cbc848489b18b5dfb7bf",
+    "t_func_ref_arg": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_inside_dyn": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_inside_queue_elem": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_queue_array": "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+    "t_queue_assignment": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_randc_constraint": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randc_enum_constraint": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randc_wide_constraint": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_class_inherit_size_foreach": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_derived_this": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_dist_implication": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_method_constraints": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_method_types_unsup": "37222ba47b901e37811fedf4886c6c199f0a5403f8e1872b35486a8adcdbcaf7",
+    "t_randomize_module_var": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_null": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_pow2": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_queue_size": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_randmode_subobj": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_soft": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_soft_cross_object": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_soft_relaxation": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_solve_before_foreach": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_struct_sel": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_randomize_union": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_unique_elem": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_slice_init": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_stream_queue": "df881816e34100d6bc93e4bf692276d8c5850a119b1b9dc0bbaba80367cc4198",
+    "t_stream_queue_interface": "a9cbbbcb8ca4f0dcc263eb3c719a348a936c8b3517cacac1d58568fd1cfe19a6",
+    "t_unpacked_concat": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+    "t_with": "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8"
+  },
+  "observations": {
+    "t_dynarray_unpacked": {
+      "id": "t_dynarray_unpacked",
+      "header": "65db1196f2a7548a403f6bd18720ceae4928a5337339c9ebbcbf081e724f6781",
+      "guards": [
+        [
+          181,
+          176
+        ],
+        [
+          193,
+          188
+        ],
+        [
+          205,
+          200
+        ],
+        [
+          217,
+          212
+        ],
+        [
+          229,
+          224
+        ],
+        [
+          241,
+          236
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    "t_queue_assignment": {
+      "id": "t_queue_assignment",
+      "header": "617e98aaab98965132ebf656218b1c4f5bed3cf323d84d6fbf0a2a22ed215410",
+      "guards": [
+        [
+          174,
+          172
+        ]
+      ],
+      "hits": [
+        "12"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    "t_queue_array": {
+      "id": "t_queue_array",
+      "header": "311d00375ed4eb2e33d7cdc1baefa5253bb16f77c7a6cdfdfbb063dd85645c6d",
+      "guards": [
+        [
+          168,
+          163
+        ],
+        [
+          183,
+          178
+        ],
+        [
+          198,
+          193
+        ],
+        [
+          232,
+          227
+        ],
+        [
+          266,
+          261
+        ],
+        [
+          299,
+          294
+        ],
+        [
+          339,
+          334
+        ],
+        [
+          373,
+          368
+        ],
+        [
+          406,
+          401
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "3",
+        "12",
+        "3",
+        "3",
+        "12",
+        "3"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  },
+  "results": {
+    "t_array_pattern_unpacked": "generate-failure",
+    "t_assign_pattern_cmp": "generate-failure",
+    "t_cast_string": "generate-failure",
+    "t_constraint_assoc_arr_basic": "generate-failure",
+    "t_constraint_assoc_arr_wide": "generate-failure",
+    "t_constraint_cls_arr_member": "generate-failure",
+    "t_constraint_cond": "generate-failure",
+    "t_constraint_countones": "generate-failure",
+    "t_constraint_dist": "generate-failure",
+    "t_constraint_dyn_queue_basic": "generate-failure",
+    "t_constraint_extern": "generate-failure",
+    "t_constraint_foreach": "generate-failure",
+    "t_constraint_func_call": "generate-failure",
+    "t_constraint_func_call_root_varref": "generate-failure",
+    "t_constraint_global_cls_arr": "generate-failure",
+    "t_constraint_global_nested": "generate-failure",
+    "t_constraint_global_nested_randmode": "generate-failure",
+    "t_constraint_global_randMode": "generate-failure",
+    "t_constraint_global_randmode_subobj": "generate-failure",
+    "t_constraint_global_random_simple": "generate-failure",
+    "t_constraint_global_subobj": "generate-failure",
+    "t_constraint_inheritance": "generate-failure",
+    "t_constraint_mode": "generate-failure",
+    "t_constraint_mode_static": "generate-failure",
+    "t_constraint_operators": "generate-failure",
+    "t_constraint_redops": "generate-failure",
+    "t_constraint_solve_before": "generate-failure",
+    "t_constraint_state": "generate-failure",
+    "t_constraint_struct": "generate-failure",
+    "t_constraint_struct_complex": "generate-failure",
+    "t_constraint_sysfunc": "generate-failure",
+    "t_constraint_unpacked_array": "generate-failure",
+    "t_constraint_unq_arr_derived": "generate-failure",
+    "t_cover_toggle": "generate-failure",
+    "t_cover_toggle_underscore": "generate-failure",
+    "t_dynarray_multid": "generate-failure",
+    "t_dynarray_unpacked": "driver-ok-other",
+    "t_foreach": "generate-failure",
+    "t_foreach_nested": "generate-failure",
+    "t_foreach_sideeff_uvm": "generate-failure",
+    "t_func_ref_arg": "generate-failure",
+    "t_inside_dyn": "generate-failure",
+    "t_inside_queue_elem": "generate-failure",
+    "t_queue_array": "driver-ok-other",
+    "t_queue_assignment": "driver-ok-other",
+    "t_randc_constraint": "generate-failure",
+    "t_randc_enum_constraint": "generate-failure",
+    "t_randc_wide_constraint": "generate-failure",
+    "t_randomize_class_inherit_size_foreach": "generate-failure",
+    "t_randomize_derived_this": "generate-failure",
+    "t_randomize_dist_implication": "generate-failure",
+    "t_randomize_method_constraints": "generate-failure",
+    "t_randomize_method_types_unsup": "generate-failure",
+    "t_randomize_module_var": "generate-failure",
+    "t_randomize_null": "generate-failure",
+    "t_randomize_pow2": "generate-failure",
+    "t_randomize_queue_size": "generate-failure",
+    "t_randomize_randmode_subobj": "generate-failure",
+    "t_randomize_soft": "generate-failure",
+    "t_randomize_soft_cross_object": "generate-failure",
+    "t_randomize_soft_relaxation": "generate-failure",
+    "t_randomize_solve_before_foreach": "generate-failure",
+    "t_randomize_struct_sel": "generate-failure",
+    "t_randomize_union": "generate-failure",
+    "t_randomize_unique_elem": "generate-failure",
+    "t_slice_init": "generate-failure",
+    "t_stream_queue": "generate-failure",
+    "t_stream_queue_interface": "generate-failure",
+    "t_unpacked_concat": "generate-failure",
+    "t_with": "generate-failure"
+  }
+}
