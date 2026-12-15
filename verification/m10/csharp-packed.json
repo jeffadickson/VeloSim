@@ -1,0 +1,320 @@
+{
+  "requirement": "VSIM-M10-QUAL-168",
+  "frontendRequirement": "VFE-M10-INTERVAL-017",
+  "dateUtc": "2026-12-15",
+  "velosim": "c86128034f0a6c3270077e1f0aaf855c9c11b635",
+  "frontend": "6818a5b2a47411f8629f085fb43ee18aa4535137",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "scope": "Original v5.050 sources, standalone C# elaboration. No Python driver credit. Compare actual driver options, preprocessing and golden output separately.",
+  "build": {
+    "dotnetSdk": "11.0.101",
+    "managed": "Windows net11.0 Release Vfe.Cli",
+    "vfeAssemblySha256": "bb77cfe5b65c326e119eacd736ec31f5ccfc88e05dda82ca6e3c5b8136e7f7b5",
+    "native": "Ubuntu 24.04 WSL Clang 19 CMake Ninja Release -O3 -DNDEBUG -std=c++26 -march=native",
+    "readerSha256": "9160646de3ce40008f41bef8c018709d68713da520021e78cdf8f8a63eb3e599",
+    "mode": "two-state, one thread, Verilator compatibility",
+    "models": "clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread",
+    "reach": "clang++-19 -std=c++20 -O1 -fprofile-instr-generate -fcoverage-mapping -pthread. Compare output bytes, count nearest preceding if lines for generated Verilog $stop sites. See docs/m10-qualification.md.",
+    "provenance": "All 18 input copies byte-compared to pinned test_regress/t. The Release reader reproduced identical model headers to the instrumented generator for all nine executions. File locations are embedded in output and header hashes."
+  },
+  "gate": {
+    "eligible": 2238,
+    "csharpDriverRuns": 0,
+    "cleanDriverPasses": null,
+    "semanticFailures": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "driverUnverified": 2238
+  },
+  "focused": {
+    "ids": 18,
+    "uniqueSources": 16,
+    "frontendAcceptedIds": 11,
+    "standaloneCompleted": 9,
+    "driverVariantsUnverified": 2,
+    "elaborationRejected": 7,
+    "stopSites": 161,
+    "conditionalLinesReached": 161,
+    "conditionalVisits": 1246,
+    "fullMode": "four-state untested"
+  },
+  "tests": {
+    "frontend": {
+      "passed": 113,
+      "failed": 0
+    },
+    "csCheck": {
+      "passed": 1,
+      "samples": 256,
+      "stream": 1,
+      "seed": 266005,
+      "threads": 1
+    },
+    "mutation": {
+      "filterInversion": {
+        "detected": true,
+        "seed": "dtXveqGbjIm1",
+        "shrinks": 9,
+        "counterexample": [
+          1,
+          2,
+          false
+        ]
+      },
+      "firstXCommitZero": {
+        "detected": true,
+        "line": 84,
+        "exit": 1
+      },
+      "stryker": {
+        "version": "5.2.0",
+        "filter": "**/UhdmElaborator.Classes.cs{411..412}",
+        "tests": "FullyQualifiedName~ClassConstraintTests",
+        "created": 20462,
+        "compileError": 4598,
+        "ignored": 15864,
+        "executed": 0,
+        "score": null
+      },
+      "manualReproduction": "On an isolated copy negate !filter.Contains(peer) in FilteredOrder and run the CsCheck command in frontend M10-qualification.md. For the model mutant edit only the first f_m_x=static_cast<uint32_t>(_next_f_m_x); to f_m_x=0; in an independent generated Vt.h."
+    },
+    "ctest": {
+      "name": "compiler_csharp_packed",
+      "passed": 1,
+      "failed": 0,
+      "seconds": 26.84,
+      "feasible": 28,
+      "infeasiblePreservingState": 72,
+      "stopExit": 1,
+      "quiescenceExit": 3,
+      "staleOutputExit": 5,
+      "truncatedGraphExitManual": 6,
+      "setupError": "An initial combined -VR selected all targets on the reader-only build. The C# test passed. 57 unrelated unavailable targets failed or were not run."
+    }
+  },
+  "coveragePercent": {
+    "coverlet10_1_0": {
+      "Vfe": {
+        "line": 50.41,
+        "branch": 33.86
+      },
+      "classesFileImpl": {
+        "line": 70.62,
+        "branch": 55.89
+      }
+    },
+    "llvmCov19": {
+      "scope": "Instrumented generator during development, includes unsuccessful probes, excludes final extra null guard, separate adapter and host unmeasured",
+      "randomInc": {
+        "line": 68.57,
+        "branch": 46.55
+      },
+      "sequenceRandomInc": {
+        "line": 4.24,
+        "branch": 2.62
+      },
+      "cppCodegen": {
+        "line": 36.71,
+        "branch": 24.87
+      }
+    }
+  },
+  "next": "Resolve caller, receiver and nested field identity for general equality, including local::, then lower coupled domains",
+  "rows": [
+    {
+      "id": "t_constraint_foreach_classref",
+      "source": "t_constraint_foreach_classref.v",
+      "sha256": "27ed0994b3ed56a10adb13372c5ee9a8bcb5a2dacdd4cba26001ecda4cf60180",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "8ddc762449ce39888a296942c6822dc40b86e9dad15897d4ad506e138e50fdd1",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 9,
+      "conditionalLinesReached": 9,
+      "conditionalVisits": 25
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "source": "t_constraint_global_nested_member.v",
+      "sha256": "ef9778e61cea088041ce2ff626ec413e289ec18dbd27c7227d02c2d77b9c9d95",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_CLASS_CONSTRAINT",
+      "line": 16,
+      "scope": "Declared equality joins a nested handle property and a receiver field"
+    },
+    {
+      "id": "t_constraint_global_random",
+      "source": "t_constraint_global_random.v",
+      "sha256": "b93a56212b9e7a3fd996cd4b74701c0694fff9e022432e48ecaa520723601828",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_CLASS_MEMBER",
+      "line": 7,
+      "scope": "Nested class declaration, then cross-object equality and global domains"
+    },
+    {
+      "id": "t_constraint_inheritance_with",
+      "source": "t_constraint_inheritance_with.v",
+      "sha256": "2ee0936e4a7d3d28de03d3189fd107fb952312762dbc995fe78380ecbbe68768",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "0ba432b39f3fa2209bdf10c3e3e1aeb7235cdaaf4b1d3ef2fa51c28c7df4f9cf",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 35,
+      "conditionalLinesReached": 35,
+      "conditionalVisits": 147
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "source": "t_constraint_shift_width.v",
+      "sha256": "430302cd8ae60306128c7d917579ae16c34936d469fb1bdea74e7af4ddc7ad18",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_CLASS_CONSTRAINT",
+      "line": 20,
+      "scope": "Shift-derived alignment mask with width-sensitive constants and later implication"
+    },
+    {
+      "id": "t_constraint_unsat",
+      "source": "t_constraint_unsat.v",
+      "sha256": "c4adf4a0e5fc83e385634c7c398e1a622921dc34941a5e052c01c96fe3d625b6",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "ad2b0f6a67d2916352276e51e61ece1ec5d393dc3b3ed92b21f117f5aa8e8873",
+      "outputSha256": "3b8aa792739e01c51b4bcfcb81e922c5c71a4ec078e209b560884e1154309480",
+      "stopSites": 1,
+      "conditionalLinesReached": 1,
+      "conditionalVisits": 1
+    },
+    {
+      "id": "t_constraint_unsat_nowarn",
+      "source": "t_constraint_unsat.v",
+      "sha256": "c4adf4a0e5fc83e385634c7c398e1a622921dc34941a5e052c01c96fe3d625b6",
+      "frontendExit": 0,
+      "status": "driver_variant_unverified",
+      "sharedSourceWith": "t_constraint_unsat"
+    },
+    {
+      "id": "t_constraint_unsat_protect_ids",
+      "source": "t_constraint_unsat.v",
+      "sha256": "c4adf4a0e5fc83e385634c7c398e1a622921dc34941a5e052c01c96fe3d625b6",
+      "frontendExit": 0,
+      "status": "driver_variant_unverified",
+      "sharedSourceWith": "t_constraint_unsat"
+    },
+    {
+      "id": "t_randomize",
+      "source": "t_randomize.v",
+      "sha256": "46e65445cbb2fd0dccbc89273c5a8e5c635125d84c548f3754631a3e366c3857",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_CLASS_CONSTRAINT",
+      "line": 16,
+      "scope": "Empty declared block first, followed by conditionals, uniqueness, solve order and distributions"
+    },
+    {
+      "id": "t_randomize_inline_var_ctl",
+      "source": "t_randomize_inline_var_ctl.v",
+      "sha256": "6323d3d6175e35339352901757d26c5bcd8337afd49c711429f5d99ce8591465",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "f7690d1646df5d28e544f11b950512dc281959856fb48bc072746c6b452aee15",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 34,
+      "conditionalLinesReached": 34,
+      "conditionalVisits": 509
+    },
+    {
+      "id": "t_randomize_method_with",
+      "source": "t_randomize_method_with.v",
+      "sha256": "bd1dbd6d58e8a3521468f3183bf1bfacd8d313c071f01d60de3176721c0f4442",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+      "line": 42,
+      "scope": "Non-strict receiver relation with inherited state, then caller capture and modulo"
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "source": "t_randomize_method_with_scoping.v",
+      "sha256": "9993663616debd4ee00e3cf3eb349c46515cda5f9d015fb51915c660502e1778",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+      "line": 62,
+      "scope": "Explicit local equality with later method calls, nested receivers and shadowing"
+    },
+    {
+      "id": "t_randomize_param_with",
+      "source": "t_randomize_param_with.v",
+      "sha256": "e3f21c2f1c2cd1f9fc677250f4945aff7eea8d7a62f13ea4cde905e38f1f0756",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "6349f91446471f72b9e61d77a1630f9f37320dd8ea004d5838c5edbb1be69ac0",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 23,
+      "conditionalLinesReached": 23,
+      "conditionalVisits": 87
+    },
+    {
+      "id": "t_randomize_rand_mode_constr",
+      "source": "t_randomize_rand_mode_constr.v",
+      "sha256": "847fa4fda685957134e2b1f07d9dcd8bf5e5adba85f43f848f1918b6148e0bc5",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "ee580a3ebed22a9e74d7770fffd96a0897e9c7d249cfb9825f991e90dc8fa146",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 31,
+      "conditionalLinesReached": 31,
+      "conditionalVisits": 183
+    },
+    {
+      "id": "t_randomize_this_inline",
+      "source": "t_randomize_this_inline.v",
+      "sha256": "03b63a9efdd47adaba73e99298e54dabb4b4ef1ebffc5cfc3efb173704d2440d",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "9fdd7298614ce344bf97bfbca8ea8cacf68122aef5d783cf6f16fe1b15172fdc",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 10,
+      "conditionalLinesReached": 10,
+      "conditionalVisits": 10
+    },
+    {
+      "id": "t_randomize_with_constraint",
+      "source": "t_randomize_with_constraint.v",
+      "sha256": "f5e42a6b0fa849fbe1e6d28f4cf9b119cf54f67499302d6e56addddc57f8e188",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "3fac727c383e83666f2821c9baaf6855d7da318e2beba14dac8aae549b5bcc26",
+      "outputSha256": "ad72453313d7ee8fdfd27e84c196beb4ece2c3c2caa4090661c79a5b7d0a82d0",
+      "stopSites": 14,
+      "conditionalLinesReached": 14,
+      "conditionalVisits": 280
+    },
+    {
+      "id": "t_randomize_within_func",
+      "source": "t_randomize_within_func.v",
+      "sha256": "e4783acf96f265cfcabdc9e869ec6013721da8e4d54383e29e86baea908a3501",
+      "frontendExit": 0,
+      "status": "standalone_completed",
+      "headerSha256": "f47c45ae7373abc5745ec57bbacf55f963ce7f70dc669d0a5ad73afc9e8f51fe",
+      "outputSha256": "b0650449769924ef77b92be7cf30ee076abdb217335042c68e2e487e5f82f3ee",
+      "stopSites": 4,
+      "conditionalLinesReached": 4,
+      "conditionalVisits": 4
+    },
+    {
+      "id": "t_std_randomize",
+      "source": "t_std_randomize.v",
+      "sha256": "9c83ae50284ce786c463fe47b07f19d9a4eee5c98e582e0e24d954fa62460998",
+      "frontendExit": 1,
+      "status": "elaboration_rejected",
+      "firstDiagnostic": "VFE_UNSUPPORTED_SCOPE_RANDOMIZE",
+      "line": 91,
+      "scope": "Scope draw over an array with foreach, later wide indexed and coupled destinations"
+    }
+  ]
+}

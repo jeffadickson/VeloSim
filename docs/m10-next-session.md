@@ -1,5 +1,30 @@
 # Continue M10
 
+## QUAL-168 | C# only
+
+Use c861280 with 6818a5b and verification/m10/csharp-packed.json. See
+the end of m10-qualification.md for the exact compiler_csharp_packed
+build and replay. Keep C++ and Rust frontend work deferred under
+[issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).
+Only C# parses the input. Native graph loading, shared code generation
+and simulation are downstream. Do not revive deferred patches or queued
+non-C# gates.
+
+Start with t_randomize_method_with_scoping line 62 and
+t_randomize_method_with line 42. Compare filtered_order, InputEqualities,
+ReceiverBounds and the successful t_randomize_with_constraint caller.
+Bind explicit local:: to the lexical declaration even when a property
+shadows it. A missing receiver name must not silently resolve to an
+unrelated same-spelled field. Exercise both failure and success before
+extending to nested class coupling. Keep every conjunct or reject the
+whole block. Then work through the other groups in m10-root-causes.md.
+
+C# status is nine distinct standalone executions, seven elaboration
+rejections, two unverified driver variants. The previous native BH
+campaign began before the pivot. Check its existing results and
+diag162/bg-bh.json without starting another one. No Python gate credit
+for the C# standalone results. Keep 2,238 as the denominator.
+
 ## QUAL-166/167 block lifetime and activation
 
 Pair field-list.json with 58cce48. list262run gained t_randomize_inline_var_ctl and held 30 successes. Nine of the requested 18 remain, plus a separate implication failure. Check build261 and build263. Next work on filtered receiver scope in t_randomize_with_constraint and caller inputs. Keep the disabled overlap discrepancy visible.

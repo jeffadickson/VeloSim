@@ -1112,3 +1112,35 @@ A property mode lookup uses field_mode in both path and call resolution. A rand 
 ## Block entry and explicit activation
 
 In two-state compatibility mode only, nested sequential blocks under initial run scalar initializers marked automatic at entry. Root startup handling remains separate. Explicit list generation resolves receiver paths to writable storage and checks all dynamic alternatives before emitting writes. Bind selected destinations before child dispatch. Suppress a duplicate draw when a child already activated the same field. Keep unselected state and persistent modes intact.
+
+## QUAL-168 | C# ownership and consumer boundary
+
+The source of truth for this path is a packed C# graph. The C# writer
+allocates each class identity before binding bases, stores an inherited
+scope with links to original fields, registers methods before their bodies
+and reuses the canonical default for equal class parameter values. Runtime
+sequence loops measure the receiver's current size. Replacing an open
+dimension with [0:0] can hide missing iterations and invent accesses to
+an empty sequence.
+
+A filtered draw carries a reference to each captured function input. The
+generator validates ownership, input direction, width and signedness.
+It intersects strict bounds in signed 64-bit temporaries, propagates
+receiver order constraints, verifies the candidates and only then
+commits the fields. Callbacks that could invalidate this capture are
+unsupported. The restriction list controls lookup. A randomize argument
+list controls which fields are active. They are separate operations.
+
+The reference comparison identified different levels of abstraction.
+Slang's semantic AST reported eight randomize calls on the filtered
+fixture. The Surelog 1.87 dump contained seven vpiWith occurrences.
+The packed C# graph preserved seven value calls and one discarded result.
+Slang 12.2.0+1130e4d42 reported ten calls on the specialization fixture
+and four on class sequences, with zero errors or warnings. Surelog dumps
+had 20 and eight vpiWith occurrences respectively. Raw dump counts can
+include repeated views. Compare source location, receiver, resolved
+symbol and reachable checks. On t_randomize_inline_var_ctl Slang rejected
+six property-list uses including inherited and nested names. Preserve
+that disagreement as a Verilator compatibility question. Neither a
+reference dump nor a single accepted simulation establishes the standard
+semantics. No third-party source was imported.

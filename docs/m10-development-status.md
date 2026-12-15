@@ -1131,3 +1131,15 @@ gate credit from the focused runs.
 * QUAL-165 paired with 58cce48. 30 simulated, ten generation failures and one unsupported in 126 s. Eight of the original 18 passed in the focused campaign. Earlier 9a7225c and 32262d1 passed clean Release 57/57 in 700.18 s.
 
 * QUAL-166/167 paired with 58cce48. Focused 31/41 simulated in 209 s, nine generation failures and one unsupported, no losses. Earlier 666eab4 and bd2da30 passed 57/57 Release in 758.46 s.
+
+## QUAL-168 | C# frontend checkpoint
+
+Pushed VeloSim c861280 with frontend 6818a5b. The C# CLI and shared
+generator passed the new compiler_csharp_packed integration test.
+Nine standalone sources reached 161 generated guard lines with 1,246
+visits in the instrumented replay. Seven rejected inputs and two
+driver-only variations remain. No change to the Python gate count.
+The original 2,238 drivers have not been run through this C# reader.
+Release build263 at the preceding native pair passed 57/57 in 617.26 s.
+Do not attribute that result to this pair. The current target-only build
+was not a full CTest run. See verification/m10/csharp-packed.json.

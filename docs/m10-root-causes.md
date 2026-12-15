@@ -1175,3 +1175,23 @@ mode and child-handle interactions in t_randomize_rand_mode_constr.
 * t_randomize_rand_mode_constr combined a rejected signed exclusion, a restricted child graph and two forms of property lookup. All three now execute together. 30/41 focused simulations and no losses.
 
 * t_randomize_inline_var_ctl needed explicit activation and correction of premature nested initialization. 31/41 focused successes. Nine of the requested 18 have now run successfully.
+
+## QUAL-168 | C# standalone constraint cohort
+
+18 IDs resolve to 16 distinct .v files. Nine ran to explicit finish with
+the strict host and matching instrumented replay. Two warning and
+protected-ID driver variants share t_constraint_unsat.v. Both contracts
+remain unverified. Group the other seven by the first blocked operation
+and the dependencies visible later in the source.
+
+| Operation | Sources | Example | Next change | Complexity |
+|---|---:|---|---|---|
+| Caller or receiver relation | 2 | t_randomize_method_with_scoping | Distinguish local::, inherited state and method calls in a typed bound operand | High |
+| Nested property coupling | 2 | t_constraint_global_nested_member | Bind handle identity and collect coupled domains before writes | High |
+| Shift-derived alignment | 1 | t_constraint_shift_width | Resolve width and signedness before implication and mask lowering | High |
+| Mixed scalar and array declaration blocks | 1 | t_randomize | Empty conjunction, solve order, uniqueness and distributions need independent checks | High |
+| Scope array destinations | 1 | t_std_randomize | Represent foreach and selected destinations up to 95 bits with explicit conversion edges | High |
+
+See csharp-packed.json for source lines, first diagnostics and scope.
+These are C# elaboration failures. Their first rejection does not identify
+every missing backend capability.

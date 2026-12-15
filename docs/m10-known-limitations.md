@@ -747,3 +747,15 @@ Do not promote a checkpoint until Release tests pass.
 * QUAL-165 accepts one independent scalar child without hooks. Multiple child declarations and recursive graphs are rejected. Verilator 5.050 failed code generation on the independent directed fixture. The differential result covers the original upstream design.
 
 * field_list.sv selects an object and explicitly names its disabled member. VeloSim activates that member transiently (mask 15). Verilator 5.050 with seed 2238 left it unchanged (mask 14). Retain this open differential. Lists reject constrained or hooked families, static members and multiple selected objects. Initializer timing follows VpiAutomatic metadata. No general reentrant or four-state qualification.
+
+## QUAL-168 | C# scope
+
+Only source elaboration through the C# CLI and packed graph reader has
+been exercised here. The graph reader is a qualification target using
+the shared native compiler. It does not run the original driver's flags,
+warning controls, protected identifiers or golden-file comparisons. Tests
+are single-thread and two-state. Four-state execution, general class
+templates, arbitrary method captures, all array constraints, conformance
+and speed relative to Verilator remain open. Generated inherited methods
+triggered Clang missing-override warnings. Other frontend parity is
+tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).

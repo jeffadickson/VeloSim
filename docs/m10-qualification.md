@@ -2920,3 +2920,13 @@ guard by itself or establish the full original driver contract. Inspect
 source checks, preserved calls and expected output separately. In the
 filtered test, changing the first generated x commit to zero triggered
 the original range failure at line 84 with exit 1.
+
+The C# CsCheck property detected an inverted caller filter in an
+isolated copy. PCG stream 1, seed 266005, 256 cases, one worker, nine
+shrinks and replay seed dtXveqGbjIm1 gave (1, 2, False). Stryker.NET
+5.2.0 ran separately with the ClassConstraintTests filter and
+`--mutate '**/UhdmElaborator.Classes.cs{411..412}'`. It classified 4,598
+mutants as compile errors and filtered 15,864. None executed and no
+Stryker score is available. Neither manual mutation counts as a
+Stryker result. Coverlet and LLVM scope and values are in
+verification/m10/csharp-packed.json.
