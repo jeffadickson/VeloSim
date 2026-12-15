@@ -997,3 +997,16 @@ than one, fail before writing. Otherwise sample a rank from the shortened
 interval and skip holes in ascending order. Check every original bound
 and exclusion on the expanded value before publishing. This reuses the
 existing RNG and standard library with no rejection loop.
+
+## Object path equality and bounds (QUAL-150)
+
+A vfe.hard_intervals.7 block retains the complete target HierPath for
+a qualified scalar. The call owns the receiver. The backend compares
+declaration roots and every receiver component and checks for a
+shadowing field, array or parameter before applying the terminal name
+to the static class. A caller module int on the right has Actual_group.
+It passes through the existing virtual call's captured inputs. A bare
+name without Actual_group must resolve to a nonrandom int on the
+receiver. Both reuse the existing domain, frozen-state, verification
+and publication checks. Reject module captures across pre_randomize
+hooks since an early snapshot could become stale.

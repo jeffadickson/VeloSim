@@ -65,6 +65,85 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "caller captures ok\n")
   message(FATAL_ERROR "caller trace ${rc} [${out}]")
 endif()
 
+# QUAL-150. Repeated calls share spelling but use distinct input
+# declarations. Verify capture, freeze, empty intersection and siblings.
+file(WRITE "${root}/paths.sv" [=[
+class Leaf;
+  rand int x;
+  int wanted;
+  constraint bounds { x inside {[0:40]}; }
+endclass
+class Owner;
+  Leaf child;
+  function new(); child=new; endfunction
+endclass
+module t;
+  Owner a,b;
+  int wanted, n, ok, checked;
+  initial begin
+    a=new; b=new;
+    b.child.x=333;
+    checked=0;
+    for (n=0;n<=44;n++) begin
+      wanted=n;
+      a.child.wanted=44-n;
+      a.child.x=71;
+      ok=a.child.randomize() with { x==local::wanted; };
+      if ((ok!=0)!=(n<=40)) $stop;
+      if (ok!=0 && a.child.x!=n) $stop;
+      if (ok==0 && a.child.x!=71) $stop;
+      a.child.x=72;
+      ok=a.child.randomize() with { x==wanted; };
+      if ((ok!=0)!=(44-n<=40)) $stop;
+      if (ok!=0 && a.child.x!=44-n) $stop;
+      if (ok==0 && a.child.x!=72) $stop;
+      if (a.child.randomize() with { a.child.x<4; } == 0) $stop;
+      if (a.child.x<0 || a.child.x>=4) $stop;
+      if (b.child.x!=333 || wanted!=n || a.child.wanted!=44-n) $stop;
+      checked++;
+    end
+    if (checked!=45) $stop;
+    a.child.x=9;
+    a.child.x.rand_mode(0);
+    wanted=8;
+    if (a.child.randomize() with { x==local::wanted; } != 0) $stop;
+    if (a.child.x!=9) $stop;
+    wanted=9;
+    if (a.child.randomize() with { x==local::wanted; } == 0) $stop;
+    if (a.child.x!=9) $stop;
+    $display("receiver paths checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/paths"
+  "${root}/paths.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "paths build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/paths/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "receiver paths checked\n")
+  message(FATAL_ERROR "paths trace ${rc} [${out}]")
+endif()
+
+function(reject_path name extra term pattern)
+  file(WRITE "${root}/${name}.sv" "class C; rand int x; ${extra} endclass
+module t; int wanted; C a,b;
+initial if (a.randomize() with { ${term}; }) $stop;
+endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --Mdir "${root}/${name}"
+    "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "${pattern}" OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "missing relation rejection ${name} [${rc}] ${err}")
+  endif()
+endfunction()
+reject_path(foreign "" "b.x<3" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+reject_path(shadow "int a;" "a.x<3" "VSIM_UNSUPPORTED")
+reject_path(random_input "rand int wanted;" "x==wanted" "VSIM_UNSUPPORTED")
+reject_path(unknown_input "" "x==missing" "VSIM_UNSUPPORTED")
+reject_path(callback "function void pre_randomize(); endfunction" "x==local::wanted" "VSIM_UNSUPPORTED")
+
 function(reject name formal expression pattern)
   file(WRITE "${root}/${name}.sv" "class C; rand int x; endclass
 class D; function int apply(C c, ${formal});

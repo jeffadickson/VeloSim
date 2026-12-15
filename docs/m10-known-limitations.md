@@ -667,3 +667,12 @@ comparisons with independent inputs are supported. Static members can
 be read through a pure indexed receiver. Arbitrary instance state,
 random-dependent guards, variable exclusions, soft terms, object-level
 implications and four-state draws remain outside this contract.
+
+## QUAL-150 input scope
+
+The new object path covers one hard scalar comparison. Module captures
+and receiver state inputs require equal 32-bit widths. No mutable caller
+snapshot across pre_randomize hooks. Nonrandom receiver state and
+explicit module input names have distinct bindings. Ambiguous, foreign
+or active random inputs remain unsupported. The packed graph tests
+exercise three writers. Only the C++ writer drove a simulation.

@@ -333,6 +333,25 @@
     };
     bool capture_inputs(Node* block, InlineInputs& inputs) {
         auto attrs=lst(block,"Attributes");
+        // Declaration-bound local:: module references are captured at the
+        // call. A bare name is intentionally resolved later on the receiver.
+        if (attrs.size()==1 && attrs.front()->name()=="vfe.hard_intervals.7") {
+            auto items=lst(block,"Constraint_items");
+            if (items.size()!=1 || !items.front()) return false;
+            auto pair=lst(items.front(),"Operands");
+            if (pair.size()!=2 || !pair[1]) return false;
+            auto* rhs=pair[1];
+            if (rhs->object_type()!=OT::RefObj || !ref1(rhs,"Actual_group")) return true;
+            auto* decl=ref1(rhs,"Actual_group");
+            if (!decl->parent || decl->parent->object_type()!=OT::ModuleInst ||
+                decl->object_type()!=OT::IntVar || !bound_draw_path(rhs)) return false;
+            auto* sig=resolve_ref(rhs).sig;
+            if (!sig || sig->vkind || sig->w!=32 || sig->is_net) return false;
+            inputs.names.emplace(rhs,"_caller_bits");
+            inputs.parameters="uint64_t _caller_bits";
+            inputs.arguments=and_mask(rd(sig),32);
+            return true;
+        }
         if (attrs.size()!=1 || attrs.front()->name()!="vfe.hard_intervals.6") return true;
         for (auto* op : lst(block,"Constraint_items")) {
             auto operands=lst(op,"Operands");
@@ -357,6 +376,27 @@
         return !inputs.names.empty();
     }
 
+    // Match declaration identity as well as member spelling. In an
+    // inline constraint a receiver member can shadow the caller root,
+    // so a matching text prefix alone is not sufficient.
+    std::string object_relation_field(Node* lhs, Node* call, Cls* scope) {
+        if (!lhs || !call) return {};
+        if (lhs->object_type()==OT::RefObj && !ref1(lhs,"Actual_group")) return lhs->name();
+        auto* prefix=ref1(call,"Prefix");
+        if (!bound_draw_path(prefix) || lhs->object_type()!=OT::HierPath || !bound_draw_path(lhs)) return {};
+        auto path=lst(lhs,"Path_elems");
+        auto base=lst(prefix,"Path_elems");
+        if (prefix->object_type()==OT::RefObj) base=std::span<Node* const>(&prefix,1);
+        if (base.empty() || path.size()!=base.size()+1 ||
+            ref1(base[0],"Actual_group")!=ref1(path[0],"Actual_group")) return {};
+        uint64_t parameter=0;
+        const auto root=base[0]->name();
+        if (scope->find_field(root) || scope->find_arr_field(root) || scope->find_param(root,parameter)) return {};
+        for (size_t i=0;i<base.size();++i)
+            if (path[i]->name()!=base[i]->name()) return {};
+        return path.back()->name();
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
@@ -366,7 +406,8 @@
             return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
                                         tag=="vfe.dist.3", tag=="vfe.dist.4");
         }
-        if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
+        const bool relation=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.7";
+        if (attrs.size() != 1 || (!relation && attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
                                   attrs[0]->name() != "vfe.hard_intervals.4" &&
@@ -381,11 +422,35 @@
             const bool inside = op->get_field_int("VpiOpType") == V::VpiInsideOp;
             RandDomain* target = nullptr;
             int hex_width = 0;
-            if (operands[0]->object_type()==OT::RefObj) {
-                auto* field = scalar_target(scope, dynamic, operands[0]->name());
+            if (relation && (inside || operands.size()!=2 || !operands[0] || !operands[1])) return false;
+            if (relation || operands[0]->object_type()==OT::RefObj) {
+                const auto name=relation ? object_relation_field(operands[0],domains.invocation,scope) : operands[0]->name();
+                auto* field = scalar_target(scope, dynamic, name);
                 if (!field) return false;
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
+                if (relation && operands[1]->object_type()==OT::RefObj) {
+                    auto* rhs=operands[1];
+                    if (op->get_field_int("VpiOpType")!=V::VpiEqOp || field->w!=32 ||
+                        field->node->object_type()==OT::EnumVar) return false;
+                    std::string bits;
+                    if (ref1(rhs,"Actual_group")) {
+                        // A callback could modify caller storage between
+                        // argument evaluation and solving. Reject that case.
+                        if (!inputs->names.contains(rhs) || dynamic->find_method("pre_randomize")) return false;
+                        bits=inputs->names.at(rhs);
+                    } else {
+                        auto* state=scope->find_field(rhs->name());
+                        if (!state || dynamic->find_field(rhs->name())!=state || state->static_prop ||
+                            state->vkind || state->w!=32 || !state->node ||
+                            state->node->object_type()!=OT::IntVar || state->node->get_field_int("VpiRandType")!=1)
+                            return false;
+                        bits=and_mask("this->"+state->cpp,32);
+                    }
+                    domains.captures[field].push_back(field->sgn ? "vsim_sext("+bits+",32)" :
+                        "static_cast<int64_t>("+bits+")");
+                    continue;
+                }
                 if (labels && !inside && operands[1]->object_type()==OT::RefObj) {
                     if (inputs && inputs->names.contains(operands[1])) {
                         auto* formal=ref1(operands[1],"Actual_group");

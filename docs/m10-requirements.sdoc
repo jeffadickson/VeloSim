@@ -1998,3 +1998,16 @@ the diagnostic's repeated expression as the tested invocation.
 Trace tools/M10Qualification/velosim_reach.py to test_multiline_diagnostic
 in velosim_contracts.py and verification/m10/gate-bd-replay.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-150
+STATUS: Draft
+TITLE: Resolve qualified child predicates without losing input identity
+STATEMENT: >>>
+For a supported inline object comparison, require matching receiver
+identity and preserve class constraints and disabled fields. In equality
+predicates distinguish explicit caller module int inputs from receiver
+state. Reject ambiguous qualifiers, missing fields and active random
+inputs. Trace cpp_codegen_random.inc to tests/native/caller_constraints.cmake,
+verification/m10/object-paths.sv and verification/m10/receiver-inputs.json.
+<<<

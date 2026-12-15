@@ -1077,3 +1077,13 @@ is a supported interval. Verilator 5.050 passes all seven probes.
    illustrates the class and element type traversal. A traversal alone
    does not validate the joint solution. Retain t_constraint_foreach_classref
    and t_constraint_global_nested_member as separate cross-object cases.
+
+## QUAL-150, qualified fields and module inputs
+
+CHILD_QUALIFIED, CALLER_INPUT and RECEIVER_INPUT joined CHILD_RELATIVE
+and FIELD_LITERAL in the passing object probes. The inline error at
+t_randomize_member_select line 41 disappeared, with lines 40 and 44
+still rejected. The 41-driver group remained at 20 successes and
+21 generation failures. Next solve conditional equality on a candidate
+field and nested active object publication. Keep the state-only
+predicate checks independent from candidate generation.

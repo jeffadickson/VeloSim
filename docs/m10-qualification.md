@@ -2599,3 +2599,19 @@ counts and the replay outputs matched. Replaying the four QUAL-147
 drivers also reproduced their earlier JSONL byte-for-byte. No driver
 or qualification credit for these replays. StrictDoc 0.33.1 exported
 both documents.
+
+## VSIM-M10-QUAL-150, December 15 UTC
+
+[Receiver evidence](../verification/m10/receiver-inputs.json).
+Repeat QUAL-148 on the same seven defines. Run compiler_caller_constraints
+on a paired build. For the paths.sv fixture, Verilator 5.050 --binary
+--timing -j 1 --top-module t and Z3 4.8.12 reached finish including
+expected unsatisfiable cases. During fixture development an inverted
+final success check was corrected, and integer status checks made
+explicit after Verilator width warnings. No diagnostic suppression.
+The permanent fixture uses 45 different caller and receiver values,
+a sentinel sibling and two frozen draws. Two isolated generated-header
+mutations replaced the caller with receiver state or replaced receiver
+state with zero. The fixture caught them at lines 22 and 27. Run the
+QUAL-145 mutation procedure on paths/Vt.h. StrictDoc 0.33.1 exported
+both requirements documents.

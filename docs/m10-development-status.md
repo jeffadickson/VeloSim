@@ -1,5 +1,18 @@
 # M10 checkpoint
 
+## Inline receiver inputs, December 15 20:21 UTC
+
+Use the commit adding receiver-inputs.json and frontend 9b1936a.
+QUAL-148 probes now pass 5/7 with all three writer fixtures green.
+QUAL-150 fixed t_randomize_member_select line 41. Lines 40 and 44
+remain. The 41 original drivers match guard228run exactly at 20
+simulations with no new credit. The full ledger remains BD. BE is
+running and BF and BG wait for their predecessors. No overlapping runs.
+Check Ubuntu-24.04 /tmp/m10dev1212/build235 for the new pair's Release
+build and CTest. Next address GUARDED_FIELD, then ACTIVE_CHILD.
+Do not use the old value of a random field as a guard for its next draw.
+Check candidate postconditions before publication.
+
 ## BD reconciled, December 15 20:07 UTC
 
 VeloSim 4c8cf86c08817ed3fa2ec839df9868250c64eefe and frontend
