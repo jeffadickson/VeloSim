@@ -1,5 +1,17 @@
 # M10 checkpoint
 
+## Gate BC, December 15 UTC
+
+[BB to BC](../verification/m10/gate-bc.json) matched all 2,238 pinned
+drivers and the preceding ledger. Release 58bf2cc with frontend 8074347
+passed 55/55 CTests. In 39m26s BC recorded 1,084 framework successes
+(1,026 simulations and 58 without simulation), 1,153 failures and one
+skip. The sole change was t_randomize_local_paramed advancing from
+generation failure to simulated success. Header and log matched the
+capture217run probe byte for byte. Both stop guards were observed 20
+times in focused replay. No simulation losses or retry credit. All
+prior qualification exclusions remain in effect.
+
 ## Gate BB, December 15 UTC
 
 [BA to BB](../verification/m10/gate-bb.json) matched all 2,238 v5.050
