@@ -1,5 +1,25 @@
 # Continue M10
 
+## AO in flight, December 15 UTC
+
+Started at 01:58:55 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238ao
+with rel149/velosim_cc SHA256 3c125982cf76e4c171f3d4e09f623c59b38a46f17c4536bbb6dbeccf0ab76619.
+VeloSim a53ae81, frontend fc53a36. See campaign.log, exit, summary.json
+and drivers.jsonl. The launcher runs velosim_results.py automatically
+after exit 0 or 10. Never regenerate existing ledgers. Do not duplicate.
+Check all hashes vs AN, all new simulations and all losses. No retry credit.
+Review the separate reach151/all/reach.jsonl coverage of guards in the
+104 candidate gains (compare generated Vt.h SHA256 with AO before using).
+No user-facing routine updates until 100 genuine new passes are confirmed.
+
+cast146 CTests passed six of seven. compiler_codegen hit a previously
+pruned non-compatibility-mode empty INIT_FILE guarded readmemh on the
+optional RISCue design. rel149 reproduced it. This is independent of the
+compatibility-mode gate. Frontend 3ec77bb is newer than AO and resolved
+the failure in guard150. All three port suites passed. build152 is a new
+one-worker full CMake/CTest run on that pair. Check build.log, ct.log
+and exit. Do not restart unless the original process has exited.
+
 ## Pre-AO work following AN
 
 The two-state focused groups through cast146run contain 100 distinct
@@ -20,7 +40,7 @@ rand118. Keep unsupported paths visible.
 
 ## AN reconciled, new target at least 100 additional simulations
 
-See verification/m10/gate-an.json. No full gate currently running.
+See verification/m10/gate-an.json for the historical baseline.
 AN on 01d170d and 7e152d3 used 8227c06 adapter, 300/900/120 second
 limits, three workers. Compare future fresh runs against all 2,238
 IDs and hashes in Ubuntu-24.04 /tmp/m10dev1212/python2238an/drivers.jsonl.

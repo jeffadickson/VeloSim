@@ -285,5 +285,140 @@ class Contracts(unittest.TestCase):
             self.assertEqual(result(), "invalid")
 
 
+class Comparison(unittest.TestCase):
+    """Probe campaign accounting with one driver and deliberately stale evidence."""
+
+    def test_integrity(self):
+        from velosim_compare import load_run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "test_regress"
+            root.mkdir()
+            hashes = {}
+            for name in ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py",
+                         "velosim_cc", "upstream_host.cpp"):
+                (root / name).write_text(name)
+                hashes[name] = backend.digest(root / name)
+            summary = dict(selected=1, qualified=0, driver_ok=1, simulated=0,
+                           counts={"no-simulation": 1}, hashes=hashes)
+            (base / "summary.json").write_text(json.dumps(summary))
+            row = dict(id="t_demo", driver_sha256="abc", qualified=False, forced=False,
+                       driver_ok=True, events=[], skip=False, error=None, kind="no-simulation")
+            ledger = base / "drivers.jsonl"
+
+            def load(*entries):
+                ledger.write_text("".join(json.dumps(x) + "\n" for x in entries))
+                return load_run(base, {"t_demo": "abc"})
+
+            self.assertEqual(load(row)[0]["t_demo"], row)
+            for bad in [(), (row, row), (dict(row, driver_sha256="wrong"),),
+                        (dict(row, qualified=True),), (dict(row, kind="driver-ok-other"),),
+                        (dict(row, driver_ok=1),),
+                        (dict(row, driver_ok=False, kind="no-verdict"),)]:
+                with self.assertRaises(ValueError):
+                    load(*bad)
+            (root / "velosim_cc").write_text("another compiler")
+            with self.assertRaises(ValueError):
+                load(row)
+
+    def test_delta(self):
+        from velosim_compare import compare
+        no_sim = dict(driver_sha256="same", driver_ok=True, kind="no-simulation", events=[])
+        failed = dict(no_sim, driver_ok=False, kind="generate-failure")
+        success = dict(no_sim, kind="driver-ok-other", events=[dict(phase="simulate", timeout_seconds=120)])
+        delta = compare(dict(a=no_sim, b=success, c=failed), dict(a=success, b=failed, c=no_sim))
+        self.assertEqual((delta["newSimulations"], delta["lostSimulations"]), (1, 1))
+        self.assertEqual([v["framework"] for v in delta["changes"]], [0, -1, 1])
+        self.assertEqual(delta["phaseLimits"], {"simulate": [120]})
+        self.assertEqual(delta["qualified"], 0)
+        with self.assertRaises(ValueError):
+            compare(dict(a=failed), {})
+        with self.assertRaises(ValueError):
+            compare(dict(a=failed), dict(a=dict(success, driver_sha256="new")))
+
+
+class Reachability(unittest.TestCase):
+    """Exercise original-driver coverage replay independently of pass credit."""
+
+    def test_guards(self):
+        from velosim_reach import guards
+        marker = 'vsim_rt::sv_print("Verilog $stop");'
+        self.assertEqual(guards("if (ok) {\n} else {\n  " + marker + "\n}"), [(3, 1)])
+        # A closed sibling must never inherit an earlier guard. Vary indentation.
+        rng = random.Random(2238)
+        for _ in range(100):
+            gap = " " * rng.randint(1, 15)
+            text = "\n".join(["if (enabled) {", gap + "if (bad) {", gap * 2 + marker,
+                              gap + "}", gap + marker, "}", marker])
+            self.assertEqual(guards(text), [(3, 2), (5, 1), (7, None)])
+
+    def test_companion_sources(self):
+        from velosim_companions import variants
+
+        def source(path):
+            if "interface_gen" in path.name:
+                return 'assign my_intf.val = \'1;\n$display("%m %d", sig);\n$write("*-* All Finished");'
+            alias = ("cc_index_t" if "mpkg" in path.name else
+                     "bus_rq_t" if "mod1" in path.name else
+                     "rq_t" if "nested6" in path.name else "p0_rq2_t")
+            return "localparam type " + alias + " = foo.bar;"
+
+        with patch.object(Path, "read_text", autospec=True, side_effect=source):
+            items = list(variants())
+            self.assertEqual(len(items), 12)
+            self.assertTrue(all("$bits(sample_width)" in body for _, body, _, _ in items[:5]))
+            self.assertTrue(all("#2;" in body and "bit=%d" in body for _, body, _, _ in items[5:]))
+        with patch.object(Path, "read_text", return_value="missing anchor"):
+            with self.assertRaises(ValueError):
+                list(variants())
+
+    def test_replay(self):
+        from velosim_reach import observe
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            name = "t_sample"
+            build = base / "obj_velosim" / name / "build0"
+            build.mkdir(parents=True)
+            (base / "t").mkdir()
+            source = base / "t" / (name + ".py")
+            source.write_bytes(b"sample")
+            (build.parent / "vlt_sim.log").write_bytes(b"same")
+            events = [dict(phase=p, checks={}, status=0) for p in ("generate", "native", "simulate")]
+            row = dict(id=name, driver_sha256=backend.digest(source), events=events,
+                       forced=False, error=None, skip=False, driver_ok=True)
+            with self.assertRaises(ValueError):
+                observe(dict(row, id="../bad"), base, base)
+            with self.assertRaises(ValueError):
+                observe(dict(row, driver_sha256="bad"), base, base)
+            with self.assertRaises(ValueError):
+                observe(dict(row, forced=True), base, base)
+            self.assertEqual(observe(dict(row, events=events * 2), base, base)["status"], "multiple-builds")
+            header = build / "Vt.h"
+            header.write_text("")
+            self.assertEqual(observe(row, base, base)["status"], "no-stop-sites")
+            (base / "t" / "input.mem").write_bytes(b"11")
+            header.write_text('if (bad) {\n  sv_print("Verilog $stop");\n}\nload("t/input.mem");')
+            events[1]["argv"] = []
+            with self.assertRaises(ValueError):
+                observe(row, base, base)
+            events[1]["argv"] = ["-DVS_TIMING_LOOP=0", "-DVS_SELF_DRIVEN=0",
+                                  "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"]
+            events[2]["argv"] = ["alternate"]
+            self.assertEqual(observe(row, base, base)["status"], "custom-arguments")
+            events[2]["argv"] = [str(Path("obj_velosim", name, "build0", "Vt"))]
+
+            def simulate(args, local, timeout, log):
+                if log == "run.log":
+                    (local / log).write_bytes(b"same")
+                if log == "lines.log":
+                    (local / log).write_text("   1|   0|if (bad) {\n   2|   |unknown")
+            with patch("velosim_reach.run", side_effect=simulate):
+                result = observe(row, base, base)
+                self.assertEqual(result["hits"], ["0"])
+                self.assertTrue(result["output_match"])
+                self.assertNotIn("qualified", result)
+                self.assertEqual((base / name / "t" / "input.mem").read_bytes(), b"11")
+
+
 if __name__ == "__main__":
     unittest.main()

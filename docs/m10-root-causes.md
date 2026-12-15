@@ -822,3 +822,19 @@ and model-driven binary ownership together recovered 32 cases in
 Interface member types in local parameter defaults blocked 21 of
 24 interface alias drivers. Resolve the actual instance before
 lowering the consumer and preserve formal array indices.
+
+## AN to AO investigation
+
+* String function results previously became zero. Four new simulated
+  results in eight focused drivers, including two golden variants.
+  Bounded positional calls now use the existing constant interpreter.
+  Other conversions, wider values and port parity remain open.
+* Scalar enum casts previously always assigned. Two direct driver gains
+  from checking membership, two more from explicit numeric field width.
+  Compound enum expressions and custom cast diagnostics remain open.
+* Constant string guards retained an unreachable memory load in the
+  optional RISCue compiler test. Fixed in 3ec77bb across all frontends.
+  AO itself is pinned to the prior frontend fc53a36.
+* Several original generate drivers exercise elaboration but finish at
+  time zero. Additional externally checked cases are in ao-probes.json.
+  The absence of a stop marker cannot certify behavior.

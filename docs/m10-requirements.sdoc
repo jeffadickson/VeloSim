@@ -1477,3 +1477,32 @@ returns zero. A failed task cast reports a runtime error.
 Trace checked_cast and emit_store to compiler_display_patterns and
 verification/m10/dynamic-enum.json. Scope is up to 64 bits.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-116
+STATUS: Draft
+TITLE: Independent stop guard observations
+STATEMENT: >>>
+Diagnostic replay of a positive original driver shall identify the
+generated header by digest, preserve the recorded host schedule and
+report missing or unexecuted simple stop guards without promoting
+a replay to a pass. Trace tools/M10Qualification/velosim_reach.py
+to Reachability tests in velosim_contracts.py and the AO reach report.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-117
+STATUS: Draft
+TITLE: Unchanged inventory and explicit acceptance deltas
+STATEMENT: >>>
+The v5.050 driver comparison shall require a complete set of unique
+driver hashes and matching campaign input hashes and summaries. Report
+new and lost simulations separately from all framework verdict changes.
+Preserve every missing, negative, skipped and withheld distinction.
+Trace velosim_compare.py to Comparison in velosim_contracts.py.
+
+Supplement marker-only generate and interface tests with independent
+observations. Never substitute companion output for original driver
+evidence. Trace velosim_companions.py to test_companion_sources and
+the twelve observations recorded in verification/m10/ao-probes.json.
+<<<

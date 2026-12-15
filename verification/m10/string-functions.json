@@ -1,0 +1,62 @@
+{
+  "prior": "AN",
+  "cases": 8,
+  "compiler": "b70b4d3d2900eb9f35e402d52aa28c88b42845bdd25707c0f0d85f31c6feb90d",
+  "adapter": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+  "counts": {
+    "driver-ok-other": 2,
+    "generate-failure": 2,
+    "driver-ok-golden": 2,
+    "simulate-failure": 2
+  },
+  "byId": {
+    "t_const_string_func": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_display_p_elab": [
+      "3cdee1dc8b528a7ba1b052e5c925e63b8aa4ee67dbbb5c7cfd56cf53e94f19aa",
+      "simulate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_display_string": [
+      "a80a8469c3ffa547b265a6bc38ef153f20aa59817eddad2fbfb9b05459bb11fa",
+      "expectation-or-driver-failure",
+      "driver-ok-golden",
+      1
+    ],
+    "t_display_string_noopt": [
+      "87b5643cc29236b9301e4179bd9f0f2a745fb2a4c46cd6e7bb7cdbffb0b9f404",
+      "expectation-or-driver-failure",
+      "driver-ok-golden",
+      1
+    ],
+    "t_enum_const_methods": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_func_const": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_implicit_string": [
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      "simulate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_string": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ]
+  }
+}

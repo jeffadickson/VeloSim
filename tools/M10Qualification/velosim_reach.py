@@ -1,0 +1,125 @@
+"""Observe generated stop guards in separate builds of v5.050 Python drivers.
+
+Run from test_regress with output outside the campaign. This diagnostic
+does not modify the model or confer any driver or qualification credit.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+from velosim_results import classify, digest
+
+
+def guards(header):
+    """Locate simple enclosing if statements in the emitter's brace style.
+
+    A line hit is evidence of execution, not of a correct predicate. Ignore
+    unrecognized shapes and retain unmatched stop sites in the result.
+    """
+    active = []
+    sites = []
+    for n, line in enumerate(header.splitlines(), 1):
+        indent = len(line) - len(line.lstrip())
+        # The else arm shares the condition, even when it contains only a stop.
+        while active and indent <= active[-1][0]:
+            if indent == active[-1][0] and line.strip() == "} else {":
+                break
+            active.pop()
+        if re.fullmatch(r"\s*if \(.*\) \{", line):
+            active.append((indent, n))
+        if "Verilog $stop" in line and "sv_print(" in line:
+            sites.append((n, active[-1][1] if active else None))
+    return sites
+
+
+def run(args, directory, limit, log):
+    """Bound the entire tool process group and keep diagnostic output local."""
+    with (directory / log).open("xb") as output:
+        subprocess.run(["timeout", "-k", "3", str(limit), *args], check=True,
+                       cwd=directory, stdout=output, stderr=subprocess.STDOUT)
+
+
+def observe(row, root, destination):
+    """Replay a single native host schedule with LLVM source coverage."""
+    name = row["id"]
+    if not re.fullmatch(r"t_[A-Za-z0-9_]+", name):
+        raise ValueError("invalid driver ID")
+    if digest(root / "t" / (name + ".py")) != row["driver_sha256"]:
+        raise ValueError("changed driver")
+    if classify(row) not in ("driver-ok-other", "driver-ok-golden"):
+        raise ValueError("requires positive simulation")
+    events = row["events"]
+    if [e["phase"] for e in events] != ["generate", "native", "simulate"]:
+        return dict(status="multiple-builds")
+    path = Path("obj_velosim", name, "build0")
+    model = root / path
+    header = model / "Vt.h"
+    sites = guards(header.read_text())
+    result = dict(header=digest(header), guards=sites)
+    if not sites:
+        return dict(result, status="no-stop-sites")
+    flags = events[1]["argv"]
+    defines = [a for a in flags if a.startswith("-D")]
+    for option in ("TIMING_LOOP", "SELF_DRIVEN", "SIM_TIME", "MULT"):
+        if sum(bool(re.fullmatch(r"-DVS_" + option + r"=\d+(?:ULL)?", d)) for d in defines) != 1:
+            raise ValueError("missing or ambiguous schedule")
+    if len(defines) != 4 or events[2]["argv"] != [str(path / "Vt")]:
+        return dict(result, status="custom-arguments")
+    local = destination / name
+    local.mkdir()
+    # Preserve relative fixture paths without sharing writable files or logs.
+    (local / path.parent).mkdir(parents=True)
+    (local / "t").mkdir()
+    for fixture in set(re.findall(r'"(t/[\w.-]+\.mem)"', header.read_text())):
+        if (root / fixture).is_file():
+            shutil.copyfile(root / fixture, local / fixture)
+    run(["env", "TMPDIR=" + str(local), "clang++-19", "-std=c++20",
+         "-O0", "-pthread", "-fprofile-instr-generate", "-fcoverage-mapping",
+         "-I" + str(model), *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
+        local, 900, "build.log")
+    run(["env", "LLVM_PROFILE_FILE=run.profraw", "./probe"], local, 120, "run.log")
+    run(["llvm-profdata-19", "merge", "-sparse", "run.profraw", "-o", "run.profdata"],
+        local, 120, "merge.log")
+    run(["llvm-cov-19", "show", "./probe", "-instr-profile=run.profdata", str(header)],
+        local, 120, "lines.log")
+    counts = {}
+    for line in (local / "lines.log").read_text().splitlines():
+        m = re.match(r"^\s*(\d+)\|\s*(\d+(?:\.\d+)?[kMGT]?)\|", line)
+        if m:
+            counts[int(m[1])] = m[2]
+    result["hits"] = [counts.get(guard) for _, guard in sites]
+    result["output_match"] = digest(local / "run.log") == digest(root / path.parent / "vlt_sim.log")
+    if digest(header) != result["header"]:
+        raise ValueError("changed model")
+    return dict(result, status="observed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("ids", type=Path)
+    options = parser.parse_args()
+    root = Path.cwd()
+    out = options.destination.resolve()
+    if not out.parent.is_dir() or out.is_relative_to(root.parent):
+        raise ValueError("use a fresh external output directory")
+    out.mkdir()
+    with (out / "reach.jsonl").open("x") as log:
+        for name in options.ids.read_text().splitlines():
+            if not re.fullmatch(r"t_[A-Za-z0-9_]+", name):
+                raise ValueError("invalid ID list")
+            try:
+                row = json.loads((root / "obj_velosim" / name / "velosim.json").read_text())
+                if row["id"] != name:
+                    raise ValueError("mismatched driver")
+                result = observe(row, root, out)
+            except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
+                result = dict(status="unverified", error=str(error))
+            print(json.dumps(dict(id=name, **result)), file=log, flush=True)
+
+
+if __name__ == "__main__":
+    main()
