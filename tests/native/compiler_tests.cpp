@@ -602,6 +602,19 @@ void qualification_boundaries() {
     velosim::compiler::EmitOptions opts;
     opts.verilator_compat = true;
     opts.require_executable_timing = true;
+    const char* hierarchy =
+        "module child(input logic a, output logic b); assign b = !a; endmodule "
+        "module top(input logic a, output logic y); wire x; child u(a,x); child v(x,y); endmodule";
+    auto normal = emit_text(hierarchy, "top", opts);
+    opts.inline_processes = false;
+    auto separate = emit_text(hierarchy, "top", opts);
+    CHECK(normal.ok() && !contains(normal.header_source, "_vs_process_"), "default preserves fused evaluation");
+    CHECK(separate.ok() && contains(separate.header_source, "__attribute__((noinline))") &&
+          contains(separate.header_source, "_u();") && contains(separate.header_source, "_v();"),
+          "child instance processes must retain distinct callable boundaries");
+    opts.four_state = true;
+    CHECK(!emit_text(hierarchy, "top", opts).ok(), "reject unsupported four-state outlining");
+    opts.inline_processes = true;
     for (bool four : {false, true}) {
         opts.four_state = four;
         for (const char* body : {"#d $finish;", "$not_a_real_system_task();"}) {

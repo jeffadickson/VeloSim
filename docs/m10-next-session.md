@@ -1,22 +1,19 @@
 # Continue M10
 
-## AN running on selector release with expanded budgets
+## AN reconciled, new target at least 100 additional simulations
 
-AM on ba25c48 and 8edd12f finished with 874 framework successes,
-823 simulated and 51 without simulation. 1,363 failures and one skip.
-See verification/m10/gate-am.json. All 2,238 AL and AM driver IDs
-and hashes matched. Keep all withholds including ignored -fno-inline.
-No retries, marker-only credit or mixed modes.
+See verification/m10/gate-an.json. No full gate currently running.
+AN on 01d170d and 7e152d3 used 8227c06 adapter, 300/900/120 second
+limits, three workers. Compare future fresh runs against all 2,238
+IDs and hashes in Ubuntu-24.04 /tmp/m10dev1212/python2238an/drivers.jsonl.
+Require 1,056 framework successes and 998 simulated successes or more,
+checking gains individually for false acceptance. No retries or mixed
+modes. Preserve historical withholds. Rebuild both components before AO.
 
-In Ubuntu-24.04 /tmp/m10dev1212/python2238an is active. Do not launch
-another gate. Compiler SHA256 912e8e54603a2f5c4de9a2859eaa6b6717ff950491cc3672e2ef488a2c186849
-from select110release (01d170d and 7e152d3) with adapter from 8227c06.
-Verified 300/900/120 second phase events with three workers. Once
-exit exists, check for existing summary.json and drivers.jsonl. If
-absent run python3 velosim_results.py from test_regress and redirect
-output to ../summary.json. Compare all driver IDs, hashes and outcomes
-against python2238am, separating timeout recoveries from semantics.
-
+push121 and focus121 contain the compiler and 86-driver focused evidence
+for process outlining. iface125 and iface125run cover interface aliases
+against the same backend. Check jobs before starting new campaigns.
+The focused results do not change the full gate. Port gap in issue 40.
 The sv111 baseline, rand116 and rand118 chapter 18 matrices reconciled
 at 134 fixtures x three ports. b91d890 resolved six positives. 68
 positive disagreements remain and six positives now fail on all ports.

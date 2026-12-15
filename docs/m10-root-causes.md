@@ -813,3 +813,12 @@ Across 66 UVM logs the callback specialization diagnostic appeared
 1,188 times. These are repeated messages, not additional tests.
 Frontend 12eb503 removed that diagnostic in two focused reruns.
 Other errors still prevent qualification. See frontend issue 39.
+
+## AN adapter and hierarchy
+
+Explicit no-inline in the generic flags blocked 33 drivers. Outlining
+and model-driven binary ownership together recovered 32 cases in
+86 focused drivers (30 and 2 respectively). Keep 42 unresolved.
+Interface member types in local parameter defaults blocked 21 of
+24 interface alias drivers. Resolve the actual instance before
+lowering the consumer and preserve formal array indices.

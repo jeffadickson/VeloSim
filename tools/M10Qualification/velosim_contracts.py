@@ -166,6 +166,18 @@ class Contracts(unittest.TestCase):
         self.test.compile(verilator_flags2=["--binary --no-timing"])
         self.assertIn("--no-timing", self.test.events[2]["argv"])
 
+    def test_noninline_generation(self):
+        for key in ("v_flags2", "verilator_flags2"):
+            self.test.compile(**{key: ["-fno-inline"]})
+            self.assertEqual(self.test.events[-2]["argv"].count("-fno-inline"), 1)
+
+    def test_self_driven_without_external_main(self):
+        self.test.compile(make_main=False, verilator_flags2=["--binary"])
+        self.assertIn("-DVS_SELF_DRIVEN=1", self.test.events[-1]["argv"])
+        for opts in ([], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
+            with self.assertRaises(RuntimeError):
+                self.test.compile(make_main=False, verilator_flags2=opts)
+
     def test_rejected(self):
         for options in (dict(v_flags2=["--ignored"]), dict(fails=True),
                         dict(timing_loop=True, verilator_flags2=["--binary"]),

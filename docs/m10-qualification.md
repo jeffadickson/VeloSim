@@ -1547,3 +1547,36 @@ Run the original chapter 18.17 decks with top named top and execute
 Vtop. Initial launches of Vt failed in the harness. Four corrected
 runs gave matching numerical output and two exercised conditional
 stops. No result establishes random distribution or general UVM parity.
+
+## Gate AN and focused process outlining
+
+AN used 01d170d, 7e152d3 and the 8227c06 adapter against v5.050.
+All 2,238 hashes matched AM. In 76m57s there were 956 framework
+successes (898 simulated, 58 without simulation), 1,281 failures and
+one skip. Of 82 gains, 80 recovered from timeout or kill. Two came
+from the array selector group. See verification/m10/gate-an.json.
+No retry substitutions. Retain all historical semantic withholds.
+
+For VSIM-M10-QUAL-109 use a fresh upstream tree as for AN, with
+the current adapter, host and compiler. In test_regress run
+`python3 velosim_backend.py`, then run
+`python3 velosim_contracts.py` with the contracts file present.
+Supply the byId keys in verification/m10/outline.json as t/ID.py
+arguments to `python3 -u velosim_driver.py --velosim -j 2`.
+Each record holds upstream SHA256, AN classification, focused
+classification and simulation count. This Clang 19 instrumented
+compiler run with frontend 12eb503 gave 44 simulated successes in
+86 drivers. All 12 prior successes held. Thirty new no-inline
+drivers and two model-driven binary drivers ran successfully.
+All 42 remaining failures retained. Inspecting the t_interface1_noinl
+binary via nm -C found three distinct process symbols (t and c1).
+This is process outlining within a flattened model. It gives no
+evidence of separate module compilation or four-state support.
+
+The two new adapter checks failed before the change. All 17 contracts
+passed afterward. Coverage.py recorded 139/147 backend statements
+and four partial branches out of 68 branch destinations (94% combined).
+The native compiler checks passed and the frontend baseline passed
+157/157. LLVM 19 unit plus focused profiles gave cpp_codegen.cpp
+66.53% lines and 49.56% branches. No main.cpp coverage or new fuzz
+or mutation score established. Focused successes do not change AN.

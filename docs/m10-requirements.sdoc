@@ -1387,3 +1387,16 @@ frontend sequence_actions.sv fixture under single-thread compatibility
 mode. Retain unsupported constructs as failures. Trace VFE-M10-RS-001
 and VFE-M10-CLASS-SCALAR-001 to verification/m10/chapter18.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-109
+STATUS: Draft
+TITLE: Preserve explicit no-inline process boundaries and binary ownership
+STATEMENT: >>>
+Two-state code generation under -fno-inline shall emit separate
+non-inlined executable process bodies, retaining original scheduler
+ordering. Reject unsupported four-state outlining. Only route explicit
+model-driven binary requests through the built-in host when compatible.
+Trace EmitOptions::inline_processes and velosim_backend.py to
+compiler_tests.cpp, velosim_contracts.py and verification/m10/outline.json.
+<<<

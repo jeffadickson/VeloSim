@@ -8472,6 +8472,28 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
         if (!sva_observe_.empty()) o += "  void _sva_observe() {\n" + sva_observe_ + "  }\n";
         o += "\n";
+        // The scheduler owns ordering, edge snapshots and NBA commits.
+        // Keep each instance's executable processes and port transfers
+        // out of the caller, including resumed startup segments. Do this
+        // after dependency analysis so partition costs and ordering agree.
+        if (!opts_.inline_processes) {
+            size_t serial = 0;
+            auto outline = [&](std::string& body, const std::string& scope) {
+                if (body.empty()) return;
+                auto name = "_vs_process_" + std::to_string(serial++) + "_" + sanitize(scope);
+                o += "#if defined(_MSC_VER)\n  __declspec(noinline)\n"
+                     "#elif defined(__clang__) || defined(__GNUC__)\n  __attribute__((noinline))\n"
+                     "#else\n#error -fno-inline requires a supported noinline attribute\n#endif\n";
+                o += "  void " + name + "() {\n" + body + "  }\n";
+                body = "    " + name + "();\n";
+            };
+            for (auto& item : items_)
+                outline(item->code, item->lscope ? std::string(item->lscope->name()) : "root");
+            for (auto& entry : startup_)
+                for (auto& segment : entry.second) outline(segment, "startup");
+            for (auto& process : conditional_)
+                for (auto& stage : process) outline(stage.body, "resume");
+        }
         if (compat()) o += compat_members();
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
@@ -9089,6 +9111,11 @@ EmitResult Gen::run() {
 
 EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     if (opts.four_state) {
+        if (!opts.inline_processes) {
+            EmitResult r;
+            r.errors.emplace_back("VSIM_UNSUPPORTED -fno-inline requires the two-state backend");
+            return r;
+        }
         Gen4 g4(db, opts);
         return g4.run4();
     }

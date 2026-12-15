@@ -30,6 +30,8 @@ struct EmitOptions {
     int time_precision_exponent = -12;
     bool uniform_timescale = true;
     bool allow_delays = true;
+    /// Keep per-instance process boundaries in native two-state code.
+    bool inline_processes = true;
     /// Explicit compile-time assertion selection. Enabled by default.
     bool assertions = true;
     /// Product string reported by vpi_get_vlog_info().

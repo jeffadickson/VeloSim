@@ -92,7 +92,13 @@ def install(namespace):
         def compile(self, **kwargs):
             p = {**vars(self), **kwargs}
             self.binary = None
-            if (not p["make_main"] or p["make_pli"] or not p["make_top_shell"]
+            options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
+            # --binary without a harness requests a model-driven clock.
+            # Never substitute this path for external mains, PLI or tracing.
+            model_main = "--binary" in options and all(
+                option in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline")
+                for option in options)
+            if ((not p["make_main"] and not model_main) or p["make_pli"] or not p["make_top_shell"]
                     or p.get("make_flags") or p.get("save_time")):
                 self.unsupported("custom host or PLI")
             timed = p.get("timing_loop", False)
@@ -118,11 +124,14 @@ def install(namespace):
                     if not operand or operand.startswith(("-", "+")) or (
                             arg == "-f" and operand != "input.vc"):
                         self.unsupported("compile argument " + arg + " " + operand)
+                elif arg in ("-fno-inline", "--fno-inline"):
+                    continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
                     self.unsupported("compile argument " + arg)
             # A generated binary owns its deadlines. Unlike the Python
             # wrapper it never toggles an input just because it is named clk.
-            options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
+            if any(opt in ("-fno-inline", "--fno-inline") for opt in options):
+                flags.append("-fno-inline")
             # This adapter supplies a C++ main and has no SystemC kernel.
             # Silently substituting that main can manufacture successes.
             if "--sc" in options or "-sc" in options:

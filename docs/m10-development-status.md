@@ -735,3 +735,11 @@ the snapshot recorded 787 generation, 531 native and 498 simulation
 events with respective budgets of 300, 900 and 120 seconds. None had
 exit 124 or 137 at that point. See verification/m10/gate-am.json for
 per-driver verdict changes and the separate chapter comparisons.
+
+## AN closed, process outlining focused group
+
+Use verification/m10/gate-an.json as baseline. The 898 simulated
+successes plus 58 without simulation are framework results only.
+No independent semantic count established. See m10-qualification.md
+for the 32 simulated gains in the separate focused run. No full
+gate has yet run on the outlining change.
