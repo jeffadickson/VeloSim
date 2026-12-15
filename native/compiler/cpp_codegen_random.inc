@@ -525,6 +525,30 @@
             return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
                                         tag=="vfe.dist.3", tag=="vfe.dist.4");
         }
+        if (attrs.size()==1 && attrs.front()->name()=="vfe.field_order.1") {
+            auto items=lst(block,"Constraint_items");
+            if (items.empty() || !block->get_field_bool("VpiIsConstraintEnabled")) return false;
+            for (auto* op:items) {
+                if (!op || op->object_type()!=OT::Operation) return false;
+                auto pair=lst(op,"Operands");
+                if (pair.size()!=2) return false;
+                Sig* fields[2];
+                for (unsigned i=0;i<2;++i) {
+                    auto* r=pair[i];
+                    if (!r || r->object_type()!=OT::RefObj || ref1(r,"Actual_group")) return false;
+                    auto* f=scalar_target(scope,dynamic,r->name());
+                    if (!f || f->static_prop || !f->sgn || f->w!=32 || f->node->object_type()!=OT::IntVar)
+                        return false;
+                    domains.scalars.try_emplace(f,integral_domain(32,true));
+                    fields[i]=f;
+                }
+                const auto kind=op->get_field_int("VpiOpType");
+                if (kind==V::VpiGtOp) std::swap(fields[0],fields[1]);
+                else if (kind!=V::VpiLtOp) return false;
+                domains.order.emplace_back(fields[0],fields[1]);
+            }
+            return true;
+        }
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_slot.1")
             return collect_handle_slot(block,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
@@ -856,6 +880,73 @@
                "        if (!_quiet) std::fputs(\""+escaped+"\",stdout); }\n";
     }
 
+    // Solve a strict partial order over closed, contiguous integer domains.
+    // Generate straight-line code in a stable topological order. Frozen fields
+    // contribute singleton intervals before we consume any random numbers.
+    bool order_draw(const Domains& domains, std::string& check, std::string& sample,
+                    std::string& verify, std::string& commit) {
+        if (domains.order.empty()) return true;
+        if (!domains.arrays.empty() || !domains.wide.empty() || domains.distributed ||
+            domains.dist_array || domains.handles || !domains.solve_order.empty() ||
+            !domains.captures.empty()) return false;
+        std::vector<Sig*> pending, sorted;
+        for (auto [a,b]:domains.order)
+            for (auto* f:{a,b})
+                if (std::find(pending.begin(),pending.end(),f)==pending.end()) pending.push_back(f);
+        while (!pending.empty()) {
+            auto next=std::find_if(pending.begin(),pending.end(),[&](Sig* field) {
+                return std::none_of(domains.order.begin(),domains.order.end(),[&](auto edge) {
+                    return edge.second==field &&
+                        std::find(sorted.begin(),sorted.end(),edge.first)==sorted.end();
+                });
+            });
+            if (next==pending.end()) {
+                check+="      return false; // strict cycle\n";
+                return true;
+            }
+            sorted.push_back(*next);
+            pending.erase(next);
+        }
+        auto lo=[](Sig* f){return "_order_lo_"+f->cpp;};
+        auto hi=[](Sig* f){return "_order_hi_"+f->cpp;};
+        auto value=[](Sig* f){return "_next_"+f->cpp;};
+        for (auto* f:sorted) {
+            auto domain=domains.scalars.find(f);
+            if (domain==domains.scalars.end()) return false;
+            const auto ranges=allowed_intervals(domain->second);
+            if (ranges.empty()) { check+="      return false;\n"; return true; }
+            if (ranges.size()!=1) return false;
+            auto [lower,upper]=ranges.front();
+            const auto enabled="_rand_enabled_"+f->cpp;
+            const auto old="vsim_sext("+f->cpp+",32)";
+            check+="      int64_t "+lo(f)+"="+std::to_string(lower)+"LL, "+hi(f)+"="+std::to_string(upper)+"LL;\n"
+                   "      if (!"+enabled+") {\n"
+                   "        if ("+old+" < "+lo(f)+" || "+old+" > "+hi(f)+") return false;\n"
+                   "        "+lo(f)+"="+hi(f)+"="+old+";\n      }\n";
+        }
+        // Reserve space for all successors. Integer endpoints are 32-bit,
+        // so the extra unit on each strict edge is safe in int64_t.
+        for (auto it=sorted.rbegin();it!=sorted.rend();++it) {
+            for (auto [a,b]:domains.order) if (a==*it)
+                check+="      "+hi(a)+"=std::min("+hi(a)+", "+hi(b)+"-1);\n";
+            check+="      if ("+lo(*it)+" > "+hi(*it)+") return false;\n";
+        }
+        for (auto* f:sorted) {
+            for (auto [a,b]:domains.order) if (b==f) {
+                sample+="      "+lo(b)+"=std::max("+lo(b)+", "+value(a)+"+1);\n";
+                verify+="      if (!("+value(a)+" < "+value(b)+")) return false;\n";
+            }
+            sample+="      if ("+lo(f)+" > "+hi(f)+") return false;\n"
+                    "      const int64_t "+value(f)+"=_rand_enabled_"+f->cpp+
+                    " ? std::uniform_int_distribution<int64_t>("+lo(f)+","+hi(f)+")(_rng) : "+lo(f)+";\n";
+            const auto& d=domains.scalars.at(f);
+            for (auto& cmp:d.comparisons) verify+="      if (!("+value(f)+" "+cmp+")) return false;\n";
+            for (auto& set:d.memberships) verify+="      if (!"+contains_value(set,value(f))+") return false;\n";
+            commit+="      if (_rand_enabled_"+f->cpp+") "+f->cpp+"=static_cast<uint32_t>("+value(f)+");\n";
+        }
+        return true;
+    }
+
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
@@ -892,6 +983,10 @@
         // Defer conditional scalar sampling until its selector has a candidate
         // regardless of class member declaration order.
         std::string check, sample, verify, commit, conditional_sample, child_draw;
+        if (!order_draw(domains,check,sample,verify,commit)) {
+            unsupported(domains.invocation,"RAND_FIELD_ORDER: expected independent contiguous int domains");
+            return {};
+        }
         for (const auto& [a, seq] : domains.arrays)
             if (allowed_intervals(seq.length).empty()) return "      return false;\n";
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
@@ -906,6 +1001,9 @@
                 child_draw="      if ("+enabled+" && !"+access+"->_draw_fields()) return false;\n";
                 continue;
             }
+            if (std::any_of(domains.order.begin(),domains.order.end(),[f](auto edge) {
+                return edge.first==f || edge.second==f;
+            })) continue;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
             if (domains.distributed==f)

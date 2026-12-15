@@ -1118,3 +1118,10 @@ Frontend f66b2d9, C++ 183/183. Two more focused successes, now 27/41.
 Five gains over handle-foreach.json and no losses. The last completed
 full gate is BF on an earlier revision. Release f4e3b84 and 3ef36ab
 passed 57/57 in 665.35 seconds.
+
+## QUAL-163
+
+Frontend 32262d1. Focused 28/41 with all 35 checks reached on
+t_constraint_inheritance_with. Six gains since handle-foreach.json
+without losses. Twelve of the 18 requested failures remain. No full
+gate credit from the focused runs.

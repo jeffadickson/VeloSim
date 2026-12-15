@@ -57,6 +57,18 @@ function(simulate name expected pattern)
     message(FATAL_ERROR "build ${name} ${rc} ${err}")
   endif()
   execute_process(COMMAND "${root}/${name}/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+  # Require an exact diagnostic prefix before checking the unchanged
+  # completion trace when the model deliberately exercises contradictions.
+  if(ARGC GREATER 3)
+    string(REPLACE "\r" "" out "${out}")
+    string(REPLACE "\\" "/" out "${out}")
+    string(FIND "${out}" "${ARGV3}" pos)
+    if(NOT pos EQUAL 0)
+      message(FATAL_ERROR "diagnostic mismatch ${name} [${out}]")
+    endif()
+    string(LENGTH "${ARGV3}" prefix_length)
+    string(SUBSTRING "${out}" ${prefix_length} -1 out)
+  endif()
   if(NOT rc STREQUAL "${expected}" OR NOT "${out}${err}" MATCHES "${pattern}")
     message(FATAL_ERROR "run ${name} ${rc} [${out}] [${err}]")
   endif()
@@ -130,7 +142,14 @@ simulate(inline 0 "^inline 60 322 325\n$")
 reject(inline_mixed "${plain}" "c.randomize() with {x==1; x!=2;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(inline_expr "${plain}" "if(c.randomize() with {soft x==1;}) $stop;" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(inline_unknown "${plain}" "if(c.randomize() with {z==1;}) $stop;" "inline constraint requires visible")
-reject(inline_select "${plain}" "c.randomize(x) with {x==1;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
+# The selected call must now execute and keep its transient activation.
+file(WRITE "${root}/inline_select.sv" "${plain}\nmodule t; C c; initial begin
+  c=new; c.x=7; c.x.rand_mode(0);
+  c.randomize(x) with {x==1;};
+  if (c.x!=1 || c.x.rand_mode()!=0) $stop;
+  $display(\"selected draw checked\"); $finish; end endmodule\n")
+simulate(inline_select 0 "^selected draw checked\n$")
+reject(inline_select_soft "${plain}" "c.randomize(x) with {soft x==1;};" "VFE_UNSUPPORTED_INLINE_CONSTRAINT")
 reject(inline_method "class C; rand int x; function int randomize(); return 1; endfunction endclass" "c.randomize() with {x==1;};" "inline randomization requires a built-in object randomize call")
 reject(base "class P;rand byte x;constraint bad {x==1;x!=2;} endclass class C extends P; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(derived "${plain} class D extends C; constraint bad {x!=2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
@@ -250,7 +269,12 @@ module t;
   end
 endmodule
 ]=])
-simulate(interval 0 "^intervals checked\n$")
+set(warning "%Warning-UNSATCONSTR: ${root}/interval.sv")
+string(CONCAT conflicts
+  "${warning}:13: Unsatisfied constraint: 'constraint conflict { x >= 10; }'\n"
+  "${warning}:6: Unsatisfied constraint: 'constraint lower { x > 0 && x <= 9; y >= 4; z < 0; }'\n"
+  "${warning}:17: Unsatisfied constraint: 'constraint outside_width { x == 8; }'\n")
+simulate(interval 0 "^intervals checked\n$" "${conflicts}")
 reject(mixed "class C; rand int x;constraint k { x==1; x!=1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(soft_block "class C; rand int x;constraint k { soft x==1; } endclass" "if(c.randomize()) $stop;" "requires constraint solving: RAND_OPAQUE 'k' at .*soft_block.sv:1:")
 reject(shadow "class P;rand int x;constraint k {x==1;} endclass class C extends P;rand int x;endclass" "if(c.randomize()) $stop;" "requires constraint solving: RAND_DOMAIN 'k' at .*shadow.sv:1:")

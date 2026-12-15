@@ -1089,3 +1089,14 @@ ambiguity. Each declared integer bound records a source and an interval.
 For a rejected pin report its excluded bound and call. For disjoint
 declared intervals report a conflicting pair. This handles simple integer
 contradictions and does not compute a general unsatisfiable core.
+
+## Strict order over signed int properties
+
+Resolve both sides independently on the dynamic receiver. Normalize
+each comparison to an edge from the smaller to the larger property.
+The generator computes a stable topological order. At runtime intersect
+frozen properties with singleton values, propagate upper bounds backward
+and sample forward while updating the successor lower bounds. Recheck
+every edge and publish staged values together. A cycle is infeasible.
+The supported domains are contiguous, signed and integral. The sampler
+is biased by topological order. No uniform tuple distribution is claimed.

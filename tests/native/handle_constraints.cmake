@@ -111,3 +111,13 @@ execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "RAND_CAPTURE_SHADOW" OR EXISTS "${root}/shadow/Vt.h")
   message(FATAL_ERROR "missing receiver shadow rejection [${rc}] ${err}")
 endif()
+
+check_model(field_order field_order "order checked")
+# Reject signedness mismatches instead of silently comparing raw bit patterns.
+file(WRITE "${root}/mixed_order.sv" "class E; rand int x; rand bit [31:0] y; endclass
+module t; E e; initial if (e.randomize() with {x<y;}) $stop; endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${root}/mixed_order"
+  "${root}/mixed_order.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED" OR EXISTS "${root}/mixed_order/Vt.h")
+  message(FATAL_ERROR "missing signedness rejection [${rc}] ${err}")
+endif()

@@ -1,5 +1,13 @@
 # Continue M10
 
+## Signed field order
+
+Use frontend 32262d1. See field-order.json and order256run, 28/41.
+Build253 is blocked at the old inline_select expectation, so its BI
+launcher must stop before any full run. Use a fresh Release pair and
+fresh campaign after BH. Keep the prior failure recorded. Next compare
+t_randomize_param_with and t_randomize_rand_mode_constr.
+
 ## Protection adapter
 
 See protection-adapter.json. BI will use the updated adapter with

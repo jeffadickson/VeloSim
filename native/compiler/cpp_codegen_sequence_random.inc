@@ -72,6 +72,8 @@
         int64_t lo, hi;
     };
     struct Domains {
+        // Strict edges are normalized to (smaller, larger) at binding.
+        std::vector<std::pair<Sig*,Sig*>> order;
         // Retain the declared bound behind each diagnostic witness.
         std::unordered_map<Sig*,std::vector<IntervalOrigin>> origins;
         // Each equality pins a field to a caller value for this invocation.

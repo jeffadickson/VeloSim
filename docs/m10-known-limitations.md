@@ -734,3 +734,10 @@ in C# and Rust are tracked in frontend issue 56.
 The adapter now rejects protection options in the driver flag lists.
 Protected output is still unavailable. Earlier gates up to BH use the
 prior adapter and must be interpreted accordingly.
+
+## QUAL-163
+
+Strict order does not cover non-rand state inputs, noncontiguous sets,
+mixed types, cyclic distributions, arbitrary arithmetic or joint uniform
+sampling. Verilator emits additional warnings on infeasible cases.
+Do not promote a checkpoint until Release tests pass.

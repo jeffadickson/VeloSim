@@ -2168,3 +2168,17 @@ build command. Diagnostics shall omit option operands. A macro value
 containing the same text shall not trigger rejection. Trace
 velosim_backend.py to velosim_contracts.py and protection-adapter.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-163
+STATUS: Draft
+TITLE: Solve strict orders across inherited signed integer fields
+STATEMENT: >>>
+Intersect contiguous scalar bounds and disabled-field singleton values
+with declared and inline strict inequalities on rand int fields. Sample
+a feasible ordered tuple when one exists. A cycle or impossible gap
+shall return false without modifying the fields. Verify all original
+edges before committing and reject unsupported mixed types. Trace
+cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to
+tests/native/field_order.sv and verification/m10/field-order.json.
+<<<

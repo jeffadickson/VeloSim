@@ -2802,3 +2802,19 @@ mutant. Coverage.py measured 144/153 lines and 72/76 branches in the
 adapter. The fresh 41-driver comparison retained all 27 successes.
 The protected request now produces no compilation events. This makes
 the unsupported option explicit. See protection-adapter.json.
+
+## QUAL-163 strict field order
+
+Run compiler_handle_constraints and compiler_object_random. The latter
+used to require rejection of the single-field activation which QUAL-160
+implements. Release build251 failed this check (56/57) and build253
+encountered the same failure. The updated test executes that call,
+checks the value and retained mode, and rejects a soft constraint.
+The interval fixture also checks three exact new diagnostics before
+the unchanged completion message. Both updated cases ran successfully
+in the focused script. Full Release revalidation is pending.
+
+The new signed order fixture passed VeloSim and Verilator 5.050 with
+100 endpoint pairs and 32 cycles of feasible and infeasible draws.
+The tools differ on warnings for infeasible orders. See field-order.json
+for commands, measured coverage, mutations and the 41-driver comparison.

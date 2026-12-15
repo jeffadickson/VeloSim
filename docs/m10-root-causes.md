@@ -1162,3 +1162,10 @@ interval contradictions and exact warning control fixed two. The third
 requires identifier protection. Thirteen of the original 18 remain,
 including this output mismatch. t_constraint_implication_set is a
 separate pre-existing backend failure.
+
+## Relational order
+
+Inherited rand int inequalities and a conjunctive inline chain fixed
+t_constraint_inheritance_with. Next separate the runtime state member
+and specialization bounds in t_randomize_param_with from the separate
+mode and child-handle interactions in t_randomize_rand_mode_constr.
