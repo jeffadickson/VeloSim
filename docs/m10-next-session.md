@@ -1,5 +1,27 @@
 # Continue M10
 
+## After AY, December 15 UTC
+
+Reconciled AY. Check Ubuntu-24.04 /tmp/m10dev1212/build203 ct.exit
+and running jobs. AZ uses 440b05b and 07b454c. It waits for AX to AY
+comparison and a successful CTest, then stages python2238az.
+Check diag162/ay-az.json, verify t_dynarray_unpacked and
+t_queue_assignment against shape202run. Never overlap full runs.
+
+Next pair the iterator and profiling checkpoint with 3b0e37a.
+[Issue 51](https://github.com/jeffadickson/velosim-frontend/issues/51)
+tracks C# and Rust. See VSIM-M10-QUAL-135, prof205/joint/groups.json
+and verification/m10/lowering-ax.json. Original 21-driver comparison
+iter204old and iter204run had 7 successes and 14 failures each.
+Probe the graph before choosing a correction. AX shows 33 drivers
+with VFE_UNSUPPORTED_INLINE_CONSTRAINT including all six loop-constraint
+drivers without a graph. Preserve passing t_constraint_dyn_size_inline,
+t_randomize_array_elem_with and t_randomize_complex_queue. Split
+local:: captures, sized constants, enum lookup, and std::randomize
+array targets. Check solver postconditions after frontend acceptance.
+Opaque foreach blocks are a separate family. Promote the profile
+checkpoint through a clean Release build and full gate after AZ.
+
 ## Shape owners, December 15 UTC
 
 Pair with frontend 07b454c. [Issue 50](https://github.com/jeffadickson/velosim-frontend/issues/50)

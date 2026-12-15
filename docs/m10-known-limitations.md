@@ -578,3 +578,16 @@ dynamic or queue fields with integral leaves through 32 bits. Nested
 per-element constraints, arrays of handles, associative indexed stores,
 general subarray copies and arbitrary hierarchical pattern targets remain
 open. No four-state extension or cross-port parity claim.
+
+## Iterator and observation limits
+
+VFE-M10-QUEUE-004 covers direct two-axis nested declarations with named
+indices. Sparse multidimensional maps, already flattened dimensions,
+omitted indices, mutation of the active range and nested solver iterators
+remain separate work. C# and Rust parity is open in issue 51.
+
+An absent graph can reflect elaboration or library resolution. The
+profile contains aggregate syntax and graph features, without source
+correspondence or execution frequency. The AX replay left ten generation
+inputs unobserved because file reads failed. Another 208 IDs had no
+generation command to replay. Keep all 2,238 IDs in the denominator.

@@ -837,3 +837,24 @@ integral leaves, verify the length predicates and commit after sibling
 checks. No extra work is emitted in models without randomization.
 The next iterator must consume this same shape and visit each live
 row, including rows with zero elements.
+
+## Observing lowering and binding both iterator axes
+
+VFE-M10-QUEUE-004 emits nested ForStmt nodes when a direct two-index
+foreach resolves to a nested ArrayVar. Each cursor belongs to its loop.
+The inner size receiver is a BitSelect referencing the outer cursor.
+The same RowAccess used for user-written method calls now addresses
+this compiler-generated receiver. A fixed inner range uses its declared
+endpoints. A variable row of length zero executes no body. Re-evaluation
+of length during structural mutation and nonlocal exits need separate tests.
+
+VSIM-M10-QUAL-135 uses the frontend's SimpleTokens CST JSON serializer
+on request. Fixed object-kind prefixes identify syntax nodes without
+parsing raw source or matching diagnostic wording. Count initial
+translation units before library discovery. Count elaborated array
+chains, method receiver forms, loops and opaque blocks only after
+successful elaboration. A factory can include nodes outside the
+executed cone. Counts cannot establish reachability or causal links.
+The C# qualification tool joins observations by driver ID with SHA-256
+checks and keeps replays outside the driver output. Multiple events are
+counted once per group per driver. Co-occurrence is a triage hint.

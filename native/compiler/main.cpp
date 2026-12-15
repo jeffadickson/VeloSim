@@ -32,6 +32,8 @@ using namespace vfe::syntax;
 using namespace vfe::text;
 using namespace vfe::uhdm;
 
+#include "lowering_profile.hpp"
+
 namespace {
 
 // Runtime header (native/compiler/velosim_verilated.hpp) embedded at configure time.
@@ -105,6 +107,7 @@ void usage() {
                  "  --version | -V\n"
                  "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
+                 "  --print-lowering          Emit syntax and UHDM counts on stderr for qualification\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
                  "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
@@ -394,6 +397,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> hdl_files, cpp_files, incs, defs, undefs;
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
+    bool profile_lowering = false;
     bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
     bool inline_processes = true;
@@ -457,6 +461,7 @@ int main(int argc, char** argv) {
         else if (a == "--single-unit") single_unit = true;
         else if (a == "--no-skip-identical" || a == "--skip-identical") {}
         else if (a == "--print-stats") stats = true;
+        else if (a == "--print-lowering") profile_lowering = true;
         else if (a == "--threads") set_threads(need(i, "--threads"));
         else if (a.rfind("--threads=", 0) == 0) set_threads(val_of("--threads="));
         else if (a == "--cc") cc = true;
@@ -583,6 +588,7 @@ int main(int argc, char** argv) {
             trees.push_back(std::move(*t));
         }
     }
+    if (profile_lowering) lowering_profile::syntax(trees,errors);
     if (errors) return 1;
     auto t1 = clk::now();
 
@@ -596,6 +602,7 @@ int main(int argc, char** argv) {
     if (!libraries.resolve(trees, options, incs, eo, elab)) return 1;
     for (const auto& e : elab.errors) std::cerr << "elaboration error: " << e << "\n";
     if (!elab.ok()) return 1;
+    if (profile_lowering) lowering_profile::graph(elab.database);
     // The native model represents one root. Silently emitting TopModules[0]
     // can run a different testbench and discard another root's assertions.
     if (top.empty()) {

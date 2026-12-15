@@ -937,3 +937,25 @@ failed generation in shape202run. The following examples overlap.
 | Procedural pattern collapse in t_queue_assignment | 1 | Residual rank and automatic storage | Medium | Twelve comparisons observed |
 | Two-index loops, e.g. t_constraint_dyn_queue_basic | 6 AX logs with unresolved j, cause unconfirmed for others | Bind each iterator to an axis | High | Open |
 | t_randomize_queue_size | 1 | Relational length constraints and object arrays | High | Outer rank-two length now exercised independently |
+
+## Structural comparison of AX, December 15
+
+[Observed groups](../verification/m10/lowering-ax.json) overlap.
+28 original drivers contain parsed loop constraints. 11 succeeded,
+11 failed with at least one opaque constraint in an elaborated graph
+and six had no graph. All six reported VFE_UNSUPPORTED_INLINE_CONSTRAINT.
+The accepted t_constraint_assoc_arr_others constrains map entries
+independently. t_constraint_foreach instead binds scalar x to indices
+of a non-random queue, including conditional and repeated iterations.
+Treat these as different dependency directions.
+
+| Family | Evidence | Next implementation | Complexity |
+|---|---|---|---|
+| Opaque constraint blocks | 51 generation failures in 52 drivers. t_constraint_pure only constructs the object | Preserve typed constraint expressions and index scopes before solving | High |
+| Inline lowering | 6 of 28 loop-constraint drivers stop before the graph | Compare t_constraint_foreach_classref and t_constraint_implication_set to successful inline calls. Share target and capture binding | High |
+| Procedural foreach | 55 parsed, 16 simulated successes, 32 generation failures, 1 native failure, 6 simulation failures | Retain t_foreach_class. Exercise t_foreach_array multi-key maps separately from t_foreach_const folding | High |
+| Rank-two cursor capture | Wrong shadowing reproduced and corrected in directed executable. 7/21 upstream successes unchanged | Expand fixed-dimension and associative lowering with separate controls | Medium |
+
+These are historical driver outcomes. Group counts alone cannot assign
+the cause of a failure to a syntax node. No driver receives qualification
+credit automatically.

@@ -1,5 +1,19 @@
 # M10 checkpoint
 
+## Gate AY and structural grouping, December 15 UTC
+
+[AX to AY](../verification/m10/gate-ay.json) matched all 2,238 v5.050
+IDs and hashes. Ubuntu Clang 19 Release 0eba13a with dbfcb01 passed
+51/51 CTests. The 47m28s run had 1,079 successes including 1,021
+simulations and 58 without simulation, 1,158 failures and one skip.
+t_queue_array gained, with matching focused header and transcript.
+No lost simulation successes. Keep all earlier exclusions.
+
+The separate [AX profile](../verification/m10/lowering-ax.json)
+and [paired iterator run](../verification/m10/iterator-owners.json)
+are observations. AZ uses 440b05b with 07b454c. The newer iterator
+and profile checkpoint pairs with frontend 3b0e37a.
+
 ## Shape integration, December 15 UTC
 
 The focused [70-driver replay](../verification/m10/shape-owners.json)

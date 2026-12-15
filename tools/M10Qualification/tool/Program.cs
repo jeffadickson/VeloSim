@@ -15,6 +15,8 @@ internal static class Program
         {
             switch (args.FirstOrDefault())
             {
+                case "lowering" when args.Length == 5:
+                    return await Lowering.Run(args[1],args[2],args[3],args[4]);
                 case "shrink" when args.Length == 10:
                     return await Shrink.Run(args);
                 case "screen" when args.Length == 9:
@@ -26,13 +28,14 @@ internal static class Program
                 case "check" when args.Length == 4: return Evidence.Check(args[1], args[2], args[3]);
                 case "import" when args.Length == 6: return Importer.Import(args[1], args[2], args[3], args[4], args[5]);
                 default:
+                    Console.Error.WriteLine("lowering drivers.jsonl staged-test_regress compiler NEW-output");
                     Console.Error.WriteLine("shrink input.sv NEW-root target-cc control-cc 2state|4state stop-line witness budget seed");
                     Console.Error.WriteLine("screen-summary release-tree raw-batch NEW-summary.csv (use @all in the screen plan slot)");
                     Console.Error.WriteLine("run manifest.json velosim_cc cxx NEW-output-root [start count]\ncheck manifest.json results.jsonl raw-root\nimport suite eligible.txt statuses.tsv scripts-root NEW-output-root\nscreen treeA treeB plan.md host.cpp velosim_cc cxx NEW-output-root jobs");
                     return 2;
             }
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or TimeoutException or ArgumentException or JsonException or FormatException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is IOException or KeyNotFoundException or InvalidDataException or TimeoutException or ArgumentException or JsonException or FormatException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine($"qualification infrastructure error: {e.Message}");
             return 2;
@@ -83,7 +86,7 @@ internal static class Files
 internal static class Processes
 {
     // Await redirected streams concurrently to avoid deadlocks. Only this child tree can be killed.
-    internal static async Task<Phase> Run(string name, string executable, IEnumerable<string> arguments, string cwd, int seconds = 60)
+    internal static async Task<Phase> Run(string name, string executable, IEnumerable<string> arguments, string cwd, int seconds = 60, string? transcriptDirectory = null)
     {
         if (!Directory.Exists(cwd)) throw new DirectoryNotFoundException(cwd);
         var args = arguments.ToArray();
@@ -136,6 +139,7 @@ internal static class Processes
             try { return await stream.WaitAsync(drain.Token); }
             catch (OperationCanceledException) when (timeout) { return "INCOMPLETE_PIPE_CAPTURE\n"; }
         }
+        cwd = transcriptDirectory ?? cwd;
         await File.WriteAllTextAsync(Path.Combine(cwd, op), await Transcript(stdout));
         await File.WriteAllTextAsync(Path.Combine(cwd, ep), await Transcript(stderr));
         return new(name, [executable, .. args], sw.Elapsed.TotalMilliseconds, process.ExitCode, timeout, op, ep,

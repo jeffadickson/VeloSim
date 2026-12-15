@@ -270,3 +270,51 @@ if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*unsupported.sv:7:.
    OR EXISTS "${root}/unsupported/Vt.h")
   message(FATAL_ERROR "missed nested predicate ${rc} ${err}")
 endif()
+
+# From t_foreach_array and t_constraint_dyn_queue_basic. Loop counters
+# alone cannot catch a captured outer j or a wrong selected row.
+file(WRITE "${root}/iterator.sv" [=[
+class Rows;
+  int q[$][$];
+  function int visit();
+    int total;
+    q='{'{1,2},'{},'{3}};
+    foreach (q[i,j]) begin
+      q[i][j]=q[i][j]+i+j;
+      total=total*10+q[i][j];
+    end
+    return total;
+  endfunction
+endclass
+module t;
+  int a[][] = '{'{1,2},'{},'{3}};
+  int j=77;
+  int hits;
+  int value;
+  int fixed_inner[][3:2] = '{'{4,5},'{6,7}};
+  Rows obj;
+  initial begin
+    foreach (a[i,j]) begin hits++; a[i][j] += i+j; end
+    if(hits!=3 || j!=77 || a[0][1]!=3 || a[2][0]!=5) $stop;
+    foreach (fixed_inner[i,j]) value=value*10+fixed_inner[i][j];
+    if(value!=4567) $stop;
+    obj=new;
+    if (obj.visit()!=135) $stop;
+    $display("iterator ok");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --print-lowering --verilator-compat --top t --Mdir "${root}/iterator"
+  "${root}/iterator.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "iterator build ${rc} ${err}")
+endif()
+if(NOT err MATCHES "ForeachLoopStatement[^0-9]+3" OR NOT err MATCHES "for[.]nested[^0-9]+3" OR NOT err MATCHES "row[.]size[^0-9]+2")
+  message(FATAL_ERROR "iterator lowering profile ${err}")
+endif()
+execute_process(COMMAND "${root}/iterator/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "iterator ok\n")
+  message(FATAL_ERROR "iterator trace ${rc} [${out}]")
+endif()

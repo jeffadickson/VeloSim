@@ -2277,3 +2277,71 @@ and their original t/*.py paths. 3 successes, 67 generation failures.
 Separate velosim_reach.py replay on each success matched output.
 t_queue_array was already observed in outer199run. The two additional
 successes are focused results only. No semantic qualification credit.
+
+## VSIM-M10-QUAL-135 • structural grouping
+
+Run from a verified repository root in Ubuntu with .NET 10 and the
+compiler built with the paired frontend. Use a trusted copy of a
+completed adapter workspace and its original reconciled ledger.
+Keep the staged source tree identical, including generated inputs.
+
+```bash
+set -eu
+test -d tools/M10Qualification/tool
+test -d "$stage/test_regress"
+test -f "$stage/drivers.jsonl"
+test -x "$compiler"
+test -d "$scratch"
+test ! -e "$scratch/observations"
+dotnet build tools/M10Qualification/tool -c Release
+dotnet tools/M10Qualification/tool/bin/Release/net10.0/Qualification.dll \
+  lowering "$stage/drivers.jsonl" "$stage/test_regress" \
+  "$compiler" "$scratch/observations"
+```
+
+profiles.jsonl retains each original verdict and separate observed
+commands. groups.json counts unique drivers per feature and gives
+up to three examples per outcome. The tool uses 300 seconds per
+generation. It does not run generated executables. Use original
+driver runs for all verdicts. Compare output hashes before inferring
+that an observation represents the original compiler.
+
+The AX observation in prof205 linked the new instrumented main.o to
+build195 Release libvelosim_compiler.a and vfe_cpp_build/libvfe_cpp.a
+(b3259d6 and frontend 0d37e85). Replay of 2,031 generation events
+on 2,030 drivers gave zero exit status changes. Compare each successful
+event's original argv[8]/Vt.h to replay Command[8]/Vt.h with SHA-256.
+All 1,410 were identical. A second profile run using the joint grouping
+code reproduced every driver ID, feature count and verdict. The bounded
+lowering-ax.json omits most unrelated syntax categories. Ten unreadable
+input invocations and 208 drivers without a generation event remain
+separate. Parse succeeded for 1,991 IDs, 29 reported parse errors and
+1,881 reached an elaborated graph. Stages count distinct drivers.
+
+### Verification
+
+In Ubuntu clang++-19 O0 instrumented nested_sequences.cmake passed
+with 3b0e37a. A separate module with j=77 stopped at line 7 on
+07b454c. The same executable test passed after binding both indices.
+The expanded case checks three live visits, untouched j, ordered
+fixed cells and the class result 135. Disabling row lengths in a
+generated copy stopped at iterator.sv line 22. The paired original
+21-driver runs iter204old and iter204run used --velosim -j 1 with the
+IDs in iterator-owners.json. Both gave seven successes and fourteen
+failures. t_constraint_dyn_queue_basic lost the unresolved j symptom
+but still rejects the random field shape.
+
+llvm-cov-19 using the augmented 440b05b compiler and 3b0e37a frontend
+with the first AX ledger replay and directed tests measured main.cpp
+77.78% lines and 55.67% branches, lowering_profile.hpp 100% and 83.33%.
+.NET SDK 10.0.402 dotnet test tests -c Release --collect:"XPlat Code Coverage"
+passed 64/64 in a staged M10Qualification directory. Coverlet reported
+Lowering 95.23% lines and 98% branches, Groups 90.9% and 92.85%,
+Run 65.3% and 47.82%. The live replays ran outside Coverlet. Native
+AOT was not measured. See frontend M10-qualification.md for 169/169
+and the array fuzz campaign. C# and Rust frontend issues 50 and 51
+remain open.
+
+Stryker.NET 5.2 started on a separate Windows copy of Lowering.cs
+with the 63-test revision before joint grouping. This is partial
+scope. No score for the final revision is claimed.

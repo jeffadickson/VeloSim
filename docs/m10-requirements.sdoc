@@ -1788,3 +1788,18 @@ constraints. Trace cpp_codegen.cpp RowAccess and sequence_value,
 cpp_codegen_sequence_random.inc sequence_code and VFE-M10-QUEUE-003
 to nested_sequences.cmake and verification/m10/shape-owners.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-135
+STATUS: Draft
+TITLE: Group actual driver outcomes by syntax and elaborated structure
+STATEMENT: >>>
+Observe parsed syntax separately from elaborated UHDM and correlate
+both with historical driver outcomes. Preserve all selected IDs and
+distinguish absent generation, incomplete observations and parse errors.
+Never turn a replay into qualification credit. Verify observations do
+not alter generated headers. Exercise VFE-M10-QUEUE-004 through writes,
+shadowing and empty rows. Trace main.cpp, lowering_profile.hpp,
+Lowering.cs, LoweringTests.cs and nested_sequences.cmake to
+verification/m10/lowering-ax.json and iterator-owners.json.
+<<<
