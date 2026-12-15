@@ -527,3 +527,10 @@ not establish general type equivalence or UVM support. Frontend issues
 The differential comparison covers single-top ANSI logic port shapes.
 Slang supplies AST facts and Surelog supplies UHDM. Agreement on these
 facts cannot qualify arbitrary UHDM nodes or four-state execution.
+
+## AO exclusions
+
+Zero-only pattern output hid incorrect typing in t_real_out_of_bounds.
+The focused correction covers fixed real array elements in two-state
+mode. Four-state behavior, whole-array conversions and dynamic containers
+remain unverified. Prior delayed checks and t_math_cv_bitop remain withheld.

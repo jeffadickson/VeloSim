@@ -838,3 +838,12 @@ lowering the consumer and preserve formal array indices.
 * Several original generate drivers exercise elaboration but finish at
   time zero. Additional externally checked cases are in ao-probes.json.
   The absence of a stop marker cannot certify behavior.
+
+## AN to AO
+
+The 108 new simulations previously failed in generation (37), unsupported
+operations (32), simulation (26) and driver expectations (13). One of
+the simulation gains needs special scrutiny for zero-only values, see
+QUAL-119. AO still has 634 generation, 206 unsupported, 206 simulation,
+10 native, 88 driver and 29 expectation or driver failures. These are
+first failing stages. Group diagnostics before assigning a language cause.

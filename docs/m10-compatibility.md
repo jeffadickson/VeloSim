@@ -151,3 +151,11 @@ with clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread.
 This mutation yielded 42 instead of 201 after NBA commit. The native unit
 driver also checks rejection of cyclic input. Eight directed reruns matched
 their earlier verdicts. No new fuzz, performance or upstream credit.
+
+## Gate AO manifest
+
+Full source revisions and ledger digests are in verification/m10/gate-ao.json.
+AN used 01d170d with 7e152d3. AO used a53ae81 with fc53a36.
+The separate default build used afd0040 with 3ec77bb. Real element
+verification used 8bfb6ce with 3ec77bb. Only the first two pairs have
+full 2,238-driver results.

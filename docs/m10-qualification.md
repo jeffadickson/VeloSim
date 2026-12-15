@@ -1868,3 +1868,28 @@ real_bits. LLVM coverage of cpp_codegen.cpp across compiler_codegen,
 both positive fixtures and the eight drivers was 65.42% lines and
 48.25% branches. No new fuzz or random campaign for this correction.
 This focused check does not revise AO.
+
+## AO full gate, December 15 UTC
+
+Ubuntu-24.04, v5.050, original simulator and simulator_st drivers.
+Stage the three adapter files from tools/M10Qualification and the
+Release compiler in a fresh test_regress. Run python3 velosim_backend.py
+then timeout -k 15 86400 python3 -u velosim_driver.py --velosim -j 3.
+Exit 10 after 82m34s. Run python3 velosim_results.py >../summary.json
+once and python3 velosim_compare.py ../../python2238an ../../python2238ao
+from the staged comparator directory. gate-ao.json records the comparison,
+build pair, hashes, limits and supplemental probes. No phase signal or
+status 124/137 recorded. Other infrastructure causes and flakiness have
+not been ruled out. No retries used.
+
+All 104 ao-probes.json headers matched AO by SHA256. The four additional
+matches had exact output and all 21 generated guard conditions executed.
+In isolated t_class_param_extends2 controls, changing the expected 32
+to 31 failed at line 36. Changing the explicit width from 8 to 17 failed
+at line 37. Updating the corresponding expectation to 17 passed.
+Withhold t_real_out_of_bounds under QUAL-119 despite its output match.
+Retain the 13 delayed-check exclusions and t_math_cv_bitop. No general
+semantic qualification is inferred from framework success.
+
+Separately, ctest --test-dir build --output-on-failure -j 1 in build158
+passed 50/50 in 1030.61 seconds before the real array change.

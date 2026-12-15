@@ -1,24 +1,31 @@
 # Continue M10
 
-## AO in flight, December 15 UTC
+## AO reconciled, December 15 UTC
 
-Started at 01:58:55 UTC under Ubuntu-24.04 /tmp/m10dev1212/python2238ao
-with rel149/velosim_cc SHA256 3c125982cf76e4c171f3d4e09f623c59b38a46f17c4536bbb6dbeccf0ab76619.
-VeloSim a53ae81, frontend fc53a36. See campaign.log, exit, summary.json
-and drivers.jsonl. The launcher runs velosim_results.py automatically
-after exit 0 or 10. Never regenerate existing ledgers. Do not duplicate.
-Check all hashes vs AN, all new simulations and all losses. No retry credit.
-Review the separate reach151/all/reach.jsonl coverage of guards in the
-104 candidate gains (compare generated Vt.h SHA256 with AO before using).
-No user-facing routine updates until 100 genuine new passes are confirmed.
+See verification/m10/gate-ao.json and ao-probes.json. At a53ae81
+with frontend fc53a36, 1,064 driver successes including 1,006 with
+simulation. AN had 956 including 898 with simulation. All 108 gains
+matched probe headers. No losses. Withhold t_real_out_of_bounds,
+leaving 107 new simulated driver successes. Keep all earlier exclusions.
+The +100 target is met. Resume normal hourly progress reporting.
 
-cast146 CTests passed six of seven. compiler_codegen hit a previously
-pruned non-compatibility-mode empty INIT_FILE guarded readmemh on the
-optional RISCue design. rel149 reproduced it. This is independent of the
-compatibility-mode gate. Frontend 3ec77bb is newer than AO and resolved
-the failure in guard150. All three port suites passed. build152 is a new
-one-worker full CMake/CTest run on that pair. Check build.log, ct.log
-and exit. Do not restart unless the original process has exited.
+Inspect both trees and jobs first. Ubuntu-24.04 /tmp/m10dev1212 has
+the completed python2238an and python2238ao directories. Never overwrite
+ledgers. build158 passed 50/50 CTests at afd0040 with frontend 3ec77bb
+including the optional RISCue compiler case fixed after AO. Then 8bfb6ce
+corrected real array elements. real160 and real160run have focused checks
+only on this newer pair. Use the latest source for a fresh Release build
+before the next gate. Keep three workers and 300/900/120 second limits.
+
+Next group the 634 generation failures by first actionable diagnostic.
+Prioritize shared causes in class specialization, callbacks and inline
+constraints. Validate with the 134 chapter 18 cases on each frontend and
+original drivers. Keep issues 28–42 open where parity is outstanding.
+Run one fresh gate after a substantive group. Use velosim_compare.py
+against AO. Preserve the original v5.050 tests and keep two-state and
+four-state results separate.
+
+## Historical notes follow
 
 ## Pre-AO work following AN
 

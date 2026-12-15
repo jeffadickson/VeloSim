@@ -1,5 +1,14 @@
 # M10 checkpoint
 
+## Gate AO, December 15 UTC
+
+[Same-inventory comparison](../verification/m10/gate-ao.json) covers
+all 2,238 original drivers. Framework successes grew from 956 to 1,064.
+Successful simulations grew from 898 to 1,006 with zero losses.
+Withholding one coincidental result leaves 107 new simulated successes.
+1,173 failed, one skipped and 58 successes ran no simulation.
+No retries counted. Milestone 10 remains open.
+
 ## Conditional wait correction
 
 Gate M accepted t_timing_wait1 without executing the waits. Gate N
