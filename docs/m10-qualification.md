@@ -1829,3 +1829,22 @@ tests yielded widths 16, 16, 16, 2 and 2. Initial helper execution expected
 Vt instead of the automatically named Vtop or Vtb. Explicit --prefix Vt
 fixed the diagnostic harness. All 12 companion matches are separate
 observations, never additional driver successes.
+
+## Default build and frontend tests
+
+VSIM-M10-QUAL-118, frontend 3ec77bb. Ubuntu, Clang 19.1.1 with
+Ninja Release, VELOSIM_BUILD_COMPILER=ON, VELOSIM_BUILD_UHDM=OFF
+and VELOSIM_VFE_CPP_DIR set to the frontend cpp directory. A fresh
+default build at 10dd221 left vfe_cpp_tests unbuilt because the
+subdirectory was excluded from ALL. CTest passed 49 of 50 with one
+not run. Explicitly building that target then passed 162 checks.
+
+With the dependency present, ninja -n lists the frontend test link
+when testing is enabled. With BUILD_TESTING=OFF a separate configure
+and dry run listed the compiler and no test target. A second fresh
+default cmake --build build -j 1 executed all 59 build steps, including
+the frontend test link. The registered vfe_cpp_tests smoke check passed.
+The public-port model harness now allows 1,200 seconds for builds and
+120 seconds for host execution, matching other busy-host checks.
+No oracle changed. Both CMake configurations exercised. CMake script
+line and branch coverage are unmeasured.

@@ -141,6 +141,11 @@ if(VELOSIM_BUILD_COMPILER)
   endif()
   install(TARGETS velosim_cc RUNTIME DESTINATION bin)
   if(BUILD_TESTING)
+    # The frontend subdirectory excludes its CLI and tools from the
+    # default graph, but still registers this executable with CTest.
+    if(TARGET vfe_cpp_tests)
+      add_custom_target(velosim_frontend_checks ALL DEPENDS vfe_cpp_tests)
+    endif()
     add_executable(velosim_compiler_tests tests/native/compiler_tests.cpp)
     target_link_libraries(velosim_compiler_tests PRIVATE velosim_compiler)
     if(WIN32)

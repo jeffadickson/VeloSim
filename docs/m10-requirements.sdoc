@@ -1506,3 +1506,15 @@ observations. Never substitute companion output for original driver
 evidence. Trace velosim_companions.py to test_companion_sources and
 the twelve observations recorded in verification/m10/ao-probes.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-118
+STATUS: Draft
+TITLE: Default compiler build produces registered frontend tests
+STATEMENT: >>>
+When compiler support and BUILD_TESTING are enabled with the bundled
+C++ frontend build graph, the default build shall produce the registered
+vfe_cpp_tests executable. The standalone frontend tools remain optional.
+Trace velosim_frontend_checks in CMakeLists.txt to a clean default Ninja
+build and the registered vfe_cpp_tests CTest.
+<<<
