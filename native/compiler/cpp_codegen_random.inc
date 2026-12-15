@@ -70,7 +70,7 @@
 
     // Fixed-array foreach and scalar distributions share the same
     // distribution table. The iterator is bound and checked in the frontend.
-    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended, bool conditional) {
+    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended, bool conditional, bool guarded) {
         if (!block->get_field_bool("VpiIsConstraintEnabled") || domains.distributed || domains.dist_array)
             return false;
         auto stable = [&](Node* arg) -> std::string {
@@ -86,7 +86,8 @@
         for (auto* item : lst(block, "Constraint_items")) {
             const auto args = lst(item, "Tf_call_args");
             const bool each = extended && (item->name()=="vfe.dist.foreach.each" || item->name()=="vfe.dist.foreach.range");
-            if (item->object_type()!=OT::SysFuncCall || args.size()!=(conditional ? 6 : 4) || args[0]->object_type()!=OT::RefObj ||
+            if (item->object_type()!=OT::SysFuncCall || (guarded ? (!each || args.size()<5 || args.size()>36) : args.size()!=(conditional ? 6 : 4)) ||
+                args[0]->object_type()!=OT::RefObj ||
                 (!each && item->name()!="vfe.dist.each" && item->name()!="vfe.dist.range")) return false;
             if (each) {
                 auto* a = scope->find_arr_field(args[0]->name());
@@ -133,6 +134,20 @@
                 domains.dist_guard = guard;
                 w.alternate_mass = std::to_string(*no)+"LL";
             }
+            if (guarded) {
+                // Inactive guards remove the constraint. Restrict the table to
+                // literals so evaluating it eagerly cannot fault on inactive inputs.
+                if (!w.lo || !w.hi || !interval_bound(args[3])) return false;
+                std::vector<Sig*> gates;
+                for (size_t i=4; i<args.size(); ++i) {
+                    if (stable(args[i]).empty()) return false;
+                    auto* gate = scope->find_field(args[i]->name());
+                    if (gate->w!=1) return false;
+                    gates.push_back(gate);
+                }
+                if (!domains.foreach_gates.empty() && domains.foreach_gates!=gates) return false;
+                domains.foreach_gates = std::move(gates);
+            }
             if (w.weight.empty()) return false;
             w.shared = item->name()=="vfe.dist.range" || item->name()=="vfe.dist.foreach.range";
             domains.weights.push_back(std::move(w));
@@ -167,8 +182,12 @@
           }
         _positive |= _it->weight>0;
       }
-      auto _allowed = [&](uint64_t _bits) {
 )CPP";
+        // Both verification and sampling use the effective support. A false
+        // antecedent allows every representable value, including frozen ones.
+        for (auto* gate : d.foreach_gates)
+            check += "      _positive = _positive && ("+gate->cpp+" != 0);\n";
+        check += "      auto _allowed = [&](uint64_t _bits) {\n";
         check += "        const int64_t _v = "+(sign ? "vsim_sext(_bits,"+std::to_string(width)+")" :
                                                       std::string("static_cast<int64_t>(_bits)"))+";\n";
         check += R"CPP(        return !_positive || std::any_of(_items.begin(), _items.end(), [&](const auto& _item) {
@@ -207,9 +226,11 @@
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains) {
         auto attrs = lst(block, "Attributes");
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
-                                attrs.front()->name()=="vfe.dist.3"))
-            return collect_distribution(block, scope, dynamic, domains, attrs.front()->name()=="vfe.dist.2",
-                                        attrs.front()->name()=="vfe.dist.3");
+                                attrs.front()->name()=="vfe.dist.3" || attrs.front()->name()=="vfe.dist.4")) {
+            const auto tag = attrs.front()->name();
+            return collect_distribution(block, scope, dynamic, domains, tag=="vfe.dist.2" || tag=="vfe.dist.4",
+                                        tag=="vfe.dist.3", tag=="vfe.dist.4");
+        }
         if (attrs.size() != 1 || (attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3") ||

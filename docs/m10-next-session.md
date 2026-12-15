@@ -1,5 +1,19 @@
 # Continue M10
 
+## AT queue, December 15 UTC
+
+AS reconciled. Frontend ae3910a supports vfe.dist.4, C# and Rust
+tracked in [issue 46](https://github.com/jeffadickson/velosim-frontend/issues/46).
+guard180run retained 31/74 and added t_constraint_dist_foreach_if.
+Compare its header and log against guarded-dist.json and the focused
+replay. Check Ubuntu-24.04 /tmp/m10dev1212/build181 logs, ct.exit
+and running jobs first. The AT job stages python2238at with the AS
+recipe, compares via diag162/as-at.json. Never overlap full gates.
+
+Next prioritize the 72 procedural delay diagnostics by driver and
+actual control-flow shape. Preserve exclusions for delayed checks.
+Random antecedents and sized binary bounds remain open separately.
+
 ## AS queue, December 15 UTC
 
 AR reconciled. Conditional scalar distribution work uses frontend

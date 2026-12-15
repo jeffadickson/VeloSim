@@ -1175,3 +1175,47 @@ reject(dist_support "class C; rand int x; rand bit m; constraint d { if(m) x dis
        "if (!c.randomize()) $stop;" "RAND_OPAQUE")
 reject(dist_guard_width "class C; rand int x,m; constraint d { if(m) x dist {0}; else x dist {0}; } endclass"
        "if (!c.randomize()) $stop;" "RAND_DOMAIN")
+
+# An inactive implication permits every value, even on a frozen array.
+file(WRITE "${root}/guards.sv" [=[
+module t;
+ class C;
+   rand bit [3:0] a[4];
+   bit left,right;
+   constraint rule { foreach(a[i]) left -> (right -> (a[i] dist {1,2})); }
+ endclass
+ C c;
+ int outside,ones;
+ string state;
+ initial begin
+   c=new; c.srandom(2167);
+   for (int mode=0;mode<4;mode++) begin
+     c.left=mode[0]; c.right=mode[1];
+     outside=0; ones=0;
+     repeat (256) begin
+       if (!c.randomize()) $stop;
+       foreach(c.a[i]) begin
+         if (c.a[i]==1) ones++;
+         if (c.a[i]!=1 && c.a[i]!=2) outside++;
+       end
+     end
+     if (mode==3) begin
+       if (outside!=0 || ones<400 || ones>624) $stop;
+     end else if (outside<750) $stop;
+   end
+   c.a.rand_mode(0);
+   c.a[1]=15;
+   state=c.get_randstate();
+   if (c.randomize() || state!=c.get_randstate()) $stop;
+   c.left=0;
+   if (!c.randomize() || state!=c.get_randstate() || c.a[1]!=15) $stop;
+   $display("guards 1024");
+   $finish;
+ end
+endmodule
+]=])
+simulate(guards 0 "^guards 1024\n$")
+reject(dist_rand_gate "class C; rand int a[4]; rand bit g; constraint d { foreach(a[i]) g -> a[i] dist {1}; } endclass"
+       "if (!c.randomize()) $stop;" "RAND_DOMAIN")
+reject(dist_captured_gate "class C; rand int a[4]; constraint d { foreach(a[i]) i -> a[i] dist {1}; } endclass"
+       "if (!c.randomize()) $stop;" "RAND_OPAQUE")

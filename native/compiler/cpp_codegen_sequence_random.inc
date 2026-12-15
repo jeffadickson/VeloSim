@@ -69,6 +69,7 @@
     struct Domains {
         Sig* distributed = nullptr;
         Sig* dist_guard = nullptr;
+        std::vector<Sig*> foreach_gates; // Stable one-bit fields, all required.
         Arr* dist_array = nullptr;
         bool array_terms = false; // Separate element constraints require joint solving.
         std::vector<Weight> weights;

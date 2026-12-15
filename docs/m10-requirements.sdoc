@@ -1687,3 +1687,15 @@ Validate frozen fields before consuming randomness. Reject mismatched
 support and non-bit selectors. Trace distribution_code and interval_draw
 to conditional, dist_support and dist_guard_width in object_random.cmake.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-128
+STATUS: Draft
+TITLE: Guard fixed-array distribution sampling and validation
+STATEMENT: >>>
+For a literal foreach distribution with stable one-bit guards in
+single-thread two-state compatibility mode, constrain every element
+only when all guards are true. Otherwise allow the full element domain.
+Validate frozen elements without consuming RNG state. Reject random
+guards. Trace distribution_code to guards in object_random.cmake.
+<<<

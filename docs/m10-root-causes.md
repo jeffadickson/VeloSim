@@ -889,3 +889,17 @@ t_constraint_dist_range previously stopped at opaque constraints.
 Both this driver and t_constraint_dist_weight now pass focused runs.
 t_randomize_dist_foreach still needs random weight dependencies and
 joint solving with scalar bounds. Preserve issue 44 for C# and Rust.
+
+## AS diagnostic inventory
+
+Count each matching obj_velosim/*/vlt_compile.log once per phrase.
+These overlapping groups indicate investigation scope, not predicted gains.
+
+| Diagnostic phrase | Drivers | Example | Dependency and proposed work | Status |
+|---|---:|---|---|---|
+| procedural delay | 72 | t_assigndly_deep_ref | High, classify suspension points and resume through scheduler | Open |
+| unresolved method | 67 | t_array_query_with | High, separate containers from class resolution | Open |
+| class randomization requires constraint | 51 | t_constraint_dist_foreach_if | Medium for stable guards, high for joint solving | One focused gain |
+| event_control requires | 40 | t_clocking_input_default | High, typed event subscriptions and resumption | Open |
+| fork child requires | 21 | t_disable_fork2 | High, task lifetime and cancellation | Open |
+| conditional wait requires | 7 | t_mailbox_class | High, reevaluate on dependencies | Open |

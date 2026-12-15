@@ -2130,3 +2130,23 @@ and two ratio checks. Observed 367/501 and 372/499 favored outcomes.
 This is a finite check for identical ordered singleton support, positive
 constant weights and a one-bit rand selector. It does not cover
 implications or differing support.
+
+## Guarded foreach distributions (VSIM-M10-QUAL-128)
+
+AS rejected all three constraints in t_constraint_dist_foreach_if
+as opaque. With ae3910a the original v5.050 driver passed in a
+74-driver focused run (--velosim -j 2, IDs in guarded-dist.json).
+32 successes, 42 generation failures, no losses. Separate replay
+matched output and hit all nine guards, 100/400/1 for each form.
+
+Clang 19 O0 coverage build passed six simulations and 13 negative
+cases from the distribution section of compiler_object_random.
+Use ctest -R compiler_object_random --output-on-failure for the
+complete group. Seed 2167 exercises all four guard combinations
+over 1,024 calls and frozen values. Removing the second antecedent
+from the generated model triggered $stop at guards.sv line 24,
+exit 1. llvm-cov-19 measured cpp_codegen_random.inc at 81.30% lines,
+65.29% branches and cpp_codegen_sequence_random.inc at 11.84% and
+8.50%. StrictDoc HTML export passed. See frontend M10-qualification.md
+for fuzz scope. Only stable one-bit antecedents and literal tables
+are supported in this two-state path.
