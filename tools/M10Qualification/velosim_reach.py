@@ -36,7 +36,8 @@ def guards(header):
             if "}()" in line and "[&]" not in line:
                 level, entry = pending
                 valid = re.search(r"\}\(\) (?:==|!=) 0x[01]ULL\) != 0\)\) \{$", line)
-                active.append((level, entry if valid else None))
+                if entry is not None:
+                    active.append((level, entry if valid else None))
                 pending = None
             continue
         # The else arm shares the condition, even when it contains only a stop.
@@ -46,6 +47,12 @@ def guards(header):
             active.pop()
         if line.lstrip().startswith("if ((static_cast<uint64_t>([&]() -> uint64_t {") and "}()" not in line:
             pending = (indent, n)
+            continue
+        # A macro can repeat the expression inside the failure message.
+        # Its continuation lines must not pop the enclosing condition.
+        if (line.lstrip().startswith("vsim_rt::sv_print(false,") and
+                "[&]() -> uint64_t {" in line and "}()" not in line):
+            pending = (indent, None)
             continue
         if re.fullmatch(r"\s*if \(.*\) \{", line):
             active.append((indent, n))

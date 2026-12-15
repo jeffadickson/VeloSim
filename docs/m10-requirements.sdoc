@@ -1986,3 +1986,15 @@ the executable cases in verification/m10/object-paths.sv. Trace
 lower_hard_intervals in the C++ frontend and prepare_random in
 cpp_codegen_random.inc to verification/m10/object-paths.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-149
+STATUS: Draft
+TITLE: Preserve the guard across multiline failure diagnostics
+STATEMENT: >>>
+When a generated failure message contains a second multiline draw,
+attribute the following stop to the original condition. Do not count
+the diagnostic's repeated expression as the tested invocation.
+Trace tools/M10Qualification/velosim_reach.py to test_multiline_diagnostic
+in velosim_contracts.py and verification/m10/gate-bd-replay.json.
+<<<

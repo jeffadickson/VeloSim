@@ -1,5 +1,29 @@
 # Continue M10
 
+## December 15 20:10 UTC
+
+BD reconciled, 1,090 framework successes, six gained and zero lost.
+See gate-bd.json and gate-bd-replay.json. All three newer runtime
+pairs passed 56/56 Release CTests. Most recent runtime 4f8589f and
+frontend f2cca9f passed in build231, SHA256 of velosim_cc
+4e7118d1f89178c3f020b20a3b0f998c7ba503b5b066fa503ae51c9f8719ea3f.
+BE started at 20:07:35 via the corrected launcher after BD exited.
+Under Ubuntu-24.04 /tmp/m10dev1212 inspect python2238be and
+diag162/bd-be.json first. The existing BF and BG launchers wait on
+the preceding run's exit, ledger validation and the matching Release
+CTest. Check build227/waiting, build231/waiting, be-bf.json and
+bf-bg.json. Never start overlapping runs or give retry credit.
+Use the latest velosim_reach.py for diagnostics, including repeated
+draws in failure messages. Compare BD to the four focused gains as
+they become available. The full gate has not confirmed those four yet.
+
+Next use verification/m10/object-paths.sv and object-paths.json.
+Start with CHILD_RELATIVE vs CHILD_QUALIFIED. Guard against discarding
+a different receiver. Preserve CALLER_INPUT vs RECEIVER_INPUT scope.
+ACTIVE_CHILD needs backend work beyond syntax. Follow QUAL-148 in
+m10-root-causes.md. Keep all 20 guard228run controls and cross-check
+bound paths after packed reload in all three ports.
+
 ## Replay and gate queue, December 15 UTC
 
 Use the QUAL-147 velosim_reach.py for future diagnostics. The four new

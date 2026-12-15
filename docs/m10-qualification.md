@@ -2582,3 +2582,20 @@ on Vt.h. Both guard pairs ran eight times. Mutating the lower-bound
 oracle to reject every nonnegative child and requiring 12 instead of 11
 both stopped. Omitting the case also exited 1. Fixed directed probes
 only. No random distribution or solver completeness claim.
+
+## VSIM-M10-QUAL-149 and BD, December 15 UTC
+
+[BD comparison](../verification/m10/gate-bd.json) and
+[six instrumented gains](../verification/m10/gate-bd-replay.json).
+Use the QUAL-147 commands with the six changed IDs and BD test_regress.
+The queue test's failure message contains a repeated invocation that
+must not remove its enclosing guard from the stack. Before correction
+the reduced diagnostic test reported no enclosing guard. Disabling
+the diagnostic handling in a scratch copy reproduced the failure.
+After correction coverage 7.18.0 reported 105/112 lines and 52/58
+branches on velosim_reach.py across 26 passing contract tests and the
+six instrumented replays. Seed 2238. All 34 stop guards had positive
+counts and the replay outputs matched. Replaying the four QUAL-147
+drivers also reproduced their earlier JSONL byte-for-byte. No driver
+or qualification credit for these replays. StrictDoc 0.33.1 exported
+both documents.

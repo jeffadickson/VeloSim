@@ -375,6 +375,18 @@ class Reachability(unittest.TestCase):
             lines[5] = body + "return 1ULL; }() ??? {"
             self.assertEqual(guards("\n".join(lines))[0], (7, None))
 
+    def test_multiline_diagnostic(self):
+        """A failed-check macro may repeat the draw in its diagnostic."""
+        from velosim_reach import guards
+        marker = 'vsim_rt::sv_print("Verilog $stop");'
+        lines = ["    if ((static_cast<uint64_t>([&]() -> uint64_t {",
+                 "  return 1ULL; }() != 0x1ULL) != 0)) {",
+                 "      vsim_rt::sv_print(false, [&]() -> uint64_t {",
+                 "  auto x = [&]() { return draw(); }();",
+                 "  return 1ULL; }());",
+                 "      " + marker, "    }", marker]
+        self.assertEqual(guards("\n".join(lines)), [(6, 1), (8, None)])
+
     def test_companion_sources(self):
         from velosim_companions import variants
 

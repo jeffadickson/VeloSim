@@ -1,5 +1,23 @@
 # M10 checkpoint
 
+## BD reconciled, December 15 20:07 UTC
+
+VeloSim 4c8cf86c08817ed3fa2ec839df9868250c64eefe and frontend
+02f4422efdf5ca68f506f77b20b4692967a1dcbf, Ubuntu 24.04 Clang 19
+Release, 56/56 CTests. Verilator v5.050 at
+848d926ebd4addacacd294dc84e35d9d4ae8078c. Three workers, single-thread
+two-state compatibility models. All 2,238 original IDs and hashes
+matched BC. First attempt 1,090 framework successes (1,032 with
+simulation, 58 without), 1,147 failures, one skip t_array_pattern_enum.
+Duration 54m54s. Six new simulations, none lost. All five QUAL-141
+focus gains plus t_randomize_inline_funclocal. No phase status 124
+or 137. See verification/m10/gate-bd.json for all phases including
+206 unsupported failures and 205 simulation failures. Counts classify
+observations. Semantic causes, infrastructure contribution and flakiness
+remain unverified across the full inventory. No automatic qualification
+or retry credit. The newer four focus gains are separate from BD.
+Next use the seven QUAL-148 object probes and preserve all 20 controls.
+
 ## Conditional member resolution, December 15 UTC
 
 Use the commit adding guarded-constraints.json with frontend f2cca9f.
