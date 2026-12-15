@@ -1147,3 +1147,10 @@ One original driver needed both receiver-relative this and declared
 unsigned ranges. These two changes removed t_randomize_this_inline from
 the 18-source frontend inventory. Sixteen remain plus the separate
 backend implication failure.
+
+## Activation lists
+
+t_randomize_within_func required implicit receiver resolution and
+temporary activation of a non-rand field. t_randomize_inline_var_ctl
+also exercises multiple fields and nested objects, outside this slice.
+Keep it in the failed inventory.

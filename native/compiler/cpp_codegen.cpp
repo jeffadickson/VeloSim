@@ -3174,7 +3174,7 @@ protected:
         // container fallback that would ignore its With field.
         if (mname == "randomize" && ref1(n, "With")) {
             auto* type = infer_cls(pfx);
-            if (!type || type->find_method(mname) || !args.empty()) {
+            if (!type || type->find_method(mname) || args.size()>1) {
                 unsupported(n, "inline randomization requires a built-in object randomize call");
                 return "0ULL";
             }

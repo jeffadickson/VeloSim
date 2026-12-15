@@ -2127,3 +2127,18 @@ inline comparisons. Preserve caller and receiver storage when infeasible.
 Trace cpp_codegen_random.inc to tests/native/receiver_bounds.sv and
 verification/m10/receiver-bounds.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-160
+STATUS: Draft
+TITLE: Activate one integral property for one draw only
+STATEMENT: >>>
+For a class with no declared constraints, an explicit variable list
+of one writable integral instance property shall restrict the draw
+to that property, even for a non-rand or disabled field. Respect
+conjunctive integer comparisons, use the object's generator, preserve
+rand_mode, and publish nothing on infeasibility. Reject unsupported
+constraints, static and immutable fields. Trace cpp_codegen.cpp and
+cpp_codegen_random.inc to tests/native/explicit_field.sv and
+verification/m10/explicit-field.json.
+<<<

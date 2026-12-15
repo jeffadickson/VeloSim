@@ -1,5 +1,14 @@
 # Continue M10
 
+## Explicit field activation
+
+Start from explicit-field.json and explicit250run. 25/41, fifteen
+original frontend cases outstanding plus the separate implication
+failure. Investigate t_constraint_unsat and its two driver variants.
+Bind bare input formals only when receiver lookup cannot shadow them.
+Check source-located diagnostics, plusargs and protected output separately.
+Keep BG and BH serialized and verify the paired Release run.
+
 ## Receiver bounds
 
 Use receiver-bounds.json for the latest pair and self248run as the

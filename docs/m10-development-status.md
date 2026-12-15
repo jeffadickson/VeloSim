@@ -1105,3 +1105,9 @@ BF cd4c532 / a7fbbe7, Release, 2985 seconds, 1035 simulated plus 58
 other framework successes, 1144 failures and one skip. The later focused
 group gained t_randomize_this_inline at 24/41. No retry or full gate
 credit from focused tests.
+
+## QUAL-160
+
+The 41-driver group gained t_randomize_within_func without losses, now
+25 simulations. Four guards executed with matching output. No full
+gate credit. Fifteen of the original 18 frontend rejections remain.

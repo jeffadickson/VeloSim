@@ -712,3 +712,11 @@ No guarantee of random stream rollback. Excludes callbacks, inheritance,
 multiple sequences, size solving, dependent elements and per-index
 restrictions. Packed reload checks cover the three writers. Runtime
 execution used only the C++ writer.
+
+## QUAL-160
+
+Only one writable integral instance property up to 32 bits with decimal
+integer comparisons is covered. More complex explicit lists including
+subobjects remain open. C# and Rust verified the external inline call
+after serialization. Full class lowering and implicit receivers in
+class methods depend on frontend issue 23.

@@ -2768,3 +2768,14 @@ performs 32 cycles of a lower endpoint, an unsatisfiable draw and an upper
 endpoint. The original three calls were rejected by f4e3b84. Making 200
 exclusive or retaining the old x killed the generated mutants at lines 30
 and 25. See receiver-bounds.json for the separate 41-driver comparison.
+
+## QUAL-160 explicit activation list
+
+Run compiler_handle_constraints with explicit_field.sv. Each of 32
+iterations checks non-rand selection, an empty interval, activation
+despite rand_mode(0), mode preservation, and an ordinary subsequent
+draw. An external call checks the same rule. Four negative models
+reject foreign comparisons, const and static fields and unsolved class
+constraints before header emission. Two generated mutants, writing
+the wrong field and leaking a mode override, stopped at lines 10 and
+15. See explicit-field.json for hashes, coverage and guard counts.

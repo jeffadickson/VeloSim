@@ -1176,10 +1176,62 @@
         return receiver + method + args;
     }
 
+    // A one-property activation list is transient. Never toggle rand_mode
+    // or publish a candidate before all comparisons have been checked.
+    std::string explicit_field_call(Node* call, Cls* type, const std::string& receiver, Node* block, Node* arg) {
+        auto reject=[&]() {
+            unsupported(call,"RAND_FIELD_LIST: expected one writable integral field and independent comparisons");
+            return std::string("0ULL");
+        };
+        auto attrs=lst(block,"Attributes");
+        auto items=lst(block,"Constraint_items");
+        if (!arg || arg->object_type()!=OT::RefObj || ref1(arg,"Actual_group") ||
+            attrs.size()!=1 || attrs[0]->name()!="vfe.object.field.1" || items.empty() ||
+            !block->get_field_bool("VpiIsConstraintEnabled")) return reject();
+        auto* f=type->find_field(arg->name());
+        if (!f || !f->node || f->static_prop || f->node->get_field_bool("VpiConstantVariable") ||
+            !integral_leaf(f->node) || !f->w || f->w>32) return reject();
+        // A derived object may add constraints or hide the field. The
+        // one-dimensional solver cannot drop those conditions.
+        for (auto& cls:classes_) {
+            if (!class_assignable(cls.get(),type)) continue;
+            if (cls->find_field(f->sv_name)!=f) return reject();
+            for (auto* base=cls.get();base;base=base->base)
+                if (!lst(base->node,"Constraints").empty()) return reject();
+        }
+        auto domain=integral_domain(f->w,f->sgn);
+        for (auto* op:items) {
+            if (!op || op->object_type()!=OT::Operation) return reject();
+            auto args=lst(op,"Operands");
+            if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj ||
+                args[0]->name()!=f->sv_name || ref1(args[0],"Actual_group")) return reject();
+            auto n=interval_bound(args[1]);
+            if (!n || !restrict_interval(domain,op,*n)) return reject();
+        }
+        auto& methods=inline_methods_[type];
+        if (auto it=methods.find(block);it!=methods.end()) return receiver+it->second+"()";
+        auto name="_inline_random_"+std::to_string(inline_serial_++);
+        std::string body="      m_pre_randomize();\n";
+        if (domain.lo>domain.hi) body+="      return 0;\n";
+        else {
+            body+="      const auto _pick=std::uniform_int_distribution<int64_t>("+
+                  std::to_string(domain.lo)+"LL,"+std::to_string(domain.hi)+"LL)(_rng);\n";
+            for (auto& cmp:domain.comparisons)
+                body+="      if (!(_pick "+cmp+")) return 0;\n";
+            body+="      "+f->cpp+"=static_cast<decltype("+f->cpp+")>(static_cast<uint64_t>(_pick) & "+
+                  lit(maskv(f->w))+");\n      m_post_randomize();\n      return 1;\n";
+        }
+        inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
+        methods.emplace(block,name);
+        return receiver+name+"()";
+    }
+
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {
         auto args = lst(call, "Tf_call_args");
         const auto name = call->name();
         if (!prepare_random(cls, call)) return "0ULL";
+        if (args.size()==1 && name=="randomize" && ref1(call,"With"))
+            return explicit_field_call(call,cls,receiver,ref1(call,"With"),args.front());
         if (args.empty() && name == "randomize") {
             if (auto* block = ref1(call, "With")) return inline_random_call(call, cls, receiver, block);
             return receiver + "_randomize()";

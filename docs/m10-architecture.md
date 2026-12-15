@@ -1070,3 +1070,12 @@ the solver selects the receiver class. Scalar unsigned decimal ranges
 carry both endpoint widths and unsigned values. The consumer validates
 these before sharing the normal interval solver. Scope randomization
 continues to require its own target binding.
+
+## Single-property activation lists
+
+Use the ordinary method receiver including implicit this in a class.
+Tf_call_args retains a receiver-relative field reference and With
+carries vfe.object.field.1. Validate every possible class for hidden
+fields and unsolved declarations. Use the object RNG and hooks with a
+temporary domain. Activation leaves mode bits unchanged. Wider target
+lists and member paths need a shared solve that stages all writes.

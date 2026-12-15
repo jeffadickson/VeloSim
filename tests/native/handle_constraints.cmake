@@ -53,3 +53,20 @@ reject(nested "rand E child;" "items[i].x>0" "RAND_HANDLE_GRAPH")
 reject(hook "function void pre_randomize(); endfunction" "items[i].x>0" "RAND_HANDLE_GRAPH")
 
 check_model(receiver_bounds receiver_bounds "receiver bounds checked")
+
+check_model(explicit_field explicit_field "explicit field checked")
+
+# A mixed predicate must never be treated as a partial draw.
+function(reject_field name fields predicate)
+  file(WRITE "${root}/${name}.sv" "class E; ${fields} endclass
+module t; E e; initial if (e.randomize(x) with { ${predicate}; }) $stop; endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${root}/${name}"
+    "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "RAND_FIELD_LIST" OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "missing field rejection ${name} [${rc}] ${err}")
+  endif()
+endfunction()
+reject_field(foreign_field "int x,y;" "x>0 && y<3")
+reject_field(const_field "const int x=1;" "x==1")
+reject_field(static_field "static int x;" "x==1")
+reject_field(declared_field "rand int x; constraint limit { x<5; }" "x==9")
