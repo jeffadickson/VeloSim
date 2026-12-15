@@ -1,5 +1,17 @@
 # M10 checkpoint
 
+## Gate AZ, December 15 UTC
+
+[AY to AZ](../verification/m10/gate-az.json) matched the previous ledger
+and all 2,238 v5.050 IDs and hashes. Release 440b05b with frontend 07b454c
+passed 51/51 CTests. The 45m24s original driver run had 1,081 framework
+successes (1,023 simulations, 58 without simulation), 1,156 failures and
+one skip. The only two classification changes were generation failures
+becoming successful simulations. Both t_dynarray_unpacked and
+t_queue_assignment matched the focused headers and transcripts byte for
+byte. No simulation losses or retry credit. All historical exclusions
+still apply. BA runs on 0f21493 and 2fcafb7 with 52/52 CTests.
+
 ## Sized literals, December 15 UTC
 
 The [41-driver focused run](../verification/m10/sized-constraints.json)
