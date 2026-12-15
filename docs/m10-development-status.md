@@ -1,5 +1,16 @@
 # M10 checkpoint
 
+## Gate AV, December 15 UTC
+
+[AU to AV](../verification/m10/gate-av.json) matched all 2,238
+v5.050 driver hashes on 30aa082 with frontend eeea16c. Clang 19
+Ubuntu Release passed 51/51 CTests. The three-worker run took
+36m16s. 1,076 framework successes include 1,018 simulated and
+58 without simulation. 1,161 failures and one skip remain.
+t_timing_delay_callstack, t_timing_finish3 and t_timing_fork_taskcall
+matched focused headers and outputs with 12 guard sites observed
+in separate replays. No losses. Preserve all prior exclusions.
+
 ## Gate AU, December 15 UTC
 
 [AT to AU](../verification/m10/gate-au.json) reconciled all 2,238

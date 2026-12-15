@@ -371,6 +371,7 @@ protected:
     Node* top_node_ = nullptr;
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<Node*> init_exprs_;
+    std::unordered_set<Node*> startup_inits_;
     std::vector<std::pair<Arr*, Node*>> arr_inits_; // Keep the declaration scope for RHS resolution.
     std::unordered_map<const Node*, Node*> param_rhs_;
 
@@ -1465,6 +1466,19 @@ protected:
     int wait_processes_ = 0;
     bool wait_prefix_ = false;
 
+    // Only a root initial block has a single entry and no re-entrant
+    // lifetime. Its registered model fields already survive suspension.
+    // Keep stack maps and container declarations on the scoped path.
+    bool persistent_startup_block(Node* block) const {
+        if (!block || block->object_type()!=OT::Begin) return false;
+        for (auto* v : lst(block,"Variables")) {
+            const auto it = sig_by_node_.find(v);
+            if (it==sig_by_node_.end() || it->second->local || it->second->blk_init)
+                return false;
+        }
+        return true;
+    }
+
     // Lower a finite chain of direct waits to guarded edge processes. The
     // trigger vector is sampled before any segment changes the program counter.
     bool split_initial_waits(Item& initial, Node* scope) {
@@ -1472,10 +1486,11 @@ protected:
             return false;
         std::vector<Node*> statements;
         // Preserve timing controls as boundaries. Descend only through
-        // anonymous blocks without locals, never through branches or loops.
+        // anonymous blocks without locals or the model-backed root.
         auto flatten = [&](auto&& visit, Node* stmt) -> void {
             if (!stmt) return;
-            if (stmt->object_type() == OT::Begin && lst(stmt, "Variables").empty()) {
+            if (stmt==initial.body ? persistent_startup_block(stmt) :
+                stmt->object_type() == OT::Begin && lst(stmt, "Variables").empty()) {
                 for (Node* child : lst(stmt, "Stmts")) visit(visit, child);
                 return;
             }
@@ -1592,6 +1607,14 @@ protected:
             it->k = p->object_type() == OT::Initial ? IK::Initial : IK::Final;
             it->body = ref1(p, "Stmt");
             collect_block_vars(it->body, scope, false, nullptr);
+            if (it->k == IK::Initial && !opts_.four_state && compat() &&
+                opts_.require_executable_timing && persistent_startup_block(it->body)) {
+                // Static initializers run before processes. An automatic
+                // initializer runs once when this process starts instead.
+                for (auto* v : lst(it->body,"Variables"))
+                    if (v->get_field_bool("VpiAutomatic") && sig_by_node_.at(v)->init)
+                        startup_inits_.insert(v);
+            }
             if (it->k == IK::Initial && !initial_clock(*it, scope)) split_initial_waits(*it, scope);
             items_.push_back(std::move(it));
             return;
@@ -7691,6 +7714,12 @@ protected:
     }
 
     void lower_startup(Item& it) {
+        if (persistent_startup_block(it.body)) {
+            auto* saved = cur_scope_;
+            for (auto* v : lst(it.body,"Variables"))
+                if (startup_inits_.contains(v)) emit_scalar_init(v,it.code);
+            cur_scope_ = saved;
+        }
         StartupSlot slot{};
         StartupSlot last_emitted{};
         std::vector<WaitStage>* stages = nullptr;
@@ -7890,7 +7919,7 @@ protected:
                 } else append(stmt, false);
             }
             append(nullptr, false);
-        } else if (it.body && it.body->object_type() == OT::Begin && lst(it.body, "Variables").empty()) {
+        } else if (persistent_startup_block(it.body)) {
             for (Node* stmt : lst(it.body, "Stmts")) dispatch(stmt);
         } else dispatch(it.body);
         release();
@@ -9079,28 +9108,31 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         return o;
     }
 
+    void emit_scalar_init(Node* v, std::string& o) {
+        auto it = sig_by_node_.find(v);
+        if (it == sig_by_node_.end()) return;
+        Sig* s = it->second;
+        cur_scope_ = v->parent;
+        if (s->vkind == 3 && s->cls) {
+            o += "    " + s->cpp + " = " + gen_cls_expr(s->init, s->cls) + ";\n";
+            return;
+        }
+        if (s->vkind == 2) {
+            o += "    " + s->cpp + " = " + gen_str_expr(s->init) + ";\n";
+            return;
+        }
+        SW sw = self(s->init);
+        uint32_t W = std::max(s->w, sw.w);
+        std::string val = gen(s->init, W, sw.s);
+        if (W > s->w) val = fit(val, W, false, s->w);
+        o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
+    }
+
     void gen_init_values() {
         std::string o;
         cur_rw_ = nullptr;
-        for (Node* v : init_exprs_) {
-            auto it = sig_by_node_.find(v);
-            if (it == sig_by_node_.end()) continue;
-            Sig* s = it->second;
-            cur_scope_ = v->parent;
-            if (s->vkind == 3 && s->cls) {
-                o += "    " + s->cpp + " = " + gen_cls_expr(s->init, s->cls) + ";\n";
-                continue;
-            }
-            if (s->vkind == 2) {
-                o += "    " + s->cpp + " = " + gen_str_expr(s->init) + ";\n";
-                continue;
-            }
-            SW sw = self(s->init);
-            uint32_t W = std::max(s->w, sw.w);
-            std::string val = gen(s->init, W, sw.s);
-            if (W > s->w) val = fit(val, W, false, s->w);
-            o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
-        }
+        for (Node* v : init_exprs_)
+            if (!startup_inits_.contains(v)) emit_scalar_init(v,o);
         // Unpacked-struct member default values (struct { bit [3:0] lo = 5; }): applied to every declared struct variable.
         for (const auto& sp : sigs_) {
             Sig* s = sp.get();

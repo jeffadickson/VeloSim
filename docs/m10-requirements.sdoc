@@ -1727,3 +1727,17 @@ fork branch cursors and join on the latest child. Reject recursive
 expansion and unsupported timed formal parameters. Trace lower_startup
 to fork_join.cmake and verification/m10/timed-tasks.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-131
+STATUS: Draft
+TITLE: One-shot scalar storage through startup suspension
+STATEMENT: >>>
+In timed two-state compatibility mode a root initial block with
+model-backed scalar declarations shall retain each private value
+across direct literal delays and direct edge waits. Evaluate automatic
+scalar initializers once upon entry, preserve static initialization,
+and reject suspension across stack-local map storage.
+Trace persistent_startup_block, emit_scalar_init and lower_startup to
+tests/native/child_delays.cmake and verification/m10/startup-locals.json.
+<<<

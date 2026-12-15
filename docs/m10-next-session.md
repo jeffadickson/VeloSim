@@ -1,5 +1,20 @@
 # Continue M10
 
+## AW queue, December 15 UTC
+
+AV reconciled. New startup scalar changes paired with frontend eeea16c.
+Check Ubuntu-24.04 /tmp/m10dev1212/build191 logs, ct.exit and jobs
+before any new run. AW stages python2238aw and compares through
+diag162/av-aw.json. Compare t_interface_typedef header and output to
+startup-locals.json and local190run. Inspect any changes outside the
+72-driver cohort, especially constructor initialization. Do not
+overlap gates.
+
+Next investigate the 67 unresolved method drivers. Twelve report size,
+including t_foreach, t_foreach_nested, t_queue, t_queue_array and
+t_queue_assignment. Trace receiver resolution and check for other
+blockers before choosing the highest-impact shared correction.
+
 ## AV queue, December 15 UTC
 
 AU reconciled. New timed task expansion paired with frontend eeea16c.

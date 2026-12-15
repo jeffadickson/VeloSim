@@ -51,3 +51,75 @@ execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*mixed.sv:.*mixed scope timescales")
   message(FATAL_ERROR "mixed timescale diagnostic: ${rc} ${err}")
 endif()
+
+# One-shot processes keep private scalar storage across both kinds of
+# suspension. Shadowed declarations cannot alias siblings or the module.
+file(WRITE "${root}/locals.sv" [=[
+module t;
+  int saved = 99;
+  int hits = 0;
+  bit clk;
+  always #2 clk = !clk;
+  function automatic int count();
+    hits++;
+    return 7;
+  endfunction
+  initial begin
+    automatic int saved = count();
+    #1 saved += 3;
+    #2 $display("delay %0d %0d %0d",$time,saved,hits);
+  end
+  initial begin
+    static int saved = 41;
+    @(posedge clk);
+    saved++;
+    @(posedge clk);
+    $display("edge %0d %0d",$time,saved);
+  end
+  initial begin
+    #7 $display("outer %0d %0d",$time,saved);
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/locals"
+  "${root}/locals.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "local build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/locals/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "delay 3 10 1\nedge 6 42\nouter 7 99\n")
+  message(FATAL_ERROR "local trace ${rc} [${out}]")
+endif()
+file(WRITE "${root}/stack.sv" "module t; initial begin automatic int d[int]; #1 d[1]=2; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t --Mdir "${root}/stack"
+  "${root}/stack.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "delay across automatic map lifetime" OR EXISTS "${root}/stack/Vt.h")
+  message(FATAL_ERROR "stack escape ${rc} ${err}")
+endif()
+
+# Seeded scope isolation. All sibling processes use the same lexical
+# name, write at a common deadline, then read at distinct ticks.
+set(seed 719)
+set(source "module t; int x=123;\n")
+set(expected "")
+foreach(i RANGE 2 25)
+  math(EXPR seed "(48271 * ${seed}) % 2147483647")
+  math(EXPR value "${seed} % 10000")
+  math(EXPR delta "${i} - 1")
+  math(EXPR result "${value} + ${i}")
+  string(APPEND source "initial begin automatic int x=${value}; #1 x+=${i}; #${delta} $display(\"%0d %0d\",$time,x); end\n")
+  string(APPEND expected "${i} ${result}\n")
+endforeach()
+file(WRITE "${root}/siblings.sv" "${source}initial begin #26 if (x!=123) $stop; $finish; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/siblings"
+  "${root}/siblings.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "sibling build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/siblings/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected)
+  message(FATAL_ERROR "sibling seed 719 ${rc} [${out}] expected [${expected}]")
+endif()

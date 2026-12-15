@@ -915,3 +915,13 @@ of block/if/block/initial are all from t_timing_long. Task frames
 and resumable control flow are high complexity. Initial locals need
 storage-lifetime checks before splitting at suspension points.
 One focused gain from explicit unit conversion, 71 generation failures.
+
+## AV local suspension and receiver diagnostics
+
+Private model fields can survive direct delays and edge waits.
+One of 12 local-block cases gained in the focused run. Other failures
+include fork cancellation, unsupported interface references and array
+operations. The AV compile logs show 67 distinct drivers with unresolved
+methods. Counting each name once per driver gives 13 put, 12 size,
+11 get and six push_back. These groups overlap. Inspect receiver
+types before separating mailbox operations from container lookup.

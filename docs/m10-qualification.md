@@ -2192,3 +2192,23 @@ The detached task at tick 1000 never printed after finish and final
 at 123. Expansion rejects recursion, nesting beyond 128 and more than
 4096 expansions per startup process. This is static scheduling without
 activation storage, not a general runtime task frame.
+
+## One-shot local storage (VSIM-M10-QUAL-131)
+
+On AV the new child_delays.cmake trace failed generation on the
+local delay and two edge waits. The instrumented Clang 19 backend
+with eeea16c passed child_delays, relative_wait, conditional_wait
+and fork_join. Reproduce with ctest --output-on-failure -R
+'compiler_(child_delays|relative_wait|conditional_wait|fork_join)'.
+Seed 719 verifies 24 concurrent sibling scopes. A stack map across
+a delay remains rejected. Duplicating the generated automatic
+initializer changed the call count from one to two and the trace
+oracle rejected it. No new fuzz campaign. StrictDoc HTML export passed.
+
+llvm-cov-19 for the final child_delays script measured cpp_codegen.cpp
+27.48% lines and 17.59% branches. persistent_startup_block reached
+9/9 lines and 11/14 branches. emit_scalar_init reached 13/19 and 5/12.
+The 72-driver v5.050 --velosim -j 2 cohort in startup-locals.json
+retained four successes and gained t_interface_typedef with 67
+generation failures. Separate replay matched output and observed
+both width and data checks in the 10-bit and 20-bit instances.
