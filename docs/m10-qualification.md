@@ -2170,3 +2170,25 @@ Replay the IDs in literal-delays.json through v5.050 --velosim -j 2.
 The AT cohort is every compile log containing procedural delay.
 t_stream5 passed with six guard sites observed once each in a
 separate replay, with matching output. No full gate credit inferred.
+
+## Static timed task calls (VSIM-M10-QUAL-130)
+
+Run ctest -R compiler_fork_join --output-on-failure in a configured
+build. The new overlapping task test failed on AU at the task delays
+and delayed fork child block. With eeea16c the fork_join.cmake script
+passed including recursive and parameterized negative cases and the
+seed 2238 barriers. Moving the last branch deadline from tick 8000 to
+7100 in an isolated header caused the trace oracle to reject join 7
+instead of 8. Clang 19 O0 llvm-cov-19 for this group measured
+cpp_codegen.cpp at 22.10% lines and 13.97% branches. StrictDoc export
+passed. Frontend fuzz scope is recorded in M10-qualification.md.
+
+Replay the 72 IDs in timed-tasks.json via v5.050 --velosim -j 2.
+Backend alone added t_timing_fork_taskcall and t_timing_finish3.
+Macro delay preservation added t_timing_delay_callstack. Four passes
+including retained t_stream5, 68 generation failures. Twelve stop
+guards observed across all three gains with matching transcripts.
+The detached task at tick 1000 never printed after finish and final
+at 123. Expansion rejects recursion, nesting beyond 128 and more than
+4096 expansions per startup process. This is static scheduling without
+activation storage, not a general runtime task frame.

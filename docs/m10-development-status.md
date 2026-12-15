@@ -1,5 +1,19 @@
 # M10 checkpoint
 
+## Gate AU, December 15 UTC
+
+[AT to AU](../verification/m10/gate-au.json) reconciled all 2,238
+v5.050 driver hashes on 8e9ce4d with frontend ae3910a. Clang 19
+Ubuntu Release passed 51/51 CTests. Three workers took 36m13s.
+1,073 framework successes include 1,015 simulated and 58 without
+simulation. 1,164 failures and one skip remain. No losses.
+t_stream5 matched the focused header and output with six guard sites
+observed. The second gain t_clocking_empty_block came from periodic
+#1ns conversion. Its separate Clang coverage replay matched output
+with 19 toggles, 10 positive edge counts and one completion print.
+The unused clocking block does not demonstrate clocking skew behavior.
+Keep historical exclusions and independent qualification requirements.
+
 ## Gate AT, December 15 UTC
 
 [AS to AT](../verification/m10/gate-at.json) matched all 2,238 upstream

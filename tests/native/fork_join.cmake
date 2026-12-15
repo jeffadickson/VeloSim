@@ -104,3 +104,51 @@ string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected)
   message(FATAL_ERROR "barriers seed 2238 ${rc} [${out}] expected [${expected}]")
 endif()
+
+# Two overlapping activations share module storage, never a continuation.
+file(WRITE "${root}/calls.sv" [=[
+module t;
+ int n;
+ task leaf;
+   #2 n=n+1;
+   #1 $display("leaf %0d %0d",$time,n);
+ endtask
+ task branch;
+   #1 leaf();
+   #1 $display("branch %0d",$time);
+ endtask
+ initial begin
+   fork
+     branch();
+     #3 begin branch(); end
+   join
+   $display("join %0d %0d",$time,n);
+   #1 $finish;
+ end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/calls"
+  "${root}/calls.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "task build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/calls/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "leaf 4 1\nbranch 5\nleaf 7 2\nbranch 8\njoin 8 2\n")
+  message(FATAL_ERROR "task trace ${rc} [${out}]")
+endif()
+foreach(name IN ITEMS recursive parameterized)
+  if(name STREQUAL "recursive")
+    set(decl "task automatic run; #1 run(); endtask")
+    set(call "run()")
+  else()
+    set(decl "task run(input int x); #1 $display(x); endtask")
+    set(call "run(1)")
+  endif()
+  file(WRITE "${root}/${name}.sv" "module t; ${decl} initial ${call}; endmodule\n")
+  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t
+    --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED" OR EXISTS "${root}/${name}/Vt.h")
+    message(FATAL_ERROR "missed ${name} ${rc} ${err}")
+  endif()
+endforeach()

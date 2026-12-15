@@ -7695,7 +7695,12 @@ protected:
         StartupSlot last_emitted{};
         std::vector<WaitStage>* stages = nullptr;
         bool saw_fork = false;
-        auto append = [&](Node* stmt, bool child) {
+        // A direct timed task without frame storage can share its caller's
+        // calendar cursor. Each activation expands independently, including
+        // simultaneous fork children. Never expand recursive or unbounded DAGs.
+        std::unordered_set<Fn*> active_tasks;
+        size_t expanded = 0;
+        std::function<void(Node*,bool)> append = [&](Node* stmt, bool child) {
             while (!stages && stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
                 if (!advance_startup(stmt, slot)) {
@@ -7703,6 +7708,41 @@ protected:
                     return;
                 }
                 stmt = ref1(stmt, "Stmt");
+            }
+            if (!stages && stmt && stmt->object_type()==OT::Begin &&
+                lst(stmt,"Variables").empty() && (child || !active_tasks.empty())) {
+                for (auto* part : lst(stmt,"Stmts")) append(part,child);
+                return;
+            }
+            if (!stages && !it.arm_signal && stmt && stmt->object_type()==OT::TaskCall &&
+                lst(stmt,"Tf_call_args").empty()) {
+                auto* task = resolve_fn(stmt);
+                if (!task) return;
+                auto* body = ref1(task->node,"Stmt");
+                if (task->is_task && !task->owner_cls && task->params.empty() &&
+                    task->locals.empty() && task->automatic_containers.empty() &&
+                    task->local_arr_inits.empty() && lst(task->node,"Variables").empty() && body) {
+                    bool timed = body->object_type()==OT::DelayControl;
+                    if (body->object_type()==OT::Begin && lst(body,"Variables").empty())
+                        for (auto* part : lst(body,"Stmts"))
+                            timed |= part && part->object_type()==OT::DelayControl;
+                    if (timed) {
+                        if (active_tasks.size()>=128 || ++expanded>4096 || !active_tasks.insert(task).second) {
+                            unsupported(stmt,"recursive or excessive timed task expansion");
+                            return;
+                        }
+                        auto* saved = cur_scope_;
+                        cur_scope_ = task->node;
+                        append(body,child);
+                        cur_scope_ = saved;
+                        active_tasks.erase(task);
+                        return;
+                    }
+                }
+            }
+            if (!active_tasks.empty() && stmt && stmt->object_type()==OT::WaitStmt) {
+                unsupported(stmt,"conditional wait in a timed task requires a runtime frame");
+                return;
             }
             // A do/while with a literal false condition executes exactly
             // once. Keep its body and any embedded assertion intact.

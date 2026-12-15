@@ -1,5 +1,20 @@
 # Continue M10
 
+## AV queue, December 15 UTC
+
+AU reconciled. New timed task expansion paired with frontend eeea16c.
+Check Ubuntu-24.04 /tmp/m10dev1212/build189 logs, ct.exit and jobs
+before any new run. AV stages python2238av and compares through
+diag162/au-av.json. Compare three gains with timed-tasks.json and
+task188run transcripts. Keep gates serialized. See [issue 47](https://github.com/jeffadickson/velosim-frontend/issues/47)
+for C# and Rust expanded delay parity.
+
+Next address 12 locals/initial drivers. Distinguish model-backed
+scalar storage from C++ stack-local containers. Preserve entry
+initialization and reject unsupported lifetimes across suspensions.
+Task arguments, wrapper calls without direct delay, conditional
+suspension, cancellation and class tasks remain open.
+
 ## AU queue, December 15 UTC
 
 AT reconciled. New two-state decimal scheduling shares one tick

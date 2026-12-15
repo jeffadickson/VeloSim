@@ -1714,3 +1714,16 @@ enclosing control-flow context in rejected procedural delay diagnostics.
 Trace literal_ticks and delay_context to tests/native/timescale.cmake,
 delayed_edges.cmake and verification/m10/literal-delays.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-130
+STATUS: Draft
+TITLE: Static suspension of storage-free task activations
+STATEMENT: >>>
+For direct no-argument tasks with straight-line literal delays and
+no activation storage in timed two-state startup, schedule each call
+at the caller cursor and resume after its last delay. Preserve separate
+fork branch cursors and join on the latest child. Reject recursive
+expansion and unsupported timed formal parameters. Trace lower_startup
+to fork_join.cmake and verification/m10/timed-tasks.json.
+<<<
