@@ -1,5 +1,24 @@
 # Continue M10
 
+## AQ queue, December 15 UTC
+
+A fresh build started at 06:36 UTC in Ubuntu-24.04 /tmp/m10dev1212/build173
+using git archive of VeloSim 5b3136d and frontend 6b1a22e, Clang 19
+Ninja Release -j 2. Inspect config.log, build.log, ct.log, ct.exit and
+running processes first. On clean build and CTest success the same job
+automatically creates python2238aq with the v5.050 Python adapter,
+three workers and 300/900/120 second phase limits. Do not duplicate.
+After exit 0 or 10 it writes the ledger once and compares it to AP
+via diag162/test_regress into diag162/ap-aq.json. Reconcile all hashes,
+gains and losses and verify both distribution headers against
+verification/m10/range-dist.json. Never overwrite any prior ledger.
+
+dist172run passed 29/74 including two additions versus AP. All 35
+guard conditions ran in the two instrumented replays. C++ frontend
+passed 164/164. Issues 43 and 44 cover C# and Rust distribution gaps.
+Next investigate joint solving for bounded rand weight dependencies,
+including t_randomize_dist_foreach. Keep unsupported cases explicit.
+
 ## Offline reducer
 
 See [m10-shrinking.md](m10-shrinking.md), VSIM-M10-RED-001 through
