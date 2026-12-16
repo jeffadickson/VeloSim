@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-211 | C# only
+
+Pair 340e464 and 54a1a23. Fresh cs312full 122/165 in 511 s, 43 failures, 2 gains, zero losses. See verification/m10/csharp-forkstate.json. Of those, 119 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 4/4 guards. Follow QUAL-168, QUAL-177/178 and QUAL-211. Next Resolve guarded constraints on scalar values and live state. Preserve distinct compilation, lint and simulation counts. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-210 | C# only
 
 Pair cc0150f and dc816b3. Fresh cs311full 120/165 in 459 s, 45 failures, 3 gains, zero losses. See verification/m10/csharp-sharedmode.json. Of those, 117 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 84/84 guards. Follow QUAL-168, QUAL-177/178 and QUAL-210. Next Verify process identities, child RNG binding and delayed start of detached weighted branches. Keep original compile-only, lint and simulation contracts separate. Full 2,238 gate outstanding. No other frontend campaigns.

@@ -922,3 +922,7 @@ Compilation-unit class definitions, supported predicate shapes and argument-free
 ### QUAL-210 | Shared mode ownership and ordered neutral factors
 
 Two-state single-thread integral rand fields. Named modes remain restricted to supported independent interval rules on a single class. Shared randc invalidation, activation lists with callbacks and arbitrary joint predicates are unsupported. The three gains include the restored QUAL-209 regression.
+
+### QUAL-211 | Forked process scopes and deferred weighted branches
+
+Single-thread two-state startup only. Immediate process handles require non-suspending branches. A single direct for-loop fork site with a single weighted action and persistent scalar operands is supported. General suspended frames, cancellation, dynamic join_any and loop-local captures remain outside this scope.

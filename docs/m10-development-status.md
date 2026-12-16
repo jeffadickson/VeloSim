@@ -1311,3 +1311,7 @@ c569984 and 48d7221. Fresh cs310full 117/165 in 465 s, 48 failures, 4 gains, one
 ### QUAL-210 | Shared mode ownership and ordered neutral factors
 
 cc0150f and dc816b3. Fresh cs311full 120/165 in 459 s, 45 failures, 3 gains, zero losses. See verification/m10/csharp-sharedmode.json. Of those, 117 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 84/84 guards.
+
+### QUAL-211 | Forked process scopes and deferred weighted branches
+
+340e464 and 54a1a23. Fresh cs312full 122/165 in 511 s, 43 failures, 2 gains, zero losses. See verification/m10/csharp-forkstate.json. Of those, 119 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 4/4 guards.

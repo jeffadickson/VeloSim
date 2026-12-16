@@ -1359,3 +1359,7 @@ Pure and external prototypes failed class elaboration. Qualified definitions wen
 ### QUAL-210 | Shared mode ownership and ordered neutral factors
 
 Class qualifiers rejected shared constraints. The reader lost the declaring type for static fields, and per-instance activation could not represent their shared state. QUAL-209 also regressed a previously passing ordered distribution when the generic empty constraint marker displaced an empty ordered factor.
+
+### QUAL-211 | Forked process scopes and deferred weighted branches
+
+The packed C# graph kept the two child scopes but collection skipped their variables. Straight-line timing checks rejected their local blocks. A for-loop containing join_none had no deferred child launch site.

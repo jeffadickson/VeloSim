@@ -1315,3 +1315,7 @@ Check pure obligations across the base chain. Resolve definitions to the declari
 ### QUAL-210 | Shared mode ownership and ordered neutral factors
 
 Encode instance vs static allocation on constraint declarations. Store shared activation once per declaring class within each model, combine it with instance masks at use, and resolve static field references to model storage. Keep frozen sibling checks for single-target interval draws without mutating persistent modes. Select ordered lowering before the generic empty conjunction.
+
+### QUAL-211 | Forked process scopes and deferred weighted branches
+
+Register fork branch locals before binding. Immediate process frames save and restore the parent handle and RNG. A detached weighted loop retains one child seed per activation until parent suspension or termination. Read model operands at release, never from a vanished iteration frame.
