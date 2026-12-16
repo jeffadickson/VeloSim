@@ -1187,3 +1187,7 @@ The broader name-selected group improved from 31 to 40 of 165 original drivers, 
 ### QUAL-179 | C# typed associative storage
 
 44ceb35 and 5cd67a8 moved the 165-driver diagnostic subset from 48 to 56 first-run passes, eight gains and zero losses in 260 s. Eight separate replays reached 52/52 stop guards. See verification/m10/csharp-associative.json. No 2,238 gate rerun.
+
+### QUAL-180 | C# wide map keys
+
+791a6b0 and ace0940 moved the 165-driver diagnostic subset to 57 first-run passes, no losses. See verification/m10/csharp-widemap.json. All twelve t_constraint_assoc_arr_wide guard sites executed on a separate replay.

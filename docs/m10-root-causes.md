@@ -1235,3 +1235,7 @@ Eight new passes cover inherited and dynamic reductions, inline lengths, symboli
 ### QUAL-179
 
 Four gains use associative arrays and four additional gains use scalar set membership on nested receivers. The 109 unresolved cases split into 60 elaboration, 24 generation, 19 unsupported contracts, 4 simulation and 2 driver checks. Two high-complexity cases t_constraint_assoc_arr_basic and t_constraint_assoc_arr_wide need typed selected keys across dimensions. Preserve full widths and avoid key creation on failure.
+
+### QUAL-180
+
+Preserving exact indices across writes, reads and constraints resolved t_constraint_assoc_arr_wide. The 108 remaining include t_constraint_assoc_arr_basic, which combines keyed patterns, mixed axes, membership and cross-entry arithmetic.

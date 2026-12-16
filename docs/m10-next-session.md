@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-180 | C# only
+
+Pair 791a6b0 and ace0940. See verification/m10/csharp-widemap.json. Fresh cs281full 57/165, 108 remain. Compare against cs280full. Replay reach281 hit 12 guards. Follow QUAL-168, QUAL-177/178 and QUAL-180. Next t_constraint_assoc_arr_basic with mixed indices, keyed patterns and arithmetic. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-179 | C# only
 
 Pair 44ceb35 and 5cd67a8. Read verification/m10/csharp-associative.json. Fresh cs280full 56/165 in 260 s, eight gains over cs279fixed, no regressions. Replays reach280early and reach280late hit 52 guards. Follow QUAL-168 and QUAL-177/178 for reproduction. Tackle typed wide map key constraints and nested selections next, keeping partial keys distinct from element selects. The full 2,238 gate remains outstanding. No other frontend campaigns.

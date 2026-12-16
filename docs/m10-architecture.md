@@ -1191,3 +1191,7 @@ The C# frontend records typed selector roles before constructing hard interval o
 ### QUAL-179
 
 Declare class identities before unit typedefs, populate class fields after those typedefs. Keep map key and element types separate through serialization. A typed cursor advances through first and next, including on continue. Free scope draws stage a copy of existing entries after validating all destinations. Scalar membership uses the existing union of closed intervals.
+
+### QUAL-180
+
+For fixed-width integral pairs the concatenation of complete keys is injective. Store both widths, reject partial accesses, and use full-limb constants throughout. Sample only existing entries. Validate the required values by non-inserting reads before committing sibling fields.

@@ -798,3 +798,7 @@ Typed associative storage and keyed foreach remain unqualified. Count zero in a 
 ### QUAL-179
 
 Only a single typed map dimension is bound. Selected-key constraints, nested maps and full alias handling remain open. Free map draws require writable integral entries through 64 bits in single-thread two-state mode. No four-state or other frontend credit.
+
+### QUAL-180
+
+Tuple storage is restricted to complete literal pairs of declared unsigned bit widths. Rows may not escape. Selected equality requires equal widths. No general nested map, four-state or other frontend claim.
