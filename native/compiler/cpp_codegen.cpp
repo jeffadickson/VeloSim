@@ -91,6 +91,7 @@ struct Arr {
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     std::string record_owner; // Projected columns share one sparse outer key set.
     bool assoc_str_key = false;
+    bool integral_key = false; // Plain packed integer, excluding nominal enum and record keys.
     unsigned string_rank=0; // Complete sparse string paths, not a scalar key.
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
     bool function_local = false; // Storage belongs to the invocation, not the model.
@@ -527,7 +528,8 @@ protected:
 
     static bool is_2state_var(Node* n) {
         switch (n->object_type()) {
-            case OT::BitVar: case OT::IntVar: case OT::ShortIntVar: case OT::LongIntVar: case OT::ByteVar: return true;
+            case OT::BitVar: case OT::IntVar: case OT::ShortIntVar: case OT::LongIntVar: case OT::ByteVar:
+            case OT::ChandleVar: return true;
             default: return false;
         }
     }
@@ -567,6 +569,12 @@ protected:
             if (it == cls_by_node_.end()) unsupported(owner, "unresolved associative class key");
             else a->key_cls = it->second;
         } else if (key && !a->assoc_str_key) {
+            switch (key->object_type()) {
+                case OT::BitTypespec: case OT::LogicTypespec: case OT::IntTypespec:
+                case OT::ByteTypespec: case OT::ShortIntTypespec: case OT::LongIntTypespec:
+                case OT::IntegerTypespec: a->integral_key = true; break;
+                default: break;
+            }
             const auto width = ts_width(key);
             if (width < 1 || width > kMaxWidth) unsupported(owner, "invalid associative index width");
             else {
@@ -593,6 +601,26 @@ protected:
         if (a->key_cls) return "std::shared_ptr<" + a->key_cls->cpp + ">";
         if (a->assoc_str_key) return "std::string";
         return a->key_width > 64 || (a->key_width && !a->key_signed) ? ty(a->key_width) : "int64_t";
+    }
+
+    // In two-state compatibility mode the index representations of equal
+    // width integral domains are bijective. Rebuild in destination order
+    // and carry the missing-key value across. Never reinterpret a class,
+    // enum, string, different-width key or a changed element layout.
+    bool copy_integral_map(const Arr* dst, const Arr* src, const std::string& target,
+                           const std::string& source, std::string& out, const std::string& indent) const {
+        if (!compat() || opts_.four_state || !dst->integral_key || !src->integral_key ||
+            !dst->key_width || dst->key_width != src->key_width || dst->key_width > 64 ||
+            dst->key_signed == src->key_signed || dst->elem_cls != src->elem_cls ||
+            dst->elem_is_str != src->elem_is_str || dst->elem_is_real != src->elem_is_real ||
+            dst->ew != src->ew || dst->esgn != src->esgn) return false;
+        const auto bits = "(static_cast<uint64_t>(_key) & " + lit(maskv(dst->key_width)) + ")";
+        const auto key = dst->key_signed ? "vsim_sext(" + bits + ", " + std::to_string(dst->key_width) + ")" : bits;
+        out += indent + "{ const auto& _input = " + source + "; " + map_storage(dst) +
+               " _copy; _copy.fallback = _input.fallback;\n";
+        out += indent + "  for (const auto& [_key, _value] : _input) _copy.emplace(" + key + ", _value);\n";
+        out += indent + "  " + target + " = std::move(_copy); }\n";
+        return true;
     }
 
     // Fixed storage uses ascending physical indices. Refuse implicit reversal
@@ -2783,6 +2811,28 @@ protected:
     // Both forms of $cast evaluate the source once. Failed enum membership
     // cannot modify the destination, even transiently in a combinational block.
     std::string checked_cast(Node* lhs, Node* rhs, bool comb) {
+        // A direct variable read has no side effects. Reject incompatible
+        // static domains before generating a store or a C++ pointer cast.
+        // In particular, null values in unrelated class variables do not
+        // have the semantics of the untyped null literal.
+        if (lhs->object_type() == OT::RefObj && rhs->object_type() == OT::RefObj) {
+            const auto dst = resolve_ref(lhs);
+            const auto src = resolve_ref(rhs);
+            if (dst.sig && !dst.sig->parr) {
+                if (src.arr || (src.sig && src.sig->parr)) return "0ULL";
+                if (src.sig) {
+                    const auto opaque = [](const Sig* s) {
+                        return s->node && s->node->object_type() == OT::ChandleVar;
+                    };
+                    if (opaque(dst.sig) != opaque(src.sig)) return "0ULL";
+                    Cls* to = dst.sig->cls;
+                    Cls* from = src.sig->cls;
+                    if ((to != nullptr) != (from != nullptr)) return "0ULL";
+                    if (to && !to->is_interface && !from->is_interface &&
+                        !class_assignable(from,to) && !class_assignable(to,from)) return "0ULL";
+                }
+            }
+        }
         if (Cls* target = infer_cls(lhs)) return class_cast(lhs, rhs, target);
         if (lhs->object_type() != OT::RefObj) return {};
         Sig* dest = resolve_ref(lhs).sig;
@@ -3975,7 +4025,14 @@ protected:
                 if (is_real_expr(n)) return {64, true};
                 int64_t sz = n->get_field_int("VpiSize");
                 SW a = self(op(0));
-                if (sz > 0) return {static_cast<uint32_t>(sz), a.s};
+                // A size cast keeps operand signedness, while a typed
+                // integral cast uses the declared destination sign.
+                if (sz > 0) {
+                    auto* type = unwrap_ts(ref1(n, "Typespec"));
+                    if (type && type->object_type() == OT::EnumTypespec)
+                        type = unwrap_ts(ref1(type, "Base_typespec"));
+                    return {static_cast<uint32_t>(sz), type ? type->get_field_bool("VpiSigned") : a.s};
+                }
                 return {a.w, ts_signed(n)};
             }
             default:
@@ -4236,6 +4293,10 @@ protected:
             case OT::Operation: {
                 int64_t t = n->get_field_int("VpiOpType");
                 auto ops = lst(n, "Operands");
+                if (t == V::VpiCastOp) {
+                    Node* type = unwrap_ts(ref1(n, "Typespec"));
+                    return type && type->object_type() == OT::StringTypespec;
+                }
                 if (t == V::VpiConcatOp) {
                     for (Node* o : ops) if (is_str_expr(o)) return true;
                 } else if (t == V::VpiMultiConcatOp && ops.size() >= 2) {
@@ -4510,6 +4571,21 @@ protected:
         if (n->object_type() == OT::Operation) {
             int64_t t = n->get_field_int("VpiOpType");
             auto ops = lst(n, "Operands");
+            if (t == V::VpiCastOp && ops.size() == 1 && is_str_expr(n)) {
+                // Convert the operand at its own packed width. Widening it
+                // to a string slot first would insert sign bytes or lose
+                // high words. Capture wide operands once, most significant
+                // byte first, using the same zero-byte policy as scalars.
+                Node* src = ops.front();
+                if (is_str_expr(src)) return gen_str_expr(src);
+                const auto width = self(src).w;
+                const auto packed = gen(src, width, false);
+                if (width <= 64)
+                    return "vsim_rt::sv_u64_to_str(" + to64(packed, width) + " & " + lit(maskv(width)) + ")";
+                return "([&](){ const auto _packed = " + packed +
+                    "; std::string _s; for (unsigned _i = decltype(_packed)::Words; _i-- > 0;)"
+                    " _s += vsim_rt::sv_u64_to_str(_packed.w[_i]); return _s; }())";
+            }
             if (t == V::VpiConcatOp && !ops.empty()) {
                 std::string out = "(";
                 for (size_t i = 0; i < ops.size(); ++i) {
@@ -6234,7 +6310,11 @@ protected:
                 }
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == la->akind) {
                     if (cur_rw_) { cur_rw_->reads.insert(ra->id); cur_rw_->writes.insert(la->id); }
-                    o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
+                    const auto source = arr_expr_cpp(rhs);
+                    if (la->akind == 3 && !same_map_domain(la, ra)) {
+                        if (!copy_integral_map(la, ra, ac, source, o, I))
+                            unsupported(rhs, "incompatible associative assignment domains");
+                    } else o += I + ac + " = " + source + ";\n";
                     cur_scope_ = save;
                     return;
                 }

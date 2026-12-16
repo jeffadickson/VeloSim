@@ -3013,3 +3013,11 @@ TITLE: Interface array port slices
 STATEMENT: >>>
 C# interface array port reads and writes shall observe the same source storage for a row, direct range or generated indexed range. Trace csharp_portslice.sv and csharp_rowslice.sv via csharp_packed.cmake to verification/m10/csharp-interface-slices.json. See VFE-M10-INTERVAL-100.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-261
+STATUS: Draft
+TITLE: Typed casts and associative index conversions
+STATEMENT: >>>
+For C# two-state graphs, direct incompatible variable casts shall report failure without a store. String casts shall consume the packed source width once. In Verilator compatibility mode, reinterpret equal-width signed and unsigned integral map indices without collisions, retaining the missing-key value and value independence. Reject lossy index copies. Trace cpp_codegen.cpp to csharp_castdomains, csharp_rekey and csharp_baddomain in csharp_packed.cmake and verification/m10/csharp-cast-domains.json. See VFE-M10-INTERVAL-101.
+<<<
