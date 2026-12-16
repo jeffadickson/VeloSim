@@ -134,6 +134,8 @@
         bool array_terms = false; // Separate element constraints require joint solving.
         std::vector<Weight> weights;
         std::map<Arr*, WidePins> wide;
+        std::vector<Node*> guards; // Branch predicates awaiting inline restrictions.
+        std::map<Sig*,uint32_t> cleared;
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.
         std::unordered_map<Sig*, RandDomain> scalars;
         std::map<Arr*, SequenceDomain> arrays;

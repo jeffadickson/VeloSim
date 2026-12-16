@@ -1313,6 +1313,13 @@
                 }
 
                 auto tags=lst(block,"Attributes");
+                if (tags.size()==1 && tags.front()->name()=="vfe.guard_tree.1") {
+                    auto items=lst(block,"Constraint_items");
+                    if (!block->get_field_bool("VpiIsConstraintEnabled") || items.empty() || active)
+                        return reject(block,"RAND_GUARD_MODE");
+                    domains.guards.insert(domains.guards.end(),items.begin(),items.end());
+                    continue;
+                }
                 if (tags.size()==1 && tags[0]->name()=="vfe.dist.5") {
                     if (table || dynamic->base) return reject(block,"RAND_DIST_GUARD");
                     table=block;
@@ -1632,7 +1639,180 @@
     // then publish together. Never draw or partially commit an empty domain.
     // A validated one-field activation reuses the ordinary cyclic bag.
     // Its temporary mode overrides do not change persistent rand_mode.
+    // Specialize guarded conjunctions over disjoint selector regions. Split
+    // only on live guards and prune empty supports before descending. Every
+    // leaf uses the ordinary staged interval/array solver, including its
+    // frozen checks. A losing leaf cannot change storage.
+    std::string guard_draw(Cls* c,Domains initial) {
+        auto reject=[&](Node* at,const std::string& why) {
+            unsupported(at,"RAND_GUARD_TREE: "+why);
+            return std::string{};
+        };
+        if (c->base || has_cycles(c) || !initial.captures.empty() || !initial.unsigned_terms.empty() ||
+            c->fields.size()+c->arr_fields.size()>32)
+            return reject(c->node,"expected independent literal pins and simple fields");
+        for (auto* block:lst(c->node,"Constraints")) {
+            auto tags=lst(block,"Attributes");
+            if (tags.size()!=1 || tags[0]->name()!="vfe.guard_tree.1")
+                return reject(block,"mixed constraint families require a joint solve");
+        }
+        for (auto* f:c->fields)
+            if (f->vkind || f->sgn || f->w==0 || f->w>32 || f->node->get_field_int("VpiRandType")!=2)
+                return reject(f->node,"expected unsigned rand fields through 32 bits");
+        for (auto* a:c->arr_fields)
+            if (a->akind || a->esgn || a->ew>31 || !a->axes.empty() || !initial.arrays.contains(a) ||
+                a->lo || a->depth<1 || a->depth>256)
+                return reject(c->node,"expected a small fixed array");
+        std::vector<std::string> code,relaxed;
+        Node* preference=nullptr;
+        size_t budget=1024;
+        std::function<bool(Domains,std::vector<Node*>)> expand;
+        expand=[&](Domains d,std::vector<Node*> todo) {
+            while (!todo.empty()) {
+                if (!budget) return false;
+                --budget;
+                auto* n=todo.back();
+                todo.pop_back();
+                if (!n) return false;
+                if (n->object_type()==OT::ConstrIf || n->object_type()==OT::ConstrIfElse) {
+                    auto* op=ref1(n,"Condition");
+                    if (!op || op->object_type()!=OT::Operation || op->get_field_int("VpiOpType")!=V::VpiEqOp)
+                        return false;
+                    auto pair=lst(op,"Operands");
+                    if (pair.size()!=2 || !pair[0] || !pair[1] || pair[0]->object_type()!=OT::RefObj)
+                        return false;
+                    auto* f=c->find_field(pair[0]->name());
+                    if (!f || f->w>31 || ref1(pair[0],"Actual_group")!=f->node || d.cleared.contains(f)) return false;
+                    auto& field=d.scalars.try_emplace(f,integral_domain(f->w,false)).first->second;
+                    auto yes=field;
+                    if (pair[1]->object_type()==OT::RefObj) {
+                        if (!enum_relation(pair[1],op,f,c,yes)) return false;
+                    } else {
+                        auto bound=unsigned_endpoint(pair[1],f->w);
+                        if (!bound || !restrict_interval(yes,op,*bound)) return false;
+                    }
+                    auto match=allowed_intervals(yes);
+                    auto group=lst(n,"Constraint_exprs");
+                    if (group.empty()) return false;
+                    if (match.empty()) {
+                        auto other=lst(n,"Else_constraint_exprs");
+                        todo.insert(todo.end(),other.rbegin(),other.rend());
+                        continue;
+                    }
+                    if (match.size()!=1 || match[0].first!=match[0].second) return false;
+                    const auto v=match[0].first;
+                    RandSet complement;
+                    if (field.lo<v) complement.emplace_back(field.lo,v-1);
+                    if (field.hi>v) complement.emplace_back(v+1,field.hi);
+                    field.memberships.push_back(std::move(complement));
+                    if (!allowed_intervals(field).empty()) {
+                        auto alternate=todo;
+                        auto other=lst(n,"Else_constraint_exprs");
+                        alternate.insert(alternate.end(),other.rbegin(),other.rend());
+                        if (!expand(d,std::move(alternate))) return false;
+                    }
+                    field=std::move(yes);
+                    todo.insert(todo.end(),group.rbegin(),group.rend());
+                    continue;
+                }
+                if (n->object_type()!=OT::Constraint || lst(n,"Constraint_items").size()!=1) return false;
+                auto* op=lst(n,"Constraint_items").front();
+                if (!op || op->object_type()!=OT::Operation) return false;
+                auto args=lst(op,"Operands");
+                if (args.empty() || !args[0] || args[0]->object_type()!=OT::RefObj) return false;
+                auto* decl=ref1(args[0],"Actual_group");
+                auto tag=n->name();
+                auto kind=op->get_field_int("VpiOpType");
+                if (tag=="unique" || tag=="each_lt") {
+                    auto* a=c->find_arr_field(args[0]->name());
+                    if (!a || !decl || !d.arrays.contains(a) || decl->parent!=c->node || decl->name()!=args[0]->name() ||
+                        decl->object_type()!=OT::ArrayVar) return false;
+                    auto& seq=d.arrays.at(a);
+                    if (tag=="unique") {
+                        if (kind!=V::VpiNeqOp || args.size()!=1 || !seq.distinct.empty()) return false;
+                        seq.whole_unique=true;
+                        for (int64_t i=0;i<a->depth;++i) seq.distinct.push_back(i);
+                    } else {
+                        if (kind!=V::VpiLtOp || args.size()!=2) return false;
+                        auto upper=unsigned_endpoint(args[1],a->ew);
+                        if (!upper || !restrict_interval(seq.each,op,*upper)) return false;
+                    }
+                    continue;
+                }
+                auto* f=c->find_field(args[0]->name());
+                if (!f || decl!=f->node || args.size()!=2 || enum_type(f)) return false;
+                auto value=unsigned_endpoint(args[1],f->w);
+                if (!value && f->w==32 && args[1] && args[1]->object_type()==OT::Constant &&
+                    args[1]->get_field_int("VpiSize")==32) {
+                    const auto raw=args[1]->get_field_string("VpiValue");
+                    if (!raw.starts_with("UINT:")) return false;
+                    uint32_t bits=0;
+                    const auto end=raw.data()+raw.size();
+                    auto parsed=std::from_chars(raw.data()+5,end,bits);
+                    if (parsed.ec!=std::errc{} || parsed.ptr!=end) return false;
+                    value=bits;
+                }
+                if (!value) return false;
+                if (tag=="clear" && kind==V::VpiBitAndOp) {
+                    if (d.scalars.contains(f)) return false;
+                    d.cleared[f]|=*value;
+                } else {
+                    if (kind!=V::VpiEqOp || d.cleared.contains(f)) return false;
+                    auto& field=d.scalars.try_emplace(f,integral_domain(f->w,false)).first->second;
+                    auto pin=integral_domain(f->w,false);
+                    if (!restrict_interval(pin,op,*value)) return false;
+                    if (tag=="pin") intersect_domain(field,pin);
+                    else if (tag=="prefer") {
+                        if (preference && preference!=op) return false;
+                        preference=op;
+                        d.preferences[f].push_back({std::move(pin),{}});
+                    }
+                    else return false;
+                }
+            }
+            if (code.size()>=32) return false;
+            // One guarded preference: try every region with the preference
+            // active or vacuous before permitting a conflicting frozen value.
+            if (!d.preferences.empty()) {
+                auto [field,pins]=*d.preferences.begin();
+                d.preferences.clear();
+                auto fallback=interval_draw(c,d);
+                if (fallback.empty()) return false;
+                relaxed.push_back(std::move(fallback));
+                intersect_domain(d.scalars.at(field),pins.front().domain);
+            }
+            auto body=interval_draw(c,std::move(d));
+            if (body.empty()) return false;
+            code.push_back(std::move(body));
+            return true;
+        };
+        auto pending=std::move(initial.guards);
+        initial.guards.clear();
+        std::reverse(pending.begin(),pending.end());
+        if (!expand(std::move(initial),std::move(pending)) || code.empty())
+            return reject(c->node,"unsupported action, overlapping domains or excessive partition count");
+        if (code.size()==1 && relaxed.empty()) return code.front();
+        // Visit candidate regions without replacement. Region selection
+        // does not imply a uniform distribution over all satisfying tuples.
+        std::string result="      std::array<unsigned,"+std::to_string(code.size())+"> _order{};\n"
+            "      for (unsigned i=0;i<_order.size();++i) _order[i]=i;\n"
+            "      std::shuffle(_order.begin(),_order.end(),_rng);\n"
+            "      for (auto _case:_order) switch (_case) {\n";
+        for (size_t k=0;k<code.size();++k)
+            result+="        case "+std::to_string(k)+": if ([&]() -> bool {\n"+code[k]+
+                    "        }()) return true; break;\n";
+        result+="      }\n";
+        for (const auto& fallback:relaxed)
+            result+="      if ([&]() -> bool {\n"+fallback+"      }()) return true;\n";
+        return result+"      return false;\n";
+    }
+
     std::string interval_draw(Cls* c, Domains domains, Sig* only=nullptr, bool validate_others=false) {
+        if (!domains.guards.empty()) {
+            if (!only && !validate_others) return guard_draw(c,std::move(domains));
+            unsupported(c->node,"RAND_GUARD_TREE: partial activation");
+            return {};
+        }
         if (!domains.function_bounds.empty() && (domains.address || domains.ordered || domains.distributed ||
             !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty() ||
             !domains.arrays.empty() || !domains.wide.empty() || !domains.captures.empty() || !domains.preferences.empty())) {
@@ -1808,6 +1988,13 @@
                 coupled=true;
             }
             if (coupled) continue;
+            if (domains.cleared.contains(f)) {
+                auto mask=domains.cleared.at(f);
+                sample+="      const auto "+temp+" = "+enabled+" ? (_rng() & "+lit(maskv(f->w)&~uint64_t(mask))+") : "+f->cpp+";\n";
+                verify+="      if ("+temp+" & "+lit(mask)+") return false;\n";
+                commit+="      if ("+enabled+") "+f->cpp+"="+temp+";\n";
+                continue;
+            }
             auto it = domains.scalars.find(f);
             if (domains.unsigned_terms.contains(f)) {
                 if (!unsigned_sample(f,domains,sample,verify,commit)) {
@@ -2335,7 +2522,7 @@
                 unsupported(call,"RAND_WIDE: expected independent unsigned fields");
                 return false;
             }
-            if (has_child || domains.ordered || domains.address || domains.handles || domains.distributed ||
+            if (!domains.guards.empty() || has_child || domains.ordered || domains.address || domains.handles || domains.distributed ||
                 !domains.wide_nonzero.empty() || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {

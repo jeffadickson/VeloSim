@@ -2781,3 +2781,11 @@ TITLE: Check staged same-shape integer matrix draws
 STATEMENT: >>>
 Bind row rules to declared storage and validate rank. Use actual ragged row sizes, zero-based fixed extents and 32-bit modular arithmetic. Intersect signed cell restrictions, validate every staged draw before publishing and fail without partial writes on missing required cells. Reject combined resizing and row constraints. Trace INTERVAL-074 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_rowdomain.sv, csharp_badrowdomain.sv and verification/m10/csharp-row-domains.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-233
+STATUS: Draft
+TITLE: Check disjoint selector regions and conditional object preferences
+STATEMENT: >>>
+Respect inline and frozen domains, nested alternatives, masks and array rules in supported guarded conjunctions. Validate a candidate before committing it. Exhaust eligible preferred regions before relaxing one guarded preference. Conditional disable soft shall cancel only earlier preferences on the selected storage. Reject unsupported combined domains. Trace INTERVAL-075 and cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and cpp_codegen_graph_random.inc to csharp_guardtree.sv, csharp_badguardtree.sv and verification/m10/csharp-guard-trees.json.
+<<<

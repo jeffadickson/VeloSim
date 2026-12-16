@@ -186,14 +186,14 @@
     size_t count=0;
     unsigned bits=0;
     std::vector<Pin> hard, soft;
-    template<typename T> void bind(size_t id,T& slot,bool enabled,bool bit) {
+    template<typename T> void bind(size_t id,T& slot,bool enabled,bool bit,uint32_t maximum=UINT32_MAX) {
       for (size_t j=0;j<count;++j) if (cells[j].key==&slot) {
         index[id]=j;
         cells[j].active|=enabled;
         return;
       }
       index[id]=count;
-      cells[count++]={&slot,bit,enabled,slot,0,bit?1u:UINT32_MAX,0,bit?bits++:0};
+      cells[count++]={&slot,bit,enabled,static_cast<uint32_t>(slot),0,bit?1u:maximum,0,bit?bits++:0};
     }
     bool solve(std::mt19937_64& rng) {
       for (size_t i=0;i<count;++i) {
@@ -263,7 +263,8 @@
             if (!c || !seen.insert(c).second) continue;
             for (auto* rule:lst(c->node,"Constraints"))
                 for (auto* tag:lst(rule,"Attributes"))
-                    if (tag->name()=="vfe.soft_pins.1" || tag->name()=="vfe.object_pins.1") return true;
+                    if (tag->name()=="vfe.soft_pins.1" || tag->name()=="vfe.object_pins.1" ||
+                        tag->name()=="vfe.state_pins.1") return true;
             todo.push_back(c->base);
             for (auto* f:c->fields) if (f->vkind==3 && f->node->get_field_int("VpiRandType")==2)
                 todo.push_back(f->cls);
@@ -283,6 +284,7 @@
         struct Leaf { size_t index; bool bit; };
         struct Rule { Node* block; Path path; std::string active; size_t rank; };
         std::map<Path,Leaf> leaves;
+        std::map<Path,std::pair<Node*,std::string>> states;
         std::vector<Rule> rules;
         std::unordered_map<Cls*,size_t> postorder;
         std::string binds,terms,commit;
@@ -311,6 +313,14 @@
                 else graph_children_.insert(c);
                 for (auto* f:c->fields) {
                     auto* v=f->node;
+                    if (v && v->object_type()==OT::BitVar && v->get_field_int("VpiRandType")==1 &&
+                        !f->static_prop && !f->vkind && !f->sgn && f->w && f->w<=32 &&
+                        !v->get_field_bool("VpiIsRandomized")) {
+                        auto path=prefix;
+                        path.push_back(f->sv_name);
+                        if (leaves.contains(path) || !states.emplace(path,std::pair{v,access+f->cpp}).second) return false;
+                        continue;
+                    }
                     if (!v || f->static_prop || v->get_field_int("VpiRandType")!=2 ||
                         !v->get_field_bool("VpiIsRandomized") || v->get_field_bool("VpiConstantVariable")) return false;
                     auto path=prefix;
@@ -324,11 +334,14 @@
                     }
                     bool bit=v->object_type()==OT::BitVar && f->w==1;
                     if (f->vkind || f->sgn || v->get_field_bool("VpiSigned") || leaves.size()>=64 ||
-                        (!bit && (v->object_type()!=OT::IntVar || f->w!=32)) || (bit && ++bits>12)) return false;
+                        states.contains(path) || !f->w || f->w>32 ||
+                        (v->object_type()!=OT::BitVar && (v->object_type()!=OT::IntVar || f->w!=32)) ||
+                        (bit && ++bits>12)) return false;
                     auto index=leaves.size();
                     if (!leaves.emplace(path,Leaf{index,bit}).second) return false;
                     auto id=std::to_string(index);
-                    binds+="      _pins.bind("+id+","+slot+","+enabled+","+(bit?"true":"false")+");\n";
+                    binds+="      _pins.bind("+id+","+slot+","+enabled+","+(bit?"true":"false")+","+
+                           std::to_string(maskv(f->w))+"u);\n";
                     commit+="      if ("+enabled+") "+slot+"=static_cast<decltype("+slot+")>(_pins.value("+id+"));\n";
                 }
             }
@@ -357,7 +370,8 @@
                 return reject(block,"expected active instance predicate");
             auto name=tags.front()->name();
             bool soft=name=="vfe.soft_pins.1" || name=="vfe.soft_intervals.4";
-            if (!soft && name!="vfe.object_pins.1" && name!="vfe.object_graph.1" &&
+            const bool state_pins=name=="vfe.state_pins.1";
+            if (!state_pins && !soft && name!="vfe.object_pins.1" && name!="vfe.object_graph.1" &&
                 name!="vfe.hard_intervals.1" && name!="vfe.hard_intervals.4")
                 return reject(block,"unsupported companion rule "+name);
             auto lookup=[&](Node* target)->Leaf* {
@@ -384,7 +398,36 @@
             };
             for (auto* op:items) {
                 Leaf* condition=nullptr;
-                if (op->object_type()==OT::ConstrIf) {
+                std::string active=rule.active;
+                if (state_pins) {
+                    if (!op || op->object_type()!=OT::ConstrIf || lst(op,"Constraint_exprs").size()!=1)
+                        return reject(block,"expected single guarded action");
+                    auto* test=ref1(op,"Condition");
+                    if (!test || test->object_type()!=OT::Operation) return reject(op,"missing state guard");
+                    auto args=lst(test,"Operands");
+                    auto code=test->get_field_int("VpiOpType");
+                    if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj ||
+                        (code!=V::VpiEqOp && code!=V::VpiNeqOp)) return reject(test,"invalid state guard");
+                    auto path=rule.path;
+                    path.push_back(args[0]->name());
+                    auto state=states.find(path);
+                    auto limit=endpoint(args[1]);
+                    if (state==states.end() || state->second.first!=ref1(args[0],"Actual_group") || !limit ||
+                        args[1]->get_field_int("VpiSize")!=state->second.first->get_field_int("VpiSize"))
+                        return reject(test,"unbound state or width mismatch");
+                    active+=" && "+state->second.second+(code==V::VpiEqOp?" == ":" != ")+std::to_string(*limit)+"u";
+                    op=lst(op,"Constraint_exprs").front();
+                    if (!op) return reject(block,"missing guarded action");
+                    if (op->object_type()==OT::SoftDisable) {
+                        auto* dest=lookup(ref1(op,"Expr"));
+                        if (!dest) return reject(op,"unresolved disable target");
+                        // Discard only earlier preferences, including those
+                        // reached through aliases of the same storage.
+                        terms+="      if ("+active+") std::erase_if(_pins.soft,[&](auto p) { return "
+                               "_pins.index[p.target]==_pins.index["+std::to_string(dest->index)+"]; });\n";
+                        continue;
+                    }
+                } else if (op->object_type()==OT::ConstrIf) {
                     auto rows=lst(op,"Constraint_exprs");
                     condition=lookup(ref1(op,"Condition"));
                     if (!condition || !condition->bit || soft || rows.size()!=1 || !lst(op,"Else_constraint_exprs").empty())
@@ -404,7 +447,7 @@
                     hi=endpoint(ref1(pair[1],"Right_expr"));
                 }
                 if (!lo || !hi || *lo>*hi) return reject(op,"expected unsigned pin or hard interval");
-                terms+="      if ("+rule.active+") _pins."+(soft?"soft":"hard")+".push_back({"+
+                terms+="      if ("+active+") _pins."+(soft?"soft":"hard")+".push_back({"+
                     std::to_string(dest->index)+","+std::to_string(*lo)+"u,"+std::to_string(*hi)+"u,"+
                     (condition?std::to_string(condition->index):"-1")+"});\n";
             }
