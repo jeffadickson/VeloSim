@@ -8,7 +8,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from velosim_results import classify, digest, inventory
+from velosim_results import campaign_hashes, classify, digest, inventory
 
 
 def load_run(folder, expected):
@@ -33,10 +33,10 @@ def load_run(folder, expected):
                   counts=dict(Counter(r["kind"] for r in rows.values())))
     if any(summary[k] != v for k, v in totals.items()):
         raise ValueError("summary does not match driver evidence")
-    for file in ("driver.py", "velosim_backend.py", "velosim_driver.py",
-                 "velosim_cc", "upstream_host.cpp", "input.vc"):
-        if summary["hashes"][file] != digest(folder / "test_regress" / file):
-            raise ValueError(f"changed campaign input {file}")
+    # Historical native summaries predate explicit backend metadata.
+    actual = campaign_hashes(folder / "test_regress", summary.get("backend", "native"))
+    if summary["hashes"] != actual:
+        raise ValueError("changed campaign inputs")
     return rows, summary
 
 

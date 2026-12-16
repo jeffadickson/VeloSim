@@ -1,5 +1,11 @@
 # Continue M10
 
+## Active C# inventory after QUAL-242
+
+The first full-inventory C# diagnostic cs2238a343 started 2026-12-16 16:24:47 UTC in Ubuntu-24.04 under /tmp/m10dev1212, using the C# campaign snapshot instructions in m10-qualification.md. Frontend 72a2eff, generator 14d6074 and pinned v5.050. This is a two-worker fresh extraction with all 2,238 driver IDs. Do not start a duplicate. After checking the directory exists, inspect start.utc, shell.pid, campaign.log and exit. The launch script start.sh owns results generation. Wait for complete.utc and reconcile.log before reading the final summary, drivers.jsonl and drivers.csv. If exit exists without completion, check the launcher stderr in pinned343/gate.stderr under the artifact root and preserve all partial results.
+
+Verify 2,238 IDs and hashes, classify each phase, separate original-driver successes from actual C# simulations, and audit passing neighbors. Keep the diagnostic adapter limits explicit. Other frontend ports remain deferred under [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).
+
 ## QUAL-242 | C# only
 
 Pair 72a2eff and 14d6074. Fresh cs343full 158/165 in 500 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-live-receivers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The live graph oracle agreed on 32,768 combinations. Supplemental register checks caught two injected errors that the original startup blocks missed. Seven unresolved contracts as in QUAL-239. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-242. Next Measure the full original 2,238-driver inventory on the C# route and group failures by unsupported contract, elaboration, generation, compilation and runtime. Check passing neighbors for unobserved state before choosing the next feature family. Keep the original seven contracts and the original seed. Full 2,238 gate outstanding. No other frontend campaigns.

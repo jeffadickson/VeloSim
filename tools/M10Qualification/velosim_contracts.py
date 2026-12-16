@@ -478,6 +478,48 @@ class Contracts(unittest.TestCase):
 class Comparison(unittest.TestCase):
     """Probe campaign accounting with one driver and deliberately stale evidence."""
 
+    def test_csharp_snapshot(self):
+        from velosim_results import campaign_hashes, campaign_backend
+        from velosim_compare import load_run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "test_regress"
+            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py",
+                     "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
+                     "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.dll",
+                     "csharp/cli/vfe-cs.deps.json", "csharp/cli/vfe-cs.runtimeconfig.json",
+                     "csharp/runtime/velosim_lv.hpp", "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp")
+            for name in files:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+            env = dict(VELOSIM_CSHARP_CLI=str(root / "csharp/cli/vfe-cs.dll"),
+                       VELOSIM_CSHARP_READER=str(root / "csharp/reader"),
+                       VELOSIM_CSHARP_RUNTIME=str(root / "csharp/runtime"))
+            self.assertEqual(campaign_backend(root, {}), "native")
+            self.assertEqual(campaign_backend(root, env), "csharp")
+            hashes = campaign_hashes(root, "csharp")
+            self.assertEqual(set(files), set(hashes))
+            with self.assertRaises(ValueError):
+                campaign_hashes(root, "other")
+            for key in env:
+                with self.assertRaises(ValueError):
+                    campaign_backend(root, {**env, key: str(base)})
+            summary = dict(selected=0, qualified=0, driver_ok=0, simulated=0,
+                           counts={}, backend="csharp", hashes=hashes)
+            (base / "summary.json").write_text(json.dumps(summary))
+            (base / "drivers.jsonl").write_text("")
+            load_run(base, {})
+            for name in files:
+                path = root / name
+                path.write_text("changed")
+                with self.assertRaises(ValueError):
+                    load_run(base, {})
+                path.write_text(name)
+            (root / "csharp/cli/Vfe.dll").unlink()
+            with self.assertRaises(FileNotFoundError):
+                campaign_hashes(root, "csharp")
+
     def test_integrity(self):
         from velosim_compare import load_run
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,6 +2,7 @@
 import collections
 import csv
 import json
+import os
 from pathlib import Path
 import types
 
@@ -69,14 +70,41 @@ def reconcile(tests, root):
         yield row
 
 
+def campaign_backend(root, env):
+    """Tie the selected adapter to this extraction's actual compiler inputs."""
+    if "VELOSIM_CSHARP_CLI" not in env:
+        return "native"
+    targets = {"CLI": "cli/vfe-cs.dll", "READER": "reader", "RUNTIME": "runtime"}
+    for name, relative in targets.items():
+        key = "VELOSIM_CSHARP_" + name
+        if not env.get(key) or Path(env[key]).resolve() != (root / "csharp" / relative).resolve():
+            raise ValueError(f"{key} must identify the campaign snapshot")
+    return "csharp"
+
+
+def campaign_hashes(root, backend):
+    """Use fixed local paths, never paths supplied by a stored summary."""
+    files = ["driver.py", "velosim_backend.py", "upstream_host.cpp", "velosim_driver.py", "input.vc"]
+    if backend == "native":
+        files.append("velosim_cc")
+    elif backend == "csharp":
+        files.extend(("csharp/reader", "csharp/cli/vfe-cs.dll", "csharp/cli/Vfe.dll",
+                      "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.deps.json",
+                      "csharp/cli/vfe-cs.runtimeconfig.json", "csharp/runtime/velosim_lv.hpp",
+                      "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp"))
+    else:
+        raise ValueError("unknown compiler backend")
+    return {name: digest(root / name) for name in files}
+
+
 def main():
+    backend = campaign_backend(Path.cwd(), os.environ)
     rows = list(reconcile(inventory(), Path("obj_velosim")))
     summary = dict(selected=len(rows), qualified=0,
                    driver_ok=sum(r.get("driver_ok") is True for r in rows),
                    simulated=sum(any(e["phase"] == "simulate" for e in r["events"]) for r in rows),
                    counts=dict(sorted(collections.Counter(r["kind"] for r in rows).items())),
-                   hashes={str(p): digest(p) for p in ("driver.py", "velosim_backend.py",
-                           "upstream_host.cpp", "velosim_cc", "velosim_driver.py", "input.vc")})
+                   backend=backend, hashes=campaign_hashes(Path.cwd(), backend))
     print(json.dumps(summary, indent=2))
     with open("../drivers.jsonl", "x") as raw, open("../drivers.csv", "x", newline="") as table:
         writer = csv.writer(table, lineterminator="\n")

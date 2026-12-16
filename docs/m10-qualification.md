@@ -3637,3 +3637,42 @@ Build tools/M10Qualification/csharp_register_oracle.cpp as in QUAL-241 using the
 * t_constraint_global_randmode_subobj (compile with -DREGISTER_PAIR) only checks preserved data when a draw succeeds. Seed 408004 exercised 2,048 successful draws across both field roles and eight configured widths. Forcing every register draw to fail before commit let startup finish but the oracle rejected draw 0. No false positive was observed in the unmodified models.
 
 See verification/m10/csharp-live-receivers.json for separate line and branch coverage. Replay nonempty focused graphs plus the four directed graphs with the instrumented reader. The directed replays, mutations and oracle runs add no driver credit.
+
+## C# campaign snapshot
+
+VSIM-M10-CS-SNAPSHOT-001. Use the original QUAL-044 selection and Linux dependencies. The standalone C# adapter remains diagnostic. It does not implement every input.vc default, library autoload, timing check or driver contract. Preserve every original driver, including skips, rejected contracts and upstream scripts that invoke other tools directly. A Python success without corresponding execution evidence cannot count as a C# simulation. Driver verdicts alone never establish semantic qualification.
+
+In a fresh test_regress extraction of v5.050 at 848d926ebd4addacacd294dc84e35d9d4ae8078c, set Q to tools/M10Qualification, CLI_DIR to the Windows Release vfe-cs.dll directory, BIN to the Linux reader directory and RUNTIME to native/compiler. Use absolute Linux paths, including /mnt paths for Windows locations. On WSL with dotnet.exe, clang++-19, Z3 and jq available, run the following from that extraction. The output directory is its parent. Keep the installation and SDK versions with each report.
+
+```bash
+set -eu
+test -d t && test -f driver.py && test -d .. || exit 2
+for d in "$Q" "$CLI_DIR" "$BIN" "$RUNTIME"; do test -d "$d" || exit 2; done
+for p in csharp velosim_driver.py obj_velosim ../baseline.json ../summary.json ../campaign.log ../drivers.jsonl ../drivers.csv ../exit; do
+    test ! -e "$p" || exit 2
+done
+cp "$Q"/{velosim_backend.py,velosim_results.py,velosim_compare.py,velosim_contracts.py,upstream_host.cpp} .
+mkdir csharp
+test -d csharp
+mkdir csharp/{cli,runtime}
+test -d csharp/cli && test -d csharp/runtime || exit 2
+cp "$CLI_DIR"/{Vfe.dll,RailwayForge.dll,vfe-cs.dll,vfe-cs.deps.json,vfe-cs.runtimeconfig.json} csharp/cli/
+cp "$BIN/velosim_csharp_uhdm" csharp/reader
+cp "$RUNTIME"/{velosim_lv.hpp,velosim_verilated.hpp,velosim_vpi_decls.h} csharp/runtime/
+python3 velosim_backend.py
+export VERILATOR_BIN=/usr/bin/verilator_bin
+export VELOSIM_CSHARP_DOTNET=dotnet.exe VELOSIM_CSHARP_CLI="$PWD/csharp/cli/vfe-cs.dll"
+export VELOSIM_CSHARP_READER="$PWD/csharp/reader" VELOSIM_CSHARP_RUNTIME="$PWD/csharp/runtime"
+ulimit -c 0
+python3 -c 'import json,os,velosim_results as v; from pathlib import Path; r=Path.cwd(); assert len(v.inventory())==2238; print(json.dumps(v.campaign_hashes(r,v.campaign_backend(r,os.environ)),sort_keys=True))' >../baseline.json
+rc=0
+timeout -k 15 28800 python3 -u velosim_driver.py --velosim -j 2 >../campaign.log 2>&1 </dev/null || rc=$?
+echo "$rc" >../exit
+python3 velosim_results.py >../summary.json
+python3 -c 'import json,velosim_compare as v; from pathlib import Path; r=Path(".."); rows,s=v.load_run(r,v.inventory()); assert s["backend"]=="csharp" and s["hashes"]==json.loads((r/"baseline.json").read_text()); print(len(rows),"rows validated")'
+exit "$rc"
+```
+
+Before exporting the C# variables in a separate prepared test_regress, run python3 -m coverage run --branch --source=velosim_results,velosim_compare velosim_contracts.py and python3 -m coverage json. CPython 3.12.3 and coverage.py 7.18.0 reported 37 passing contracts, including random malformed rows (seed 2238) and altered snapshot files. Line/branch counts were 74/90 and 40/48 for velosim_results.py and 49/64 and 24/32 for velosim_compare.py. The new snapshot test failed before implementation. Removing the VPI declarations from the manifest killed that mutant. The existing native comparison test still passes. No other frontend campaign was launched.
+
+The isolated transport check ran t_constraint_global_randMode, t_randomize_complex_associative_arrays and t_constraint_array_limit with the full Python adapter. All three passed in 9 seconds, including the expected negative diagnostic. Running the full reconciler on this partial set correctly returned 1 for 2,235 missing rows. Results do not replace any full-run row. See verification/m10/csharp-snapshot.json for the initial hashes and evidence.

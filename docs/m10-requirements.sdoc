@@ -2861,3 +2861,11 @@ TITLE: Stage reachable scalar receiver draws and verify physical field identity
 STATEMENT: >>>
 The C# two-state path shall apply signed state bounds to the declaring receiver. For local signed-int constraints on self-typed receiver graphs, visit enabled, non-null identities once and publish only when all receivers succeed. Preserve frozen storage and restrict inline clauses to the requested root. Diagnose unsupported cross-edge constraints or recursive container draws. Trace INTERVAL-084 and cpp_codegen_graph_random.inc to csharp_livestate, csharp_livestate_oracle.cpp, csharp_aliasstate, csharp_crosslink, csharp_rowrecursion, csharp_register_oracle.cpp and verification/m10/csharp-live-receivers.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-CS-SNAPSHOT-001
+STATUS: Draft
+TITLE: Identify the C# campaign toolchain without a native frontend executable
+STATEMENT: >>>
+The original Python regression integration shall record the C# CLI and its managed dependencies, the packed reader, runtime headers and driver inputs in the run-local snapshot. Retain the historical native evidence contract. Reject changed, incomplete or mismatched inputs and keep driver verdicts separate from qualification credit. Trace velosim_results.py and velosim_compare.py to velosim_contracts.py Comparison.test_csharp_snapshot and the C# campaign snapshot section of m10-qualification.md.
+<<<
