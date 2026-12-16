@@ -2981,3 +2981,11 @@ TITLE: Record projections, sparse indices and wide reductions
 STATEMENT: >>>
 The C# graph reader and shared code generator shall preserve sparse keys in distinct-index results and all limbs in associative reductions and extrema. Projected membership shall evaluate the subject once per element. Trace cpp_codegen.cpp, csharp_recordmap.sv and csharp_widemapops.sv through csharp_packed.cmake to verification/m10/csharp-map-iterators.json. See VFE-M10-INTERVAL-096.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-257
+STATUS: Draft
+TITLE: Class handles in typed associative arrays
+STATEMENT: >>>
+For C# graphs the generator shall materialize an input map in the constructor formal domain, preserving copy semantics for maps and identity for contained handles. Reject incompatible domains and unsupported directions. Trace cpp_codegen.cpp to tests/native/csharp_handlemap.sv via csharp_packed.cmake and verification/m10/csharp-handle-maps.json. See VFE-M10-INTERVAL-097.
+<<<

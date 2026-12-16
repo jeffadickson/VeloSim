@@ -2909,7 +2909,33 @@ protected:
                 return "nullptr";
             }
             if (i) al += ", ";
-            if (p->vkind == 3) al += gen_cls_expr(arg, p->cls);
+            // Materialize a fresh value for an input map. A declaration
+            // reference copies its fallback too. A keyed pattern is built in
+            // caller scope using exactly the formal's index representation.
+            if (p->parr && p->parr->akind==3) {
+                if (ctor->param_dirs[i]!=1) {
+                    unsupported(arg,"associative constructor formal requires input direction");
+                    return {};
+                }
+                if (auto* map=resolve_arr_expr(arg)) {
+                    if (!same_map_domain(p->parr,map)) {
+                        unsupported(arg,"incompatible associative constructor argument");
+                        return {};
+                    }
+                    if (cur_rw_) cur_rw_->reads.insert(map->id);
+                    al+=arr_expr_cpp(arg);
+                } else {
+                    std::string init;
+                    if (arg->object_type()!=OT::Operation ||
+                        arg->get_field_int("VpiOpType")!=V::VpiAssignmentPatternOp ||
+                        !emit_map_value(p->parr,arg,"_argument",init,"")) {
+                        unsupported(arg,"expected associative constructor value or keyed pattern");
+                        return {};
+                    }
+                    al+="[&]{ "+map_storage(p->parr)+" _argument; "+init+"return _argument; }()";
+                }
+            }
+            else if (p->vkind == 3) al += gen_cls_expr(arg, p->cls);
             else if (p->vkind == 2) al += gen_str_expr(arg);
             else {
                 SW a = self(arg);
