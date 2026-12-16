@@ -1255,3 +1255,7 @@ e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero
 ### QUAL-196 | Class-qualified static references and implicit draws
 
 f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero losses. See verification/m10/csharp-methods.json. Separate replays reached 5/5 guards.
+
+### QUAL-197 | Bit-counting predicates and failure guard replay
+
+5357aa4 and 361b9ac. Fresh cs298full 93/165 in 317 s, 72 failures, 2 gains, zero losses. See verification/m10/csharp-bits.json. Separate replays reached 25/25 guards.

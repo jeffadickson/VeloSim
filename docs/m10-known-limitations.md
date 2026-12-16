@@ -866,3 +866,7 @@ Signed int state one level below root. Independent root dynamic arrays and queue
 ### QUAL-196 | Class-qualified static references and implicit draws
 
 Directly declared statics through simple class qualifiers. Does not establish inherited static resolution or full process RNG support.
+
+### QUAL-197 | Bit-counting predicates and failure guard replay
+
+Up to 16 dense bits or single-field mandatory one-hot values up to 64 bits. No arbitrary user calls, inline clauses, activation lists, polymorphism or statistical qualification. Replay identifies recognized emitted guards only.

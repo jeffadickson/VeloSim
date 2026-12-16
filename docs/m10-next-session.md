@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-197 | C# only
+
+Pair 5357aa4 and 361b9ac. Fresh cs298full 93/165 in 317 s, 72 failures, 2 gains, zero losses. See verification/m10/csharp-bits.json. Separate replays reached 25/25 guards. Follow QUAL-168, QUAL-177/178 and QUAL-197. Next Qualify process handles, seeded urandom, shallow copies and process-local object seeds. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-196 | C# only
 
 Pair f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero losses. See verification/m10/csharp-methods.json. Separate replays reached 5/5 guards. Follow QUAL-168, QUAL-177/178 and QUAL-196. Next Lower side-effect-free bit counting predicates and check small dense domains and sparse one-hot draws. Full 2,238 gate outstanding. No other frontend campaigns.

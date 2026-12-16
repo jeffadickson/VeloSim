@@ -1303,3 +1303,7 @@ Two original graph drivers combined scalar equalities with non-rand child state 
 ### QUAL-196 | Class-qualified static references and implicit draws
 
 Two drivers lost the class owner through source-only names. One constructor failed when class and string probes looked for a declaration of the randomize built-in.
+
+### QUAL-197 | Bit-counting predicates and failure guard replay
+
+Two drivers needed typed system functions in constraints. Their checks include fatal calls and explicit FAIL displays that the stop-only observer missed.
