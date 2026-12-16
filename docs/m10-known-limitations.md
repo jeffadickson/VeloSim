@@ -854,3 +854,7 @@ Concrete non-inherited classes with up to four named scalar constraints and no i
 ### QUAL-193 | Whole-sequence draws and dynamic rows
 
 One integral queue or dynamic array with simple element predicates and decimal interval membership. Rank-two dynamic class members are limited to uninitialized bit, logic and int through 64 bits. Joint randomization of nested sequences remains open.
+
+### QUAL-194 | Independent soft scalar preferences
+
+One scalar comparison or closed range per soft block in a non-inherited class. Cross-object preferences, compound soft expressions, coupled solves and soft inline clauses are outside the qualified subset.

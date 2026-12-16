@@ -1247,3 +1247,7 @@ Use a declaration-order bit per named rule and emit checked interval plans by ac
 ### QUAL-193 | Whole-sequence draws and dynamic rows
 
 Share sequence emission between declaration constraints and scope draws. Carry the target through each selector and preserve unsigned bounds. Represent a two-dimensional dynamic member as nested ArrayVar nodes including a single typed leaf.
+
+### QUAL-194 | Independent soft scalar preferences
+
+Tag a single soft term separately in the packed graph. Normalize each preference in isolation, consider newest first after hard constraints, keep only nonempty intersections, and apply retained checks to enabled candidates before publication.

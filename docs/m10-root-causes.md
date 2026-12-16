@@ -1291,3 +1291,7 @@ The reader could not resolve constraint_mode on a named block. Both constructor 
 ### QUAL-193 | Whole-sequence draws and dynamic rows
 
 Whole-queue std::randomize was being sent to the free scalar and associative path. Foreach terms need each selector bound to the destination declaration. A separate rank-two selection lost both dynamic dimensions at elaboration.
+
+### QUAL-194 | Independent soft scalar preferences
+
+Two drivers require conflicting preferences to be discarded individually. Hard intervals can partly overlap preferred ranges and compatible older constraints on other fields must survive.
