@@ -2641,7 +2641,8 @@ protected:
                     // design with no queues, classes or dynamic arrays.
                     any_container_ = true;
                     out.ok = true; out.is_container_query = true; out.query_w = a->ew;
-                    if (fn == "pop_back") out.expr = "vsim_q_pop_back(" + ac + ")";
+                    if (auto reduction=wide_map_reduction(a,ac,fn); !reduction.empty()) out.expr=std::move(reduction);
+                    else if (fn == "pop_back") out.expr = "vsim_q_pop_back(" + ac + ")";
                     else if (fn == "pop_front") out.expr = "vsim_q_pop_front(" + ac + ")";
                     else if (fn == "sum") out.expr = "vsim_seq_sum(" + ac + ")";
                     else if (fn == "product") out.expr = "vsim_seq_product(" + ac + ")";
@@ -3274,12 +3275,20 @@ protected:
         return "";
     }
 
-    // `arr.m with (e)`: the iterator variable (a var whose parent is the call, referenced from `e`) becomes a local Sig named `_wi`,
-    // bound per element; returns the C++ expression for `e` in terms of `_wi` (an lvalue of the element value).
-    // `key_w` / `key_s` receive the width/signedness of `e`.
-    bool with_iter_expr(Node* call, std::string& code, uint32_t& key_w, bool& key_s, bool* uses_index = nullptr) {
-        Node* we = ref1(call, "With");
-        if (!we) return false;
+    // Seed from the first stored value. Empty reductions yield zero,
+    // including product and AND. Wide operators retain every limb.
+    std::string wide_map_reduction(const Arr* a, const std::string& ac, const std::string& method) {
+        const char* op = method=="sum" ? "+" : method=="product" ? "*" : method=="and" ? "&" :
+                         method=="or" ? "|" : method=="xor" ? "^" : nullptr;
+        if (!op || a->akind!=3 || a->ew<=64) return {};
+        return "[&]() { const auto& _src="+ac+"; auto _it=_src.begin(); if (_it==_src.end()) return "+
+            ty(a->ew)+"{}; auto _value=_it->second; while (++_it!=_src.end()) _value=_value "+
+            op+" _it->second; return _value; }()";
+    }
+
+    // Sizing and emission may visit the same iterator in either order.
+    // Register each declaration once and rediscover index use on both passes.
+    void bind_iterators(Node* call, Node* we, bool* uses_index) {
         // bind every hidden var of this call: `<it>.index` -> _wp (position), the iterator -> _wi (value)
         std::function<void(Node*, int)> bind_all = [&](Node* x, int d) {
             if (!x || d > 64) return;
@@ -3296,10 +3305,21 @@ protected:
                 }
             }
             if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) bind_all(y, d + 1);
+            // A lowered record field is a slice whose base is the iterator
+            // reference. Never follow arbitrary declaration back-references.
+            if (x->object_type() == OT::PartSelect && x->get_field_bool("VpiStructMember"))
+                bind_all(ref1(x, "Actual_group"), d + 1);
             for (const char* fld : {"VpiIndex", "Left_range", "Right_range", "Prefix", "VpiCondition"}) bind_all(ref1(x, fld), d + 1);
             for (Node* y : lst(x, "Tf_call_args")) bind_all(y, d + 1);
         };
         bind_all(we, 0);
+    }
+
+    // Emit the projection with the bound _wi value and optional _wp key.
+    bool with_iter_expr(Node* call, std::string& code, uint32_t& key_w, bool& key_s, bool* uses_index = nullptr) {
+        Node* we = ref1(call, "With");
+        if (!we) return false;
+        bind_iterators(call,we,uses_index);
         SW sw = self(we);
         key_w = sw.w;
         key_s = sw.s;
@@ -3643,6 +3663,7 @@ protected:
             if (mname == "rsort") return "(std::sort(" + ac + ".begin(), " + ac + ".end(), std::greater<>{}), 0ULL)";
             if (mname == "shuffle") return "(std::shuffle(" + ac + ".begin(), " + ac + ".end(), vsim_rt::sv_rng()), 0ULL)";
             if (mname == "unique") return "(vsim_seq_unique(" + ac + "), 0ULL)";
+            if (auto reduction=wide_map_reduction(a,ac,mname); !reduction.empty()) return reduction;
             if (mname == "sum") return "vsim_seq_sum(" + ac + ")";
             if (mname == "product") return "vsim_seq_product(" + ac + ")";
             if (mname == "min") return "vsim_seq_min(" + ac + ")";
@@ -3793,6 +3814,13 @@ protected:
                     if (a->akind == 3 && (m == "first" || m == "last" || m == "next" || m == "prev"))
                         return {32, true}; // signed int status includes -1 for a truncated key
                     if (m == "pop_back" || m == "pop_front") return {a->ew, a->esgn};
+                    if (m=="sum" || m=="product" || m=="and" || m=="or" || m=="xor") {
+                        if (auto* projection=ref1(n,"With")) {
+                            bind_iterators(n,projection,nullptr);
+                            return self(projection);
+                        }
+                        return {a->ew, a->esgn};
+                    }
                     return {32, false};
                 }
                 return {32, false};
@@ -5471,6 +5499,18 @@ protected:
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
         switch (t) {
             case V::VpiInsideOp:
+                // Literal sets on int projections carry one subject followed
+                // by int constants. Evaluate the subject exactly once per row.
+                if (op(0) && op(0)->object_type()==OT::FuncCall && self(op(0)).w==32 &&
+                    ops.size()>1 && std::all_of(ops.begin()+1, ops.end(), [](Node* e) {
+                        return e && e->object_type()==OT::Constant && e->get_field_int("VpiSize")==32;
+                    })) {
+                    std::string code="[&]() -> uint64_t { const auto _subject=static_cast<uint32_t>("+
+                        gen(op(0),32,false)+"); return false";
+                    for (size_t i=1; i<ops.size(); ++i)
+                        code+=" || _subject == static_cast<uint32_t>("+gen(op(i),32,false)+")";
+                    return code+"; }()";
+                }
                 return sequence_membership(n,op(0),op(1));
             case V::VpiNotOp: {
                 SW a = self(op(0));
@@ -6249,6 +6289,15 @@ protected:
                         Arr* sa = resolve_arr_expr(mp);
                         const std::string sc = arr_expr_cpp(mp);
                         const unsigned ew = sa->ew ? sa->ew : 32u;
+                        if (ew>64 && sa->akind==3) {
+                            if (la->ew!=ew) unsupported(rhs,"incompatible wide extremum destination");
+                            const auto less=std::string(sa->esgn ? "slt" : "ult");
+                            const auto cmp=mn=="min" ? "_x.second."+less+"(_best)" : "_best."+less+"(_x.second)";
+                            o+=I+"{ const auto& _src="+sc+"; "+ac+".clear(); if (!_src.empty()) { auto _best=_src.begin()->second;"
+                                " for (const auto& _x:_src) if ("+cmp+") _best=_x.second; "+ac+".push_back(_best); } }\n";
+                            cur_scope_=save;
+                            return;
+                        }
                         const std::string key = sa->esgn && ew < 64
                             ? "vsim_sext(static_cast<uint64_t>(vsim_seq_val(_x)), " + std::to_string(ew) + ")"
                             : sa->esgn ? "static_cast<int64_t>(vsim_seq_val(_x))" : "vsim_seq_val(_x)";
@@ -6263,7 +6312,14 @@ protected:
                     if (mp && (mn == "unique" || mn == "unique_index") && resolve_arr_expr(mp) && lst(rhs, "Tf_call_args").empty()) {
                         Arr* sa = resolve_arr_expr(mp);
                         std::string sc = arr_expr_cpp(mp);
-                        if (mn == "unique")
+                        if (sa->akind==3) {
+                            const bool index=mn=="unique_index";
+                            if (ref1(rhs,"With") || sa->elem_cls || sa->elem_is_real ||
+                                (index && (sa->wildcard_key || sa->key_cls || sa->assoc_str_key || sa->key_width>64)) ||
+                                (!index && (la->ew!=sa->ew || la->elem_is_str!=sa->elem_is_str)))
+                                unsupported(rhs,"incompatible associative distinct result");
+                            else o+=I+"vsim_distinct<"+(index?"true":"false")+">("+sc+", "+ac+");\n";
+                        } else if (mn == "unique")
                             o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (const auto& _e : _src) { bool _d = false; for (const auto& _x : " + ac + ") if (vsim_seq_val(_x) == vsim_seq_val(_e)) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(vsim_seq_val(_e))); } }\n";
                         else
                             o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (size_t _i = 0; _i < _src.size(); ++_i) { bool _d = false; for (size_t _j = 0; _j < _i; ++_j) if (_src[_j] == _src[_i]) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_i)); } }\n";
@@ -9260,7 +9316,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
-        if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <memory>\n#include <numeric>\n";
+        if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n";
         if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n";
@@ -9406,6 +9462,20 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
       return static_cast<const Entries&>(*this) == static_cast<const Entries&>(rhs);
     }
   };
+  // Compare complete elements, even when the result contains only keys.
+  // Preserve the first key in source iteration order for each value.
+  template <bool Indices, class C, class D> static void vsim_distinct(const C& src, D& dst) {
+    D result;
+    using E = typename D::value_type;
+    using T = typename C::mapped_type;
+    std::set<T, VsimOrder<T,false>> seen;
+    for (const auto& [key,value] : src) {
+      if (!seen.insert(value).second) continue;
+      if constexpr (Indices) result.push_back(static_cast<E>(key));
+      else result.push_back(static_cast<E>(value));
+    }
+    dst = std::move(result);
+  }
   template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) {
     auto it = m.find(k);
     return it != m.end() ? it->second : m.fallback;

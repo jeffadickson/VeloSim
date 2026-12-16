@@ -2973,3 +2973,11 @@ TITLE: Static associative tables indexed by enumerators
 STATEMENT: >>>
 The shared reader consuming the C# graph shall initialize class static associative literal patterns once per model before constructors use them. A later constructor shall see earlier writes. Reject unsupported nonliteral static map initialization. Trace cpp_codegen.cpp, csharp_enummap.sv and csharp_packed.cmake to verification/m10/csharp-enum-dictionaries.json. See VFE-M10-INTERVAL-095.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-256
+STATUS: Draft
+TITLE: Record projections, sparse indices and wide reductions
+STATEMENT: >>>
+The C# graph reader and shared code generator shall preserve sparse keys in distinct-index results and all limbs in associative reductions and extrema. Projected membership shall evaluate the subject once per element. Trace cpp_codegen.cpp, csharp_recordmap.sv and csharp_widemapops.sv through csharp_packed.cmake to verification/m10/csharp-map-iterators.json. See VFE-M10-INTERVAL-096.
+<<<
