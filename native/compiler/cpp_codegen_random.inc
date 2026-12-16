@@ -1651,8 +1651,13 @@
             for (auto name:{"pre_randomize","post_randomize"})
                 if (auto* fn=c->find_method(name))
                     if (!fn->is_virtual || fn->is_static || !fn->is_task || !fn->params.empty()) return false;
-            for (auto* v:lst(c->node,"Variables"))
-                if (v->object_type()==OT::ArrayVar && v->get_field_int("VpiRandType")!=1) return false;
+            for (auto* v:lst(c->node,"Variables")) {
+                if (v->object_type()!=OT::ArrayVar || v->get_field_int("VpiRandType")==1) continue;
+                // Child draws stage the array with all of their scalars.
+                // A parent's staged array would instead span two commits.
+                auto* a=c->find_arr_field(v->name());
+                if (c!=child || !random_sequence(v,a) || a->akind || a->ew>32) return false;
+            }
             for (auto* f:c->fields)
                 if (c!=child && f!=handle && f->vkind==3 && f->node->get_field_int("VpiRandType")!=1) return false;
             return true;

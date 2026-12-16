@@ -337,6 +337,28 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (!a->axes.empty() && kind!="vfe.array.size") return false;
+        // An unguarded equality a[i]==a[i-k] (k>0) partitions a fixed
+        // range into chains. Each chain starts outside the range. For
+        // bit/int this read has the type's zero default, so induction
+        // fixes every member. Retain other bounds and frozen checks.
+        if (kind=="vfe.array.each" && code==V::VpiEqOp && parts.size()==1 && args.size()==2 &&
+            args[1]->object_type()==OT::SysFuncCall && args[1]->name()=="vfe.array.previous") {
+            auto prev=lst(args[1],"Tf_call_args");
+            if (prev.size()!=2 || prev[0]->object_type()!=OT::RefObj || prev[0]->name()!=parts[0]->name() ||
+                ref1(prev[0],"Actual_group") || ref1(parts[0],"Actual_group") ||
+                a->akind || a->ew>32 || a->depth<=0 || a->fixed_axes.size()>1) return false;
+            auto stride=interval_bound(prev[1]);
+            if (!stride || *stride<=0 || a->lo<(-2147483648LL+*stride) || a->lo+a->depth-1>2147483647LL)
+                return false;
+            for (auto* v:lst(scope->node,"Variables")) if (v->name()==parts[0]->name()) {
+                auto leaf=lst(v,"Variables");
+                if (v->object_type()!=OT::ArrayVar || leaf.size()!=1 ||
+                    (leaf.front()->object_type()!=OT::IntVar && leaf.front()->object_type()!=OT::BitVar))
+                    return false;
+                return restrict_interval(seq.each,op,0);
+            }
+            return false;
+        }
         // Preserve the division and the conditional iterator. A guarded
         // subscript never imposes a minimum length on an empty sequence.
         if (kind=="vfe.array.size_div") {

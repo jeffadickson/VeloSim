@@ -3365,3 +3365,13 @@ Follow QUAL-168 and QUAL-177/178 with INTERVAL-063 Release CLI. Both original te
 csharp_pins_oracle.cpp enumerates all 128 possible tuples per trial and maximizes the preference bit vector. Across 8192 trials (mt19937_64 input seed 322002 and draw seed 322003) it found 4202 feasible and 3990 infeasible cases with agreement on satisfiability, optimal preference rank and no prior storage writes. This checks a finite subset of the emitted solver. It does not cover path resolution or distribution. LLVM 19.1.1 generator line/branch percentages for cpp_codegen.cpp, cpp_codegen_graph_random.inc and cpp_codegen_random.inc were 57.39/42.12, 98.57/65.25 and 93.42/68.17. Inputs were 135 nonempty cs319full graphs, two previews and two directed inputs.
 
 compiler_csharp_packed passed 1/1 in 390.90 s and reproduced both oracle counts. Separate instrumented replays reached all six guards 20 times in t_randomize_derived_this and all six 10 times in t_randomize_soft_cross_object with matching outputs.
+
+## QUAL-221 | Nested predecessor constraints and interface construction
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-064 Release CLI. Keep the signed parameter constraint and fixed-array equalities in one staged child draw. The unguarded recurrence reaches an invalid subscript for each stride chain. The int or bit default then fixes each member by induction. csharp_previous.sv checks strides one and two, a disabled array and rollback of all three fields. Changing the computed rank offset from zero to one tripped line 30. csharp_badprevious.sv rejects a logic element at 9:9 identifying the rule at 3:3 with RAND_DOMAIN, exit 4 and no header.
+
+In a separate reference probe an int, bit [7:0] and logic [7:0] array of length five were read at a live int index of -1. Verilator 5.050 (vUNKNOWN-built20261214) returned zero for all three. Icarus 12.0 returned unknown bits for all three. This disagreement is recorded separately from driver outcomes. The implementation here only accepts int and bit and makes no four-state claim.
+
+The interface probe csharp_contractclass.sv checks base constructor argument forwarding, shared identity and inherited dispatch. Changing the implementation's input to shortint in csharp_badcontractclass.sv rejects at 15:1 with an incompatible Writable::write signature, exit 4 and no header. LLVM 19.1.1 generator line/branch percentages for cpp_codegen.cpp, cpp_codegen_sequence_random.inc and cpp_codegen_random.inc were 58.12/43.18, 96.77/65.68 and 93.47/68.50. Inputs were 137 nonempty cs320full graphs, two previews and four directed inputs. No generated model branch measurement.
+
+compiler_csharp_packed passed 1/1 in 379.66 s. Separate instrumented replays reached 8/8 guards with matching outputs.

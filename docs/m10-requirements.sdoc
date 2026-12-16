@@ -2685,3 +2685,11 @@ TITLE: Resolve hard and soft pins across class handles
 STATEMENT: >>>
 On the C# two-state path, respect frozen values, hard constraints and bit implications before preferring enclosing object defaults over child defaults and later declarations over earlier ones. Visiting an alias must not promote child defaults or produce different values for the same storage. Publish no partial model on failure. Trace INTERVAL-063 and cpp_codegen_graph_random.inc to csharp_objectpins.sv, csharp_badobjectpins.sv, csharp_pins_oracle.cpp and verification/m10/csharp-objectpins.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-221
+STATUS: Draft
+TITLE: Verify predecessor recurrences and interface dispatch
+STATEMENT: >>>
+On the C# two-state path use the element type default for out-of-bounds reads in unguarded predecessor equalities over fixed int and bit arrays. Verify frozen state and preserve staged child values on failure. For interface classes verify inherited signatures, base constructor arguments and shared object identity across ancestor handles. Trace INTERVAL-064, cpp_codegen_sequence_random.inc, cpp_codegen_random.inc and cpp_codegen.cpp to csharp_previous.sv, csharp_badprevious.sv, csharp_contractclass.sv, csharp_badcontractclass.sv and verification/m10/csharp-previous.json.
+<<<
