@@ -1271,3 +1271,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-200 | Scoped literal membership conjunctions
 
 088f894 and cd9f828. Fresh cs301full 101/165 in 342 s, 64 failures, 1 gains, zero losses. See verification/m10/csharp-scopeset.json. Separate replays reached 4/4 guards.
+
+### QUAL-201 | Pure method calls in constraint bounds
+
+0da1a9a and b35dd5f. Fresh cs302full 103/165 in 340 s, 62 failures, 2 gains, zero losses. See verification/m10/csharp-functions.json. Separate replays reached 11/11 guards.

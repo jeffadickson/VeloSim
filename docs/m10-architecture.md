@@ -1275,3 +1275,7 @@ Route C# --binary requests through the existing VS_SELF_DRIVEN and VS_TIMING_LOO
 ### QUAL-200 | Scoped literal membership conjunctions
 
 Use the sequence interval contract for scalar sets and hard comparisons, without changing the original single-range path.
+
+### QUAL-201 | Pure method calls in constraint bounds
+
+Preserve the method declaration and positional argument dependencies. Evaluate the emitted method after independent draws, intersect the results, then validate and commit.

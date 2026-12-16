@@ -882,3 +882,7 @@ Only simple writable 32-bit random seed variables. No bit-identical RNG claim, c
 ### QUAL-200 | Scoped literal membership conjunctions
 
 Literal scalar sets only. No general side-effecting endpoints, soft scoped constraints or four-state qualification.
+
+### QUAL-201 | Pure method calls in constraint bounds
+
+Single-level nonvirtual pure projections of integral inputs with optional constant AND/OR. Matching types and independent scalar intervals only. No implicit conversion or general call-graph solving.

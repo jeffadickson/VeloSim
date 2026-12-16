@@ -1319,3 +1319,7 @@ Three original Python drivers requested a model-driven main in v_flags2. A disca
 ### QUAL-200 | Scoped literal membership conjunctions
 
 Scoped draws previously rejected a comparison and set in one constraint body. Bind all operands to the sampled declaration and retain every alternative.
+
+### QUAL-201 | Pure method calls in constraint bounds
+
+Five constraints on projected or masked inputs failed elaboration. A call must see the new value of a randomized input even when the destination occurs earlier in the declaration list.
