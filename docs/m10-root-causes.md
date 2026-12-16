@@ -1219,3 +1219,7 @@ Caller and receiver identity, getters, enum ambiguity and missing queue contents
 ### QUAL-174
 
 One mixed source resolved. Initial lowering lost two bare randomize calls within an assertion. Tracing now shows five draws. Remaining source involves unsigned method constraints and no-inline code inspection.
+
+### QUAL-175 | 18 C# driver contracts
+
+The seven resolved failures comprise two nested signed object graphs, one width and alignment problem, one selected array and member tuple, one scoped predicate, one ordered distribution and one unsigned divisor and capture case. Two different contracts remain open on the same unsatisfiable source. Default diagnostic mismatch (1, t_constraint_unsat, medium) needs original predicate locations and conflict tracking. Protected identifiers (1, t_constraint_unsat_protect_ids, high) require a consistent name mapping and diagnostic policy. t_constraint_unsat_nowarn matched the golden but cannot independently establish switch behavior.

@@ -1167,3 +1167,7 @@ The scoped method driver joins the previous five original drivers. Five of seven
 ### QUAL-174
 
 Seven original drivers passed through C#, including six of the seven previously rejected. C# aedd2c7 and shared VeloSim de12fe7. See verification/m10/csharp-ordered.json. One unique driver remains from the seven.
+
+### QUAL-175 | C# constraint cohort
+
+All seven previous elaboration failures passed their original drivers together, including the two nested object cases. The fresh 18-driver run passed 16 and failed two in 112 s. See verification/m10/csharp-unsigned.json for the seven names, hashes and phase results. No change to the 2,238-driver denominator. No full C# campaign or four-state result.

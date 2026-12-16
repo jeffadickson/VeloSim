@@ -1,0 +1,711 @@
+{
+  "requirement": "VSIM-M10-QUAL-175",
+  "frontendRequirement": "VFE-M10-INTERVAL-024",
+  "velosim": "95eee5f0ac76069ca990908f4863bb746cc45503",
+  "frontend": "11876dd2fa841dcaf440c7e14f933bf2ebb71fda",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "readerSha256": "736da2c79e14df3fd356259c80f1210174a79f6bb9afeebe2f819dae4d1c7647",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "focusedDrivers": [
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 14.156,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.637
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.022
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 13.441
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 10.984,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.599
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 10.306
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.025
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 13.939,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 1.107
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.026
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 12.525
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.017
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_inheritance_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 13.611,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.808
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.032
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 12.636
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 11.408,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.71
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.018
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 10.568
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_unsat",
+      "driver_sha256": "67ea72a568bbf1db16a8caa2ed5b42cd57de8f515d8e47b926e15527b747093e",
+      "driver_ok": false,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 19.246,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.745
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.025
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 9.561
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 8.788
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_unsat_nowarn",
+      "driver_sha256": "fcf4d00039ae1c74155efef7bf67a5c0c7ac7b68be5cede91e5b2d0e3635c6e9",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 10.411,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.754
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.022
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 9.254
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.275
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_unsat_protect_ids",
+      "driver_sha256": "4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36",
+      "driver_ok": false,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 0.014,
+      "events": []
+    },
+    {
+      "id": "t_randomize",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 14.506,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.857
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.025
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 13.477
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.023
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_inline_var_ctl",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 15.671,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 1.021
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.04
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 14.471
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_method_with",
+      "driver_sha256": "981b92d022a8f60e641eb1f121fa771be71931d6f62df4f497d0e3619ef017fa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 12.353,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 1.017
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.026
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 11.069
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.019
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 11.935,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.805
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.03
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 10.966
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.028
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_param_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 12.087,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.964
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.031
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 10.889
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.031
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_rand_mode_constr",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 12.749,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.812
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.018
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 11.667
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.027
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_this_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 10.872,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.799
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.02
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 9.886
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.017
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_with_constraint",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 11.641,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.735
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.025
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 10.734
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.013
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_within_func",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 9.635,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.753
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.023
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 8.741
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.018
+        }
+      ]
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 10.654,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.833
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.028
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 9.678
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    }
+  ],
+  "originalCohort": {
+    "ids": 18,
+    "uniqueSources": 16,
+    "uniqueElaborated": 16,
+    "driversSimulated": 17,
+    "elaborationRejected": 0,
+    "frameworkPassed": 16,
+    "failed": 2,
+    "firstRun": true,
+    "jobs": 2,
+    "seconds": 112,
+    "exitCode": 10,
+    "skipped": 0,
+    "retried": 0,
+    "infrastructureFailures": 0,
+    "flakiness": "not assessed",
+    "requestedPassed": [
+      "t_constraint_global_nested_member",
+      "t_constraint_global_random",
+      "t_constraint_shift_width",
+      "t_std_randomize",
+      "t_randomize_method_with_scoping",
+      "t_randomize",
+      "t_randomize_method_with"
+    ],
+    "failures": {
+      "t_constraint_unsat": "Missing UNSATCONSTR diagnostics, golden line 4",
+      "t_constraint_unsat_protect_ids": "Unsupported identifier protection before elaboration"
+    },
+    "unverified": "t_constraint_unsat_nowarn golden matches but the default emits no warnings either. No switch semantics credit."
+  },
+  "checks": {
+    "frontend": "120/120",
+    "strictdoc": "both exports passed",
+    "ctest": "1/1 compiler_csharp_packed 114.37 s",
+    "CsCheck": {
+      "passed": 3,
+      "samplesEach": 256,
+      "stream": 1,
+      "states": [
+        266005,
+        268001,
+        273001
+      ]
+    },
+    "method": {
+      "divisors": {
+        "2": 5,
+        "3": 7,
+        "5": 8
+      },
+      "inRangeSibling": 20,
+      "compiledBazFragments": 2,
+      "standaloneTraceBeforeSplit": {
+        "distinctStopGuards": 17,
+        "visits": 93
+      }
+    },
+    "staleFragments": {
+      "malformedPrefixExit": 4,
+      "collisionExit": 5,
+      "originalFilesUnchanged": 8
+    },
+    "mutation": "standalone emitted square root endpoint excluded, caught by csharp_unsigned.sv:28 exit 1. No usable Stryker score."
+  },
+  "coveragePercent": {
+    "Vfe": [
+      51.68,
+      35.56
+    ],
+    "unsignedRelationsCs": [
+      85.88,
+      64.17
+    ],
+    "cppUnsignedBounds": [
+      91.82,
+      55.79
+    ],
+    "scope": "Line and branch. Coverlet console Vfe.Tests, Clang generator on directed and method cases before class splitting. No reader, split emission, adapter or four-state measurement."
+  },
+  "priorNativeBH": {
+    "idsAndHashesMatched": 2238,
+    "simulated": 1039,
+    "frameworkPassed": 1097,
+    "failed": 1140,
+    "skipped": 1,
+    "newSimulations": 3,
+    "lost": 0,
+    "qualified": 0,
+    "seconds": 3044
+  },
+  "next": "Propagate constraint provenance through C# packed graphs to report actual conflicting predicates. Preserve failure and nowarn controls. Identifier protection remains unsupported."
+}

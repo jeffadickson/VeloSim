@@ -1171,3 +1171,7 @@ Delay class method bodies until enclosing constants and signatures exist. In a s
 ### QUAL-174
 
 The solver projects feasible ordered support before sampling. Distinct dependent choices cannot multiply an upstream bin weight. Frozen fields and caller pins filter feasibility, then a second stage assigns dependents and publishes after verification.
+
+### QUAL-175 | Unsigned receiver constraints
+
+The C# packed graph keeps the caller declaration on captures and receiver-relative names for class state. The shared generator checks the tagged relation, promotes 32-bit unsigned endpoints to signed 64-bit bounds and verifies enabled and frozen candidates before commit. Positive divisor pairs are enumerated once up to the integer square root. For a zero dividend any nonzero divisor is valid. The no-inline path writes real nested class definitions included from the model header, retaining forward declarations and base-before-derived ordering. No new solver dependency.

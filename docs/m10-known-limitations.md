@@ -782,3 +782,7 @@ Direct getter projection is a compatibility subset, not full function constraint
 ### QUAL-174
 
 The bounded solve-before projection covers one weighted variable and one bounded key. The unique group must cover the whole fixed vector. Only an adjacent exact soft/disable pair cancels. No general soft solver or probability guarantee.
+
+### QUAL-175
+
+C# passed the nowarn output comparison but default missing warnings prevent confirming suppression. Identifier protection is unsupported. Do not infer general constraint solving, warning behavior, four-state results or frontend parity. Split class fragments are included in a single translation unit. Two generated virtual helpers lack explicit override specifiers.
