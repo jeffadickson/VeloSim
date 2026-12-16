@@ -3,7 +3,7 @@
     bool scoped_equality(Node* block,Cls* type,Cls* dynamic,Domains& d,std::string& preamble) {
         auto* caller=cur_cls_;
         if (!caller || !cur_fn_ || cur_fn_->is_static || dynamic->find_method("pre_randomize") ||
-            d.address || d.distributed || d.handles || !d.order.empty() || !d.order_bounds.empty() ||
+            d.ordered || d.address || d.distributed || d.handles || !d.order.empty() || !d.order_bounds.empty() ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
         auto items=lst(block,"Constraint_items");
         if (items.size()!=1) return false;

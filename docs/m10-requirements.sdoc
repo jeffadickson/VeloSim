@@ -2301,3 +2301,11 @@ TITLE: Scoped predicates and queue initialization
 STATEMENT: >>>
 The C# two-state compatibility reader shall distinguish receiver and caller state, validate supported getter and arithmetic bodies before projecting predicates, and initialize per-instance decimal int queues. Failed state predicates and conflicting foreach indices shall publish no changes. See cpp_codegen_scoped_equality.inc, cpp_codegen.cpp, csharp_scoped.sv, csharp_impure.sv and verification/m10/csharp-scoped.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-174
+STATUS: Draft
+TITLE: Ordered distributions and dependent predicates
+STATEMENT: >>>
+Project the feasible first solve variable before dependent choices, add overlapping mass, and divide aggregate range weights by original cardinality. Check disabled fields, caller pins, dependent leaves and all-different permutations before publishing. See cpp_codegen_ordered_dist.inc, csharp_ordered.sv and verification/m10/csharp-ordered.json.
+<<<

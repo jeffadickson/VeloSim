@@ -354,7 +354,25 @@
                type->find_method(name) || type->find_param(name,unused);
     }
 
+#include "cpp_codegen_ordered_dist.inc"
     bool capture_inputs(Node* block, Cls* receiver, InlineInputs& inputs) {
+        if (ordered_block(block,true)) {
+            for (auto* op:lst(block,"Constraint_items")) {
+                auto args=lst(op,"Operands");
+                if (args.size()!=2 || op->get_field_int("VpiOpType")!=V::VpiEqOp) return false;
+                auto* rhs=args[1];
+                if (interval_bound(rhs)) continue;
+                if (!bound_draw_path(rhs) || rhs->object_type()!=OT::RefObj) return false;
+                auto* src=resolve_ref(rhs).sig;
+                if (!src || src->vkind || src->w!=1) return false;
+                auto name="_pin"+std::to_string(inputs.names.size());
+                if (!inputs.names.empty()) {inputs.parameters+=", ";inputs.arguments+=", ";}
+                inputs.names.emplace(rhs,name);
+                inputs.parameters+="bool "+name;
+                inputs.arguments+="bool("+rd(src)+")";
+            }
+            return true;
+        }
         auto attrs=lst(block,"Attributes");
         // Explicit local:: captures retain their declaration. A bare name
         // absent on the receiver can refer to the enclosing object instead.
@@ -526,6 +544,23 @@
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        if (!inputs && ordered_block(block)) {domains.ordered=true;return true;}
+        if (inputs && domains.ordered) {
+            if (!ordered_block(block,true) || lst(block,"Constraint_items").empty()) return false;
+            for (auto* op:lst(block,"Constraint_items")) {
+                auto args=lst(op,"Operands");
+                if (args.size()!=2 || args[0]->object_type()!=OT::RefObj || ref1(args[0],"Actual_group") ||
+                    op->get_field_int("VpiOpType")!=V::VpiEqOp) return false;
+                auto* f=scalar_target(scope,dynamic,args[0]->name());
+                if (!f) return false;
+                if (auto k=interval_bound(args[1]); k && (f->w==32 || *k<=1))
+                    domains.captures[f].push_back(std::to_string(*k)+"LL");
+                else if (f->w==1 && inputs->names.contains(args[1]))
+                    domains.captures[f].push_back(inputs->names.at(args[1]));
+                else return false;
+            }
+            return true;
+        }
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.alignment.1")
             return collect_alignment(block,scope,dynamic,domains);
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
@@ -807,7 +842,7 @@
         }
         if (!prepare_random(child,call)) return false;
         auto it=random_domains_.find(child);
-        return it==random_domains_.end() || (!it->second.address && !it->second.distributed && !it->second.dist_array &&
+        return it==random_domains_.end() || (!it->second.ordered && !it->second.address && !it->second.distributed && !it->second.dist_array &&
                it->second.solve_order.empty() && it->second.captures.empty());
     }
 
@@ -990,6 +1025,7 @@
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
+        if (domains.ordered) return ordered_draw(c,domains);
         if (domains.address) return alignment_draw(c,domains);
         if (domains.distributed && (!domains.scalars.empty() || !domains.arrays.empty() ||
                                     !domains.wide.empty() || !domains.solve_order.empty())) {
@@ -1256,7 +1292,7 @@
                 has_child=std::any_of(scope->fields.begin(),scope->fields.end(),[](auto* f) {
                     return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
                 });
-            if (has_child || domains.address || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            if (has_child || domains.ordered || domains.address || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");

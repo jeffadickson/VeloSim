@@ -72,6 +72,7 @@
         int64_t lo, hi;
     };
     struct Domains {
+        bool ordered=false; // Distribution and solve-before factors are solved together.
         // Self-determined shift and optional enum implication for power-of-two alignments.
         Sig *address=nullptr,*amount=nullptr,*selector=nullptr;
         unsigned shift_literal=0;
