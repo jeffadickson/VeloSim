@@ -2629,3 +2629,11 @@ TITLE: Draw bounded powers and invert frozen results
 STATEMENT: >>>
 For supported bounded integer ranges and positive decimal bases on the two-state C# path, sample legal exponents and apply exponent signedness and result truncation. When the result is disabled, select only exponents consistent with its current bits. Reject invalid ranges, keep disabled values intact, and commit neither field if there is no solution. Trace INTERVAL-056 and cpp_codegen_scalar_relations.inc to csharp_powers.sv, csharp_badpower.sv and verification/m10/csharp-powers.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-214
+STATUS: Draft
+TITLE: Sample small nested object domains jointly
+STATEMENT: >>>
+For the C# two-state graph path, intersect nested bounds before drawing and count each aliased storage location once. When at most 4096 tuples remain before testing strict order or sum relations, sample uniformly over legal tuples. Preserve all participating fields on failure and never report failure solely due to a rejection limit. Trace INTERVAL-057 and cpp_codegen_graph_random.inc to csharp_mixedgraph.sv, csharp_graph_oracle.cpp and verification/m10/csharp-mixedgraph.json.
+<<<

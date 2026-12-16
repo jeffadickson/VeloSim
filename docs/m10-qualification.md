@@ -3290,3 +3290,13 @@ timeout 60 vvp "$scratch/oracle"
 LLVM 19.1.1 generator line/branch percentages on 127 nonempty cs313full graphs, three previews and two directed inputs were 93.29/69.78 in cpp_codegen_random.inc and 94.57/58.02 in cpp_codegen_scalar_relations.inc. Different file scopes preclude a coverage trend comparison.
 
 compiler_csharp_packed passed 1/1 in 320.27 s. Separate instrumented replay of t_randomize_pow2 reached all six failure guards with 20, 30, 20, 20, 30 and 30 evaluations and matching output.
+
+## QUAL-214 | Nested intervals and small joint distributions
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-057 Release CLI. The original nested driver checks successful randomization and prints the fields. Separately check the printed inequalities and the new directed csharp_mixedgraph.sv. Before the signed decoder change, the packed graph with a negative interval failed at line 23 with RAND_OBJECT_GRAPH and no header.
+
+For two variables with three equally likely pairs, choosing a successor first produced 3063, 1541 and 1540 hits across 6144 draws with seed 315001. Joint sampling gave 2076, 2052 and 2016. The counts come from a separate traced copy of the pair experiment. The permanent test checks each bin in [1750,2350], a single feasible three-level chain, failed-draw rollback and negative bounds. Disabling joint sampling in the generated header tripped line 40. The graph oracle compared 4096 instances (1193 feasible, 2903 infeasible) against exhaustive search. This finite sample is not a distribution proof.
+
+Rejection sampling uses at most eight independent uniform ranks. If none is legal, reservoir sampling over every legal rank prevents spurious failure. Aliased fields contribute once. The threshold of 4096 bounds fallback cost. Larger products keep the prior constructive algorithm with no uniformity guarantee. LLVM 19.1.1 generator coverage in cpp_codegen_graph_random.inc was 98.89% line / 64.16% branch on 128 nonempty cs314full graphs, one nested preview and one directed case.
+
+compiler_csharp_packed passed 1/1 in 334.17 s. Instrumented replay of t_constraint_global_nested reached its only failure guard once. A separate check on the original vlt_sim.log required exactly one printed value per path, y in [1,5], val in [1,10], x in [5,15] and y < val < x. Observed y=3, val=7 and x=10.

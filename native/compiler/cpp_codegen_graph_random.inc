@@ -82,33 +82,75 @@
         }
         if (a.lo+b.lo>s.upper) return false;
       }
-      // Start with the least solution. Visit successors before operands,
-      // raising each value only within bounds left by prior choices.
-      std::array<bool,N> done{};
-      for (size_t pass=0;pass<N;++pass) {
-        bool progress=false;
-        for (size_t i=0;i<N;++i) {
-          if (done[i] || root(i)!=i) continue;
-          auto& c=cells[i];
-          bool ready=true;
-          int64_t high=c.hi;
-          for (auto e:order) if (root(e.a)==i) {
-            if (!done[root(e.b)]) { ready=false; break; }
-            high=std::min(high,cells[root(e.b)].next-1);
-          }
-          if (!ready) continue;
-          for (auto s:sums) {
-            const auto a=root(s.a), b=root(s.b);
-            if (a==i && b==i) high=std::min(high,s.upper/2-(s.upper<0 && s.upper%2!=0));
-            else if (a==i || b==i) high=std::min(high,s.upper-cells[a==i ? b:a].next);
-          }
-          if (high<c.lo) return false;
-          c.next=high==c.lo ? high : std::uniform_int_distribution<int64_t>(c.lo,high)(rng);
-          done[i]=true; progress=true;
-        }
-        if (!progress) break;
+      // When only a few tuples exist, sampling the last variable
+      // uniformly first would overweight values with fewer predecessors.
+      // Rank independent storage groups once, even through aliases.
+      uint64_t volume=1;
+      constexpr uint64_t limit=4096;
+      for (size_t i=0;i<N;++i) if (root(i)==i) {
+        const auto width=static_cast<uint64_t>(cells[i].hi-cells[i].lo+1);
+        if (width>limit/volume) { volume=limit+1; break; }
+        volume*=width;
       }
       const auto value=[&](size_t i){ return cells[root(i)].next; };
+      const auto legal=[&]() {
+        for (auto e:order) if (value(e.a)>=value(e.b)) return false;
+        for (auto s:sums) if (value(s.a)+value(s.b)>s.upper) return false;
+        return true;
+      };
+      std::array<bool,N> done{};
+      if (volume<=limit && (!order.empty() || !sums.empty())) {
+        auto unpack=[&](uint64_t rank) {
+          for (size_t i=0;i<N;++i) if (root(i)==i) {
+            auto& c=cells[i];
+            const auto width=static_cast<uint64_t>(c.hi-c.lo+1);
+            c.next=c.lo+static_cast<int64_t>(rank%width);
+            rank/=width;
+          }
+        };
+        // Bound rejection cost without turning unlucky draws into UNSAT.
+        // Both paths are uniform over legal ranks, including singleton sets.
+        bool found=false;
+        for (unsigned i=0;i<8 && !found;++i) {
+          unpack(std::uniform_int_distribution<uint64_t>(0,volume-1)(rng));
+          found=legal();
+        }
+        if (!found) {
+          uint64_t count=0,choice=0;
+          for (uint64_t rank=0;rank<volume;++rank) {
+            unpack(rank);
+            if (legal() && std::uniform_int_distribution<uint64_t>(1,++count)(rng)==1) choice=rank;
+          }
+          if (!count) return false;
+          unpack(choice);
+        }
+        done.fill(true);
+      } else {
+        // Large products retain the existing constructive search.
+        for (size_t pass=0;pass<N;++pass) {
+          bool progress=false;
+          for (size_t i=0;i<N;++i) {
+            if (done[i] || root(i)!=i) continue;
+            auto& c=cells[i];
+            bool ready=true;
+            int64_t high=c.hi;
+            for (auto e:order) if (root(e.a)==i) {
+              if (!done[root(e.b)]) { ready=false; break; }
+              high=std::min(high,cells[root(e.b)].next-1);
+            }
+            if (!ready) continue;
+            for (auto s:sums) {
+              const auto a=root(s.a), b=root(s.b);
+              if (a==i && b==i) high=std::min(high,s.upper/2-(s.upper<0 && s.upper%2!=0));
+              else if (a==i || b==i) high=std::min(high,s.upper-cells[a==i ? b:a].next);
+            }
+            if (high<c.lo) return false;
+            c.next=high==c.lo ? high : std::uniform_int_distribution<int64_t>(c.lo,high)(rng);
+            done[i]=true; progress=true;
+          }
+          if (!progress) break;
+        }
+      }
       for (size_t i=0;i<N;++i)
         if (!done[root(i)] || value(i)<cells[i].lo || value(i)>cells[i].hi) return false;
       for (auto e:order) if (value(e.a)>=value(e.b)) return false;
@@ -303,7 +345,7 @@
                 }
                 int64_t lo=-2147483648LL,hi=2147483647LL;
                 if (kind==V::VpiInsideOp && pair[1]->object_type()==OT::Range) {
-                    auto l=interval_bound(ref1(pair[1],"Left_expr")),h=interval_bound(ref1(pair[1],"Right_expr"));
+                    auto l=interval_bound(ref1(pair[1],"Left_expr"),true),h=interval_bound(ref1(pair[1],"Right_expr"),true);
                     if (!l || !h || *l>*h) return reject(op,"expected signed int interval");
                     lo=*l; hi=*h;
                 } else {
