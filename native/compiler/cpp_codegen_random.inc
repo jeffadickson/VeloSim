@@ -1171,7 +1171,7 @@
     // then publish together. Never draw or partially commit an empty domain.
     // A validated one-field activation reuses the ordinary cyclic bag.
     // Its temporary mode overrides do not change persistent rand_mode.
-    std::string interval_draw(Cls* c, Domains domains, Sig* only=nullptr) {
+    std::string interval_draw(Cls* c, Domains domains, Sig* only=nullptr, bool validate_others=false) {
         if (!domains.function_bounds.empty() && (domains.address || domains.ordered || domains.distributed ||
             !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty() ||
             !domains.arrays.empty() || !domains.wide.empty() || !domains.captures.empty() || !domains.preferences.empty())) {
@@ -1237,8 +1237,8 @@
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
             const bool cyclic=f->node->get_field_int("VpiRandType")==3;
             if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
-            if (only && f!=only) continue;
-            const auto enabled = only ? std::string("true") : "_rand_enabled_" + f->cpp;
+            if (only && f!=only && !validate_others) continue;
+            const auto enabled = only ? std::string(f==only ? "true" : "false") : "_rand_enabled_" + f->cpp;
             if (f->vkind==3) {
                 // Null handles have no subobject to randomize. The child
                 // draw is the last fallible operation at each depth, so
@@ -1721,8 +1721,8 @@
                     t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
                     t == OT::EnumVar;
                 if ((kind != 2 && kind != 3) || !integral || field == c->field_map.end() || field->second->node != v ||
-                    field->second->static_prop || field->second->w > 64 || !v->get_field_bool("VpiIsRandomized")) {
-                    unsupported(call, "object randomization needs nonstatic rand integral fields up to 64 bits: " + v->name());
+                    (field->second->static_prop && kind!=2) || field->second->w > 64 || !v->get_field_bool("VpiIsRandomized")) {
+                    unsupported(call, "object randomization needs rand or nonstatic randc integral fields up to 64 bits: " + v->name());
                     return false;
                 }
             }
@@ -1929,6 +1929,34 @@
         };
         auto& methods=inline_methods_[type];
         if (auto it=methods.find(call);it!=methods.end()) return receiver+it->second+"()";
+
+        // A single explicit integral target overrides the stored modes
+        // for this call only. Keep hard constraints on frozen siblings.
+        const auto supplied=lst(call,"Tf_call_args");
+        if (supplied.size()==1 && supplied[0] && supplied[0]->object_type()==OT::RefObj &&
+            random_domains_.contains(type) && !type->base && !has_cycles(type)) {
+            auto* target=scalar_target(type,type,supplied[0]->name());
+            const auto& d=random_domains_.at(type);
+            bool simple=target && !d.ordered && !d.address && !type->is_interface && !type->find_method("pre_randomize") && !type->find_method("post_randomize") &&
+                !type->find_method("randomize") && !d.handles && d.arrays.empty() && d.wide.empty() &&
+                d.order.empty() && d.order_bounds.empty() && d.unsigned_terms.empty() && !d.distributed;
+            for (auto& entry:classes_)
+                if (entry.get()!=type && class_assignable(entry.get(),type)) simple=false;
+            for (auto* f:type->fields)
+                if (f->vkind==3 || f->node->object_type()==OT::EnumVar) simple=false;
+            for (auto* block:lst(type->node,"Constraints")) {
+                auto tags=lst(block,"Attributes");
+                if (tags.size()!=1 || !tags[0]->name().starts_with("vfe.hard_intervals.")) simple=false;
+            }
+            if (simple) {
+                auto body=interval_draw(type,d,target,true);
+                if (body.empty()) return reject();
+                const auto name="_activate_"+std::to_string(inline_serial_++);
+                inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
+                methods.emplace(call,name);
+                return receiver+name+"()";
+            }
+        }
 
         // Check possible dynamic types before selecting a straight-line
         // implementation. A hidden declaration cannot reuse static storage.
@@ -2151,6 +2179,18 @@
     // Cap combinations so ordinary randomization cannot blow up code size.
     std::unordered_map<Cls*,Node*> mode_users_;
 
+    // named_mode validates the four-block bound before mode generation.
+    // Unmarked legacy graphs have instance-local activation.
+    static unsigned shared_rules(Cls* c) {
+        unsigned result=0, bit=1;
+        for (auto* block:lst(c->node,"Constraints")) {
+            if (block->get_field_int("VpiAllocScheme")==3 && !block->get_field_bool("VpiAutomatic"))
+                result|=bit;
+            bit<<=1;
+        }
+        return result;
+    }
+
     std::optional<std::string> named_mode(Node* site,Node* prefix,bool trailing,
                                           Node* argument=nullptr) {
         if (!prefix) return std::nullopt;
@@ -2187,7 +2227,15 @@
         }
         if (!bit || !prepare_random(owner,site)) return std::nullopt;
         mode_users_.try_emplace(owner,site);
-        if (!argument) return "static_cast<uint64_t>(("+receiver+"_active_rules & "+
+        // Static access, like a static property, needs no live handle.
+        if (shared_rules(owner)&bit) {
+            auto slot=std::string(cur_cls_ ? "_g_top->" : "")+"_shared_rules_"+owner->cpp;
+            const auto mask=std::to_string(bit)+"u";
+            if (!argument) return "static_cast<uint64_t>(("+slot+" & "+mask+")!=0)";
+            return "((("+gen(argument,32,false)+") & 1ULL) ? ("+slot+" |= "+mask+") : ("+
+                    slot+" &= ~"+mask+"))";
+        }
+        if (!argument) return "static_cast<uint64_t>(("+receiver+"_rules() & "+
                                std::to_string(bit)+"u)!=0)";
         return receiver+"_set_rule("+std::to_string(bit)+"u, (("+gen(argument,32,false)+") & 1ULL)!=0)";
     }
@@ -2211,11 +2259,18 @@
             return {};
         }
         const auto count=1u<<size;
-        code+="    unsigned _active_rules = "+std::to_string(count-1)+"u;\n"
-              "    void _set_rule(unsigned bit, bool enabled) {\n"
-              "      if (((_active_rules & bit)!=0)!=enabled) {\n"
+        const unsigned shared=shared_rules(c);
+        if (shared && !reset.empty()) {
+            unsupported(site,"RAND_CONSTRAINT_MODE: shared activation needs cross-object randc invalidation");
+            return {};
+        }
+        const std::string storage="_g_top->_shared_rules_"+c->cpp;
+        code+="    unsigned _active_rules = "+std::to_string((count-1)^shared)+"u;\n"
+              "    unsigned _rules() const { return _active_rules"+(shared ? " | "+storage : "")+"; }\n"
+              "    void _set_rule(unsigned bit, bool enabled) {\n";
+        code+="      if (((_active_rules & bit)!=0)!=enabled) {\n"
               "        _active_rules ^= bit;\n"+reset+"      }\n    }\n";
-        std::string draw="      switch (_active_rules) {\n";
+        std::string draw="      switch (_rules()) {\n";
         for (unsigned mask=0;mask<count;++mask) {
             Domains d;
             d.invocation=site;
@@ -2292,7 +2347,12 @@
             const bool cyclic=f->node->get_field_int("VpiRandType")==3;
             if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
-            code += "    bool " + enabled + " = true;\n";
+            // Inside generated methods, unqualified names must alias the
+            // very same model slots that qualified external reads use.
+            if (f->static_prop) {
+                code+="    "+stype(f->w)+"& "+f->cpp+" = _g_top->"+f->cpp+";\n"
+                      "    bool& "+enabled+" = _g_top->"+enabled+";\n";
+            } else code += "    bool " + enabled + " = true;\n";
             if (cyclic) code+="    std::vector<int64_t> _cycle_"+f->cpp+";\n"
                              "    int64_t _cycle_floor_"+f->cpp+"=-1;\n";
             mode += "      " + enabled + " = on;\n";

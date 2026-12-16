@@ -2535,7 +2535,7 @@ protected:
                 break;
             }
         }
-        if (!owner || (!random_array && (!field || field->static_prop ||
+        if (!owner || (!random_array && (!field ||
             (field->node->get_field_int("VpiRandType")!=2 &&
              field->node->get_field_int("VpiRandType")!=3)))) return std::nullopt;
         if (!prepare_random(owner,n)) return std::nullopt;
@@ -2637,7 +2637,11 @@ protected:
         for (size_t i = root.next; i < elems.size(); ++i) {
             std::string fn = elems[i]->name();
             if (Sig* f = c->find_field(fn)) {
-                if (f->static_prop) acc = rd_raw(f);
+                if (f->static_prop) {
+                    acc = rd_raw(f);
+                    out.field_owner = c;
+                    out.field_receiver = cur_cls_ ? "_g_top->" : "";
+                }
                 else {
                     out.field_owner = c;
                     out.field_receiver = i == 1 && is_super ? c->cpp + "::" : checked_instance(n, acc) + "->";
@@ -3309,7 +3313,7 @@ protected:
                 return "(" + *bit + " = ((" + gen(args[0],32,false) + ") & 1ULL) != 0)";
             }
             if (!infer_cls(pfx)) {
-                unsupported(n,"rand_mode needs an instance rand field");
+                unsupported(n,"rand_mode needs a rand field");
                 return "0ULL";
             }
         }
@@ -9195,6 +9199,17 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             else o += "  " + stype(p->w) + " " + p->cpp + (p->w > 64 ? "{};\n" : " = 0;\n");
         }
         o += "  // ---- internal state ----\n";
+        // Static activation belongs to a declaring specialization in this
+        // model. Constructing an instance never reinitializes shared state.
+        for (auto& entry:classes_) {
+            auto* c=entry.get();
+            if (!random_classes_.contains(c)) continue;
+            for (auto* f:c->fields)
+                if (f->static_prop && f->node->get_field_int("VpiRandType")==2)
+                    o+="  bool _rand_enabled_"+f->cpp+" = true;\n";
+            if (mode_users_.contains(c) && shared_rules(c))
+                o+="  unsigned _shared_rules_"+c->cpp+" = "+std::to_string(shared_rules(c))+"u;\n";
+        }
         std::unordered_set<const Sig*> in_struct;
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)

@@ -5,6 +5,8 @@ class Window;
   rand int count,key,delta;
   rand bit active;
   rand int cells[3];
+  // An empty factor must leave the ordered distribution unchanged.
+  constraint neutral {}
   constraint domain {
     key>=1 && key<=3;
     count>=key;

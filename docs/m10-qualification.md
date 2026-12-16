@@ -3247,3 +3247,18 @@ LLVM 19.1.1 line/branch percentages for cpp_codegen.cpp were 56.06/41.13 on 119 
 Follow QUAL-168 and QUAL-177/178 with INTERVAL-052 Release CLI and clang++-19. Missing prototype support, misplaced class definitions and an unrecognized warning preference originally blocked the four drivers. The adapter now records -Wno-CONSTRAINTIGN on the C# route. That route has no such warning. Unsupported constraint bodies still fail elaboration, including t_constraint_dist and t_constraint_nested_class. Invalid options fail before build directory creation. All 32 adapter contracts passed. Python coverage measured 193/210 lines and 102/110 branches of velosim_backend.py.
 
 compiler_csharp_packed passed 1/1 in 349.84 s. csharp_pure.sv checks dispatch through a virtual handle with solutions 17 and 103. csharp_badpure.sv failed at 7:13 with CLASS_VIRTUAL_NEW, exit 4 and no header. Substituting the first increment for the second in csharp_externals.sv tripped line 34. LLVM 19.1.1 generator line/branch percentages on 120 nonempty cs309full graphs, four previews and three directed inputs were 56.15/41.22 in cpp_codegen.cpp and 93.28/69.76 in cpp_codegen_random.inc. The original pure driver only constructs an object. The srandom class dependency driver requests compilation alone. Check their separate instrumented replays in verification/m10/csharp-prototypes.json.
+
+## QUAL-210 | Shared activation and empty ordered factors
+
+Use QUAL-168, QUAL-177/178 and INTERVAL-053 with clang++-19. The initial preview still lacked the declaring type in static field access. After retaining it, both mode drivers and the QUAL-209 regression passed the instrumented preview. csharp_ordered.sv now includes a neutral factor alongside the 16,384-sample distribution check. csharp_sharedmode.sv checks contradictory pins, conflict diagnostics, mode isolation, construction after disable, partial draws with a frozen sibling and no update after failure. csharp_badshared.sv was rejected at 11:5 with RAND_CONSTRAINT_MODE, exit 4 and no header. Removing the shared mask from the generated _rules result tripped the first contradiction at line 21.
+
+Supplemental two-model check from the repository root under Linux. Generate Vt.h from csharp_sharedmode.sv as in compiler_csharp_packed. Set probe to that directory and use a fresh output name. Both live models retained independent activation and data. The helper intentionally checks generated field names. Expected final line TWO_MODELS_OK.
+
+```sh
+test -d tests/native && test -d native/compiler && test -d "$probe" && test -f "$probe/Vt.h" &&
+test ! -e "$probe/models" &&
+clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -Inative/compiler -I"$probe" tests/native/csharp_sharedmode_models.cpp -o "$probe/models" &&
+timeout 60 "$probe/models"
+```
+
+LLVM 19.1.1 generator line/branch percentages on 124 nonempty cs310full graphs, three previews and two directed inputs were 56.22/41.36 in cpp_codegen.cpp and 93.44/69.77 in cpp_codegen_random.inc. No coverage measurement on the two-model host. compiler_csharp_packed passed 1/1 in 366.26 s. Separate instrumented replays matched output and reached 84/84 generated guards (9 static constraint, 72 static field, 3 ordered). The ordered test restores a lost baseline pass.

@@ -2597,3 +2597,11 @@ TITLE: Check virtual construction and external class behavior
 STATEMENT: >>>
 On the C# path reject construction of a virtual class, dispatch implemented constraints through a base handle, preserve class ownership of out-of-block methods and treat only an explicitly empty conjunction as vacuously true. Honor upstream warning preferences without weakening rejection of unsupported constraints. Keep compilation, lint and simulation results separate. Trace INTERVAL-052, cpp_codegen.cpp, cpp_codegen_random.inc and velosim_backend.py to csharp_pure.sv, csharp_badpure.sv, csharp_externals.sv, velosim_contracts.py and verification/m10/csharp-prototypes.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-210
+STATUS: Draft
+TITLE: Share static activation without losing frozen state
+STATEMENT: >>>
+On the two-state C# path, static rand integral storage and its activation shall be shared by declaring class within a simulation, including access through derived instances. Named static constraint modes shall combine with local modes during scalar draws. Explicit single-target draws on independent interval domains shall check frozen sibling constraints and preserve the persistent modes on both success and failure. Fail closed on shared cyclic invalidation. Preserve neutral factors in ordered distributions. Trace INTERVAL-053 and cpp_codegen.cpp and cpp_codegen_random.inc to csharp_sharedmode.sv, csharp_badshared.sv, csharp_ordered.sv and verification/m10/csharp-sharedmode.json.
+<<<
