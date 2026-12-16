@@ -2757,3 +2757,11 @@ TITLE: Preserve the RNG stream and expose compiled startup code
 STATEMENT: >>>
 For homogeneous unseeded random word or same-bit concatenations in two-state assignments, consume one draw per operand in least-significant-first order. Keep only destination bits and preserve zero extension. On request publish the actual untimed initial body as a fresh compiled fragment. Replay shall validate its digest and report guard counts against each contributing source. Trace cpp_codegen.cpp, csharp_uhdm.cpp, velosim_backend.py and velosim_reach.py to csharp_stream.sv, velosim_contracts.py and verification/m10/csharp-random-stream.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-230
+STATUS: Draft
+TITLE: Distinguish a matched reduction warning from a simulation pass
+STATEMENT: >>>
+Forward an explicit reduction limit for a supported negative C# compilation contract. Require upstream golden comparison, diagnostic identification, normal exit one and no new graph or executable. Record the diagnostic separately from lint and simulation results. Trace INTERVAL-072, velosim_backend.py, test_reduction_contract, csharp_limits.cmake and verification/m10/csharp-reduction-limit.json.
+<<<

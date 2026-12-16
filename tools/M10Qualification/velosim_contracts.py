@@ -211,6 +211,34 @@ class Contracts(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     t.compile(verilator_flags2=[wrong])
 
+    def test_reduction_contract(self):
+        """Only the upstream golden and the exact rejection together can pass."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        t.compile_log_filename = str(self.root / "compile.log")
+        golden = self.root / "reference.out"
+        golden.write_text("%Warning-CONSTRAINTIGN: probe")
+        config = dict(fails=True, expect_filename=str(golden))
+        with patch.dict(backend.os.environ, env):
+            for value in ("-1", "", "12x", "0x20", "2147483648", "16 --timing"):
+                with self.assertRaises(RuntimeError):
+                    t.compile(verilator_flags2=["--constraint-array-limit", value], **config)
+            options = ["--constraint-array-limit", "16"]
+            with self.assertRaisesRegex(RuntimeError, "Unexpected diagnostic status"):
+                t.compile(verilator_flags2=options, **config)
+            t.rc = 1
+            Path(t.compile_log_filename).write_text("parser failed")
+            with self.assertRaisesRegex(RuntimeError, "Missing fatal"):
+                t.compile(verilator_flags2=options, **config)
+            Path(t.compile_log_filename).write_text(golden.read_text())
+            t.compile(verilator_flags2=options, **config)
+            event = t.events[-1]
+            self.assertEqual(event["phase"], "diagnostic")
+            self.assertEqual(event["checks"], config)
+            self.assertEqual(event["argv"][-2:], options)
+            self.assertEqual(event["golden_sha256"], backend.digest(golden))
+
     def test_csharp_function_and_public_options(self):
         """Keep function calls and VPI independent of process splitting."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",

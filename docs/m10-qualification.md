@@ -3449,3 +3449,11 @@ For homogeneous unseeded $random words and identical constant bit extractions th
 Run velosim_contracts.py in a fresh pinned test_regress with the adapter installed, as in QUAL-177. Two new or extended checks failed against the previous adapter and all 34 passed afterward. coverage.py measured line/branch counts of 215/233 and 120/128 for velosim_backend.py, 131/161 and 77/94 for velosim_reach.py. LLVM 19.1.1 on 149 nonempty cs328full graphs, stream probes and two preview drivers measured 58.68/43.65 percent for cpp_codegen.cpp and 62.34/45.71 for csharp_uhdm.cpp. Generated model branch coverage unmeasured.
 
 compiler_csharp_packed passed 1/1 in 542.9 s. Separate instrumented replay of t_sys_random_concat reached 6/6 guards in the compiled startup fragment with matching output.
+
+## QUAL-230 | Negative compilation against a golden diagnostic
+
+Use QUAL-168 and QUAL-177/178 with INTERVAL-072 CLI. The pinned reference in V3Randomize.cpp checks fixed array element count for projected reductions and uses a strict greater-than limit. The adapter previously refused all expected compile errors. This supported path requires both fails=True and a golden filename, and exactly the explicit size limit option. The pinned Python driver owns golden comparison. A first preview failed on CRLF. With LF the unchanged driver accepted the method caret, source, extent 32 and limit 16 at 16:22. Independently compare the actual log to the pinned .out after only the driver's Exiting due to normalization. Require status 1, no signal, no graph and no executable. No simulation credit.
+
+The new contract test failed before the adapter change. All 35 passed after it with coverage.py counts of 224/242 lines and 124/132 branches on velosim_backend.py. csharp_limits.cmake checks an unrestricted cached graph, an exact limit, three malformed limits and an ordinary sum. INTERVAL-072 records the generated property campaign, mutation and managed coverage.
+
+compiler_csharp_packed passed 1/1 in 528.1 s. cs331full observed the expected fatal diagnostic and a matching normalized log. Hashes in verification/m10/csharp-reduction-limit.json.

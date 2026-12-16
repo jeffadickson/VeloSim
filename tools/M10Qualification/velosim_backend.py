@@ -142,7 +142,14 @@ def install(namespace):
                     or max(10, limit + 5) * round(scale) >= 2**64):
                 self.unsupported("invalid host timing parameters")
             scale = round(scale)
-            if p.get("fails"):
+            # Only route an explicit, golden-checked compile failure.
+            # A successful elaboration, parser failure, timeout, or different
+            # diagnostic must not satisfy a reduction limit contract.
+            limit_check = (csharp and p.get("fails") is True and bool(p.get("expect_filename"))
+                           and len(options) == 2 and options[0] == "--constraint-array-limit"
+                           and re.fullmatch(r"[0-9]{1,10}", options[1]) is not None
+                           and int(options[1]) <= 2147483647)
+            if p.get("fails") and not limit_check:
                 self.unsupported("expected compilation error requires diagnostic mapping")
             # Forward the pinned file list intact. Never consume a following
             # switch or the top filename as a missing library operand.
@@ -201,7 +208,7 @@ def install(namespace):
             # an invalid request must not collide with an abandoned directory.
             # CONSTRAINTIGN is Verilator-specific. Keep every unsupported
             # predicate fatal in C# and record this policy on the event.
-            if csharp and any(option not in ("--binary", "--timing", "--assert", "-fno-inline",
+            if csharp and not limit_check and any(option not in ("--binary", "--timing", "--assert", "-fno-inline",
                                              "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
                                              "--public-flat-rw", "-Wno-CONSTRAINTIGN") for option in options):
                 self.unsupported("C# standalone driver contract")
@@ -235,7 +242,7 @@ def install(namespace):
 
                 if (flags[:2] != ["-f", "input.vc"] or
                         digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00" or
-                        p.get("expect_filename") or not self.name):
+                        (p.get("expect_filename") and not limit_check) or not self.name):
                     self.unsupported("C# standalone driver contract")
                     return
                 graph = out / "source.uhdm"
@@ -259,6 +266,15 @@ def install(namespace):
                 # Only absolute host paths require transport conversion.
                 source = os.fspath(p["top_filename"])
                 args.append(managed(source) if os.path.isabs(source) else source)
+                if limit_check:
+                    log = self.compile_log_filename
+                    self.step("diagnostic", 300, [*args, *options], log, fails=True,
+                              expect_filename=p["expect_filename"])
+                    if graph.exists() or not Path(log).read_text().startswith("%Warning-CONSTRAINTIGN: "):
+                        self.error("Missing fatal reduction diagnostic or unexpected packed graph")
+                    self.events[-1]["diagnostic"] = "CONSTRAINTIGN"
+                    self.events[-1]["golden_sha256"] = digest(p["expect_filename"])
+                    return
                 self.step("elaborate", 300, args, str(out / "elaborate.log"))
                 if "-Wno-CONSTRAINTIGN" in options:
                     self.events[-1]["constraint_policy"] = "reject-unsupported"
