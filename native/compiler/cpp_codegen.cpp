@@ -2522,7 +2522,8 @@ protected:
                     (random_sequence(v, sequence) || handle_sequence(v, sequence))) random_array = true;
         }
         if (!owner || (!random_array && (!field || field->static_prop ||
-            field->node->get_field_int("VpiRandType")!=2))) return std::nullopt;
+            (field->node->get_field_int("VpiRandType")!=2 &&
+             field->node->get_field_int("VpiRandType")!=3)))) return std::nullopt;
         if (!prepare_random(owner,n)) return std::nullopt;
         return receiver + "_rand_enabled_" + (random_array ? sequence->cpp : field->cpp);
     }

@@ -2437,3 +2437,11 @@ TITLE: Nested independent random object chains
 STATEMENT: >>>
 For single-thread two-state C# graphs, randomize active non-null independent concrete children recursively. Run pre callbacks from root to leaf and post callbacks from leaf to root after success. Failure shall not publish any sampled ancestor fields. Preserve object identity. Reject unsupported recursive and sibling shapes on this path before emission. Trace cpp_codegen_random.inc through tests/native/csharp_nested.sv and csharp_edges.sv, compiler_csharp_packed and verification/m10/csharp-nested.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-191
+STATUS: Draft
+TITLE: Ordered enum constraints and finite cyclic draws
+STATEMENT: >>>
+For the supported two-state independent scalar randc domains of up to 65536 legal values, draw permutations of all legal distinct values. Consume a candidate only after verification. Respect enum declaration identity and retain wide enum labels without truncation. Reject larger domains, cyclic inline restrictions and state restoration that cannot preserve the permutation. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc with field_mode in cpp_codegen.cpp to csharp_cyclic.sv, csharp_badcycle.sv, csharp_dynamiccycle.sv and verification/m10/csharp-cyclic.json.
+<<<

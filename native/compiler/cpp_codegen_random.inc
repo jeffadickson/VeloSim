@@ -296,7 +296,8 @@
     // Enum comparisons use declaration identity. An equal numeric constant
     // in a different enum is not evidence that a label belongs to this field.
     static Node* enum_type(Sig* field) {
-        if (!field || field->node->object_type()!=OT::EnumVar || !field->w || field->w>32) return nullptr;
+        if (!field || field->node->object_type()!=OT::EnumVar || !field->w || field->w>62 ||
+            (field->w>32 && field->node->get_field_int("VpiRandType")!=3)) return nullptr;
         auto* type = unwrap_ts(ref1(field->node, "Typespec"));
         return type && type->object_type()==OT::EnumTypespec ? type : nullptr;
     }
@@ -315,7 +316,7 @@
         return field->sgn && value>=span/2 ? value-span : value;
     }
 
-    static bool enum_relation(Node* rhs, int64_t op, Sig* field, Cls* dynamic, RandDomain& d) {
+    static bool enum_relation(Node* rhs, Node* predicate, Sig* field, Cls* dynamic, RandDomain& d) {
         auto* type=enum_type(field);
         auto* label=ref1(rhs,"Actual_group");
         uint64_t parameter=0;
@@ -324,7 +325,9 @@
         auto members=lst(type,"Enum_consts");
         if (std::find(members.begin(),members.end(),label)==members.end()) return false;
         const auto value=enum_number(label,field);
-        if (!value || (op!=V::VpiEqOp && op!=V::VpiNeqOp)) return false;
+        if (!value) return false;
+        const auto op=predicate->get_field_int("VpiOpType");
+        if (op!=V::VpiEqOp && op!=V::VpiNeqOp) return restrict_interval(d,predicate,*value);
         if (op==V::VpiEqOp) d.memberships.push_back({{*value,*value}});
         else {
             RandSet rest;
@@ -644,7 +647,7 @@
             if (relation && (inside || operands.size()!=2 || !operands[0] || !operands[1])) return false;
             if (relation || operands[0]->object_type()==OT::RefObj) {
                 const auto name=relation ? object_relation_field(operands[0],domains.invocation,scope) : operands[0]->name();
-                auto* field = scalar_target(scope, dynamic, name);
+                auto* field = scalar_target(scope, dynamic, name, !inputs);
                 if (!field) return false;
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
@@ -699,7 +702,7 @@
                             "static_cast<int64_t>("+bits+")");
                         continue;
                     }
-                    if (operands.size()!=2 || !enum_relation(operands[1],op->get_field_int("VpiOpType"),
+                    if (operands.size()!=2 || !enum_relation(operands[1],op,
                                                              field,dynamic,*target)) return false;
                     continue;
                 }
@@ -750,7 +753,7 @@
             const auto value = *bound;
             if (!restrict_interval(domain,op,value)) return false;
             if (!inputs && operands[0]->object_type()==OT::RefObj) {
-                auto* field=scalar_target(scope,dynamic,operands[0]->name());
+                auto* field=scalar_target(scope,dynamic,operands[0]->name(),true);
                 if (!field) return false;
                 auto local=integral_domain(field->w,field->sgn);
                 if (!restrict_interval(local,op,value)) return false;
@@ -771,7 +774,15 @@
         };
         for (auto* c = dynamic; c; c = c->base) {
             for (auto* v : lst(c->node, "Variables")) {
-                if (v->get_field_int("VpiRandType")!=2) continue;
+                const bool cyclic=v->get_field_int("VpiRandType")==3;
+                if (!cyclic && v->get_field_int("VpiRandType")!=2) continue;
+                if (cyclic && v->object_type()!=OT::EnumVar) {
+                    auto* f=c->find_field(v->name());
+                    if (!f || f->node!=v || !integral_leaf(v) || f->sgn || !f->w || f->w>32)
+                        return reject(v,"RAND_CYCLE requires unsigned rand integral fields through 32 bits or enum");
+                    domains.scalars.try_emplace(f,integral_domain(f->w,false));
+                    continue;
+                }
                 if (v->object_type()==OT::EnumVar) {
                     auto* f=c->find_field(v->name());
                     auto* type=enum_type(f);
@@ -1081,7 +1092,8 @@
         for (const auto& [a, seq] : domains.arrays)
             if (allowed_intervals(seq.length).empty()) return "      return false;\n";
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
-            if (f->node->get_field_int("VpiRandType") != 2) continue;
+            const bool cyclic=f->node->get_field_int("VpiRandType")==3;
+            if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
             if (f->vkind==3) {
                 // Null handles have no subobject to randomize. The child
@@ -1191,6 +1203,24 @@
                 } else if (!fixed.empty()) {
                     sample += "      const int64_t " + temp + " = !" + enabled + " ? " + old + " : " +
                               fixed + " >= 0 ? " + fixed + " : " + sequence_draw(allowed) + ";\n";
+                } else if (cyclic) {
+                    // Shuffle a finite domain only when the previous cycle
+                    // finished. Do not consume a value until all checks pass.
+                    int64_t count=0;
+                    for (const auto& [lo,hi]:allowed) count+=hi-lo+1;
+                    if (count>65536) {
+                        unsupported(domains.invocation,"RAND_CYCLE_SIZE: at most 65536 legal values per cyclic field");
+                        return {};
+                    }
+                    const auto bag="_cycle_"+f->cpp;
+                    sample+="      if ("+enabled+" && "+bag+".empty()) {\n"
+                            "        "+bag+".reserve("+std::to_string(count)+");\n";
+                    for (const auto& [lo,hi]:allowed)
+                        sample+="        for (int64_t i="+std::to_string(lo)+"LL; i<="+std::to_string(hi)+
+                                "LL; ++i) "+bag+".push_back(i);\n";
+                    sample+="        std::shuffle("+bag+".begin(), "+bag+".end(), _rng);\n      }\n"
+                            "      const int64_t "+temp+" = "+enabled+" ? "+bag+".back() : "+old+";\n";
+                    commit+="      if ("+enabled+") "+bag+".pop_back();\n";
                 } else if (allowed.size() == 1) {
                     const auto [lo, hi] = allowed.front();
                     sample += "      const int64_t " + temp + " = " + enabled +
@@ -1275,6 +1305,12 @@
     }
 #include "cpp_codegen_graph_random.inc"
 
+    static bool has_cycles(Cls* c) {
+        for (;c;c=c->base)
+            for (auto* f:c->fields) if (f->node->get_field_int("VpiRandType")==3) return true;
+        return false;
+    }
+
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {
         if (!compat() || opts_.four_state || opts_.threads != 1 || !type || type->is_interface) {
@@ -1283,6 +1319,10 @@
         }
         if (graph_draws_.contains(type)) return true;
         if (graph_block(ref1(call,"With")) || needs_graph(type)) {
+            if (has_cycles(type)) {
+                unsupported(call,"RAND_CYCLE_DOMAIN: joint cyclic domains require a joint permutation");
+                return false;
+            }
             auto draw=graph_draw(type,call,nullptr);
             if (draw.empty()) return false;
             graph_draws_.emplace(type,std::move(draw));
@@ -1314,6 +1354,12 @@
                 has_child=std::any_of(scope->fields.begin(),scope->fields.end(),[](auto* f) {
                     return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
                 });
+            if (has_cycles(c) && (has_child || domains.ordered || domains.address || domains.handles ||
+                domains.distributed || !domains.arrays.empty() || !domains.wide.empty() ||
+                !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty())) {
+                unsupported(call,"RAND_CYCLE_DOMAIN: expected independent scalar intervals");
+                return false;
+            }
             if (has_child || domains.ordered || domains.address || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
@@ -1339,7 +1385,7 @@
                 const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
                     t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
                     t == OT::EnumVar;
-                if (kind != 2 || !integral || field == c->field_map.end() || field->second->node != v ||
+                if ((kind != 2 && kind != 3) || !integral || field == c->field_map.end() || field->second->node != v ||
                     field->second->static_prop || field->second->w > 64 || !v->get_field_bool("VpiIsRandomized")) {
                     unsupported(call, "object randomization needs nonstatic rand integral fields up to 64 bits: " + v->name());
                     return false;
@@ -1638,6 +1684,15 @@
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {
         auto args = lst(call, "Tf_call_args");
         const auto name = call->name();
+        // Changing a cyclic domain or restoring just the engine without
+        // its outstanding permutation would invalidate the next draw.
+        if ((name=="randomize" && (!args.empty() || ref1(call,"With"))) ||
+            name=="srandom" || name=="get_randstate" || name=="set_randstate") {
+            for (auto& entry:classes_) if (class_assignable(entry.get(),cls) && has_cycles(entry.get())) {
+                unsupported(call,"RAND_CYCLE_STATE: unsupported activation, inline constraint or RNG state operation");
+                return "0ULL";
+            }
+        }
         if (!prepare_random(cls, call)) return "0ULL";
         if (!args.empty() && name=="randomize" && !ref1(call,"With"))
             return activation_call(call,cls,receiver);
@@ -1725,9 +1780,11 @@
             mode = "      " + c->base->cpp + "::_set_all_random(on);\n";
         }
         for (auto* f : c->fields) {
-            if (f->node->get_field_int("VpiRandType") != 2) continue;
+            const bool cyclic=f->node->get_field_int("VpiRandType")==3;
+            if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
             code += "    bool " + enabled + " = true;\n";
+            if (cyclic) code+="    std::vector<int64_t> _cycle_"+f->cpp+";\n";
             mode += "      " + enabled + " = on;\n";
             if (f->vkind==3) continue; // handled by interval_draw after verification
             draw += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +

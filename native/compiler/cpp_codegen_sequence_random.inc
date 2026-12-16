@@ -165,10 +165,11 @@
 
     // Reject unknown or shadowed targets, including a base constraint
     // referring to a field hidden by a derived class.
-    static Sig* scalar_target(Cls* scope, Cls* dynamic, const std::string& name) {
+    static Sig* scalar_target(Cls* scope, Cls* dynamic, const std::string& name, bool allow_cycle=false) {
         auto* field = scope->find_field(name);
         // A rand class handle selects a child draw, never a numeric domain.
-        if (!field || field->vkind==3 || field->node->get_field_int("VpiRandType") != 2 ||
+        if (!field || field->vkind==3 || (field->node->get_field_int("VpiRandType") != 2 &&
+            !(allow_cycle && field->node->get_field_int("VpiRandType")==3)) ||
             field->w == 0 || field->w > 32 || field != dynamic->find_field(name)) return nullptr;
         return field;
     }
