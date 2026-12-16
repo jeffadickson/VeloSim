@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-233 | C# only
+
+Pair 189f5f2 and 2fda5c6. Fresh cs334bfull 154/165 in 501 s, 11 failures, 1 gains, zero losses. See verification/m10/csharp-guard-trees.json. Of those, 150 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 35/35 guards. Follow QUAL-168, QUAL-177/178 and QUAL-233. Next Resolve array element and struct member solve-before ordering, including the selected fixed array and scalar dependency. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-232 | C# only
 
 Pair 43e3815 and 91de114. Fresh cs333full 153/165 in 496 s, 12 failures, 1 gains, zero losses. See verification/m10/csharp-row-domains.json. Of those, 149 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 15/15 guards. Follow QUAL-168, QUAL-177/178 and QUAL-232. Next Resolve guarded implications with inline selectors, including disable soft on a child property. Full 2,238 gate outstanding. No other frontend campaigns.

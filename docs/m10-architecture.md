@@ -1403,3 +1403,7 @@ Bind rules after declarations. Preserve references to the property and its enum 
 ### QUAL-232 | Mixed row domains and complete iteration
 
 Bind ordered index coefficients in the packed graph. Query each live row independently. Carry literal coordinates as cell domains, intersect support, and stage same-shape writes before commit.
+
+### QUAL-233 | Guarded implications and conditional soft cancellation
+
+Preserve guarded trees and split on disjoint feasible selector domains. Use staged sampling inside each region. Resolve soft cancellation against actual aliased storage and live receiver state.

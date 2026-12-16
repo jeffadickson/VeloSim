@@ -1447,3 +1447,7 @@ Rules were processed before later declarations. Correcting order alone still lef
 ### QUAL-232 | Mixed row domains and complete iteration
 
 The frontend rejected fixed axes beside queues and lost empty queues. A preview let the original self-check pass after visiting only the first element of each ragged loop.
+
+### QUAL-233 | Guarded implications and conditional soft cancellation
+
+Implication arms and conditional soft cancellation were rejected, including child targets. The enum pin reader also needed a sized unsigned literal alongside the enum label.

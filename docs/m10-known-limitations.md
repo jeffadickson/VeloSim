@@ -1010,3 +1010,7 @@ Only same-target positive point unions and proven non-overflowing arithmetic on 
 ### QUAL-232 | Mixed row domains and complete iteration
 
 Only rank-one unbounded and supported two-axis signed int rows, ordered selectors, nonnegative affine coefficients and literal point restrictions. Missing required cells fail. Joint resizing, dynamic outer allocation of fixed rows, and general coupled systems remain unsupported.
+
+### QUAL-233 | Guarded implications and conditional soft cancellation
+
+This specialization accepts independent unsigned fields, literal restrictions, small fixed arrays and one guarded preference. Guard selector width through 31 bits, 32 regions and 1,024 expansion steps. No claim of uniform sampling across satisfying tuples or general mixed constraint solving.
