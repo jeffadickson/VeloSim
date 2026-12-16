@@ -3274,3 +3274,19 @@ LLVM 19.1.1 generator line/branch percentages on 125 nonempty cs311full graphs, 
 Use QUAL-168 and QUAL-177/178 with INTERVAL-055 Release CLI. The initial scalar preview reached RAND_DOMAIN and the queue still failed elaboration. Resolve the parser's member access shape after registration of module variables. Partition by zero, one or two selector bits, count completions of each partition, sample one rank from the total and verify the resulting equality before committing. At most four partitions with at most 2^32 completions each fit a 64-bit counter.
 
 csharp_guardedpin.sv draws 9,216 samples with seed 313001 across eight unconstrained and one pinned outcome, each expected 1,024 times (acceptance 800 through 1,250). It checks frozen unsatisfiability, changes to ordinary state, queue push and deletion, then disabled output. Seed 313002 checks nonempty queue freedom in 128 draws. Replacing the eight-completion mass with one tripped line 28. csharp_badpin.sv fails at 4:24 with RAND_GUARDED_PIN, exit 4 and no header. LLVM 19.1.1 generator line/branch percentages on 125 nonempty cs312full graphs, two previews and two directed graphs were 93.55/69.37 in cpp_codegen_random.inc. compiler_csharp_packed passed 1/1 in 313.94 s. Separate instrumented replays matched stdout and reached 8/8 guards in t_constraint_cond and t_randomize_module_var.
+
+## QUAL-213 | Integer powers in a bounded domain
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-056 Release CLI. Scalar relation selection and named-field identity checks now live in cpp_codegen_scalar_relations.inc. Reuse vsim_pow for the 32-bit integer operation then truncate. Directly sample the exponent for an active result. Only the inverse case with a disabled output and enabled input scans the range, with reservoir sampling among matching inputs. Limit the range to 65,536 representable integer values. No new solver dependency.
+
+csharp_powers.sv uses repeated multiplication for exponents -3 through 10 and seed 314001 to check the four preimages of zero in a four-bit result for exponents 0 through 7. It checks both singleton and impossible inverse sets. Changing the emitted signed exponent flag to unsigned tripped line 25. The invalid 2-bit exponent range in csharp_badpower.sv failed at 5:3 with RAND_BOUNDED_POWER, exit 4 and no header. Icarus Verilog 12.0 independently checked the 22 arithmetic reference values. This reference tests arithmetic only. From the repository root with a fresh output name in a checked scratch directory, run
+
+```sh
+test -d tests/native && test -d "$scratch" && test ! -e "$scratch/oracle" &&
+iverilog -g2012 -s t -o "$scratch/oracle" tests/native/csharp_power_reference.sv &&
+timeout 60 vvp "$scratch/oracle"
+```
+
+LLVM 19.1.1 generator line/branch percentages on 127 nonempty cs313full graphs, three previews and two directed inputs were 93.29/69.78 in cpp_codegen_random.inc and 94.57/58.02 in cpp_codegen_scalar_relations.inc. Different file scopes preclude a coverage trend comparison.
+
+compiler_csharp_packed passed 1/1 in 320.27 s. Separate instrumented replay of t_randomize_pow2 reached all six failure guards with 20, 30, 20, 20, 30 and 30 evaluations and matching output.

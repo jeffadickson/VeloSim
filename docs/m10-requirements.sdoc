@@ -2621,3 +2621,11 @@ TITLE: Sample guarded integral pins over legal completions
 STATEMENT: >>>
 For a supported single guarded equality the two-state reader shall validate all participating declarations and sample partitions in proportion to their legal completions. Re-evaluate module queue sizes on every draw, preserve disabled fields and leave the object unchanged on failure. Reject unaccounted random fields. Trace INTERVAL-055 and cpp_codegen_random.inc to csharp_guardedpin.sv, csharp_badpin.sv and verification/m10/csharp-guardedpin.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-213
+STATUS: Draft
+TITLE: Draw bounded powers and invert frozen results
+STATEMENT: >>>
+For supported bounded integer ranges and positive decimal bases on the two-state C# path, sample legal exponents and apply exponent signedness and result truncation. When the result is disabled, select only exponents consistent with its current bits. Reject invalid ranges, keep disabled values intact, and commit neither field if there is no solution. Trace INTERVAL-056 and cpp_codegen_scalar_relations.inc to csharp_powers.sv, csharp_badpower.sv and verification/m10/csharp-powers.json.
+<<<
