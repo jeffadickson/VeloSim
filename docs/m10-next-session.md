@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-239 | C# only
+
+Pair 19701cd and 98faf0c. Fresh cs340full 158/165 in 501 s, 7 failures, 1 gains, zero losses. See verification/m10/csharp-protected-identifiers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The protected warning driver executed and matched ten diagnostics exactly. See QUAL-239 for the seven remaining cases. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-239. Next Investigate remaining C# wildcard-key storage and recursive randomize(null) feasibility independently of the four contradictory golden contracts. Preserve seven open failures and the full gate. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-238 | C# only
 
 Pair 3bb3955 and 2ea0365. Fresh cs339full 157/165 in 497 s, 8 failures, 1 gains, zero losses. See verification/m10/csharp-record-columns.json. Of those, 153 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The complex struct driver passed. Its original replay covered 38/40 guards. Separate populated copies reached the remaining two and both corruptions stopped as expected. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-238. Next Implement identifier protection across C# packed output and generated model for the remaining protected-diagnostic driver. Preserve source privacy, runtime message literals, provenance, golden matching and negative contracts. Full 2,238 gate outstanding. No other frontend campaigns.

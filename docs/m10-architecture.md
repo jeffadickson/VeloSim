@@ -1427,3 +1427,7 @@ Bind declaration and member identity across foreach and size. Retain a prefix of
 ### QUAL-238 | Arrays of records and nested containers
 
 Project class-local unpacked record members into typed columns. Resolve name and expression paths against lexical owner, outer and inner indices. Use vfe.record_columns.1 for coherent sparse insertion and dynamic replacement. Keep each fixed owner's string dictionary separate. Draw and recheck retained rows before commit.
+
+### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
+
+Apply deterministic keyed symbol projection during packed serialization in C#. Retain graph edges, runtime literals, class scope separators and source line numbers. The class conflict reporter recognizes the redacted-predicate marker. The adapter passes the key only during protected elaboration.

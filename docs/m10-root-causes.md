@@ -1471,3 +1471,7 @@ The frontend could not combine declared foreach projections with size equality. 
 ### QUAL-238 | Arrays of records and nested containers
 
 Nested foreach names and member selection expressions used different syntax nodes. A scalar packed word could not carry per-record shapes, sparse membership or independent non-rand state.
+
+### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
+
+The driver requested identifier protection. The adapter refused it because ordinary graphs, generated identifiers and UNSATCONSTR warnings contained source names and predicate text.

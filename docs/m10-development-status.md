@@ -1423,3 +1423,7 @@ c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero
 ### QUAL-238 | Arrays of records and nested containers
 
 3bb3955 and 2ea0365. Fresh cs339full 157/165 in 497 s, 8 failures, 1 gains, zero losses. See verification/m10/csharp-record-columns.json. Of those, 153 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The complex struct driver passed. Its original replay covered 38/40 guards. Separate populated copies reached the remaining two and both corruptions stopped as expected. No retry credit.
+
+### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
+
+19701cd and 98faf0c. Fresh cs340full 158/165 in 501 s, 7 failures, 1 gains, zero losses. See verification/m10/csharp-protected-identifiers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The protected warning driver executed and matched ten diagnostics exactly. See QUAL-239 for the seven remaining cases. No retry credit.
