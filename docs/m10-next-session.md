@@ -1,5 +1,18 @@
 # Continue M10
 
+## QUAL-275 | Array values and constant functions • 2026-12-16
+
+Resume codex/m10-completion with C# f1055e201b83cb315e7ee4546229c20750f70128 and VeloSim 5ca1d9504aa71da1c7e35d8c5ca04efca7f4897c plus the evidence commit. Inspect git status and compare HEAD with the remote before changing either checkout. C# only. C++ and Rust frontend parity is tracked in velosim-frontend issue 58. These results are two-state. Read QUAL-270 through QUAL-275 and verification/m10/csharp-focused-270-275.json. The latest focused cs377fold passed all eight t_dynarray drivers, including the original fixed and dynamic function paths. The preceding cs376allocation passed all eight t_assoc drivers. Do not combine selections.
+
+Two jobs are active under Ubuntu-24.04 /tmp/m10dev1212. Preserve all frozen inputs. Windows SDK 11.0.101 Release outputs use CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinnedNNN/net. Use new pinned378, build378 and scope264/state447 onward.
+
+1. Inventory F cs2238f377 on QUAL-275 started 23:08:18 UTC PID 1063895. Check start.utc, shell.pid, campaign.log, exit, summary.json, drivers.jsonl, reconcile.log, complete.utc and pinned377/gate.stderr. Verify inputs.sha256 from test_regress. Uses the frozen build376 reader and runtime with pinned377 CLI. After complete.utc, from F/test_regress run python3 -B velosim_compare.py ../../cs2238e370 ../../cs2238f377. Compare all IDs, hashes, losses, status vectors and accepted rand|constr IDs. Update the inventory TSV and JSON using E as the baseline. Keep source flags, seeds and expected outputs unchanged.
+2. build376/ct376.pid 1041689 started 22:57:26 UTC on QUAL-274. Check ct376.log, ct376.exit, ct376.done, pinned376/ct376.err and verify inputs.sha256, cli.sha256 and ct376.sha256. The snapshot predates badalloc and arrayfold. Both probes passed separately in QUAL-275. No other CTest until assessed.
+
+The last finished full campaign is E, 836 accepted including 791 simulations. See csharp-inventory-e.json and .tsv. The seven original rand|constr exceptions under QUAL-239 remain open. Trace the nested size terms and state-dependent upper bound in t_randomize_method_types_unsup, then exercise feasibility with typed and wildcard class maps on the source of t_randomize_null_unsup. Separate successful execution of legal source from the upstream tests requiring Verilator-specific unsupported diagnostics. No substituted expected results. Keep the other five named contracts visible.
+
+For the next container group, examine t_queue_arg and t_queue_unpacked. A selected record member currently becomes an unresolved hierarchical name and nested fixed typedefs fail before storage registration. Trace method inputs and returned values through the same type resolver. Include independent alias mutation checks, non-integral leaves and wide members. t_queue_slice:131 and missing t_queue_class guards remain open. Do not promote an isolated fix into the gate count.
+
 ## QUAL-269 | Live C# sequence queries • 2026-12-16
 
 Resume codex/m10-completion with C# frontend 8653a9125e620495dff75d4fbdd9de86ead6007a and VeloSim 72b9229a675a4c63f11e741ffa4e4b970c55c5f6 plus the following evidence commit. Check git status, branches, remotes and newer work first. See verification/m10/csharp-live-queries.json. All 16 targeted original drivers passed in cs371queries. t_queue moved from failed elaboration in D to failed simulation at line 53 in QUAL-268 and now reaches all 101 identified guards. This is a focused result. The last completed 2,238-driver campaign is D with 816 framework acceptances and 772 accepted simulations.

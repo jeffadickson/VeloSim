@@ -1572,3 +1572,17 @@ In cs365casts, t_cast_string loses the explicit this array receiver, t_class_com
 Counts describe demonstrated examples. No extrapolation to untested members of a family. The remaining seven constrained cases are unchanged at cs369full. See QUAL-239 for source and contract disagreements.
 
 QUAL-269. t_queue:53 was a dynamic dimension folded to an element bound. Direct named runtime queries now use the current signed size or size minus one. All 101 identified t_queue guards were reached. Further member and row expressions need receiver-aware resolution.
+
+## QUAL-270 to QUAL-275 | Separate original driver evidence
+
+| Defect or boundary | Representative drivers | Count | Dependency and disposition |
+| --- | --- | ---: | --- |
+| Typed outer storage and row patterns | t_queue_array, t_dynarray_concat | 2 | Medium, shape before expression lowering. Accepted in cs372rows |
+| Tuple cursor and selected fixed rows | t_foreach_array | 1 | Medium, declaration identity and per-axis bounds. Accepted in cs373tuple |
+| Jagged typedef and automatic expected values | t_queue_assignment | 1 | Medium, per-call initialization. Accepted in cs374alias |
+| Row copies, bare methods and keyed dynamic values | t_dynarray_multid | 1 | High, staged values and member identity. Accepted in cs375rows |
+| Discarded new source or automatic allocation | t_dynarray, t_dynarray_cast_write | 2 | High, common allocation path. Accepted in cs376allocation |
+| Array-valued localparam call | t_dynarray_param | 1 | High, typed call frame. Accepted in cs377fold |
+| String record member selection and composite alias | t_queue_arg, t_queue_unpacked | 2 | High, unresolved storage and type composition. Open in cs375rows |
+
+Counts identify examples, not extrapolated prevalence. Frozen E separates 639 adapter rejections from 164 elaboration, 327 generation, four native, 225 simulation and 42 driver/expectation failures. First signals in csharp-inventory-e.tsv are diagnostic hints.
