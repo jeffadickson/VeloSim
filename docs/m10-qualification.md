@@ -3001,3 +3001,7 @@ stop guards. Changing all class methods to virtual had caused a null
 dereference at line 68 of the nested-member input. The generated
 method now follows its declaration and inherited C++ virtuality.
 Nine earlier standalone executions were repeated with identical output.
+
+## QUAL-171 | Packed alignment and enum guards
+
+Rebuild and run the QUAL-168 CTest and QUAL-170 driver workflow, adding t_constraint_shift_width to both nested drivers. Release passed 1/1 CTest in 30.05 s, including alignment shifts 0..15, high bits, frozen address, rollback and an inactive guard. All three upstream drivers passed in 12 s. A separate traced shift simulation visited all eight guards. Forcing _align=true in the emitted directed test failed at csharp_alignment.sv line 31, exit 1. Clang 19 instrumented reader replay on the two alignment sources measured 95.69% line and 57.05% branch coverage on cpp_codegen_alignment.inc. No new Stryker score. See verification/m10/csharp-alignment.json. Scope is unsigned 32..64 bit addresses, literal or small unsigned shift with all values below width, optional enum guard and independent pins. No general modulo, uniformity, four-state or full gate claim.

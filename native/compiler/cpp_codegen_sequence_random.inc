@@ -72,6 +72,10 @@
         int64_t lo, hi;
     };
     struct Domains {
+        // Self-determined shift and optional enum implication for power-of-two alignments.
+        Sig *address=nullptr,*amount=nullptr,*selector=nullptr;
+        unsigned shift_literal=0;
+        RandSet guard_labels;
         // Strict edges are normalized to (smaller, larger) at binding.
         std::vector<std::pair<Sig*,Sig*>> order;
         // A filtered inline block may compare a field to a signed caller

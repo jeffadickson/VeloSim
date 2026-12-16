@@ -2277,3 +2277,11 @@ and inherited virtual dispatch. Trace graph_draw, graph_solver and
 method emission to csharp_graph.sv, csharp_graph_oracle.cpp and
 verification/m10/csharp-graph.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-171
+STATUS: Draft
+TITLE: Packed alignment and enum guards
+STATEMENT: >>>
+In single-thread two-state compatibility, the packed graph consumer shall validate vfe.alignment.1, choose feasible shift and selector values respecting rand_mode and inline pins, and check the modulo before committing updates. No solution must leave fields unchanged. See cpp_codegen_alignment.inc, csharp_alignment.sv and verification/m10/csharp-alignment.json.
+<<<

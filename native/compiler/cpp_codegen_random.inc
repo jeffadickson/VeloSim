@@ -520,9 +520,13 @@
         return true;
     }
 
+#include "cpp_codegen_alignment.inc"
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.alignment.1")
+            return collect_alignment(block,scope,dynamic,domains);
         if (attrs.size()==1 && (attrs.front()->name()=="vfe.dist.1" || attrs.front()->name()=="vfe.dist.2" ||
                                 attrs.front()->name()=="vfe.dist.3" || attrs.front()->name()=="vfe.dist.4")) {
             const auto tag = attrs.front()->name();
@@ -802,7 +806,7 @@
         }
         if (!prepare_random(child,call)) return false;
         auto it=random_domains_.find(child);
-        return it==random_domains_.end() || (!it->second.distributed && !it->second.dist_array &&
+        return it==random_domains_.end() || (!it->second.address && !it->second.distributed && !it->second.dist_array &&
                it->second.solve_order.empty() && it->second.captures.empty());
     }
 
@@ -985,6 +989,7 @@
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
+        if (domains.address) return alignment_draw(c,domains);
         if (domains.distributed && (!domains.scalars.empty() || !domains.arrays.empty() ||
                                     !domains.wide.empty() || !domains.solve_order.empty())) {
             unsupported(domains.invocation, "combined distribution and other constraints");
@@ -1250,7 +1255,7 @@
                 has_child=std::any_of(scope->fields.begin(),scope->fields.end(),[](auto* f) {
                     return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
                 });
-            if (has_child || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            if (has_child || domains.address || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
