@@ -3766,3 +3766,40 @@ In a fresh v5.050 test_regress tree copy tools/M10Qualification/velosim_*.py and
 cs355ranges ran all 32 selected original drivers on the C# two-state route with three workers in 74 seconds. All executed and were accepted. Verilator 5.050 independently finished the range source with the requested option. For reachability, run velosim_reach.py from that test_regress directory against the reported IDs with a fresh output directory outside the campaign. It recompiles the saved generated models with LLVM 19 at O0 and compares the replay logs with the driver originals. This diagnostic is separate from the first-run count.
 
 All 32 replay logs matched. Of 95 identified generated guard sites, 75 ran and 20 had zero hits. The 12 time-zero finish cases reached none of their delayed guards. The other 20 reached every identified guard, including all 21 in the range case. This measures emitted sites only. Missing checks and untested values can still escape. Do not convert replay matches or first-run acceptance into semantic qualification. See verification/m10/csharp-range-contract.json for driver hashes, header hashes, line pairs and per-site counts.
+
+### Delayed companion reproduction for QUAL-253
+
+These separate sources exercise checks which never ran under the original drivers. Keep the upstream and campaign files read-only. From a fresh WSL directory with the same C# environment as cs355ranges, set src to the pinned test_regress tree with upstream_host.cpp, cc to native/compiler, cli to the Windows path of the pinned354 DLL and reader to the build348 executable. Save the replay.zeroReach IDs from csharp-range-contract.json as a newline-separated file named ids. Invoke the following in Bash. The source hash and outcome for each variant are in csharp-delayed-companions.json.
+
+```bash
+set -eu
+test -d "$PWD" && test -d "$src/t" && test -d "$cc" || exit 1
+test -f ids && test -x "$reader" && test -f "$(wslpath -u "$cli")" || exit 1
+export src cc cli reader
+test ! -e probe.sh
+cat >probe.sh <<'EOF'
+set -eu
+t=$1
+for variant in delayed mutant;do
+  dir=$t-$variant;test ! -d "$dir";mkdir "$dir";test -d "$dir"
+  (cd "$dir"
+  test -d "$src/t"; test -d "$cc"
+  awk -v mode="$variant" 'mode=="mutant" && !changed && /!= [0-9]/ {changed=sub(/!= /,"== ")} mode=="mutant" && /checkd\(d.v, 13\)/ {sub(/d.v, 13/,"d.v, 12")} /All Finished/{print "    #2;"} {print}' "$src/t/$t.v" > probe.v
+  grep -q '#2;' probe.v
+  timeout -k 3 300 dotnet.exe "$cli" --no-skip-identical --uhdm "$(wslpath -w "$PWD/model.uhdm")" probe.v >elab.log 2>&1
+  timeout -k 3 300 "$reader" model.uhdm Vt.h >gen.log 2>&1
+  timeout -k 3 900 clang++-19 -std=c++20 -O0 -pthread -I. -I"$cc" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=0 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL "$src/upstream_host.cpp" -o Vt >build.log 2>&1
+  rc=0;timeout -k 3 60 ./Vt >sim.log 2>&1 ||rc=$?;echo "$rc" >status
+  echo "$dir $rc $(tail -2 sim.log|tr '\n' ' ')")
+done
+EOF
+xargs -P 3 -n 1 bash probe.sh <ids
+```
+
+The deadline host finished 12 delayed models and rejected all 12 altered expectations at the original check. To reproduce the clock-host control, use a second fresh directory. Set VS_TIMING_LOOP=0 and replace the awk program with the following.
+
+```awk
+/#1;/ && mode=="mutant" {print;print "    if (1) $stop;";next} /All Finished/{print "    #2;"} {print}
+```
+
+The clock host returned NO_FINISH (3) for all 24 runs including the forced stops. It advances on clock edges and these sources have no top clock. This result cannot establish check execution. Neither experiment modifies an original contract or earns additional passing drivers.

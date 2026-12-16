@@ -1,5 +1,26 @@
 # Continue M10
 
+## QUAL-253 | Inventory C active, focused C# work ahead of it
+
+Use frontend 6fe138fcb963cff2b985c2982b4bf1ca128b8afc and VeloSim c0f65c21bc6b71e700e6c63db6c9e4ebea6c8ffe for new work. The focused build uses pinned354 under CODEX_ARTIFACT_ROOT/VeloSim/m10-port222 and the build348 reader in Ubuntu-24.04 under /tmp/m10dev1212. Verify directories first. Results, coverage and exact revision pairs are under verification/m10/csharp-{nested-interfaces,range-contract,delayed-companions}.json. Frontend parity is deferred to issue 58.
+
+Inventory B completed and was reconciled in af6d641. C started Dec 16 18:55:45 UTC from ea0883ba8e4321a1210d2f43cbd18f5fcaca6630 and 3b4e0abc21dc4f033e29d68aa4c14486fc6bbdbb. This is the earlier QUAL-251 pair. Preserve the frozen cs2238c353 tree, including its launch script and all results. Never duplicate or patch an active campaign. Inspect shell.pid, start.utc, campaign.log, exit, summary.json, reconcile.log and complete.utc. Check pinned353/gate.stderr on Windows if interrupted. The script owns result generation and validation. A nonzero driver exit can be an ordinary test failure. Verify the actual records. After completion use a new destination outside both campaigns.
+
+```bash
+set -eu
+r=/tmp/m10dev1212
+test -d "$r" && test -d "$r/cs2238b346" && test -d "$r/cs2238c353/test_regress" || exit 1
+cd "$r/cs2238c353/test_regress"
+test -f ../complete.utc && test -s ../reconcile.log || exit 1
+out=$(mktemp -d "$r/compare-b-c.XXXXXX")
+test -d "$out"
+python3 -B velosim_compare.py "$r/cs2238b346" "$r/cs2238c353" >"$out/delta.json"
+```
+
+Reconcile all 2,238 original IDs and driver hashes, component hashes, simulation vs driver-only outcomes and the 165 rand|constr statuses. Record losses and gains without retries. The previous 117-failure cohort remains 110 recovered and seven open. Recheck the typed associative failures separately against passing sparse and string-key controls. Inspect t_param_array9 and its passing neighbors for parameter scope and constant array return support. Never replace an unresolved constant with zero. Check independent work in fresh scratch directories while C runs.
+
+cs355ranges accepted all 32 selected simulations. The 12 early finishes reached none of their checks. Separate deadline-driven companions passed 12/12 and detected 12/12 wrong expectations. The ordinary clock host failed to advance those no-clock companion models. Preserve the original schedules and treat this as a contract boundary. See scope264/state418 for replay coverage and state419 and state420 for the clock and deadline experiments.
+
 ## QUAL-246 | C# route, generator ahead of inventory B
 
 C# fc97e77 and VeloSim b2faa4e. The generator change fixes t_array_rev for both the procedural assignment and continuous input port. Use the new build347 reader with pinned346 for independent focused work. The full inventory B below uses the preceding reader. Preserve it, including its t_array_rev failure. Do not overlay focused improvements. QUAL-246 accepted 13 of 43 original drivers in 94 seconds with 29 failures and one upstream skip. See verification/m10/csharp-positional-copy.json.

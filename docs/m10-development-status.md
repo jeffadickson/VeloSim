@@ -1455,3 +1455,16 @@ C# fc97e77 with 2bb037b. The fresh 19-driver diagnostic accepted six simulations
 ### QUAL-246 | Direction-sensitive fixed array copies
 
 C# fc97e77 and VeloSim b2faa4e. In cs347arrays, 13 of 43 drivers ran accepted simulations. There were 29 failures and one upstream skip. Six additional accepted simulations compared with inventory A and no losses in this group. Only t_array_rev changed in the 19 cases shared with QUAL-245. See verification/m10/csharp-positional-copy.json. The second full inventory started before this change.
+
+## C# checkpoints QUAL-247 through QUAL-253
+
+Inventory B finished at 768 accepted out of 2,238. Of these, 724 executed simulations and 44 were non-simulation contracts. There were 1,469 failures and one skip. Net change from inventory A is eight acceptances. No full result includes later focused work. The rand|constr slice remains 158/165 including 154 simulations and 110 recovered of the original 117.
+
+* QUAL-247 restored projected sort, search, mapping and reduction behavior in t_array_method and t_dynarray_method.
+* QUAL-248 exposed two typed import regressions. QUAL-249 restored both and reached 20/20 generic interface drivers with the prior 55 simulation controls intact.
+* QUAL-250 recovered five child-array drivers. QUAL-251 restored the lost t_param_array simulation. The t_param_array9 compile-only loss is open.
+* QUAL-252 reached 86/99 on an expanded interface sample. QUAL-253 accepted all 32 original generic and multidimensional interface drivers in a separate run. See the reachability limits below.
+
+All counts are for two-state C# graphs. C++ and Rust frontend parity remains tracked in frontend issue 58. The four-state route and performance leadership are unmeasured in these runs.
+
+Instrumented replays matched all 32 original logs. Only 20 drivers reached their generated failure guards. Twelve terminate at time zero. They are explicitly separated in csharp-range-contract.json. The frozen C campaign began 18:55:45 UTC on Dec 16 with the QUAL-251 pair and is still pending. No later result is substituted.

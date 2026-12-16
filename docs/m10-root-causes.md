@@ -1503,3 +1503,15 @@ t_unpacked_init and t_array_index_increment needed declaration values that were 
 ### QUAL-246 | Direction-sensitive fixed array copies
 
 A raw copy paired numeric storage slots across opposing declarations. A two-site experiment isolated procedural copy and port connection independently. Both were required for t_array_rev. Remaining cases in the sample include 11 generator failures, nine runtime mismatches, six frontend failures, two unsupported driver contracts and one native compile error. The next example is t_array_method where a with-clause disappears from generated code.
+
+## QUAL-247 through QUAL-253 | Interfaces and arrays
+
+| Observed cause | Sample and scope | Dependency and approach | Complexity | Evidence |
+| --- | --- | --- | --- | --- |
+| Lost iterator projection | t_array_method and t_dynarray_method | Carry the with expression and iterator binding through call lowering | Medium | Both drivers recovered |
+| Generic interface identity and forwarding | 20 generic drivers including t_interface_generic2 | Resolve actual instance before method and parameter lookup | High | 20 accepted, only eight reached guards in original runs |
+| Child array paths and index domains | 12 multidimensional drivers including t_iface_array_multidim_ranges | Preserve declared bounds, qualify nested storage, retain exact range option contract | High | All 12 reached generated checks |
+| Enum constants in initializer | t_param_array | Resolve typed labels before flattening | Medium | Recovered in focused run |
+| Parameter-dependent constant functions | t_param_array9 | Resolve predeclaration bounds and array-valued return without inventing a zero | High | Open compile-only loss |
+
+Samples overlap the full inventory and must not be added to it. See the QUAL-253 evidence for the separate delayed-check experiments.

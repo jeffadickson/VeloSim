@@ -1459,3 +1459,7 @@ Fixed module declaration patterns carry one Expr operation. Validate each dimens
 ### QUAL-246 | Direction-sensitive fixed array copies
 
 The same gen_assign path transfers rank-one variables and port values. Storage is ordered by numeric index. Copy once, then reverse the destination when the declared directions differ. This preserves source reads and size and avoids overlapping reverse_copy ranges. The same-direction path emits its existing assignment.
+
+## QUAL-247 through QUAL-253 | Preserve binding context
+
+Resolve array method iterators at the call. A projected value, an element and a sparse index may all differ. Carry actual interface specialization through forwarding, including modport visibility and subroutine imports. Preserve the access path of a selected component through child instance binding so that a lookup in one array cell cannot reuse another cell's storage. Check shape, parameter and method consumers together. The adapter records the Verilator range preference only on the explicit C# binary contract. It cannot rewrite the model schedule or its checks.

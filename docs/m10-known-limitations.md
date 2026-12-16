@@ -1066,3 +1066,7 @@ Static module literal patterns and concatenations only. The focused 19-driver se
 ### QUAL-246 | Direction-sensitive fixed array copies
 
 No new guarantees for whole-array NBA timing, element conversions, or multidimensional assignment. Other frontend ports have not been exercised. An exhaustive 512-case sweep covers three three-bit values and the tested bounds only.
+
+## QUAL-253 | Time-zero completion
+
+Twelve generic drivers print completion and finish before their delayed checks. Even a matching replay cannot establish that such a check worked. Generated guard discovery recognizes specific emitter shapes and cannot find a check absent from the emitted model. Separate delayed companion experiments are diagnostic only. Preserve the original driver timings. The full C inventory predates QUAL-252 and QUAL-253. The seven open randomization cases remain unresolved.
