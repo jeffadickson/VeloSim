@@ -990,3 +990,7 @@ Up to four instance rules per lineage. One equality disjunction over three disti
 ### QUAL-227 | Joint queue sizing and retained handle arrays
 
 Two unbounded dynamic or queue axes only. One signed int lower bound per bounded size domain. Constant handle array lengths require concrete children without custom callbacks. Mixed fixed and runtime dimensions and general row-indexed constraints remain open.
+
+### QUAL-228 | Guarded predecessor constraints on fixed arrays
+
+Zero-based fixed axes of rank 2 through 8, one grid block per field, same-width nonwrapping bounds, unsigned elements up to 31 bits and at most four cells per connected component. Mixed dynamic grids and general cross-axis arithmetic remain open.

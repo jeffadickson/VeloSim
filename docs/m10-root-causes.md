@@ -1427,3 +1427,7 @@ The frontend lacked a disjunction contract and signed negative inline constants.
 ### QUAL-227 | Joint queue sizing and retained handle arrays
 
 Nested unbounded queues were rejected. A singleton row was collapsed to a scalar. A bare array.size was misread as a class path, and size bounds involving a random scalar could not share a solve with the sequence.
+
+### QUAL-228 | Guarded predecessor constraints on fixed arrays
+
+Multidimensional foreach used only its first index. The packed graph lacked links from guarded predecessor relations to bound axes. A discarded randomize return could hide incomplete sampling.

@@ -1383,3 +1383,7 @@ Preserve the binary disjunction in UHDM. Form two equality rectangles, retain on
 ### QUAL-227 | Joint queue sizing and retained handle arrays
 
 Keep both axes as ArrayVar and preserve positional pattern boundaries. Sample contiguous scalar and length domains jointly after clipping to live frozen values. Stage retained handle contents by object identity and publish after every child succeeds. Added slots are null.
+
+### QUAL-228 | Guarded predecessor constraints on fixed arrays
+
+Keep loop-variable identity through packed transport. Expand procedural foreach by declared axis. Decompose fixed unsigned grids by the axes linked by predecessor constraints. Subtract cumulative minimum spacing, condition uniform independent residuals on all monotone edges, then validate original values before committing.
