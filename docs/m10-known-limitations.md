@@ -826,3 +826,7 @@ Equal-width integral elements through 32 bits, one-dimensional aliases and unbou
 ### QUAL-186 | Weighted choices and production argument capture
 
 Weighted runtime choice uses the existing single-thread compatibility generator with integral weights through 64 bits. Production inputs here are explicit int formals, positional calls and trailing defaults. No recursion or named arguments.
+
+### QUAL-187 | Ordered joins and production control
+
+Two expression-block streams, eight blocks combined, literal bias in millionths. No general recursion or sequence-wide break. Replays measure guard reachability and separate order-sensitive probes challenge the upstream counter-only oracle.

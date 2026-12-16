@@ -1219,3 +1219,7 @@ Package classes and module classes share scoped registration. Save typedef dimen
 ### QUAL-186 | Weighted choices and production argument capture
 
 Emit weighted CaseStmt arms in source order and decline folding past unmodeled statements. Expand production inputs into fresh automatic bindings before rule execution.
+
+### QUAL-187 | Ordered joins and production control
+
+A dedicated production lowering pass emits existing weighted CaseStmt nodes. Stream indices advance independently. Each production that returns has a private local exit. Unsupported shapes are diagnosed.

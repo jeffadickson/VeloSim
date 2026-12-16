@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-187 | C# only
+
+Pair 05ceafc and 139d2ba. Fresh cs288full 73/165 in 324 s, 92 failures, 2 gains, zero losses. See verification/m10/csharp-joins.json. Separate replays reached 42/42 guards. Follow QUAL-168, QUAL-177/178 and QUAL-187. Next Check built-in null receiver draws through the C# reader while retaining errors for ordinary methods. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-186 | C# only
 
 Pair b587595 and 3732461. Fresh cs287full 71/165 in 286 s, 94 failures, 2 gains, zero losses. See verification/m10/csharp-choices.json. Separate replays reached 17/17 guards. Follow QUAL-168, QUAL-177/178 and QUAL-186. Next Support finite production dispatch, local return, weighted action blocks and ordered interleavings. Full 2,238 gate outstanding. No other frontend campaigns.

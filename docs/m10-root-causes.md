@@ -1263,3 +1263,7 @@ Two generation failures fixed by preserving package class declarations and colle
 ### QUAL-186 | Weighted choices and production argument capture
 
 C# omitted weighted statements and incorrectly folded a containing function to its unchanged local value. Parameterized production calls were rejected. Both t_randcase and t_randsequence_func now pass.
+
+### QUAL-187 | Ordered joins and production control
+
+Two elaboration failures resolved using production case selection, weight blocks and bounded ordered action streams. t_randsequence_svtests still rejects sequence-wide break and duplicate production definitions.
