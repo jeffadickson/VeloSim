@@ -3069,3 +3069,11 @@ TITLE: Live queue bounds and value slices
 STATEMENT: >>>
 Read flat integral or string queue ranges by value. Evaluate each endpoint once. Intersect inclusive signed ranges with existing indices and stage RHS values before blocking slice stores. Limit writes to supplied elements without resizing. Trace cpp_codegen.cpp to tests/native/csharp_slices.sv and verification/m10/queue-intervals.cpp and csharp-queue-slices.json. See VFE-M10-INTERVAL-107.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-268
+STATUS: Draft
+TITLE: Dynamic outer axes and declared row direction
+STATEMENT: >>>
+Exercise nested integral sequences, descending and ascending row patterns, foreach order and indexed queue growth on C# graphs. Trace tests/native/csharp_liverows.sv and verification/m10/csharp-live-rows.json. See VFE-M10-INTERVAL-108.
+<<<
