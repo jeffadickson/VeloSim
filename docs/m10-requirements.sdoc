@@ -2925,3 +2925,11 @@ TITLE: Exercise multidimensional interface array connections through C# graphs
 STATEMENT: >>>
 The two-state C# route shall observe writes to distinct cells in a multidimensional interface array including negative indices. Require the declared delay and a neighbor check before accepting the result. Recheck the named modport import regressions and the class member width override. Trace VFE-M10-INTERVAL-090 to csharp_ifshape.sv, csharp_packed.cmake and verification/m10/csharp-interface-shapes.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-250
+STATUS: Draft
+TITLE: Observe distinct sibling arrays with dynamic caller subscripts
+STATEMENT: >>>
+In the C# two-state path each read of a fixed child array through one or more module instances shall observe the selected instance and caller indices. Check every cell after initialization. Trace VFE-M10-INTERVAL-091 to csharp_hierarray.sv, compiler_csharp_packed and verification/m10/csharp-hierarchical-arrays.json.
+<<<
