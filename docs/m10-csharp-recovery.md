@@ -1,6 +1,6 @@
-# C# randomization recovery through QUAL-195
+# C# randomization recovery through QUAL-200
 
-Of the 117 drivers failing at QUAL-178, **40 now pass and 77 still fail**. The original 48 passes held. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
+Of the 117 drivers failing at QUAL-178, **53 now pass and 64 still fail**. The original 48 passes held. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
 
 | Checkpoint | Group | Passing of 165 | New |
 |---|---|---:|---:|
@@ -22,10 +22,15 @@ Of the 117 drivers failing at QUAL-178, **40 now pass and 77 still fail**. The o
 | 193 | Scope arrays and rank-two sequences | 84 | 2 |
 | 194 | Soft preferences | 86 | 2 |
 | 195 | Graph state and staged sequence writes | 88 | 2 |
+| 196 | Scoped static members and implicit draws | 91 | 3 |
+| 197 | Bit predicates and failure guards | 93 | 2 |
+| 198 | Process handles and copies | 96 | 3 |
+| 199 | Binary schedules and seed side effects | 100 | 4 |
+| 200 | Scoped set membership | 101 | 1 |
 
 ## Cross-check
 
-Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-195 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and all four statuses zero. Check each successive before against the prior after. Require every recovered driver to keep passing. The scan covered 2970 driver records with no losses. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
+Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-200 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and all four statuses zero. Check each successive before against the prior after. Require every recovered driver to keep passing. The scan covered 3795 driver records with no losses. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
 
 ## Interpretation
 
