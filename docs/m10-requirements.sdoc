@@ -3045,3 +3045,11 @@ TITLE: Inclusive queue bounds and observable arguments
 STATEMENT: >>>
 For supported C# queue shapes keep at most N+1 entries after each write. Discard overflow from the back after evaluating arguments once. Preserve value copies including overlapping concatenation. Trace cpp_codegen.cpp to tests/native/csharp_bounded.sv, t_queue_bounded and verification/m10/csharp-bounded-queues.json. See VFE-M10-INTERVAL-104.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-265
+STATUS: Draft
+TITLE: Declaration order for dependent enum constants
+STATEMENT: >>>
+The C# packed model shall evaluate enum labels derived from overridden instance parameters, propagate typed constants to following declarations and preserve implicit successors. Trace tests/native/csharp_enumdependency.sv and verification/m10/csharp-dependent-enums.json. See VFE-M10-INTERVAL-105.
+<<<
