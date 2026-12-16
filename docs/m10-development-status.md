@@ -1207,3 +1207,7 @@ d4b398e and f6c2ab4. Fresh cs284full 64/165 in 481 s, 101 failures, 2 gains, zer
 ### QUAL-184 | String state and seeded replay
 
 c384fd9 and 34bb988. Fresh cs285full 67/165 in 353 s, 98 failures, 3 gains, zero losses. See verification/m10/csharp-state.json. Separate replays reached 12/12 guards.
+
+### QUAL-185 | Package container aliases and membership
+
+558e1d1 and d663ff2. Fresh cs286full 69/165 in 438 s, 96 failures, 2 gains, zero losses. See verification/m10/csharp-sets.json. Separate replays reached 21/21 guards.

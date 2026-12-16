@@ -818,3 +818,7 @@ Fixed, single-axis unpacked class aliases at compilation-unit scope and direct q
 ### QUAL-184 | String state and seeded replay
 
 Engine checkpoint strings are toolchain-specific. Original t_randstate_func and t_randstate_obj omit their VERILATOR-only equality checks. Separate -D VERILATOR runs included those guards and passed. The permanent directed test also checks distinct draws and rejected state.
+
+### QUAL-185 | Package container aliases and membership
+
+Equal-width integral elements through 32 bits, one-dimensional aliases and unbounded dynamic storage. Static class methods and members, parameterized package classes and nested arrays need further work.

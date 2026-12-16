@@ -1255,3 +1255,7 @@ Two generation failures came from a lost class alias extent and a collapsed sing
 ### QUAL-184 | String state and seeded replay
 
 Two random-state drivers failed generation because string storage was lost. One simulation failed with equal seeds after a bare call resetting the hash became a null statement. All three passed after both fixes.
+
+### QUAL-185 | Package container aliases and membership
+
+Two generation failures fixed by preserving package class declarations and collection shapes and emitting whole-sequence membership. t_constraint_global_randMode now reaches RAND_OBJECT_GRAPH and t_randomize_class_inherit_size_foreach now identifies the unsupported uvm_sequence template at elaboration. Both remain failures.

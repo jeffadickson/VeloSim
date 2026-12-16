@@ -1211,3 +1211,7 @@ Keep the unpacked range on the resolved alias until storage creation. Use the de
 ### QUAL-184 | String state and seeded replay
 
 Resolve strings and string map keys to the same StringTypespec. Preserve a bare subroutine call as TaskCall and report unresolved procedures. The C# graph now selects the existing state serialization code.
+
+### QUAL-185 | Package container aliases and membership
+
+Package classes and module classes share scoped registration. Save typedef dimensions at definition and consume them at the array declaration. Procedural whole-sequence inside uses a read-only scan, independently of sampling.
