@@ -1058,3 +1058,7 @@ Known exact paired indices only, no row operations. Index sample replay has no f
 ### QUAL-244 | Typed aliases and non-mutating defaults
 
 Single associative alias dimension. No nested default rows or duplicate defaults. The reference tool inserts a missing element on the directed default lookup. Slang rejects the empty pattern. Keep the read-only check and mark the empty spelling as compatibility behavior.
+
+### QUAL-245 | Fixed module initializer placement
+
+Static module literal patterns and concatenations only. The focused 19-driver selection contains one of the 165 randomization cases. No fresh 165-only score belongs to this commit. Reversed array copy and general variable side-effect ordering remain unverified. Default read behavior differs from the Verilator reference as described under QUAL-244.

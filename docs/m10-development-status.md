@@ -1447,3 +1447,7 @@ e65609d and a7cc308. Fresh cs342full 158/165 in 501 s, 7 failures, 0 gains, zero
 ### QUAL-244 | Typed aliases and non-mutating defaults
 
 e91f716 and 2465281. Fresh cs345full 158/165 in 622 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-map-defaults.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Three of eight original associative drivers now pass in a separate group. Verilator differs on missing-key reads. Seven unresolved contracts as in QUAL-239. No retry credit.
+
+### QUAL-245 | Fixed module initializer placement
+
+C# fc97e77 with 2bb037b. The fresh 19-driver diagnostic accepted six simulations and failed thirteen. Two more initialized-array cases now pass beyond the three earlier map fixes. No retry credit. See verification/m10/csharp-fixed-init.json. The fresh full inventory B launch is recorded separately in csharp-snapshot-b.json. Prior inventory A accepted 760 including 715 simulations, with 1,477 failures and one skip.

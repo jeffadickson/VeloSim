@@ -1495,3 +1495,7 @@ Inventory A exposed eight associative failures outside the focused cohort. Class
 ### QUAL-244 | Typed aliases and non-mutating defaults
 
 The C# writer skipped block aliases with dimensions and rejected a default as an invalid key. After binding the alias and preserving a terminal fallback, t_assoc joins t_assoc_compare and t_assoc2. Four elaboration failures and one native build failure remain among the eight.
+
+### QUAL-245 | Fixed module initializer placement
+
+t_unpacked_init and t_array_index_increment needed declaration values that were absent from the graph. Position-sensitive checks pass after attaching an initializer. t_array_rev now passes the initialization checks and stops at line 33 on whole-array copy. Compare declaration position in array assignment and opposite-direction port binding next.

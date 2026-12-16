@@ -1,5 +1,25 @@
 # Continue M10
 
+## QUAL-245 | Active C# inventory B
+
+C# frontend fc97e77 and VeloSim 2bb037b. The verified focused run cs346arrays covered 19 original drivers in 62 seconds. Six accepted including t_unpacked_init and t_array_index_increment. Thirteen failed. The 165-driver recovery history below ends at QUAL-244. Do not project targeted results onto the 2,238.
+
+Inventory B started 2026-12-16 17:42:08 UTC in Ubuntu-24.04 with its own frozen compiler inputs under /tmp/m10dev1212/cs2238b346. No duplicate launch, no writes there. In Bash check the directories before reading. The launch script owns exit, summary, ledger and final validation. When complete, compare with inventory A from the same upstream pin.
+
+```bash
+root=/tmp/m10dev1212
+a="$root/cs2238a343"
+b="$root/cs2238b346"
+test -d "$a/test_regress" && test -d "$b/test_regress" || exit 2
+cd "$b/test_regress" || exit 2
+tail -5 ../campaign.log
+test -s ../complete.utc && grep -qx "2238 rows validated" ../reconcile.log || exit 3
+cat ../exit ../summary.json
+python3 -B velosim_compare.py "$a" "$b"
+```
+
+For a launcher failure check gate.stderr in VeloSim/m10-port222/pinned346 under CODEX_ARTIFACT_ROOT. See verification/m10/csharp-snapshot-b.json and csharp-fixed-init.json. Check both gains and losses against their actual source contracts. Prioritize t_array_rev line 33 and compare whole-array assignment with port binding before expanding component lookup and class specialization. Keep the seven blocked original randomization contracts and parity issue 58 separate.
+
 ## QUAL-244 | C# only
 
 Pair e91f716 and 2465281. Fresh cs345full 158/165 in 622 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-map-defaults.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Three of eight original associative drivers now pass in a separate group. Verilator differs on missing-key reads. Seven unresolved contracts as in QUAL-239. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-244. Next Verify static unpacked declaration initialization and investigate positional array copies. Prioritize unresolved member and hierarchy families without altering the seven open contracts. See inventory A below for the preceding full C# diagnostic. No other frontend campaigns.

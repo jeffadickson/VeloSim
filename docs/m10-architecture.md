@@ -1451,3 +1451,7 @@ Use the canonical class typespec and identity-preserving storage. Pack complete 
 ### QUAL-244 | Typed aliases and non-mutating defaults
 
 Resolve supported key domains at typedef declaration. The variable keeps its own element typespec and wraps the same index typespec even under shadowing. Encode the missing-key value as a terminal TaggedPattern and use a zero-operand operation for Verilator-style empty replacement.
+
+### QUAL-245 | Fixed module initializer placement
+
+Fixed module declaration patterns carry one Expr operation. Validate each dimension before attaching the result. Preserve singleton boundaries and the declaration order of a rank-one assignment. A flattened dimension uses numerical low-first offsets. Reverse each descending axis independently for side-effect-free literal leaves. Reject unsupported shapes with VFE_UNSUPPORTED_ARRAY_INITIALIZER.
