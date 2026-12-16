@@ -890,3 +890,7 @@ Single-level nonvirtual pure projections of integral inputs with optional consta
 ### QUAL-202 | Type specialization and inherited cyclic activation
 
 One type formal defaulting to int. Single-field independent integral activation only. Two upstream drivers have no failure guards. Supplemental generated copies separately checked one complete 16-bit cycle each.
+
+### QUAL-203 | Type and width forwarding with explicit caller captures
+
+One int-default type and one positive int width up to 64. Matching caller captures through 32 bits. No arbitrary expression actuals.

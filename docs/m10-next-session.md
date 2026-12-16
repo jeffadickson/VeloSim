@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-203 | C# only
+
+Pair 7d1bfdc and af36f0d. Fresh cs304full 107/165 in 367 s, 58 failures, 1 gains, zero losses. See verification/m10/csharp-forwarded.json. Separate replays reached 2/2 guards. Follow QUAL-168, QUAL-177/178 and QUAL-203. Next Handle genuine lint-only contracts separately from simulation and recognize the unconstrained empty scope tuple. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-202 | C# only
 
 Pair 1c960ff and 528ea5a. Fresh cs303full 106/165 in 358 s, 59 failures, 3 gains, zero losses. See verification/m10/csharp-typebase.json. Separate replays reached 6/6 guards in one driver. Two drivers have no failure guards. Separate generated copies of each exercised 65,536 distinct cyclic values. Follow QUAL-168, QUAL-177/178 and QUAL-202. Next Preserve both type and width during method-local specialization, with explicit caller input capture. Full 2,238 gate outstanding. No other frontend campaigns.

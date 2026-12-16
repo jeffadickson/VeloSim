@@ -1283,3 +1283,7 @@ Preserve the method declaration and positional argument dependencies. Evaluate t
 ### QUAL-202 | Type specialization and inherited cyclic activation
 
 Intern specialization by declaration and class type argument. Reuse the checked interval draw and per-instance pending bag when an explicit activation selects one independent cyclic field.
+
+### QUAL-203 | Type and width forwarding with explicit caller captures
+
+Resolve both arguments in caller scope, bind metadata in the defining scope and retain explicit input declaration references.

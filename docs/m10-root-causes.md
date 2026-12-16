@@ -1327,3 +1327,7 @@ Five constraints on projected or masked inputs failed elaboration. A call must s
 ### QUAL-202 | Type specialization and inherited cyclic activation
 
 Parameterized bases failed declaration binding. After resolving the types, cyclic single-field draws rejected the activation before any method code could run.
+
+### QUAL-203 | Type and width forwarding with explicit caller captures
+
+Separated parameter lists include commas. After binding both parameters, explicit caller input names on local object draws were still rejected.
