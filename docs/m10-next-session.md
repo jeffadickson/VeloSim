@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-217 | C# only
+
+Pair 553b679 and a870c12. Fresh cs318full 130/165 in 407 s, 35 failures, 1 gains, zero losses. See verification/m10/csharp-wholeunique.json. Of those, 127 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards. Follow QUAL-168, QUAL-177/178 and QUAL-217. Next Resolve array-of-object selectors and foreach ordering, including frozen fields, aliasing and strict index relationships. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-216 | C# only
 
 Pair 762d5e4 and b86c1c5. Fresh cs317full 129/165 in 488 s, 36 failures, 2 gains, zero losses. See verification/m10/csharp-members.json. Of those, 126 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards. Follow QUAL-168, QUAL-177/178 and QUAL-216. Next Extend structured domains to arrays with member solve edges, keeping their static index and iterator binding. Verify all fields rather than only the upstream checks. Full 2,238 gate outstanding. No other frontend campaigns.

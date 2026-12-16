@@ -946,3 +946,7 @@ Total orders spanning all rand bit fields, up to 16 bits combined. Partial order
 ### QUAL-216 | Qualified struct members and shared union storage
 
 One rand aggregate per class, fixed layouts, scalar membership, simple descending zero-based slices and non-overlapping domains. Complex nested arrays, enum-valued member draws, general intersections and four-state qualification remain open.
+
+### QUAL-217 | Whole-array uniqueness across inherited enum fields
+
+Fixed unsigned arrays through 32 bits per element and 4096 positions with equivalent interval bounds. No general distinct matching across unequal domains or four-state support.

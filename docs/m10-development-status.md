@@ -1335,3 +1335,7 @@ c6297fc and 15085a2. Fresh cs316full 127/165 in 438 s, 38 failures, 1 gains, zer
 ### QUAL-216 | Qualified struct members and shared union storage
 
 762d5e4 and b86c1c5. Fresh cs317full 129/165 in 488 s, 36 failures, 2 gains, zero losses. See verification/m10/csharp-members.json. Of those, 126 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards.
+
+### QUAL-217 | Whole-array uniqueness across inherited enum fields
+
+553b679 and a870c12. Fresh cs318full 130/165 in 407 s, 35 failures, 1 gains, zero losses. See verification/m10/csharp-wholeunique.json. Of those, 127 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards.

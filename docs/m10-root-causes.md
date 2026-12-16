@@ -1383,3 +1383,7 @@ Only weighted ordered constraints preserved solve edges. A joint sampler gives e
 ### QUAL-216 | Qualified struct members and shared union storage
 
 The frontend omitted member rand qualifiers. The generator treated aggregate fields as unsupported leaves and lacked a single backing value for random draws across union views.
+
+### QUAL-217 | Whole-array uniqueness across inherited enum fields
+
+The frontend recognized selected-element uniqueness only. The generator rejected fixed enum arrays and the sparse permutation sampler assumed all bit encodings were legal.

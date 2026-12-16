@@ -1339,3 +1339,7 @@ Retain solve ordering and recursive conditionals in the packed graph. Topologica
 ### QUAL-216 | Qualified struct members and shared union storage
 
 Bind the aggregate to a layout and resolve fixed member offsets with struct_slice. Assign disjoint literal domains on a private copy, check frozen members, fill remaining writable bits and publish once. Alias views share the same bits.
+
+### QUAL-217 | Whole-array uniqueness across inherited enum fields
+
+Require a common per-index domain for whole-array uniqueness. Intersect it with declared enum labels. Apply the sparse Fisher-Yates sampler to ranks, then decode ranks across the legal intervals. Check uniqueness and membership on the actual candidate.
