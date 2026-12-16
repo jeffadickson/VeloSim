@@ -2901,3 +2901,11 @@ TITLE: Pair fixed array assignments and input ports by declaration position
 STATEMENT: >>>
 For the C# two-state route, equal-length rank-one fixed array copies with compatible element storage shall pair elements by declaration position independently of lower bound and direction. A connected input shall reflect later changes of the source while a previously assigned variable retains its value. Trace cpp_codegen.cpp gen_assign to csharp_poscopy.sv, compiler_csharp_packed, t_array_rev and verification/m10/csharp-positional-copy.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-247
+STATUS: Draft
+TITLE: Execute projected array operations on C# graphs
+STATEMENT: >>>
+The two-state C# graph route shall preserve sort keys, locator predicates, reductions, captured values and sparse integral map keys. String index locators shall compare the actual string value and return positions, including the last duplicate or an empty result. Trace cpp_codegen.cpp with_iter_expr and gen_assign to csharp_projection.sv, compiler_csharp_packed, t_array_method, t_dynarray_method and verification/m10/csharp-method-projection.json.
+<<<

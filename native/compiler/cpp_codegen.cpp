@@ -3285,6 +3285,7 @@ protected:
                     if (sz <= 0 || sz > 64) sz = 64;
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
                     s->cpp = is_ix ? "_wp" : "_wi";
+                    if (ag->object_type() == OT::StringVar) s->vkind = 2;
                 }
             }
             if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) bind_all(y, d + 1);
@@ -6194,7 +6195,10 @@ protected:
                         static const std::set<std::string> kQ = {"find", "find_index", "find_first", "find_first_index",
                                                                   "find_last", "find_last_index", "min", "max", "unique", "unique_index", "map"};
                         Arr* sa = resolve_arr_expr(mp);
-                        if (kQ.count(mn) && !sa->elem_is_str && !sa->elem_cls) {
+                        // String locator predicates need the original string, not a packed integer.
+                        const bool string_index = sa->elem_is_str && sa->akind != 3 &&
+                            (mn == "find_index" || mn == "find_first_index" || mn == "find_last_index");
+                        if (kQ.count(mn) && (!sa->elem_is_str || string_index) && !sa->elem_cls) {
                             std::string kx; uint32_t kw = 64; bool ks = false;
                             if (with_iter_expr(rhs, kx, kw, ks)) {
                                 const std::string sc = arr_expr_cpp(mp);
@@ -6207,14 +6211,20 @@ protected:
                                 // per element: _p = position/key, _v = value, _k = key expression of `with`
                                 std::string loop = assoc
                                     ? "for (const auto& _x : _src) { const int64_t _p = static_cast<int64_t>(_x.first); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_x); (void)_wi; const " + kt + " _k = " + key + "; BODY }"
-                                    : "for (size_t _pi = 0; _pi < _src.size(); ++_pi) { const int64_t _p = static_cast<int64_t>(_pi); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_src[_pi]); (void)_wi; const " + kt + " _k = " + key + "; BODY }";
+                                    : "for (size_t _pi = 0; _pi < _src.size(); ++_pi) { const int64_t _p = static_cast<int64_t>(_pi); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; " +
+                                      (string_index ? std::string("const auto& _wi = _src[_pi]; ") : "const uint64_t _wi = vsim_seq_val(_src[_pi]); ") +
+                                      "(void)_wi; const " + kt + " _k = " + key + "; BODY }";
                                 std::string body, pre, post;
                                 const std::string out_v = idx ? "_p" : "_wi";
                                 auto push = "{ " + ac + ".push_back(static_cast<" + et + ">(" + out_v + ")); }";
                                 if (mn == "map") body = "{ " + ac + ".push_back(static_cast<" + et + ">(static_cast<uint64_t>(_k))); }";
                                 else if (mn == "find" || mn == "find_index") body = "if (_k) " + push;
                                 else if (mn == "find_first" || mn == "find_first_index") body = "if (_k && !_h) { _h = true; " + push + " }";
-                                else if (mn == "find_last" || mn == "find_last_index") { pre = "int64_t _lp = 0; uint64_t _lv = 0; "; body = "if (_k) { _h = true; _lp = _p; _lv = _wi; }"; post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(" + std::string(idx ? "_lp" : "_lv") + ")); "; }
+                                else if (mn == "find_last" || mn == "find_last_index") {
+                                    pre = idx ? "int64_t _last = 0; " : "uint64_t _last = 0; ";
+                                    body = "if (_k) { _h = true; _last = " + out_v + "; }";
+                                    post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_last)); ";
+                                }
                                 else if (mn == "min" || mn == "max") { pre = kt + " _bk{}; uint64_t _bv = 0; "; body = "if (!_h || _k " + std::string(mn == "min" ? "<" : ">") + " _bk) { _h = true; _bk = _k; _bv = _wi; }"; post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_bv)); "; }
                                 else { pre = "std::vector<" + kt + "> _seen; "; body = "{ bool _d = false; for (auto _s : _seen) if (_s == _k) { _d = true; break; } if (!_d) { _seen.push_back(_k); " + push + " } }"; }
                                 const size_t bp = loop.find("BODY");
