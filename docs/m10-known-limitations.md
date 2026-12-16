@@ -938,3 +938,7 @@ One integral pair, positive decimal radix, cast matching an unsigned result up t
 ### QUAL-214 | Joint sampling for small nested interval graphs
 
 Small products up to 4096 tuples after propagation. Large ordered products still use constructive draws with possible bias. Signed int leaves, concrete classes and two-state only.
+
+### QUAL-215 | Total solve order with conditional membership
+
+Total orders spanning all rand bit fields, up to 16 bits combined. Partial orders, foreach solve targets, aggregates and signed fields are outside this contract. No four-state claim.

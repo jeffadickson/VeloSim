@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-215 | C# only
+
+Pair c6297fc and 15085a2. Fresh cs316full 127/165 in 438 s, 38 failures, 1 gains, zero losses. See verification/m10/csharp-chain.json. Of those, 124 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards. Follow QUAL-168, QUAL-177/178 and QUAL-215. Next Share typed bounded-domain handling with aggregate and array members. Prioritize array solve targets and member masks. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-214 | C# only
 
 Pair b84a713 and 4ecae90. Fresh cs315full 126/165 in 424 s, 39 failures, 1 gains, zero losses. See verification/m10/csharp-mixedgraph.json. Of those, 123 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards. Follow QUAL-168, QUAL-177/178 and QUAL-214. Next Extend the existing ordered factors to finite solve-before domains with conditional ranges. Test selector probabilities independently. Full 2,238 gate outstanding. No other frontend campaigns.

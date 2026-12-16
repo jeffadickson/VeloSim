@@ -1375,3 +1375,7 @@ The interval solver could not bind a bounded exponent to a sized power result. A
 ### QUAL-214 | Joint sampling for small nested interval graphs
 
 Mixed interval and nested order terms did not survive elaboration together. Even when all constraints were honored, equal successor probabilities biased the joint distribution.
+
+### QUAL-215 | Total solve order with conditional membership
+
+Only weighted ordered constraints preserved solve edges. A joint sampler gives extra probability to selectors with more legal suffixes.

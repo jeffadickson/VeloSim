@@ -1331,3 +1331,7 @@ Separate scalar relation dispatch and declaration checks into cpp_codegen_scalar
 ### QUAL-214 | Joint sampling for small nested interval graphs
 
 Retain ranges in the object graph and sample independent storage ranks after propagation. Fall back to exhaustive reservoir sampling for sparse small products, verify every predicate again and only then publish.
+
+### QUAL-215 | Total solve order with conditional membership
+
+Retain solve ordering and recursive conditionals in the packed graph. Topologically order the declared fields, put the earliest in the high bits and sample equally across feasible next values using one witness per suffix block. Recheck the complete tuple before publishing.
