@@ -89,6 +89,8 @@
         bool subtract;
     };
     struct Domains {
+        // Shared equality operand followed by the two alternatives.
+        std::array<Sig*,3> choice{};
         // Calls retain the declaration and all argument dependencies.
         struct FunctionBound { int64_t op; Fn* method; std::vector<Sig*> args; };
         std::map<Sig*,std::vector<FunctionBound>> function_bounds;

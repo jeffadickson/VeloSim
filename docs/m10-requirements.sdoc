@@ -2725,3 +2725,11 @@ TITLE: Execute packed production exits and expose live public storage
 STATEMENT: >>>
 Honor a C# sequence disable by enclosing block identity. Preserve native function calls on request and distinguish that policy from split processes in replay. For public flat read/write mode bind VPI access to model storage. Reject invalid option combinations. Trace INTERVAL-068, cpp_codegen.cpp, csharp_uhdm.cpp, velosim_backend.py and velosim_reach.py to velosim_contracts.py, csharp_tailseq.sv, csharp_publicflat.sv, csharp_vpi_host.cpp and verification/m10/csharp-sequence-exits.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-226
+STATUS: Draft
+TITLE: Apply inherited rule activation and sample a union of equalities
+STATEMENT: >>>
+Store inherited activation bits by object with base-first numbering. Apply active rules to direct and base-handle draws, including literal inline restrictions. Sample a choice between two signed-int field equalities sharing one operand without counting the diagonal twice. Respect frozen values, validate candidates before publication and reject disjoint field pairs outside this solver. Trace INTERVAL-069, cpp_codegen.cpp, cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and velosim_verilated.hpp to csharp_equalchoice.sv, csharp_badchoice.sv, csharp_equal_oracle.cpp and verification/m10/csharp-equality-choice.json.
+<<<

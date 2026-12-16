@@ -3351,6 +3351,8 @@ protected:
                 return random_call(n, pc, receiver);
             }
             if (!m && mname == "constraint_mode") {
+                if (n->object_type()==OT::MethodTaskCall && args.size()==1 && family_mode(pc,n))
+                    return checked_instance(n,gen_cls_expr(pfx))+"->_set_family_rule(15u,(("+gen(args[0],32,false)+")&1ULL)!=0)";
                 unsupported(n, "class randomization method " + mname);
                 return "0ULL";
             }
@@ -6729,6 +6731,12 @@ protected:
                 [[fallthrough]];
             case OT::FuncCall: // Discard the result, preserving side effects and binding.
             case OT::TaskCall: {
+                if (s->name()=="constraint_mode" && cur_cls_ && !cur_cls_->find_method(s->name()) &&
+                    (!cur_fn_ || !cur_fn_->is_static) && s->object_type()==OT::TaskCall &&
+                    lst(s,"Tf_call_args").size()==1 && family_mode(cur_cls_,s)) {
+                    o+=I+"_set_family_rule(15u,(("+gen(lst(s,"Tf_call_args").front(),32,false)+")&1ULL)!=0);\n";
+                    return;
+                }
                 if (implicit_random(s)) {
                     o += I + "(void)(" + random_call(s, cur_cls_, "this->") + ");\n";
                     return;

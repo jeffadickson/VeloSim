@@ -1186,6 +1186,46 @@ inline uint64_t sv_popcnt(uint64_t x) { return static_cast<uint64_t>(std::popcou
 inline uint64_t sv_clog2(uint64_t x) { return x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
 // One disjoint, inclusive dist item, evaluated in the original field's
 // numeric domain. Both signed and unsigned 32-bit endpoints fit in int64_t.
+// Uniform draw over (z == x || z == y) for contiguous signed int
+// domains. Disabled fields have already been intersected with live state.
+// One rectangle per equality, with the diagonal owned only by the first.
+// A branch bit and a rank avoid summing two counts as large as 2^64.
+struct EqualRange { int64_t lo, hi; };
+inline bool draw_equal_choice(std::mt19937_64& rng, EqualRange z, EqualRange x, EqualRange y,
+                              int64_t& next_z, int64_t& next_x, int64_t& next_y) {
+    const auto valid=[](EqualRange r) {
+        return r.lo>=-2147483648LL && r.hi<=2147483647LL && r.lo<=r.hi;
+    };
+    if (!valid(z) || !valid(x) || !valid(y)) return false;
+    const auto overlap=[&](EqualRange r) {
+        return EqualRange{std::max(z.lo,r.lo),std::min(z.hi,r.hi)};
+    };
+    const auto a=overlap(x), b=overlap(y);
+    if (a.lo>a.hi && b.lo>b.hi) return false;
+    const auto width=[](EqualRange r){ return uint64_t(r.hi-r.lo+1); };
+    // Inclusive last rank. Even two full-width factors fit without overflow.
+    const auto last=[&](EqualRange common, EqualRange free) -> uint64_t {
+        if (common.lo>common.hi) return 0;
+        return (width(common)-1)*width(free)+(width(free)-1);
+    };
+    const auto left=last(a,y), right=last(b,x);
+    std::uniform_int_distribution<uint64_t> rank(0,std::max(left,right));
+    for (;;) {
+        const bool second=(rng()&1)!=0;
+        const auto shared=second ? b : a;
+        const auto k=rank(rng);
+        if (shared.lo>shared.hi || k>(second ? right : left)) continue;
+        const auto other=second ? x : y;
+        const int64_t v=shared.lo+int64_t(k/width(other));
+        const int64_t w=other.lo+int64_t(k%width(other));
+        if (second && v==w) continue;
+        next_z=v;
+        next_x=second ? w : v;
+        next_y=second ? v : w;
+        return true;
+    }
+}
+
 struct DistItem {
     int64_t lo, hi, weight;
     bool per_range; // :/ shares the weight across the range, := repeats it per value.

@@ -694,9 +694,68 @@
 
 #include "cpp_codegen_alignment.inc"
 
+    static bool equality_choice(Node* block, Cls* scope, Cls* dynamic, Domains& d) {
+        auto items=lst(block,"Constraint_items");
+        if (d.choice[0] || !block->get_field_bool("VpiIsConstraintEnabled") || items.size()!=1 ||
+            !items[0] || items[0]->object_type()!=OT::Operation ||
+            items[0]->get_field_int("VpiOpType")!=V::VpiLogOrOp) return false;
+        auto pair=lst(items[0],"Operands");
+        if (pair.size()!=2) return false;
+        Sig* fields[4]{};
+        unsigned index=0;
+        for (auto* eq:pair) {
+            if (!eq || eq->object_type()!=OT::Operation || eq->get_field_int("VpiOpType")!=V::VpiEqOp ||
+                lst(eq,"Operands").size()!=2) return false;
+            for (auto* side:lst(eq,"Operands")) {
+                if (!side || side->object_type()!=OT::RefObj) return false;
+                auto* f=scalar_target(scope,dynamic,side->name());
+                if (!f || f->node->object_type()!=OT::IntVar || !f->sgn || f->w!=32 || f->static_prop ||
+                    (ref1(side,"Actual_group") && ref1(side,"Actual_group")!=f->node)) return false;
+                fields[index++]=f;
+                d.scalars.try_emplace(f,integral_domain(32,true));
+            }
+        }
+        if (fields[0]==fields[1] || fields[2]==fields[3]) return false;
+        for (unsigned i=0;i<2;++i) for (unsigned j=2;j<4;++j)
+            if (fields[i]==fields[j] && fields[1-i]!=fields[5-j]) {
+                d.choice={fields[i],fields[1-i],fields[5-j]};
+                return true;
+            }
+        return false;
+    }
+
+    // Validate and stage all three candidates before descending into a
+    // child. Generic scalar sampling must never overwrite a joint draw.
+    bool emit_choice(const Domains& d,std::string& sample,std::string& verify,std::string& commit) {
+        std::string bounds,outputs;
+        for (auto* f:d.choice) {
+            const auto& domain=d.scalars.at(f);
+            const auto legal=allowed_intervals(domain);
+            if (legal.empty()) return false;
+            if (legal.size()!=1) return false;
+            const auto [lo,hi]=legal.front();
+            const auto value="_next_"+f->cpp, enabled="_rand_enabled_"+f->cpp;
+            const auto state="vsim_sext("+f->cpp+",32)";
+            sample+="      int64_t "+value+"=0;\n";
+            bounds+=",{"+enabled+" ? "+std::to_string(lo)+"LL : "+state+","+
+                enabled+" ? "+std::to_string(hi)+"LL : "+state+"}";
+            outputs+=","+value;
+            verify+=predicates(domain,value);
+            verify+="      if ("+value+"<"+std::to_string(lo)+"LL || "+value+">"+std::to_string(hi)+"LL || (!"+
+                    enabled+" && "+value+"!="+state+")) return false;\n";
+            commit+="      if ("+enabled+") "+f->cpp+"=static_cast<uint32_t>("+value+");\n";
+        }
+        sample+="      if (!vsim_rt::draw_equal_choice(_rng"+bounds+outputs+")) return false;\n";
+        verify+="      if (_next_"+d.choice[0]->cpp+"!=_next_"+d.choice[1]->cpp+" && _next_"+
+                d.choice[0]->cpp+"!=_next_"+d.choice[2]->cpp+") return false;\n";
+        return true;
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.equality_choice.1")
+            return equality_choice(block,scope,dynamic,domains);
         // A source-declared empty conjunction is true. Never treat an
         // untagged block or one with unrecognized children as empty.
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.empty_constraint.1")
@@ -1089,7 +1148,7 @@
         std::unordered_set<std::string> names;
         Node* table=nullptr;
         for (auto* scope = dynamic; scope; scope = scope->base) {
-            unsigned slot=0;
+            unsigned slot=active ? rule_count(scope->base) : 0;
             for (auto* block : lst(scope->node, "Constraints")) {
                 if (!names.insert(block->name()).second) return reject(block, "RAND_OVERRIDE");
                 if (active) {
@@ -1409,6 +1468,17 @@
             unsupported(domains.invocation,"RAND_UNSIGNED: unsupported coupled relation");
             return {};
         }
+        if (domains.choice[0]) {
+            if (only || domains.ordered || domains.address || domains.distributed || !domains.order.empty() ||
+                !domains.order_bounds.empty() || !domains.unsigned_terms.empty() || !domains.preferences.empty() ||
+                !domains.captures.empty() || !domains.function_bounds.empty() || !domains.arrays.empty() ||
+                !domains.wide.empty() || has_cycles(c)) {
+                unsupported(domains.invocation,"RAND_EQUAL_CHOICE: expected independent signed intervals");
+                return {};
+            }
+            for (auto* f:domains.choice)
+                if (allowed_intervals(domains.scalars.at(f)).empty()) return "      return false;\n";
+        }
         if (domains.ordered) return ordered_draw(c,domains);
         if (domains.address) return alignment_draw(c,domains);
         // Intersect per-value literal weights with the hard support.
@@ -1478,6 +1548,10 @@
         // Defer conditional scalar sampling until its selector has a candidate
         // regardless of class member declaration order.
         std::string check, sample, verify, commit, conditional_sample, child_draw;
+        if (domains.choice[0] && !emit_choice(domains,sample,verify,commit)) {
+            unsupported(domains.invocation,"RAND_EQUAL_CHOICE: disjoint domain");
+            return {};
+        }
         bool impossible=false;
         if (!order_draw(domains,check,sample,verify,commit,impossible)) {
             unsupported(domains.invocation,"RAND_FIELD_ORDER: expected independent contiguous int domains");
@@ -1492,6 +1566,7 @@
             const bool cyclic=f->node->get_field_int("VpiRandType")==3;
             if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
             if (only && f!=only && !validate_others) continue;
+            if (std::find(domains.choice.begin(),domains.choice.end(),f)!=domains.choice.end()) continue;
             const auto enabled = only ? std::string(f==only ? "true" : "false") : "_rand_enabled_" + f->cpp;
             if (f->vkind==3) {
                 // Null handles have no subobject to randomize. The child
@@ -1780,7 +1855,7 @@
         }
         const bool dispatch=child && (local || (lst(child->node,"Variables").empty() &&
             lst(child->node,"Constraints").empty()));
-        bool safe=child && !child->base && child!=owner && independent(child);
+        bool safe=child && (local || !child->base) && child!=owner && independent(child);
         for (const auto& entry:classes_) {
             auto* c=entry.get();
             if (safe && c!=child && class_assignable(c,child))
@@ -2138,7 +2213,7 @@
             auto draw=graph_draw(type,call,block);
             if (draw.empty()) return "0ULL";
             auto method="_inline_random_"+std::to_string(inline_serial_++);
-            inline_draws_[type]+="    int "+method+"() {\n"+draw+"    }\n";
+            unmasked_inline_.insert(type); inline_draws_[type]+="    int "+method+"() {\n"+draw+"    }\n";
             methods.emplace(block,method);
             return receiver+method+"()";
         }
@@ -2185,10 +2260,22 @@
                 unsupported(call,"RAND_GUARD_DOMAIN: expected independent 32-bit selector and target");
                 return "0ULL";
             }
+            std::string body;
+            if (family_modes_.contains(dynamic) || has_choice(dynamic)) {
+                if (!family_mode(dynamic,call) || !preamble.empty() || !inputs.parameters.empty() ||
+                    attrs.size()!=1 || (attrs[0]->name()!="vfe.hard_intervals.1" && attrs[0]->name()!="vfe.hard_intervals.4")) {
+                    unsupported(call,"RAND_CONSTRAINT_MODE: expected an inline literal interval");
+                    return "0ULL";
+                }
+                body=masked_draw(dynamic,call,block,type,&inputs);
+            } else {
+                unmasked_inline_.insert(dynamic);
+                body=interval_draw(dynamic,domains);
+            }
             inline_draws_[dynamic] += "    virtual int " + method + "(" + inputs.parameters + ")" +
                 (dynamic == type ? "" : " override") + " {\n"
                 "      _pre_tree();\n"
-                "      const bool solved = [&]() -> bool {\n" + preamble + interval_draw(dynamic, domains) +
+                "      const bool solved = [&]() -> bool {\n" + preamble + body +
                 "      }();\n"
                 "      if (!solved) return 0;\n"
                 "      _post_tree();\n"
@@ -2244,7 +2331,7 @@
             body+="      "+f->cpp+"=static_cast<decltype("+f->cpp+")>(static_cast<uint64_t>(_pick) & "+
                   lit(maskv(f->w))+");\n      m_post_randomize();\n      return 1;\n";
         }
-        inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
+        unmasked_inline_.insert(type); inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
         methods.emplace(block,name);
         return receiver+name+"()";
     }
@@ -2283,7 +2370,7 @@
                 auto body=interval_draw(type,d,target,true);
                 if (body.empty()) return reject();
                 const auto name="_activate_"+std::to_string(inline_serial_++);
-                inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
+                unmasked_inline_.insert(type); inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
                 methods.emplace(call,name);
                 return receiver+name+"()";
             }
@@ -2326,7 +2413,7 @@
             auto body=interval_draw(type,std::move(one),selected);
             if (body.empty()) return reject();
             const auto name="_activate_"+std::to_string(inline_serial_++);
-            inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
+            unmasked_inline_.insert(type); inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
             methods.emplace(call,name);
             return receiver+name+"()";
         }
@@ -2392,7 +2479,7 @@
         }
         const auto name="_activate_"+std::to_string(inline_serial_++);
         if (!child.empty()) bindings+="      if (!_child->_draw_fields()) return 0;\n";
-        inline_draws_[type]+="    int "+name+"() {\n"+bindings+writes+"      return 1;\n    }\n";
+        unmasked_inline_.insert(type); inline_draws_[type]+="    int "+name+"() {\n"+bindings+writes+"      return 1;\n    }\n";
         methods.emplace(call,name);
         return receiver+name+"()";
     }
@@ -2522,6 +2609,59 @@
         return result;
     }
 
+    // An object's dynamic type extends the base mask at the high end.
+    // Base handles therefore observe the same slots as derived methods.
+    static unsigned rule_count(Cls* type) {
+        unsigned n=0;
+        for (auto* c=type;c;c=c->base) n+=lst(c->node,"Constraints").size();
+        return n;
+    }
+    std::unordered_set<Cls*> family_modes_;
+    std::unordered_set<Cls*> unmasked_inline_;
+    bool family_mode(Cls* type, Node* site) {
+        auto* root=type;
+        while (root->base) root=root->base;
+        if (family_modes_.contains(root)) return true;
+        for (auto& entry:classes_) {
+            auto* c=entry.get();
+            if (!class_assignable(c,root)) continue;
+            if (rule_count(c)>4 || shared_rules(c) || has_cycles(c) || c->is_interface ||
+                !c->arr_fields.empty() || scalar_relation(c)!=ScalarRelation::none || needs_graph(c) ||
+                uses_pins(c) || c->find_method("randomize")) return false;
+            for (auto* block:lst(c->node,"Constraints")) {
+                auto tags=lst(block,"Attributes");
+                if (tags.size()!=1 || (tags[0]->name()!="vfe.hard_intervals.1" &&
+                    tags[0]->name()!="vfe.hard_intervals.4" && tags[0]->name()!="vfe.equality_choice.1")) return false;
+            }
+        }
+        if (!prepare_random(root,site)) return false;
+        for (auto& entry:classes_)
+            if (class_assignable(entry.get(),root)) family_modes_.insert(entry.get());
+        return true;
+    }
+    bool has_choice(Cls* c) {
+        for (;c;c=c->base) for (auto* block:lst(c->node,"Constraints"))
+            for (auto* tag:lst(block,"Attributes")) if (tag->name()=="vfe.equality_choice.1") return true;
+        return false;
+    }
+
+    std::string masked_draw(Cls* c,Node* site,Node* extra=nullptr,Cls* scope=nullptr,
+                            const InlineInputs* inputs=nullptr) {
+        const auto count=1u<<rule_count(c);
+        std::string draw="      switch (_family_rules & "+std::to_string(count-1)+"u) {\n";
+        for (unsigned mask=0;mask<count;++mask) {
+            Domains d;
+            d.invocation=site;
+            if (!collect_domains(c,d,mask)) return {};
+            if (extra && !collect_block(extra,scope,c,d,inputs)) {
+                unsupported(site,"RAND_CONSTRAINT_MODE: unsupported inline restriction");
+                return {};
+            }
+            draw+="      case "+std::to_string(mask)+": {\n"+interval_draw(c,d)+"      }\n";
+        }
+        return draw+"      }\n      return false;\n";
+    }
+
     std::optional<std::string> named_mode(Node* site,Node* prefix,bool trailing,
                                           Node* argument=nullptr) {
         if (!prefix) return std::nullopt;
@@ -2551,6 +2691,22 @@
             name=parts.back()->name();
         } else return std::nullopt;
         if (!owner || owner->find_field(name) || owner->find_arr_field(name)) return std::nullopt;
+        if (family_modes_.contains(owner) || owner->base || has_choice(owner) ||
+            std::any_of(classes_.begin(),classes_.end(),[&](const auto& item){return item->base==owner;})) {
+            if (scalar_relation(owner)==ScalarRelation::none) {
+                if (!family_mode(owner,site)) return std::nullopt;
+                for (auto* c=owner;c;c=c->base) {
+                    unsigned slot=rule_count(c->base);
+                    for (auto* rule:lst(c->node,"Constraints")) {
+                        const auto bit=std::to_string(1u<<slot++)+"u";
+                        if (rule->name()!=name) continue;
+                        if (!argument) return "static_cast<uint64_t>(("+receiver+"_family_rules & "+bit+")!=0)";
+                        return receiver+"_set_family_rule("+bit+",(("+gen(argument,32,false)+") & 1ULL)!=0)";
+                    }
+                }
+                return std::nullopt;
+            }
+        }
         const bool shift=scalar_relation(owner)==ScalarRelation::shift;
         if (owner->base && !shift) return std::nullopt;
         for (const auto& entry:classes_)
@@ -2719,7 +2875,18 @@
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }
         if (auto it=shifts_.find(c);it!=shifts_.end()) code+=shift_members(it->second);
-        if (auto site=mode_users_.find(c);site!=mode_users_.end())
+        if (family_modes_.contains(c)) {
+            if (unmasked_inline_.contains(c))
+                unsupported(c->node,"RAND_CONSTRAINT_MODE: unmasked inline selection");
+            if (!c->base) code+=
+                "    unsigned _family_rules=15u;\n"
+                "    unsigned _rules() const { return _family_rules; }\n"
+                "    void _set_rule(unsigned bit,bool enabled) { _set_family_rule(bit,enabled); }\n"
+                "    void _set_family_rule(unsigned bits,bool enabled) {\n"
+                "      if (enabled) _family_rules|=bits; else _family_rules&=~bits;\n"
+                "    }\n";
+            draw=masked_draw(c,c->node);
+        } else if (auto site=mode_users_.find(c);site!=mode_users_.end())
             draw=mode_draw(c,site->second,code);
         else if (auto bits=scalar_draws_.find(c);bits!=scalar_draws_.end())
             draw=bits->second;
