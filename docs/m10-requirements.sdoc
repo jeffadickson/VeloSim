@@ -2869,3 +2869,11 @@ TITLE: Identify the C# campaign toolchain without a native frontend executable
 STATEMENT: >>>
 The original Python regression integration shall record the C# CLI and its managed dependencies, the packed reader, runtime headers and driver inputs in the run-local snapshot. Retain the historical native evidence contract. Reject changed, incomplete or mismatched inputs and keep driver verdicts separate from qualification credit. Trace velosim_results.py and velosim_compare.py to velosim_contracts.py Comparison.test_csharp_snapshot and the C# campaign snapshot section of m10-qualification.md.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-243
+STATUS: Draft
+TITLE: Check the actual keys and side effects of C# associative operations
+STATEMENT: >>>
+The two-state C# path shall distinguish class objects by handle, preserve both outer and inner tuple limbs and apply each supported index update once. Check stored values, cardinality and final cursor independently of the finish marker. Trace VFE-M10-INTERVAL-085 and cpp_codegen.cpp map and assignment emission to csharp_typedmap.sv, compiler_csharp_packed and verification/m10/csharp-typed-maps.json.
+<<<
