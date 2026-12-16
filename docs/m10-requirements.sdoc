@@ -2885,3 +2885,11 @@ TITLE: Check default reads without implicit insertion
 STATEMENT: >>>
 The C# two-state route shall preserve the declared key width of a map alias and distinguish the missing-key fallback from the set of stored entries. Check non-mutating reads, size, membership, first and next, an explicit string key named default and replacement with an empty pattern. Record reference differences. Trace INTERVAL-086 and cpp_codegen.cpp map reads and replacement to csharp_mapalias.sv, compiler_csharp_packed and verification/m10/csharp-map-defaults.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-245
+STATUS: Draft
+TITLE: Observe array declaration values before initial-process index updates
+STATEMENT: >>>
+The C# two-state path shall expose initialized literal values before initial processes run, including singletons, mixed axis directions and nonzero bounds. Verify an updated cursor selects the expected stored value exactly once. Trace INTERVAL-087 and cpp_codegen.cpp array initialization to csharp_fixedinit.sv, compiler_csharp_packed and verification/m10/csharp-fixed-init.json.
+<<<
