@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-177 | C# only
+
+Use frontend 28196f4 and the QUAL-177 manifest csharp-distributions.json. Keep the 165-driver filter fixed. 40 passed, 125 failed. Next lower verified one-dimensional sequence shapes, size and reduction constraints through existing packed tags. Check nested rand_mode and all nine gains. Keep [frontend issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.
+
 ## QUAL-176 | C# only
 
 Frontend 11876dd, VeloSim 8ba7e77. Read verification/m10/csharp-diagnostics.json and the qualification procedure in QUAL-168, 170, 175 and 176. All ten default UNSATCONSTR warnings were present. Passing the relative source name fixed the golden mismatch. Suppression and restoration passed on one executable. The group is 17/18. Keep identifier protection unsupported until real protected emission exists. Group the next C# randomization failures by lowering stage and compare passing neighbors. No C++ or Rust frontend changes or campaigns. Track parity under [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).

@@ -786,3 +786,7 @@ The bounded solve-before projection covers one weighted variable and one bounded
 ### QUAL-175
 
 C# passed the nowarn output comparison. The default warnings used incorrect source paths until QUAL-176. Identifier protection is unsupported. Do not infer general constraint solving, warning behavior, four-state results or frontend parity. Split class fragments are included in a single translation unit. Two generated virtual helpers lack explicit override specifiers.
+
+### QUAL-177
+
+Class templates inside modules, package class imports, arbitrary conditional support changes and overlapping bins remain open. In the 165-driver cohort the earlier t_randomize_prepost_super completion omitted both module classes. It now compiles both methods but executes neither hook.

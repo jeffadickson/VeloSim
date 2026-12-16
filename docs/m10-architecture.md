@@ -1179,3 +1179,7 @@ The C# packed graph keeps the caller declaration on captures and receiver-relati
 ### QUAL-176 | Diagnostic spelling
 
 Keep driver-relative source names intact through the C# CLI. Its SourceManager already uses canonical paths for physical reads and retains the original name for source locations. Convert absolute transport paths for Windows tools. Never rewrite the simulator log for a golden comparison.
+
+### QUAL-177 | C# scoped class identity
+
+Populate module classes through the same inheritance walk as compilation-unit classes. Resolve unqualified names in the instance and store qualified identities in AllClasses. Preserve separate interval operations for each clause. Reuse the existing scalar, conditional and guarded foreach distribution tags. Distinguish shared mass from per-value mass.

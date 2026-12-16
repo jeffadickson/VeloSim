@@ -1223,3 +1223,7 @@ One mixed source resolved. Initial lowering lost two bare randomize calls within
 ### QUAL-175 | 18 C# driver contracts
 
 The seven resolved failures comprise two nested signed object graphs, one width and alignment problem, one selected array and member tuple, one scoped predicate, one ordered distribution and one unsigned divisor and capture case. Two different contracts remain open on the same unsatisfiable source. Default diagnostic mismatch (1, t_constraint_unsat) came from the absolute host path passed to the CLI. See QUAL-176. Protected identifiers (1, t_constraint_unsat_protect_ids, high) require a consistent name mapping and diagnostic policy. t_constraint_unsat_nowarn matched the golden but cannot independently establish switch behavior.
+
+### QUAL-177 | Broader C# sample
+
+Five weighted drivers, three constrained rand_mode drivers and one object RNG driver gained. 77 stops in elaboration include module-local classes that now reach declaration checking. Investigate data.size() and reduction projections as a group using t_constraint_dyn_array_reduction and t_constraint_array_reduction_inherit. See the driver-by-driver comparisons in verification/m10/csharp-distributions.json.

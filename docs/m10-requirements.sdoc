@@ -2325,3 +2325,11 @@ TITLE: Preserve relative SystemVerilog source names at the C# driver boundary
 STATEMENT: >>>
 The C# qualification adapter shall deliver the original relative top source spelling to the frontend. It shall convert absolute host paths for the selected execution environment. Default and explicitly suppressed contradiction diagnostics shall match their unmodified driver contracts without output rewriting. Requests requiring identifier protection shall fail before compilation until a protected backend is implemented.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-177
+STATUS: Draft
+TITLE: Module-local classes and weighted distributions
+STATEMENT: >>>
+The C# driver campaign shall compare first-run outcomes of the same pinned driver IDs and hashes, report losses and unsupported contracts, and retain distribution and nested member checks. Driver success alone shall not confer qualification.
+<<<
