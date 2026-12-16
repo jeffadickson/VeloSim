@@ -1018,3 +1018,7 @@ This specialization accepts independent unsigned fields, literal restrictions, s
 ### QUAL-234 | Element and record solve order
 
 Fixed axes and supported bit records up to 32 bits. Conditional sampling supports one selector equality with point and range alternatives. General multi-variable conditional solve order remains open.
+
+### QUAL-235 | Sparse string tuples and aggregate arrays
+
+All-string maps of int with two to eight complete components, zero-free strings, no prefix maps or cross-map constraints. Restricted literal defaults and records up to 64 bits. Single fixed rand array member storage excludes general record copies. Multiple handle arrays require compatible unprojected draws.

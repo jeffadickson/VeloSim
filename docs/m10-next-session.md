@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-235 | C# only
+
+Pair 031741c and bac7ef7. Fresh cs336full 156/165 in 506 s, 9 failures, 1 gains, zero losses. See verification/m10/csharp-aggregate-arrays.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 18/18 guards. Follow QUAL-168, QUAL-177/178 and QUAL-235. Next Resolve coupled scalar word predicates and review remaining unsupported diagnostic contracts. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-234 | C# only
 
 Pair b4c3c1f and 76ce3cd. Fresh cs335full 155/165 in 515 s, 10 failures, 1 gains, zero losses. See verification/m10/csharp-element-order.json. Of those, 151 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 5/5 guards. Follow QUAL-168, QUAL-177/178 and QUAL-234. Next Extend typed associative storage to multidimensional string keys. Verify full sparse traversal and keep unsupported partial lookups explicit. Full 2,238 gate outstanding. No other frontend campaigns.

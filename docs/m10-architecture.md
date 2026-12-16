@@ -1411,3 +1411,7 @@ Preserve guarded trees and split on disjoint feasible selector domains. Use stag
 ### QUAL-234 | Element and record solve order
 
 Check a graph of concrete declaration/index/member dependencies for cycles. Sample the selector before its supported array branch so the number of solutions below it does not bias mode probability.
+
+### QUAL-235 | Sparse string tuples and aggregate arrays
+
+Carry string axes and full component selections through the packed graph. Terminate nonzero-byte string components with NUL for prefix order. Bind fixed array views and retain record layout eligibility. Share one pending object map across enabled same-type handle sequences.

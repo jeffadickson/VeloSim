@@ -1407,3 +1407,7 @@ b20261e and 108b80f. Fresh cs331full 151/165 in 514 s, 14 failures, 1 gains, zer
 ### QUAL-234 | Element and record solve order
 
 b4c3c1f and 76ce3cd. Fresh cs335full 155/165 in 515 s, 10 failures, 1 gains, zero losses. See verification/m10/csharp-element-order.json. Of those, 151 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 5/5 guards.
+
+### QUAL-235 | Sparse string tuples and aggregate arrays
+
+031741c and bac7ef7. Fresh cs336full 156/165 in 506 s, 9 failures, 1 gains, zero losses. See verification/m10/csharp-aggregate-arrays.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 18/18 guards.

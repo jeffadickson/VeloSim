@@ -1455,3 +1455,7 @@ Implication arms and conditional soft cancellation were rejected, including chil
 ### QUAL-234 | Element and record solve order
 
 Solve-before endpoints lost constant coordinates, iterator and member identity. A first preview also encoded coordinates as unsigned where the reader required signed INT.
+
+### QUAL-235 | Sparse string tuples and aggregate arrays
+
+Multidimensional maps and class-local record declarations lost shape. Wide unsigned fields required an active nonzero predicate. Array draws could not share a handle transaction. Early default expansion also initialized only the low record member.
