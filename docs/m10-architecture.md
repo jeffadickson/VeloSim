@@ -1291,3 +1291,7 @@ Resolve both arguments in caller scope, bind metadata in the defining scope and 
 ### QUAL-204 | Positive lint-only contracts and empty scope draws
 
 Accept the pinned positive lint contract only, run C# elaboration and generation and syntax-check the model without publishing an executable. A separate empty-tuple marker requires zero arguments, no prefix and no predicates.
+
+### QUAL-205 | Validation-only instance randomization
+
+Keep the null marker distinct from integer zero. Dispatch the validator virtually on the current instance, call the pre hook before checking derived and inherited predicates and the post hook only after success. Invalidate a small unsigned cyclic candidate bag when its live floor changes.

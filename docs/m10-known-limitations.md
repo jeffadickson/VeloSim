@@ -898,3 +898,7 @@ One int-default type and one positive int width up to 64. Matching caller captur
 ### QUAL-204 | Positive lint-only contracts and empty scope draws
 
 Positive lint does not exercise the simulator. The two supplemental runs are separate. Unsupported expected diagnostics and custom harnesses remain rejected.
+
+### QUAL-205 | Validation-only instance randomization
+
+Validation covers matching integral member comparisons without inline constraints. Live cyclic lower bounds require unsigned matching widths through 16 bits. No general aggregate validation or four-state qualification.

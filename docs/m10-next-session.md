@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-205 | C# only
+
+Pair 00d9add and 79acf40. Fresh cs306full 110/165 in 359 s, 55 failures, 1 gains, zero losses. See verification/m10/csharp-statecheck.json. Of those, 108 ran simulations and 2 were positive lint only. Separate replays reached 50/50 guards. Follow QUAL-168, QUAL-177/178 and QUAL-205. Next Implement explicit all-different groups on selected fixed array elements independently of weighted ordering. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-204 | C# only
 
 Pair 126d4ec and e7cf753. Fresh cs305full 109/165 in 346 s, 56 failures, 2 gains, zero losses. See verification/m10/csharp-lint.json. Of those passes, 107 ran simulations and 2 were positive lint only. Separate simulations reached 2/2 guards in the lint models. Follow QUAL-168, QUAL-177/178 and QUAL-204. Next Add state-only validation of declared class predicates for randomize(null), without advancing cyclic state, including hooks and mixed-width behavior. Full 2,238 gate outstanding. No other frontend campaigns.

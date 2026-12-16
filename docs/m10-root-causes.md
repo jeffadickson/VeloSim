@@ -1335,3 +1335,7 @@ Separated parameter lists include commas. After binding both parameters, explici
 ### QUAL-204 | Positive lint-only contracts and empty scope draws
 
 The two original lint drivers disable both harness components. The adapter treated these as a custom host. One source also exposed an unresolved empty std::randomize call.
+
+### QUAL-205 | Validation-only instance randomization
+
+Inclusive member comparisons failed elaboration. Constant lowering could not identify null activation and the reader lacked validation of unchanged longint fields.

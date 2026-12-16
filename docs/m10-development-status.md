@@ -1287,3 +1287,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-204 | Positive lint-only contracts and empty scope draws
 
 126d4ec and e7cf753. Fresh cs305full 109/165 in 346 s, 56 failures, 2 gains, zero losses. See verification/m10/csharp-lint.json. Of those passes, 107 ran simulations and 2 were positive lint only. Separate simulations reached 2/2 guards in the lint models.
+
+### QUAL-205 | Validation-only instance randomization
+
+00d9add and 79acf40. Fresh cs306full 110/165 in 359 s, 55 failures, 1 gains, zero losses. See verification/m10/csharp-statecheck.json. Of those, 108 ran simulations and 2 were positive lint only. Separate replays reached 50/50 guards.
