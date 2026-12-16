@@ -2501,3 +2501,11 @@ TITLE: Detect explicit failure guards during diagnostic replay
 STATEMENT: >>>
 The replay observer shall identify generated fatal task reports and FAIL-prefixed displays in addition to stop reports, retain unknown guard associations and reject unrelated strings. Trace velosim_reach.py to test_failure_guards in velosim_contracts.py and the QUAL-197 sysfunc replay in csharp-bits.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-198
+STATUS: Draft
+TITLE: Process-local random state and copy behavior
+STATEMENT: >>>
+For a C# design with process handles and immediate two-state initial blocks, share identity within one block and its synchronous calls. Keep peer handles distinct. Seed, save and restore the active engine across draws and object construction. A shallow copy shall preserve values without invoking the constructor. Reject unsupported suspended and inactive contexts. Trace cpp_codegen.cpp, cpp_codegen_random.inc and ProcessRngScope to csharp_process.sv, csharp_proctimed.sv and csharp_procfinal.sv through compiler_csharp_packed and verification/m10/csharp-process.json.
+<<<

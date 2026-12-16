@@ -1184,7 +1184,22 @@ inline DistStatus draw_dist(std::mt19937_64& rng, std::initializer_list<DistItem
     return DistStatus::selected;
 }
 
-inline std::mt19937_64& sv_rng() { static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL); return rng; }
+// Immediate SV initial blocks bind a process engine for the duration of
+// the call tree. Restore the previous model on exceptions and nested eval.
+inline thread_local std::mt19937_64* active_process_rng = nullptr;
+class ProcessRngScope {
+    std::mt19937_64* previous_;
+public:
+    explicit ProcessRngScope(std::mt19937_64& engine) noexcept
+        : previous_(active_process_rng) { active_process_rng = &engine; }
+    ProcessRngScope(const ProcessRngScope&) = delete;
+    ProcessRngScope& operator=(const ProcessRngScope&) = delete;
+    ~ProcessRngScope() { active_process_rng = previous_; }
+};
+inline std::mt19937_64& sv_rng() {
+    static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL);
+    return active_process_rng ? *active_process_rng : rng;
+}
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
 inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {

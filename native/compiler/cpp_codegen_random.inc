@@ -1877,7 +1877,12 @@
                 return "0ULL";
             }
         }
-        if (!prepare_random(cls, call)) return "0ULL";
+        if (cls==process_type_) {
+            if (name!="get_randstate" && name!="set_randstate" && name!="srandom") {
+                unsupported(call,"unsupported process method");
+                return "0ULL";
+            }
+        } else if (!prepare_random(cls, call)) return "0ULL";
         if (!args.empty() && name=="randomize" && !ref1(call,"With"))
             return activation_call(call,cls,receiver);
         if (args.size()==1 && name=="randomize" && ref1(call,"With"))
@@ -2000,7 +2005,12 @@
         std::string code;
         // Save and restore use the standard engine stream format within
         // one toolchain. Parse into a temporary before replacing live state.
-        if (!c->base) code = R"CPP(    std::mt19937_64 _rng{_g_top->_object_seeds()};
+        // Object construction advances the owning process. A process
+        // itself must draw from the model seed source to avoid recursion.
+        if (!c->base && process_type_ && c!=process_type_)
+            code="    std::mt19937_64 _rng{vsim_rt::sv_rand()};";
+        else if (!c->base) code="    std::mt19937_64 _rng{_g_top->_object_seeds()};";
+        if (!c->base) code += R"CPP(
     std::string _save_random() const {
       std::ostringstream out;
       out.imbue(std::locale::classic());

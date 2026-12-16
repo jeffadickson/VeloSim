@@ -374,6 +374,8 @@ protected:
     std::unordered_map<std::string, Fn*> pkg_fns_;
     Cls* cur_cls_ = nullptr;
     bool any_oop_ = false;
+    Cls* process_type_ = nullptr;
+    Node* process_site_ = nullptr;
     bool str_ret_raw_ = false;
     bool any_container_ = false;
     std::unordered_map<const Node*, std::unordered_map<std::string, Ref>> scope_names_;
@@ -711,6 +713,11 @@ protected:
             classes_.push_back(std::move(c));
             cls_by_node_[cd] = p;
             cls_by_name_[p->sv_name] = p;
+            for (auto* tag:lst(cd,"Attributes"))
+                if (tag->name()=="vfe.process.1" && tag->get_field_string("VpiValue")=="1") {
+                    process_type_=p;
+                    random_classes_.insert(p);
+                }
         }
         // Pass 2: link base classes
         for (auto& c : classes_) {
@@ -2313,6 +2320,7 @@ protected:
 
     Cls* infer_cls(Node* n) {
         if (!n) return nullptr;
+        if (n->object_type()==OT::SysFuncCall && n->name()=="vfe.process.self") return process_type_;
         switch (n->object_type()) {
             case OT::Operation: {
                 if (n->get_field_int("VpiOpType") == V::VpiCastOp)
@@ -2870,6 +2878,12 @@ protected:
 
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
         if (!n || is_null_node(n)) return "nullptr";
+        if (n->object_type()==OT::SysFuncCall && n->name()=="vfe.process.self") {
+            if (!process_type_ || (expected_cls && expected_cls!=process_type_) || !lst(n,"Tf_call_args").empty())
+                unsupported(n,"invalid process handle");
+            process_site_=n;
+            return "_g_top->_process_self(\""+cstr(n->file)+"\","+std::to_string(n->line_no)+")";
+        }
         switch (n->object_type()) {
             case OT::Operation: {
                 const auto op = n->get_field_int("VpiOpType");
@@ -2943,6 +2957,10 @@ protected:
             case OT::FuncCall: {
                 std::string fn = n->name();
                 auto args = lst(n, "Tf_call_args");
+                if (process_type_ && expected_cls==process_type_ && (fn=="new" || fn=="__copy_new__")) {
+                    unsupported(n,"cannot construct a process handle");
+                    return "nullptr";
+                }
                 if (fn == "new") return construct_class(n, expected_cls, expected_cls);
                 if (fn == "__copy_new__" && !args.empty()) {
                     Cls* source = infer_cls(args[0]);
@@ -5013,7 +5031,15 @@ protected:
                         unsupported(n, "$cast requires a destination and a source");
                         return "0ULL";
                     }
-                    if (fnm == "$random" || fnm == "$urandom") return "(vsim_rt::sv_rand() & 0xffffffffULL)";
+                    // A supplied seed resets the caller's engine before the
+                    // draw. Evaluate its expression exactly once.
+                    if (fnm=="$urandom") {
+                        if (args.size()>1) unsupported(n,"$urandom takes at most one seed");
+                        const std::string draw="(vsim_rt::sv_rand() & 0xffffffffULL)";
+                        if (args.empty()) return draw;
+                        return "(vsim_rt::sv_srandom(static_cast<uint32_t>("+gen(args[0],32,false)+")), "+draw+")";
+                    }
+                    if (fnm=="$random") return "(vsim_rt::sv_rand() & 0xffffffffULL)";
                     if (fnm == "$urandom_range") {
                         if (args.empty()) return "(vsim_rt::sv_rand() & 0xffffffffULL)";
                         SW a0 = self(args[0]);
@@ -8441,7 +8467,13 @@ protected:
     std::string initial_code() const {
         std::string code = "    try {\n";
         for (const auto& it : items_)
-            if (it->k == IK::Initial) code += "    {\n" + it->code + "    }\n";
+            if (it->k == IK::Initial) {
+                code += "    {\n";
+                // A task or constructor called by this initial shares its engine.
+                if (process_type_) code+="      _current=std::make_shared<"+process_type_->cpp+">();\n"
+                                          "      vsim_rt::ProcessRngScope _bind(_current->_rng);\n";
+                code += it->code + "    }\n";
+            }
         return code + "    } catch (const ModelExit&) {}\n";
     }
 
@@ -9104,6 +9136,19 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             }
         }
         o += "\n";
+        if (process_type_) {
+            if (process_site_ && (has_delay_ || wait_processes_ || opts_.threads!=1 || opts_.four_state))
+                unsupported(process_site_,"PROCESS_CONTEXT: expected immediate two-state initial blocks");
+            // A previous initial's handle may still exist after its
+            // activation unwinds. Never return it to a different caller.
+            o += "  std::shared_ptr<"+process_type_->cpp+"> _current;\n"
+                 "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
+                 "    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
+                 "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
+                 "      _record_task(true,true);\n"
+                 "    }\n"
+                 "    return _current;\n  }\n";
+        }
         o += "  // ---- ports ----\n";
         for (Sig* p : top_ports_) {
             if (p->vkind == 2 || p->vkind == 3) o += "  " + sig_cpp_type(p) + " " + p->cpp + ";\n";
