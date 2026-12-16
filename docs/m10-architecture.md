@@ -1435,3 +1435,7 @@ Apply deterministic keyed symbol projection during packed serialization in C#. R
 ### QUAL-240 | Wildcard state and binary64 checks
 
 Keep wildcard keys unsigned at their expression width. A typed declaration alone can supply a cursor. In check-only activation no member is active, so evaluate supported receiver constraints without recursively activating handles or redrawing containers. Reuse binary64 storage and per-object random state. Reject nonfinite proposals and keep numeric comparisons separate from bit reinterpretation.
+
+### QUAL-241 | Ragged dynamic sizes and live signed state
+
+The selected row is an explicit argument to vfe.array.row_size. Intersect bounds per subscript, check the actual frozen or staged row, then publish containers after the graph solve. Retain vfe.field_order.3 state by declaration and add in 32-bit unsigned arithmetic before signed extension for strict comparisons. Permit null self edges and diagnose active allocated recursion.

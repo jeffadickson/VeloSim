@@ -1479,3 +1479,7 @@ The driver requested identifier protection. The adapter refused it because ordin
 ### QUAL-240 | Wildcard state and binary64 checks
 
 Wildcard keys lacked a domain and constant indexing erased high bits. Check-only activation excluded arrays and handles. Illegal real-key testing revealed that real storage was a single bit and real literals became zero, invalidating two historical passes in every checked QUAL-178 through QUAL-239 report. See QUAL-240 for exclusions and independent numeric replay.
+
+### QUAL-241 | Ragged dynamic sizes and live signed state
+
+The C# constraint matcher accepted only a bare size receiver and could not preserve a state offset. The code generator rejected nested rows and typed maps in the cross-object solver. The t_randomize_method_types_unsup source now completes both calls in supplemental execution. The driver still demands an incompatible negative golden. Seven driver contracts remain open.

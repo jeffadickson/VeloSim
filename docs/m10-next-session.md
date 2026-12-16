@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-241 | C# only
+
+Pair e65609d and a7cc308. Fresh cs342full 158/165 in 501 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-row-state.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The original t_randomize_method_types_unsup source returned success twice in supplemental execution. Its error golden stays unresolved. The row oracle checked 17,920 combinations and the nested oracle observed all 281 legal tuples in 16,384 draws. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-241. Next Audit the remaining unverified passing randomization examples with independent checks of storage and bindings. Investigate unallocated versus live recursive graph edges and state-dependent bounds across object aliases. Preserve the seven unresolved upstream contracts and the original seed. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-240 | C# only
 
 Pair 5efee45 and 700c165. Fresh cs341cfull 158/165 in 504 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-wildcard-state.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Corrected two historical false positives in t_math_real_random and t_randomize_real. The original t_randomize_null_unsup source now builds, with six observed check-only calls in supplemental execution. Its incompatible driver contract stays open along with the other six cases. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-240. Next investigate ragged dynamic-array row bounds, state-dependent predicates and cross-object comparisons in t_randomize_method_types_unsup. Preserve the negative goldens and all seven open driver contracts. Continue auditing baseline passes for missing predicates. Full 2,238 gate outstanding. No other frontend campaigns.

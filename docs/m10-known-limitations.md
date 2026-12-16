@@ -1042,3 +1042,7 @@ Qualified on scalar class probes and the original protected UNSATCONSTR driver. 
 ### QUAL-240 | Wildcard state and binary64 checks
 
 Two-state C# only. Limited to one-dimensional int wildcard members, at most 64 significant key bits and no wildcard random draws or traversal. Check-only receiver predicates remain restricted. Binary64 draws are unconstrained independent instance fields only. No binary32, numeric interval distribution or general real constraints. No claim of IEEE compliance.
+
+### QUAL-241 | Ragged dynamic sizes and live signed state
+
+C# two-state path only. Two dynamic dimensions, constant nonnegative row indices, bounded literal sizes and one strict signed int comparison against state plus a decimal int per state block. Joint draws require independent sequences. Active allocated recursive graph edges are unsupported. No large-domain uniformity or IEEE compliance claim.
