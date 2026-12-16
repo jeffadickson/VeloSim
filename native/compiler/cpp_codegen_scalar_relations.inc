@@ -1,7 +1,10 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain };
+    enum class ScalarRelation { none, bits, guarded, power, chain, members };
     static ScalarRelation scalar_relation(Cls* type) {
+        for (auto* f:type->fields)
+            for (auto* tag:lst(f->node,"Attributes"))
+                if (tag->name()=="vfe.scalar_layout.1") return ScalarRelation::members;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
                 if (tag->name()=="vfe.solve_chain.1") return ScalarRelation::chain;
@@ -119,6 +122,150 @@
                "        if (!("+fits+") || (_pinned(_sel) && _value!="+literal+")) return false;\n"+
                publish+"        "+var+"=static_cast<"+stype(target->w)+">(_value);\n"
                "        return true;\n      }\n      return false;\n";
+    }
+
+    // One aggregate has one backing value. Randomize a private copy,
+    // respecting unpacked member qualifiers, then publish exactly once.
+    // A packed union's views must never be drawn independently.
+    std::string member_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* at,const std::string& reason) {
+            unsupported(at,"RAND_MEMBER_DOMAIN: "+reason);
+            return std::string{};
+        };
+        if (type->base || !type->arr_fields.empty() || type->fields.size()!=1 ||
+            lst(type->node,"Variables").size()!=1) return reject(call,"expected a single aggregate");
+        for (auto& cls:classes_)
+            if (cls.get()!=type && class_assignable(cls.get(),type)) return reject(call,"polymorphic class");
+        auto* f=type->fields.front();
+        auto* ts=unwrap_ts(ref1(f->node,"Typespec"));
+        if (!ts || f->static_prop || f->vkind || !f->w || ts_width(ts)!=f->w ||
+            f->node->get_field_int("VpiRandType")!=2 || !f->node->get_field_bool("VpiIsRandomized") ||
+            f->node->get_field_bool("VpiConstantVariable")) return reject(call,"invalid random storage");
+        const bool packed=ts->get_field_bool("VpiPacked");
+        const bool overlay=ts->object_type()==OT::UnionTypespec;
+        if (overlay ? !packed || ts->get_field_bool("VpiTagged") || f->node->object_type()!=OT::UnionVar :
+            ts->object_type()!=OT::StructTypespec || f->node->object_type()!=OT::StructVar)
+            return reject(call,"expected struct or untagged packed union");
+        auto enabled="_rand_enabled_"+f->cpp;
+        std::string code="      auto _pending="+f->cpp+";\n";
+        auto put=[&](unsigned lo,unsigned w,const std::string& value) {
+            auto shift=std::to_string(lo);
+            if (f->w>64)
+                return "_pending=_pending.put_bits("+shift+","+std::to_string(w)+","+value+");";
+            auto mask=lit(maskv(w)<<lo);
+            return "_pending=static_cast<"+stype(f->w)+">((static_cast<uint64_t>(_pending) & ~"+mask+
+                   ") | ((static_cast<uint64_t>("+value+") << "+shift+") & "+mask+"));";
+        };
+        auto draw=[&](unsigned lo,unsigned width) {
+            for (unsigned i=0;i<width;i+=64)
+                code+="      if ("+enabled+") "+put(lo+i,std::min(64u,width-i),"_rng()")+"\n";
+        };
+        std::vector<std::pair<unsigned,unsigned>> writable;
+        if (packed) writable.emplace_back(0,f->w);
+        auto members=lst(ts,"Members");
+        std::set<std::string> names;
+        unsigned high=f->w;
+        for (auto* member:members) {
+            if (!member || !names.emplace(member->name()).second) return reject(call,"invalid member list");
+            auto* spec=unwrap_ts(ref1(member,"Typespec"));
+            auto w=ts_width(spec);
+            if (!spec || w<1 || w>high || (overlay && w!=high) ||
+                (spec->object_type()!=OT::BitTypespec && spec->object_type()!=OT::LogicTypespec &&
+                 spec->object_type()!=OT::IntTypespec && !(packed && spec->get_field_bool("VpiPacked") &&
+                 (spec->object_type()==OT::StructTypespec || spec->object_type()==OT::UnionTypespec))))
+                return reject(member,"unsupported member layout");
+            if (!overlay) high-=static_cast<unsigned>(w);
+            if (!packed && member->get_field_bool("VpiRandType")) writable.emplace_back(high,high+static_cast<unsigned>(w));
+        }
+        if (members.empty() || (!overlay && high)) return reject(call,"incomplete member layout");
+        std::vector<std::pair<unsigned,unsigned>> assigned;
+        auto literal=[this](Node* node)->std::optional<uint64_t> {
+            if (!node || node->object_type()!=OT::Constant) return {};
+            const auto k=parse_const(node);
+            if (!k.ok || !k.w || k.w>32 || k.fill || (!k.b4.empty() && k.b4[0]) ||
+                (k.sgn && (k.v() & (1ULL<<(k.w-1))))) return {};
+            return k.v();
+        };
+        for (auto* block:lst(type->node,"Constraints")) {
+            auto tags=lst(block,"Attributes");
+            if (tags.size()!=1 || tags[0]->name()!="vfe.member_domains.1" ||
+                !block->get_field_bool("VpiIsConstraintEnabled") || lst(block,"Constraint_items").empty())
+                return reject(block,"unsupported companion block");
+            for (auto* op:lst(block,"Constraint_items")) {
+                if (!op || op->object_type()!=OT::Operation) return reject(block,"missing predicate");
+                auto args=lst(op,"Operands");
+                auto kind=op->get_field_int("VpiOpType");
+                if (args.size()<2 || !args[0] || args[0]->object_type()!=OT::HierPath ||
+                    (kind!=V::VpiInsideOp && (kind!=V::VpiEqOp || args.size()!=2)))
+                    return reject(op,"expected membership or equality");
+                auto path=lst(args[0],"Path_elems");
+                unsigned lo=0,w=0;
+                bool sign=false;
+                if (path.size()!=2 || !path[0] || !path[1] || path[0]->object_type()!=OT::RefObj ||
+                    path[0]->name()!=f->sv_name || ref1(path[0],"Actual_group")!=f->node ||
+                    !struct_slice(ts,path.subspan(1),lo,w,sign) || !w || lo+w>f->w)
+                    return reject(op,"unresolved member path");
+                auto it=std::find_if(members.begin(),members.end(),[&](auto* a){return a->name()==path[1]->name();});
+                if (it==members.end()) return reject(op,"missing member");
+                auto* m=*it;
+                if (path[1]->object_type()==OT::PartSelect) {
+                    auto* spec=unwrap_ts(ref1(m,"Typespec"));
+                    auto ranges=lst(spec,"Ranges");
+                    auto left=literal(ref1(path[1],"Left_range")),right=literal(ref1(path[1],"Right_range"));
+                    if (!left || !right || *right>*left || *left>=w || ranges.size()!=1 ||
+                        !path[1]->get_field_bool("VpiConstantSelect") ||
+                        literal(ref1(ranges.front(),"Left_expr"))!=w-1 || literal(ref1(ranges.front(),"Right_expr"))!=0)
+                        return reject(op,"expected descending zero-based member slice");
+                    lo+=static_cast<unsigned>(*right);
+                    w=static_cast<unsigned>(*left-*right+1);
+                    sign=false;
+                } else if (path[1]->object_type()!=OT::RefObj) return reject(op,"invalid member reference");
+                if (w>64) return reject(op,"member wider than 64 bits");
+                for (auto [a,b]:assigned) if (a<lo+w && lo<b) return reject(op,"overlapping member constraints");
+                assigned.emplace_back(lo,lo+w);
+                std::string test,pick;
+                const auto max=maskv(w-sign);
+                if (args.size()==2 && args[1] && args[1]->object_type()==OT::Range && kind==V::VpiInsideOp) {
+                    auto l=literal(ref1(args[1],"Left_expr")),h=literal(ref1(args[1],"Right_expr"));
+                    if (!l || !h || *l>*h || *h>max) return reject(op,"unrepresentable interval");
+                    test="_value>="+lit(*l)+" && _value<="+lit(*h);
+                    pick="std::uniform_int_distribution<uint64_t>("+lit(*l)+","+lit(*h)+")(_rng)";
+                } else {
+                    std::set<uint64_t> items;
+                    for (auto* arg:args.subspan(1)) {
+                        auto k=literal(arg);
+                        if (!k || *k>max) return reject(op,"unrepresentable member set");
+                        items.insert(*k);
+                    }
+                    std::string values;
+                    for (auto k:items) {
+                        if (!test.empty()) { test+=" || "; values+=","; }
+                        test+="_value=="+lit(k);
+                        values+=lit(k);
+                    }
+                    pick=items.size()==1 ? values : "std::array<uint64_t,"+std::to_string(items.size())+">{"+
+                        values+"}[std::uniform_int_distribution<unsigned>(0,"+std::to_string(items.size()-1)+")(_rng)]";
+                }
+                code+="      {\n";
+                if (packed || m->get_field_bool("VpiRandType"))
+                    code+="        if ("+enabled+") "+put(lo,w,pick)+"\n";
+                code+="        const auto _value="+slice_read("_pending",f->w,std::to_string(lo),w)+";\n"
+                      "        if (!("+test+")) return false;\n      }\n";
+            }
+        }
+        // Fill only unconstrained bits. A rejected state predicate or
+        // a fully pinned member must not consume a second full-width draw.
+        std::sort(assigned.begin(),assigned.end());
+        for (auto [start,end]:writable) {
+            for (auto [a,b]:assigned) {
+                if (b<=start) continue;
+                if (a>=end) break;
+                if (a>start) draw(start,a-start);
+                start=b;
+            }
+            if (start<end) draw(start,end-start);
+        }
+        return code+"      if ("+enabled+") "+f->cpp+"=_pending;\n      return true;\n";
     }
 
     // Give earlier solve variables the high bits of a finite rank. A

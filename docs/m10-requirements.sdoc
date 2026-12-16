@@ -2645,3 +2645,11 @@ TITLE: Sample feasible values in explicit solve order
 STATEMENT: >>>
 On the two-state C# path for a totally ordered unsigned bit domain of at most 16 combined bits, each feasible next field value shall have equal probability given the prior selections, regardless of the number of suffixes. Honor frozen values, reject cycles and preserve every field if no solution exists. Trace INTERVAL-058 and cpp_codegen_scalar_relations.inc to csharp_chain.sv, csharp_badchain.sv, csharp_chain_oracle.cpp and verification/m10/csharp-chain.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-216
+STATUS: Draft
+TITLE: Draw disjoint member domains on shared aggregate storage
+STATEMENT: >>>
+For a single supported aggregate on the C# two-state path, honor disjoint literal equalities, membership sets and ranges. Preserve unpacked non-rand fields, disabled values and union aliasing. Sample unconstrained bits, deduplicate set entries and never publish partial updates. Diagnose unsupported overlapping predicates. Trace INTERVAL-059 and cpp_codegen_scalar_relations.inc to csharp_members.sv, csharp_badmembers.sv and verification/m10/csharp-members.json.
+<<<

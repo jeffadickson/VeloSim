@@ -1643,6 +1643,7 @@
             }
             if (scalar_draws_.contains(type)) return true;
             auto result=relation==ScalarRelation::guarded ? guarded_draw(type,call) :
+                        relation==ScalarRelation::members ? member_draw(type,call) :
                         relation==ScalarRelation::chain ? chain_draw(type,call) :
                         relation==ScalarRelation::power ? power_draw(type,call) : bit_draw(type,call);
             if (result.empty()) return false;

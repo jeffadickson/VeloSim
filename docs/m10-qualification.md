@@ -3308,3 +3308,26 @@ Follow QUAL-168 and QUAL-177/178 with INTERVAL-058 Release CLI. Require a unique
 csharp_chain.sv checks equal first-stage probabilities with one, two and four legal continuations (6144 draws, seed 316001), a three-variable order with four legal triples (4096 draws, seed 316002), and frozen fields. Replacing the first-witness break with continue weighted the choices by suffix count and tripped line 37. csharp_chain_oracle.cpp enumerates 64 initial triples times 8 enable masks against the four legal solutions (seed 316003, 200 feasible and 312 infeasible). csharp_badchain.sv rejects a cyclic order at 13:10 with RAND_SOLVE_CHAIN, exit 4 and no header. LLVM 19.1.1 generator coverage in cpp_codegen_scalar_relations.inc was 94.07% line / 60.18% branch on 128 nonempty cs314full graphs, two development previews and two directed cases.
 
 compiler_csharp_packed passed 1/1 in 357.65 s. Instrumented replay of t_constraint_solve_before reached all 13 guards with matching output. The three conditional arms were exercised 6, 1 and 13 times. No supplemental pass credit.
+
+## QUAL-216 | Struct and union storage
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-059 Release CLI. The member solver shares the existing struct_slice offset calculation. A 72-bit unpacked struct exercises cross-word storage and an immutable member. One backing value for the packed union preserves all aliases. Constrain the interior nibble of a 16-bit word and check free bits both above and below it. Draw only uncovered writable spans, deduplicate explicit sets and validate before committing.
+
+csharp_members.sv ran 4096 draws, seeds 317001 and 317002. Replacing the second possible key with the first in the model header tripped line 46. An unsatisfied frozen member must preserve two other fields. csharp_badmembers.sv rejects overlapping views at 5:29 with RAND_MEMBER_DOMAIN, exit 4 and no header. This is an unsupported intersection, not a proof of unsatisfiability. LLVM 19.1.1 generator coverage in cpp_codegen_scalar_relations.inc was 93.84% line / 61.74% branch on 129 nonempty cs315full graphs, three previews and two directed inputs.
+
+compiler_csharp_packed passed 1/1 in 414.54 s. Separate matching replays of t_constraint_struct and t_randomize_union reached all 13 guards ten times each. The independent check below found 10 distinct values in each of six sections and all 60 output rows consistent.
+
+The original union driver prints values rather than comparing every alias. For a supplemental check set `log` to its vlt_sim.log in a verified run directory and run the following. It requires ten rows per section, binary widths, agreement across views and variation. This is a finite consistency check.
+
+```sh
+test -d "$(dirname "$log")" && test -f "$log" &&
+awk '/^--- Test /{t++; next} /^(SimpleUnion|StructInUnion|UnionInUnion) /{
+  gsub(/,/,""); n[t]++;
+  if(t<=2){v=$4; good=("x"$4=="x"$6 && length(v)==32)}
+  else if(t<=4){v=$8;good=("x"$4 $6=="x"$8 && length(v)==12)}
+  else if(t==5){v=$4;good=("x"$4=="x"$6 $8 && length(v)==12)}
+  else {v=$4;good=("x"$4=="x"$6 && "x"$4=="x"$8 && length(v)==12)}
+  if(!good || v !~ /^[01]+$/){print "bad",NR;bad++}
+  if(!seen[t,v]++)diff[t]++
+} END{for(i=1;i<=6;i++){print i,n[i],diff[i];if(n[i]!=10 || diff[i]<2)bad++}if(bad || t!=6)exit 1}' "$log"
+```
