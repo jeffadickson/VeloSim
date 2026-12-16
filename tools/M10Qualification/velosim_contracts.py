@@ -96,6 +96,42 @@ class Contracts(unittest.TestCase):
         self.test.compile(v_flags2=["+define+LABEL=--protect-ids"])
         self.assertTrue(self.test.binary)
 
+    def test_csharp_protection_is_scoped_to_elaboration(self):
+        # The upstream worker runs one driver in its own process. The opaque
+        # key may reach the managed export only, including on a failed build.
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet.exe",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader",
+                   VFE_PROTECT_KEY="previous", WSLENV="OLD")
+        flags = ["--protect-ids", "--protect-key example-token"]
+        def observe(**kw):
+            if self.test.phase == "elaborate":
+                self.assertIn("--protect-ids", kw["cmd"][0])
+                self.assertEqual(backend.os.environ["VFE_PROTECT_KEY"], "example-token")
+                self.assertIn("VFE_PROTECT_KEY", backend.os.environ["WSLENV"].split(":"))
+            else:
+                self.assertEqual(backend.os.environ["VFE_PROTECT_KEY"], "previous")
+            self.assertNotIn("example-token", str(kw))
+            self.test.velosim_status = self.test.rc
+
+        with patch.dict(backend.os.environ, env), patch.object(
+                backend.subprocess, "check_output", side_effect=lambda cmd, **kw: "host:" + cmd[-1]), patch.object(
+                self.test, "run", side_effect=observe):
+            self.test.compile(verilator_flags2=flags)
+            self.assertTrue(self.test.binary)
+            self.assertEqual(len(self.test.events), 3)
+            self.test.rc = 1
+            with self.assertRaisesRegex(RuntimeError, "Unexpected elaborate status"):
+                self.test.compile(verilator_flags2=flags)
+            self.assertIsNone(self.test.binary)
+            self.assertEqual(backend.os.environ["VFE_PROTECT_KEY"], "previous")
+            self.assertEqual(backend.os.environ["WSLENV"], "OLD")
+            self.assertNotIn("example-token", json.dumps(self.test.events))
+            for malformed in (flags[:1], flags[1:], flags + flags, flags + ["--protect-lib x"],
+                              ["--protect-ids", "--protect-key ''"], ["--protect-ids", "--protect-key --binary"]):
+                with self.assertRaisesRegex(RuntimeError, "identifier protection"):
+                    self.test.compile(verilator_flags2=malformed)
+                self.assertEqual(len(self.test.events), 4)
+
     def test_busy_host_timeouts(self):
         # Check both the enforced shell deadline and the recorded evidence.
         log = self.root / "simulation.log"

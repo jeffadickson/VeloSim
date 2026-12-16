@@ -3531,3 +3531,31 @@ Follow QUAL-168, QUAL-177/178 with the same first-run 165 IDs and 300/900 second
 The original t_constraint_struct_complex replay matched output with 122 visits across 38 of 40 guards. The allocation at line 199 is inside the foreach at 198 on an initially empty dynamic array. Lines 320 and 321 therefore have zero original visits. In a disposable copy of generated Vt.h with SHA-256 3a65575326d3f41b78e197c62747a43182e4c9a37123c147590241ec3550f799, duplicate allocation lines 1197–1200 after line 1190. Rebuild via the same upstream_host.cpp and four host defines, adding LLVM profiling at -O0. The output matched and the two checks ran nine and three times respectively. A preliminary mutation using the old offsets landed in an uncalled print routine and survived. In the populated copy, insert f_s_dyn_arr_arr[0][0]=0 or f_s_dyn_arr_a[0]=0 separately at the start of the second m_self_test (after line 1592). Both mutants exited 1 at the corresponding source lines 320 and 321. The upstream header hash was unchanged. Supplemental executions earn no extra passes.
 
 Release build339 and pinned339 passed compiler_csharp_packed 1/1 in 544.64 s. See verification/m10/csharp-record-columns.json for phase results and independent comparisons.
+
+## QUAL-239 | Protected identifiers and conflict reporting
+
+The original protected driver was unsupported in cs339full. The new adapter test failed before the change. Forward only the complete keyed pair from the pinned C# channel via the worker's scoped environment. Restore it on success or failure. Keep the existing rejection for partial options, other channels and protected libraries. C# INTERVAL-081 applies the projection at packed serialization. Generated warnings still come from the solver's actual conflicting locations. The reader omits raw predicate text on the explicit redaction marker. Ordinary warnings still include it.
+
+Use the same two-state 165 IDs as QUAL-178, flags and isolation as QUAL-238. For adapter checks, in a fresh pinned test_regress install velosim_backend.py and velosim_results.py per QUAL-168. Run PYTHONPATH="$PWD" python3 -B "$tools/velosim_contracts.py" from there with the campaign-specific VELOSIM_CSHARP_* variables unset and tools pointing to tools/M10Qualification. Omitting PYTHONPATH prevented two driver imports. Leaking campaign overrides into fixture defaults broke eight stub assumptions. With the prescribed isolated environment all 36 passed, also under Coverage.py 7.17.0 run --timid --branch (243/262 statements and 134/144 branches of velosim_backend.py).
+
+The protected driver's original log and upstream golden shared SHA-256 43530c9435278c5002f962add77921eb73b31c4bd895854685e03b8ccdd5c82a. The replay reached its sole failure guard once. Inspection of the deserialized graph found 148 nodes with one nonempty source identifier PSTByA and five redacted predicate sites. The ten warning locations were lines 11 and 12 twice each, 16 four times, 26 and 27 once each. The fixture key was absent from the event ledger and checked logs. The generated header and split startup fragment contained none of the inspected user class, constraint or method names. Caller-selected filenames still identify the test. Literal program messages are deliberately preserved. Treat identifiers as obfuscated, without any guarantee of secrecy.
+
+Replay upstream_host.cpp on a separate copy with clang++-19 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fprofile-instr-generate -fcoverage-mapping and the four recorded host defines. No sanitizer finding. The quiet plusarg removed just the ten lines. Appending the enabling plusarg restored the exact output. Altering only the projected warning symbol produced ten mismatches despite normal exit. LLVM 19.1.1 measured 60.26/35.96 percent line/branch on generated Vt.h and 93.49/66.70 on cpp_codegen_random.inc in the separate reader replay over 158 nonempty cs339full graphs and two protected probes. One invalid handle ordering returned 4 as expected.
+
+### Seven unresolved contracts
+
+Run the exact sources separately through Slang 12.2.0+1130e4d42 and the same pinned CLI and reader, then clang++-19 -std=c++20 -fsyntax-only with csharp_host.cpp where generated. See supplementalChecks in the JSON for actual exit codes. These probes never earn driver credit.
+
+| Driver | Evidence and disposition |
+| --- | --- |
+| t_constraint_global_cls_arr | Raw Foo handle ordered against an integer at 32. Slang and VeloSim reject it. See QUAL-237. |
+| t_constraint_operators | Stops at 105 on this draw. The source checks an uncast quotient against a differently typed constraint. See QUAL-236 and the independent cast probe. Keep the seed. |
+| t_randsequence_svtests | The non-VERILATOR path duplicates add and refers to undeclared sub_a and sub_b. Slang rejects it too. |
+| t_randomize_inline_var_ctl_unsup_1 | Slang rejects a non-property expression. Reader returns RAND_ACTIVATION. |
+| t_randomize_inline_var_ctl_unsup_2 | Slang accepted. Managed elaboration, generation and C++ syntax passed. The generated code invokes the static factory and selected activation. |
+| t_randomize_method_types_unsup | Slang accepted. C# rejects mixed nested dynamic sizes and state-dependent bounds at 20 and 25. |
+| t_randomize_null_unsup | Slang accepted. C# rejects wildcard associative storage at 24. Null feasibility over the complete set remains unqualified. |
+
+The last four drivers pass fails=test.vlt_all together with Verilator-specific error goldens. In the VeloSim scenario vlt_all is false. Keep those contracts unresolved. Do not manufacture a successful compile with an error log, skip the golden, or impersonate Verilator.
+
+Release build340 and pinned340 passed compiler_csharp_packed 1/1 in 549.91 s. See verification/m10/csharp-protected-identifiers.json for phase results and independent comparisons.

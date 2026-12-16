@@ -26,13 +26,21 @@ function(managed_path result path)
 endfunction()
 managed_path(cli_path "${CLI}")
 include("${CMAKE_CURRENT_LIST_DIR}/csharp_limits.cmake")
-foreach(probe IN ITEMS filtered caller graph alignment tuple scoped associative widemap entries iterator handles state corrupt sets choices joins nulldraw nullmethod callbacks wrongenum nested edges cyclic badcycle dynamiccycle modes badmode sharedmode badshared guardedpin badpin powers badpower mixedgraph chain badchain members badmembers wholeunique badunique objectarray badobjectarray queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous badprevious contractclass badcontractclass widecycle largecycle reductions badfold dispatch baddispatch family childcycle structvalue distguard badgate disttables badtable tailseq publicflat equalchoice badchoice queuegrowth ragged badgrowth grid badgrid packedset badpackedset rowdomain badrowdomain guardtree badguardtree elementorder badelementorder tuples shapes words wordbudget wordcast retained badretained columns stream each rows soft graphstate methods bits pure badpure externals resetx quotient badquotient uniqslots badslot memberread statecheck badcheck empty forwarded typebase functionbounds functioncycle scopeset seeded badseed process forkstate detached badfork proctimed procfinal bitlimit coupled sequence ordered unsigned impure stop quiescent)
+foreach(probe IN ITEMS filtered caller graph alignment tuple scoped associative widemap entries iterator handles state corrupt sets choices joins nulldraw nullmethod callbacks wrongenum nested edges cyclic badcycle dynamiccycle modes badmode sharedmode badshared guardedpin badpin powers badpower mixedgraph chain badchain members badmembers wholeunique badunique objectarray badobjectarray queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous badprevious contractclass badcontractclass widecycle largecycle reductions badfold dispatch baddispatch family childcycle structvalue distguard badgate disttables badtable tailseq publicflat equalchoice badchoice queuegrowth ragged badgrowth grid badgrid packedset badpackedset rowdomain badrowdomain guardtree badguardtree elementorder badelementorder tuples shapes words wordbudget wordcast retained badretained columns protected stream each rows soft graphstate methods bits pure badpure externals resetx quotient badquotient uniqslots badslot memberread statecheck badcheck empty forwarded typebase functionbounds functioncycle scopeset seeded badseed process forkstate detached badfork proctimed procfinal bitlimit coupled sequence ordered unsigned impure stop quiescent)
   set(dir "${work}/${probe}")
   file(MAKE_DIRECTORY "${dir}")
   managed_path(graph "${dir}/input.uhdm")
   managed_path(source "${CMAKE_CURRENT_LIST_DIR}/csharp_${probe}.sv")
-  execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
-    TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+  if(probe STREQUAL "protected")
+    # Only the managed process needs the synthetic test key, including
+    # dotnet.exe launched across WSL. Never reuse an unprotected cache.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VFE_PROTECT_KEY=demo-key"
+      "WSLENV=VFE_PROTECT_KEY:$ENV{WSLENV}" "${DOTNET}" "${cli_path}" --protect-ids --uhdm "${graph}" "${source}"
+      TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+  else()
+    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
+      TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+  endif()
   if(probe STREQUAL "badseed")
     execute_process(COMMAND "${READER}" "${dir}/input.uhdm" "${dir}/Vt.h"
       TIMEOUT 180 RESULT_VARIABLE rc ERROR_VARIABLE diag)
@@ -830,6 +838,25 @@ foreach(probe IN ITEMS filtered caller graph alignment tuple scoped associative 
   elseif(probe STREQUAL "retained")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "RETAINED_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Unexpected retained result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "protected")
+    file(READ "${dir}/Vt.h" header)
+    if(header MATCHES "demo-key|OpaqueFrame|private_data|low_marker|high_marker|local_packet|csharp_protected")
+      message(FATAL_ERROR "Protected model exposed an identifier")
+    endif()
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR
+       NOT out MATCHES "^%Warning-UNSATCONSTR: (PS[A-Za-z0-9]+):4: Unsatisfied constraint")
+      message(FATAL_ERROR "Missing protected conflict: ${rc} ${out} ${err}")
+    endif()
+    set(file_id "${CMAKE_MATCH_1}")
+    set(expected "%Warning-UNSATCONSTR: ${file_id}:4: Unsatisfied constraint\n%Warning-UNSATCONSTR: ${file_id}:5: Unsatisfied constraint\nPROJECTION_OK")
+    if(NOT out STREQUAL expected)
+      message(FATAL_ERROR "Unexpected protected diagnostic: ${out}")
+    endif()
+    execute_process(COMMAND "${dir}/probe" "+verilator+wno+unsatconstr+1" TIMEOUT 120
+      RESULT_VARIABLE quiet_rc OUTPUT_VARIABLE quiet ERROR_VARIABLE quiet_err OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT quiet_rc STREQUAL "0" OR NOT quiet STREQUAL "PROJECTION_OK" OR NOT quiet_err STREQUAL "")
+      message(FATAL_ERROR "Protected quiet mode failed")
     endif()
   elseif(probe STREQUAL "columns")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "COLUMNS_OK" OR NOT err STREQUAL "")

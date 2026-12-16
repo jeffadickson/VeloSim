@@ -1713,6 +1713,14 @@
             auto attrs=lst(source,"Attributes");
             if (attrs.size()!=1) return {};
             auto raw=std::string(attrs[0]->get_field_string("VpiValue"));
+            // Protected exports retain source identity and line numbers but
+            // never embed the original predicate text in generated models.
+            if (raw=="vfe.redacted.1") {
+                message+="%Warning-UNSATCONSTR: "+source->file+":"+std::to_string(source->line_no)+
+                         ": Unsatisfied constraint\n";
+                if (first==second) break;
+                continue;
+            }
             auto begin=raw.find_first_not_of(" \r\n\t");
             if (begin==std::string::npos) return {};
             auto text=raw.substr(begin,raw.find_last_not_of(" \r\n\t")-begin+1);

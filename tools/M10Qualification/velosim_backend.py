@@ -93,21 +93,29 @@ def install(namespace):
         def compile(self, **kwargs):
             p = {**vars(self), **kwargs}
             self.binary = None
-            # Refuse protection requests before creating build directories,
-            # compiling plain source or recording a key in the event ledger.
+            # Only the dedicated scalar C# export accepts the complete keyed
+            # pair. Refuse ambiguous channels before creating any outputs.
+            csharp = "VELOSIM_CSHARP_CLI" in os.environ
+            projection = None
             for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
                           "driver_verilator_flags", "v_flags", "v_flags2", "v_other_filenames"):
-                for value in p.get(group, []):
+                values = p.get(group, [])
+                if csharp and group == "verilator_flags2":
+                    pair = [word for value in values for word in shlex.split(value)]
+                    if (len(pair) == 3 and pair[:2] == ["--protect-ids", "--protect-key"]
+                            and pair[2].strip() and not pair[2].startswith(("-", "+"))):
+                        projection = pair[2]
+                        continue
+                for value in values:
                     for token in shlex.split(value):
                         if token.partition("=")[0] in ("--protect-ids", "-protect-ids",
                                                        "--protect-key", "-protect-key",
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
-            options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
+            options = [] if projection else [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
             # Both flag channels can request a generated main. Preserve all
             # other flags in their original channel, including file operands.
-            csharp = "VELOSIM_CSHARP_CLI" in os.environ
             if csharp:
                 binary_flags = [arg for group in p["v_flags2"] for arg in shlex.split(group)
                                 if arg == "--binary"]
@@ -275,7 +283,26 @@ def install(namespace):
                     self.events[-1]["diagnostic"] = "CONSTRAINTIGN"
                     self.events[-1]["golden_sha256"] = digest(p["expect_filename"])
                     return
-                self.step("elaborate", 300, args, str(out / "elaborate.log"))
+                if projection:
+                    # Each pinned worker owns one driver process. Export the key
+                    # only to elaboration, restoring both values even on failure.
+                    names = ("VFE_PROTECT_KEY", "WSLENV")
+                    previous = {name: os.environ.get(name) for name in names}
+                    try:
+                        os.environ[names[0]] = projection
+                        if dotnet.endswith(".exe"):
+                            inherited = [part for part in (previous["WSLENV"] or "").split(":")
+                                         if part and part.split("/")[0] != names[0]]
+                            os.environ["WSLENV"] = ":".join([names[0], *inherited])
+                        self.step("elaborate", 300, [*args, "--protect-ids"], str(out / "elaborate.log"))
+                    finally:
+                        for name, old in previous.items():
+                            if old is None:
+                                os.environ.pop(name, None)
+                            else:
+                                os.environ[name] = old
+                else:
+                    self.step("elaborate", 300, args, str(out / "elaborate.log"))
                 if "-Wno-CONSTRAINTIGN" in options:
                     self.events[-1]["constraint_policy"] = "reject-unsupported"
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]

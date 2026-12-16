@@ -2829,3 +2829,11 @@ TITLE: Qualify projected array fields and retained record storage
 STATEMENT: >>>
 A sparse record field write must create missing sibling storage at the same typed key while retaining prior values. Nested foreach domains must visit exactly the live cells. Preserve non-rand fields and reject an impossible populated draw before publication. Trace INTERVAL-080, cpp_codegen.cpp and cpp_codegen_sequence_random.inc to csharp_columns.sv, the original t_constraint_struct_complex driver and verification/m10/csharp-record-columns.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-239
+STATUS: Draft
+TITLE: Preserve UNSATCONSTR behavior under identifier protection
+STATEMENT: >>>
+A complete keyed identifier protection request on a supported scalar C# model shall use protected packed elaboration. Keep the key outside the recorded command line. Retain both actual conflicting locations and warning controls while omitting raw predicate text from generated messages. Reject ambiguous and partial options. Trace INTERVAL-081, velosim_backend.py and cpp_codegen_random.inc to velosim_contracts.py, csharp_protected.sv and verification/m10/csharp-protected-identifiers.json.
+<<<
