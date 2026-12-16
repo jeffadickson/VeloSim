@@ -1195,3 +1195,7 @@ The broader name-selected group improved from 31 to 40 of 165 original drivers, 
 ### QUAL-181 | C# keyed patterns and arithmetic
 
 c2f9ceb and a492deb moved the 165-driver diagnostic subset to 58 first-run passes, no losses. See verification/m10/csharp-entries.json. The six associative drivers passed separately. See QUAL-181 for two uncalled checks in the basic driver.
+
+### QUAL-182 | Iterator projections and activation lifetime
+
+28a0548 and c197fe7. Fresh cs283full 62/165 in 588 s, 103 failures, 4 gains, zero losses. See verification/m10/csharp-iterator.json. Separate replays reached 69/69 guards.

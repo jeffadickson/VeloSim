@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-182 | C# only
+
+Pair 28a0548 and c197fe7. Fresh cs283full 62/165 in 588 s, 103 failures, 4 gains, zero losses. See verification/m10/csharp-iterator.json. Separate replays reached 69/69 guards. Follow QUAL-168, QUAL-177/178 and QUAL-182. Next Preserve singleton queue construction, handle identity and class typedef array extents. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-181 | C# only
 
 Pair c2f9ceb and a492deb. See verification/m10/csharp-entries.json. Fresh cs282full 58/165, 107 remain. Compare against cs281full. Replay reach282 hit 22/24 guards and the other two were checked separately. Follow QUAL-168, QUAL-177/178 and QUAL-181. Next lower typed iterator projections for array reductions. Full 2,238 gate outstanding. No other frontend campaigns.

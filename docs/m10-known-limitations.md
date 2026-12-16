@@ -806,3 +806,7 @@ Tuple storage is restricted to complete literal pairs of declared unsigned bit w
 ### QUAL-181
 
 Mixed axes require full literal access. Fixed inner rows support at most 64 cells. General systems of map equations remain unsupported. No general nested map, four-state or other frontend claim.
+
+### QUAL-182 | Iterator projections and activation lifetime
+
+Signed int projections and selected explicit casts only. A bounded search failure remains distinct from an unsatisfiability result. No general iterator syntax or nested block lifetime claim.

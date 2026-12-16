@@ -1199,3 +1199,7 @@ For fixed-width integral pairs the concatenation of complete keys is injective. 
 ### QUAL-181
 
 A keyed pattern constructs fresh storage. Fixed inner rows materialize unwritten two-state siblings. Map draws use staged per-key domains and independent 32-bit modular inverses followed by validation.
+
+### QUAL-182 | Iterator projections and activation lifetime
+
+Bind item and item.index inside the projection, preserve condition and operand order, and recheck the fold on the staged data. Method-local declarations carry a lifetime separate from the static receiver qualifier.
