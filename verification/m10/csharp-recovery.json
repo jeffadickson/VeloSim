@@ -6,9 +6,9 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 231,
-  "frontend": "669146824fae30fe12440306d6d2fe1ddf6a6115",
-  "velosim": "8681c851be337584ecfcb7fc6f829b8889e9ed39",
+  "latest": 234,
+  "frontend": "b4c3c1f9901768210b944b8516898d8b076bff6f",
+  "velosim": "76ce3cda29e58ca2166e525bf0cb82f5b076be70",
   "negativeCompile": 1,
   "diagnosticDrivers": [
     "t_constraint_array_limit"
@@ -17,14 +17,14 @@
   "compileDrivers": [
     "t_srandom_class_dep"
   ],
-  "simulatedPasses": 148,
+  "simulatedPasses": 151,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 104,
-  "outstanding": 13,
+  "recovered": 107,
+  "outstanding": 10,
   "losses": 1,
   "lossEvents": [
     [
@@ -364,6 +364,24 @@
       152,
       1,
       0
+    ],
+    [
+      232,
+      153,
+      1,
+      0
+    ],
+    [
+      233,
+      154,
+      1,
+      0
+    ],
+    [
+      234,
+      155,
+      1,
+      0
     ]
   ],
   "columns": [
@@ -388,7 +406,7 @@
     ["t_constraint_cond","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",212,"pass",""],
     ["t_constraint_countones","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",197,"pass",""],
     ["t_constraint_dist","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",224,"pass",""],
-    ["t_constraint_dyn_queue_basic","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_constraint_dyn_queue_basic","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",232,"pass",""],
     ["t_constraint_extern","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",209,"pass",""],
     ["t_constraint_foreach","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",218,"pass",""],
     ["t_constraint_func_call","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",201,"pass",""],
@@ -398,7 +416,7 @@
     ["t_constraint_global_randMode","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",223,"pass",""],
     ["t_constraint_global_randmode_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",219,"pass",""],
     ["t_constraint_global_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",195,"pass",""],
-    ["t_constraint_implication_set","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_implication_set","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",233,"pass",""],
     ["t_constraint_inside_typedef_array","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",185,"pass",""],
     ["t_constraint_mode","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",226,"pass",""],
     ["t_constraint_mode_ctor","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",192,"pass",""],
@@ -465,7 +483,7 @@
     ["t_randomize_soft","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",194,"pass",""],
     ["t_randomize_soft_cross_object","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",220,"pass",""],
     ["t_randomize_soft_relaxation","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",194,"pass",""],
-    ["t_randomize_solve_before_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_solve_before_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",234,"pass",""],
     ["t_randomize_srandom","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate",184,"pass",""],
     ["t_randomize_std_inside_queue","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",185,"pass",""],
     ["t_randomize_std_param_extends","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",202,"pass",""],
