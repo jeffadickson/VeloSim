@@ -7386,6 +7386,26 @@ protected:
                 o += "    " + f->cpp + " = " + (f->w > 64 ? val : "static_cast<" + stype(f->w) + ">(" + val + ")") + ";\n";
             }
         }
+        // Queue declaration concatenations are lists of elements, even
+        // for a single element. Rebuild per instance, before the user body.
+        for (auto* v:lst(c->node,"Variables")) {
+            if (v->object_type()!=OT::ArrayVar || !ref1(v,"Expr")) continue;
+            auto* a=c->find_arr_field(v->name());
+            auto* init=ref1(v,"Expr");
+            if (!a || a->static_prop || a->akind!=2 || a->ew!=32 || !plain_sequence(a)) {
+                unsupported(v,"unsupported class array initializer");
+                continue;
+            }
+            std::vector<Node*> values;
+            if (init->object_type()==OT::Operation && init->get_field_int("VpiOpType")==V::VpiConcatOp)
+                for (auto* elem:lst(init,"Operands")) values.push_back(elem);
+            else values.push_back(init);
+            for (auto* elem:values) {
+                auto value=interval_bound(elem);
+                if (!value) unsupported(v,"queue initializer requires decimal int elements");
+                else o+="    "+a->cpp+".push_back("+std::to_string(*value)+"U);\n";
+            }
+        }
         c->finit_code = std::move(o);
         cur_scope_ = c->node;
         if (!c->ctor && !c->is_interface) c->implicit_ctor = constructor_prologue(c);

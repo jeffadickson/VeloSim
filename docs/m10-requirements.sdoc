@@ -2293,3 +2293,11 @@ TITLE: Fixed array and member scope draws
 STATEMENT: >>>
 The two-state compatibility reader shall validate scope draw storage, honor unsigned decimal bounds on fixed integral arrays including elements wider than 64 bits with representable bounds, and project supported joint comparisons before committing any writes. Infeasible constraints must leave existing values intact. See cpp_codegen_fixed_scope.inc, cpp_codegen_scope_random.inc, csharp_tuple.sv and verification/m10/csharp-tuple.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-173
+STATUS: Draft
+TITLE: Scoped predicates and queue initialization
+STATEMENT: >>>
+The C# two-state compatibility reader shall distinguish receiver and caller state, validate supported getter and arithmetic bodies before projecting predicates, and initialize per-instance decimal int queues. Failed state predicates and conflicting foreach indices shall publish no changes. See cpp_codegen_scoped_equality.inc, cpp_codegen.cpp, csharp_scoped.sv, csharp_impure.sv and verification/m10/csharp-scoped.json.
+<<<

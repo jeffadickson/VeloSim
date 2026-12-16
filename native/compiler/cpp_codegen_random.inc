@@ -369,6 +369,7 @@
             auto* decl=ref1(rhs,"Actual_group");
             if (!decl && receiver_declares(receiver,rhs->name())) return true;
             auto* sig=resolve_ref(rhs).sig;
+            if (!decl && !sig && cur_cls_) sig=cur_cls_->find_field(rhs->name());
             if (!sig || sig->vkind || sig->w!=32 || sig->is_net) return false;
             if (decl && (!decl->parent || decl->object_type()!=OT::IntVar ||
                          !bound_draw_path(rhs))) return false;
@@ -1356,6 +1357,7 @@
         return true;
     }
 
+#include "cpp_codegen_scoped_equality.inc"
     std::unordered_map<Cls*, std::string> inline_draws_;
     std::unordered_map<Cls*, std::unordered_map<Node*, std::string>> inline_methods_;
     size_t inline_serial_ = 0;
@@ -1377,6 +1379,12 @@
             unsupported(call,"RAND_CAPTURE_INPUT: expected a bound input formal or an unambiguous caller int");
             return "0ULL";
         }
+        auto attrs=lst(block,"Attributes");
+        const bool scoped=attrs.size()==1 && attrs.front()->name()=="vfe.scoped_equality.1";
+        if (scoped && cur_cls_) {
+            inputs.parameters=cur_cls_->cpp+"* _caller";
+            inputs.arguments="this";
+        }
         auto& methods = inline_methods_[type];
         const auto args="("+inputs.arguments+")";
         if (auto it = methods.find(block); it != methods.end()) return receiver + it->second + args;
@@ -1394,11 +1402,14 @@
                         unsupported(call, "shadowed fields in inline randomization");
                         return "0ULL";
                     }
-            if (block->object_type() != OT::Constraint || !collect_block(block, type, dynamic, domains, &inputs)) {
-                unsupported(call, "inline constraint requires visible nonstatic rand integral fields up to 32 bits");
+            std::string preamble;
+            if (block->object_type()!=OT::Constraint || (scoped ?
+                !scoped_equality(block,type,dynamic,domains,preamble) :
+                !collect_block(block,type,dynamic,domains,&inputs))) {
+                unsupported(call,scoped ? "RAND_SCOPED: expected a pure supported getter or scoped scalar equality" :
+                    "inline constraint requires visible nonstatic rand integral fields up to 32 bits");
                 return "0ULL";
             }
-            std::string preamble;
             if (lst(block,"Attributes").front()->name()=="vfe.hard_intervals.8" &&
                 !guarded_candidates(block,type,dynamic,domains,preamble)) {
                 unsupported(call,"RAND_GUARD_DOMAIN: expected independent 32-bit selector and target");
