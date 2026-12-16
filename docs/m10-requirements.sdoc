@@ -3029,3 +3029,11 @@ TITLE: Queue results of integral array locators
 STATEMENT: >>>
 For flat integral values a locator without a projection shall format and assign the same zero or one selected value. Preserve the source until selection finishes and use declared signed order. In compatibility mode $typename shall derive the supported queue name from its element type. Trace cpp_codegen.cpp to csharp_locator.sv and verification/m10/csharp-locator-results.json. See VFE-M10-INTERVAL-102.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-263
+STATUS: Draft
+TITLE: Null handles and discarded dynamic casts
+STATEMENT: >>>
+Execute a discarded cast once without raising a task error on failure. A failing task shall retain the destination and record an error. Preserve recoverable standalone diagnostics. For the upstream host, select fatal cast diagnostics with simulation time, source and scope, unwinding before any following completion marker. Trace cpp_codegen.cpp, velosim_verilated.hpp, upstream_host.cpp and host_contracts.py to csharp_nullcast, csharp_badcasttask and verification/m10/csharp-null-casts.json. See VFE-M10-INTERVAL-103.
+<<<

@@ -7199,6 +7199,12 @@ protected:
                 o += I + "{\n" + pre + I + "  " + call + ");\n" + post + I + "}\n";
                 return;
             }
+            case OT::SysFuncCall:
+                // A void cast discards a function's status, never its
+                // side effects. Only a bare $cast invokes task semantics.
+                if (s->name() == "$cast") o += I + "(void)(" + gen_self(s, self(s)) + ");\n";
+                else unsupported(s, "discarded system function " + s->name());
+                return;
             case OT::SysTaskCall: {
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
@@ -7217,11 +7223,12 @@ protected:
                     if (auto check = checked_cast(args[0], args[1], comb); !check.empty()) {
                         o += I + "if (!(" + check + ")) {\n";
                         if (compat()) {
-                            o += I + "  " + ctx_owner + "_ctx->recordError();\n";
-                            o += I + "  std::fprintf(stderr, \"VSIM_CAST_FAILED %s:" + std::to_string(s->line_no) +
-                                 " incompatible cast source\\n\", \"" + cstr(s->file) + "\");\n";
-                        }
-                        o += I + "  " + ctx_owner + "_aborted = true;\n" + I + "}\n";
+                            o += I + "  const bool _halt = " + ctx_owner + "_ctx->reportCastFailure(\"" +
+                                 cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" +
+                                 cstr(format_scope()) + "\");\n";
+                            o += I + "  " + ctx_owner + "_record_task(true, _halt);\n";
+                        } else o += I + "  " + ctx_owner + "_aborted = true;\n";
+                        o += I + "}\n";
                     } else {
                         gen_assign(args[0], args[1], true, comb, o, in, cur_scope_, cur_scope_);
                     }

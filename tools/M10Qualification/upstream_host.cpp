@@ -80,9 +80,18 @@ int exercise(Model& model, VerilatedContext& context) {
     return model._aborted ? 1 : 0;
 }
 
+// Use the upstream fatal assertion policy for the full simulation.
+// Older contexts and host-contract fixtures lack this optional API.
+template<class Context>
+void configure_assertions(Context& context) {
+    if constexpr (requires { context.fatalOnCastFailure(true); })
+        context.fatalOnCastFailure(true);
+}
+
 int main(int argc, char** argv) {
     VerilatedContext context;
     context.commandArgs(argc, argv);
+    configure_assertions(context);
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
     Vt model(&context);

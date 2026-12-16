@@ -251,6 +251,24 @@ public:
     }
     void debug(int) {}
     void calcUnusedSigs(bool) {}
+    // The standalone API retains recoverable task errors. A driver
+    // implementing Verilator's default assertion policy opts into a
+    // fatal cast error. The model owns termination and error accounting.
+    void fatalOnCastFailure(bool enabled) { halt_cast_ = enabled; }
+    bool reportCastFailure(std::string_view file, unsigned line, const char* scope) const {
+        if (!halt_cast_) {
+            std::fprintf(stderr, "VSIM_CAST_FAILED %.*s:%u incompatible cast source\n",
+                         static_cast<int>(file.size()), file.data(), line);
+            return false;
+        }
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '$cast' failed.\n",
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line, scope);
+        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                    static_cast<int>(file.size()), file.data(), line);
+        std::fflush(stdout);
+        return true;
+    }
     void fatalOnError(bool) {}
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
@@ -263,6 +281,7 @@ private:
     bool dump_requested_ = false;
     std::string dump_path_ = "dump.vcd";
     bool error_ = false;
+    bool halt_cast_ = false;
     bool assertions_ = true;
     int errors_ = 0;
     int unit_ = -9, prec_ = -12;

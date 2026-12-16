@@ -12,7 +12,16 @@ namespace vsim_rt { void sv_srandom(int) {} }
 struct VerilatedContext {
     unsigned long long now = 0;
     bool done = false;
+    bool halt_cast = false;
+    void fatalOnCastFailure(bool enabled) { halt_cast = enabled; }
     void commandArgs(int, char**) {}
+    bool gotError() const {
+#ifdef BAD_OPTIONS
+        return true;
+#else
+        return false;
+#endif
+    }
     void timeInc(unsigned long long n) { now += n; }
     void time(unsigned long long n) { now = n; }
     auto time() const { return now; }
@@ -35,6 +44,8 @@ struct Vt {
 #endif
     }
     void eval() {
+        // Fail even a clockless trace if the assertion policy was lost.
+        if (!c->halt_cast) { std::puts("NO_ASSERT_POLICY"); c->done = true; return; }
 #ifdef CLOCK
         const bool level = clk;
 #endif
@@ -91,6 +102,9 @@ endmodule
                 self.assertEqual(result.stdout.strip(), "*-* All Finished *-*")
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual("VSIM_ORACLE" in result.stderr, status == 5)
+
+    def test_invalid_options_prevent_startup(self):
+        self.trace("", "FINISH=20", "BAD_OPTIONS", status=1)
 
     def test_schedules(self):
         timed = ("VS_TIMING_LOOP=1", "VS_SIM_TIME=3ULL", "VS_MULT=10ULL")
