@@ -926,3 +926,7 @@ Two-state single-thread integral rand fields. Named modes remain restricted to s
 ### QUAL-211 | Forked process scopes and deferred weighted branches
 
 Single-thread two-state startup only. Immediate process handles require non-suspending branches. A single direct for-loop fork site with a single weighted action and persistent scalar operands is supported. General suspended frames, cancellation, dynamic join_any and loop-local captures remain outside this scope.
+
+### QUAL-212 | Guarded pins and live module queue state
+
+Single scalar guarded pin on a non-polymorphic class with at most two one-bit selectors, simple state or module queue zero tests and a nonnegative decimal literal. Additional random fields and general conditional solvers remain unsupported.

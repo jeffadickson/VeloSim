@@ -1319,3 +1319,7 @@ Encode instance vs static allocation on constraint declarations. Store shared ac
 ### QUAL-211 | Forked process scopes and deferred weighted branches
 
 Register fork branch locals before binding. Immediate process frames save and restore the parent handle and RNG. A detached weighted loop retains one child seed per activation until parent suspension or termination. Read model operands at release, never from a vanished iteration frame.
+
+### QUAL-212 | Guarded pins and live module queue state
+
+Predeclare module classes, then populate their bodies after registration. Carry guard references and queue size reads into packed predicates. Sample a uniform rank across legal completions, re-read queue size on every draw and commit after checking the result.

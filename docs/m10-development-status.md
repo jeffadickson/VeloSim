@@ -1315,3 +1315,7 @@ cc0150f and dc816b3. Fresh cs311full 120/165 in 459 s, 45 failures, 3 gains, zer
 ### QUAL-211 | Forked process scopes and deferred weighted branches
 
 340e464 and 54a1a23. Fresh cs312full 122/165 in 511 s, 43 failures, 2 gains, zero losses. See verification/m10/csharp-forkstate.json. Of those, 119 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 4/4 guards.
+
+### QUAL-212 | Guarded pins and live module queue state
+
+7dc0074 and 03104ba. Fresh cs313full 124/165 in 406 s, 41 failures, 2 gains, zero losses. See verification/m10/csharp-guardedpin.json. Of those, 121 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.

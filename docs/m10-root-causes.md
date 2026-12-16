@@ -1363,3 +1363,7 @@ Class qualifiers rejected shared constraints. The reader lost the declaring type
 ### QUAL-211 | Forked process scopes and deferred weighted branches
 
 The packed C# graph kept the two child scopes but collection skipped their variables. Straight-line timing checks rejected their local blocks. A for-loop containing join_none had no deferred child launch site.
+
+### QUAL-212 | Guarded pins and live module queue state
+
+An if with a conditional equality was unsupported. Module class bodies were bound before module queues were registered. The reader had no partition for a conditional pin with frozen state.
