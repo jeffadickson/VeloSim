@@ -862,3 +862,7 @@ One scalar comparison or closed range per soft block in a non-inherited class. C
 ### QUAL-195 | Graph state and transactional array writes
 
 Signed int state one level below root. Independent root dynamic arrays and queues up to 32-bit elements. No cross-candidate length dependencies, graph inheritance or hooks in this path.
+
+### QUAL-196 | Class-qualified static references and implicit draws
+
+Directly declared statics through simple class qualifiers. Does not establish inherited static resolution or full process RNG support.

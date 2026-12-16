@@ -1251,3 +1251,7 @@ e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero
 ### QUAL-195 | Graph state and transactional array writes
 
 746aa50 and d6a083b. Fresh cs296full 88/165 in 314 s, 77 failures, 2 gains, zero losses. See verification/m10/csharp-graphstate.json. Separate replays reached 28/28 guards.
+
+### QUAL-196 | Class-qualified static references and implicit draws
+
+f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero losses. See verification/m10/csharp-methods.json. Separate replays reached 5/5 guards.

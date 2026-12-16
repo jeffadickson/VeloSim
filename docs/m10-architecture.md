@@ -1255,3 +1255,7 @@ Tag a single soft term separately in the packed graph. Normalize each preference
 ### QUAL-195 | Graph state and transactional array writes
 
 Bind referenced non-rand handle properties as state with the existing storage identity map. Stage literal-length root sequences before solving scalar equalities and publish only after success.
+
+### QUAL-196 | Class-qualified static references and implicit draws
+
+Bind static member references in the C# writer and preserve a discarded function as a FuncCall. Use a common implicit receiver predicate throughout generation.

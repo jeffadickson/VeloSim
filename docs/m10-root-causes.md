@@ -1299,3 +1299,7 @@ Two drivers require conflicting preferences to be discarded individually. Hard i
 ### QUAL-195 | Graph state and transactional array writes
 
 Two original graph drivers combined scalar equalities with non-rand child state or independently sized arrays. Both previously failed at graph validation.
+
+### QUAL-196 | Class-qualified static references and implicit draws
+
+Two drivers lost the class owner through source-only names. One constructor failed when class and string probes looked for a declaration of the randomize built-in.
