@@ -645,6 +645,10 @@ protected:
         if (a->akind != 3) return as_i64(index);
         const auto sw = self(index);
         if (!a->key_width) {
+            if (a->wildcard_key && (!sw.w || is_real_expr(index) || is_str_expr(index))) {
+                unsupported(index,"WILDCARD_KEY: expected a packed integral index");
+                return "0LL";
+            }
             if (sw.w > 64) {
                 // A wildcard key may have redundant leading zero limbs. Only
                 // narrow a literal when its complete value fits the backend.
@@ -657,6 +661,10 @@ protected:
                 unsupported(index, "wide associative index requires a declared packed key type");
                 return "0LL";
             }
+            // A wildcard key uses the expression's own unsigned bits.
+            // Extending a signed byte first would alias 8'shff with 64'hffff_ffff_ffff_ffff.
+            if (a->wildcard_key)
+                return "static_cast<int64_t>(" + and_mask(gen(index,sw.w,sw.s),sw.w) + ")";
             return as_i64(index);
         }
         // Convert once to the declared domain before comparing or inserting.
@@ -3329,6 +3337,10 @@ protected:
             for (size_t i = 0; i < cur_fn_->params.size(); ++i)
                 if (cur_fn_->params[i] == key && cur_fn_->param_dirs[i] == 1) readonly_input = true;
         }
+        if (array->wildcard_key) {
+            unsupported(call,"WILDCARD_CURSOR: associative traversal requires a declared key type");
+            return "0ULL";
+        }
         if (!key || array->key_cls || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : 0) ||
             (array->key_width > 64 ? key->w != array->key_width : (!array->assoc_str_key && key->w > 64)) || ref1(call, "With")) {
             unsupported(call, "associative " + call->name() + " requires one writable matching key variable");
@@ -3987,6 +3999,9 @@ protected:
                     if (auto pr = param_rhs_.find(rp.sl.param); pr != param_rhs_.end() && pr->second)
                         return pr->second->get_field_string("VpiValue").rfind("REAL:", 0) == 0;
                 }
+                // A direct class member carries the same binary64 storage
+                // as a scalar variable. Relational operators compare its value.
+                if (rp.kind == RK::ClsField && rp.ca.field_sig->vkind == 1) return true;
                 if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->vkind == 1 && rp.sl.w == 64) return true;
                 return false;
             }

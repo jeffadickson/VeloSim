@@ -2825,6 +2825,18 @@
                     if (!independent_child(c,field->second,call)) return false;
                     continue;
                 }
+                if (t==OT::RealVar) {
+                    // Constrained real arithmetic and cyclic real variables have
+                    // no translation to the bounded integral domain solver.
+                    if (kind!=2 || field==c->field_map.end() || field->second->node!=v ||
+                        field->second->vkind!=1 || field->second->w!=64 || field->second->static_prop ||
+                        !v->get_field_bool("VpiIsRandomized") || c->base || random_domains_.contains(c) ||
+                        !lst(c->node,"Constraints").empty()) {
+                        unsupported(v,"RAND_REAL: expected independent instance rand real");
+                        return false;
+                    }
+                    continue;
+                }
                 const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
                     t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
                     t == OT::EnumVar;
@@ -3209,8 +3221,33 @@
                 if (std::none_of(tags.begin(),tags.end(),[](Node* tag) {
                     return tag && tag->name()=="vfe.random_fields" && tag->get_field_string("VpiValue")=="1";
                 })) return reject(call);
-                for (auto* field:lst(c->node,"Variables"))
-                    if (field->get_field_int("VpiRandType")!=1 && !integral_leaf(field) && field->object_type()!=OT::LongIntVar) return reject(field);
+                for (auto* field:lst(c->node,"Variables")) {
+                    if (field->get_field_int("VpiRandType")==1 || integral_leaf(field) ||
+                        field->object_type()==OT::LongIntVar) continue;
+                    // IEEE 1800-2017 18.5.9 and 18.11.1. Only active rand
+                    // handles bring a child into the solve. A check-only call
+                    // has none, even if a child currently violates its own
+                    // constraints. Do not dereference it or call its hooks.
+                    if (field->object_type()==OT::ClassVar && field->get_field_int("VpiRandType")==2) {
+                        auto* handle=c->find_field(field->name());
+                        if (!handle || handle->node!=field || handle->vkind!=3 || !handle->cls ||
+                            handle->static_prop || dynamic->find_field(field->name())!=handle) return reject(field);
+                        continue;
+                    }
+                    // randomize(null) leaves containers as state. Require real
+                    // storage, but never enter the sequence solver, resize a
+                    // field or advance its RNG. The predicate walk below still
+                    // rejects any unhandled constraint, including array terms.
+                    if (field->object_type()!=OT::ArrayVar || field->get_field_int("VpiRandType")!=2 ||
+                        !field->get_field_bool("VpiIsRandomized")) return reject(field);
+                    auto* a=c->find_arr_field(field->name());
+                    const auto elements=lst(field,"Variables");
+                    if (!a || a!=dynamic->find_arr_field(field->name()) || a->static_prop ||
+                        a->bounded_queue || a->elem_cls || a->elem_is_str || a->elem_is_real ||
+                        a->key_cls || !a->axes.empty() || !a->fixed_axes.empty() ||
+                        elements.size()!=1 || elements.front()->object_type()!=OT::IntVar ||
+                        a->ew!=32 || (!a->wildcard_key && !random_sequence(field,a))) return reject(field);
+                }
                 for (auto* block:lst(c->node,"Constraints")) {
                     const auto attrs=lst(block,"Attributes");
                     if (attrs.size()!=1 || (attrs.front()->name()!="vfe.member_bounds.1" &&
@@ -3570,6 +3607,15 @@
                              "    int64_t _cycle_floor_"+f->cpp+"=-1;\n";
             mode += "      " + enabled + " = on;\n";
             if (f->vkind==3) continue; // handled by interval_draw after verification
+            if (f->vkind==1) {
+                // Sample binary64 encodings uniformly, excluding NaNs and
+                // infinities. This is not uniform over numerical intervals.
+                draw+="      if ("+enabled+") {\n"
+                      "        uint64_t bits;\n"
+                      "        do { bits=_rng(); } while ((bits & 0x7ff0000000000000ULL)==0x7ff0000000000000ULL);\n"
+                      "        "+f->cpp+"=bits;\n      }\n";
+                continue;
+            }
             draw += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
                     ">(_rng() & " + lit(maskv(f->w)) + ");\n";
         }

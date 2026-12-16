@@ -2837,3 +2837,11 @@ TITLE: Preserve UNSATCONSTR behavior under identifier protection
 STATEMENT: >>>
 A complete keyed identifier protection request on a supported scalar C# model shall use protected packed elaboration. Keep the key outside the recorded command line. Retain both actual conflicting locations and warning controls while omitting raw predicate text from generated messages. Reject ambiguous and partial options. Trace INTERVAL-081, velosim_backend.py and cpp_codegen_random.inc to velosim_contracts.py, csharp_protected.sv and verification/m10/csharp-protected-identifiers.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-240
+STATUS: Draft
+TITLE: Validate wildcard keys, check-only activation and independent binary64 draws
+STATEMENT: >>>
+The C# two-state compatibility path shall compare supported wildcard indices at their self-determined unsigned widths. Reject nonintegral indices and untyped traversal. A check-only call shall evaluate supported receiver constraints on state, without drawing elements or activating child objects, and run the post hook only on success. Independent instance rand real draws shall use the seeded object engine, reject nonfinite encodings and preserve all binary64 bits and numeric comparisons. Trace INTERVAL-082, cpp_codegen.cpp and cpp_codegen_random.inc to csharp_wildstate, csharp_wildsweep, csharp_badwild, csharp_badrealkey, csharp_binary64 and verification/m10/csharp-wildcard-state.json.
+<<<
