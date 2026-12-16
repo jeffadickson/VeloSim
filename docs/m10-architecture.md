@@ -1355,3 +1355,7 @@ Validate a shared unsigned count and both operations. Draw the lower min(width, 
 ### QUAL-220 | Priorities across nested and inherited handles
 
 Order contributing declarations in postorder. Enumerate feasible Boolean assignments and retain the highest-priority feasible pins in reverse source order. Independent unsigned int intervals remain symbolic. Bind aliases by storage identity before freezing fields, check all hard predicates and commit only successful draws.
+
+### QUAL-221 | Fixed array recurrences and interface class construction
+
+Keep unguarded equalities as paired selectors. Each finite chain crosses the low bound and thus fixes its two-state members to the type default. Reuse the interval solver for intersections and rollback. Share formal resolution for prototypes and definitions. Carry interface links and explicit base constructor calls into existing checked dispatch.

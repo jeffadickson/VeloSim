@@ -1351,3 +1351,7 @@ b4a2be9 and 977de7c. Fresh cs319full 132/165 in 429 s, 33 failures, 2 gains, zer
 ### QUAL-220 | Priorities across nested and inherited handles
 
 ee211a7 and 2337d77. Fresh cs321full 136/165 in 447 s, 29 failures, 2 gains, zero losses. See verification/m10/csharp-objectpins.json. Of those, 133 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 12/12 guards.
+
+### QUAL-221 | Fixed array recurrences and interface class construction
+
+37209d4 and 6a40f4f. Fresh cs322full 138/165 in 431 s, 27 failures, 2 gains, zero losses. See verification/m10/csharp-previous.json. Of those, 135 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.

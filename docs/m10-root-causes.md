@@ -1399,3 +1399,7 @@ The common count linked a guard to a variable shift. Its explicit zero extension
 ### QUAL-220 | Priorities across nested and inherited handles
 
 A hard condition on a child bit and outer soft preferences were outside the signed equality graph. Visiting the same child again through a second path could promote its defaults above an enclosing preference.
+
+### QUAL-221 | Fixed array recurrences and interface class construction
+
+An unguarded predecessor selection was not representable and fixed child arrays were rejected before interval validation. Interface contracts were dropped and a scoped constructor expression lost the explicit base arguments.

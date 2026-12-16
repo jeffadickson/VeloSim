@@ -962,3 +962,7 @@ One instance rule, one unsigned scalar through 64 bits and an unsigned int state
 ### QUAL-220 | Priorities across nested and inherited handles
 
 Up to 12 bit fields across paths, 64 total leaves, random unsigned int ranges and Boolean implications with a single bit consequent. No callbacks, mixed hard and soft rows in one block, constraint overrides or new fields in dynamic subclasses. Two-state only.
+
+### QUAL-221 | Fixed array recurrences and interface class construction
+
+Fixed one-dimensional int or bit elements through 32 bits and positive constant strides only. No guarded recurrence, four-state or unconstrained invalid index generalization. Interface parents use simple names and methods use pure virtual signatures. No new support for parameterized contracts.
