@@ -1046,3 +1046,7 @@ Two-state C# only. Limited to one-dimensional int wildcard members, at most 64 s
 ### QUAL-241 | Ragged dynamic sizes and live signed state
 
 C# two-state path only. Two dynamic dimensions, constant nonnegative row indices, bounded literal sizes and one strict signed int comparison against state plus a decimal int per state block. Joint draws require independent sequences. Active allocated recursive graph edges are unsupported. No large-domain uniformity or IEEE compliance claim.
+
+### QUAL-242 | Live recursive receivers and nested state windows
+
+C# two-state only. Local signed-int graph traversal excludes mutual recursion, cross-edge constraints, callbacks and recursive container storage. No automatic collection of shared ownership cycles was verified. Seven original rand|constr contracts remain open. The independent checks do not grant driver credit.

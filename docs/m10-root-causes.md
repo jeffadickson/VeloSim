@@ -1483,3 +1483,7 @@ Wildcard keys lacked a domain and constant indexing erased high bits. Check-only
 ### QUAL-241 | Ragged dynamic sizes and live signed state
 
 The C# constraint matcher accepted only a bare size receiver and could not preserve a state offset. The code generator rejected nested rows and typed maps in the cross-object solver. The t_randomize_method_types_unsup source now completes both calls in supplemental execution. The driver still demands an incompatible negative golden. Seven driver contracts remain open.
+
+### QUAL-242 | Live recursive receivers and nested state windows
+
+The C# writer recognized only a single strict bound with addition. Nested state bounds were rejected and live self links lacked an identity-aware transaction. The two register drivers leave equality or failed draw status unchecked. Supplemental oracles detect both mutations. All seven earlier driver failures remain open.

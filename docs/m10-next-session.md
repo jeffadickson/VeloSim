@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-242 | C# only
+
+Pair 72a2eff and 14d6074. Fresh cs343full 158/165 in 500 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-live-receivers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The live graph oracle agreed on 32,768 combinations. Supplemental register checks caught two injected errors that the original startup blocks missed. Seven unresolved contracts as in QUAL-239. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-242. Next Measure the full original 2,238-driver inventory on the C# route and group failures by unsupported contract, elaboration, generation, compilation and runtime. Check passing neighbors for unobserved state before choosing the next feature family. Keep the original seven contracts and the original seed. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-241 | C# only
 
 Pair e65609d and a7cc308. Fresh cs342full 158/165 in 501 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-row-state.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The original t_randomize_method_types_unsup source returned success twice in supplemental execution. Its error golden stays unresolved. The row oracle checked 17,920 combinations and the nested oracle observed all 281 legal tuples in 16,384 draws. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-241. Next Audit the remaining unverified passing randomization examples with independent checks of storage and bindings. Investigate unallocated versus live recursive graph edges and state-dependent bounds across object aliases. Preserve the seven unresolved upstream contracts and the original seed. Full 2,238 gate outstanding. No other frontend campaigns.

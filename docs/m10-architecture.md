@@ -1439,3 +1439,7 @@ Keep wildcard keys unsigned at their expression width. A typed declaration alone
 ### QUAL-241 | Ragged dynamic sizes and live signed state
 
 The selected row is an explicit argument to vfe.array.row_size. Intersect bounds per subscript, check the actual frozen or staged row, then publish containers after the graph solve. Retain vfe.field_order.3 state by declaration and add in 32-bit unsigned arithmetic before signed extension for strict comparisons. Permit null self edges and diagnose active allocated recursion.
+
+### QUAL-242 | Live recursive receivers and nested state windows
+
+Bind each signed state operand by declaration and evaluate it through the current receiver. Prepare independent local signed-int graphs in declaration order, deduplicate enabled self edges by live identity and publish only after every receiver has a witness. Keep the original nonrecursive path free of traversal storage.

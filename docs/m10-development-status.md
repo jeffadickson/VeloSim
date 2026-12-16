@@ -1435,3 +1435,7 @@ c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero
 ### QUAL-241 | Ragged dynamic sizes and live signed state
 
 e65609d and a7cc308. Fresh cs342full 158/165 in 501 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-row-state.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The original t_randomize_method_types_unsup source returned success twice in supplemental execution. Its error golden stays unresolved. The row oracle checked 17,920 combinations and the nested oracle observed all 281 legal tuples in 16,384 draws. No retry credit.
+
+### QUAL-242 | Live recursive receivers and nested state windows
+
+72a2eff and 14d6074. Fresh cs343full 158/165 in 500 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-live-receivers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The live graph oracle agreed on 32,768 combinations. Supplemental register checks caught two injected errors that the original startup blocks missed. Seven unresolved contracts as in QUAL-239. No retry credit.
