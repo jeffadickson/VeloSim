@@ -90,6 +90,7 @@ struct Arr {
     bool bounded_queue = false; // At least one explicit maximum across all axes.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool assoc_str_key = false;
+    unsigned string_rank=0; // Complete sparse string paths, not a scalar key.
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
     bool function_local = false; // Storage belongs to the invocation, not the model.
     uint32_t key_width = 0; // Zero denotes a nonintegral or untyped index.
@@ -549,6 +550,12 @@ protected:
     // Declarations and typedef returns use the same index conversion.
     void bind_map_domain(Arr* a, Node* owner, Node* ats, const std::string& domain) {
         a->assoc_str_key = domain == "string";
+        for (auto* attr:lst(owner,"Attributes")) if (attr->name()=="vfe.string_axes.1") {
+            auto rank=attr->get_field_string("VpiValue");
+            if (!a->assoc_str_key || a->string_rank || rank.size()!=1 || rank[0]<'2' || rank[0]>'8')
+                unsupported(owner,"invalid associative string rank");
+            else a->string_rank=rank[0]-'0';
+        }
         a->wildcard_key = domain == "wildcard";
         Node* key = ats ? unwrap_ts(ref1(ats, "Index_typespec")) : nullptr;
         if (domain == "class") {
@@ -572,7 +579,7 @@ protected:
 
     static bool same_map_domain(const Arr* a, const Arr* b) {
         return a && b && a->akind == 3 && b->akind == 3 &&
-               a->key_cls == b->key_cls && a->assoc_str_key == b->assoc_str_key &&
+               a->key_cls == b->key_cls && a->assoc_str_key == b->assoc_str_key && a->string_rank==b->string_rank &&
                a->wildcard_key == b->wildcard_key && a->key_width == b->key_width &&
                a->key_signed == b->key_signed && a->elem_cls == b->elem_cls &&
                a->elem_is_str == b->elem_is_str && a->elem_is_real == b->elem_is_real && a->ew == b->ew && a->esgn == b->esgn;
@@ -612,6 +619,26 @@ protected:
                 return "nullptr";
             }
             return gen_cls_expr(index, a->key_cls);
+        }
+        if (a->string_rank) {
+            // SV string elements are nonzero. NUL terminates a component
+            // before any extension of it, giving tuple lexicographic order.
+            if (!index || index->object_type()!=OT::FuncCall || index->name()!="__vfe_string_path__" ||
+                lst(index,"Tf_call_args").size()!=a->string_rank) {
+                unsupported(index,"expected all associative string indices");
+                return "std::string{}";
+            }
+            std::string path="(std::string{}";
+            for (auto* arg:lst(index,"Tf_call_args")) {
+                auto* sig=arg && arg->object_type()==OT::RefObj ? resolve_ref(arg).sig:nullptr;
+                if ((!sig || sig->vkind!=2) && (!arg || arg->object_type()!=OT::Constant ||
+                    !arg->get_field_string("VpiValue").starts_with("STRING:"))) {
+                    unsupported(index,"non-string associative index");
+                    return "std::string{}";
+                }
+                path+=" + ("+gen_str_expr(arg)+") + char(0)";
+            }
+            return path+")";
         }
         if (a->assoc_str_key) return gen_str_expr(index);
         if (a->akind != 3) return as_i64(index);
@@ -3243,6 +3270,31 @@ protected:
     // IEEE 1800 associative traversal. Bind the map once and update the
     // caller's cursor only on success. Bounds work even for an absent key.
     std::string gen_assoc_step(Node* call, Arr* array, const std::string& map) {
+        if (array->string_rank) {
+            auto cursors=lst(call,"Tf_call_args");
+            if (cursors.size()!=array->string_rank || (call->name()!="first" && call->name()!="next") ||
+                ref1(call,"With")) {
+                unsupported(call,"expected complete string traversal");
+                return "0ULL";
+            }
+            std::string key="std::string{}",assign;
+            std::unordered_set<Sig*> seen;
+            for (auto* ref:cursors) {
+                auto* sig=ref && ref->object_type()==OT::RefObj ? resolve_ref(ref).sig:nullptr;
+                if (!sig || sig->vkind!=2 || !sig->local || !seen.insert(sig).second) {
+                    unsupported(call,"expected distinct local string cursors");
+                    return "0ULL";
+                }
+                const auto name=rd_raw(sig);
+                key+="+"+name+"+char(0)";
+                assign+="_end=_it->first.find(char(0),_start); "+name+
+                        "=_it->first.substr(_start,_end-_start); _start=_end+1; ";
+            }
+            if (cur_rw_) cur_rw_->reads.insert(array->id);
+            auto lookup=call->name()=="first" ? "begin()" : "upper_bound("+key+")";
+            return "[&]() -> uint64_t { const auto& _map="+map+"; auto _it=_map."+lookup+
+                   "; if (_it==_map.end()) return 0; size_t _start=0,_end; "+assign+"return 1; }()";
+        }
         auto args = lst(call, "Tf_call_args");
         Node* arg = args.size() == 1 ? args[0] : nullptr;
         Sig* key = arg && arg->object_type() == OT::RefObj ? resolve_ref(arg).sig : nullptr;

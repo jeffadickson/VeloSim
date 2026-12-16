@@ -2797,3 +2797,11 @@ TITLE: Qualify fixed element and member solve order
 STATEMENT: >>>
 Validate binding, acyclicity and signedness of supported ordering operands. Draw a constrained selector before its dependent array, independent of how many complete arrays satisfy each mode. Retain existing frozen storage when feasible and do not publish a losing candidate. Require representable layouts for packed and individually randomized unpacked bit fields. Trace INTERVAL-076 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_elementorder.sv, csharp_badelementorder.sv and verification/m10/csharp-element-order.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-235
+STATUS: Draft
+TITLE: Qualify sparse string tuples and mixed aggregate draws
+STATEMENT: >>>
+Keep tuple storage distinct across empty components and prefix collisions. Iterate in lexicographic component order. Randomize existing leaves without creating keys. Sample supported unsigned wide fields and retained record rows across all bits. Retain null entries and stage aliased peers by object identity. Trace INTERVAL-077 and cpp_codegen.cpp, cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_tuples.sv, csharp_shapes.sv and verification/m10/csharp-aggregate-arrays.json.
+<<<

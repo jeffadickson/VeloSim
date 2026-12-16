@@ -148,6 +148,8 @@
         std::optional<int64_t> slot; // A selected handle rather than all elements.
         Sig* increasing = nullptr; // Full strict order on one fixed sequence of handles.
         Arr* handles = nullptr; // Retain identities, append nulls when resized.
+        std::vector<Arr*> peer_handles; // Same child type and one transaction across aliased sources.
+        bool independent_wide=false; // Unrestricted unsigned bit vectors still need the limb sampler.
         std::optional<int64_t> handle_count;
         std::unordered_map<Sig*, RandDomain> projections; // Uniform foreach restrictions on scalar members.
         std::vector<std::pair<Sig*, Sig*>> solve_order;
@@ -173,32 +175,34 @@
 
     static bool random_sequence(Node* v, Arr* a) {
         if (!a || a->static_prop || (a->akind < 0 || a->akind > 3) || a->bounded_queue ||
-            a->ew == 0 || (a->ew>32 && a->ew<=64 && a->akind!=1 && a->akind!=2) ||
+            a->ew == 0 || (a->ew>32 && a->ew<=64 && a->akind==3) ||
             (a->ew>64 && (a->akind==3 || (!a->akind && a->lo!=0))) ||
             !v->get_field_bool("VpiIsRandomized")) return false;
         auto leaves = lst(v, "Variables");
-        if (!a->axes.empty()) {
-            // Nested storage is established by registration. Require the same
-            // rank and a scalar leaf before accepting an outer length domain.
-            const bool fixed_rows=!a->akind && a->lo==0 && a->left==0 && a->axes.size()==2 &&
-                                  a->axes[1].kind==V::VpiQueueArray;
-            if (a->axes.size()!=2 || a->ew>32 || (!fixed_rows && a->akind!=1 && a->akind!=2) ||
-                leaves.size()!=1 || leaves.front()->object_type()!=OT::ArrayVar) return false;
-            auto inner = lst(leaves.front(),"Variables");
-            return inner.size()==1 && integral_leaf(inner.front());
-        }
-        if (!a->akind && a->ew<=32 && leaves.size()==1 && leaves[0]->object_type()==OT::StructVar) {
-            auto* type=unwrap_ts(ref1(leaves[0],"Typespec"));
+        auto record_leaf=[&](Node* leaf) {
+            if (leaf->object_type()!=OT::StructVar || a->ew>64) return false;
+            auto* type=unwrap_ts(ref1(leaf,"Typespec"));
             if (!type || type->object_type()!=OT::StructTypespec || lst(type,"Members").empty()) return false;
             for (auto* member:lst(type,"Members")) {
                 auto* part=unwrap_ts(ref1(member,"Typespec"));
-                if (!part || part->object_type()!=OT::BitTypespec ||
+                if (!part || (part->object_type()!=OT::BitTypespec && part->object_type()!=OT::IntTypespec) ||
                     (!type->get_field_bool("VpiPacked") && !member->get_field_bool("VpiRandType"))) return false;
             }
             for (auto* tag:lst(v,"Attributes"))
                 if (tag->name()=="vfe.record_sequence.1") return true;
             return false;
+        };
+        if (!a->axes.empty()) {
+            // Nested storage is established by registration. Require the same
+            // rank and a scalar leaf before accepting an outer length domain.
+            const bool fixed_rows=!a->akind && a->lo==0 && a->left==0 && a->axes.size()==2 &&
+                                  a->axes[1].kind==V::VpiQueueArray;
+            if (a->axes.size()!=2 || a->ew>64 || (!fixed_rows && a->akind!=1 && a->akind!=2) ||
+                leaves.size()!=1 || leaves.front()->object_type()!=OT::ArrayVar) return false;
+            auto inner = lst(leaves.front(),"Variables");
+            return inner.size()==1 && (integral_leaf(inner.front()) || record_leaf(inner.front()));
         }
+        if (!a->akind && leaves.size()==1 && record_leaf(leaves.front())) return true;
         const bool fixed_enum=!a->akind && a->ew<=32 && !a->esgn && leaves.size()==1 &&
             leaves.front()->object_type()==OT::EnumVar;
         if (leaves.size()!=1 || (!fixed_enum && !integral_leaf(leaves.front()))) return false;

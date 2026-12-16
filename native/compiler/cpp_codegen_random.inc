@@ -1419,9 +1419,13 @@
                 if (v->object_type()!=OT::ArrayVar) continue;
                 auto* a = c->find_arr_field(v->name());
                 if (handle_sequence(v,a)) {
-                    if (domains.handles || !prepare_handle_sequence(dynamic,a,domains.invocation))
+                    if (!prepare_handle_sequence(dynamic,a,domains.invocation))
                         return reject(v,"RAND_HANDLE_GRAPH");
-                    domains.handles=a;
+                    if (domains.handles) {
+                        if (domains.handles->elem_cls!=a->elem_cls || !domains.handles->akind || !a->akind ||
+                            !lst(dynamic->node,"Constraints").empty()) return reject(v,"RAND_HANDLE_GRAPH");
+                        domains.peer_handles.push_back(a);
+                    } else domains.handles=a;
                     continue;
                 }
                 if (!random_sequence(v, a) || dynamic->find_arr_field(v->name())!=a)
@@ -1544,7 +1548,10 @@
                 if (other.get()!=c && class_assignable(other.get(),c)) return false;
             for (auto* v:lst(c->node,"Variables")) {
                 if (v->get_field_int("VpiRandType")==1) continue;
-                if (v->object_type()==OT::ArrayVar && c==owner && c->find_arr_field(v->name())==a) continue;
+                if (v->object_type()==OT::ArrayVar && c==owner) {
+                    auto* array=c->find_arr_field(v->name());
+                    if (handle_sequence(v,array) || random_sequence(v,array)) continue;
+                }
                 if (v->object_type()==OT::ArrayVar && c==child) {
                     auto* array=c->find_arr_field(v->name());
                     if (random_sequence(v,array) && (array->akind==1 || array->akind==2) &&
@@ -1568,6 +1575,10 @@
         auto* a=parent.handles;
         if (parent.handle_count && (parent.increasing || parent.slot || !parent.projections.empty())) {
             unsupported(parent.invocation,"RAND_HANDLE_SIZE: resizing with member projections");
+            return {};
+        }
+        if (parent.increasing && !parent.peer_handles.empty()) {
+            unsupported(parent.invocation,"RAND_HANDLE_GRAPH: ordered peer sequences");
             return {};
         }
         if (parent.increasing) return increasing_objects(a,parent.increasing);
@@ -1629,11 +1640,31 @@
             install="        "+objects+"=std::move(_handles);\n";
             objects="_handles";
         }
-        return select+"      if (_rand_enabled_"+a->cpp+") {\n"+staged+
+        auto enabled="_rand_enabled_"+a->cpp;
+        if (!parent.peer_handles.empty()) {
+            if (parent.slot || parent.handle_count || !parent.projections.empty()) {
+                unsupported(parent.invocation,"RAND_HANDLE_GRAPH: coupled sequences");
+                return {};
+            }
+            // Flatten only enabled views. Identity deduplication below must
+            // span every sequence, even when objects alias across fields.
+            staged="        decltype(this->"+a->cpp+") _joint;\n";
+            auto append=[&](Arr* view) {
+                const auto id=view->cpp;
+                staged+="        if (_rand_enabled_"+id+") _joint.insert(_joint.end(),this->"+id+".begin(),this->"+id+".end());\n";
+            };
+            append(a);
+            for (auto* peer:parent.peer_handles) {
+                enabled+=" || _rand_enabled_"+peer->cpp;
+                append(peer);
+            }
+            objects="_joint";
+        }
+        return select+"      if ("+enabled+") {\n"+staged+
                "        struct _Candidate {\n"+members+"        };\n"
                "        std::map<"+child->cpp+"*, _Candidate> _pending;\n"
                "        for (const auto& _handle : "+objects+") {\n"
-               "          if (!_handle) "+(parent.handle_count ? "continue;" : "return false;")+"\n"
+               "          if (!_handle) "+((parent.handle_count || parent.projections.empty()) ? "continue;" : "return false;")+"\n"
                "          auto* _item = _handle.get();\n"
                "          auto [_entry, _first] = _pending.try_emplace(_item);\n"
                "          if (!_first) continue;\n"
@@ -2726,14 +2757,17 @@
                 unsupported(call,"RAND_CYCLE_DOMAIN: expected independent scalar intervals");
                 return false;
             }
-            if (!domains.wide_nonzero.empty() && (has_child || c->base || has_cycles(c) ||
+            for (auto* f:c->fields) if (f->w>64 && !f->sgn && !f->static_prop &&
+                f->node->object_type()==OT::BitVar && f->node->get_field_int("VpiRandType")==2)
+                domains.independent_wide=true;
+            if ((domains.independent_wide || !domains.wide_nonzero.empty()) && (has_child || c->base || has_cycles(c) ||
                 domains.ordered || domains.address || domains.distributed || domains.handles ||
                 !domains.arrays.empty() || !domains.wide.empty() || !domains.order.empty())) {
                 unsupported(call,"RAND_WIDE: expected independent unsigned fields");
                 return false;
             }
             if (!domains.guards.empty() || has_child || domains.ordered || domains.address || domains.handles || domains.distributed ||
-                !domains.wide_nonzero.empty() || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+                domains.independent_wide || !domains.wide_nonzero.empty() || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
@@ -2761,7 +2795,9 @@
                 if ((kind != 2 && kind != 3) || !integral || field == c->field_map.end() || field->second->node != v ||
                     (field->second->static_prop && kind!=2) || !v->get_field_bool("VpiIsRandomized") ||
                     (field->second->w>64 && (!random_domains_.contains(c) ||
-                     !random_domains_.at(c).wide_nonzero.contains(field->second)))) {
+                     (!random_domains_.at(c).wide_nonzero.contains(field->second) &&
+                      !(random_domains_.at(c).independent_wide && kind==2 && t==OT::BitVar &&
+                        !field->second->sgn && !field->second->static_prop))))) {
                     unsupported(call, "object randomization needs rand or nonstatic randc integral fields up to 64 bits: " + v->name());
                     return false;
                 }
@@ -3504,7 +3540,7 @@
         for (auto* a : c->arr_fields) {
             auto it = random_domains_.find(c);
             if (!graph_sequences_.contains(a) && (it == random_domains_.end() ||
-                (a!=it->second.handles && !it->second.arrays.contains(a) && !it->second.wide.contains(a)))) continue;
+                (a!=it->second.handles && std::find(it->second.peer_handles.begin(),it->second.peer_handles.end(),a)==it->second.peer_handles.end() && !it->second.arrays.contains(a) && !it->second.wide.contains(a)))) continue;
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }
