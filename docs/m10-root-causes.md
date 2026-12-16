@@ -1239,3 +1239,7 @@ Four gains use associative arrays and four additional gains use scalar set membe
 ### QUAL-180
 
 Preserving exact indices across writes, reads and constraints resolved t_constraint_assoc_arr_wide. The 108 remaining include t_constraint_assoc_arr_basic, which combines keyed patterns, mixed axes, membership and cross-entry arithmetic.
+
+### QUAL-181
+
+Keyed patterns, mixed axes and independent modular equations resolved t_constraint_assoc_arr_basic. Of 107 remaining, the two array_index drivers need typed projections over item and item.index.

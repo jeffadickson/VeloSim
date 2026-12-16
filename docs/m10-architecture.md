@@ -1195,3 +1195,7 @@ Declare class identities before unit typedefs, populate class fields after those
 ### QUAL-180
 
 For fixed-width integral pairs the concatenation of complete keys is injective. Store both widths, reject partial accesses, and use full-limb constants throughout. Sample only existing entries. Validate the required values by non-inserting reads before committing sibling fields.
+
+### QUAL-181
+
+A keyed pattern constructs fresh storage. Fixed inner rows materialize unwritten two-state siblings. Map draws use staged per-key domains and independent 32-bit modular inverses followed by validation.

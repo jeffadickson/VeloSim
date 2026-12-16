@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-181 | C# only
+
+Pair c2f9ceb and a492deb. See verification/m10/csharp-entries.json. Fresh cs282full 58/165, 107 remain. Compare against cs281full. Replay reach282 hit 22/24 guards and the other two were checked separately. Follow QUAL-168, QUAL-177/178 and QUAL-181. Next lower typed iterator projections for array reductions. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-180 | C# only
 
 Pair 791a6b0 and ace0940. See verification/m10/csharp-widemap.json. Fresh cs281full 57/165, 108 remain. Compare against cs280full. Replay reach281 hit 12 guards. Follow QUAL-168, QUAL-177/178 and QUAL-180. Next t_constraint_assoc_arr_basic with mixed indices, keyed patterns and arithmetic. Full 2,238 gate outstanding. No other frontend campaigns.

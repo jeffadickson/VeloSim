@@ -1191,3 +1191,7 @@ The broader name-selected group improved from 31 to 40 of 165 original drivers, 
 ### QUAL-180 | C# wide map keys
 
 791a6b0 and ace0940 moved the 165-driver diagnostic subset to 57 first-run passes, no losses. See verification/m10/csharp-widemap.json. All twelve t_constraint_assoc_arr_wide guard sites executed on a separate replay.
+
+### QUAL-181 | C# keyed patterns and arithmetic
+
+c2f9ceb and a492deb moved the 165-driver diagnostic subset to 58 first-run passes, no losses. See verification/m10/csharp-entries.json. The six associative drivers passed separately. See QUAL-181 for two uncalled checks in the basic driver.

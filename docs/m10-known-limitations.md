@@ -802,3 +802,7 @@ Only a single typed map dimension is bound. Selected-key constraints, nested map
 ### QUAL-180
 
 Tuple storage is restricted to complete literal pairs of declared unsigned bit widths. Rows may not escape. Selected equality requires equal widths. No general nested map, four-state or other frontend claim.
+
+### QUAL-181
+
+Mixed axes require full literal access. Fixed inner rows support at most 64 cells. General systems of map equations remain unsupported. No general nested map, four-state or other frontend claim.
