@@ -552,6 +552,26 @@
         auto attrs = lst(block, "Attributes");
         if (attrs.size()==1 && attrs.front()->name()=="vfe.unsigned_bounds.1")
             return !domains.ordered && unsigned_terms(block,scope,dynamic,domains,inputs);
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.unique_elements.1") {
+            const auto items=lst(block,"Constraint_items");
+            if (!block->get_field_bool("VpiIsConstraintEnabled") || items.size()!=1 || !items[0] ||
+                items[0]->object_type()!=OT::Operation || items[0]->get_field_int("VpiOpType")!=V::VpiListOp) return false;
+            Arr* array=nullptr;
+            std::vector<int64_t> positions;
+            for (auto* item:lst(items[0],"Operands")) {
+                if (!item || item->object_type()!=OT::BitSelect) return false;
+                auto* a=scope->find_arr_field(item->name());
+                const auto index=ordered_literal(ref1(item,"VpiIndex"));
+                if (!a || (array && a!=array) || dynamic->find_arr_field(item->name())!=a ||
+                    !domains.arrays.contains(a) || a->akind || !a->axes.empty() || a->fixed_axes.size()>1 ||
+                    !index || *index<a->lo || *index>=int64_t(a->lo)+a->depth) return false;
+                array=a;
+                positions.push_back(*index-a->lo);
+            }
+            if (!array || !domains.arrays.at(array).distinct.empty()) return false;
+            domains.arrays.at(array).distinct=std::move(positions);
+            return true;
+        }
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.member_bounds.1") {
             const auto items=lst(block,"Constraint_items");
             if (items.size()!=1 || !block->get_field_bool("VpiIsConstraintEnabled") ||

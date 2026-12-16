@@ -191,6 +191,8 @@
                 // Non-rand handles are state. Bind only members actually
                 // referenced by predicates, never walk an unused null handle.
                 if (f->vkind==3 && kind==1 && c==type) continue;
+                // Only referenced, read-only struct slices become graph cells.
+                if (kind==1 && c==type && !f->vkind && f->node->object_type()==OT::StructVar) continue;
                 if (f->vkind==3 && kind==2) {
                     binds+="      if (!"+access+f->cpp+") return false;\n";
                     if (!visit(f->cls,key,access+f->cpp+"->",enabled)) return false;
@@ -245,6 +247,23 @@
                 if (auto it=leaves.find(key);it!=leaves.end()) return &it->second;
                 if (key.size()!=2 || !rule.prefix.empty() || leaves.size()>=256) return nullptr;
                 auto* handle=type->find_field(key[0]);
+                if (handle && !handle->vkind && handle->node->object_type()==OT::StructVar &&
+                    handle->node->get_field_int("VpiRandType")==1 && !handle->static_prop && handle->w<=64) {
+                    auto* spec=unwrap_ts(ref1(handle->node,"Typespec"));
+                    if (!spec || spec->object_type()!=OT::StructTypespec) return nullptr;
+                    auto parts=lst(operand,"Path_elems");
+                    uint32_t shift=0,width=0;
+                    bool sign=false;
+                    if (parts.size()!=2 || !struct_slice(spec,parts.subspan(1),shift,width,sign) ||
+                        width!=32 || !sign || shift+width>handle->w) return nullptr;
+                    // Bind a snapshot for the duration of this solve. Never
+                    // alias a 32-bit lvalue onto the aggregate's backing store.
+                    auto id=leaves.size();
+                    auto slot="_member_"+std::to_string(id);
+                    binds+="      uint32_t "+slot+"=static_cast<uint32_t>("+handle->cpp+">>"+std::to_string(shift)+");\n"
+                           "      _graph.bind("+std::to_string(id)+","+slot+",false);\n";
+                    return &leaves.emplace(key,Leaf{id}).first->second;
+                }
                 if (!handle || handle->vkind!=3 || !handle->cls ||
                     handle->node->get_field_int("VpiRandType")!=1) return nullptr;
                 auto* field=handle->cls->find_field(key[1]);

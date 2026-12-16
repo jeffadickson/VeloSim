@@ -32,6 +32,7 @@
         bool nonzero = false;
         bool resize = false;
         bool distinct_ends = false;
+        std::vector<int64_t> distinct; // Physical offsets for one explicit unique group.
         int64_t dst = -1, src = -1, offset = 0;
     };
     // Wide elements have no int64 interval representation. Keep equality
@@ -664,6 +665,15 @@
                 else if (s.indices.front().first<0 || s.indices.back().second>2147483647-s.index_offset ||
                          (!a->akind && s.indices.back().second>=a->depth)) return false;
             }
+            if (!s.distinct.empty()) {
+                // A sparse permutation assumes an unrestricted element domain.
+                // Do not overwrite an independently constrained selection.
+                if (s.subscript || s.occurrences>=0 || s.unique_others || s.masked || s.index_scale>=0 ||
+                    !s.indexed.empty() || s.distinct_ends || s.dst>=0 || !s.predicates.empty() ||
+                    !s.reduction.empty() || !s.each.memberships.empty() || !s.each.comparisons.empty()) return false;
+                if (s.distinct.size()>maskv(a->ew)+1 ||
+                    std::set<int64_t>(s.distinct.begin(),s.distinct.end()).size()!=s.distinct.size()) s.length.hi=-1;
+            }
             if (s.occurrences>=0 || s.unique_others) {
                 if (s.occurrences<=0 || !s.result || a->akind || !s.predicates.empty() ||
                     s.index_scale>=0 || !s.reduction.empty() || !s.each.comparisons.empty() ||
@@ -966,6 +976,22 @@
             const auto value = read("_arr[_j]");
             verify += "        for (int64_t _j=0; _j<_size; ++_j) if ("+value+
                       " < 0 || "+value+" > _j * "+number(s.index_scale)+") return false;\n";
+        }
+        if (!s.distinct.empty()) {
+            // Partial Fisher-Yates, storing only the displaced values. Space
+            // grows with the selected subset even for a 32-bit element.
+            std::string offsets;
+            for (auto i:s.distinct) offsets+=number(i)+",";
+            sample+="      if ("+enabled+") {\n"
+                    "        std::map<uint64_t,uint64_t> _slot;\n"
+                    "        auto _read=[&](uint64_t k){ auto it=_slot.find(k); return it==_slot.end()?k:it->second; };\n"
+                    "        uint64_t _last="+lit(maskv(a->ew))+";\n"
+                    "        for (auto _j : {"+offsets+"}) {\n"
+                    "          auto _k=std::uniform_int_distribution<uint64_t>(0,_last)(_rng);\n"
+                    "          "+temp+"[_j]=_read(_k); _slot[_k]=_read(_last--);\n"
+                    "        }\n      }\n";
+            verify+="        std::map<uint64_t,bool> _seen;\n"
+                    "        for (auto _j : {"+offsets+"}) if (!_seen.emplace(_arr[_j],true).second) return false;\n";
         }
         if (s.subscript) selection_code(a, s, sample, verify);
         if (s.occurrences>=0) occurrence_code(a, s, sample, verify);

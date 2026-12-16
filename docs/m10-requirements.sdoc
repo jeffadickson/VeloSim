@@ -2565,3 +2565,11 @@ TITLE: Validate existing integral state without advancing cyclic draws
 STATEMENT: >>>
 On the C# two-state path randomize(null) shall evaluate supported member bounds on the dynamic instance after pre_randomize, invoke post_randomize only on success, and leave the sampler untouched. A live unsigned lower bound on a small randc field shall constrain each draw and invalidate stale candidates when changed. Reject numeric activation. Trace INTERVAL-048 and cpp_codegen_random.inc to csharp_statecheck.sv, csharp_badcheck.sv and verification/m10/csharp-statecheck.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-206
+STATUS: Draft
+TITLE: Resolve selected elements and read-only structure fields
+STATEMENT: >>>
+In C# two-state simulations a supported fixed-array unique subset shall draw without replacement over that subset, reject invalid indices and fail impossible draws before publication. A selected signed 32-bit state field of a structure shall bind to current storage on every solve. Preserve unrelated members. Trace INTERVAL-049 and cpp_codegen_random, sequence_random and graph_random to csharp_uniqslots.sv, csharp_badslot.sv, csharp_memberread.sv and verification/m10/csharp-selections.json.
+<<<
