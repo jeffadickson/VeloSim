@@ -209,7 +209,12 @@ def install(namespace):
                         self.unsupported("C# standalone option " + flag)
                         return
                     args.extend(["-D", flag[8:]])
-                args.append(managed(p["top_filename"]))
+                # The worker and CLI share a working directory, including
+                # Windows dotnet under WSL. SourceManager keeps the spelling
+                # passed here for diagnostics and canonicalizes I/O separately.
+                # Only absolute host paths require transport conversion.
+                source = os.fspath(p["top_filename"])
+                args.append(managed(source) if os.path.isabs(source) else source)
                 self.step("elaborate", 300, args, str(out / "elaborate.log"))
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]

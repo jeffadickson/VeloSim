@@ -2,7 +2,7 @@
 
 ## QUAL-175 | C# only
 
-Use frontend 11876dd with VeloSim 95eee5f and read verification/m10/csharp-unsigned.json plus docs/m10-qualification.md QUAL-168, 170 and 175. All seven original C# blockers passed. The 18 drivers finished 16/18 without retries. Next address missing UNSATCONSTR warnings by tracking active conflicting predicates from source through packed graphs and the solver. Compare default and nowarn original drivers together and retain negative checks for valid draws. Leave protection explicitly unsupported until it works. Preserve the 2,238 gate. No C++ or Rust frontend campaigns. Parity tracked in frontend issue 58.
+Use frontend 11876dd with VeloSim 95eee5f and read verification/m10/csharp-unsigned.json plus docs/m10-qualification.md QUAL-168, 170 and 175. All seven original C# blockers passed. The 18 drivers finished 16/18 without retries. The default UNSATCONSTR source path mismatch is resolved by QUAL-176. Compare default and nowarn original drivers together and retain negative checks for valid draws. Leave protection explicitly unsupported until it works. Preserve the 2,238 gate. No C++ or Rust frontend campaigns. Parity tracked in frontend issue 58.
 
 ## QUAL-174 | C# only
 

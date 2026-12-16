@@ -785,4 +785,4 @@ The bounded solve-before projection covers one weighted variable and one bounded
 
 ### QUAL-175
 
-C# passed the nowarn output comparison but default missing warnings prevent confirming suppression. Identifier protection is unsupported. Do not infer general constraint solving, warning behavior, four-state results or frontend parity. Split class fragments are included in a single translation unit. Two generated virtual helpers lack explicit override specifiers.
+C# passed the nowarn output comparison. The default warnings used incorrect source paths until QUAL-176. Identifier protection is unsupported. Do not infer general constraint solving, warning behavior, four-state results or frontend parity. Split class fragments are included in a single translation unit. Two generated virtual helpers lack explicit override specifiers.

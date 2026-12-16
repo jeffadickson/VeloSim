@@ -2317,3 +2317,11 @@ TITLE: Unsigned state bounds and class emission
 STATEMENT: >>>
 The C# graph consumer shall intersect unsigned 32-bit bounds without endpoint wrap, check divisor and disabled fields before writing any field, and reject unsupported projections. When no-inline class sources are requested, generated definitions shall be included in the compiled model and existing files shall be protected.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-176
+STATUS: Draft
+TITLE: Preserve relative SystemVerilog source names at the C# driver boundary
+STATEMENT: >>>
+The C# qualification adapter shall deliver the original relative top source spelling to the frontend. It shall convert absolute host paths for the selected execution environment. Default and explicitly suppressed contradiction diagnostics shall match their unmodified driver contracts without output rewriting. Requests requiring identifier protection shall fail before compilation until a protected backend is implemented.
+<<<

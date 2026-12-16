@@ -642,10 +642,10 @@
       "t_randomize_method_with"
     ],
     "failures": {
-      "t_constraint_unsat": "Missing UNSATCONSTR diagnostics, golden line 4",
+      "t_constraint_unsat": "Ten UNSATCONSTR diagnostics used absolute host paths, mismatch at golden line 4. Diagnosis corrected in QUAL-176.",
       "t_constraint_unsat_protect_ids": "Unsupported identifier protection before elaboration"
     },
-    "unverified": "t_constraint_unsat_nowarn golden matches but the default emits no warnings either. No switch semantics credit."
+    "unverified": "t_constraint_unsat_nowarn golden matches. Additional switch controls in QUAL-176."
   },
   "checks": {
     "frontend": "120/120",
@@ -707,5 +707,5 @@
     "qualified": 0,
     "seconds": 3044
   },
-  "next": "Propagate constraint provenance through C# packed graphs to report actual conflicting predicates. Preserve failure and nowarn controls. Identifier protection remains unsupported."
+  "next": "Preserve source spelling when invoking the C# CLI. Preserve failure and nowarn controls. Identifier protection remains unsupported."
 }

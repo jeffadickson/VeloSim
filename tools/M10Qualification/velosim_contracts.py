@@ -58,6 +58,26 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_csharp_source_spelling(self):
+        # Source identity is observable in diagnostics and __FILE__. An
+        # absolute Linux path still needs conversion for Windows dotnet.
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet.exe",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        rng = random.Random(277001)
+        names = ["t/custom.v", "./relative path/test.sv", "dir/../file.sv"]
+        names.extend("t/" + "".join(rng.choices("abZ 1._-", k=12)) + ".sv" for _ in range(32))
+        absolute = str(self.root / "absolute input.sv")
+        with patch.dict(backend.os.environ, env), patch.object(
+                backend.subprocess, "check_output", side_effect=lambda cmd, **kw: "host:" + cmd[-1]):
+            for source in [*names, absolute]:
+                with self.subTest(source=source):
+                    start = len(self.test.events)
+                    self.test.compile(top_filename=source)
+                    call = self.test.events[start]
+                    self.assertEqual(call["phase"], "elaborate")
+                    self.assertEqual(call["argv"][-1], "host:" + absolute if source == absolute else source)
+                    self.assertTrue(call["argv"][call["argv"].index("--uhdm") + 1].startswith("host:"))
+
     def test_protection_requires_a_protected_backend(self):
         # Never publish plain source or echo the key when protection was requested.
         for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
