@@ -1,7 +1,9 @@
 // Included in Gen. Scope randomization has no receiver hooks or object
 // constraints. It uses the same interval algebra but the scope RNG stream.
+#include "cpp_codegen_fixed_scope.inc"
     static bool is_scope_draw(Node* n) {
-        return n && (n->name()=="vfe.std.guarded.1" || n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
+        return n && (n->name()=="vfe.std.fixed.1" || n->name()=="vfe.std.free.1" || n->name()=="vfe.std.joint.2" ||
+                     n->name()=="vfe.std.guarded.1" || n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
                      n->name()=="vfe.object.selection.1");
     }
 
@@ -206,7 +208,25 @@
         // Two different roots can designate one runtime object. Equal storage
         // addresses add equality constraints before drawing any candidates.
         using Path=std::pair<Node*,std::vector<std::string>>;
+        const bool extended=call->name()=="vfe.std.joint.2";
+        // A fixed subscript is part of the storage identity. Do not fold
+        // runtime indices into the same key as constant selects.
+        auto slot=[&](Node* n)->std::optional<int64_t> {
+            if (!extended || !n || n->object_type()!=OT::BitSelect) return {};
+            auto* a=scope_storage(n);
+            auto* ix=ref1(n,"VpiIndex");
+            if (!a || !ix || ix->object_type()!=OT::Constant || ix->get_field_int("VpiSize")!=32) return {};
+            auto v=ix->get_field_string("VpiValue");
+            if (!v.starts_with("UINT:")) return {};
+            int32_t index=0;
+            auto end=v.data()+v.size();
+            auto r=std::from_chars(v.data()+5,end,index);
+            if (r.ec!=std::errc{} || r.ptr!=end || index<a->lo || uint64_t(index)-uint64_t(a->lo)>=uint64_t(a->depth))
+                return {};
+            return index-a->lo;
+        };
         auto path=[&](Node* n)->Path {
+            if (auto i=slot(n)) return {ref1(n,"Actual_group"),{"["+std::to_string(*i)+"]"}};
             if (!bound_draw_path(n)) return {};
             Path p;
             if (n->object_type()==OT::RefObj) p.first=ref1(n,"Actual_group");
@@ -222,6 +242,10 @@
                 (s->node->object_type()==OT::IntVar || s->node->object_type()==OT::IntegerVar);
         };
         std::vector<Path> paths;
+        // Keep a tuple entirely signed-int or entirely unsigned <=31.
+        // In either case the signed difference graph contains every value.
+        std::vector<unsigned> widths;
+        bool packed=false;
         std::string bind,edges,checks,publish;
         for (auto* n:nodes) {
             auto key=path(n);
@@ -229,18 +253,39 @@
             paths.push_back(key);
             const bool member=n->object_type()==OT::HierPath;
             auto field=member?resolve_cls_hier(n):ClsAccess{};
-            auto* s=member?field.field_sig:resolve_ref(n).sig;
-            if (!integral(s) || s->forced || s->dir || s->nba || s->node->get_field_bool("VpiConstantVariable") ||
-                (member && (!field.ok || field.is_slice || field.expr.empty())))
-                return reject("expected mutable signed int target");
-            note_write(s->id);
+            std::string destination;
+            unsigned width;
+            bool sign;
+            if (auto index=slot(n)) {
+                auto* a=scope_storage(n);
+                if (a->constant_storage || a->nba) return reject("immutable array");
+                note_write(a->id);
+                destination=acc_arr(a)+"["+std::to_string(*index)+"]";
+                width=a->ew;
+                sign=a->esgn;
+            } else {
+                auto* s=member?field.field_sig:resolve_ref(n).sig;
+                if ((!integral(s) && !(s && s->node && !s->sgn && !s->is_net && !s->vkind &&
+                        s->node->object_type()!=OT::EnumVar)) || s->forced || s->dir || s->nba ||
+                    s->node->get_field_bool("VpiConstantVariable") ||
+                    (member && (!field.ok || field.is_slice || field.expr.empty())))
+                    return reject("expected mutable integral target");
+                note_write(s->id);
+                destination=member?field.expr:rd_raw(s);
+                width=s->w;
+                sign=s->sgn;
+            }
+            if (widths.empty()) packed=!sign;
+            if (packed==sign || (sign ? width!=32 : (!width || width>31))) return reject("mixed sign or width");
+            widths.push_back(width);
             auto i=std::to_string(paths.size());
-            bind+="      auto& _dst"+i+"="+(member?field.expr:rd_raw(s))+";\n";
+            bind+="      auto& _dst"+i+"="+destination+";\n";
+            if (packed) edges+="      _edge(0,"+i+",0); _edge("+i+",0,"+std::to_string(maskv(width))+"LL);\n";
             for (size_t j=1;j<paths.size();++j) {
                 auto b=std::to_string(j);
-                edges+="      if (&_dst"+b+"==&_dst"+i+") { _edge("+b+","+i+",0); _edge("+i+","+b+",0); }\n";
+                edges+="      if (static_cast<const void*>(&_dst"+b+")==&_dst"+i+") { _edge("+b+","+i+",0); _edge("+i+","+b+",0); }\n";
             }
-            publish+="      _dst"+i+"=static_cast<uint32_t>(_v["+i+"]);\n";
+            publish+="      _dst"+i+"=static_cast<"+stype(width)+">(_v["+i+"]);\n";
         }
         struct Term {
             size_t id=0;
@@ -252,7 +297,32 @@
         size_t captures=0;
         auto operand=[&](Node* e,Term& t)->bool {
             if (!e) return false;
-            if (auto c=interval_bound(e)) {t.offset=*c;return true;}
+            if (!packed) {
+                if (auto c=interval_bound(e)) {t.offset=*c;return true;}
+                if (auto index=slot(e); index && std::find(paths.begin(),paths.end(),path(e))==paths.end()) {
+                    auto* a=scope_storage(e);
+                    if (!a->esgn || a->ew!=32) return false;
+                    if (cur_rw_) cur_rw_->reads.insert(a->id);
+                    t.capture="_input"+std::to_string(++captures);
+                    bind+="      const int64_t "+t.capture+"=vsim_sext("+acc_arr(a)+"["+std::to_string(*index)+"],32);\n";
+                    return true;
+                }
+            } else if (e->object_type()==OT::Constant) {
+                if (auto c=interval_bound(e)) {t.offset=*c;return true;}
+                auto w=e->get_field_int("VpiSize");
+                if (w<=0 || w>31) return false;
+                if (auto c=scope_decimal(e,unsigned(w))) {t.offset=static_cast<int64_t>(*c);return true;}
+                return false;
+            }
+            if (packed && e->object_type()==OT::Operation) {
+                // An unsigned widening size cast is value preserving.
+                auto args=lst(e,"Operands");
+                if (e->get_field_int("VpiOpType")!=V::VpiCastOp || args.size()!=1 || ref1(e,"Typespec")) return false;
+                auto found=std::find(paths.begin(),paths.end(),path(args.front()));
+                if (found==paths.end() || e->get_field_int("VpiSize")<widths[found-paths.begin()]) return false;
+                t.id=size_t(found-paths.begin())+1;
+                return true;
+            }
             const bool sum=e->object_type()==OT::Operation;
             if (sum) {
                 auto args=lst(e,"Operands");
@@ -266,7 +336,7 @@
             if (!key.first) return false;
             auto found=std::find(paths.begin(),paths.end(),key);
             if (found!=paths.end()) {t.id=size_t(found-paths.begin())+1;return true;}
-            if (sum || e->object_type()!=OT::RefObj) return false;
+            if (packed || sum || e->object_type()!=OT::RefObj) return false;
             auto* s=resolve_ref(e).sig;
             if (!integral(s)) return false;
             t.capture="_input"+std::to_string(++captures);
@@ -330,7 +400,9 @@
     // An empty scalar domain fails. A foreach over zero elements is vacuous.
     std::string scope_random_call(Node* call) {
         if (call->name()=="vfe.std.guarded.1") return guarded_draw_call(call);
-        if (call->name()=="vfe.std.joint.1") return joint_draw_call(call);
+        if (call->name()=="vfe.std.free.1") return free_scope_call(call);
+        if (call->name()=="vfe.std.fixed.1") return fixed_scope_call(call);
+        if (call->name()=="vfe.std.joint.1" || call->name()=="vfe.std.joint.2") return joint_draw_call(call);
         auto reject=[&](const std::string& reason) {
             unsupported(call,"RAND_SCOPE: "+reason);
             return std::string("0ULL");

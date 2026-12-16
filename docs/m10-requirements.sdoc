@@ -2285,3 +2285,11 @@ TITLE: Packed alignment and enum guards
 STATEMENT: >>>
 In single-thread two-state compatibility, the packed graph consumer shall validate vfe.alignment.1, choose feasible shift and selector values respecting rand_mode and inline pins, and check the modulo before committing updates. No solution must leave fields unchanged. See cpp_codegen_alignment.inc, csharp_alignment.sv and verification/m10/csharp-alignment.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-172
+STATUS: Draft
+TITLE: Fixed array and member scope draws
+STATEMENT: >>>
+The two-state compatibility reader shall validate scope draw storage, honor unsigned decimal bounds on fixed integral arrays including elements wider than 64 bits with representable bounds, and project supported joint comparisons before committing any writes. Infeasible constraints must leave existing values intact. See cpp_codegen_fixed_scope.inc, cpp_codegen_scope_random.inc, csharp_tuple.sv and verification/m10/csharp-tuple.json.
+<<<
