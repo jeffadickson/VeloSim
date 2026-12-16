@@ -1343,3 +1343,7 @@ Inclusive member comparisons failed elaboration. Constant lowering could not ide
 ### QUAL-206 | Explicit array subsets and struct state reads
 
 Unique selects were only recognized under weighted solve ordering. The object graph solver also rejected read-only structure members as if they required class handles.
+
+### QUAL-207 | Inherited array lengths and iteration predicates
+
+After preserving the three clauses through elaboration, the reader rejected raw 64-bit elements and index products. A directed test then exposed inherited array mode lookup against only the receiver class.

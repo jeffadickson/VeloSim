@@ -906,3 +906,7 @@ Validation covers matching integral member comparisons without inline constraint
 ### QUAL-206 | Explicit array subsets and struct state reads
 
 One constant unique subset per fixed array with independent unrestricted integral elements up to 32 bits. State reads cover signed 32-bit direct members of non-random structures up to 64 bits. No arbitrary mixed groups, nested structures or randomized aggregate writes.
+
+### QUAL-207 | Inherited array lengths and iteration predicates
+
+One contiguous nonnegative numerator domain with a positive constant divisor. No coupled quotient domains, unrestricted intervals over 64-bit elements or arbitrary nested iteration expressions.

@@ -1299,3 +1299,7 @@ Keep the null marker distinct from integer zero. Dispatch the validator virtuall
 ### QUAL-206 | Explicit array subsets and struct state reads
 
 Reuse the selected operand list with an independent tag. Sample a sparse partial permutation only at the selected offsets. Bind a read-only snapshot of a resolved structure slice to the equality solver for one draw.
+
+### QUAL-207 | Inherited array lengths and iteration predicates
+
+Derive lengths from bounded integer candidates and invert the quotient for frozen storage. Sample raw dynamic elements without representing their domain as a signed 64-bit interval. Check only indices that exist. Resolve array activation at the class owning the storage.

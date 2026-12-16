@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-207 | C# only
+
+Pair d0614ea and c9091d4. Fresh cs308full 113/165 in 394 s, 52 failures, 1 gains, zero losses. See verification/m10/csharp-quotient.json. Of those, 111 ran simulations and 2 were positive lint only. Separate replays reached 5/5 guards. Follow QUAL-168, QUAL-177/178 and QUAL-207. Next Exercise +verilator+rand+reset and seed controls with explicit X declarations and five independent executions per driver. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-206 | C# only
 
 Pair c574fce and 3c35995. Fresh cs307full 112/165 in 355 s, 53 failures, 2 gains, zero losses. See verification/m10/csharp-selections.json. Of those, 110 ran simulations and 2 were positive lint only. Separate replays reached 7/7 guards. Follow QUAL-168, QUAL-177/178 and QUAL-206. Next Resolve inherited quotient sizes, conditional elements and products of queue indices independently of storage width. Full 2,238 gate outstanding. No other frontend campaigns.
