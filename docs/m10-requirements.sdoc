@@ -3037,3 +3037,11 @@ TITLE: Null handles and discarded dynamic casts
 STATEMENT: >>>
 Execute a discarded cast once without raising a task error on failure. A failing task shall retain the destination and record an error. Preserve recoverable standalone diagnostics. For the upstream host, select fatal cast diagnostics with simulation time, source and scope, unwinding before any following completion marker. Trace cpp_codegen.cpp, velosim_verilated.hpp, upstream_host.cpp and host_contracts.py to csharp_nullcast, csharp_badcasttask and verification/m10/csharp-null-casts.json. See VFE-M10-INTERVAL-103.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-264
+STATUS: Draft
+TITLE: Inclusive queue bounds and observable arguments
+STATEMENT: >>>
+For supported C# queue shapes keep at most N+1 entries after each write. Discard overflow from the back after evaluating arguments once. Preserve value copies including overlapping concatenation. Trace cpp_codegen.cpp to tests/native/csharp_bounded.sv, t_queue_bounded and verification/m10/csharp-bounded-queues.json. See VFE-M10-INTERVAL-104.
+<<<

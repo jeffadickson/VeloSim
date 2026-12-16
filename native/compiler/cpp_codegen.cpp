@@ -87,7 +87,8 @@ struct Arr {
     std::vector<Axis> axes; // Nested sequences only, including the outer dimension.
     std::vector<std::pair<int64_t,uint64_t>> fixed_axes; // Low and extent of each flattened axis.
     bool constant_storage = false; // A selected draw cannot write through a const declaration.
-    bool bounded_queue = false; // At least one explicit maximum across all axes.
+    bool bounded_queue = false; // Legacy marker for unresolved or nested bounds.
+    uint32_t queue_limit = 0; // Capacity for flat queues. Zero means unbounded.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     std::string record_owner; // Projected columns share one sparse outer key set.
     bool assoc_str_key = false;
@@ -633,6 +634,8 @@ protected:
 
     std::string local_storage(const Arr* a) const {
         if (a->akind == 3) return map_storage(a);
+        if (a->queue_limit)
+            return "VsimBoundedQueue<" + arr_elem_cpp_type(a) + ", " + std::to_string(a->queue_limit) + ">";
         if (!a->akind) return "std::array<" + arr_elem_cpp_type(a) + ", " + std::to_string(a->depth) + ">";
         return (a->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(a) + ">";
     }
@@ -1067,6 +1070,17 @@ protected:
                 any_container_ = true;
             } else if (atype == V::VpiQueueArray) {
                 a->akind = 2;
+                // A queue range [0:N] is an inclusive maximum. It never
+                // describes an initially populated array of N+1 elements.
+                if (!ranges.empty()) {
+                    const auto lo = parse_const(ref1(ranges[0], "Left_expr"));
+                    const auto hi = parse_const(ref1(ranges[0], "Right_expr"));
+                    if (ranges.size()!=1 || !a->axes.empty() || !lo.ok || !hi.ok || lo.v()!=0 ||
+                        !lo.w || lo.w>64 || !hi.w || hi.w>64 || (hi.sgn && (hi.v() >> (hi.w-1))) ||
+                        hi.v()>=2147483647ULL || fn || (scope && scope->object_type()==OT::ClassDefn))
+                        unsupported(v, "invalid or unsupported bounded queue shape");
+                    else a->queue_limit = static_cast<uint32_t>(hi.v() + 1);
+                } else if (a->bounded_queue) unsupported(v, "unresolved queue bound");
                 any_container_ = true;
             } else if (atype == V::VpiAssocArray) {
                 a->akind = 3;
@@ -9631,6 +9645,54 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) c.insert(c.begin() + i, v); }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); c.pop_back(); return v; }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); c.pop_front(); return v; }\n";
+            // Centralize the queue invariant in storage. All mutation sites
+            // (including indexed append, assignment patterns and locator
+            // results) must retain the first Limit entries. An argument
+            // is evaluated even if the queue ultimately drops its value.
+            if (std::any_of(arrs_.begin(), arrs_.end(), [](const auto& a) { return a->queue_limit != 0; }))
+                o += R"CPP(  template<class T, size_t Limit>
+  class VsimBoundedQueue {
+    static_assert(Limit > 0);
+    std::deque<T> data;
+    void trim() { if (data.size() > Limit) data.resize(Limit); }
+  public:
+    using value_type = T;
+    size_t size() const { return data.size(); }
+    bool empty() const { return data.empty(); }
+    auto begin() { return data.begin(); }
+    auto end() { return data.end(); }
+    auto begin() const { return data.begin(); }
+    auto end() const { return data.end(); }
+    T& operator[](size_t i) { return data[i]; }
+    const T& operator[](size_t i) const { return data[i]; }
+    const T& front() const { return data.front(); }
+    const T& back() const { return data.back(); }
+    void clear() { data.clear(); }
+    void erase(typename std::deque<T>::iterator pos) { data.erase(pos); }
+    void pop_back() { data.pop_back(); }
+    void pop_front() { data.pop_front(); }
+    void push_back(const T& value) { if (size() < Limit) data.push_back(value); }
+    void push_front(const T& value) { data.push_front(value); trim(); }
+    void insert(typename std::deque<T>::iterator pos, const T& value) {
+      if (pos != end() || size() < Limit) { data.insert(pos, value); trim(); }
+    }
+    void assign(size_t n, const T& value) { data.assign(std::min(n, Limit), value); }
+    template<class Iter> requires (!std::is_integral_v<Iter>)
+    void assign(Iter first, Iter last) {
+      std::deque<T> next;
+      for (; first != last && next.size() < Limit; ++first) next.push_back(*first);
+      data.swap(next);
+    }
+    VsimBoundedQueue& operator=(const std::deque<T>& values) {
+      assign(values.begin(), values.end()); return *this;
+    }
+    VsimBoundedQueue& operator=(std::deque<T>&& values) {
+      data = std::move(values); trim(); return *this;
+    }
+    // A read conversion cannot provide an unbounded mutable alias.
+    operator const std::deque<T>&() const { return data; }
+  };
+)CPP";
             // Keep the fallback outside the ordered entries. clear() implements
             // delete(), which removes keys without changing the default. Whole
             // array replacement copies both. Equality compares entries only.
@@ -9832,7 +9894,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 continue;
             }
             if (a->akind == 2) {
-                o += "  std::deque<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
+                o += "  " + local_storage(a.get()) + " " + a->cpp + ";\n";
                 continue;
             }
             if (a->akind == 3) {
