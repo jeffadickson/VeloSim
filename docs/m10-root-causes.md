@@ -1431,3 +1431,7 @@ Nested unbounded queues were rejected. A singleton row was collapsed to a scalar
 ### QUAL-228 | Guarded predecessor constraints on fixed arrays
 
 Multidimensional foreach used only its first index. The packed graph lacked links from guarded predecessor relations to bound axes. A discarded randomize return could hide incomplete sampling.
+
+### QUAL-229 | Compiled startup fragments and width-aware random draws
+
+An original driver inspected startup code that existed only inside the header. Homogeneous random concatenations also emitted full-width temporaries even when high bits were discarded.

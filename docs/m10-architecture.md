@@ -1387,3 +1387,7 @@ Keep both axes as ArrayVar and preserve positional pattern boundaries. Sample co
 ### QUAL-228 | Guarded predecessor constraints on fixed arrays
 
 Keep loop-variable identity through packed transport. Expand procedural foreach by declared axis. Decompose fixed unsigned grids by the axes linked by predecessor constraints. Subtract cumulative minimum spacing, condition uniform independent residuals on all monotone edges, then validate original values before committing.
+
+### QUAL-229 | Compiled startup fragments and width-aware random draws
+
+Emit the executable untimed process body once as a compiled include on request. Record its digest. Replay header and startup guard sites separately. Fuse homogeneous unseeded random word or equal-bit packing into the destination while preserving least-significant-first stream consumption.

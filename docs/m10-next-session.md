@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-229 | C# only
+
+Pair 15f050c and 0d45a19. Fresh cs330full 150/165 in 535 s, 15 failures, 1 gains, zero losses. See verification/m10/csharp-random-stream.json. Of those, 147 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards. Follow QUAL-168, QUAL-177/178 and QUAL-229. Next Trace reduction size-limit diagnostics through the C# frontend and upstream expected-failure oracle. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-228 | C# only
 
 Pair 15f050c and ec9ec1c. Fresh cs329full 149/165 in 515 s, 16 failures, 1 gains, zero losses. See verification/m10/csharp-fixed-grids.json. Of those, 146 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards. Follow QUAL-168, QUAL-177/178 and QUAL-228. Next Generate inspectable, compiled initial-process code and preserve the RNG stream for truncated random concatenations. Full 2,238 gate outstanding. No other frontend campaigns.

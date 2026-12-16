@@ -994,3 +994,7 @@ Two unbounded dynamic or queue axes only. One signed int lower bound per bounded
 ### QUAL-228 | Guarded predecessor constraints on fixed arrays
 
 Zero-based fixed axes of rank 2 through 8, one grid block per field, same-width nonwrapping bounds, unsigned elements up to 31 bits and at most four cells per connected component. Mixed dynamic grids and general cross-axis arithmetic remain open.
+
+### QUAL-229 | Compiled startup fragments and width-aware random draws
+
+Only direct two-state assignments from unseeded homogeneous $random concatenations are fused. Seeded and mixed operands remain on the general path. No separate fragment for delayed startup, lint, public-flat or split-class mode. Generated size measurements do not establish throughput.

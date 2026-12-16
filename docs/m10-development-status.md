@@ -1383,3 +1383,7 @@ e072979 and fc3d238. Fresh cs328full 148/165 in 483 s, 17 failures, 1 gains, zer
 ### QUAL-228 | Guarded predecessor constraints on fixed arrays
 
 15f050c and ec9ec1c. Fresh cs329full 149/165 in 515 s, 16 failures, 1 gains, zero losses. See verification/m10/csharp-fixed-grids.json. Of those, 146 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.
+
+### QUAL-229 | Compiled startup fragments and width-aware random draws
+
+15f050c and 0d45a19. Fresh cs330full 150/165 in 535 s, 15 failures, 1 gains, zero losses. See verification/m10/csharp-random-stream.json. Of those, 147 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards.
