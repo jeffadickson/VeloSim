@@ -2533,3 +2533,11 @@ TITLE: Evaluate function bounds against scalar candidates
 STATEMENT: >>>
 For supported two-state C# graphs, draw independent random input fields before evaluating pure method bounds. Read state inputs from object storage. Evaluate the declared method with positional arguments, intersect its bounds, validate disabled values and publish only on success. Reject cycles and unsupported types. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_functionbounds.sv, csharp_functioncycle.sv and verification/m10/csharp-functions.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-202
+STATUS: Draft
+TITLE: Single-field activation in classes with cyclic state
+STATEMENT: >>>
+For eligible two-state C# classes, a single explicit scalar draw shall leave siblings and persistent activation bits unchanged. Whole-object and explicit draws share the selected cyclic field's outstanding permutation. Require independent fields across possible dynamic classes. Trace cpp_codegen_random.inc to csharp_typebase.sv and verification/m10/csharp-typebase.json.
+<<<

@@ -1128,7 +1128,9 @@
 
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
-    std::string interval_draw(Cls* c, Domains domains) {
+    // A validated one-field activation reuses the ordinary cyclic bag.
+    // Its temporary mode overrides do not change persistent rand_mode.
+    std::string interval_draw(Cls* c, Domains domains, Sig* only=nullptr) {
         if (!domains.function_bounds.empty() && (domains.address || domains.ordered || domains.distributed ||
             !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty() ||
             !domains.arrays.empty() || !domains.wide.empty() || !domains.captures.empty() || !domains.preferences.empty())) {
@@ -1194,7 +1196,8 @@
         for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
             const bool cyclic=f->node->get_field_int("VpiRandType")==3;
             if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
-            const auto enabled = "_rand_enabled_" + f->cpp;
+            if (only && f!=only) continue;
+            const auto enabled = only ? std::string("true") : "_rand_enabled_" + f->cpp;
             if (f->vkind==3) {
                 // Null handles have no subobject to randomize. The child
                 // draw is the last fallible operation at each depth, so
@@ -1875,6 +1878,28 @@
             }
             return true;
         };
+        // Partial activation must not bypass the permutation or consume
+        // a sibling's entry. Prove independence across all dynamic types.
+        for (const auto& entry:classes_) {
+            if (!class_assignable(entry.get(),type) || !has_cycles(entry.get())) continue;
+            const auto args=lst(call,"Tf_call_args");
+            if (args.size()!=1 || !args[0] || args[0]->object_type()!=OT::RefObj) return reject();
+            auto* selected=type->find_field(args[0]->name());
+            if (!selected || selected->static_prop || selected->vkind || !selected->node ||
+                !independent(type,selected) || !integral_leaf(selected->node) ||
+                selected->node->get_field_bool("VpiConstantVariable") ||
+                selected->node->object_type()==OT::EnumVar || !selected->w || selected->w>32) return reject();
+            if (selected->node->get_field_int("VpiRandType")!=3) break;
+            Domains one;
+            one.invocation=call;
+            one.scalars.emplace(selected,integral_domain(selected->w,false));
+            auto body=interval_draw(type,std::move(one),selected);
+            if (body.empty()) return reject();
+            const auto name="_activate_"+std::to_string(inline_serial_++);
+            inline_draws_[type]+="    int "+name+"() {\n"+body+"    }\n";
+            methods.emplace(call,name);
+            return receiver+name+"()";
+        }
         struct Target { Sig* field; std::string owner, slot; };
         std::vector<Target> scalars;
         std::string child, bindings;
@@ -1947,7 +1972,7 @@
         const auto name = call->name();
         // Changing a cyclic domain or restoring just the engine without
         // its outstanding permutation would invalidate the next draw.
-        if ((name=="randomize" && (!args.empty() || ref1(call,"With"))) ||
+        if ((name=="randomize" && (args.size()>1 || ref1(call,"With"))) ||
             name=="srandom" || name=="get_randstate" || name=="set_randstate") {
             for (auto& entry:classes_) if (class_assignable(entry.get(),cls) && has_cycles(entry.get())) {
                 unsupported(call,"RAND_CYCLE_STATE: unsupported activation, inline constraint or RNG state operation");
