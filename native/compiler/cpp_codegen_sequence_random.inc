@@ -72,6 +72,8 @@
         int64_t lo, hi;
     };
     struct Domains {
+        // Unsigned state constraints retained until the call supplies its values.
+        std::map<Sig*,std::vector<std::pair<int,std::string>>> unsigned_terms;
         bool ordered=false; // Distribution and solve-before factors are solved together.
         // Self-determined shift and optional enum implication for power-of-two alignments.
         Sig *address=nullptr,*amount=nullptr,*selector=nullptr;

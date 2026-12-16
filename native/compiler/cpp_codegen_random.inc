@@ -355,7 +355,10 @@
     }
 
 #include "cpp_codegen_ordered_dist.inc"
+#include "cpp_codegen_unsigned_bounds.inc"
     bool capture_inputs(Node* block, Cls* receiver, InlineInputs& inputs) {
+        if (lst(block,"Attributes").size()==1 && lst(block,"Attributes")[0]->name()=="vfe.unsigned_bounds.1")
+            return unsigned_capture(block,inputs);
         if (ordered_block(block,true)) {
             for (auto* op:lst(block,"Constraint_items")) {
                 auto args=lst(op,"Operands");
@@ -544,6 +547,8 @@
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        if (attrs.size()==1 && attrs.front()->name()=="vfe.unsigned_bounds.1")
+            return !domains.ordered && unsigned_terms(block,scope,dynamic,domains,inputs);
         if (!inputs && ordered_block(block)) {domains.ordered=true;return true;}
         if (inputs && domains.ordered) {
             if (!ordered_block(block,true) || lst(block,"Constraint_items").empty()) return false;
@@ -1025,6 +1030,11 @@
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
+        if (!domains.unsigned_terms.empty() && (domains.address || domains.ordered || !domains.order.empty() ||
+            !domains.order_bounds.empty())) {
+            unsupported(domains.invocation,"RAND_UNSIGNED: unsupported coupled relation");
+            return {};
+        }
         if (domains.ordered) return ordered_draw(c,domains);
         if (domains.address) return alignment_draw(c,domains);
         if (domains.distributed && (!domains.scalars.empty() || !domains.arrays.empty() ||
@@ -1088,7 +1098,12 @@
                               [f](const auto& bound){return bound.field==f;})) continue;
             const auto temp = "_next_" + f->cpp;
             auto it = domains.scalars.find(f);
-            if (domains.distributed==f)
+            if (domains.unsigned_terms.contains(f)) {
+                if (!unsigned_sample(f,domains,sample,verify,commit)) {
+                    unsupported(domains.invocation,"RAND_UNSIGNED: unsupported combined constraints");
+                    return {};
+                }
+            } else if (domains.distributed==f)
                 distribution_code(domains, check, domains.dist_guard ? conditional_sample : sample, verify, commit);
             // The array sampler owns the index draw, including frozen-element filtering.
             else if (std::any_of(domains.arrays.begin(),domains.arrays.end(),

@@ -36,6 +36,9 @@ struct EmitOptions {
     bool assertions = true;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
+    /// Optional portable basename prefix for separately inspectable SV class definitions.
+    /// The caller must write each source beside the header or on the include path.
+    std::string class_source_prefix;
 };
 
 struct EmitStats {
@@ -60,6 +63,9 @@ struct EmitResult {
     std::string class_name;
     EmitStats stats;
     std::vector<std::string> errors;
+    /// Compiled include fragments referenced from inside the model definition.
+    struct ClassSource { std::string filename, source; };
+    std::vector<ClassSource> class_sources;
     bool ok() const noexcept { return errors.empty(); }
 };
 

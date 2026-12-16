@@ -469,6 +469,12 @@ protected:
 
     static bool is_signed_var(Node* n) {
         if (n->get_field_bool("VpiSigned")) return true;
+        // An int defaults to signed only without explicit type information.
+        // The packed graph preserves int unsigned in both type and variable.
+        if (n->object_type()==OT::IntVar) {
+            auto* type=unwrap_ts(ref1(n,"Typespec"));
+            if (type && type->object_type()==OT::IntTypespec) return type->get_field_bool("VpiSigned");
+        }
         switch (n->object_type()) {
             case OT::IntegerVar:
             case OT::IntVar:
@@ -8991,6 +8997,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (auto& c : classes_) emit_ord(c.get());
             for (Cls* c : sorted) o += "  struct " + c->cpp + ";\n";
             for (Cls* c : sorted) {
+                const auto begin_class=o.size();
                 o += "  struct " + c->cpp;
                 if (!c->is_interface)
                     o += c->base ? " : public " + c->base->cpp : " : public std::enable_shared_from_this<" + c->cpp + ">";
@@ -9041,6 +9048,19 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 o += c->finit_code + "    }\n";
                 if (!c->ctor) o += "    void __sv_new() {\n" + c->implicit_ctor + "    }\n";
                 o += "  };\n";
+                if (!opts_.class_source_prefix.empty()) {
+                    // These are the definitions actually included by the model.
+                    // Retain ordering, enclosing scope and forward declarations.
+                    const auto stem=opts_.class_source_prefix+"__"+c->cpp;
+                    if (stem.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos) {
+                        unsupported(c->node,"invalid class output name");
+                        continue;
+                    }
+                    const auto filename=stem+".cpp";
+                    res_.class_sources.push_back({filename,o.substr(begin_class)});
+                    o.resize(begin_class);
+                    o+="#include \""+filename+"\"\n";
+                }
             }
         }
         o += "\n";

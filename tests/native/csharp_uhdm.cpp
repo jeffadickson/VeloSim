@@ -2,13 +2,15 @@
 // No source parser or elaborator fallback is linked into the call path.
 #include "cpp_codegen.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
 int main(int argc, char** argv) {
     using namespace vfe::uhdm;
-    if (argc != 3) {
-        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h\n";
+    const bool split=argc==6 && std::string(argv[3])=="--no-inline" && argv[4][0];
+    if (argc != 3 && !split) {
+        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h [--no-inline prefix existing-class-dir]\n";
         return 2;
     }
     try {
@@ -27,10 +29,29 @@ int main(int argc, char** argv) {
         opts.verilator_compat=true;
         opts.require_executable_timing=true;
         opts.threads=1;
+        if (split) {
+            opts.inline_processes=false;
+            opts.class_source_prefix=argv[4];
+            if (!std::filesystem::is_directory(argv[5])) return 2;
+        }
         auto model=velosim::compiler::emit_cpp26_model(db,opts);
         for (const auto& e:model.errors) std::cerr<<e<<'\n';
         if (!model.ok()) return 4;
         // A previous model must never satisfy a new generation request.
+        if (split) {
+            if (std::filesystem::exists(argv[2])) return 5;
+            for (const auto& file:model.class_sources) {
+                auto path=std::filesystem::path(argv[5])/file.filename;
+                std::ofstream part(path,std::ios::binary | std::ios::noreplace);
+                if (!part) {
+                    std::cerr<<"VSIM_OUTPUT_REQUIRES_NEW_FILE "<<path<<'\n';
+                    return 5;
+                }
+                part<<file.source;
+                part.close();
+                if (!part) return 5;
+            }
+        }
         std::ofstream out(argv[2], std::ios::binary | std::ios::noreplace);
         if (!out) {
             std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << argv[2] << '\n';

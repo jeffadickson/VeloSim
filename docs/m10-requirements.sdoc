@@ -2309,3 +2309,11 @@ TITLE: Ordered distributions and dependent predicates
 STATEMENT: >>>
 Project the feasible first solve variable before dependent choices, add overlapping mass, and divide aggregate range weights by original cardinality. Check disabled fields, caller pins, dependent leaves and all-different permutations before publishing. See cpp_codegen_ordered_dist.inc, csharp_ordered.sv and verification/m10/csharp-ordered.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-175
+STATUS: Draft
+TITLE: Unsigned state bounds and class emission
+STATEMENT: >>>
+The C# graph consumer shall intersect unsigned 32-bit bounds without endpoint wrap, check divisor and disabled fields before writing any field, and reject unsupported projections. When no-inline class sources are requested, generated definitions shall be included in the compiled model and existing files shall be protected.
+<<<

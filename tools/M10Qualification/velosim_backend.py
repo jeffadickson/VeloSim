@@ -192,14 +192,17 @@ def install(namespace):
 
                 if (flags[:2] != ["-f", "input.vc"] or
                         digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00" or
-                        any(option not in ("--timing", "--assert") for option in options) or
+                        any(option not in ("--timing", "--assert", "-fno-inline", "--fno-inline") for option in options) or
                         p.get("expect_filename") or not self.name):
                     self.unsupported("C# standalone driver contract")
                     return
                 graph = out / "source.uhdm"
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t")]
+                no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 for flag in flags[2:]:
+                    if flag in ("-fno-inline", "--fno-inline"):
+                        continue  # Handled at process emission and native compilation below.
                     if flag == "--timing":
                         continue  # The packed reader enables executable delays.
                     if not flag.startswith("+define+") or "+" in flag[8:]:
@@ -208,9 +211,14 @@ def install(namespace):
                     args.extend(["-D", flag[8:]])
                 args.append(managed(p["top_filename"]))
                 self.step("elaborate", 300, args, str(out / "elaborate.log"))
-                self.step("generate", 300, [os.environ["VELOSIM_CSHARP_READER"],
-                          str(graph), str(out / "Vt.h")], self.compile_log_filename)
+                generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
+                if no_inline:
+                    # The class fragments inspected by upstream scripts are
+                    # compiled directly, in their original enclosing scope.
+                    generate.extend(["--no-inline", self.vm_prefix + "__" + out.name, self.obj_dir])
+                    runtime.extend(["-fno-inline", "-I" + str(self.obj_dir)])
+                self.step("generate", 300, generate, self.compile_log_filename)
             else:
                 self.step("generate", 300, ["./velosim_cc", "--cc", "--verilator-compat",
                           "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
