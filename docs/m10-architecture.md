@@ -1399,3 +1399,7 @@ Check resolved single-axis extents on supported projected folds. Keep the defaul
 ### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
 
 Bind rules after declarations. Preserve references to the property and its enum labels. Fold positive non-overflowing integer bounds, reduce unsigned high-zero slices and unary OR tests to intervals, and union alternatives on one target. Sample unsigned wide values limb by limb and stage every write.
+
+### QUAL-232 | Mixed row domains and complete iteration
+
+Bind ordered index coefficients in the packed graph. Query each live row independently. Carry literal coordinates as cell domains, intersect support, and stage same-shape writes before commit.

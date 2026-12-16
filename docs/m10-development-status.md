@@ -1395,3 +1395,7 @@ b20261e and 108b80f. Fresh cs331full 151/165 in 514 s, 14 failures, 1 gains, zer
 ### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
 
 6691468 and 8681c85. Fresh cs332full 152/165 in 495 s, 13 failures, 1 gains, zero losses. See verification/m10/csharp-packed-sets.json. Of those, 148 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 5/5 guards.
+
+### QUAL-232 | Mixed row domains and complete iteration
+
+43e3815 and 91de114. Fresh cs333full 153/165 in 496 s, 12 failures, 1 gains, zero losses. See verification/m10/csharp-row-domains.json. Of those, 149 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 15/15 guards.

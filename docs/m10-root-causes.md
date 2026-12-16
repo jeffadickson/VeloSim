@@ -1443,3 +1443,7 @@ Explicit maximum reduction extent was absent. The standalone adapter refused neg
 ### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
 
 Rules were processed before later declarations. Correcting order alone still left four unsupported constraint blocks covering enum sets, disjoint alternatives, constant arithmetic, reduction and slice predicates. The scalar sampler could not represent nonzero 80-bit draws.
+
+### QUAL-232 | Mixed row domains and complete iteration
+
+The frontend rejected fixed axes beside queues and lost empty queues. A preview let the original self-check pass after visiting only the first element of each ragged loop.

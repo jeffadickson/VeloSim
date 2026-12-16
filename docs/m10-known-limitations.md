@@ -1006,3 +1006,7 @@ Only supported direct projected sequence folds on a fixed rank-one field. The CL
 ### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
 
 Only same-target positive point unions and proven non-overflowing arithmetic on the packed-set path. Unsigned fields beyond 64 bits require an independent nonzero predicate. General wide inequalities, signed wide constraints and coupled models remain open.
+
+### QUAL-232 | Mixed row domains and complete iteration
+
+Only rank-one unbounded and supported two-axis signed int rows, ordered selectors, nonnegative affine coefficients and literal point restrictions. Missing required cells fail. Joint resizing, dynamic outer allocation of fixed rows, and general coupled systems remain unsupported.
