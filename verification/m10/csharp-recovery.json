@@ -6,21 +6,21 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 213,
-  "frontend": "bfb50f0f387f1a359627555cfee21669501f512f",
-  "velosim": "3be4250c033ecc793e40f3f6ba3cff7db67f4daa",
+  "latest": 217,
+  "frontend": "553b67916a9c47bfb3876da557f33ea52cdf19a3",
+  "velosim": "a870c12d5425f8ce58a1136eece01483ba496482",
   "compileOnlyPasses": 1,
   "compileDrivers": [
     "t_srandom_class_dep"
   ],
-  "simulatedPasses": 122,
+  "simulatedPasses": 127,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 77,
-  "outstanding": 40,
+  "recovered": 82,
+  "outstanding": 35,
   "losses": 1,
   "lossEvents": [
     [
@@ -252,6 +252,30 @@
       125,
       1,
       0
+    ],
+    [
+      214,
+      126,
+      1,
+      0
+    ],
+    [
+      215,
+      127,
+      1,
+      0
+    ],
+    [
+      216,
+      129,
+      2,
+      0
+    ],
+    [
+      217,
+      130,
+      1,
+      0
     ]
   ],
   "columns": [
@@ -282,7 +306,7 @@
     ["t_constraint_func_call","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",201,"pass",""],
     ["t_constraint_func_call_root_varref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",201,"pass",""],
     ["t_constraint_global_cls_arr","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
-    ["t_constraint_global_nested","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_global_nested","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",214,"pass",""],
     ["t_constraint_global_randMode","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",null,"generate","VSIM_UNSUPPORTED t/t_constraint_global_randMode.v:78:10 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with "],
     ["t_constraint_global_randmode_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_global_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",195,"pass",""],
@@ -295,13 +319,13 @@
     ["t_constraint_operators","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_pure","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",209,"pass",""],
     ["t_constraint_redops","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_TEMPLATE"],
-    ["t_constraint_solve_before","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_solve_before","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",215,"pass",""],
     ["t_constraint_state","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","generate",195,"pass",""],
-    ["t_constraint_struct","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_struct","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",216,"pass",""],
     ["t_constraint_struct_complex","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_sysfunc","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",197,"pass",""],
     ["t_constraint_unpacked_array","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
-    ["t_constraint_unq_arr_derived","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_unq_arr_derived","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",217,"pass",""],
     ["t_constraint_unsat_protect_ids","4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36","unsupported",null,"unsupported","VSIM-ADAPTER: identifier protection requires backend support"],
     ["t_process_copy_constr","51fcdc2fa7a914ae4addf03199c30efcc69bc506e9dfeb4a2978a8b4bc2e46b4","generate",198,"pass",""],
     ["t_process_rand","355c4627ce383006c5f02e318af97d640f0083b2b1263f80f0aefa61db09a93f","unsupported",199,"pass",""],
@@ -360,7 +384,7 @@
     ["t_randomize_std_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",196,"pass",""],
     ["t_randomize_struct_sel","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","generate",206,"pass",""],
     ["t_randomize_subobj_enum","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",190,"pass",""],
-    ["t_randomize_union","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_union","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",216,"pass",""],
     ["t_randomize_unique_elem","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",206,"pass",""],
     ["t_randsequence","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate",187,"pass",""],
     ["t_randsequence_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate",186,"pass",""],
