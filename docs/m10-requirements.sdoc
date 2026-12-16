@@ -2909,3 +2909,11 @@ TITLE: Execute projected array operations on C# graphs
 STATEMENT: >>>
 The two-state C# graph route shall preserve sort keys, locator predicates, reductions, captured values and sparse integral map keys. String index locators shall compare the actual string value and return positions, including the last duplicate or an empty result. Trace cpp_codegen.cpp with_iter_expr and gen_assign to csharp_projection.sv, compiler_csharp_packed, t_array_method, t_dynarray_method and verification/m10/csharp-method-projection.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-248
+STATUS: Draft
+TITLE: Exercise instance-specific interface parameters and subroutines before finish
+STATEMENT: >>>
+On the two-state C# route, forwarded interface calls shall access the concrete caller's storage at the elaborated width. Directed verification shall wait for both sibling writes, check distinct values including truncation, and withhold semantic credit where an upstream test can finish before a delayed check. Trace csharp_generic.sv and csharp_packed.cmake to VFE-M10-INTERVAL-089 and verification/m10/csharp-generic-interfaces.json.
+<<<
