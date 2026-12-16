@@ -2965,3 +2965,11 @@ TITLE: Wildcard map literals and declaration lifetime
 STATEMENT: >>>
 The C# graph and reader shall distinguish default lookup from insertion, compare string literals by packed value and replace all earlier entries on reassignment. Trace tests/native/csharp_wildkeys.sv and csharp_packed.cmake to verification/m10/csharp-wildcard-literals.json. See VFE-M10-INTERVAL-094.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-255
+STATUS: Draft
+TITLE: Static associative tables indexed by enumerators
+STATEMENT: >>>
+The shared reader consuming the C# graph shall initialize class static associative literal patterns once per model before constructors use them. A later constructor shall see earlier writes. Reject unsupported nonliteral static map initialization. Trace cpp_codegen.cpp, csharp_enummap.sv and csharp_packed.cmake to verification/m10/csharp-enum-dictionaries.json. See VFE-M10-INTERVAL-095.
+<<<

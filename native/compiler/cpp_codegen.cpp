@@ -386,6 +386,9 @@ protected:
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<Node*> init_exprs_;
     std::unordered_set<Node*> startup_inits_;
+    // Constant class dictionaries are model state. Constructors invoked by
+    // declaration initializers may read them before the first process runs.
+    std::vector<std::pair<Arr*, Node*>> static_map_inits_;
     std::vector<std::pair<Arr*, Node*>> arr_inits_; // Keep the declaration scope for RHS resolution.
     std::unordered_map<const Node*, Node*> param_rhs_;
 
@@ -815,6 +818,10 @@ protected:
                         a->cpp = "f_" + sanitize(vn);
                         a->static_prop = !v->get_field_bool("VpiAutomatic");
                         if (a->static_prop) a->cpp = "ca" + std::to_string(cp->id) + "_" + sanitize(vn);
+                        if (a->static_prop && a->akind == 3 && ref1(v, "Expr")) {
+                            a->init = ref1(v, "Expr");
+                            static_map_inits_.emplace_back(a, cp->node);
+                        }
                         cp->arr_fields.push_back(a);
                         cp->arr_field_map[vn] = a;
                     }
@@ -7756,6 +7763,7 @@ protected:
             if (v->object_type()!=OT::ArrayVar || !ref1(v,"Expr")) continue;
             auto* a=c->find_arr_field(v->name());
             auto* init=ref1(v,"Expr");
+            if (a && a->static_prop && a->akind==3) continue; // initialized once by gen_init_values
             const bool fixed=a && !a->akind && a->fixed_axes.empty() && a->axes.empty() &&
                 !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->depth>0 && lst(v,"Ranges").size()==1;
             if (!a || a->static_prop || a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a)))) {
@@ -10058,6 +10066,23 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
     void gen_init_values() {
         std::string o;
         cur_rw_ = nullptr;
+        for (auto [map, scope] : static_map_inits_) {
+            auto* init = map->init;
+            // Reordering is safe only for literal keys and values. Reject
+            // references to objects or calls that might depend on other state.
+            const auto items = lst(init, "Operands");
+            const bool literals = std::all_of(items.begin(), items.end(), [](Node* item) {
+                if (item && item->object_type() == OT::TaggedPattern) item = ref1(item, "Pattern");
+                return item && item->object_type() == OT::Constant;
+            });
+            auto* saved = cur_scope_;
+            cur_scope_ = scope;
+            if (!literals || init->object_type() != OT::Operation ||
+                init->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp ||
+                !emit_map_value(map, init, acc_arr(map), o, "    "))
+                unsupported(init, "static associative property requires a literal pattern");
+            cur_scope_ = saved;
+        }
         for (Node* v : init_exprs_) {
             auto it=sig_by_node_.find(v);
             if (!startup_inits_.contains(v) && it!=sig_by_node_.end() && !it->second->blk_init)
