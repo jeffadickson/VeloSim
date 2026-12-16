@@ -3423,3 +3423,11 @@ csharp_equalchoice.sv checks 6,000 draws at seed 340001 and exercises aliasing, 
 LLVM 19.1.1 measured 32/32 lines and 28/28 branches of draw_equal_choice itself, excluding helper lambdas. The entire runtime header measured 2.02% lines in this isolated oracle. Generator line/branch coverage on 147 nonempty cs326full graphs, one preview and two directed probes was 58.45/43.48 for cpp_codegen.cpp, 93.17/68.12 for cpp_codegen_random.inc and 96.67/65.47 for cpp_codegen_sequence_random.inc. Model branch coverage unmeasured.
 
 compiler_csharp_packed passed 1/1 in 466.82 s. A separate instrumented replay reached 21/21 guards with matching output.
+
+## QUAL-227 | Queue dimensions, coupled lengths and handle growth
+
+Use QUAL-168 and QUAL-177/178 with INTERVAL-070 Release CLI. Clip the allowable queue sizes and scalar interval to the live domains before drawing a pair. With two contiguous intervals and a single monotone comparison the clipped rectangle is at least half feasible. Reject illegal points and check the original strictness again before committing. Retain handle identity on growth and stage copies of each distinct child's scalar and sequence values, including aliases. Repeated null slots remain null. Failure rolls back candidate data. RNG advancement on failure is outside the storage rollback contract.
+
+csharp_queuegrowth.sv checks 6,000 pairs at seed 345001, frozen operands, retained aliases and child rollback. Changing staged length from five to four caused a stop at line 54. csharp_ragged.sv checks rows of lengths two, one and zero at seed 345002. csharp_badgrowth.sv rejects open-ended growth at 10:9 with exit 4 and no header. LLVM 19.1.1 generator line/branch percentages on 147 nonempty cs326full graphs and four additional inputs were 58.66/43.63 for cpp_codegen.cpp, 88.55/65.05 for cpp_codegen_random.inc and 97.88/65.94 for cpp_codegen_sequence_random.inc. Model branch coverage unmeasured.
+
+compiler_csharp_packed passed 1/1 in 485.87 s. Separate instrumented replay of t_randomize_queue_size reached 21/21 guards with matching output.

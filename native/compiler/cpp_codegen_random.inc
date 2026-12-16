@@ -1216,6 +1216,11 @@
             for (auto* v:lst(c->node,"Variables")) {
                 if (v->get_field_int("VpiRandType")==1) continue;
                 if (v->object_type()==OT::ArrayVar && c==owner && c->find_arr_field(v->name())==a) continue;
+                if (v->object_type()==OT::ArrayVar && c==child) {
+                    auto* array=c->find_arr_field(v->name());
+                    if (random_sequence(v,array) && (array->akind==1 || array->akind==2) &&
+                        array->ew<=32 && !array->elem_cls) continue;
+                }
                 if (!integral_leaf(v)) return false;
             }
         }
@@ -1232,6 +1237,10 @@
     // the entire draw because the original sequence retains ownership.
     std::string handle_sequence_draw(const Domains& parent) {
         auto* a=parent.handles;
+        if (parent.handle_count && (parent.increasing || parent.slot || !parent.projections.empty())) {
+            unsupported(parent.invocation,"RAND_HANDLE_SIZE: resizing with member projections");
+            return {};
+        }
         if (parent.increasing) return increasing_objects(a,parent.increasing);
         auto* child=a->elem_cls;
         Domains leaf;
@@ -1273,11 +1282,29 @@
                   "          const bool _rand_enabled_"+name+" = _item->_rand_enabled_"+name+";\n";
             publish+="          _item->"+name+" = _row."+name+";\n";
         }
-        return select+"      if (_rand_enabled_"+a->cpp+") {\n"
+        // Copy retained child sequences into the same transaction as
+        // scalar fields. No object is published if any child is unsatisfiable.
+        for (auto* array:child->arr_fields) if (leaf.arrays.contains(array)) {
+            const auto name=array->cpp;
+            members+="          decltype("+child->cpp+"::"+name+") "+name+";\n";
+            bind+="          auto& "+name+" = _row."+name+";\n"
+                  "          "+name+" = _item->"+name+";\n"
+                  "          const bool _rand_enabled_"+name+" = _item->_rand_enabled_"+name+";\n";
+            publish+="          _item->"+name+"=std::move(_row."+name+");\n";
+        }
+        std::string staged,install,objects="this->"+a->cpp;
+        if (parent.handle_count) {
+            const auto count=std::to_string(*parent.handle_count)+"ULL";
+            select+="      if (!_rand_enabled_"+a->cpp+" && "+objects+".size()!="+count+") return false;\n";
+            staged="        auto _handles="+objects+"; _handles.resize("+count+");\n";
+            install="        "+objects+"=std::move(_handles);\n";
+            objects="_handles";
+        }
+        return select+"      if (_rand_enabled_"+a->cpp+") {\n"+staged+
                "        struct _Candidate {\n"+members+"        };\n"
                "        std::map<"+child->cpp+"*, _Candidate> _pending;\n"
-               "        for (const auto& _handle : this->"+a->cpp+") {\n"
-               "          if (!_handle) return false;\n"
+               "        for (const auto& _handle : "+objects+") {\n"
+               "          if (!_handle) "+(parent.handle_count ? "continue;" : "return false;")+"\n"
                "          auto* _item = _handle.get();\n"
                "          auto [_entry, _first] = _pending.try_emplace(_item);\n"
                "          if (!_first) continue;\n"
@@ -1286,9 +1313,8 @@
                "          if (![&]() -> bool {\n"+ordinary+interval_draw(child,leaf)+
                "          }()) return false;\n"
                "        }\n"
-               "        for (const auto& [_item, _row] : _pending) {\n"+publish+
-               "        }\n"
-               "      }"+frozen+"\n";
+               "        for (auto& [_item, _row] : _pending) {\n"+publish+
+               "        }\n"+install+"      }"+frozen+"\n";
     }
 
     // Only report a contradiction when both sources are available. Keep
@@ -1580,6 +1606,34 @@
             }) || std::any_of(domains.order_bounds.begin(),domains.order_bounds.end(),
                               [f](const auto& bound){return bound.field==f;})) continue;
             const auto temp = "_next_" + f->cpp;
+            bool coupled=false;
+            for (const auto& [a,seq]:domains.arrays) {
+                if (seq.floor_field!=f) continue;
+                // Project both live domains before rejection sampling.
+                // With contiguous intervals the surviving rectangle is
+                // at least half legal. Reject a point only, never the solve.
+                const auto bounds=allowed_intervals(seq.length);
+                const auto domain=allowed_intervals(domains.scalars.at(f));
+                if (domain.empty() || bounds.empty()) return "      return false;\n";
+                auto num=[](int64_t n){ return std::to_string(n)+"LL"; };
+                const auto size="_joint_length_"+a->cpp;
+                const auto delta=num(seq.strict);
+                sample+="      int64_t "+temp+"=0,"+size+"=0;\n      {\n"
+                        "        int64_t lo="+num(domain[0].first)+", hi="+num(domain[0].second)+";\n"
+                        "        int64_t first="+num(bounds[0].first)+", last="+num(bounds[0].second)+";\n"
+                        "        if (!"+enabled+") { auto v=vsim_sext("+f->cpp+",32); if (v<lo || v>hi) return false; lo=hi=v; }\n"
+                        "        if (!_rand_enabled_"+a->cpp+") first=last=static_cast<int64_t>("+a->cpp+".size());\n"
+                        "        hi=std::min<int64_t>(hi,last-"+delta+"); first=std::max<int64_t>(first,lo+"+delta+");\n"
+                        "        if (lo>hi || first>last) return false;\n"
+                        "        do {\n"
+                        "          "+temp+"=std::uniform_int_distribution<int64_t>(lo,hi)(_rng);\n"
+                        "          "+size+"=std::uniform_int_distribution<int64_t>(first,last)(_rng);\n"
+                        "        } while ("+size+"<"+temp+"+"+delta+");\n      }\n";
+                verify+=predicates(domains.scalars.at(f),temp);
+                commit+="      if ("+enabled+") "+f->cpp+"=static_cast<uint32_t>("+temp+");\n";
+                coupled=true;
+            }
+            if (coupled) continue;
             auto it = domains.scalars.find(f);
             if (domains.unsigned_terms.contains(f)) {
                 if (!unsigned_sample(f,domains,sample,verify,commit)) {

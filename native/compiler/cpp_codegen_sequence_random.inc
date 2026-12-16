@@ -17,6 +17,8 @@
         std::vector<std::pair<std::string,uint64_t>> map_pins;
         std::map<std::string,RandDomain> keyed;
         Sig* length_field = nullptr;
+        Sig* floor_field = nullptr; // size >= field + strict, solved jointly
+        bool strict = false;
         Sig* dividend = nullptr;
         int64_t divisor = 0, index_product = -1;
         std::set<int64_t> conditional_zero;
@@ -132,7 +134,8 @@
         std::map<Arr*, SequenceDomain> arrays;
         std::optional<int64_t> slot; // A selected handle rather than all elements.
         Sig* increasing = nullptr; // Full strict order on one fixed sequence of handles.
-        Arr* handles = nullptr; // Existing identities, no length or element replacement.
+        Arr* handles = nullptr; // Retain identities, append nulls when resized.
+        std::optional<int64_t> handle_count;
         std::unordered_map<Sig*, RandDomain> projections; // Uniform foreach restrictions on scalar members.
         std::vector<std::pair<Sig*, Sig*>> solve_order;
     };
@@ -333,6 +336,15 @@
             const auto value = interval_bound(args[1]);
             if (!index || !value) return false;
             it->second.emplace_back(*index, *value);
+            return true;
+        }
+        if (args.size()<2 || !args[1]) return false;
+        if (a==domains.handles && selector->name()=="vfe.array.size" && parts.size()==1 &&
+            args.size()==2 && op->get_field_int("VpiOpType")==V::VpiEqOp && !domains.handle_count &&
+            (a->akind==1 || a->akind==2)) {
+            auto count=interval_bound(args[1]);
+            if (!count || *count<0 || *count>=2147483647LL) return false;
+            domains.handle_count=*count;
             return true;
         }
         if (!domains.arrays.contains(a)) return false;
@@ -582,6 +594,14 @@
                 return true;
             }
             auto* f = scalar_target(scope, dynamic, args[1]->name());
+            if (args.size()==2 && (code==V::VpiGeOp || code==V::VpiGtOp) &&
+                f && !seq.floor_field && f->node->object_type()==OT::IntVar && f->sgn && f->w==32 &&
+                !f->static_prop && (a->akind==1 || a->akind==2)) {
+                seq.floor_field=f;
+                seq.strict=code==V::VpiGtOp;
+                domains.scalars.try_emplace(f,integral_domain(32,true));
+                return true;
+            }
             if (args.size()!=2 || code!=V::VpiEqOp || !f || (seq.length_field && seq.length_field!=f)) return false;
             seq.length_field = f;
             return true;
@@ -709,6 +729,17 @@
                 // array. Intersect with the fixed depth, never overwrite it.
                 s.length.lo = std::max<int64_t>(s.length.lo, a->depth);
                 s.length.hi = std::min<int64_t>(s.length.hi, a->depth);
+            }
+            if (auto* floor=s.floor_field) {
+                if (s.length_field || s.dividend || s.result || s.subscript || !s.reduction.empty() ||
+                    !d.order.empty() || !d.order_bounds.empty() || !outputs.insert(floor).second ||
+                    !d.solve_order.empty() || !d.unsigned_terms.empty() || d.ordered ||
+                    !d.preferences.empty() || !d.function_bounds.empty() || !d.captures.empty() ||
+                    allowed_intervals(d.scalars.at(floor)).size()>1 || allowed_intervals(s.length).size()>1)
+                    return false;
+                for (const auto& [other,domain]:d.arrays)
+                    if (domain.length_field==floor || domain.dividend==floor || domain.result==floor ||
+                        domain.subscript==floor) return false;
             }
             if (s.dividend) {
                 // Draw a bounded nonnegative int first. Only contiguous
@@ -989,13 +1020,14 @@
             return a->esgn ? "vsim_sext(" + item + ", " + std::to_string(a->ew) + ")" :
                              "static_cast<int64_t>(" + item + ")";
         };
-        auto candidate = s.dividend ? "_next_"+s.dividend->cpp+"/"+number(s.divisor) :
+        auto candidate = s.floor_field ? "_joint_length_"+a->cpp :
+                         s.dividend ? "_next_"+s.dividend->cpp+"/"+number(s.divisor) :
                          s.length_field ? "_next_" + s.length_field->cpp :
                          s.resize ? sequence_draw(sizes) : size;
         const auto fixed = s.resize ? "!" + enabled : std::string("true");
         check += "      if (" + fixed + " && !" + contains_value(sizes, size) + ") return false;\n";
         sample += "      const int64_t " + length + " = " + enabled + " ? " + candidate + " : " + size + ";\n"
-                  "      decltype(" + a->cpp + ") " + temp + "{};\n"
+                  "      std::remove_reference_t<decltype(" + a->cpp + ")> " + temp + "{};\n"
                   "      if (" + enabled + ") {\n";
         if (!a->axes.empty()) {
             // Preserve each retained row's independent length. New dynamic
@@ -1106,6 +1138,8 @@
             verify+="        std::map<uint64_t,bool> _seen;\n"
                     "        for (auto _j : {"+offsets+"}) if (!_seen.emplace(_arr[_j],true).second) return false;\n";
         }
+        if (s.floor_field)
+            verify+="        if (_size"+std::string(s.strict ? "<=" : "<")+"_next_"+s.floor_field->cpp+") return false;\n";
         if (s.dividend)
             verify+="        if (_size!=_next_"+s.dividend->cpp+"/"+number(s.divisor)+") return false;\n";
         for (auto i:s.conditional_zero)
