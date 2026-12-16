@@ -1455,3 +1455,7 @@ Resolve supported key domains at typedef declaration. The variable keeps its own
 ### QUAL-245 | Fixed module initializer placement
 
 Fixed module declaration patterns carry one Expr operation. Validate each dimension before attaching the result. Preserve singleton boundaries and the declaration order of a rank-one assignment. A flattened dimension uses numerical low-first offsets. Reverse each descending axis independently for side-effect-free literal leaves. Reject unsupported shapes with VFE_UNSUPPORTED_ARRAY_INITIALIZER.
+
+### QUAL-246 | Direction-sensitive fixed array copies
+
+The same gen_assign path transfers rank-one variables and port values. Storage is ordered by numeric index. Copy once, then reverse the destination when the declared directions differ. This preserves source reads and size and avoids overlapping reverse_copy ranges. The same-direction path emits its existing assignment.

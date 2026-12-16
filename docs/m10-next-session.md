@@ -1,5 +1,11 @@
 # Continue M10
 
+## QUAL-246 | C# route, generator ahead of inventory B
+
+C# fc97e77 and VeloSim b2faa4e. The generator change fixes t_array_rev for both the procedural assignment and continuous input port. Use the new build347 reader with pinned346 for independent focused work. The full inventory B below uses the preceding reader. Preserve it, including its t_array_rev failure. Do not overlay focused improvements. QUAL-246 accepted 13 of 43 original drivers in 94 seconds with 29 failures and one upstream skip. See verification/m10/csharp-positional-copy.json.
+
+Next inspect t_array_method and t_dynarray_method against passing neighbors. In t_array_method the C# output contains std::sort for the bare method but omits the comparator call before the line 29 check. Trace Parser.Expressions.cs WithKeyword through ArrayOrRandomizeMethodExpressionSyntax, LowerExpr and statement lowering to the existing reader handling for sort and rsort. Check named and implicit iterators and distinguish unsupported predicates from the empty operation. Compare scope and prefix identity to the C++ source without changing that port. Do not count the seven open randomization contracts as fixed.
+
 ## QUAL-245 | Active C# inventory B
 
 C# frontend fc97e77 and VeloSim 2bb037b. The verified focused run cs346arrays covered 19 original drivers in 62 seconds. Six accepted including t_unpacked_init and t_array_index_increment. Thirteen failed. The 165-driver recovery history below ends at QUAL-244. Do not project targeted results onto the 2,238.

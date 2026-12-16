@@ -1451,3 +1451,7 @@ e91f716 and 2465281. Fresh cs345full 158/165 in 622 s, 7 failures, 0 gains, zero
 ### QUAL-245 | Fixed module initializer placement
 
 C# fc97e77 with 2bb037b. The fresh 19-driver diagnostic accepted six simulations and failed thirteen. Two more initialized-array cases now pass beyond the three earlier map fixes. No retry credit. See verification/m10/csharp-fixed-init.json. The fresh full inventory B launch is recorded separately in csharp-snapshot-b.json. Prior inventory A accepted 760 including 715 simulations, with 1,477 failures and one skip.
+
+### QUAL-246 | Direction-sensitive fixed array copies
+
+C# fc97e77 and VeloSim b2faa4e. In cs347arrays, 13 of 43 drivers ran accepted simulations. There were 29 failures and one upstream skip. Six additional accepted simulations compared with inventory A and no losses in this group. Only t_array_rev changed in the 19 cases shared with QUAL-245. See verification/m10/csharp-positional-copy.json. The second full inventory started before this change.

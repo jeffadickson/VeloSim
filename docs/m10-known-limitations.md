@@ -1062,3 +1062,7 @@ Single associative alias dimension. No nested default rows or duplicate defaults
 ### QUAL-245 | Fixed module initializer placement
 
 Static module literal patterns and concatenations only. The focused 19-driver selection contains one of the 165 randomization cases. No fresh 165-only score belongs to this commit. Reversed array copy and general variable side-effect ordering remain unverified. Default read behavior differs from the Verilator reference as described under QUAL-244.
+
+### QUAL-246 | Direction-sensitive fixed array copies
+
+No new guarantees for whole-array NBA timing, element conversions, or multidimensional assignment. Other frontend ports have not been exercised. An exhaustive 512-case sweep covers three three-bit values and the tested bounds only.

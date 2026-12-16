@@ -1499,3 +1499,7 @@ The C# writer skipped block aliases with dimensions and rejected a default as an
 ### QUAL-245 | Fixed module initializer placement
 
 t_unpacked_init and t_array_index_increment needed declaration values that were absent from the graph. Position-sensitive checks pass after attaching an initializer. t_array_rev now passes the initialization checks and stops at line 33 on whole-array copy. Compare declaration position in array assignment and opposite-direction port binding next.
+
+### QUAL-246 | Direction-sensitive fixed array copies
+
+A raw copy paired numeric storage slots across opposing declarations. A two-site experiment isolated procedural copy and port connection independently. Both were required for t_array_rev. Remaining cases in the sample include 11 generator failures, nine runtime mismatches, six frontend failures, two unsupported driver contracts and one native compile error. The next example is t_array_method where a with-clause disappears from generated code.
