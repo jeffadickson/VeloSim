@@ -3151,3 +3151,9 @@ QUAL-168, QUAL-177/178 and QUAL-190 procedure with unchanged INTERVAL-039 isolat
 CTest compiler_csharp_packed passed 1/1 in 185.69 s. The positive case covers aliases, an unused null handle, negative state, frozen arrays and graph failure after staging. The coupled length probe requires exit 4 with RAND_OBJECT_GRAPH at line 10 and no header. Moving array publication before graph solving in the emitted header failed at line 28. Separate replays reached 28/28 guards across both drivers.
 
 LLVM 19.1.1 generator coverage as QUAL-190 with 100 nonempty cs294full graphs (88 accepted and 12 rejected) plus the directed positive graph. Line/branch percentages were 98.68/64.77 for cpp_codegen_graph_random.inc and 91.96/69.16 for cpp_codegen_random.inc. No generated simulation coverage or four-state run.
+
+## QUAL-196 | Class built-in probes and static method dispatch
+
+QUAL-168, QUAL-177/178 and QUAL-190 procedure with isolated INTERVAL-040 CLI. The previous generator probed a built-in as a user function in class and string tests. A fix limited to string probes still failed. Use one predicate for sizing, lookup, string testing and emission. In the C# writer a preview that bound a discarded function through Task still lost the binding after serialization. Using a FuncCall preserves identity. Direct static members only.
+
+CTest compiler_csharp_packed passed 1/1 in 192.32 s. The new probe checks two class owners with identical field names, a discarded static call, an implicit constructor draw and a frozen conflicting value. Replacing the emitted constructor draw with 1ULL triggered line 17. LLVM 19.1.1 generator coverage (line/branch) for cpp_codegen.cpp was 54.57/39.82 on the directed positive and 102 nonempty cs296full graphs (91 accepted, 11 rejected). Generated model coverage and four-state behavior were not measured.

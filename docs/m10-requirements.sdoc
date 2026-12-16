@@ -2477,3 +2477,11 @@ TITLE: Graph state and transactional sequence publication
 STATEMENT: >>>
 In the C# two-state path a non-random child used as a signed int source shall bind to the same storage as any active alias. Ignore unused state handles. Stage independent root sequences with literal length bounds until both sequence and graph constraints have succeeded. Unsupported coupled bounds shall fail generation. Trace cpp_codegen_graph_random.inc and cpp_codegen_random.inc to csharp_graphstate.sv, csharp_coupled.sv, compiler_csharp_packed and verification/m10/csharp-graphstate.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-196
+STATUS: Draft
+TITLE: Class built-in probes and static method dispatch
+STATEMENT: >>>
+Class, real and string probes for an implicit random built-in shall agree with call emission and respect resolved user declarations. Read the declaration links produced by VFE-M10-INTERVAL-040 for module-local and imported static accesses. Trace cpp_codegen.cpp to tests/native/csharp_methods.sv through compiler_csharp_packed and verification/m10/csharp-methods.json.
+<<<

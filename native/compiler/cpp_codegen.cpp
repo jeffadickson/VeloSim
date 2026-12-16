@@ -3631,7 +3631,7 @@ protected:
                 if (checked_index(n)) return {64, true};
                 if (n->name() == "new" || n->name() == "__copy_new__" || n->name() == "__new_array__" || n->name() == "__empty_queue__")
                     return {64, false};
-                if (cur_cls_ && random_builtin(n->name()) && !ref1(n, "Function") && !cur_cls_->find_method(n->name())) return {32, true};
+                if (implicit_random(n)) return {32, true};
                 Fn* f = resolve_fn(n);
                 if (!f) return {1, false};
                 return {f->rw, f->rsgn};
@@ -4008,8 +4008,7 @@ protected:
                 return false;
             }
             case OT::FuncCall: {
-                if (cur_cls_ && n->name() == "get_randstate" && !ref1(n, "Function") &&
-                    !cur_cls_->find_method(n->name())) return true;
+                if (implicit_random(n)) return n->name()=="get_randstate";
                 Fn* f = resolve_fn(n);
                 return f && f->ret_str;
             }
@@ -4537,7 +4536,17 @@ protected:
         return variants.back();
     }
 
+    // Implicit random built-ins have no user declaration. Class, real
+    // and string probes must make the same shadowing decision as emission.
+    bool implicit_random(Node* call) {
+        return cur_cls_ && call &&
+               (call->object_type()==OT::FuncCall || call->object_type()==OT::TaskCall) &&
+               random_builtin(call->name()) && !ref1(call,"Function") &&
+               !ref1(call,"Task") && !cur_cls_->find_method(call->name());
+    }
+
     Fn* resolve_fn(Node* call) {
+        if (implicit_random(call)) return nullptr;
         if (call && (call->object_type() == OT::MethodFuncCall || call->object_type() == OT::MethodTaskCall))
             if (Fn* sf = resolve_scope_fn(call)) return sf;
         Node* f = ref1(call, "Function");
@@ -4847,7 +4856,7 @@ protected:
             case OT::MethodFuncCall:
             case OT::FuncCall: {
                 if (n->object_type() == OT::MethodFuncCall && !resolve_scope_fn(n)) return gen_method_call_expr(n);
-                if (cur_cls_ && random_builtin(n->name()) && !ref1(n, "Function") && !cur_cls_->find_method(n->name()))
+                if (implicit_random(n))
                     return random_call(n, cur_cls_, "this->");
                 Fn* f = resolve_fn(n);
                 if (!f) return zeroc(sw.w);
@@ -6585,8 +6594,7 @@ protected:
                 [[fallthrough]];
             case OT::FuncCall: // Discard the result, preserving side effects and binding.
             case OT::TaskCall: {
-                if (cur_cls_ && random_builtin(s->name()) && !ref1(s, "Task") &&
-                    !ref1(s, "Function") && !cur_cls_->find_method(s->name())) {
+                if (implicit_random(s)) {
                     o += I + "(void)(" + random_call(s, cur_cls_, "this->") + ");\n";
                     return;
                 }
