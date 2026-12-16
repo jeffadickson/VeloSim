@@ -555,7 +555,11 @@ protected:
             if (width < 1 || width > kMaxWidth) unsupported(owner, "invalid associative index width");
             else {
                 a->key_width = static_cast<uint32_t>(width);
-                a->key_signed = key->get_field_bool("VpiSigned");
+                // Enum index ordering follows the declared base, including
+                // the implicit signed int base of an unqualified enum.
+                auto* base = key->object_type() == OT::EnumTypespec
+                    ? unwrap_ts(ref1(key, "Base_typespec")) : nullptr;
+                a->key_signed = (base ? base : key)->get_field_bool("VpiSigned");
                 if (width > 64) any_wide_ = true;
             }
         }

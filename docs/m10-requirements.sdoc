@@ -2341,3 +2341,11 @@ TITLE: Constraint projections on one-dimensional sequences
 STATEMENT: >>>
 The C# packed route shall verify constrained queue initialization, array reductions, symbolic element selection and preservation after contradictory length requests. Driver replay shall validate a successful elaboration, the original schedule and runtime path and report reachability separately from semantic credit.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-179
+STATUS: Draft
+TITLE: Typed associative arrays and membership sets
+STATEMENT: >>>
+The two-state C# packed-graph path shall order enum map keys by their base type and randomize mutable integral map values over existing entries only. Failed class constraints shall preserve the key set and prior values. Trace cpp_codegen.cpp bind_map_domain and cpp_codegen_fixed_scope.inc free_scope_call to csharp_associative.sv, compiler_csharp_packed and verification/m10/csharp-associative.json.
+<<<

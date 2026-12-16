@@ -94,7 +94,7 @@
     // Class constraints and hooks do not apply to std::randomize.
     std::string free_scope_call(Node* call) {
         auto reject=[&]() {
-            unsupported(call,"RAND_FREE: expected distinct writable scalar targets up to 64 bits in two-state mode");
+            unsupported(call,"RAND_FREE: expected distinct writable scalars or integral-valued associative arrays up to 64 bits in two-state mode");
             return std::string("0ULL");
         };
         if (!compat() || opts_.four_state || opts_.threads!=1 || ref1(call,"With")) return reject();
@@ -107,6 +107,25 @@
             if (!bound_draw_path(ref)) return reject();
             bool member=ref->object_type()==OT::HierPath;
             auto field=member ? resolve_cls_hier(ref) : ClsAccess{};
+            // A whole associative draw visits only existing entries. Bind
+            // every destination and check aliases before consuming entropy.
+            auto* map=member ? field.field_arr : resolve_ref(ref).arr;
+            if (map) {
+                if (map->akind!=3 || !map->axes.empty() || map->constant_storage || map->nba ||
+                    map->elem_cls || map->elem_is_str || map->elem_is_real || !map->ew || map->ew>64 ||
+                    !map->ets || map->ets->object_type()==OT::EnumTypespec ||
+                    (member && (!field.ok || field.expr.empty() || field.is_slice))) return reject();
+                note_write(map->id);
+                auto id=std::to_string(i);
+                bind+="      auto& _dst"+id+"="+(member ? field.expr : acc_arr(map))+";\n";
+                for (size_t j=0;j<i;++j)
+                    bind+="      if (static_cast<const void*>(&_dst"+id+")==&_dst"+std::to_string(j)+") return 0ULL;\n";
+                sample+="      auto _v"+id+"=_dst"+id+";\n"
+                    "      for (auto& _entry:_v"+id+") _entry.second=static_cast<"+stype(map->ew)+
+                    ">(std::uniform_int_distribution<uint64_t>(0,"+lit(maskv(map->ew))+")(vsim_rt::sv_rng()));\n";
+                publish+="      _dst"+id+"=std::move(_v"+id+");\n";
+                continue;
+            }
             auto* s=member ? field.field_sig : resolve_ref(ref).sig;
             if (!s || !s->node || !s->w || s->w>64 || s->vkind || s->is_net || s->forced || s->dir ||
                 s->nba || s->node->get_field_bool("VpiConstantVariable") || s->node->object_type()==OT::EnumVar ||
