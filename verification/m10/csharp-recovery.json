@@ -6,17 +6,17 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 204,
-  "frontend": "126d4ecef5ca02f1d9ec768191ac3afab97c8993",
-  "velosim": "e7cf753a60a41935211520359f27424ec075454f",
-  "simulatedPasses": 107,
+  "latest": 208,
+  "frontend": "c47db2a6208e81f41f8cbe1b04b7c78e27bd05f1",
+  "velosim": "a8eb83c7299900221491850f85253d9c4cfa739d",
+  "simulatedPasses": 112,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 61,
-  "outstanding": 56,
+  "recovered": 66,
+  "outstanding": 51,
   "losses": 0,
   "roundColumns": [
     "QUAL",
@@ -158,6 +158,26 @@
       204,
       109,
       2
+    ],
+    [
+      205,
+      110,
+      1
+    ],
+    [
+      206,
+      112,
+      2
+    ],
+    [
+      207,
+      113,
+      1
+    ],
+    [
+      208,
+      114,
+      1
     ]
   ],
   "columns": [
@@ -226,7 +246,7 @@
     ["t_randomize_array","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_MEMBER"],
     ["t_randomize_arraysel_membersel","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","generate",179,"pass",""],
     ["t_randomize_assoc_size","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",179,"pass",""],
-    ["t_randomize_class_inherit_size_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_class_inherit_size_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",207,"pass",""],
     ["t_randomize_complex","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",179,"pass",""],
     ["t_randomize_complex_arrays","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",179,"pass",""],
     ["t_randomize_complex_associative_arrays","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",179,"pass",""],
@@ -245,7 +265,7 @@
     ["t_randomize_method_std","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",196,"pass",""],
     ["t_randomize_method_types_unsup","37222ba47b901e37811fedf4886c6c199f0a5403f8e1872b35486a8adcdbcaf7","unsupported",null,"unsupported","VSIM-ADAPTER: C# standalone driver contract"],
     ["t_randomize_module_var","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
-    ["t_randomize_null","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_null","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",205,"pass",""],
     ["t_randomize_null_object","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","simulate",188,"pass",""],
     ["t_randomize_null_unsup","2d338ecec76c30bdd836379573cd6b00cbe631545396444623d3f0a1b3d6be16","unsupported",null,"unsupported","VSIM-ADAPTER: unsupported positive lint contract"],
     ["t_randomize_pow2","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
@@ -264,10 +284,10 @@
     ["t_randomize_std_inside_queue","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",185,"pass",""],
     ["t_randomize_std_param_extends","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",202,"pass",""],
     ["t_randomize_std_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",196,"pass",""],
-    ["t_randomize_struct_sel","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","generate",null,"generate","VSIM_UNSUPPORTED t/t_randomize_struct_sel.v:20:9 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with active "],
+    ["t_randomize_struct_sel","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","generate",206,"pass",""],
     ["t_randomize_subobj_enum","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",190,"pass",""],
     ["t_randomize_union","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
-    ["t_randomize_unique_elem","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_unique_elem","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",206,"pass",""],
     ["t_randsequence","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate",187,"pass",""],
     ["t_randsequence_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate",186,"pass",""],
     ["t_randsequence_randjoin","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate",187,"pass",""],
@@ -285,6 +305,6 @@
     ["t_sys_random_concat","74ca7ff4f81d6724434c4565af515b75cd6b8e3b1f77f6955319618923e369f8","driver",null,"driver","glob_one: pattern 'obj_velosim/t_sys_random_concat/Vt_sys_random_concat___024root__*__Slow.cpp' does not match any files"],
     ["t_sys_random_seed","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",199,"pass",""],
     ["t_urandom","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",198,"pass",""],
-    ["t_x_rand_scoped_is_random","4649523351d08cfa4b4279da1aa55c7f09cf0a9f230b50faf57899a81242d21f","driver",null,"driver","Expected at least 4 unique strings, got 1"]
+    ["t_x_rand_scoped_is_random","4649523351d08cfa4b4279da1aa55c7f09cf0a9f230b50faf57899a81242d21f","driver",208,"pass",""]
   ]
 }
