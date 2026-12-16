@@ -6,9 +6,9 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 237,
-  "frontend": "03125a25222c9c91ada876d5f552111d811fa182",
-  "velosim": "0c5ab9d7be113beca8d2f045301bec3622eb2d73",
+  "latest": 238,
+  "frontend": "3bb3955aa9d4cc10fe687e08d171c22ff66fa40c",
+  "velosim": "2ea036560549b76be13159e3127ec1f0ebfe6221",
   "negativeCompile": 1,
   "diagnosticDrivers": [
     "t_constraint_array_limit"
@@ -17,14 +17,14 @@
   "compileDrivers": [
     "t_srandom_class_dep"
   ],
-  "simulatedPasses": 152,
+  "simulatedPasses": 153,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 108,
-  "outstanding": 9,
+  "recovered": 109,
+  "outstanding": 8,
   "losses": 1,
   "lossEvents": [
     [
@@ -400,6 +400,12 @@
       156,
       0,
       0
+    ],
+    [
+      238,
+      157,
+      1,
+      0
     ]
   ],
   "columns": [
@@ -446,7 +452,7 @@
     ["t_constraint_solve_before","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",215,"pass",""],
     ["t_constraint_state","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","generate",195,"pass",""],
     ["t_constraint_struct","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",216,"pass",""],
-    ["t_constraint_struct_complex","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_struct_complex","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate",238,"pass",""],
     ["t_constraint_sysfunc","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",197,"pass",""],
     ["t_constraint_unpacked_array","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",228,"pass",""],
     ["t_constraint_unq_arr_derived","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",217,"pass",""],
