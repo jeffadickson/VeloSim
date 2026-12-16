@@ -168,6 +168,253 @@
     std::unordered_set<Cls*> graph_children_;
     std::unordered_set<Arr*> graph_sequences_;
 
+    // Conditional edges are Boolean. Project feasible bit assignments
+    // exactly, keeping independent uint intervals symbolic. Each hard
+    // pin and each accepted soft pin is checked before any publication.
+    static std::string pin_solver() {
+        return R"VSIM(
+  template<size_t N> struct _PinDraw {
+    struct Cell {
+      void* key{};
+      bool bit{}, active{};
+      uint32_t old{}, lo{}, hi{}, candidate{};
+      unsigned position{};
+    };
+    struct Pin { size_t target; uint32_t lo,hi; int guard; };
+    std::array<Cell,N> cells{};
+    std::array<size_t,N> index{};
+    size_t count=0;
+    unsigned bits=0;
+    std::vector<Pin> hard, soft;
+    template<typename T> void bind(size_t id,T& slot,bool enabled,bool bit) {
+      for (size_t j=0;j<count;++j) if (cells[j].key==&slot) {
+        index[id]=j;
+        cells[j].active|=enabled;
+        return;
+      }
+      index[id]=count;
+      cells[count++]={&slot,bit,enabled,slot,0,bit?1u:UINT32_MAX,0,bit?bits++:0};
+    }
+    bool solve(std::mt19937_64& rng) {
+      for (size_t i=0;i<count;++i) {
+        auto& c=cells[i];
+        if (!c.active) c.lo=c.hi=c.old;
+      }
+      auto constrain=[&](Pin p) {
+        auto& c=cells[index[p.target]];
+        c.lo=std::max(c.lo,p.lo);
+        c.hi=std::min(c.hi,p.hi);
+        return c.lo<=c.hi;
+      };
+      for (auto p:hard) if (p.guard<0 && !constrain(p)) return false;
+      auto bit=[&](uint32_t mask,size_t id) { return (mask>>cells[index[id]].position)&1u; };
+      std::vector<uint32_t> live;
+      for (uint32_t mask=0;mask<(1u<<bits);++mask) {
+        bool ok=true;
+        for (size_t i=0;i<count;++i) if (cells[i].bit) {
+          const auto& c=cells[i];
+          auto value=(mask>>c.position)&1u;
+          if (value<c.lo || value>c.hi) { ok=false; break; }
+        }
+        if (ok) for (auto p:hard) if (p.guard>=0 && bit(mask,p.guard) && bit(mask,p.target)!=p.lo) {
+          ok=false; break;
+        }
+        if (ok) live.push_back(mask);
+      }
+      if (live.empty()) return false;
+      // Constraints arrive from children first, in source order. Try
+      // outer and later preferences first, retaining feasibility.
+      for (auto i=soft.rbegin();i!=soft.rend();++i) {
+        auto p=*i;
+        auto& c=cells[index[p.target]];
+        if (c.bit) {
+          auto satisfies=[&](uint32_t mask){return bit(mask,p.target)==p.lo;};
+          if (std::any_of(live.begin(),live.end(),satisfies))
+            std::erase_if(live,[&](uint32_t mask){return !satisfies(mask);});
+        }
+        if (p.lo>=c.lo && p.lo<=c.hi && (!c.bit || bit(live.front(),p.target)==p.lo))
+          c.lo=c.hi=p.lo;
+      }
+      auto mask=live[std::uniform_int_distribution<size_t>(0,live.size()-1)(rng)];
+      for (size_t j=0;j<count;++j) {
+        auto& c=cells[j];
+        c.candidate=c.bit ? (mask>>c.position)&1u : std::uniform_int_distribution<uint32_t>(c.lo,c.hi)(rng);
+        if (c.candidate<c.lo || c.candidate>c.hi || (!c.active && c.candidate!=c.old)) return false;
+      }
+      for (auto p:hard) {
+        if (p.guard>=0 && !cells[index[p.guard]].candidate) continue;
+        auto v=cells[index[p.target]].candidate;
+        if (v<p.lo || v>p.hi) return false;
+      }
+      return true;
+    }
+    uint32_t value(size_t i) const { return cells[index[i]].candidate; }
+  };
+)VSIM";
+    }
+
+    bool emit_pins_=false;
+    static bool uses_pins(Cls* type) {
+        std::vector<Cls*> todo{type};
+        std::unordered_set<Cls*> seen;
+        while (!todo.empty()) {
+            auto* c=todo.back();
+            todo.pop_back();
+            if (!c || !seen.insert(c).second) continue;
+            for (auto* rule:lst(c->node,"Constraints"))
+                for (auto* tag:lst(rule,"Attributes"))
+                    if (tag->name()=="vfe.soft_pins.1" || tag->name()=="vfe.object_pins.1") return true;
+            todo.push_back(c->base);
+            for (auto* f:c->fields) if (f->vkind==3 && f->node->get_field_int("VpiRandType")==2)
+                todo.push_back(f->cls);
+        }
+        return false;
+    }
+
+    bool prepare_pins(Cls* type,Node* call) {
+        auto reject=[&](Node* where,const std::string& reason) {
+            unsupported(where,"RAND_OBJECT_PINS: "+reason);
+            return false;
+        };
+        if (ref1(call,"With") || (call->name()=="randomize" && !lst(call,"Tf_call_args").empty()))
+            return reject(call,"inline or partial activation");
+        if (graph_draws_.contains(type)) return true;
+        using Path=std::vector<std::string>;
+        struct Leaf { size_t index; bool bit; };
+        struct Rule { Node* block; Path path; std::string active; size_t rank; };
+        std::map<Path,Leaf> leaves;
+        std::vector<Rule> rules;
+        std::unordered_map<Cls*,size_t> postorder;
+        std::string binds,terms,commit;
+        size_t visits=0,bits=0;
+        std::unordered_set<Cls*> ancestors;
+        std::function<bool(Cls*,Path,std::string,std::string)> visit =
+            [&](Cls* cls,Path prefix,std::string access,std::string active) {
+            if (!cls || cls->is_interface || !ancestors.insert(cls).second || ++visits>64 ||
+                prefix.size()>16 || cls->find_method("pre_randomize") || cls->find_method("post_randomize") ||
+                cls->find_method("randomize")) return false;
+            // Permit inherited methods only. No subclass may introduce
+            // extra storage or predicates that this draw would miss.
+            for (const auto& entry:classes_) if (entry.get()!=cls && class_assignable(entry.get(),cls))
+                for (auto* sub=entry.get();sub && sub!=cls;sub=sub->base)
+                    if (!lst(sub->node,"Variables").empty() || !lst(sub->node,"Constraints").empty() ||
+                        sub->find_method("pre_randomize") || sub->find_method("post_randomize")) return false;
+            std::vector<Cls*> lineage;
+            for (auto* c=cls;c;c=c->base) lineage.push_back(c);
+            std::reverse(lineage.begin(),lineage.end());
+            for (auto* c:lineage) {
+                bool marked=false;
+                for (auto* tag:lst(c->node,"Attributes"))
+                    if (tag->name()=="vfe.random_fields" && tag->get_field_string("VpiValue")=="1") marked=true;
+                if (!marked || c->fields.size()!=lst(c->node,"Variables").size()) return false;
+                if (prefix.empty()) random_classes_.insert(c);
+                else graph_children_.insert(c);
+                for (auto* f:c->fields) {
+                    auto* v=f->node;
+                    if (!v || f->static_prop || v->get_field_int("VpiRandType")!=2 ||
+                        !v->get_field_bool("VpiIsRandomized") || v->get_field_bool("VpiConstantVariable")) return false;
+                    auto path=prefix;
+                    path.push_back(f->sv_name);
+                    const auto slot=access+f->cpp;
+                    const auto enabled="("+active+" && "+access+"_rand_enabled_"+f->cpp+")";
+                    if (f->vkind==3) {
+                        binds+="      if (!"+slot+") return false;\n";
+                        if (!visit(f->cls,path,slot+"->",enabled)) return false;
+                        continue;
+                    }
+                    bool bit=v->object_type()==OT::BitVar && f->w==1;
+                    if (f->vkind || f->sgn || v->get_field_bool("VpiSigned") || leaves.size()>=64 ||
+                        (!bit && (v->object_type()!=OT::IntVar || f->w!=32)) || (bit && ++bits>12)) return false;
+                    auto index=leaves.size();
+                    if (!leaves.emplace(path,Leaf{index,bit}).second) return false;
+                    auto id=std::to_string(index);
+                    binds+="      _pins.bind("+id+","+slot+","+enabled+","+(bit?"true":"false")+");\n";
+                    commit+="      if ("+enabled+") "+slot+"=static_cast<decltype("+slot+")>(_pins.value("+id+"));\n";
+                }
+            }
+            // Assign a single postorder rank per declaration, including
+            // visits through aliases. A second path must not promote a
+            // child's default above the preference of an enclosing object.
+            std::unordered_set<std::string> labels;
+            for (auto* c:lineage) {
+                const auto rank=postorder.try_emplace(c,postorder.size()).first->second;
+                for (auto* block:lst(c->node,"Constraints")) {
+                    if (!labels.insert(block->name()).second) return false;
+                    rules.push_back({block,prefix,active,rank});
+                }
+            }
+            ancestors.erase(cls);
+            return true;
+        };
+        if (!visit(type,{},"this->","true") || leaves.empty())
+            return reject(call,"expected acyclic random bit and unsigned int fields, up to 12 selector bits");
+        std::stable_sort(rules.begin(),rules.end(),[](const Rule& a,const Rule& b){return a.rank<b.rank;});
+        for (const auto& rule:rules) {
+            auto* block=rule.block;
+            auto tags=lst(block,"Attributes"),items=lst(block,"Constraint_items");
+            if (!block->get_field_bool("VpiIsConstraintEnabled") || tags.size()!=1 || items.empty() ||
+                block->get_field_int("VpiAllocScheme")!=2)
+                return reject(block,"expected active instance predicate");
+            auto name=tags.front()->name();
+            bool soft=name=="vfe.soft_pins.1" || name=="vfe.soft_intervals.4";
+            if (!soft && name!="vfe.object_pins.1" && name!="vfe.object_graph.1" &&
+                name!="vfe.hard_intervals.1" && name!="vfe.hard_intervals.4")
+                return reject(block,"unsupported companion rule "+name);
+            auto lookup=[&](Node* target)->Leaf* {
+                Path path=rule.path;
+                auto add=[&](Node* ref) {
+                    if (!ref || ref->object_type()!=OT::RefObj || ref1(ref,"Actual_group")) return false;
+                    path.push_back(ref->name());
+                    return true;
+                };
+                if (target && target->object_type()==OT::HierPath) {
+                    auto parts=lst(target,"Path_elems");
+                    if (parts.size()<2) return nullptr;
+                    for (auto* ref:parts) if (!add(ref)) return nullptr;
+                } else if (!add(target)) return nullptr;
+                auto found=leaves.find(path);
+                return found==leaves.end()?nullptr:&found->second;
+            };
+            auto endpoint=[&](Node* n)->std::optional<uint32_t> {
+                if (!n || n->object_type()!=OT::Constant) return {};
+                auto k=parse_const(n);
+                if (!k.ok || !k.w || k.w>32 || k.fill || (k.sgn && (k.v()>>(k.w-1))) ||
+                    (!k.b4.empty() && k.b4[0])) return {};
+                return static_cast<uint32_t>(k.v());
+            };
+            for (auto* op:items) {
+                Leaf* condition=nullptr;
+                if (op->object_type()==OT::ConstrIf) {
+                    auto rows=lst(op,"Constraint_exprs");
+                    condition=lookup(ref1(op,"Condition"));
+                    if (!condition || !condition->bit || soft || rows.size()!=1 || !lst(op,"Else_constraint_exprs").empty())
+                        return reject(op,"expected single guarded bit pin");
+                    op=rows.front();
+                }
+                auto pair=lst(op,"Operands");
+                if (op->object_type()!=OT::Operation || pair.size()!=2 || !pair[1])
+                    return reject(op,"expected binary predicate");
+                auto* dest=lookup(pair[0]);
+                if (!dest || (condition && !dest->bit)) return reject(op,"unresolved target or non-bit implication");
+                std::optional<uint32_t> lo,hi;
+                auto kind=op->get_field_int("VpiOpType");
+                if (kind==V::VpiEqOp) lo=hi=endpoint(pair[1]);
+                else if (kind==V::VpiInsideOp && !condition && !soft && pair[1]->object_type()==OT::Range) {
+                    lo=endpoint(ref1(pair[1],"Left_expr"));
+                    hi=endpoint(ref1(pair[1],"Right_expr"));
+                }
+                if (!lo || !hi || *lo>*hi) return reject(op,"expected unsigned pin or hard interval");
+                terms+="      if ("+rule.active+") _pins."+(soft?"soft":"hard")+".push_back({"+
+                    std::to_string(dest->index)+","+std::to_string(*lo)+"u,"+std::to_string(*hi)+"u,"+
+                    (condition?std::to_string(condition->index):"-1")+"});\n";
+            }
+        }
+        emit_pins_=true;
+        graph_draws_[type]="      _PinDraw<"+std::to_string(leaves.size())+"> _pins;\n"+binds+terms+
+            "      if (!_pins.solve(_rng)) return false;\n"+commit+"      return true;\n";
+        return true;
+    }
+
     bool graph_block(Node* block) {
         if (!block) return false;
         auto attrs=lst(block,"Attributes");

@@ -1814,6 +1814,7 @@
             unsupported(call, "object randomization requires a concrete single-thread two-state model");
             return false;
         }
+        if (uses_pins(type)) return prepare_pins(type,call);
         const auto relation=scalar_relation(type);
         if (relation==ScalarRelation::shift) return prepare_shift_tree(type,call,true);
         for (auto* f:type->fields)

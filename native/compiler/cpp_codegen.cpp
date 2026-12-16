@@ -9194,6 +9194,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (!random_classes_.empty())
                 o += "  std::mt19937_64 _object_seeds{0x9e3779b97f4a7c15ULL};\n";
             if (!graph_draws_.empty()) o += graph_solver();
+            if (emit_pins_) o += pin_solver();
             o += "\n  // ---- SV classes ----\n";
             std::vector<Cls*> sorted;
             std::unordered_set<const Cls*> emitted;

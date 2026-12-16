@@ -2677,3 +2677,11 @@ TITLE: Sample the free bits of guarded shift domains
 STATEMENT: >>>
 On the C# packed two-state path, enforce an enabled unsigned value < (64'd1 << size) when size < 64. Sample legal bits uniformly, respect live field and rule modes and visit aliased sibling objects once. Reject unsupported widths and publish nothing if any active member fails validation. Trace INTERVAL-062 and cpp_codegen_scalar_relations.inc, cpp_codegen_random.inc and cpp_codegen.cpp to csharp_shiftlimit.sv, csharp_badshiftlimit.sv and verification/m10/csharp-shiftlimit.json. In velosim_reach.py preserve a single nonzero decimal seed up to 2147483647 on a managed replay and reject custom arguments outside this contract. Verify with velosim_contracts.py Reachability.test_replay and a seeded instrumented replay.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-220
+STATUS: Draft
+TITLE: Resolve hard and soft pins across class handles
+STATEMENT: >>>
+On the C# two-state path, respect frozen values, hard constraints and bit implications before preferring enclosing object defaults over child defaults and later declarations over earlier ones. Visiting an alias must not promote child defaults or produce different values for the same storage. Publish no partial model on failure. Trace INTERVAL-063 and cpp_codegen_graph_random.inc to csharp_objectpins.sv, csharp_badobjectpins.sv, csharp_pins_oracle.cpp and verification/m10/csharp-objectpins.json.
+<<<
