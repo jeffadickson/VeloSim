@@ -1026,3 +1026,7 @@ All-string maps of int with two to eight complete components, zero-free strings,
 ### QUAL-236 | Factored scalar predicates and signed literal provenance
 
 Single-thread two-state flat bit and int fields through 32 bits with supported constant power predicates. No inference of unsatisfiability from sample exhaustion. The uncast upstream guard can reject a valid assignment. Retain the original verdict.
+
+### QUAL-237 | Transactional retained handle projections
+
+One dynamic handle array or queue with a supported member projection. No growth by fabricating objects. The invalid upstream Foo >= int comparison remains a failure.

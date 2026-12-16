@@ -1415,3 +1415,7 @@ b4c3c1f and 76ce3cd. Fresh cs335full 155/165 in 515 s, 10 failures, 1 gains, zer
 ### QUAL-236 | Factored scalar predicates and signed literal provenance
 
 c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-word-predicates.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The separate 257-run operator experiment reproduced seven line 105 stops. No retry credit.
+
+### QUAL-237 | Transactional retained handle projections
+
+03125a2 and 0c5ab9d. Fresh cs338full 156/165 in 509 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-retained-handles.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The handle probe reached 384 member checks. The upstream Foo >= int comparison remains a failure. No retry credit.

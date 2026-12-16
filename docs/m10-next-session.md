@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-237 | C# only
+
+Pair 03125a2 and 0c5ab9d. Fresh cs338full 156/165 in 509 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-retained-handles.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The handle probe reached 384 member checks. The upstream Foo >= int comparison remains a failure. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-237. Next Qualify struct member arrays and multi-container record projections with populated and empty dynamic storage. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-236 | C# only
 
 Pair c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-word-predicates.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The separate 257-run operator experiment reproduced seven line 105 stops. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-236. Next Preserve container storage identity and size/member restrictions in dynamic handle arrays. Keep the upstream invalid handle comparison visible. Full 2,238 gate outstanding. No other frontend campaigns.

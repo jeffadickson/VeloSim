@@ -1419,3 +1419,7 @@ Carry string axes and full component selections through the packed graph. Termin
 ### QUAL-236 | Factored scalar predicates and signed literal provenance
 
 Use existing expression sizing and evaluation on staged fields, partitioned by actual declaration. Exhaust small supports and sample larger ones with a bounded, diagnostic exit. Treat fully frozen contradictions as proven failures.
+
+### QUAL-237 | Transactional retained handle projections
+
+Bind declaration and member identity across foreach and size. Retain a prefix of existing handles, deduplicate by identity and publish staged children and container only after all checks. Reject ordered object handle comparisons.

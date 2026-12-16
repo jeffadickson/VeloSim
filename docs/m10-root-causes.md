@@ -1463,3 +1463,7 @@ Multidimensional maps and class-local record declarations lost shape. Wide unsig
 ### QUAL-236 | Factored scalar predicates and signed literal provenance
 
 Class-local scalar predicates could not share general arithmetic operations, and based signed literals lost signedness. The upstream operator driver also omits the constraint's explicit int cast in the line 105 check.
+
+### QUAL-237 | Transactional retained handle projections
+
+The frontend could not combine declared foreach projections with size equality. The generator previously rejected projected resizes. The original driver then orders a Foo handle against an integer, independently rejected by Slang.
