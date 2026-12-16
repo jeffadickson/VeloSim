@@ -3079,3 +3079,9 @@ An additional gain in the 165-driver comparison was t_randomize_rand_mode. In th
 ## QUAL-183 | Class handle arrays and queue construction
 
 Repeat QUAL-168 and QUAL-177/178, C# Release SDK 11.0.101, WSL Ubuntu 24.04 clang++-19. Initial focused build passed six t_randomize_complex drivers, but the directed check stopped at line 32 after changing the queue through a member. Resolving the assignment target through class environments corrected the failure. The packed CTest passed 1/1 in 293.64 s including HANDLE_OK on the checkout build. It also checks writes to separate array slots and inline randomization on the last slot. No native code changes or new native coverage. Fixed one-dimensional compilation-unit class aliases only. No four-state or full-suite credit.
+
+## QUAL-184 | String random state and bare procedure calls
+
+Repeat QUAL-168 and QUAL-177/178 on C# SDK 11.0.101 Release with WSL Ubuntu 24.04 clang++-19. Fixing string storage alone gave 2/3 on t_randstate_func, t_randstate_obj and t_randomize_srandom. Restoring the missing hash initializer gave 3/3. CTest compiler_csharp_packed passed 1/1 in 159.21 s. The directed test checks 32 two-draw replays, motion, interleaved objects, method-local restore and exact invocation counts. Corrupt input terminated with exit 1 and VSIM_INVALID_RANDOM_STATE.
+
+The original drivers omit the VERILATOR-only equality guard. Separately repeat the QUAL-168 CLI, reader and csharp_host.cpp compile path on each unchanged t_randstate source with -D VERILATOR passed to vfe-cs. Both ran to completion with three emitted stop sites each. Those extra probes earn no driver credit. Engine serialization is toolchain-specific. No native code change, native coverage rerun, four-state or full-suite claim.

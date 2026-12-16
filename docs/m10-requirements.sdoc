@@ -2381,3 +2381,11 @@ TITLE: Class handle arrays and queue construction
 STATEMENT: >>>
 Two-state C# simulation shall preserve array slot identity and queue handle identity on construction and replacement. Subsequent writes through the original handle shall be visible through the queue. Trace tests/native/csharp_handles.sv through compiler_csharp_packed to verification/m10/csharp-handles.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-184
+STATUS: Draft
+TITLE: String random state and bare procedure calls
+STATEMENT: >>>
+Two-state C# simulations shall reproduce successive object random values after restoring a saved state, preserve an independent object's data and execute bare method calls. Reject malformed state with VSIM_INVALID_RANDOM_STATE before subsequent code executes. Trace tests/native/csharp_state.sv and csharp_corrupt.sv through compiler_csharp_packed to verification/m10/csharp-state.json.
+<<<
