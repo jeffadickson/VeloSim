@@ -1347,3 +1347,7 @@ Require a common per-index domain for whole-array uniqueness. Intersect it with 
 ### QUAL-218 | Fixed handle array ordering and live queue bounds
 
 Resolve each handle array reference and guarded binder before accepting a full order. For strict chains sample sorted subsets between frozen anchors. Reuse the identity-aware child projection solver for intervals. Resolve each queue loop independently. Intersect signed integer domains per selector value and weight each feasible branch by its legal population.
+
+### QUAL-219 | Dynamic shift limits and sibling identity
+
+Validate a shared unsigned count and both operations. Draw the lower min(width, count) bits under the active guard. Check the original predicate before committing staged candidates once per object identity. Use the common checked handle path for nested constraint_mode.

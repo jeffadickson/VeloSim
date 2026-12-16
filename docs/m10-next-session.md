@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-219 | C# only
+
+Pair 0f0f7a3 and b20d236. Fresh cs320full 134/165 in 425 s, 31 failures, 2 gains, zero losses. See verification/m10/csharp-shiftlimit.json. Of those, 131 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 15/15 guards. Follow QUAL-168, QUAL-177/178 and QUAL-219. Next Resolve soft priorities across nested objects, including conditional bit propagation and inherited member ranges. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-218 | C# only
 
 Pair b4a2be9 and 977de7c. Fresh cs319full 132/165 in 429 s, 33 failures, 2 gains, zero losses. See verification/m10/csharp-objectarray.json. Of those, 129 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 16/16 guards. Follow QUAL-168, QUAL-177/178 and QUAL-218. Next Model dynamic shift bounds and sibling random handles with alias-safe rollback and frozen fields. Full 2,238 gate outstanding. No other frontend campaigns.

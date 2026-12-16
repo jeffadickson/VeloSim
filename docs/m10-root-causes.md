@@ -1391,3 +1391,7 @@ The frontend recognized selected-element uniqueness only. The generator rejected
 ### QUAL-218 | Fixed handle array ordering and live queue bounds
 
 Array fields containing class handles were restricted to dynamic storage. Neither guarded predecessor selection nor a complete explicit chain was representable in a class constraint. State queue loops also needed per-loop iterator identity and bounds derived from live sizes and contents.
+
+### QUAL-219 | Dynamic shift limits and sibling identity
+
+The common count linked a guard to a variable shift. Its explicit zero extensions and multiple random children were outside the existing independent chain solver.

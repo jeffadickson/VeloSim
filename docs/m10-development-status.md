@@ -1343,3 +1343,7 @@ c6297fc and 15085a2. Fresh cs316full 127/165 in 438 s, 38 failures, 1 gains, zer
 ### QUAL-218 | Fixed handle array ordering and live queue bounds
 
 b4a2be9 and 977de7c. Fresh cs319full 132/165 in 429 s, 33 failures, 2 gains, zero losses. See verification/m10/csharp-objectarray.json. Of those, 129 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 16/16 guards.
+
+### QUAL-219 | Dynamic shift limits and sibling identity
+
+0f0f7a3 and b20d236. Fresh cs320full 134/165 in 425 s, 31 failures, 2 gains, zero losses. See verification/m10/csharp-shiftlimit.json. Of those, 131 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 15/15 guards.
