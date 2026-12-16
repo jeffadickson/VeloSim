@@ -876,7 +876,9 @@
                 if (!integral_leaf(v)) return false;
             }
         }
-        if (!prepare_random(child,call)) return false;
+        // Handle-sequence draws inline the interval solver. A finite
+        // predicate plan cannot be treated as an unconstrained leaf.
+        if (!prepare_random(child,call) || bit_draws_.contains(child)) return false;
         auto it=random_domains_.find(child);
         return it==random_domains_.end() || (!it->second.ordered && !it->second.address && !it->second.distributed && !it->second.dist_array &&
                it->second.solve_order.empty() && it->second.captures.empty());
@@ -1352,11 +1354,152 @@
         return false;
     }
 
+    // Pure scalar predicates over small unsigned domains. Pack candidate
+    // fields into a rank. The generated predicate takes values by copy so
+    // enumeration and frozen-field filtering cannot publish partial draws.
+    std::unordered_map<Cls*,std::string> bit_draws_;
+
+    bool bit_predicates(Cls* type) {
+        for (auto* rule:lst(type->node,"Constraints"))
+            for (auto* tag:lst(rule,"Attributes"))
+                if (tag->name()=="vfe.bit_predicate.1") return true;
+        return false;
+    }
+
+    std::string bit_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* where,const std::string& why) {
+            unsupported(where,"RAND_BIT_PREDICATE: "+why);
+            return std::string{};
+        };
+        if (type->base || !type->arr_fields.empty() || type->fields.empty() ||
+            type->fields.size()!=lst(type->node,"Variables").size())
+            return reject(call,"expected scalar class");
+        for (const auto& c:classes_)
+            if (c.get()!=type && class_assignable(c.get(),type))
+                return reject(call,"polymorphic class");
+        bool marked=false;
+        for (auto* a:lst(type->node,"Attributes"))
+            if (a->name()=="vfe.random_fields" && a->get_field_string("VpiValue")=="1") marked=true;
+        if (!marked) return reject(call,"missing field metadata");
+        std::string params,args,frozen,commit;
+        unsigned width=0;
+        for (auto* f:type->fields) {
+            if (f->vkind || f->static_prop || f->sgn || !f->w || width+f->w>64 ||
+                f->node->object_type()!=OT::BitVar || f->node->get_field_int("VpiRandType")!=2 ||
+                !f->node->get_field_bool("VpiIsRandomized"))
+                return reject(f->node,"expected unsigned rand bit");
+            const auto slice="((_rank >> "+std::to_string(width)+") & "+lit(maskv(f->w))+")";
+            params+=(width?", ":"")+std::string("uint64_t ")+f->cpp;
+            args+=(width?", ":"")+slice;
+            frozen+=" && (_rand_enabled_"+f->cpp+" || "+f->cpp+" == "+slice+")";
+            commit+="      "+f->cpp+" = static_cast<"+stype(f->w)+">("+slice+");\n";
+            width+=f->w;
+        }
+        // Recheck the packed input before calling the ordinary expression
+        // emitter. Only deterministic, declaration-bound reads are allowed.
+        unsigned budget=128;
+        std::function<bool(Node*,unsigned)> valid=[&](Node* n,unsigned depth) {
+            if (!n || depth>24 || !budget) return false;
+            --budget;
+            if (n->object_type()==OT::RefObj) {
+                auto* f=type->find_field(n->name());
+                return f && (!ref1(n,"Actual_group") || ref1(n,"Actual_group")==f->node);
+            }
+            if (n->object_type()==OT::Constant) {
+                const auto k=parse_const(n);
+                return k.ok && k.w<=64 && (k.b4.empty() || !k.b4[0]);
+            }
+            if (n->object_type()==OT::Operation) {
+                auto op=n->get_field_int("VpiOpType");
+                auto values=lst(n,"Operands");
+                if (op==V::VpiCastOp)
+                    return values.size()==1 && n->get_field_int("VpiSize")>0 &&
+                        n->get_field_int("VpiSize")<=64 && !ref1(n,"Typespec") && valid(values[0],depth+1);
+                return (op==V::VpiEqOp || op==V::VpiAddOp || op==V::VpiGtOp) &&
+                    values.size()==2 && valid(values[0],depth+1) && valid(values[1],depth+1);
+            }
+            if (n->object_type()!=OT::SysFuncCall) return false;
+            const auto name=n->name();
+            auto values=lst(n,"Tf_call_args");
+            if (name=="$countbits")
+                return values.size()==2 && valid(values[0],depth+1) && valid(values[1],depth+1) &&
+                       values[1]->object_type()==OT::Constant && parse_const(values[1]).fill;
+            return (name=="$onehot" || name=="$onehot0" || name=="$countones" || name=="$clog2") &&
+                values.size()==1 && valid(values[0],depth+1);
+        };
+        std::vector<Node*> terms;
+        for (auto* b:lst(type->node,"Constraints")) {
+            auto tags=lst(b,"Attributes"),items=lst(b,"Constraint_items");
+            if (!b->get_field_bool("VpiIsConstraintEnabled") || tags.size()!=1 || items.empty() ||
+                (tags[0]->name()!="vfe.bit_predicate.1" && tags[0]->name()!="vfe.hard_intervals.1"))
+                return reject(b,"unsupported companion constraint");
+            for (auto* term:items) {
+                if (!valid(term,0)) return reject(term,"unsupported predicate node");
+                terms.push_back(term);
+            }
+        }
+        // One-hot domains are sparse even at 64 bits. Enumerate positions
+        // only if a mandatory term explicitly requires exactly one set bit.
+        bool sparse=false;
+        if (type->fields.size()==1) for (auto* term:terms) {
+            auto* fn=term;
+            bool equality=term->object_type()==OT::Operation && term->get_field_int("VpiOpType")==V::VpiEqOp;
+            if (equality) {
+                auto operands=lst(term,"Operands");
+                if (operands[1]->object_type()!=OT::Constant || parse_const(operands[1]).v()!=1) continue;
+                fn=operands[0];
+            }
+            if (fn->object_type()==OT::SysFuncCall &&
+                (fn->name()=="$onehot" || (equality && fn->name()=="$countones")) &&
+                lst(fn,"Tf_call_args").front()->object_type()==OT::RefObj) sparse=true;
+        }
+        if (width>16 && !sparse) return reject(call,"dense domain exceeds 16 bits");
+        auto* saved=cur_cls_;
+        auto* scope=cur_scope_;
+        auto* fn=cur_fn_;
+        cur_cls_=type;
+        cur_scope_=type->node;
+        cur_fn_=nullptr;
+        std::string predicate="true";
+        for (auto* term:terms) {
+            auto shape=self(term);
+            predicate+=" && (("+gen(term,shape.w,shape.s)+") != 0)";
+        }
+        cur_fn_=fn;
+        cur_scope_=scope;
+        cur_cls_=saved;
+        auto count=std::to_string(sparse ? width : (1u<<width));
+        // Reservoir sampling over all legal ranks is uniform, consumes
+        // constant scratch space and reports failure only after exhaustion.
+        return "      const auto _legal=[]("+params+") { return "+predicate+"; };\n"
+               "      uint64_t _choice=0, _seen=0;\n"
+               "      for (unsigned _i=0; _i<"+count+"; ++_i) {\n"
+               "        const uint64_t _rank="+(sparse?"(1ULL << _i)":"_i")+";\n"
+               "        if (true"+frozen+" && _legal("+args+") &&\n"
+               "            std::uniform_int_distribution<uint64_t>(1,++_seen)(_rng)==1) _choice=_rank;\n"
+               "      }\n"
+               "      const uint64_t _rank=_choice;\n"
+               "      if (!_seen || !_legal("+args+")) return false;\n"+commit+
+               "      return true;\n";
+    }
+
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {
         if (!compat() || opts_.four_state || opts_.threads != 1 || !type || type->is_interface) {
             unsupported(call, "object randomization requires a concrete single-thread two-state model");
             return false;
+        }
+        if (bit_predicates(type)) {
+            if (ref1(call,"With") || (call->name()=="randomize" && !lst(call,"Tf_call_args").empty())) {
+                unsupported(call,"RAND_BIT_PREDICATE: inline or partial activation");
+                return false;
+            }
+            if (bit_draws_.contains(type)) return true;
+            auto result=bit_draw(type,call);
+            if (result.empty()) return false;
+            bit_draws_.emplace(type,std::move(result));
+            random_classes_.insert(type);
+            return true;
         }
         if (graph_draws_.contains(type)) return true;
         if (graph_block(ref1(call,"With")) || needs_graph(type)) {
@@ -1919,6 +2062,8 @@
         }
         if (auto site=mode_users_.find(c);site!=mode_users_.end())
             draw=mode_draw(c,site->second,code);
+        else if (auto bits=bit_draws_.find(c);bits!=bit_draws_.end())
+            draw=bits->second;
         else if (auto graph=graph_draws_.find(c);graph!=graph_draws_.end())
             draw=graph->second;
         else if (auto it = random_domains_.find(c); it != random_domains_.end())

@@ -1,4 +1,4 @@
-"""Observe generated stop guards in separate builds of v5.050 Python drivers.
+"""Observe generated failure guards in separate builds of v5.050 Python drivers.
 
 Run from test_regress with output outside the campaign. This diagnostic
 does not modify the model or confer any driver or qualification credit.
@@ -16,20 +16,24 @@ from velosim_results import classify, digest
 def guards(header):
     """Locate simple enclosing if statements in the emitter's brace style.
 
-    A line hit is evidence of execution, not of a correct predicate. Ignore
-    unrecognized shapes and retain unmatched stop sites in the result.
+    Line hits measure execution only. Retain unmatched failure sites and
+    ignore unrecognized shapes.
     """
     active = []
     sites = []
     pending = None
     for n, line in enumerate(header.splitlines(), 1):
         indent = len(line) - len(line.lstrip())
-        stop = "Verilog $stop" in line and "sv_print(" in line
+        # Some drivers report bad values with a display and still finish.
+        # Count the enclosing condition separately from the fatal draw check.
+        failure = "sv_print(" in line and (
+            "Verilog $stop" in line or "Verilog $fatal" in line or
+            'FmtArg::str("FAIL:' in line)
         # The emitter gives the generated lambda its own indentation.
         # Only its opening line counts calls. Never count the outer method
         # guard or an internal range check in its place.
         if pending is not None:
-            if stop:
+            if failure:
                 sites.append((n, None))
             # Inline candidate and offset lambdas open and close on the
             # same line. Their invocation can be followed by a bounds check.
@@ -56,7 +60,7 @@ def guards(header):
             continue
         if re.fullmatch(r"\s*if \(.*\) \{", line):
             active.append((indent, n))
-        if stop:
+        if failure:
             sites.append((n, active[-1][1] if active else None))
     return sites
 

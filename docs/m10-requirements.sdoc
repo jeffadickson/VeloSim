@@ -2485,3 +2485,19 @@ TITLE: Class built-in probes and static method dispatch
 STATEMENT: >>>
 Class, real and string probes for an implicit random built-in shall agree with call emission and respect resolved user declarations. Read the declaration links produced by VFE-M10-INTERVAL-040 for module-local and imported static accesses. Trace cpp_codegen.cpp to tests/native/csharp_methods.sv through compiler_csharp_packed and verification/m10/csharp-methods.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-197
+STATUS: Draft
+TITLE: Bounded candidate selection for bit predicates
+STATEMENT: >>>
+For supported C# two-state unsigned bit fields with at most 16 total dense bits or a mandatory single-field one-hot domain of up to 64 bits, consider every legal rank and sample uniformly over satisfying assignments consistent with frozen values. Recheck the candidate and preserve all fields if no solution exists. Reject unsupported scopes, calls and excessive dense domains. Trace cpp_codegen_random.inc to tests/native/csharp_bits.sv and csharp_bitlimit.sv through compiler_csharp_packed and verification/m10/csharp-bits.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-197-GUARDS
+STATUS: Draft
+TITLE: Detect explicit failure guards during diagnostic replay
+STATEMENT: >>>
+The replay observer shall identify generated fatal task reports and FAIL-prefixed displays in addition to stop reports, retain unknown guard associations and reject unrelated strings. Trace velosim_reach.py to test_failure_guards in velosim_contracts.py and the QUAL-197 sysfunc replay in csharp-bits.json.
+<<<

@@ -389,6 +389,16 @@ class Reachability(unittest.TestCase):
                               gap + "}", gap + marker, "}", marker])
             self.assertEqual(guards(text), [(3, 2), (5, 1), (7, None)])
 
+    def test_failure_guards(self):
+        """Fatal calls and explicit failure displays can guard separate checks."""
+        from velosim_reach import guards
+        for marker in ("%%Fatal: test:3: Verilog $fatal", "FAIL: mismatch"):
+            emit = 'vsim_rt::sv_print(true, \'d\', {vsim_rt::FmtArg::str("' + marker + '")});'
+            self.assertEqual(guards("if (bad) {\n  " + emit + "\n}"), [(2, 1)])
+            self.assertEqual(guards(emit), [(1, None)])
+        self.assertEqual(guards('vsim_rt::sv_print("Expected FAIL: text");'), [])
+        self.assertEqual(guards('auto label = "Verilog $fatal";'), [])
+
     def test_multiline_draw(self):
         """A call per element can execute more often than its outer branch."""
         from velosim_reach import guards
