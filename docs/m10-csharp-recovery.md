@@ -1,4 +1,4 @@
-# C# randomization recovery through QUAL-241
+# C# randomization recovery through QUAL-242
 
 Of the 117 drivers failing at QUAL-178, **110 now pass and 7 still fail**. All 48 baseline drivers currently report success. Two of their historical passes were false positives through QUAL-239. See the correction below. A separate regression in QUAL-209 was restored in QUAL-210. Of the 158 passing contracts, 154 executed simulations, 1 requested native compilation only (t_srandom_class_dep), 2 requested lint only (t_std_randomize_mod, t_std_randomize_no_args) and 1 required a compile error (t_constraint_array_limit). Supplemental checks do not add pass credit. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
 
@@ -68,10 +68,11 @@ Of the 117 drivers failing at QUAL-178, **110 now pass and 7 still fail**. All 4
 | 239 | Keyed scalar class identifiers and protected conflict warnings | 158 | 1 | 0 |
 | 240 | Wildcard state and two corrected real-valued checks | 158 | 0 | 0 |
 | 241 | Ragged dynamic sizes and signed state bounds | 158 | 0 | 0 |
+| 242 | Recursive receiver transactions and nested signed state | 158 | 0 | 0 |
 
 ## Cross-check
 
-Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-241 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and the expected statuses. Positive phases require zero. For a negative compile require exit 1, no signal, an upstream pass, a matching diagnostic and golden file, and no emitted graph or executable. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Track each regression separately. Native compilation alone requires elaboration, generation and a successful build. The scan covered 10560 driver records with one transient loss. The restored t_randomize is included among gains, never counted as a new recovery from the original 117. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
+Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-242 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and the expected statuses. Positive phases require zero. For a negative compile require exit 1, no signal, an upstream pass, a matching diagnostic and golden file, and no emitted graph or executable. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Track each regression separately. Native compilation alone requires elaboration, generation and a successful build. The scan covered 10725 driver records with one transient loss. The restored t_randomize is included among gains, never counted as a new recovery from the original 117. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
 
 ## Interpretation
 
@@ -86,3 +87,7 @@ The table tracks raw driver statuses. Two baseline passes were false positives t
 ## Selected row sizes and typed map checks
 
 At QUAL-241 the exact t_randomize_method_types_unsup source returned success from both calls under separate observation. Its driver still requests the Verilator-specific negative golden. In t_randomize_complex_associative_arrays four independent mutations triggered the expected four guards. A separate check covered all 281 feasible tuples for t_constraint_global_nested, whose source only checks the randomize return. [Evidence and replay](m10-qualification.md#qual-241--ragged-dynamic-sizes-and-live-signed-state) give the test scope.
+
+## Recursive and nested receiver tests
+
+QUAL-242 covers 32,768 graph and activation combinations and 6,144 register checks. Two injected register failures escaped the original startup checks and were caught independently. Both unmodified models passed. See [scope and limitations](m10-qualification.md#qual-242--live-recursive-receivers-and-nested-signed-bounds).
