@@ -3508,10 +3508,18 @@ protected:
             std::unordered_set<Sig*> seen;
             for (auto* ref:cursors) {
                 auto* sig=ref && ref->object_type()==OT::RefObj ? resolve_ref(ref).sig:nullptr;
-                if (!sig || sig->vkind!=2 || !sig->local || !seen.insert(sig).second) {
+                // A module process keeps its loop variables on the model.
+                // Only allow those slots when the call and declaration
+                // belong to the same loop. A shadowed module name cannot
+                // substitute for the lexical cursor.
+                auto* loop=call->parent ? call->parent->parent : nullptr;
+                bool cursor=loop && loop->object_type()==OT::ForStmt && sig && sig->node &&
+                    sig->node==ref1(ref,"Actual_group") && sig->node->parent==loop;
+                if (!sig || sig->vkind!=2 || (!sig->local && !cursor) || !seen.insert(sig).second) {
                     unsupported(call,"expected distinct local string cursors");
                     return "0ULL";
                 }
+                if (!sig->local) note_write(sig->id);
                 const auto name=rd_raw(sig);
                 key+="+"+name+"+char(0)";
                 assign+="_end=_it->first.find(char(0),_start); "+name+

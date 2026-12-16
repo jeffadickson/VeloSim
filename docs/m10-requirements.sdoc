@@ -3093,3 +3093,11 @@ TITLE: Runtime rows under fixed and typed indices
 STATEMENT: >>>
 Reads of absent keyed queues shall preserve cardinality. Mutations shall affect the selected row. Preserve initial pattern lengths including singleton and empty rows. Trace tests/native/csharp_rowshapes.sv and verification/m10/csharp-row-shapes.json. See VFE-M10-INTERVAL-110.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-271
+STATUS: Draft
+TITLE: Module string tuples and selected-row iteration
+STATEMENT: >>>
+A process cursor stored in the model must belong to the same loop as its traversal call. Preserve shadowed names, ordering, writes and selected row counts. Trace gen_assoc_step, tests/native/csharp_tuplemap.sv and verification/m10/csharp-tuple-foreach.json. See VFE-M10-INTERVAL-111.
+<<<
