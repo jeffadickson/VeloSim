@@ -2443,7 +2443,7 @@ UID: VSIM-M10-QUAL-191
 STATUS: Draft
 TITLE: Ordered enum constraints and finite cyclic draws
 STATEMENT: >>>
-For the supported two-state independent scalar randc domains of up to 65536 legal values, draw permutations of all legal distinct values. Consume a candidate only after verification. Respect enum declaration identity and retain wide enum labels without truncation. Reject larger domains, cyclic inline restrictions and state restoration that cannot preserve the permutation. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc with field_mode in cpp_codegen.cpp to csharp_cyclic.sv, csharp_badcycle.sv, csharp_dynamiccycle.sv and verification/m10/csharp-cyclic.json.
+For the supported two-state independent scalar randc domains of up to 65536 legal values, draw permutations of all legal distinct values. Consume a candidate only after verification. Respect enum declaration identity and retain wide enum labels without truncation. Reject larger domains except the full unsigned bit domains specified in VSIM-M10-QUAL-222, cyclic inline restrictions and state restoration that cannot preserve the permutation. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc with field_mode in cpp_codegen.cpp to csharp_cyclic.sv, csharp_badcycle.sv, csharp_dynamiccycle.sv and verification/m10/csharp-cyclic.json.
 <<<
 
 [REQUIREMENT]
@@ -2692,4 +2692,12 @@ STATUS: Draft
 TITLE: Verify predecessor recurrences and interface dispatch
 STATEMENT: >>>
 On the C# two-state path use the element type default for out-of-bounds reads in unguarded predecessor equalities over fixed int and bit arrays. Verify frozen state and preserve staged child values on failure. For interface classes verify inherited signatures, base constructor arguments and shared object identity across ancestor handles. Trace INTERVAL-064, cpp_codegen_sequence_random.inc, cpp_codegen_random.inc and cpp_codegen.cpp to csharp_previous.sv, csharp_badprevious.sv, csharp_contractclass.sv, csharp_badcontractclass.sv and verification/m10/csharp-previous.json.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-222
+STATUS: Draft
+TITLE: Draw wide cyclic words and solve reductions with frozen fields
+STATEMENT: >>>
+Extend QUAL-191 to full unsigned randc bit domains through 32 bits without allocating a word per legal value. Preserve the verified-commit rule and reject oversized restricted domains. Solve simultaneous AND, OR and XOR reduction equalities over a common packed random word, including disabled fields. Reject unsatisfiable pins before committing. Trace INTERVAL-065, cpp_codegen_random.inc and cpp_codegen_scalar_relations.inc to csharp_widecycle.sv, csharp_badcycle.sv, csharp_largecycle.sv, csharp_reductions.sv, csharp_badfold.sv and verification/m10/csharp-reductions.json.
 <<<

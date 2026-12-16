@@ -1566,29 +1566,56 @@
                     // finished. Do not consume a value until all checks pass.
                     int64_t count=0;
                     for (const auto& [lo,hi]:allowed) count+=hi-lo+1;
-                    if (count>65536) {
-                        unsupported(domains.invocation,"RAND_CYCLE_SIZE: at most 65536 legal values per cyclic field");
-                        return {};
-                    }
                     const auto bag="_cycle_"+f->cpp;
-                    std::string keep;
-                    if (auto at=domains.cycle_floor.find(f);at!=domains.cycle_floor.end()) {
-                        const auto floor=at->second->cpp, prior="_cycle_floor_"+f->cpp;
-                        check+="      if (!"+enabled+" && "+f->cpp+"<"+floor+") return false;\n";
-                        sample+="      if ("+enabled+" && "+prior+"!="+floor+") { "+bag+".clear(); "+
-                            prior+"="+floor+"; }\n";
-                        keep="if (i>="+floor+") ";
-                        verify+="      if ("+temp+"<"+floor+") return false;\n";
+                    if (count>65536) {
+                        // Full unsigned bit domains admit a constant-space
+                        // permutation. Translation, right xor-shift and
+                        // multiplication by an odd number are bijections
+                        // modulo 2^w. Each round has fresh per-cycle keys.
+                        if (f->w<17 || f->w>32 || f->sgn || f->node->object_type()!=OT::BitVar ||
+                            domains.cycle_floor.contains(f) || count!=(int64_t{1}<<f->w) ||
+                            allowed.size()!=1 || allowed.front().first!=0) {
+                            unsupported(domains.invocation,"RAND_CYCLE_SIZE: large cycle needs a full unsigned bit domain through 32 bits");
+                            return {};
+                        }
+                        const auto mask=lit(maskv(f->w));
+                        // Slot zero is the cursor. A nonempty vector lasts
+                        // until the last candidate commits or a rule changes.
+                        sample+="      const int64_t "+temp+" = !"+enabled+" ? "+old+" : [&]() -> int64_t {\n"
+                                "        auto& _bag="+bag+";\n"
+                                "        if (_bag.empty()) {\n"
+                                "          _bag.resize(10);\n"
+                                "          for (unsigned i=1;i<10;++i) _bag[i]=_rng() & "+mask+";\n"
+                                "        }\n"
+                                "        uint64_t x=_bag[0];\n"
+                                "        for (unsigned i=1;i<9;i+=2) {\n"
+                                "          x=(x+_bag[i]) & "+mask+";\n"
+                                "          x^=x>>"+std::to_string(f->w/2)+";\n"
+                                "          x=(x*(_bag[i+1]|1ULL)) & "+mask+";\n"
+                                "        }\n"
+                                "        return x^_bag[9];\n"
+                                "      }();\n";
+                        commit+="      if ("+enabled+" && ++"+bag+"[0]=="+std::to_string(count)+"LL) "+bag+".clear();\n";
+                    } else {
+                        std::string keep;
+                        if (auto at=domains.cycle_floor.find(f);at!=domains.cycle_floor.end()) {
+                            const auto floor=at->second->cpp, prior="_cycle_floor_"+f->cpp;
+                            check+="      if (!"+enabled+" && "+f->cpp+"<"+floor+") return false;\n";
+                            sample+="      if ("+enabled+" && "+prior+"!="+floor+") { "+bag+".clear(); "+
+                                prior+"="+floor+"; }\n";
+                            keep="if (i>="+floor+") ";
+                            verify+="      if ("+temp+"<"+floor+") return false;\n";
+                        }
+                        sample+="      if ("+enabled+" && "+bag+".empty()) {\n"
+                                "        "+bag+".reserve("+std::to_string(count)+");\n";
+                        for (const auto& [lo,hi]:allowed)
+                            sample+="        for (int64_t i="+std::to_string(lo)+"LL; i<="+std::to_string(hi)+
+                                    "LL; ++i) "+keep+bag+".push_back(i);\n";
+                        if (!keep.empty()) sample+="        if ("+bag+".empty()) return false;\n";
+                        sample+="        std::shuffle("+bag+".begin(), "+bag+".end(), _rng);\n      }\n"
+                                "      const int64_t "+temp+" = "+enabled+" ? "+bag+".back() : "+old+";\n";
+                        commit+="      if ("+enabled+") "+bag+".pop_back();\n";
                     }
-                    sample+="      if ("+enabled+" && "+bag+".empty()) {\n"
-                            "        "+bag+".reserve("+std::to_string(count)+");\n";
-                    for (const auto& [lo,hi]:allowed)
-                        sample+="        for (int64_t i="+std::to_string(lo)+"LL; i<="+std::to_string(hi)+
-                                "LL; ++i) "+keep+bag+".push_back(i);\n";
-                    if (!keep.empty()) sample+="        if ("+bag+".empty()) return false;\n";
-                    sample+="        std::shuffle("+bag+".begin(), "+bag+".end(), _rng);\n      }\n"
-                            "      const int64_t "+temp+" = "+enabled+" ? "+bag+".back() : "+old+";\n";
-                    commit+="      if ("+enabled+") "+bag+".pop_back();\n";
                 } else if (domains.function_bounds.contains(f)) {
                     if (!function_sample(f,domains,allowed,conditional_sample,verify)) {
                         unsupported(domains.invocation,"RAND_FUNCTION_CALL: expected matching scalar types and acyclic inputs");
@@ -1833,6 +1860,7 @@
             }
             if (scalar_draws_.contains(type)) return true;
             auto result=relation==ScalarRelation::guarded ? guarded_draw(type,call) :
+                        relation==ScalarRelation::reduction ? reduction_draw(type,call) :
                         relation==ScalarRelation::queues ? queue_bounds_draw(type,call) :
                         relation==ScalarRelation::members ? member_draw(type,call) :
                         relation==ScalarRelation::chain ? chain_draw(type,call) :

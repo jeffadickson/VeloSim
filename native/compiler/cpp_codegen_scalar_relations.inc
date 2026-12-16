@@ -1,12 +1,13 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift };
+    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift, reduction };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* f:type->fields)
             for (auto* tag:lst(f->node,"Attributes"))
                 if (tag->name()=="vfe.scalar_layout.1") return ScalarRelation::members;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
+                if (tag->name()=="vfe.reduction_pin.1") return ScalarRelation::reduction;
                 if (tag->name()=="vfe.shift_limit.1") return ScalarRelation::shift;
                 if (tag->name()=="vfe.queue_bounds.1") return ScalarRelation::queues;
                 if (tag->name()=="vfe.solve_chain.1") return ScalarRelation::chain;
@@ -15,6 +16,89 @@
                 if (tag->name()=="vfe.bounded_power.1") return ScalarRelation::power;
             }
         return ScalarRelation::none;
+    }
+
+    // A single packed source determines all reduction outputs. Frozen
+    // outputs constrain the source popcount, even if the source is frozen.
+    std::string reduction_draw(Cls* type,Node* call) {
+        auto reject=[&](const char* why)->std::string {
+            unsupported(call,std::string("RAND_REDUCTION: ")+why);
+            return {};
+        };
+        bool marked=false;
+        for (auto* a:lst(type->node,"Attributes"))
+            if (a->name()=="vfe.random_fields" && a->get_field_string("VpiValue")=="1") marked=true;
+        if (!marked || type->base || !type->arr_fields.empty() ||
+            type->fields.size()!=lst(type->node,"Variables").size())
+            return reject("expected complete scalar class");
+        auto field=[&](Node* n)->Sig* {
+            if (!n || n->object_type()!=OT::RefObj) return nullptr;
+            auto* f=type->find_field(n->name());
+            if (!f || !f->node || f->node->object_type()!=OT::BitVar || ref1(n,"Actual_group")!=f->node ||
+                !f->w || f->sgn || f->vkind || f->static_prop || f->node->get_field_bool("VpiSigned") ||
+                !f->node->get_field_bool("VpiAutomatic") || !f->node->get_field_bool("VpiIsRandomized") ||
+                f->node->get_field_int("VpiRandType")!=2 || f->node->get_field_bool("VpiConstantVariable"))
+                return nullptr;
+            return f;
+        };
+        Sig* source=nullptr;
+        std::unordered_set<Sig*> outputs;
+        std::string pins,commit;
+        for (auto* rule:lst(type->node,"Constraints")) {
+            auto tags=lst(rule,"Attributes"),items=lst(rule,"Constraint_items");
+            if (tags.size()!=1 || tags[0]->name()!="vfe.reduction_pin.1" ||
+                !rule->get_field_bool("VpiIsConstraintEnabled") || rule->get_field_int("VpiAllocScheme")!=2 ||
+                items.size()!=1 || items[0]->object_type()!=OT::Operation ||
+                items[0]->get_field_int("VpiOpType")!=V::VpiEqOp)
+                return reject("expected enabled instance reduction equalities");
+            auto eq=lst(items[0],"Operands");
+            if (eq.size()!=2 || eq[1]->object_type()!=OT::Operation || lst(eq[1],"Operands").size()!=1)
+                return reject("expected unary reduction");
+            auto* out=field(eq[0]);
+            auto* in=field(lst(eq[1],"Operands")[0]);
+            if (!in || !out || in==out || out->w!=1 || (source && source!=in) || !outputs.insert(out).second)
+                return reject("expected distinct one-bit outputs and one common unsigned rand bit source");
+            source=in;
+            std::string pin,result;
+            switch (eq[1]->get_field_int("VpiOpType")) {
+            case V::VpiUnaryAndOp: pin="_all"; result="_ones==_width"; break;
+            case V::VpiUnaryOrOp:  pin="_any"; result="_ones!=0"; break;
+            case V::VpiUnaryXorOp: pin="_odd"; result="_ones&1"; break;
+            default: return reject("unsupported reduction operator");
+            }
+            pins+="      if (!_rand_enabled_"+out->cpp+") {\n"
+                  "        if ("+pin+">=0 && "+pin+"!="+out->cpp+") return false;\n"
+                  "        "+pin+"="+out->cpp+";\n      }\n";
+            commit+="      if (_rand_enabled_"+out->cpp+") "+out->cpp+"=("+result+");\n";
+        }
+        if (!source || outputs.size()+1!=type->fields.size()) return reject("additional fields");
+        const auto x=source->cpp;
+        const bool wide=source->w>64;
+        const std::string ones=wide ? "_v.popcnt()" : "std::popcount(uint64_t(_v))";
+        const auto fill=wide ? std::string("for (auto& _word:_v.w) _word=_bits(); _v.norm();") :
+                               "_v=_bits() & "+lit(maskv(source->w))+";";
+        // Count feasible weights first. For a free source every parity class
+        // is uniform after toggling bit zero. Only the two endpoints can be
+        // excluded thereafter, so acceptance is at least 1/2 if feasible.
+        return "      constexpr unsigned _width="+std::to_string(source->w)+";\n"
+               "      int _all=-1,_any=-1,_odd=-1;\n"+pins+
+               "      auto _accept=[&](unsigned n) {\n"
+               "        return (_all<0 || _all==(n==_width)) && (_any<0 || _any==(n!=0)) &&\n"
+               "               (_odd<0 || unsigned(_odd)==(n&1));\n      };\n"
+               "      auto _v="+x+";\n"
+               "      if (_rand_enabled_"+x+") {\n"
+               "        unsigned _n=0;\n"
+               "        while (_n<=_width && !_accept(_n)) ++_n;\n"
+               "        if (_n>_width) return false;\n"
+               "        auto _bits=[&]() -> uint64_t { return _all==1 ? ~0ULL : _any==0 ? 0ULL : _rng(); };\n"
+               "        do {\n"
+               "          "+fill+"\n"
+               "          if (_odd>=0 && ("+ones+" & 1)!=unsigned(_odd)) "+
+                          (wide ? "_v.w[0]" : "_v")+"^=1;\n"
+               "        } while (!_accept("+ones+"));\n      }\n"
+               "      const unsigned _ones="+ones+";\n"
+               "      if (!_accept(_ones)) return false;\n"
+               "      if (_rand_enabled_"+x+") "+x+"=_v;\n"+commit+"      return true;\n";
     }
 
     // A validated shift limit describes all values in [0, 2^size).
