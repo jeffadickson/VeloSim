@@ -729,6 +729,36 @@ protected:
             return "static_cast<" + stype(a->ew) + ">(" +
                    fit(gen(n, width, sw.s), width, false, a->ew) + ")";
         }
+        // A whole sequence and a row are both values. Use the native
+        // container copy only for identical element and axis layouts.
+        if (n && n->object_type()==OT::RefObj) {
+            if (auto* src=resolve_arr_expr(n)) {
+                bool matches=src->ew==a->ew && src->esgn==a->esgn && !src->elem_cls &&
+                    !src->elem_is_str && !src->elem_is_real && !src->queue_limit &&
+                    (src->akind==1 || src->akind==2);
+                if (src->axes.empty()) {
+                    matches=matches && level+1==a->axes.size() &&
+                        a->axes[level].kind==(src->akind==1 ? V::VpiDynamicArray : V::VpiQueueArray);
+                } else matches=matches && sequence_type(src,0)==sequence_type(a,level);
+                if (!matches) {
+                    unsupported(n,"incompatible nested sequence copy");
+                    return "{}";
+                }
+                if (cur_rw_) cur_rw_->reads.insert(src->id);
+                return arr_expr_cpp(n);
+            }
+        }
+        if (n && n->object_type()==OT::Operation && n->get_field_int("VpiOpType")==V::VpiMultiConcatOp &&
+            lst(n,"Attributes").size()==1 && lst(n,"Attributes").front()->name()=="vfe.pattern.repeat_one") {
+            auto ops=lst(n,"Operands");
+            if (level==0 && ops.size()==2 && (a->akind==1 || a->akind==2)) {
+                auto count=parse_const(ops[0]);
+                if (count.ok && count.v()>1 && count.v()<=2147483647)
+                    return sequence_type(a,level)+"("+std::to_string(count.v())+", "+sequence_value(a,ops[1],level+1)+")";
+            }
+            unsupported(n,"invalid repeated row");
+            return "{}";
+        }
         if (n && n->object_type()==OT::FuncCall && n->name()=="__empty_queue__" &&
             a->axes[level].kind!=V::VpiStaticArray) return sequence_type(a,level)+"{}";
         if (n && n->object_type()==OT::FuncCall && n->name()=="__new_array__" &&
@@ -751,8 +781,9 @@ protected:
         }
         std::string value = sequence_type(a, level) + "{";
         for (Node* item : items) {
-            if (resolve_arr_expr(item)) {
-                unsupported(item,"nested sequence splice or copy");
+            if (resolve_arr_expr(item) && (level+1==a->axes.size() ||
+                n->get_field_int("VpiOpType")!=V::VpiAssignmentPatternOp)) {
+                unsupported(item,"nested sequence splice");
                 return "{}";
             }
             value += sequence_value(a, item, level + 1) + ", ";
@@ -996,8 +1027,8 @@ protected:
             Node* leaf = elems[0];
             if (leaf->object_type() == OT::ArrayVar) {
                 const bool queue_rows = ((atype==V::VpiStaticArray || atype==V::VpiAssocArray) &&
-                    leaf->get_field_int("VpiArrayType")==V::VpiQueueArray) ||
-                    (atype==V::VpiStaticArray && leaf->get_field_int("VpiArrayType")==V::VpiDynamicArray) ||
+                    (leaf->get_field_int("VpiArrayType")==V::VpiQueueArray ||
+                     leaf->get_field_int("VpiArrayType")==V::VpiDynamicArray)) ||
                     (atype==V::VpiAssocArray && !a->record_owner.empty() && leaf->get_field_int("VpiArrayType")==V::VpiStaticArray);
                 if (queue_rows) {
                     any_container_ = true;
@@ -3730,6 +3761,16 @@ protected:
             const auto access = bind_row(a,pfx);
             if (mname=="size" && args.empty() && a->axes[1].kind!=V::VpiStaticArray)
                 return "[&]() -> uint64_t { auto* _row="+access.pointer(false)+"; return _row ? _row->size() : 0; }()";
+            if (mname=="delete" && args.empty() && a->axes[1].kind!=V::VpiStaticArray) {
+                if (cur_rw_) cur_rw_->writes.insert(a->id);
+                return "[&]() -> uint64_t { if (auto* _row="+access.pointer(false)+") _row->clear(); return 0; }()";
+            }
+            if (mname=="sum" && args.empty()) {
+                // Unsigned wrap followed by truncation implements modular
+                // addition even for signed elements and negative sums.
+                return "[&]() -> uint64_t { auto* _row="+access.pointer(false)+
+                    "; return _row ? "+and_mask("vsim_seq_sum(*_row)",a->ew)+" : 0; }()";
+            }
             const bool push = mname=="push_back" || mname=="push_front";
             const bool pop = mname=="pop_back" || mname=="pop_front";
             if (!a->bounded_queue && a->axes[1].kind==V::VpiQueueArray &&
@@ -3754,6 +3795,10 @@ protected:
                 (mname=="push_front" || mname=="push_back") && args.size()==1 && !ref1(n,"With")) {
                 if (cur_rw_) cur_rw_->writes.insert(a->id);
                 return "("+ac+"."+mname+"("+sequence_value(a,args[0],1)+"), 0ULL)";
+            }
+            if (!a->axes.empty() && a->akind!=0 && mname=="delete" && args.empty() && !ref1(n,"With")) {
+                if (cur_rw_) cur_rw_->writes.insert(a->id);
+                return "("+ac+".clear(), 0ULL)";
             }
             if (!a->axes.empty() && mname != "size" &&
                 !(a->akind==3 && (mname=="exists" || mname=="num"))) {
@@ -3984,6 +4029,11 @@ protected:
                 if (Cls* pc = infer_cls(pfx)) {
                     if (Fn* m = pc->find_method(n->name())) return {m->rw, m->rsgn};
                 }
+                // The reduction result has the element type, even when
+                // its receiver is a selected row of a nested container.
+                if (auto* rows=sequence_row(pfx); rows && !ref1(n,"With") &&
+                    (n->name()=="sum" || n->name()=="pop_front" || n->name()=="pop_back"))
+                    return {rows->ew,rows->esgn};
                 if (Arr* a = resolve_arr_expr(pfx)) {
                     std::string m = n->name();
                     if (a->akind == 3 && (m == "first" || m == "last" || m == "next" || m == "prev"))
