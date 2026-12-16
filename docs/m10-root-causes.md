@@ -1411,3 +1411,7 @@ A required parameter could not defer layout. The simulator materialized every cy
 ### QUAL-223 | Virtual child draws and nested enum fields
 
 The field-mode path tried to solve all siblings as scalar intervals. Empty bases prevented object graph preparation. A base-typed slot was rejected regardless of its actual value. Unqualified structures containing sparse enums lacked a validated leaf layout.
+
+### QUAL-224 | Implication gates and independent weighted tables
+
+Scalar implication chains and foreach gates fixed by other constraints were rejected. The original sampler allowed a single table without hard bounds. Positional array initializers and collection-valued list entries were missing.

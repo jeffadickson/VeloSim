@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-224 | C# only
+
+Pair f87778f and 550de66. Fresh cs325full 144/165 in 454 s, 21 failures, 2 gains, zero losses. See verification/m10/csharp-distributions.json. Of those, 141 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 36/36 guards. Follow QUAL-168, QUAL-177/178 and QUAL-224. Next Qualify randsequence tail calls and whole-sequence break separately from production return. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-223 | C# only
 
 Pair 5c8d43d and 959c485. Fresh cs324full 142/165 in 461 s, 23 failures, 2 gains, zero losses. See verification/m10/csharp-dispatch.json. Of those, 139 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 38/38 guards. Follow QUAL-168, QUAL-177/178 and QUAL-223. Next Qualify guarded scalar and foreach distribution tables and independent hard bounds. Full 2,238 gate outstanding. No other frontend campaigns.

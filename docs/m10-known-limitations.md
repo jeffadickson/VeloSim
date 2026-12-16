@@ -974,3 +974,7 @@ One decimal int or implicit class parameter. Full unsigned bit cycles from 17 th
 ### QUAL-223 | Virtual child draws and nested enum fields
 
 Only independently staged single-child chains and signed int joint graphs with empty ancestors. Unsupported sibling and direct recursive declarations retain diagnostics. Finite chains use the process stack. Whole integral structures require a complete unqualified layout, no constraints and enum leaves through 32 bits. No four-state claim.
+
+### QUAL-224 | Implication gates and independent weighted tables
+
+Requires hard singleton bit guards for implication trees. No general solution for correlated guards. Partially clipped shared-mass ranges remain unsupported. Bundles require independent signed int targets. Two-state results only.

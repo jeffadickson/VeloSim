@@ -1367,3 +1367,7 @@ Specialize the value parameter before resolving method and field types. Use a 32
 ### QUAL-223 | Virtual child draws and nested enum fields
 
 Choose a solver for each dynamic descendant. Validate all reachable layouts, support a storage-free base and track live identity across a derived-to-base edge before recursive draws. For plain structures recurse over declared member widths and sample enum label sets separately.
+
+### QUAL-224 | Implication gates and independent weighted tables
+
+Resolve all singleton gates after hard domains are known. Intersect per-value weighted bins with legal intervals before sampling. Preserve positional initializer order and use the original live collection as a list of tickets. Stage independent draws before committing the bundle.
