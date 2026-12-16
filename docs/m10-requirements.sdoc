@@ -2933,3 +2933,11 @@ TITLE: Observe distinct sibling arrays with dynamic caller subscripts
 STATEMENT: >>>
 In the C# two-state path each read of a fixed child array through one or more module instances shall observe the selected instance and caller indices. Check every cell after initialization. Trace VFE-M10-INTERVAL-091 to csharp_hierarray.sv, compiler_csharp_packed and verification/m10/csharp-hierarchical-arrays.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-251
+STATUS: Draft
+TITLE: Verify enum values at every initialized array position
+STATEMENT: >>>
+The two-state C# route shall execute a directed check of every cell in a mixed-direction positional initialization using explicit and implicit enumerators. Require the original t_param_array driver to execute separately. Trace VFE-M10-INTERVAL-092 to csharp_labels.sv, csharp_packed.cmake and verification/m10/csharp-enum-initializers.json.
+<<<

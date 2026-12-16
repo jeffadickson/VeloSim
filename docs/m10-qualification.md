@@ -3748,3 +3748,7 @@ See verification/m10/csharp-inventory-b.json and csharp-inventory-b.tsv. The mat
 ## QUAL-250 | Hierarchical arrays
 
 The reader previously failed on left_bank.mem and right_bank.inner.mem. After INTERVAL-091 both arrays are resolved in the graph. Slang accepted csharp_hierarray.sv. Verilator 5.050 and the C# route printed HIER_ARRAY_OK. The emitted model passed Clang 19 ASan and UBSan with Vt.h coverage of 88.89% lines and 63.64% branches. Twelve selected CMake packed probes passed. cs352hier accepted 29 of 32 original simulator drivers in 68 seconds, five more than cs351interfaces on the same IDs. The remaining cases need nested interface member forwarding, cross-module selection of an interface array, and a standalone adapter contract. See verification/m10/csharp-hierarchical-arrays.json. The twelve early-finish risks in the generic group remain.
+
+## QUAL-251 | Enum initializer recovery
+
+The original t_param_array driver checks only one pinout_static_const cell. The separate csharp_labels.sv probe checks six. Slang accepted the probe. Verilator 5.050 and the C# route printed LABELS_OK. Clang 19 ASan and UBSan passed on the generated model with 49.45% lines and 38.64% branches in Vt.h. All thirteen selected packed probes passed. In cs353enum the 19 original drivers had four simulated successes, 14 failures and the existing skip. The previous simulation loss t_param_array recovered. The earlier compile-only acceptance of t_param_array9 is still unverified and remains a failure. See verification/m10/csharp-enum-initializers.json.
