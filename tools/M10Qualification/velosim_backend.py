@@ -195,6 +195,14 @@ def install(namespace):
                 flags.append("--timing")
             if not any("TEST_DUMPFILE=" in arg for arg in flags):
                 flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
+            # Check driver options before allocating the next build. Repeating
+            # an invalid request must not collide with an abandoned directory.
+            # CONSTRAINTIGN is Verilator-specific. Keep every unsupported
+            # predicate fatal in C# and record this policy on the event.
+            if csharp and any(option not in ("--binary", "--timing", "--assert", "-fno-inline",
+                                             "--fno-inline", "-Wno-CONSTRAINTIGN") for option in options):
+                self.unsupported("C# standalone driver contract")
+                return
             out = Path(self.obj_dir, f"build{len(self.events)}")
             out.mkdir()  # Refuse stale artifacts, including after a failed compile.
             runtime = []
@@ -213,7 +221,6 @@ def install(namespace):
 
                 if (flags[:2] != ["-f", "input.vc"] or
                         digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00" or
-                        any(option not in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline") for option in options) or
                         p.get("expect_filename") or not self.name):
                     self.unsupported("C# standalone driver contract")
                     return
@@ -239,6 +246,8 @@ def install(namespace):
                 source = os.fspath(p["top_filename"])
                 args.append(managed(source) if os.path.isabs(source) else source)
                 self.step("elaborate", 300, args, str(out / "elaborate.log"))
+                if "-Wno-CONSTRAINTIGN" in options:
+                    self.events[-1]["constraint_policy"] = "reject-unsupported"
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
                 if no_inline:

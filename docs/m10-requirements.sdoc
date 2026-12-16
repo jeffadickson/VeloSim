@@ -2589,3 +2589,11 @@ TITLE: Seeded reset of explicit unknown declarations
 STATEMENT: >>>
 For C# two-state compatibility initialization, explicit unbased X fills on logic through 64 bits shall honor reset modes zero, ones and seeded random. Keep known bits and bit variables independent of this stream. Preserve reproducibility and context independence for positive seeds. Reject invalid reset and seed arguments before simulation in both qualification hosts. Trace INTERVAL-051, cpp_codegen.cpp and velosim_verilated.hpp to csharp_resetx.sv, csharp_reset_oracle.cpp and verification/m10/csharp-resetx.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-209
+STATUS: Draft
+TITLE: Check virtual construction and external class behavior
+STATEMENT: >>>
+On the C# path reject construction of a virtual class, dispatch implemented constraints through a base handle, preserve class ownership of out-of-block methods and treat only an explicitly empty conjunction as vacuously true. Honor upstream warning preferences without weakening rejection of unsupported constraints. Keep compilation, lint and simulation results separate. Trace INTERVAL-052, cpp_codegen.cpp, cpp_codegen_random.inc and velosim_backend.py to csharp_pure.sv, csharp_badpure.sv, csharp_externals.sv, velosim_contracts.py and verification/m10/csharp-prototypes.json.
+<<<

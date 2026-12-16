@@ -2816,6 +2816,12 @@ protected:
             unsupported(n, "unresolved or incompatible constructor target");
             return "nullptr";
         }
+        // A virtual class may be a handle target or base, never the
+        // concrete type selected by a constructor.
+        if (type->node && type->node->get_field_bool("VpiVirtual")) {
+            unsupported(n,"CLASS_VIRTUAL_NEW: cannot construct virtual class "+type->node->name());
+            return "nullptr";
+        }
         const auto actuals = constructor_args(n, type, lst(n, "Tf_call_args"));
         return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_new(" + actuals + "); return _o; }()";
     }

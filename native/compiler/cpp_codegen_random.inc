@@ -550,6 +550,10 @@
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        // A source-declared empty conjunction is true. Never treat an
+        // untagged block or one with unrecognized children as empty.
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.empty_constraint.1")
+            return block->get_field_bool("VpiIsConstraintEnabled") && lst(block,"Constraint_items").empty();
         if (attrs.size()==1 && attrs.front()->name()=="vfe.unsigned_bounds.1")
             return !domains.ordered && unsigned_terms(block,scope,dynamic,domains,inputs);
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.unique_elements.1") {

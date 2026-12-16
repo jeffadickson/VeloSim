@@ -195,6 +195,21 @@ class Contracts(unittest.TestCase):
         for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
             self.assertIn(flag, native["argv"])
 
+    def test_csharp_constraint_diagnostic_policy(self):
+        """Upstream warning preferences must never disable semantic checks."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            t.compile(verilator_flags2=["-Wno-CONSTRAINTIGN"])
+            self.assertEqual([event["phase"] for event in t.events[-3:]], ["elaborate", "generate", "native"])
+            self.assertEqual(t.events[-3]["constraint_policy"], "reject-unsupported")
+            for event in t.events[-3:]:
+                self.assertNotIn("-Wno-CONSTRAINTIGN", event["argv"])
+            for wrong in ("-Wno-CONSTRAINTIGNX", "-Wno-CONSTRAINTIGN --unknown"):
+                with self.assertRaises(RuntimeError):
+                    t.compile(verilator_flags2=[wrong])
+
     def test_csharp_positive_lint(self):
         """Pinned positive lint checks the model without providing an executable."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
