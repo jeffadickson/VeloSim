@@ -1391,3 +1391,7 @@ e072979 and fc3d238. Fresh cs328full 148/165 in 483 s, 17 failures, 1 gains, zer
 ### QUAL-230 | Fixed-array reduction limit diagnostics
 
 b20261e and 108b80f. Fresh cs331full 151/165 in 514 s, 14 failures, 1 gains, zero losses. See verification/m10/csharp-reduction-limit.json. Of those, 147 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output.
+
+### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
+
+6691468 and 8681c85. Fresh cs332full 152/165 in 495 s, 13 failures, 1 gains, zero losses. See verification/m10/csharp-packed-sets.json. Of those, 148 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 5/5 guards.

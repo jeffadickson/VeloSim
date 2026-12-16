@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-231 | C# only
+
+Pair 6691468 and 8681c85. Fresh cs332full 152/165 in 495 s, 13 failures, 1 gains, zero losses. See verification/m10/csharp-packed-sets.json. Of those, 148 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 5/5 guards. Follow QUAL-168, QUAL-177/178 and QUAL-231. Next Bind mixed queue, dynamic and fixed dimensions with affine constraints and live per-row iteration bounds. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-230 | C# only
 
 Pair b20261e and 108b80f. Fresh cs331full 151/165 in 514 s, 14 failures, 1 gains, zero losses. See verification/m10/csharp-reduction-limit.json. Of those, 147 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Follow QUAL-168, QUAL-177/178 and QUAL-230. Next Investigate forward-declared class constraints and wide random fields, including t_randomize_method_constraints. Full 2,238 gate outstanding. No other frontend campaigns.

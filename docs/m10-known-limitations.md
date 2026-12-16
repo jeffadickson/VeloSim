@@ -1002,3 +1002,7 @@ Only direct two-state assignments from unseeded homogeneous $random concatenatio
 ### QUAL-230 | Fixed-array reduction limit diagnostics
 
 Only supported direct projected sequence folds on a fixed rank-one field. The CLI fails closed without implementing lint suppression or treating a rejected fold as a solvable constraint. Negative compilation is not simulation.
+
+### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
+
+Only same-target positive point unions and proven non-overflowing arithmetic on the packed-set path. Unsigned fields beyond 64 bits require an independent nonzero predicate. General wide inequalities, signed wide constraints and coupled models remain open.

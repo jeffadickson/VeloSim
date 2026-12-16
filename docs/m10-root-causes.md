@@ -1439,3 +1439,7 @@ An original driver inspected startup code that existed only inside the header. H
 ### QUAL-230 | Fixed-array reduction limit diagnostics
 
 Explicit maximum reduction extent was absent. The standalone adapter refused negative compilation contracts, then a preview failed byte comparison on Windows line endings.
+
+### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
+
+Rules were processed before later declarations. Correcting order alone still left four unsupported constraint blocks covering enum sets, disjoint alternatives, constant arithmetic, reduction and slice predicates. The scalar sampler could not represent nonzero 80-bit draws.

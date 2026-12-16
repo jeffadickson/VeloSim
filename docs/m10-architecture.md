@@ -1395,3 +1395,7 @@ Emit the executable untimed process body once as a compiled include on request. 
 ### QUAL-230 | Fixed-array reduction limit diagnostics
 
 Check resolved single-axis extents on supported projected folds. Keep the default API diagnostic, isolate CLI presentation and disable cache hits under the explicit policy. Use the actual upstream expected-failure oracle.
+
+### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
+
+Bind rules after declarations. Preserve references to the property and its enum labels. Fold positive non-overflowing integer bounds, reduce unsigned high-zero slices and unary OR tests to intervals, and union alternatives on one target. Sample unsigned wide values limb by limb and stage every write.
