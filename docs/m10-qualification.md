@@ -3803,3 +3803,7 @@ The deadline host finished 12 delayed models and rejected all 12 altered expecta
 ```
 
 The clock host returned NO_FINISH (3) for all 24 runs including the forced stops. It advances on clock edges and these sources have no top clock. This result cannot establish check execution. Neither experiment modifies an original contract or earns additional passing drivers.
+
+## QUAL-254 | Wildcard map literals and declaration lifetime
+
+cs356final accepted four of eight original t_assoc drivers in 17 seconds with three workers. All four ran, including the recovered t_assoc_wildcard. Four elaborations failed. No retries. The independent instrumented replays matched and reached all 95 identified generated guards including 12 in t_assoc_wildcard. No claim about missing checks. The new csharp_wildkeys.sv directed test passed on the two-state C# path including Clang 19 ASan/UBSan, Vt.h lines 50.39% and branches 40.48%. Slang 12.2.0+1130e4d42 accepted the source. Verilator 5.050 stopped at line 9. Its generated model selects the non-const VlAssocArray::at which inserts a default on read. The local oracle requires size and membership to remain unchanged. Keep this disagreement visible. Twelve selected csharp_packed probes passed including the original wildcard cursor rejection. The exact selection was wildkeys wildstate badwild wildsweep associative widemap entries iterator mapalias typedmap aliasstate projection.

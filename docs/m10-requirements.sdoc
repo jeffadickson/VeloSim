@@ -2957,3 +2957,11 @@ TITLE: Record Verilator ascending-range preference and verify executed failure g
 STATEMENT: >>>
 On the C# route the exact self-driven binary contract with the Verilator ASCRANGE lint preference shall retain the original schedule, all C# diagnostics and the original oracle. Record the preference and reject duplicate, malformed or unsupported options. Observe generated failure guards using an independent instrumented replay and withhold credit for unreached checks. Trace tools/M10Qualification/velosim_backend.py, velosim_contracts.py and velosim_reach.py to verification/m10/csharp-range-contract.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-254
+STATUS: Draft
+TITLE: Wildcard map literals and declaration lifetime
+STATEMENT: >>>
+The C# graph and reader shall distinguish default lookup from insertion, compare string literals by packed value and replace all earlier entries on reassignment. Trace tests/native/csharp_wildkeys.sv and csharp_packed.cmake to verification/m10/csharp-wildcard-literals.json. See VFE-M10-INTERVAL-094.
+<<<
