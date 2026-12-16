@@ -84,7 +84,7 @@
 
     // Fixed-array foreach and scalar distributions share the same
     // distribution table. The iterator is bound and checked in the frontend.
-    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended, bool conditional, bool guarded) {
+    static bool collect_distribution(Node* block, Cls* scope, Cls* dynamic, Domains& domains, bool extended, bool conditional, bool guarded, bool pinned=false) {
         if (!block->get_field_bool("VpiIsConstraintEnabled") || domains.distributed || domains.dist_array)
             return false;
         auto stable = [&](Node* arg) -> std::string {
@@ -97,12 +97,44 @@
                 ? "vsim_sext("+input->cpp+","+std::to_string(input->w)+")"
                 : "static_cast<int64_t>("+input->cpp+")";
         };
+        bool any=false;
         for (auto* item : lst(block, "Constraint_items")) {
             const auto args = lst(item, "Tf_call_args");
             const bool each = extended && (item->name()=="vfe.dist.foreach.each" || item->name()=="vfe.dist.foreach.range");
-            if (item->object_type()!=OT::SysFuncCall || (guarded ? (!each || args.size()<5 || args.size()>36) : args.size()!=(conditional ? 6 : 4)) ||
+            if (item->object_type()!=OT::SysFuncCall ||
+                (pinned ? (args.size()<6 || args.size()>68 || args.size()%2) :
+                 guarded ? (!each || args.size()<5 || args.size()>36) : args.size()!=(conditional ? 6 : 4)) ||
                 args[0]->object_type()!=OT::RefObj ||
                 (!each && item->name()!="vfe.dist.each" && item->name()!="vfe.dist.range")) return false;
+            if (pinned) {
+                // Every condition must be determined by a hard singleton,
+                // independent of declaration order and of the current RNG.
+                bool active=true;
+                for (size_t k=4;k<args.size();k+=2) {
+                    if (args[k]->object_type()!=OT::RefObj || args[k]->name()==args[0]->name()) return false;
+                    auto* gate=scalar_target(scope,dynamic,args[k]->name());
+                    auto expected=interval_bound(args[k+1]);
+                    if (!gate || gate->static_prop || gate->node->object_type()!=OT::BitVar ||
+                        !expected || (*expected!=0 && *expected!=1) || !domains.scalars.contains(gate) ||
+                        domains.unsigned_terms.contains(gate) || domains.preferences.contains(gate)) return false;
+                    auto values=allowed_intervals(domains.scalars.at(gate));
+                    if (values.size()!=1 || values[0].first!=values[0].second) return false;
+                    active&=(values[0].first!=0)==(*expected!=0);
+                }
+                // Validate even a vacuous arm. A false premise does not
+                // make malformed references or operands valid.
+                if (!interval_bound(args[1],true) || !interval_bound(args[2],true) ||
+                    !interval_bound(args[3])) return false;
+                if (each) {
+                    auto* dest=scope->find_arr_field(args[0]->name());
+                    if (!dest || dest->akind || !domains.arrays.contains(dest)) return false;
+                } else {
+                    auto* dest=scalar_target(scope,dynamic,args[0]->name());
+                    if (!dest || dest->static_prop) return false;
+                }
+                any=true;
+                if (!active) continue;
+            }
             if (each) {
                 auto* a = scope->find_arr_field(args[0]->name());
                 if (!a || a->akind || dynamic->find_arr_field(args[0]->name())!=a || !domains.arrays.contains(a) ||
@@ -128,7 +160,8 @@
             if (w.low.empty() || w.high.empty() || (w.lo && w.hi && *w.lo>*w.hi)) return false;
             for (const auto& prev : domains.weights)
                 if (prev.lo && prev.hi && w.lo && w.hi && *w.lo<=*prev.hi && *prev.lo<=*w.hi) return false;
-            if (auto literal=interval_bound(args[3])) w.weight=std::to_string(*literal)+"LL";
+            w.literal_mass=interval_bound(args[3]);
+            if (w.literal_mass) w.weight=std::to_string(*w.literal_mass)+"LL";
             else w.weight=stable(args[3]);
             if (w.weight.empty() && each && args[3]->object_type()==OT::RefObj) {
                 auto* dep = scalar_target(scope,dynamic,args[3]->name());
@@ -166,7 +199,7 @@
             w.shared = item->name()=="vfe.dist.range" || item->name()=="vfe.dist.foreach.range";
             domains.weights.push_back(std::move(w));
         }
-        return !domains.weights.empty();
+        return (pinned && any) || !domains.weights.empty();
     }
 
     // Validate all live ranges and every frozen element before advancing
@@ -1054,6 +1087,7 @@
             }
         }
         std::unordered_set<std::string> names;
+        Node* table=nullptr;
         for (auto* scope = dynamic; scope; scope = scope->base) {
             unsigned slot=0;
             for (auto* block : lst(scope->node, "Constraints")) {
@@ -1064,6 +1098,11 @@
                 }
 
                 auto tags=lst(block,"Attributes");
+                if (tags.size()==1 && tags[0]->name()=="vfe.dist.5") {
+                    if (table || dynamic->base) return reject(block,"RAND_DIST_GUARD");
+                    table=block;
+                    continue;
+                }
                 if (tags.size()==1 && tags[0]->name()=="vfe.soft_intervals.4") {
                     Domains trial;
                     trial.invocation=domains.invocation;
@@ -1085,6 +1124,8 @@
                 }
             }
         }
+        if (table && !collect_distribution(table,dynamic,dynamic,domains,true,false,false,true))
+            return reject(table,"RAND_DIST_GUARD");
         return true;
     }
 
@@ -1370,7 +1411,41 @@
         }
         if (domains.ordered) return ordered_draw(c,domains);
         if (domains.address) return alignment_draw(c,domains);
-        if (domains.distributed && (!domains.scalars.empty() || !domains.arrays.empty() ||
+        // Intersect per-value literal weights with the hard support.
+        // A shared range would need a rational mass after clipping.
+        if (auto* target=domains.distributed;target && domains.scalars.contains(target)) {
+            auto allowed=allowed_intervals(domains.scalars.at(target));
+            std::vector<Weight> clipped;
+            bool positive=false;
+            for (const auto& w:domains.weights) {
+                if (!w.lo || !w.hi || !w.literal_mass || w.dependency ||
+                    domains.dist_guard || domains.unsigned_terms.contains(target) ||
+                    !domains.order.empty() || !domains.order_bounds.empty()) {
+                    unsupported(domains.invocation,"RAND_DIST_INTERSECTION: expected literal independent bins");
+                    return {};
+                }
+                if (*w.literal_mass==0) continue;
+                positive=true;
+                for (auto [lo,hi]:allowed) {
+                    lo=std::max(lo,*w.lo);
+                    hi=std::min(hi,*w.hi);
+                    if (lo>hi) continue;
+                    if (w.shared && (lo!=*w.lo || hi!=*w.hi)) {
+                        unsupported(domains.invocation,"RAND_DIST_INTERSECTION: partially clipped shared range");
+                        return {};
+                    }
+                    auto copy=w;
+                    copy.lo=lo; copy.hi=hi;
+                    copy.low=std::to_string(lo)+"LL";
+                    copy.high=std::to_string(hi)+"LL";
+                    clipped.push_back(std::move(copy));
+                }
+            }
+            if (!positive) domains.distributed=nullptr;
+            else if (clipped.empty()) return "      return false;\n";
+            else domains.weights=std::move(clipped);
+        }
+        if (domains.distributed && (!domains.unsigned_terms.empty() || !domains.arrays.empty() || !domains.order.empty() || !domains.order_bounds.empty() ||
                                     !domains.wide.empty() || !domains.solve_order.empty())) {
             unsupported(domains.invocation, "combined distribution and other constraints");
             return {};
@@ -1885,6 +1960,7 @@
             auto result=relation==ScalarRelation::guarded ? guarded_draw(type,call) :
                         relation==ScalarRelation::reduction ? reduction_draw(type,call) :
                         relation==ScalarRelation::queues ? queue_bounds_draw(type,call) :
+                        relation==ScalarRelation::bundle ? bundle_draw(type,call) :
                         relation==ScalarRelation::structure ? struct_draw(type,call) :
                         relation==ScalarRelation::members ? member_draw(type,call) :
                         relation==ScalarRelation::chain ? chain_draw(type,call) :

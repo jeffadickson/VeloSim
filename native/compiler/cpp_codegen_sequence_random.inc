@@ -71,6 +71,7 @@
     }
     struct Weight {
         std::optional<int64_t> lo, hi; // static bounds enable early rejection
+        std::optional<int64_t> literal_mass; // needed before clipping static support
         std::string low, high, weight;
         Sig* dependency = nullptr; // Positive scalar drawn once for the entire array.
         std::string alternate_mass; // Else arm of a common-support scalar dist.

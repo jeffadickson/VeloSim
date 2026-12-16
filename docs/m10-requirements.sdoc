@@ -2709,3 +2709,11 @@ TITLE: Dispatch independent children and sample nested enum fields
 STATEMENT: >>>
 On the C# single-thread two-state path, support a base-typed slot with separately validated scalar or joint child plans. Preserve storage on failure, apply inclusive graph endpoints and detect a repeated live identity through a derived-to-base chain. Reject joint graphs whose base storage would be omitted. For whole integral structures, draw each enum leaf from its actual label domain. Respect disabled and nonrandom fields. Trace INTERVAL-066, cpp_codegen_random.inc, cpp_codegen_graph_random.inc and cpp_codegen_scalar_relations.inc to csharp_dispatch.sv, csharp_baddispatch.sv, csharp_family.sv, csharp_childcycle.sv, csharp_structvalue.sv and verification/m10/csharp-dispatch.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-224
+STATUS: Draft
+TITLE: Intersect hard domains with weighted distributions
+STATEMENT: >>>
+Resolve implication conditions from hard singleton domains after collecting active rules. Reject unresolved guards. Keep per-value weights when clipping literal bins to hard intervals. Check all frozen fields before publishing a bundle and read list-valued bins from current array and queue storage. Check fixed initializer extents. Trace INTERVAL-067, cpp_codegen.cpp, cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and cpp_codegen_scalar_relations.inc to csharp_distguard.sv, csharp_badgate.sv, csharp_disttables.sv, csharp_badtable.sv and verification/m10/csharp-distributions.json.
+<<<

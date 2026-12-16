@@ -1,6 +1,6 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift, reduction, structure };
+    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift, reduction, structure, bundle };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* f:type->fields)
             for (auto* tag:lst(f->node,"Attributes"))
@@ -8,6 +8,7 @@
                 else if (tag->name()=="vfe.struct_value.1") return ScalarRelation::structure;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
+                if (tag->name()=="vfe.dist.bundle.1") return ScalarRelation::bundle;
                 if (tag->name()=="vfe.reduction_pin.1") return ScalarRelation::reduction;
                 if (tag->name()=="vfe.shift_limit.1") return ScalarRelation::shift;
                 if (tag->name()=="vfe.queue_bounds.1") return ScalarRelation::queues;
@@ -17,6 +18,99 @@
                 if (tag->name()=="vfe.bounded_power.1") return ScalarRelation::power;
             }
         return ScalarRelation::none;
+    }
+
+    // Validate each table as an independent domain. Array-valued
+    // operands read current state and contribute one ticket per element.
+    std::string bundle_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* at) {
+            unsupported(at,"RAND_DIST_TABLE: expected independent signed int tables and state collections");
+            return std::string{};
+        };
+        if (type->base || type->fields.size()+type->arr_fields.size()!=lst(type->node,"Variables").size())
+            return reject(call);
+        for (auto& entry:classes_)
+            if (entry.get()!=type && class_assignable(entry.get(),type)) return reject(call);
+        for (auto* v:lst(type->node,"Variables"))
+            if (v->object_type()==OT::ArrayVar && v->get_field_int("VpiRandType")!=1)
+                return reject(v);
+        struct Table {
+            Arr* source=nullptr;
+            std::vector<std::array<int64_t,4>> bins;
+            int64_t upper=INT32_MAX;
+            Node* rule=nullptr;
+        };
+        std::unordered_map<Sig*,Table> tables;
+        for (auto* b:lst(type->node,"Constraints")) {
+            auto tags=lst(b,"Attributes");
+            auto rows=lst(b,"Constraint_items");
+            if (tags.size()!=1 || tags[0]->name()!="vfe.dist.bundle.1" || rows.empty() ||
+                !b->get_field_bool("VpiIsConstraintEnabled") || b->get_field_int("VpiAllocScheme")!=2) return reject(b);
+            for (auto* row:rows) {
+                const bool bound=row->object_type()==OT::Operation;
+                auto args=lst(row,bound?"Operands":"Tf_call_args");
+                if (args.empty() || args[0]->object_type()!=OT::RefObj) return reject(row);
+                auto* f=scalar_target(type,type,args[0]->name());
+                if (!f || f->static_prop || !f->sgn || f->w!=32 || f->node->object_type()!=OT::IntVar ||
+                    ref1(args[0],"Actual_group")!=f->node) return reject(row);
+                auto& t=tables[f];
+                if (bound) {
+                    if (args.size()!=2 || row->get_field_int("VpiOpType")!=V::VpiLtOp) return reject(row);
+                    auto limit=interval_bound(args[1]);
+                    if (!limit) return reject(row);
+                    t.upper=std::min(t.upper,*limit-1);
+                    continue;
+                }
+                if (row->object_type()!=OT::SysFuncCall || (t.rule && t.rule!=b) || t.source) return reject(row);
+                t.rule=b;
+                if (row->name()=="vfe.dist.members") {
+                    if (args.size()!=2 || !t.bins.empty() || args[1]->object_type()!=OT::RefObj) return reject(row);
+                    auto* a=type->find_arr_field(args[1]->name());
+                    auto* decl=ref1(args[1],"Actual_group");
+                    if (!a || !decl || a->elem_cls || a->elem_is_str || a->elem_is_real || decl->parent!=type->node || decl->name()!=args[1]->name() ||
+                        decl->object_type()!=OT::ArrayVar || a->static_prop || !a->esgn || a->ew!=32 ||
+                        (a->akind!=0 && a->akind!=2) || !a->axes.empty() || !a->fixed_axes.empty()) return reject(row);
+                    t.source=a;
+                    continue;
+                }
+                bool shared=row->name()=="vfe.dist.range";
+                if (args.size()!=4 || (!shared && row->name()!="vfe.dist.each")) return reject(row);
+                auto lo=interval_bound(args[1],true),hi=interval_bound(args[2],true),mass=interval_bound(args[3]);
+                if (!lo || !hi || !mass || *lo>*hi || *hi>INT32_MAX || *lo<INT32_MIN || *mass<0) return reject(row);
+                for (auto p:t.bins) if (*lo<=p[1] && p[0]<=*hi) return reject(row);
+                t.bins.push_back({*lo,*hi,*mass,shared});
+            }
+        }
+        std::string check,sample,commit;
+        for (auto* f:type->fields) {
+            if (f->node->get_field_int("VpiRandType")==1) continue;
+            if (!tables.contains(f) || !tables[f].rule) return reject(f->node);
+            auto& t=tables.at(f);
+            auto x=f->cpp,temp="_next_"+x,enabled="_rand_enabled_"+x;
+            check+="      auto "+temp+"="+x+";\n";
+            if (t.source) {
+                if (t.upper!=INT32_MAX) return reject(t.rule);
+                auto a=t.source->cpp;
+                check+="      if ("+a+".empty() || (!"+enabled+" && std::find("+a+".begin(),"+a+".end(),"+x+")=="+a+".end())) return false;\n";
+                sample+="      if ("+enabled+") "+temp+"="+a+"[std::uniform_int_distribution<size_t>(0,"+a+".size()-1)(_rng)];\n";
+            } else {
+                std::string bins,accept;
+                for (auto [lo,hi,w,shared]:t.bins) {
+                    if (!w || lo>t.upper) continue;
+                    if (shared && hi>t.upper) return reject(t.rule);
+                    auto l=std::to_string(lo)+"LL",h=std::to_string(std::min(hi,t.upper))+"LL";
+                    bins+=(bins.empty()?"":std::string(","))+"{"+l+","+h+","+std::to_string(w)+"LL,"+(shared?"true":"false")+"}";
+                    accept+=(accept.empty()?"":std::string(" || "))+"(_v>="+l+" && _v<="+h+")";
+                }
+                if (bins.empty()) return reject(t.rule);
+                check+="      if (!"+enabled+") { auto _v=vsim_sext("+x+",32); if (!("+accept+")) return false; }\n";
+                sample+="      if ("+enabled+") { int64_t _v=0;\n"
+                        "        if (vsim_rt::draw_dist(_rng,{"+bins+"},_v)!=vsim_rt::DistStatus::selected) return false;\n"
+                        "        "+temp+"=uint32_t(_v); }\n";
+            }
+            commit+="      if ("+enabled+") "+x+"="+temp+";\n";
+        }
+        return check+sample+commit+"      return true;\n";
     }
 
     // A single packed source determines all reduction outputs. Frozen

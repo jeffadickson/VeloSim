@@ -7558,7 +7558,9 @@ protected:
             if (v->object_type()!=OT::ArrayVar || !ref1(v,"Expr")) continue;
             auto* a=c->find_arr_field(v->name());
             auto* init=ref1(v,"Expr");
-            if (!a || a->static_prop || a->akind!=2 || a->ew!=32 || !plain_sequence(a)) {
+            const bool fixed=a && !a->akind && a->fixed_axes.empty() && a->axes.empty() &&
+                !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->depth>0 && lst(v,"Ranges").size()==1;
+            if (!a || a->static_prop || a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a)))) {
                 unsupported(v,"unsupported class array initializer");
                 continue;
             }
@@ -7566,10 +7568,20 @@ protected:
             if (init->object_type()==OT::Operation && init->get_field_int("VpiOpType")==V::VpiConcatOp)
                 for (auto* elem:lst(init,"Operands")) values.push_back(elem);
             else values.push_back(init);
-            for (auto* elem:values) {
-                auto value=interval_bound(elem);
-                if (!value) unsupported(v,"queue initializer requires decimal int elements");
-                else o+="    "+a->cpp+".push_back("+std::to_string(*value)+"U);\n";
+            if (fixed && int64_t(values.size())!=a->depth) {
+                unsupported(v,"RAND_ARRAY_INIT: expected one value per declared element");
+                continue;
+            }
+            for (size_t i=0;i<values.size();++i) {
+                const auto value=interval_bound(values[i]);
+                if (!value) unsupported(v,"array initializer requires decimal int elements");
+                else if (!fixed) o+="    "+a->cpp+".push_back("+std::to_string(*value)+"U);\n";
+                else {
+                    // Pattern order follows the declaration. Storage is
+                    // indexed relative to the low numerical subscript.
+                    auto slot=a->left>a->right ? values.size()-1-i : i;
+                    o+="    "+a->cpp+"["+std::to_string(slot)+"]="+std::to_string(*value)+"U;\n";
+                }
             }
         }
         c->finit_code = std::move(o);

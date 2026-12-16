@@ -3395,3 +3395,13 @@ csharp_family.sv distinguishes repeated types from repeated object identities. c
 LLVM 19.1.1 generator line/branch percentages were 58.11/43.09 for cpp_codegen.cpp, 92.50/61.19 for cpp_codegen_scalar_relations.inc, 92.87/68.15 for cpp_codegen_random.inc and 98.33/65.56 for cpp_codegen_graph_random.inc. Inputs were 143 nonempty cs323full graphs, two previews and five directed inputs. Generated model branch coverage unmeasured.
 
 Separate instrumented replays reached 38/38 guards with matching outputs. compiler_csharp_packed passed 1/1 in 434.14 s.
+
+## QUAL-224 | Weighted implication trees and live sources
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-067 Release CLI. Collect hard singleton guards before selecting active literal weights. Preserve false branches as unconstrained when no implication fires. Reuse the runtime integer-mass sampler. Read collection members on each draw and treat each element as one ticket. In the single scalar path clip literal per-value bins to the feasible intervals. Reject partly clipped shared ranges because their relative mass may need fractional scaling.
+
+csharp_distguard.sv checks stale values, rule order, a false chained implication, frozen contradiction and 4096 draws at seed 332001. Equalizing the two weights tripped line 32. csharp_disttables.sv checks declaration order, live updates, zero-mass exclusion and clipped endpoints over 4096 draws at seeds 333001 and 333002. Widening the clipped lower endpoint tripped line 33. These are finite distribution checks. csharp_badgate.sv rejects an unresolved guard at 10:9 with RAND_DIST_GUARD naming the rule at 5:3. csharp_badtable.sv rejects a short pattern at 3:7 with RAND_ARRAY_INIT. Both returned 4 with no header.
+
+LLVM 19.1.1 generator line/branch percentages were 58.22/43.21 for cpp_codegen.cpp, 92.59/61.13 for cpp_codegen_scalar_relations.inc, 92.95/67.86 for cpp_codegen_random.inc and 96.67/65.47 for cpp_codegen_sequence_random.inc on 143 nonempty cs324full graphs, two previews and four directed inputs. Generated model branch coverage unmeasured.
+
+compiler_csharp_packed passed 1/1 in 435.02 s. Separate instrumented replays reached 36/36 guards with matching outputs.
