@@ -3137,3 +3137,9 @@ LLVM 19.1.1 coverage as in QUAL-190 with 97 nonempty cs291full graphs (83 accept
 ## QUAL-193 | Scope foreach draws and dynamic rows
 
 QUAL-168 and QUAL-177/178, unchanged QUAL-192 reader. Set VELOSIM_CSHARP_CLI to a run-specific copy of the built Release CLI before CTest or driver launch. CTest compiler_csharp_packed passed 1/1 in 169.46 s. The probes check an empty array, unsatisfiable nonempty draw with no writes, 224 element visits, high unsigned bounds, unequal dynamic row lengths, out-of-bounds selection failure and unchanged neighbors. Both original drivers reached all 20 guard sites including loops with 4, 3 and 3 visits. No new native coverage or four-state campaign.
+
+## QUAL-194 | Independent soft scalar preferences
+
+QUAL-168, QUAL-177/178 and QUAL-190 procedure with an isolated Release CLI. CTest compiler_csharp_packed passed 1/1 in 168.54 s. The directed test requires the compatible older range after a rejected intermediate pin, an independent field, inline hard override, frozen compatible state and failed hard constraint without partial writes. Forcing the rejected pin 14 as the candidate failed at line 16.
+
+LLVM 19.1.1 generator line/branch coverage was 93.30/70.28 for cpp_codegen_random.inc and 96.90/65.93 for cpp_codegen_sequence_random.inc. Feed 100 nonempty cs294full build0 graphs (86 accepted, 14 rejected), both soft preview graphs and the directed graph. Generated model coverage and four-state behavior were not measured.

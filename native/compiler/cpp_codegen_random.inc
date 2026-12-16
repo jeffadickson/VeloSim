@@ -630,6 +630,7 @@
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
                                   attrs[0]->name() != "vfe.hard_intervals.4" &&
                                   attrs[0]->name() != "vfe.hard_intervals.5" &&
+                                  !(inputs==nullptr && attrs[0]->name()=="vfe.soft_intervals.4") &&
                                   !(inputs && attrs[0]->name()=="vfe.hard_intervals.6")) ||
             !block->get_field_bool("VpiIsConstraintEnabled")) return false;
         const bool labels=implicit || attrs[0]->name()=="vfe.hard_intervals.5" || attrs[0]->name()=="vfe.hard_intervals.6";
@@ -706,7 +707,7 @@
                                                              field,dynamic,*target)) return false;
                     continue;
                 }
-                if (!inside && (labels || attrs[0]->name()=="vfe.hard_intervals.4")) {
+                if (!inside && (labels || attrs[0]->name()=="vfe.hard_intervals.4" || attrs[0]->name()=="vfe.soft_intervals.4")) {
                     if (operands.size()!=2 || !sized_comparison(operands[1],op->get_field_int("VpiOpType"),
                                                                field->w,"_next_"+field->cpp,*target,domains)) return false;
                     continue;
@@ -727,7 +728,7 @@
                     auto* right=ref1(operands[i], "Right_expr");
                     auto lo=interval_bound(left), hi=interval_bound(right);
                     if (!lo && !hi && left && !domain.signed_field &&
-                        operands[0]->object_type()==OT::RefObj && attrs[0]->name()=="vfe.hard_intervals.4") {
+                        operands[0]->object_type()==OT::RefObj && (attrs[0]->name()=="vfe.hard_intervals.4" || attrs[0]->name()=="vfe.soft_intervals.4")) {
                         auto width=left->get_field_int("VpiSize");
                         lo=unsigned_endpoint(left,width);
                         hi=unsigned_endpoint(right,width);
@@ -826,6 +827,20 @@
                     if (!(*active & bit)) continue;
                 }
 
+                auto tags=lst(block,"Attributes");
+                if (tags.size()==1 && tags[0]->name()=="vfe.soft_intervals.4") {
+                    Domains trial;
+                    trial.invocation=domains.invocation;
+                    if (dynamic->base || lst(block,"Constraint_items").size()!=1 ||
+                        !collect_block(block,scope,dynamic,trial) || trial.scalars.size()!=1)
+                        return reject(block,"RAND_SOFT_SHAPE");
+                    auto& [f,term]=*trial.scalars.begin();
+                    if (!integral_leaf(f->node) || f->node->get_field_int("VpiRandType")!=2)
+                        return reject(block,"RAND_SOFT_FIELD");
+                    domains.scalars.try_emplace(f,integral_domain(f->w,f->sgn));
+                    domains.preferences[f].push_back({std::move(term),std::move(trial.literal_checks)});
+                    continue;
+                }
                 if (!collect_block(block, scope, dynamic, domains)) {
                     auto attrs = lst(block, "Attributes");
                     if (attrs.size() == 1 && attrs.front()->name() == "vfe.unsolved_constraint")
@@ -1046,6 +1061,12 @@
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
+        if (!domains.preferences.empty() && (domains.address || domains.ordered || domains.distributed ||
+            !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty() ||
+            !domains.arrays.empty() || !domains.wide.empty() || !domains.captures.empty())) {
+            unsupported(domains.invocation,"RAND_SOFT_DOMAIN: expected independent scalar restrictions");
+            return {};
+        }
         if (!domains.unsigned_terms.empty() && (domains.address || domains.ordered || !domains.order.empty() ||
             !domains.order_bounds.empty())) {
             unsupported(domains.invocation,"RAND_UNSIGNED: unsupported coupled relation");
@@ -1154,6 +1175,21 @@
                     active.memberships.push_back(values);
                     allowed=allowed_intervals(active);
                     verify += "      if (" + enabled + " && !" + contains_value(values,temp) + ") return false;\n";
+                }
+                if (auto found=domains.preferences.find(f);found!=domains.preferences.end()) {
+                    // Newest preference first. A conflict only removes
+                    // the current term. Frozen values see hard checks only.
+                    auto active=d;
+                    const auto& terms=found->second;
+                    for (auto at=terms.rbegin();at!=terms.rend();++at) {
+                        auto trial=active;
+                        intersect_domain(trial,at->domain);
+                        auto candidates=allowed_intervals(trial);
+                        if (candidates.empty()) continue;
+                        active=std::move(trial);
+                        allowed=std::move(candidates);
+                        verify+="      if ("+enabled+") {\n"+predicates(at->domain,temp)+at->checks+"      }\n";
+                    }
                 }
                 const auto old = d.signed_field ? "vsim_sext(" + f->cpp + ", " + std::to_string(f->w) + ")"
                                                 : "static_cast<int64_t>(" + f->cpp + ")";

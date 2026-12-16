@@ -101,6 +101,10 @@
         std::unordered_map<Sig*,std::vector<IntervalOrigin>> origins;
         // Each equality pins a field to a caller value for this invocation.
         std::unordered_map<Sig*,std::vector<std::string>> captures;
+        // Independent soft restrictions remain ordered until the hard
+        // intersection (including inline literals) is complete.
+        struct Preference { RandDomain domain; std::string checks; };
+        std::map<Sig*,std::vector<Preference>> preferences;
         std::map<Sig*,RandSet> enum_values; // Shared by scalar and sequence-owned draws.
         std::string literal_checks; // Postconditions for width-aware scalar relations.
         Sig* distributed = nullptr;
