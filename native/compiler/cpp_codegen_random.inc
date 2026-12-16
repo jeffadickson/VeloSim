@@ -552,6 +552,21 @@
         auto attrs = lst(block, "Attributes");
         if (attrs.size()==1 && attrs.front()->name()=="vfe.unsigned_bounds.1")
             return !domains.ordered && unsigned_terms(block,scope,dynamic,domains,inputs);
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.member_bounds.1") {
+            const auto items=lst(block,"Constraint_items");
+            if (items.size()!=1 || !block->get_field_bool("VpiIsConstraintEnabled") ||
+                items[0]->get_field_int("VpiOpType")!=V::VpiGeOp) return false;
+            auto args=lst(items[0],"Operands");
+            if (args.size()!=2 || !args[0] || !args[1] || args[0]->object_type()!=OT::RefObj ||
+                args[1]->object_type()!=OT::RefObj) return false;
+            auto* a=scope->find_field(args[0]->name());
+            auto* b=scope->find_field(args[1]->name());
+            return a && b && a->node && b->node && !a->vkind && !b->vkind && !a->static_prop && !b->static_prop &&
+                dynamic->find_field(a->sv_name)==a && dynamic->find_field(b->sv_name)==b &&
+                a->node->get_field_int("VpiRandType")==3 && b->node->get_field_int("VpiRandType")==1 &&
+                !a->sgn && !b->sgn && a->w==b->w && a->w<=16 && a->node->object_type()!=OT::EnumVar &&
+                domains.cycle_floor.emplace(a,b).second;
+        }
         if (!inputs && ordered_block(block)) {domains.ordered=true;return true;}
         if (inputs && domains.ordered) {
             if (!ordered_block(block,true) || lst(block,"Constraint_items").empty()) return false;
@@ -1331,11 +1346,21 @@
                         return {};
                     }
                     const auto bag="_cycle_"+f->cpp;
+                    std::string keep;
+                    if (auto at=domains.cycle_floor.find(f);at!=domains.cycle_floor.end()) {
+                        const auto floor=at->second->cpp, prior="_cycle_floor_"+f->cpp;
+                        check+="      if (!"+enabled+" && "+f->cpp+"<"+floor+") return false;\n";
+                        sample+="      if ("+enabled+" && "+prior+"!="+floor+") { "+bag+".clear(); "+
+                            prior+"="+floor+"; }\n";
+                        keep="if (i>="+floor+") ";
+                        verify+="      if ("+temp+"<"+floor+") return false;\n";
+                    }
                     sample+="      if ("+enabled+" && "+bag+".empty()) {\n"
                             "        "+bag+".reserve("+std::to_string(count)+");\n";
                     for (const auto& [lo,hi]:allowed)
                         sample+="        for (int64_t i="+std::to_string(lo)+"LL; i<="+std::to_string(hi)+
-                                "LL; ++i) "+bag+".push_back(i);\n";
+                                "LL; ++i) "+keep+bag+".push_back(i);\n";
+                    if (!keep.empty()) sample+="        if ("+bag+".empty()) return false;\n";
                     sample+="        std::shuffle("+bag+".begin(), "+bag+".end(), _rng);\n      }\n"
                             "      const int64_t "+temp+" = "+enabled+" ? "+bag+".back() : "+old+";\n";
                     commit+="      if ("+enabled+") "+bag+".pop_back();\n";
@@ -1967,9 +1992,71 @@
         return receiver+name+"()";
     }
 
+    // A null activation validates current storage. It does not borrow the
+    // ordinary sampler, whose initializers may advance cyclic or RNG state.
+    // Emit virtual checks so a base handle sees all derived predicates.
+    std::unordered_map<Cls*,std::string> state_checks_;
+    std::string check_state_call(Node* call, Cls* type, const std::string& receiver) {
+        auto reject=[&](Node* site) {
+            unsupported(site,"RAND_STATE_CHECK: expected matching integral member comparisons without nested draws");
+            return std::string("0ULL");
+        };
+        if (!compat() || opts_.four_state || opts_.threads!=1 || !type || type->is_interface || ref1(call,"With")) return reject(call);
+        for (auto& entry:classes_) {
+            auto* dynamic=entry.get();
+            if (!class_assignable(dynamic,type) || state_checks_.contains(dynamic)) continue;
+            std::string body="    virtual int _check_state() {\n      m_pre_randomize();\n";
+            for (auto* c=dynamic;c;c=c->base) {
+                const auto tags=lst(c->node,"Attributes");
+                if (std::none_of(tags.begin(),tags.end(),[](Node* tag) {
+                    return tag && tag->name()=="vfe.random_fields" && tag->get_field_string("VpiValue")=="1";
+                })) return reject(call);
+                for (auto* field:lst(c->node,"Variables"))
+                    if (field->get_field_int("VpiRandType")!=1 && !integral_leaf(field) && field->object_type()!=OT::LongIntVar) return reject(field);
+                for (auto* block:lst(c->node,"Constraints")) {
+                    const auto attrs=lst(block,"Attributes");
+                    if (attrs.size()!=1 || (attrs.front()->name()!="vfe.member_bounds.1" &&
+                        attrs.front()->name()!="vfe.field_order.1") || !block->get_field_bool("VpiIsConstraintEnabled") ||
+                        lst(block,"Constraint_items").empty()) return reject(block);
+                    for (auto* term:lst(block,"Constraint_items")) {
+                        if (!term || term->object_type()!=OT::Operation) return reject(block);
+                        auto args=lst(term,"Operands");
+                        if (args.size()!=2 || !args[0] || !args[1] || args[0]->object_type()!=OT::RefObj ||
+                            args[1]->object_type()!=OT::RefObj) return reject(term);
+                        auto* a=c->find_field(args[0]->name());
+                        auto* b=c->find_field(args[1]->name());
+                        if (!a || !b || a->static_prop || b->static_prop || a->vkind || b->vkind ||
+                            a->w!=b->w || a->sgn!=b->sgn || !a->w ||
+                            dynamic->find_field(a->sv_name)!=a || dynamic->find_field(b->sv_name)!=b) return reject(term);
+                        auto op=term->get_field_int("VpiOpType");
+                        std::string sign,method;
+                        switch (op) {
+                            case V::VpiGtOp: sign=">"; method="gt"; break;
+                            case V::VpiLtOp: sign="<"; method="lt"; break;
+                            case V::VpiGeOp: sign=">="; method="ge"; break;
+                            case V::VpiLeOp: sign="<="; method="le"; break;
+                            default: return reject(term);
+                        }
+                        auto read=[](Sig* f) {
+                            return f->sgn ? "vsim_sext("+f->cpp+","+std::to_string(f->w)+")" : f->cpp;
+                        };
+                        auto condition=a->w>64 ? a->cpp+(a->sgn ? ".s" : ".u")+method+"("+b->cpp+")" :
+                            read(a)+sign+read(b);
+                        body+="      if (!("+condition+")) return 0;\n";
+                    }
+                }
+            }
+            state_checks_[dynamic]=body+"      m_post_randomize();\n      return 1;\n    }\n";
+        }
+        return receiver+"_check_state()";
+    }
+
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {
         auto args = lst(call, "Tf_call_args");
         const auto name = call->name();
+        if (name=="randomize" && args.size()==1 && args.front() && args.front()->object_type()==OT::SysFuncCall &&
+            args.front()->name()=="vfe.check_only.1" && lst(args.front(),"Tf_call_args").empty())
+            return check_state_call(call,cls,receiver);
         // Changing a cyclic domain or restoring just the engine without
         // its outstanding permutation would invalidate the next draw.
         if ((name=="randomize" && (args.size()>1 || ref1(call,"With"))) ||
@@ -2095,6 +2182,7 @@
     // Emit only for referenced class families. One generator belongs to
     // the root subobject, including when accessed through a base handle.
     std::string random_members(Cls* c) {
+        auto state=state_checks_.contains(c) ? state_checks_.at(c) : std::string{};
         if (!random_classes_.contains(c)) {
             // A child may only be reached from joint draws. Its per-field
             // activity flags are still sampled by the parent.
@@ -2102,7 +2190,7 @@
             if (graph_children_.contains(c))
                 for (auto* f:c->fields) if (f->node->get_field_int("VpiRandType")==2)
                     flags+="    bool _rand_enabled_"+f->cpp+" = true;\n";
-            return flags;
+            return state+flags;
         }
         std::string code;
         // Save and restore use the standard engine stream format within
@@ -2159,7 +2247,8 @@
             if (!cyclic && f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
             code += "    bool " + enabled + " = true;\n";
-            if (cyclic) code+="    std::vector<int64_t> _cycle_"+f->cpp+";\n";
+            if (cyclic) code+="    std::vector<int64_t> _cycle_"+f->cpp+";\n"
+                             "    int64_t _cycle_floor_"+f->cpp+"=-1;\n";
             mode += "      " + enabled + " = on;\n";
             if (f->vkind==3) continue; // handled by interval_draw after verification
             draw += "      if (" + enabled + ") " + f->cpp + " = static_cast<" + stype(f->w) +
@@ -2182,6 +2271,6 @@
             draw = interval_draw(c, it->second);
         else
             draw += "      return true;\n";
-        return code + "    virtual bool _draw_fields() {\n" + draw + "    }\n" +
+        return state+code + "    virtual bool _draw_fields() {\n" + draw + "    }\n" +
                "    virtual void _set_all_random(bool on) {\n" + mode + "    }\n";
     }

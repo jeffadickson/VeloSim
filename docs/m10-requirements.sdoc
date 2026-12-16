@@ -2557,3 +2557,11 @@ TITLE: Empty scope tuples and positive lint-only drivers
 STATEMENT: >>>
 In single-thread two-state mode, an unconstrained empty scope tuple has one feasible assignment without writes or draws. Reject inconsistent operands. For the pinned positive lint contract only, require C# elaboration, generation and syntax validation of the generated model. Keep the executable absent and the result separate from simulation. Trace cpp_codegen_scope_random.inc and velosim_backend.py to csharp_empty.sv, test_csharp_positive_lint and verification/m10/csharp-lint.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-205
+STATUS: Draft
+TITLE: Validate existing integral state without advancing cyclic draws
+STATEMENT: >>>
+On the C# two-state path randomize(null) shall evaluate supported member bounds on the dynamic instance after pre_randomize, invoke post_randomize only on success, and leave the sampler untouched. A live unsigned lower bound on a small randc field shall constrain each draw and invalidate stale candidates when changed. Reject numeric activation. Trace INTERVAL-048 and cpp_codegen_random.inc to csharp_statecheck.sv, csharp_badcheck.sv and verification/m10/csharp-statecheck.json.
+<<<

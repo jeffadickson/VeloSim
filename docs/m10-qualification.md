@@ -3215,3 +3215,9 @@ Direct simulation initially found an unresolved call in the empty case. See the 
 For each positive lint model run the C# test host separately as in QUAL-168 with its build0 include path. Check SHA-256 of the generated header and the completion output. Repeat at -O0 with LLVM line instrumentation as in QUAL-178 to confirm execution of the failure guard. These supplemental simulations add no credit. See verification/m10/csharp-lint.json for their hashes and guard lines.
 
 LLVM 19.1.1 generator line/branch percentages on 115 nonempty cs304full graphs (109 accepted, 6 rejected), both lint models and two directed inputs were 56.15/41.17 for cpp_codegen.cpp and 93.35/64.48 for cpp_codegen_scope_random.inc. See INTERVAL-047 for writer results. No full model or four-state coverage claim.
+
+## QUAL-205 | Validation-only instance calls
+
+QUAL-168, QUAL-177/178 and QUAL-190 procedure with isolated INTERVAL-048 Release CLI. The first native preview rejected the original longint fields at t_randomize_null.v line 67. Accept matching integral widths, retain signed comparisons and keep state checks separate from the ordinary sampler. csharp_statecheck.sv checks virtual dispatch, signed bounds, pre/post counts, eight complete cyclic sets interleaved with validation failures and a changed lower bound. Numeric zero in csharp_badcheck.sv exited 4 at 9:9 with RAND_ACTIVATION and no header. Removing the success callback tripped line 33. compiler_csharp_packed passed 1/1 in 248.57 s.
+
+LLVM 19.1.1 generator line/branch percentages on 117 nonempty cs305full graphs, t_randomize_null and both directed graphs were 56.15/41.20 in cpp_codegen.cpp, 93.49/69.87 in cpp_codegen_random.inc and 96.90/66.10 in cpp_codegen_sequence_random.inc. The separate reach replay matched output and hit all 50 guards. No claim for general validation of containers, mixed signedness, arbitrary live bounds or four-state simulation.
