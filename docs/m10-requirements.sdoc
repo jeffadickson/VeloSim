@@ -2845,3 +2845,11 @@ TITLE: Validate wildcard keys, check-only activation and independent binary64 dr
 STATEMENT: >>>
 The C# two-state compatibility path shall compare supported wildcard indices at their self-determined unsigned widths. Reject nonintegral indices and untyped traversal. A check-only call shall evaluate supported receiver constraints on state, without drawing elements or activating child objects, and run the post hook only on success. Independent instance rand real draws shall use the seeded object engine, reject nonfinite encodings and preserve all binary64 bits and numeric comparisons. Trace INTERVAL-082, cpp_codegen.cpp and cpp_codegen_random.inc to csharp_wildstate, csharp_wildsweep, csharp_badwild, csharp_badrealkey, csharp_binary64 and verification/m10/csharp-wildcard-state.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-241
+STATUS: Draft
+TITLE: Stage bounded row lengths and signed receiver bounds in a joint draw
+STATEMENT: >>>
+On the two-state C# path, solve independent finite dynamic outer and inner sizes, preserve unconstrained row lengths and typed associative keys, and verify selected row predicates on the proposed or frozen storage. Evaluate signed state additions in 32 bits on each call before deriving strict limits. Publish pending containers only after cross-object predicates succeed. Reject unsupported live recursive subgraphs explicitly. Trace INTERVAL-083 and cpp_codegen_sequence_random.inc and cpp_codegen_graph_random.inc to csharp_rowsize, csharp_rowstate, csharp_rowrecursion, csharp_rowstate_oracle.cpp, csharp_nested_oracle.cpp and verification/m10/csharp-row-state.json.
+<<<

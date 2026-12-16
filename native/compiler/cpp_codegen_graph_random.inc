@@ -461,7 +461,8 @@
     bool graph_block(Node* block) {
         if (!block) return false;
         auto attrs=lst(block,"Attributes");
-        return attrs.size()==1 && attrs.front()->name()=="vfe.object_graph.1";
+        return attrs.size()==1 && (attrs.front()->name()=="vfe.object_graph.1" ||
+                                  attrs.front()->name()=="vfe.field_order.3");
     }
 
     bool needs_graph(Cls* type) {
@@ -513,7 +514,9 @@
             for (auto* v:lst(c->node,"Variables")) if (v->object_type()==OT::ArrayVar) {
                 auto* a=c->find_arr_field(v->name());
                 if (v->get_field_int("VpiRandType")!=2 || !random_sequence(v,a) ||
-                    !a->axes.empty() || (a->akind!=1 && a->akind!=2) || a->ew>32) return false;
+                    (a->akind!=1 && a->akind!=2 && a->akind!=3) || a->ew>32 ||
+                    (!a->axes.empty() && (a->axes[0].kind!=V::VpiDynamicArray ||
+                                           a->axes[1].kind!=V::VpiDynamicArray))) return false;
                 sequences.arrays[a].each=integral_domain(a->ew,a->esgn);
                 graph_sequences_.insert(a);
             }
@@ -531,6 +534,15 @@
                 // Only referenced, read-only struct slices become graph cells.
                 if (kind==1 && c==type && !f->vkind && f->node->object_type()==OT::StructVar) continue;
                 if (f->vkind==3 && kind==2) {
+                    // A null recursive edge contributes no object. Do not
+                    // silently truncate a live subtree at declaration depth.
+                    if (f->cls==c) {
+                        binds+="      if ("+enabled+" && "+access+f->cpp+") {\n"
+                               "        std::fputs(\"VSIM_UNSUPPORTED RAND_GRAPH_RECURSION "+cstr(f->node->file)+
+                               ":"+std::to_string(f->node->line_no)+" "+f->cpp+"\\n\",stderr);\n"
+                               "        _g_top->_record_task(true,true); return false;\n      }\n";
+                        continue;
+                    }
                     binds+="      if (!"+access+f->cpp+") return false;\n";
                     if (!visit(f->cls,key,access+f->cpp+"->",enabled)) return false;
                 } else {
@@ -557,7 +569,8 @@
                 for (auto* op:lst(block,"Constraint_items")) {
                     auto pair=lst(op,"Operands");
                     if (pair.size()!=2 || !pair[0] || !pair[1] ||
-                        pair[0]->object_type()!=OT::SysFuncCall || pair[0]->name()!="vfe.array.size" ||
+                        pair[0]->object_type()!=OT::SysFuncCall ||
+                        (pair[0]->name()!="vfe.array.size" && pair[0]->name()!="vfe.array.row_size") ||
                         pair[1]->object_type()!=OT::Constant)
                         return reject(block,"expected independent literal size predicates");
                 }
@@ -619,6 +632,27 @@
                 auto pair=lst(op,"Operands");
                 if (pair.size()!=2 || !pair[0] || !pair[1]) return reject(op,"expected binary relation");
                 const auto kind=op->get_field_int("VpiOpType");
+                if (attrs[0]->name()=="vfe.field_order.3") {
+                    // Read receiver state afresh. The addition wraps at
+                    // int width *before* widening for the strict endpoint.
+                    if (!rule.prefix.empty() || pair[0]->object_type()!=OT::RefObj ||
+                        pair[1]->object_type()!=OT::Operation || pair[1]->get_field_int("VpiOpType")!=V::VpiAddOp ||
+                        (kind!=V::VpiLtOp && kind!=V::VpiGtOp)) return reject(op,"expected signed state bound");
+                    auto args=lst(pair[1],"Operands");
+                    if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj ||
+                        !args[1] || !interval_bound(args[1])) return reject(op,"expected state plus int");
+                    auto* state=type->find_field(args[0]->name());
+                    auto* dest=lookup(pair[0]);
+                    if (!dest || !state || state->node!=ref1(args[0],"Actual_group") ||
+                        state->node->get_field_int("VpiRandType")!=1 ||
+                        state->node->object_type()!=OT::IntVar || !state->sgn || state->w!=32)
+                        return reject(op,"expected non-random signed int state");
+                    const auto endpoint="vsim_sext(uint32_t(this->"+state->cpp+")+uint32_t("+
+                                        std::to_string(*interval_bound(args[1]))+"),32)";
+                    clauses+="        _graph.range("+id(dest)+","+(kind==V::VpiLtOp ?
+                        "-2147483648LL,"+endpoint+"-1" : endpoint+"+1,2147483647LL")+");\n";
+                    continue;
+                }
                 auto bound=interval_bound(pair[1]);
                 if (pair[0]->object_type()==OT::Operation && pair[0]->get_field_int("VpiOpType")==V::VpiAddOp) {
                     auto args=lst(pair[0],"Operands");
@@ -666,6 +700,7 @@
             }
             clauses+="      }\n";
         }
+        if (!shape_domains(sequences)) return reject(call,"expected bounded independent sequence sizes");
         std::string check,sample,verify,commit;
         for (auto* a:type->arr_fields) {
             auto it=sequences.arrays.find(a);

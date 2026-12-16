@@ -12,6 +12,8 @@
         RandDomain length{0, 2147483647, false, {}, {}};
         RandDomain each{};
         std::map<int64_t, RandDomain> indexed;
+        // Inner lengths have their own domains, independent of element data.
+        std::map<int64_t, RandDomain> row_lengths;
         // Keep conflicting equalities until verification, including aliases
         // produced by conversion to the declared key type.
         std::vector<std::pair<std::string,uint64_t>> map_pins;
@@ -384,6 +386,15 @@
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
+        if (kind=="vfe.array.row_size") {
+            if (a->axes.size()!=2 || a->axes[0].kind!=V::VpiDynamicArray ||
+                a->axes[1].kind!=V::VpiDynamicArray || parts.size()!=2 || args.size()!=2 ||
+                !interval_bound(args[1])) return false;
+            auto index=interval_bound(parts[1]);
+            if (!index || *index<0 || *index>=2147483647LL) return false;
+            domain=&seq.row_lengths.try_emplace(*index,RandDomain{0,2147483647,false,{},{}}).first->second;
+            return true;
+        }
         if (!a->axes.empty() && kind!="vfe.array.size" &&
             !(kind=="vfe.array.each" && code==V::VpiInsideOp && parts.size()==1 && a->ew<=32)) return false;
         // An unguarded equality a[i]==a[i-k] (k>0) partitions a fixed
@@ -731,6 +742,17 @@
                 // operand. Do not claim that it solves coupled restrictions.
                 if (!s.keyed.empty() || !s.map_pins.empty() ||
                     !s.each.memberships.empty() || !s.each.comparisons.empty()) return false;
+            }
+            for (const auto& [idx, domain]:s.row_lengths) {
+                if (s.affine || !s.cells.empty() || all.empty()) return false;
+                const auto rows=allowed_intervals(domain);
+                if (rows.empty()) s.length.hi=-1;
+                else {
+                    // Reading a missing dynamic row yields an empty array.
+                    // Only a predicate excluding zero requires that row.
+                    if (rows.front().first>0) s.length.lo=std::max(s.length.lo,idx+1);
+                    if (rows.back().second>=2147483647) return false;
+                }
             }
             for (auto& [idx, domain] : s.indexed) {
                 intersect_domain(domain, s.each);
@@ -1181,6 +1203,13 @@
             // only after the common size checks and all sibling checks.
             sample += "        "+temp+" = "+a->cpp+";\n";
             if (a->akind && a->akind!=3) sample += "        "+temp+".resize(static_cast<size_t>("+length+"));\n";
+            for (const auto& [index,domain]:s.row_lengths) {
+                const auto i=std::to_string(index);
+                const auto rows=allowed_intervals(domain);
+                if (rows.empty()) { check+="      return false;\n"; continue; }
+                sample+="        if ("+temp+".size()>"+i+") "+temp+"["+i+"].resize(static_cast<size_t>("+
+                        sequence_draw(rows)+"));\n";
+            }
             const std::string row=a->akind==3 ? "_row.second" : "_row";
             if (values.empty()) sample+="        for (auto& _row : "+temp+") if (!"+row+".empty()) return false;\n";
             else {
@@ -1253,6 +1282,11 @@
         verify += "      { const auto& _arr = " + enabled + " ? " + temp + " : " + a->cpp + ";\n"
                   "        const auto _size = static_cast<int64_t>(_arr.size());\n"
                   "        if (_size != " + length + ") return false;\n" + predicates(s.length, "_size");
+        for (const auto& [index,domain]:s.row_lengths) {
+            const auto i=std::to_string(index);
+            verify+="        { const int64_t _row_size=_size>"+i+" ? static_cast<int64_t>(_arr["+i+
+                    "].size()) : 0;\n"+predicates(domain,"_row_size")+"        }\n";
+        }
         if (s.index_scale>=0) {
             const auto value = read("_arr[_j]");
             verify += "        for (int64_t _j=0; _j<_size; ++_j) if ("+value+
