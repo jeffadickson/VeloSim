@@ -2877,3 +2877,11 @@ TITLE: Check the actual keys and side effects of C# associative operations
 STATEMENT: >>>
 The two-state C# path shall distinguish class objects by handle, preserve both outer and inner tuple limbs and apply each supported index update once. Check stored values, cardinality and final cursor independently of the finish marker. Trace VFE-M10-INTERVAL-085 and cpp_codegen.cpp map and assignment emission to csharp_typedmap.sv, compiler_csharp_packed and verification/m10/csharp-typed-maps.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-244
+STATUS: Draft
+TITLE: Check default reads without implicit insertion
+STATEMENT: >>>
+The C# two-state route shall preserve the declared key width of a map alias and distinguish the missing-key fallback from the set of stored entries. Check non-mutating reads, size, membership, first and next, an explicit string key named default and replacement with an empty pattern. Record reference differences. Trace INTERVAL-086 and cpp_codegen.cpp map reads and replacement to csharp_mapalias.sv, compiler_csharp_packed and verification/m10/csharp-map-defaults.json.
+<<<
