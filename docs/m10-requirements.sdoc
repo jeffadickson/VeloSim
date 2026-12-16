@@ -2421,3 +2421,11 @@ TITLE: Nullable built-in draws
 STATEMENT: >>>
 Two-state simulation of a C# packed graph shall evaluate an explicit object randomize receiver once, keep a live receiver through the call and return zero on a null receiver without invoking the solver or callbacks. Preserve null dereference errors for ordinary instance methods. Trace gen_method_call_expr in cpp_codegen.cpp to tests/native/csharp_nulldraw.sv, csharp_nullmethod.sv, compiler_csharp_packed and verification/m10/csharp-nulldraw.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-189
+STATUS: Draft
+TITLE: Typed bounds and randomization hooks
+STATEMENT: >>>
+On C# two-state graphs the actual object shall receive callback dispatch through a base handle and explicit super calls shall reach base implementations. Preserve scoped lookup precedence and reject a label of unrelated enum type before model generation. Trace tests/native/csharp_callbacks.sv and csharp_wrongenum.sv through compiler_csharp_packed to verification/m10/csharp-callbacks.json.
+<<<
