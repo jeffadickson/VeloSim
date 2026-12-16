@@ -6,178 +6,234 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 208,
-  "frontend": "c47db2a6208e81f41f8cbe1b04b7c78e27bd05f1",
-  "velosim": "a8eb83c7299900221491850f85253d9c4cfa739d",
-  "simulatedPasses": 112,
+  "latest": 210,
+  "frontend": "cc0150ff0da9d979f7d320bab8b83c48873097cd",
+  "velosim": "dc816b38bd10990b6d5ea5d42d44b9c857d73277",
+  "compileOnlyPasses": 1,
+  "compileDrivers": [
+    "t_srandom_class_dep"
+  ],
+  "simulatedPasses": 117,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 66,
-  "outstanding": 51,
-  "losses": 0,
+  "recovered": 72,
+  "outstanding": 45,
+  "losses": 1,
+  "lossEvents": [
+    [
+      209,
+      "t_randomize",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "generate"
+    ]
+  ],
   "roundColumns": [
     "QUAL",
     "passing",
-    "newSincePrevious"
+    "gainsIncludingRestorations",
+    "losses"
   ],
   "rounds": [
     [
       178,
       48,
+      0,
       0
     ],
     [
       179,
       56,
-      8
+      8,
+      0
     ],
     [
       180,
       57,
-      1
+      1,
+      0
     ],
     [
       181,
       58,
-      1
+      1,
+      0
     ],
     [
       182,
       62,
-      4
+      4,
+      0
     ],
     [
       183,
       64,
-      2
+      2,
+      0
     ],
     [
       184,
       67,
-      3
+      3,
+      0
     ],
     [
       185,
       69,
-      2
+      2,
+      0
     ],
     [
       186,
       71,
-      2
+      2,
+      0
     ],
     [
       187,
       73,
-      2
+      2,
+      0
     ],
     [
       188,
       74,
-      1
+      1,
+      0
     ],
     [
       189,
       76,
-      2
+      2,
+      0
     ],
     [
       190,
       78,
-      2
+      2,
+      0
     ],
     [
       191,
       80,
-      2
+      2,
+      0
     ],
     [
       192,
       82,
-      2
+      2,
+      0
     ],
     [
       193,
       84,
-      2
+      2,
+      0
     ],
     [
       194,
       86,
-      2
+      2,
+      0
     ],
     [
       195,
       88,
-      2
+      2,
+      0
     ],
     [
       196,
       91,
-      3
+      3,
+      0
     ],
     [
       197,
       93,
-      2
+      2,
+      0
     ],
     [
       198,
       96,
-      3
+      3,
+      0
     ],
     [
       199,
       100,
-      4
+      4,
+      0
     ],
     [
       200,
       101,
-      1
+      1,
+      0
     ],
     [
       201,
       103,
-      2
+      2,
+      0
     ],
     [
       202,
       106,
-      3
+      3,
+      0
     ],
     [
       203,
       107,
-      1
+      1,
+      0
     ],
     [
       204,
       109,
-      2
+      2,
+      0
     ],
     [
       205,
       110,
-      1
+      1,
+      0
     ],
     [
       206,
       112,
-      2
+      2,
+      0
     ],
     [
       207,
       113,
-      1
+      1,
+      0
     ],
     [
       208,
       114,
+      1,
+      0
+    ],
+    [
+      209,
+      117,
+      4,
       1
+    ],
+    [
+      210,
+      120,
+      3,
+      0
     ]
   ],
   "columns": [
@@ -190,7 +246,7 @@
   ],
   "cases": [
     ["t_class_hier_construction","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_MEMBER"],
-    ["t_constraint","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",null,"unsupported","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",209,"pass",""],
     ["t_constraint_array_index","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",182,"pass",""],
     ["t_constraint_array_index_simple","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",182,"pass",""],
     ["t_constraint_array_limit","a29be6be5701efa1df5365b770c98bd6a605cb4fd3d5b8bee04c91f8cf9d3f56","unsupported",null,"unsupported","VSIM-ADAPTER: expected compilation error requires diagnostic mapping"],
@@ -201,9 +257,9 @@
     ["t_constraint_cls_arr_member","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_cond","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_countones","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",197,"pass",""],
-    ["t_constraint_dist","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",null,"unsupported","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_dist","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",null,"elaborate","VFE_UNSUPPORTED_CLASS_ARRAY_INITIALIZER"],
     ["t_constraint_dyn_queue_basic","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_ARRAY_SHAPE"],
-    ["t_constraint_extern","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",null,"unsupported","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_extern","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",209,"pass",""],
     ["t_constraint_foreach","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_func_call","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",201,"pass",""],
     ["t_constraint_func_call_root_varref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",201,"pass",""],
@@ -216,10 +272,10 @@
     ["t_constraint_inside_typedef_array","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",185,"pass",""],
     ["t_constraint_mode","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_mode_ctor","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",192,"pass",""],
-    ["t_constraint_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
-    ["t_constraint_nested_class","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",null,"unsupported","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",210,"pass",""],
+    ["t_constraint_nested_class","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_operators","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
-    ["t_constraint_pure","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_MEMBER"],
+    ["t_constraint_pure","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",209,"pass",""],
     ["t_constraint_redops","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_TEMPLATE"],
     ["t_constraint_solve_before","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_state","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","generate",195,"pass",""],
@@ -259,7 +315,7 @@
     ["t_randomize_inline_var_ctl_unsup_2","db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707","unsupported",null,"unsupported","VSIM-ADAPTER: unsupported positive lint contract"],
     ["t_randomize_inside_cond","2b06a8edb8e9a90a3cce997fcf749b225526092fc265a94983c1dc71efac7758","unsupported",200,"pass",""],
     ["t_randomize_local_paramed","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",203,"pass",""],
-    ["t_randomize_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",null,"generate","VSIM_UNSUPPORTED t/t_randomize_method.v:181:13 object randomization needs nonstatic rand integral fields up to 64 bits: str"],
+    ["t_randomize_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",null,"generate","VSIM_UNSUPPORTED t/t_randomize_method.v:181:13 object randomization needs rand or nonstatic randc integral fields up to 64 bi"],
     ["t_randomize_method_constraints","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_randomize_method_param","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","elaborate",202,"pass",""],
     ["t_randomize_method_std","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",196,"pass",""],
@@ -274,7 +330,7 @@
     ["t_randomize_prepost_with_baseref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",189,"pass",""],
     ["t_randomize_queue_size","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_ARRAY_SHAPE"],
     ["t_randomize_rand_mode","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate",182,"pass",""],
-    ["t_randomize_rand_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",null,"generate","VSIM_UNSUPPORTED t/t_randomize_rand_mode_static.v:103:5 rand_mode needs an instance rand field"],
+    ["t_randomize_rand_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",210,"pass",""],
     ["t_randomize_shift_distribution","7439770158cc0a4d651aab8e5c611c88de06c6dc1a3175af63b0f79e2a5362b0","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_randomize_soft","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",194,"pass",""],
     ["t_randomize_soft_cross_object","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
@@ -295,7 +351,7 @@
     ["t_randsequence_svtests","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate",null,"elaborate","VFE_UNSUPPORTED_RANDSEQUENCE"],
     ["t_randstate_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",184,"pass",""],
     ["t_randstate_obj","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate",184,"pass",""],
-    ["t_srandom_class_dep","30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_MEMBER"],
+    ["t_srandom_class_dep","30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c","elaborate",209,"pass",""],
     ["t_std_randomize_assoc","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",179,"pass",""],
     ["t_std_randomize_mod","5d937458fbe0ddf97f8c1f9423693f2cc5bea14e2a4bbd0b87b0af3e06a12155","unsupported",204,"pass",""],
     ["t_std_randomize_no_args","5d937458fbe0ddf97f8c1f9423693f2cc5bea14e2a4bbd0b87b0af3e06a12155","unsupported",204,"pass",""],
