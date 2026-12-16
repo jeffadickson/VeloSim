@@ -1,10 +1,11 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift, reduction };
+    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift, reduction, structure };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* f:type->fields)
             for (auto* tag:lst(f->node,"Attributes"))
                 if (tag->name()=="vfe.scalar_layout.1") return ScalarRelation::members;
+                else if (tag->name()=="vfe.struct_value.1") return ScalarRelation::structure;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
                 if (tag->name()=="vfe.reduction_pin.1") return ScalarRelation::reduction;
@@ -472,6 +473,85 @@
     // One aggregate has one backing value. Randomize a private copy,
     // respecting unpacked member qualifiers, then publish exactly once.
     // A packed union's views must never be drawn independently.
+    // A whole unqualified structure inherits the enclosing field's
+    // activity. Sample nested enum leaves by declaration, never by mask.
+    std::string struct_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* at) {
+            unsupported(at,"RAND_STRUCT_VALUE: expected independent integral fields and plain structures");
+            return std::string{};
+        };
+        if (type->base || !type->arr_fields.empty() || !lst(type->node,"Constraints").empty() ||
+            type->fields.size()!=lst(type->node,"Variables").size()) return reject(call);
+        for (auto& cls:classes_)
+            if (cls.get()!=type && class_assignable(cls.get(),type)) return reject(call);
+        std::string code;
+        for (auto* f:type->fields) {
+            auto* node=f->node;
+            if (node->get_field_int("VpiRandType")==1) continue;
+            if (f->static_prop || f->vkind || !f->w || node->get_field_int("VpiRandType")!=2 ||
+                !node->get_field_bool("VpiIsRandomized") || !node->get_field_bool("VpiAutomatic") ||
+                node->get_field_bool("VpiConstantVariable")) return reject(node);
+            auto* ts=unwrap_ts(ref1(node,"Typespec"));
+            if (!ts || ts_width(ts)!=f->w) return reject(node);
+            if (ts->object_type()==OT::StructTypespec) {
+                auto tags=lst(node,"Attributes");
+                if (tags.size()!=1 || tags[0]->name()!="vfe.struct_value.1" ||
+                    node->object_type()!=OT::StructVar) return reject(node);
+            }
+            code+="      if (_rand_enabled_"+f->cpp+") {\n        auto _word="+f->cpp+";\n";
+            auto put=[&](unsigned offset,unsigned width,std::string value) {
+                auto lo=std::to_string(offset);
+                if (f->w>64)
+                    code+="        _word=_word.put_bits("+lo+","+std::to_string(width)+","+value+");\n";
+                else
+                    code+="        _word=static_cast<"+stype(f->w)+">(uint64_t(_word) | (("+value+" & "+
+                        lit(maskv(width))+") << "+lo+"));\n";
+            };
+            if (f->w<=64) code+="        _word=0;\n";
+            std::function<bool(Node*,unsigned,unsigned,unsigned)> emit =
+                [&](Node* t,unsigned lo,unsigned width,unsigned depth) {
+                if (!t || !width || depth>10) return false;
+                switch (t->object_type()) {
+                case OT::StructTypespec: {
+                    std::set<std::string> names;
+                    unsigned high=width;
+                    for (auto* m:lst(t,"Members")) {
+                        if (!m || !names.insert(m->name()).second || m->get_field_bool("VpiRandType")) return false;
+                        auto* child=unwrap_ts(ref1(m,"Typespec"));
+                        auto w=ts_width(child);
+                        if (!child || w<1 || w>high) return false;
+                        high-=unsigned(w);
+                        if (!emit(child,lo+high,unsigned(w),depth+1)) return false;
+                    }
+                    return high==0;
+                }
+                case OT::EnumTypespec: {
+                    if (width>32) return false;
+                    auto labels=lst(t,"Enum_consts");
+                    if (labels.empty()) return false;
+                    std::string values;
+                    std::set<uint64_t> seen;
+                    for (auto* label:labels) {
+                        auto value=enum_number(label,width,ts_signed(t));
+                        if (!value || !seen.insert(uint64_t(*value)&maskv(width)).second) return false;
+                        values+=(values.empty() ? "" : ",")+lit(uint64_t(*value)&maskv(width));
+                    }
+                    put(lo,width,"std::array<uint64_t,"+std::to_string(labels.size())+">{"+values+
+                        "}[std::uniform_int_distribution<unsigned>(0,"+std::to_string(labels.size()-1)+")(_rng)]");
+                    return true;
+                }
+                case OT::BitTypespec: case OT::LogicTypespec: case OT::IntTypespec: case OT::LongIntTypespec:
+                    for (unsigned i=0;i<width;i+=64) put(lo+i,std::min(64u,width-i),"_rng()");
+                    return true;
+                default: return false;
+                }
+            };
+            if (!emit(ts,0,f->w,0)) return reject(node);
+            code+="        "+f->cpp+"=_word;\n      }\n";
+        }
+        return code+"      return true;\n";
+    }
+
     std::string member_draw(Cls* type,Node* call) {
         auto reject=[&](Node* at,const std::string& reason) {
             unsupported(at,"RAND_MEMBER_DOMAIN: "+reason);

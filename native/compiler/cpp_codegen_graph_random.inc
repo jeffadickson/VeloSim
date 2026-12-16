@@ -453,7 +453,12 @@
         size_t visits=0;
         std::function<bool(Cls*,std::vector<std::string>,std::string,std::string)> visit =
             [&](Cls* c,std::vector<std::string> path,std::string access,std::string active) {
-            if (!c || c->base || c->is_interface || (c!=type && !c->arr_fields.empty()) ||
+            // A base without storage or predicates contributes only
+            // dispatch. Inherited hooks are still checked on the leaf.
+            for (auto* p=c ? c->base : nullptr;p;p=p->base)
+                if (p->is_interface || !lst(p->node,"Variables").empty() ||
+                    !lst(p->node,"Constraints").empty()) return false;
+            if (!c || c->is_interface || (c!=type && !c->arr_fields.empty()) ||
                 c->find_method("pre_randomize") || c->find_method("post_randomize") ||
                 !ancestors.insert(c).second || path.size()>16 || ++visits>256) return false;
             for (auto& other:classes_)
@@ -610,6 +615,8 @@
                     if (kind==V::VpiEqOp) lo=hi=*bound;
                     else if (kind==V::VpiLtOp) hi=*bound-1;
                     else if (kind==V::VpiGtOp) lo=*bound+1;
+                    else if (kind==V::VpiLeOp) hi=*bound;
+                    else if (kind==V::VpiGeOp) lo=*bound;
                     else return reject(op,"unsupported scalar comparator");
                 }
                 clauses+="        _graph.range("+id(a)+","+std::to_string(lo)+"LL,"+std::to_string(hi)+"LL);\n";

@@ -1671,6 +1671,7 @@
     // so that another root can reuse a previously verified child type.
     std::unordered_set<Cls*> preparing_children_;
     std::unordered_set<Sig*> independent_edges_;
+    std::unordered_set<Sig*> family_edges_;
     bool independent_child(Cls* owner, Sig* handle, Node* call) {
         auto* child=handle->cls;
         auto independent=[&](Cls* c) {
@@ -1691,13 +1692,35 @@
         };
         // Every dynamic parent sharing this declaration must have
         // exactly this random handle. A child's own outgoing edge is
-        // validated recursively. Disallow dynamic child substitution.
+        // validated recursively. A storage-free root can dispatch
+        // into independently validated descendant families. A derived
+        // owner may also link back to its own concrete base type.
+        const bool local=child && child!=owner && class_assignable(owner,child);
+        if (local) {
+            for (auto* f:child->fields)
+                if (f->vkind==3 && f->node->get_field_int("VpiRandType")==2) {
+                    unsupported(call,"RAND_CHILD_GRAPH: multiple dynamic child handles");
+                    return false;
+                }
+        }
+        const bool dispatch=child && (local || (lst(child->node,"Variables").empty() &&
+            lst(child->node,"Constraints").empty()));
         bool safe=child && !child->base && child!=owner && independent(child);
         for (const auto& entry:classes_) {
             auto* c=entry.get();
-            if (safe && c!=child && class_assignable(c,child)) safe=false;
+            if (safe && c!=child && class_assignable(c,child))
+                safe=dispatch && !c->is_interface && !c->find_method("randomize") &&
+                     !c->find_method("pre_randomize") && !c->find_method("post_randomize") &&
+                     !uses_pins(c) && scalar_relation(c)==ScalarRelation::none;
             if (class_assignable(c,owner) || class_assignable(owner,c))
-                safe=safe && c!=child && independent(c);
+                safe=safe && (local || c!=child) && independent(c);
+        }
+        if (safe && local) {
+            // The ongoing family walk validates the base and siblings.
+            // Defer object identity checks to the live chain.
+            independent_edges_.insert(handle);
+            family_edges_.insert(handle);
+            return true;
         }
         if (!safe || !preparing_children_.insert(child).second) {
             unsupported(call,"RAND_CHILD_GRAPH: expected an acyclic chain of independent concrete children with validated callbacks");
@@ -1862,6 +1885,7 @@
             auto result=relation==ScalarRelation::guarded ? guarded_draw(type,call) :
                         relation==ScalarRelation::reduction ? reduction_draw(type,call) :
                         relation==ScalarRelation::queues ? queue_bounds_draw(type,call) :
+                        relation==ScalarRelation::structure ? struct_draw(type,call) :
                         relation==ScalarRelation::members ? member_draw(type,call) :
                         relation==ScalarRelation::chain ? chain_draw(type,call) :
                         relation==ScalarRelation::power ? power_draw(type,call) : bit_draw(type,call);
@@ -1871,7 +1895,7 @@
             return true;
         }
         if (graph_draws_.contains(type)) return true;
-        if (graph_block(ref1(call,"With")) || needs_graph(type)) {
+        if (!type->base && (graph_block(ref1(call,"With")) || needs_graph(type))) {
             if (has_cycles(type)) {
                 unsupported(call,"RAND_CYCLE_DOMAIN: joint cyclic domains require a joint permutation");
                 return false;
@@ -1898,6 +1922,19 @@
             if (!marked) {
                 unsupported(call, "random field metadata missing, rebuild with VFE-M10-RAND-029");
                 return false;
+            }
+            // A sibling may need a graph draw even when the method
+            // was looked up through an unconstrained base. Never feed
+            // those predicates to the independent interval solver.
+            if (c->base && needs_graph(c)) {
+                if (has_cycles(c)) {
+                    unsupported(call,"RAND_CYCLE_DOMAIN: joint cyclic domains require a joint permutation");
+                    return false;
+                }
+                auto draw=graph_draw(c,call,nullptr);
+                if (draw.empty()) return false;
+                graph_draws_.emplace(c,std::move(draw));
+                continue;
             }
             if (!collect_domains(c, domains)) return false;
             // Even an unconstrained parent needs deferred scalar writes
@@ -2555,13 +2592,24 @@
         // Visit the actual object once, even through a base reference.
         // Complete all pre hooks before solving. Post hooks run only after
         // the whole chain commits, with children visible to their parents.
-        std::string visit;
+        std::string visit,enter,leave;
         for (auto* scope=c; scope; scope=scope->base)
-            for (auto* f:scope->fields) if (independent_edges_.contains(f))
+            for (auto* f:scope->fields) if (independent_edges_.contains(f)) {
                 visit="      if (_rand_enabled_"+f->cpp+" && "+f->cpp+") "+f->cpp+"->";
-        code += "    virtual void _pre_tree() {\n      m_pre_randomize();\n";
+                if (family_edges_.contains(f)) {
+                    // Static types can repeat in a finite list. Check
+                    // identity before recursive traversal, without
+                    // imposing allocation or state on ordinary edges.
+                    code+="    bool _visiting=false;\n";
+                    enter="      if (_visiting) {\n"
+                          "        std::fputs(\"VSIM_UNSUPPORTED RAND_CHILD_CYCLE "+cstr(f->node->file)+":"+std::to_string(f->node->line_no)+" "+f->cpp+"\\n\", stderr);\n"
+                          "        _g_top->_record_task(true,true);\n      }\n      _visiting=true;\n";
+                    leave="      _visiting=false;\n";
+                }
+            }
+        code += "    virtual void _pre_tree() {\n"+enter+"      m_pre_randomize();\n";
         if (!visit.empty()) code += visit+"_pre_tree();\n";
-        code += "    }\n    virtual void _post_tree() {\n";
+        code += leave+"    }\n    virtual void _post_tree() {\n";
         if (!visit.empty()) code += visit+"_post_tree();\n";
         code += "      m_post_randomize();\n    }\n";
         if (auto it = inline_draws_.find(c); it != inline_draws_.end()) code += it->second;

@@ -3385,3 +3385,13 @@ The original t_constraint_redops checks XOR only. csharp_reductions.sv checks al
 LLVM 19.1.1 generator line/branch percentages for cpp_codegen.cpp, cpp_codegen_scalar_relations.inc and cpp_codegen_random.inc were 58.15/43.17, 92.55/60.88 and 93.65/68.51 on 141 nonempty cs322full graphs, two previews and four directed inputs. Generated model branch coverage unmeasured.
 
 Separate instrumented replays reached 55/55 guards with matching outputs. compiler_csharp_packed passed 1/1 in 409.78 s.
+
+## QUAL-223 | Dispatch through a base and nested enum domains
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-066 Release CLI. The original global mode failure covered three paths. A storage-free base blocked graph traversal, preparing a field mode sent a sibling graph to the interval solver and a polymorphic child was rejected even with a null default. An additional local test then exposed missing inclusive comparisons in graph intersections. csharp_dispatch.sv checks scalar and joint dynamic receivers, a frozen child, null and rollback. Changing the inclusive upper endpoint from five to six tripped line 35. csharp_baddispatch.sv rejects an inherited random field at 16:9 with RAND_OBJECT_GRAPH, exit 4 and no header.
+
+csharp_family.sv distinguishes repeated types from repeated object identities. csharp_childcycle.sv checks RAND_CHILD_CYCLE on the handle declaration at line 6, exit 1. The original unsupported direct recursive declaration and sibling probes remain negative. csharp_structvalue.sv checks two sparse enum slices in a wide aggregate, ordinary state and field mode across 1024 draws and 10 frozen calls. Changing a declared code from two to one tripped line 20. The upstream t_randomize_method also exercises these paths with implicit class construction and aliases.
+
+LLVM 19.1.1 generator line/branch percentages were 58.11/43.09 for cpp_codegen.cpp, 92.50/61.19 for cpp_codegen_scalar_relations.inc, 92.87/68.15 for cpp_codegen_random.inc and 98.33/65.56 for cpp_codegen_graph_random.inc. Inputs were 143 nonempty cs323full graphs, two previews and five directed inputs. Generated model branch coverage unmeasured.
+
+Separate instrumented replays reached 38/38 guards with matching outputs. compiler_csharp_packed passed 1/1 in 434.14 s.
