@@ -7364,6 +7364,14 @@ protected:
         const bool rd_ = fnm.rfind("$readmem", 0) == 0, hex = fnm.back() == 'h';
         if (a->akind == 3) {
             // Associative array: sparse, keyed by address.
+            if (a->key_cls || a->key_width > 64 || a->elem_cls || a->elem_is_real) {
+                unsupported(args[1], "memory file requires an integral address up to 64 bits and packed elements");
+                return {};
+            }
+            if (!rd_ && have(2)) {
+                unsupported(args[1], "bounded associative memory file output");
+                return {};
+            }
             const std::string T = stype(a->ew), ac = acc_arr(a);
             const std::string st = have(2) ? as_i64(args[2]) : "0", fi = have(3) ? as_i64(args[3]) : "0";
             const std::string rad = hex ? "'h'" : "'b'";
@@ -7371,14 +7379,19 @@ protected:
             std::string b = "[&]() -> uint64_t {\n  const std::string _fn = " + str_arg(args[0]) + ";\n";
             if (rd_) {
                 note_write(a->id);
-                b += "  " + ac + ".clear();\n  if (!vsim_rt::sv_readmem(_fn, " + std::string(hex ? "true" : "false") + ", " + std::to_string(a->ew) + ", 0, INT64_MAX, " +
+                // A memory file updates the addresses it contains. Preserve
+                // unrelated entries and the fallback, including on open failure.
+                b += "  if (!vsim_rt::sv_readmem(_fn, " + std::string(hex ? "true" : "false") + ", " + std::to_string(a->ew) + ", 0, INT64_MAX, " +
                      (have(2) ? "true" : "false") + ", " + st + ", " + (have(3) ? "true" : "false") + ", " + fi + ", [&](int64_t _i, const std::vector<uint64_t>& _w) {\n";
                 if (a->ew > 64) b += "    " + T + " _t{}; for (unsigned _k = 0; _k < " + T + "::Words; ++_k) _t.w[_k] = _w[_k]; _t.norm(); " + ac + "[_i] = _t;\n";
                 else b += "    " + ac + "[_i] = static_cast<" + T + ">(_w[0]);\n";
                 b += read_end;
             } else {
-                b += "  std::ofstream _o(_fn, std::ios::binary);\n  int64_t _next = INT64_MIN;\n  for (const auto& [_k, _v] : " + ac +
-                     ") {\n    if (_k != _next) _o << \"@\" << std::hex << _k << std::dec << \"\\n\";\n    _next = _k + 1;\n";
+                // The implicit first address is zero. Only discontinuities
+                // need @ markers. Unsigned successor arithmetic avoids overflow.
+                b += "  std::ofstream _o(_fn, std::ios::binary);\n  uint64_t _next = 0;\n  for (const auto& [_k, _v] : " + ac +
+                     ") {\n    const uint64_t _addr = static_cast<uint64_t>(_k);\n"
+                     "    if (_addr != _next) _o << \"@\" << std::hex << _addr << std::dec << \"\\n\";\n    _next = _addr + 1;\n";
                 if (a->ew > 64) b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_v.w, " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
                 else b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_v), " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
                 b += "  }\n";

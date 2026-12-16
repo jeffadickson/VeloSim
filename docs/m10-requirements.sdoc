@@ -2989,3 +2989,11 @@ TITLE: Class handles in typed associative arrays
 STATEMENT: >>>
 For C# graphs the generator shall materialize an input map in the constructor formal domain, preserving copy semantics for maps and identity for contained handles. Reject incompatible domains and unsupported directions. Trace cpp_codegen.cpp to tests/native/csharp_handlemap.sv via csharp_packed.cmake and verification/m10/csharp-handle-maps.json. See VFE-M10-INTERVAL-097.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-258
+STATUS: Draft
+TITLE: Sequence deletion and sparse address preservation
+STATEMENT: >>>
+The two-state C# route shall update only addressed associative memory entries on file input, omit a redundant address marker at zero, emit explicit markers at gaps and reject unsupported bounded sparse writes before publication. Preserve queue and map iteration on deletion. Trace cpp_codegen.cpp and csharp_packed.cmake to csharp_shrink.sv, csharp_overlay.sv, csharp_badoverlay.sv and verification/m10/csharp-sparse-overlay.json. See VFE-M10-INTERVAL-098.
+<<<
