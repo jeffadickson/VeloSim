@@ -1183,3 +1183,7 @@ Keep driver-relative source names intact through the C# CLI. Its SourceManager a
 ### QUAL-177 | C# scoped class identity
 
 Populate module classes through the same inheritance walk as compilation-unit classes. Resolve unqualified names in the instance and store qualified identities in AllClasses. Preserve separate interval operations for each clause. Reuse the existing scalar, conditional and guarded foreach distribution tags. Distinguish shared mass from per-value mass.
+
+### QUAL-178 | C# sequence constraints
+
+The C# frontend records typed selector roles before constructing hard interval operations. Separate the sampled index from the current foreach binder. Preserve unbounded shape metadata only for known one-dimensional dynamic storage. Delay the choice of packed replication versus destination resize until the consumer sees an assignment pattern. Reject unresolved unpacked dimensions at their source. An earlier graph incorrectly represented associative arrays with singleton storage.

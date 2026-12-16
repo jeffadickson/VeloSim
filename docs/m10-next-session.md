@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-178 | C# only
+
+Start with frontend 934f897 and VeloSim 7e1a4dc. See verification/m10/csharp-sequences.json and QUAL-168, 170, 177 and 178. 48/165 focused C# driver passes. No 2,238-driver rerun. Keep t_constraint_assoc_arr_others rejected until packed key identity, sparse writes, traversal and randomized values work together. Check original keys survive in generated storage and verify unrelated keys remain absent. Preserve tests for genuine singletons. Keep the two-state and four-state results distinct and update [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.
+
 ## QUAL-177 | C# only
 
 Use frontend 28196f4 and the QUAL-177 manifest csharp-distributions.json. Keep the 165-driver filter fixed. 40 passed, 125 failed. Next lower verified one-dimensional sequence shapes, size and reduction constraints through existing packed tags. Check nested rand_mode and all nine gains. Keep [frontend issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.

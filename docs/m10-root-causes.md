@@ -1227,3 +1227,7 @@ The seven resolved failures comprise two nested signed object graphs, one width 
 ### QUAL-177 | Broader C# sample
 
 Five weighted drivers, three constrained rand_mode drivers and one object RNG driver gained. 77 stops in elaboration include module-local classes that now reach declaration checking. Investigate data.size() and reduction projections as a group using t_constraint_dyn_array_reduction and t_constraint_array_reduction_inherit. See the driver-by-driver comparisons in verification/m10/csharp-distributions.json.
+
+### QUAL-178 | First stops on the C# route
+
+Eight new passes cover inherited and dynamic reductions, inline lengths, symbolic indices, queue constraints and wide elements. Remaining elaboration stops comprise class constraints (37), array shape (11), inline constraints (7), class templates (4), randsequence (4), class bases (3), incomplete classes (3) and scope randomization (1). Another 22 stop in generation, 19 at unsupported contracts, four in simulation and two during driver checks. Address typed associative keys and foreach semantics together. t_constraint_assoc_arr_others requires enum, packed struct and packed array keys. Compare with valid singleton controls and noncontiguous keys.

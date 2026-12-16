@@ -1179,3 +1179,7 @@ The 18 original drivers passed 17/18 in 72 s on the two-state C# route. All seve
 ### QUAL-177 | C# distribution and module scopes
 
 The broader name-selected group improved from 31 to 40 of 165 original drivers, nine gains and zero losses. All 17 previous passes from the narrower 18 remain passing. See verification/m10/csharp-distributions.json. No new full gate count.
+
+### QUAL-178 | C# sequence projection
+
+48/165 focused drivers pass, up from 40 and the original 31. No losses at either checkpoint. All 17 new positive simulations replayed with identical output and 143/143 detected guard sites reached. 117 drivers still fail. The full 2,238 gate remains unrun on this pair. See verification/m10/csharp-sequences.json.

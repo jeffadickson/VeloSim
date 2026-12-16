@@ -790,3 +790,7 @@ C# passed the nowarn output comparison. The default warnings used incorrect sour
 ### QUAL-177
 
 Class templates inside modules, package class imports, arbitrary conditional support changes and overlapping bins remain open. In the 165-driver cohort the earlier t_randomize_prepost_super completion omitted both module classes. It now compiles both methods but executes neither hook.
+
+### QUAL-178
+
+Typed associative storage and keyed foreach remain unqualified. Count zero in a class is rejected. The pre-existing zero-count module convention still produces graph metadata for a compatibility test and is not evidence of runtime correctness. Replays measure generated guard lines on single-header cases only. Split classes and custom runtime arguments are excluded from that diagnostic.
