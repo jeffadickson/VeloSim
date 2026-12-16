@@ -1163,3 +1163,7 @@ C# b02b55a and VeloSim 3ebbdd1 brought t_std_randomize through its original Pyth
 ### QUAL-173
 
 The scoped method driver joins the previous five original drivers. Five of seven prior failures pass with C# bba6bec and VeloSim 7e7d98c. See verification/m10/csharp-scoped.json. Two remaining elaboration failures.
+
+### QUAL-174
+
+Seven original drivers passed through C#, including six of the seven previously rejected. C# aedd2c7 and shared VeloSim de12fe7. See verification/m10/csharp-ordered.json. One unique driver remains from the seven.

@@ -778,3 +778,7 @@ Wide fixed draws require a proven unsigned bound fitting 64 bits. The tuple path
 ### QUAL-173
 
 Direct getter projection is a compatibility subset, not full function constraint semantics. Additional virtual overrides, impure getter bodies, general class array initializers and multi-index queue predicates remain outside this slice.
+
+### QUAL-174
+
+The bounded solve-before projection covers one weighted variable and one bounded key. The unique group must cover the whole fixed vector. Only an adjacent exact soft/disable pair cancels. No general soft solver or probability guarantee.

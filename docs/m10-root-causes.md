@@ -1215,3 +1215,7 @@ One scope source resolved by fixed-array domain projection, independent caller s
 ### QUAL-173
 
 Caller and receiver identity, getters, enum ambiguity and missing queue contents accounted for the scoping driver. Remaining failures are a mixed distribution and a caller-dependent unsigned method source.
+
+### QUAL-174
+
+One mixed source resolved. Initial lowering lost two bare randomize calls within an assertion. Tracing now shows five draws. Remaining source involves unsigned method constraints and no-inline code inspection.

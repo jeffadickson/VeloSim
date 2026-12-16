@@ -1167,3 +1167,7 @@ Use a distinct declaration per foreach loop, including sibling names, and keep t
 ### QUAL-173
 
 Delay class method bodies until enclosing constants and signatures exist. In a scoped equality, both path roots and declaration bindings survive serialization. The shared compiler checks function bodies, enum identity and handle activation before forming pins or read-only state predicates.
+
+### QUAL-174
+
+The solver projects feasible ordered support before sampling. Distinct dependent choices cannot multiply an upstream bin weight. Frozen fields and caller pins filter feasibility, then a second stage assigns dependents and publishes after verification.

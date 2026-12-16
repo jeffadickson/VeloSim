@@ -1,5 +1,10 @@
 # Continue M10
 
+## QUAL-174 | C# only
+
+Start with csharp-ordered.json in verification/m10, plus QUAL-174. C# aedd2c7 and VeloSim de12fe7. Seven focused drivers pass, six of the original seven. Finish t_randomize_method_with and verify all 20 divisor results in addition to the original driver checks.
+
+
 ## QUAL-173 | C# only
 
 C# bba6bec and shared implementation 7e7d98c. See verification/m10/csharp-scoped.json. Six original drivers passed, 13 prior generated headers identical. Next t_randomize (ordered distribution and dependent leaves), t_randomize_method_with (unsigned receiver bounds, divisor, hierarchy, static calls, local typedef and driver --fno-inline plus per-class source checks). Do not satisfy the class file oracle with dummy files.
