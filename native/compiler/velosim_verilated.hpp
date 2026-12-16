@@ -401,6 +401,9 @@ struct FmtArg {
     // A typed string gets quotes under %p. Already rendered containers,
     // diagnostic text and format strings must remain verbatim.
     bool quote_pattern = false;
+    // Numeric handles can carry a separate snapshot for assignment-pattern
+    // formatting. The payload is never substituted for a numeric conversion.
+    bool has_object_pattern() const { return k==U && !r.empty(); }
     static FmtArg string_value(std::string x) {
         auto a = raw_str(std::move(x));
         a.quote_pattern = true;
@@ -595,6 +598,13 @@ inline std::string enum_text(const FmtArg& a, char spec, int width, bool left) {
 inline std::string pattern_hex(const FmtArg& value) {
     return "'h" + fmt_digits(value, 'h', true, 0);
 }
+inline std::string pattern_string(const std::string& value) {
+    return "\"" + value + "\"";
+}
+// String leaves are indivisible even though std::string has iterators.
+inline std::string sequence_pattern(const std::string& value, uint32_t) {
+    return pattern_string(value);
+}
 // Recurse on actual container storage, preserving empty and singleton
 // boundaries. The generator supplies the packed width of integral leaves.
 template<class T>
@@ -608,12 +618,11 @@ std::string sequence_pattern(const T& value, uint32_t width) {
             first = false;
         }
         return text + "}";
+    } else if constexpr (requires { value.w; }) {
+        return pattern_hex(FmtArg::wide(value.w, width, false));
     } else {
         return pattern_hex(FmtArg::u64(static_cast<uint64_t>(value), width, false));
     }
-}
-inline std::string pattern_string(const std::string& value) {
-    return "\"" + value + "\"";
 }
 
 // Round integer time to the nearest source unit without overflowing at the
@@ -661,7 +670,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
             if (sp == 'h') sp = 'x';
             if (sp == 'p') {
-                if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', width, prec);
+                if (a.has_object_pattern()) out += a.r;
+                else if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', width, prec);
                 else if (a.k == FmtArg::S) out += fmt_unescape(a.s);
                 else if (a.k == FmtArg::R) out += a.r;
                 else out += minw ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
@@ -1547,6 +1557,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
                 }
                 else if (a.k == FmtArg::R) out += a.r;
                 else if (sp == 'u') { const uint32_t nb = (a.w + 7) / 8; for (uint32_t k = 0; k < nb; ++k) out += static_cast<char>(((a.k == FmtArg::W ? a.p[k / 8] : a.u) >> ((k % 8) * 8)) & 0xffu); }
+                else if (sp == 'p' && a.has_object_pattern()) out += a.r;
                 else if (sp == 'p' && a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
                 else if (sp == 'p') out += zpad ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
                 else if (sp == 'd') out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);

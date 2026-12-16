@@ -1090,3 +1090,7 @@ QUAL-269. The direct named sequence query change does not resolve arbitrary hier
 ## QUAL-275
 
 Typed row work is limited to the tested two-state integral domains. General record copying, nested class and wide/string values, complex allocation conversions and four-state nested storage remain open. Array-valued constant calls cover named one-dimensional int return types with positional inputs and whole-element writes. A reference tool's constant-conversion failure did not determine the expected answer. Slang AST values and upstream guards supplied independent checks. Coverage and directed mutations are scoped per QUAL entry. No global mutation score or performance comparison was collected.
+
+## QUAL-279 | C# arrays and records
+
+Only unbounded homogeneous string record queues with positional construction and input forwarding are covered. Class %p support here requires a complete record-only layout. Mixed structs, keyed records and general object formatting remain open. t_queue_struct still fails. Fixed patterns cover bounded 1D/2D arrays of at most 4,096 elements, integral leaves up to 64 bits and blocking, side-effect-free assignments. No extension to four-state behavior.

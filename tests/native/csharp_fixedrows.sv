@@ -36,6 +36,8 @@ module t;
     data[0][1]=96'h12345678_ffffffff_12345678;
     if (copy[0]!==96'hfedcba98_01020304_56789abc || copy[1]!==96'hffffffff_00000000_00000000) $stop;
     if (data[0][1]!==96'h12345678_ffffffff_12345678) $stop;
+    if ($sformatf("%p",q[0])!="'{\"first-long-value\", \"second\"}") $stop;
+    if ($sformatf("%p",data[0])!="'{'hfedcba980102030456789abc, 'h12345678ffffffff12345678}") $stop;
     $display("FIXED_ROWS_OK");
     $finish;
   end

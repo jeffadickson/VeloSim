@@ -3141,3 +3141,27 @@ TITLE: Queue values with fixed unpacked rows
 STATEMENT: >>>
 Preserve positional order and value copies across fixed arrays and queue rows including string and wide integral elements. Check both indices before queue growth. Trace cpp_codegen.cpp to tests/native/csharp_fixedrows.sv and verification/m10/csharp-fixed-rows.json. See VFE-M10-INTERVAL-116.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-277
+STATUS: Draft
+TITLE: Typed string records through class queues
+STATEMENT: >>>
+Forward class method inputs by value, retain each string, resolve member names and preserve the selected instance. Reject concatenations passed as a record. Trace cpp_codegen_string_records.inc to csharp_recordqueue.sv, csharp_badrecordqueue.sv and verification/m10/csharp-record-queue.json. See VFE-M10-INTERVAL-117.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-278
+STATUS: Draft
+TITLE: Eight scope randomization targets
+STATEMENT: >>>
+Exercise eight simultaneous relational targets, infeasible rollback, a five-member chain and activity on two existing string-keyed entries at the last free destination. Trace cpp_codegen_scope_random.inc and cpp_codegen_fixed_scope.inc to tests/native/csharp_eighttargets.sv and verification/m10/csharp-eight-targets.json. See VFE-M10-INTERVAL-118.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-279
+STATUS: Draft
+TITLE: Fixed unpacked patterns and constant slices
+STATEMENT: >>>
+Read type-correct scalar stores through the two-state reader. Verify positional slice copies, replication, defaults and nonzero or negative bounds. Trace tests/native/csharp_fixedpatterns.sv and verification/m10/csharp-fixed-patterns.json. See VFE-M10-INTERVAL-119.
+<<<

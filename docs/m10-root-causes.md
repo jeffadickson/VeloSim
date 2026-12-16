@@ -1586,3 +1586,7 @@ QUAL-269. t_queue:53 was a dynamic dimension folded to an element bound. Direct 
 | String record member selection and composite alias | t_queue_arg, t_queue_unpacked | 2 | High, unresolved storage and type composition. Open in cs375rows |
 
 Counts identify examples, not extrapolated prevalence. Frozen E separates 639 adapter rejections from 164 elaboration, 327 generation, four native, 225 simulation and 42 driver/expectation failures. First signals in csharp-inventory-e.tsv are diagnostic hints.
+
+## QUAL-279 | C# arrays and records
+
+String field lookup lost record and instance identity in t_queue_arg. Counting commas in free scope calls cut the actual destination limit from eight to four. Fixed array pattern stores needed declared-order binding in three recovered array drivers. Five cs381patterns failures remain in t_array_in_struct, t_array_mda, t_array_pattern_concat, t_array_pattern_packed and t_array_pattern_side_effect. Separate packed destination typing from call evaluation and aggregate copies.

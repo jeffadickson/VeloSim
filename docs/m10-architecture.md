@@ -1489,3 +1489,7 @@ Resolve body typedefs in the storage pass alongside prior parameters. Keep calla
 A runtime row retains an outer domain and a separate inner ArrayVar. The frontend binds a typed or wildcard key before considering storage extent. A bare operation on a selected row uses the same receiver as a parenthesized invocation. Fixed rows carry declared direction. Loop cursor ownership is established by declaration identity and loop scope even when storage resides on the model. Module records with runtime members reuse the column path, without class lifetime attributes.
 
 Allocation and replacement are distinct operations. Evaluate explicit sources against previous storage and publish the newly sized value after conversion. Represent row repeats with a count and one shaped row. Constant functions copy arguments in declaration order, use the formal's bounds for indexing and track result writes across optimized and general selector paths. A failed or partial frame cannot supply a scalar parameter. General typed return expressions and additional dimensions still need a shared constant-value representation.
+
+## QUAL-279 | C# arrays and records
+
+Use nominal typespec identity and validate every member at the packed reader boundary. Carry an explicit positional pattern marker to distinguish records from ordinary concatenations. Keep numeric handle formatting independent of the %p snapshot. Plan all scalar writes for a fixed pattern before publishing a graph. Traverse in declaration order and translate to low-index-first storage only at a leaf.

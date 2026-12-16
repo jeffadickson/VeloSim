@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-279 | C# arrays and records
+
+Use frontend 566ec2700ef1055df3ffa14674a98e1e2a7aafcf (pinned381), build380 reader and the commit introducing verification/m10/csharp-fixed-patterns.json. Check cs2238f377 and build380/ct380.log before launching a new inventory. Investigate numeric keys on packed targets and side effects on keyed unpacked assignments. Preserve the seven open historical driver contracts and the t_queue_slice discrepancy. Other ports deferred to frontend issue 58.
+
 ## QUAL-275 | Array values and constant functions • 2026-12-16
 
 Resume codex/m10-completion with C# f1055e201b83cb315e7ee4546229c20750f70128 and VeloSim 5ca1d9504aa71da1c7e35d8c5ca04efca7f4897c plus the evidence commit. Inspect git status and compare HEAD with the remote before changing either checkout. C# only. C++ and Rust frontend parity is tracked in velosim-frontend issue 58. These results are two-state. Read QUAL-270 through QUAL-275 and verification/m10/csharp-focused-270-275.json. The latest focused cs377fold passed all eight t_dynarray drivers, including the original fixed and dynamic function paths. The preceding cs376allocation passed all eight t_assoc drivers. Do not combine selections.

@@ -1511,3 +1511,7 @@ QUAL-269 used 8653a9125e620495dff75d4fbdd9de86ead6007a / 72b9229a675a4c63f11e741
 Frozen inventory E on QUAL-268 increased framework acceptance from 816 to 836 of 2,238 (+20), accepted simulations from 772 to 791 (+19), with no lost acceptance, 1,401 failures and one skip. No forced results or detected timeout/kill events. Unverified semantic count and flakiness remain unknown. QUAL-239's seven exceptions persist, 110 of 117 historical failures recovered. Inventory F on f1055e201b83cb315e7ee4546229c20750f70128 and 5ca1d9504aa71da1c7e35d8c5ca04efca7f4897c is in progress. All eight original t_dynarray drivers passed in cs377fold. All eight t_assoc passed in cs376allocation. The newest class cast probe exercises automatic storage across two entries.
 
 See verification/m10/csharp-focused-270-275.json for paired revisions and scope. Full compiler_csharp_packed passed 1/1 in 1,054.92 seconds on build369, 1,196.30 seconds on build371 and 1,237.66 seconds on build373. Checked frozen manifests. build376 is pending. Concurrency differs, so these times do not establish a performance trend.
+
+## QUAL-279 | C# arrays and records
+
+C# 566ec27 and reader build380 accepted 17/22 focused cases. The preceding 25/26 selection on ba0471a includes all eight associative array drivers. No addition to frozen inventory F. See m10-qualification.md and the reports for QUAL-277 through 279.

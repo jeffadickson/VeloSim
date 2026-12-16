@@ -47,6 +47,7 @@ struct Sig {
     bool nba = false;
     bool local = false;
     bool top_port = false;
+    Node* string_record = nullptr; // Nominal unpacked input, copied by value.
     bool static_prop = false; // Scalar class statics belong to the enclosing simulation model.
     bool forced = false; // target of a procedural `force` (stores are suppressed while fz<id> is set)
     bool is_net = false;
@@ -94,6 +95,7 @@ struct Arr {
     bool assoc_str_key = false;
     bool integral_key = false; // Plain packed integer, excluding nominal enum and record keys.
     unsigned string_rank=0; // Complete sparse string paths, not a scalar key.
+    Node* string_record = nullptr; // Ordered string fields of a queue element.
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
     bool function_local = false; // Storage belongs to the invocation, not the model.
     uint32_t key_width = 0; // Zero denotes a nonintegral or untyped index.
@@ -548,7 +550,10 @@ protected:
         return nullptr;
     }
 
+#include "cpp_codegen_string_records.inc"
+
     std::string sig_cpp_type(const Sig* s, bool storage = false) const {
+        if (s && s->string_record) return string_record_type(s->string_record);
         if (s && s->vkind == 3 && s->cls) return "std::shared_ptr<" + s->cls->cpp + ">";
         if (s && s->vkind == 2) return "std::string";
         return storage ? stype(s ? s->w : 1) : ty(s ? s->w : 1);
@@ -812,6 +817,7 @@ protected:
     }
 
     std::string arr_elem_cpp_type(const Arr* a) const {
+        if (a && a->string_record) return string_record_type(a->string_record);
         if (a && !a->axes.empty()) return sequence_type(a, 1);
         if (a && a->elem_cls) return "std::shared_ptr<" + a->elem_cls->cpp + ">";
         if (a && a->elem_is_str) return "std::string";
@@ -1201,6 +1207,7 @@ protected:
                     return;
                 }
             }
+            bind_string_record(v,a.get());
             Arr* p = a.get();
             arrs_.push_back(std::move(a));
             arr_by_node_[v] = p;
@@ -1473,6 +1480,11 @@ protected:
                 s->vkind = 2;
             } else if (its && (its->object_type() == OT::RealTypespec || its->object_type() == OT::ShortRealTypespec)) {
                 s->vkind = 1;
+            }
+            if (owner && dcode==1) {
+                auto* type=unwrap_ts(ref1(io,"Typespec"));
+                for (auto* field:owner->arr_fields)
+                    if (type && field->string_record==type) s->string_record=type;
             }
             if (auto* ts = unwrap_ts(ref1(io, "Typespec")); ts && ts->object_type() == OT::InterfaceTypespec)
                 p->interface_inputs = true;
@@ -3708,6 +3720,11 @@ protected:
             if (m) {
                 bool m_out = false;
                 for (int d : m->param_dirs) if (d != 1) m_out = true;
+                if (std::any_of(m->params.begin(),m->params.end(),[](auto* s){ return s->string_record!=nullptr; }) &&
+                    (m_out || args.size()!=m->params.size())) {
+                    unsupported(n,"string record method requires complete input arguments");
+                    return "0ULL";
+                }
                 if (m_out) {
                     // output/inout/ref formals bind to non-const references: go through temporaries and write back.
                     std::string lam = "[&]() { ";
@@ -3769,6 +3786,7 @@ protected:
                     if (i) call += ", ";
                     if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
                     else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
+                    else if (m->params[i]->string_record) call += string_record_value(m->params[i]->string_record,args[i]);
                     else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
                     else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                     else {
@@ -3814,6 +3832,16 @@ protected:
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
             std::string ac = arr_expr_cpp(pfx);
+            if (a->string_record) {
+                if ((mname=="push_front" || mname=="push_back") && args.size()==1 && !ref1(n,"With")) {
+                    if (cur_rw_) cur_rw_->writes.insert(a->id);
+                    return "("+ac+"."+mname+"("+string_record_value(a->string_record,args[0])+"), 0ULL)";
+                }
+                if (mname!="size" || !args.empty() || ref1(n,"With")) {
+                    unsupported(n,"unsupported string record queue method "+mname);
+                    return "0ULL";
+                }
+            }
             if (a->axes.size()==2 && a->akind==2 && !a->bounded_queue &&
                 (mname=="push_front" || mname=="push_back") && args.size()==1 && !ref1(n,"With")) {
                 if (cur_rw_) cur_rw_->writes.insert(a->id);
@@ -4003,6 +4031,7 @@ protected:
                 return {1, false};
             }
             case OT::HierPath: {
+                if (string_member(n)) return {64,false};
                 Resolved rp = resolve_path(n);
                 if (rp.kind == RK::None) return {1, false};
                 return rp.sw();
@@ -4431,6 +4460,7 @@ protected:
                 return b.arr && b.arr->axes.empty() && b.arr->elem_is_str;
             }
             case OT::HierPath: {
+                if (string_member(n)) return true;
                 ClsAccess ca = resolve_cls_hier(n);
                 if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2) return true;
                 auto elems = lst(n, "Path_elems");
@@ -4700,7 +4730,11 @@ protected:
                 if (all_str) { list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")"; continue; }
             }
             if (Cls* ac = infer_cls(a)) {
-                // Class handle: print its address (0 for null), like Verilator's %p / %0d on object handles.
+                if (auto record=string_record_object(a,ac); !record.empty()) {
+                    list+=record;
+                    continue;
+                }
+                // Remaining handles still use the legacy numeric presentation.
                 list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(reinterpret_cast<uintptr_t>((" + gen_cls_expr(a, ac) + ").get())), 64, false)";
                 continue;
             }
@@ -4760,6 +4794,7 @@ protected:
             }
         }
         if (n->object_type() == OT::HierPath) {
+            if (auto member=string_member(n)) return read_string_member(*member);
             ClsAccess ca = resolve_cls_hier(n);
             if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2) return ca.expr;
             auto elems = lst(n, "Path_elems");
