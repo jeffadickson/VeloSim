@@ -83,6 +83,9 @@
         bool subtract;
     };
     struct Domains {
+        // Calls retain the declaration and all argument dependencies.
+        struct FunctionBound { int64_t op; Fn* method; std::vector<Sig*> args; };
+        std::map<Sig*,std::vector<FunctionBound>> function_bounds;
         std::vector<MapEquation> map_equations;
         // Unsigned state constraints retained until the call supplies its values.
         std::map<Sig*,std::vector<std::pair<int,std::string>>> unsigned_terms;

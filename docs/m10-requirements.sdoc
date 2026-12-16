@@ -2525,3 +2525,11 @@ TITLE: Intersect scoped sets before publication
 STATEMENT: >>>
 The two-state reader shall combine literal membership alternatives as a union, intersect all hard clauses and preserve prior target storage on failure. Trace VFE-M10-INTERVAL-043 through cpp_codegen_scope_random.inc to csharp_scopeset.sv, compiler_csharp_packed and verification/m10/csharp-scopeset.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-201
+STATUS: Draft
+TITLE: Evaluate function bounds against scalar candidates
+STATEMENT: >>>
+For supported two-state C# graphs, draw independent random input fields before evaluating pure method bounds. Read state inputs from object storage. Evaluate the declared method with positional arguments, intersect its bounds, validate disabled values and publish only on success. Reject cycles and unsupported types. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_functionbounds.sv, csharp_functioncycle.sv and verification/m10/csharp-functions.json.
+<<<

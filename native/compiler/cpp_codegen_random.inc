@@ -622,10 +622,11 @@
             return collect_handle_slot(block,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
             return collect_handle_foreach(block,domains);
+        const bool functions=!inputs && scope==dynamic && attrs.size()==1 && attrs[0]->name()=="vfe.function_bounds.1";
         const bool implicit=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.9";
         const bool guarded=inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.8";
         const bool relation=guarded || (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.7");
-        if (attrs.size() != 1 || (!relation && !implicit && attrs[0]->name() != "vfe.hard_intervals.1" &&
+        if (attrs.size() != 1 || (!relation && !implicit && !functions && attrs[0]->name() != "vfe.hard_intervals.1" &&
                                   attrs[0]->name() != "vfe.hard_intervals.2" &&
                                   attrs[0]->name() != "vfe.hard_intervals.3" &&
                                   attrs[0]->name() != "vfe.hard_intervals.4" &&
@@ -652,6 +653,27 @@
                 if (!field) return false;
                 target = &domains.scalars.try_emplace(field,
                     integral_domain(field->w, field->node->get_field_bool("VpiSigned"))).first->second;
+                if (functions && !inside) {
+                    auto* call=operands[1];
+                    auto code=op->get_field_int("VpiOpType");
+                    if (!call || operands.size()!=2 || call->object_type()!=OT::FuncCall ||
+                        (code!=V::VpiEqOp && code!=V::VpiLeOp && code!=V::VpiGeOp)) return false;
+                    auto* method=scope->find_method(call->name());
+                    if (!method || method->node!=ref1(call,"Function") || method->owner_cls!=scope) return false;
+                    Domains::FunctionBound bound{code,method,{}};
+                    for (auto* arg:lst(call,"Tf_call_args")) {
+                        if (!arg || arg->object_type()!=OT::RefObj) return false;
+                        auto* source=scope->find_field(arg->name());
+                        if (!source || source==field || source->vkind || source->static_prop || source->w>32 ||
+                            !source->node || ref1(arg,"Actual_group")!=source->node ||
+                            (source->node->get_field_int("VpiRandType")!=1 &&
+                             source->node->get_field_int("VpiRandType")!=2)) return false;
+                        bound.args.push_back(source);
+                    }
+                    if (bound.args.empty()) return false;
+                    domains.function_bounds[field].push_back(std::move(bound));
+                    continue;
+                }
                 if (guarded && operands[1]->object_type()==OT::Constant) {
                     auto pin=interval_bound(operands[1]);
                     if (!pin) return false;
@@ -727,8 +749,10 @@
                     auto* left=ref1(operands[i], "Left_expr");
                     auto* right=ref1(operands[i], "Right_expr");
                     auto lo=interval_bound(left), hi=interval_bound(right);
-                    if (!lo && !hi && left && !domain.signed_field &&
-                        operands[0]->object_type()==OT::RefObj && (attrs[0]->name()=="vfe.hard_intervals.4" || attrs[0]->name()=="vfe.soft_intervals.4")) {
+                    // A sized unsigned endpoint of at most 31 bits cannot
+                    // include a negative 32-bit signed candidate.
+                    if (!lo && !hi && left && (!domain.signed_field || domain.hi==2147483647LL) &&
+                        operands[0]->object_type()==OT::RefObj && (functions || attrs[0]->name()=="vfe.hard_intervals.4" || attrs[0]->name()=="vfe.soft_intervals.4")) {
                         auto width=left->get_field_int("VpiSize");
                         lo=unsigned_endpoint(left,width);
                         hi=unsigned_endpoint(right,width);
@@ -1060,9 +1084,57 @@
         return true;
     }
 
+    // A function's inputs have higher solve priority. Only independent
+    // scalar inputs may feed a single layer of dependent intervals.
+    bool function_sample(Sig* f, Domains& d, const RandSet& allowed,
+                         std::string& deferred, std::string& verify) {
+        if (allowed.size()!=1 || f->node->get_field_int("VpiRandType")!=2 ||
+            f->node->object_type()==OT::EnumVar || f->w>32 || !d.preferences.empty() ||
+            !d.arrays.empty() || !d.wide.empty() || !d.captures.empty() ||
+            !d.unsigned_terms.empty() || !d.order.empty() || !d.order_bounds.empty() ||
+            d.distributed || d.ordered || d.address) return false;
+        const auto [lo,hi]=allowed.front();
+        const auto temp="_next_"+f->cpp, low=temp+"_lo", high=temp+"_hi";
+        deferred+="      int64_t "+low+"="+std::to_string(lo)+"LL, "+high+"="+std::to_string(hi)+"LL;\n";
+        size_t index=0;
+        for (const auto& bound:d.function_bounds.at(f)) {
+            auto* method=bound.method;
+            if (method->is_virtual || method->is_static || method->is_task || method->ret_cls ||
+                method->ret_str || method->ret_akind || method->rw!=f->w || method->rsgn!=f->sgn ||
+                method->params.size()!=bound.args.size() || method->param_dirs.size()!=bound.args.size()) return false;
+            std::string expr="this->"+method->cpp+"(";
+            for (size_t i=0;i<bound.args.size();++i) {
+                auto* arg=bound.args[i];
+                auto* formal=method->params[i];
+                if (method->param_dirs[i]!=1 || arg->w!=formal->w || arg->sgn!=formal->sgn ||
+                    formal->vkind || d.function_bounds.contains(arg)) return false;
+                if (i) expr+=", ";
+                expr+=(arg->node->get_field_int("VpiRandType")==2 ? "_next_" : "")+arg->cpp;
+            }
+            expr+=")";
+            const auto value=temp+"_bound"+std::to_string(index++);
+            deferred+="      const int64_t "+value+" = "+(f->sgn ?
+                "vsim_sext("+expr+","+std::to_string(f->w)+")" : "static_cast<int64_t>("+expr+")")+";\n";
+            if (bound.op!=V::VpiLeOp) deferred+="      if ("+value+">"+low+") "+low+"="+value+";\n";
+            if (bound.op!=V::VpiGeOp) deferred+="      if ("+value+"<"+high+") "+high+"="+value+";\n";
+            verify+="      if (!("+temp+(bound.op==V::VpiEqOp ? "==" : bound.op==V::VpiLeOp ? "<=" : ">=")+value+")) return false;\n";
+        }
+        const auto old=f->sgn ? "vsim_sext("+f->cpp+","+std::to_string(f->w)+")" : "static_cast<int64_t>("+f->cpp+")";
+        deferred+="      if ("+low+">"+high+") return false;\n"
+                  "      const int64_t "+temp+" = !_rand_enabled_"+f->cpp+" ? "+old+" : "+low+"=="+high+
+                  " ? "+low+" : std::uniform_int_distribution<int64_t>("+low+","+high+")(_rng);\n";
+        return true;
+    }
+
     // Preflight disabled fields, sample enabled fields into temporaries,
     // then publish together. Never draw or partially commit an empty domain.
     std::string interval_draw(Cls* c, Domains domains) {
+        if (!domains.function_bounds.empty() && (domains.address || domains.ordered || domains.distributed ||
+            !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty() ||
+            !domains.arrays.empty() || !domains.wide.empty() || !domains.captures.empty() || !domains.preferences.empty())) {
+            unsupported(domains.invocation,"RAND_FUNCTION_DOMAIN: expected independent scalar arguments");
+            return {};
+        }
         if (!domains.preferences.empty() && (domains.address || domains.ordered || domains.distributed ||
             !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty() ||
             !domains.arrays.empty() || !domains.wide.empty() || !domains.captures.empty())) {
@@ -1264,6 +1336,11 @@
                     sample+="        std::shuffle("+bag+".begin(), "+bag+".end(), _rng);\n      }\n"
                             "      const int64_t "+temp+" = "+enabled+" ? "+bag+".back() : "+old+";\n";
                     commit+="      if ("+enabled+") "+bag+".pop_back();\n";
+                } else if (domains.function_bounds.contains(f)) {
+                    if (!function_sample(f,domains,allowed,conditional_sample,verify)) {
+                        unsupported(domains.invocation,"RAND_FUNCTION_CALL: expected matching scalar types and acyclic inputs");
+                        return {};
+                    }
                 } else if (allowed.size() == 1) {
                     const auto [lo, hi] = allowed.front();
                     sample += "      const int64_t " + temp + " = " + enabled +
