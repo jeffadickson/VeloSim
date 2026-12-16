@@ -1155,3 +1155,7 @@ sources. No new original Python gate passes. See csharp-caller.json.
 ### QUAL-170/171
 
 The two global graph drivers and t_constraint_shift_width passed through the C# adapter. C# now elaborates 14/18 entries, 12 distinct sources completed across checks, two variant driver contracts remain separate. Four elaborations remain rejected. No full C# gate or retry credit. See verification/m10/csharp-{graph,alignment}.json.
+
+### QUAL-172
+
+C# b02b55a and VeloSim 3ebbdd1 brought t_std_randomize through its original Python driver. Five focused drivers passed, including four of the seven remaining at QUAL-169. See verification/m10/csharp-tuple.json. No C# full gate credit.

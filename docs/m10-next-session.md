@@ -1,5 +1,10 @@
 # Continue M10
 
+## QUAL-172 | C# only
+
+See verification/m10/csharp-tuple.json and QUAL-172 in m10-qualification.md. VeloSim 3ebbdd1 and frontend b02b55a. C# accepted 15/18 entries, 13 distinct source completions, 2 variant contracts unverified. Five focused original drivers passed without retry. Continue t_randomize_method_with_scoping, t_randomize_method_with, t_randomize. Check lexical captures in inherited fields, queue field initialization and state-only child access before accepting method operands. Preserve QUAL-171 commands and original driver oracles.
+
+
 ## QUAL-171 | C# only
 
 Start with verification/m10/csharp-alignment.json and QUAL-168 through 171 in m10-qualification.md. C# 9965030, VeloSim 25310bf. Rebuild velosim_csharp_uhdm, CTest compiler_csharp_packed, run the three focused upstream drivers through the opt-in packed adapter. Next isolate t_std_randomize fixed arrays and member selection, then t_randomize_method_with_scoping, t_randomize_method_with and t_randomize. BH finished before the pivot, no waiters needed. Do not start native campaigns or modify other frontend ports. Parity issue 58.

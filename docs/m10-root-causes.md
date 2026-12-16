@@ -1207,3 +1207,7 @@ state. Seven sources still reject at elaboration.
 ### QUAL-170/171
 
 Two nested sources needed joint object and alias resolution. One shift source needed typedef widths and guarded modulo. Passing drivers 3/3. Remaining first stops are selected scope draws (1), class and inline scope resolution (2), and mixed class constraints (1).
+
+### QUAL-172
+
+One scope source resolved by fixed-array domain projection, independent caller storage, selected members and private iterator names. Two method sources and mixed Packet constraints still rejected.

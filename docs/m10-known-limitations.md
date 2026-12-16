@@ -770,3 +770,7 @@ their executables. No fresh Stryker score is available.
 ### QUAL-171
 
 Object graph draws and power-of-two alignment are separate two-state subsets. No general modular equations, arbitrary alias graph callbacks, or four-state randomization claim. C++/Rust frontend parity tracked by frontend issue 58.
+
+### QUAL-172
+
+Wide fixed draws require a proven unsigned bound fitting 64 bits. The tuple path supports one signed-int or unsigned <=31-bit domain at a time. Loop variables now have unique storage but reentrant lifetime remains unverified. Inline function and nested state predicates remain open.

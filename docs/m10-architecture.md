@@ -1159,3 +1159,7 @@ cannot be established.
 ### QUAL-170/171
 
 C# retains member paths, enum identity, sized operands and predicates in the packed graph. The shared consumer joins runtime aliases, solves supported order edges and checks original predicates before writes. The alignment solver enumerates feasible guard/shift pairs and masks a wide random word only for active implications. The upstream Python adapter optionally passes C# packed data directly into the reader.
+
+### QUAL-172
+
+Use a distinct declaration per foreach loop, including sibling names, and keep the array element selector bound to that identity. Packed fixed range draws compute feasibility once before writing. Constant slots are storage keys in the existing difference graph, with explicit unsigned type bounds and widening-only casts.
