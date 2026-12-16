@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-234 | C# only
+
+Pair b4c3c1f and 76ce3cd. Fresh cs335full 155/165 in 515 s, 10 failures, 1 gains, zero losses. See verification/m10/csharp-element-order.json. Of those, 151 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 5/5 guards. Follow QUAL-168, QUAL-177/178 and QUAL-234. Next Extend typed associative storage to multidimensional string keys. Verify full sparse traversal and keep unsupported partial lookups explicit. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-233 | C# only
 
 Pair 189f5f2 and 2fda5c6. Fresh cs334bfull 154/165 in 501 s, 11 failures, 1 gains, zero losses. See verification/m10/csharp-guard-trees.json. Of those, 150 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 35/35 guards. Follow QUAL-168, QUAL-177/178 and QUAL-233. Next Resolve array element and struct member solve-before ordering, including the selected fixed array and scalar dependency. Full 2,238 gate outstanding. No other frontend campaigns.

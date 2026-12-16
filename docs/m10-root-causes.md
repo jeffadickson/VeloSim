@@ -1451,3 +1451,7 @@ The frontend rejected fixed axes beside queues and lost empty queues. A preview 
 ### QUAL-233 | Guarded implications and conditional soft cancellation
 
 Implication arms and conditional soft cancellation were rejected, including child targets. The enum pin reader also needed a sized unsigned literal alongside the enum label.
+
+### QUAL-234 | Element and record solve order
+
+Solve-before endpoints lost constant coordinates, iterator and member identity. A first preview also encoded coordinates as unsigned where the reader required signed INT.

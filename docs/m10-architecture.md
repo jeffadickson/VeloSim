@@ -1407,3 +1407,7 @@ Bind ordered index coefficients in the packed graph. Query each live row indepen
 ### QUAL-233 | Guarded implications and conditional soft cancellation
 
 Preserve guarded trees and split on disjoint feasible selector domains. Use staged sampling inside each region. Resolve soft cancellation against actual aliased storage and live receiver state.
+
+### QUAL-234 | Element and record solve order
+
+Check a graph of concrete declaration/index/member dependencies for cycles. Sample the selector before its supported array branch so the number of solutions below it does not bias mode probability.

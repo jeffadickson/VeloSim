@@ -1014,3 +1014,7 @@ Only rank-one unbounded and supported two-axis signed int rows, ordered selector
 ### QUAL-233 | Guarded implications and conditional soft cancellation
 
 This specialization accepts independent unsigned fields, literal restrictions, small fixed arrays and one guarded preference. Guard selector width through 31 bits, 32 regions and 1,024 expansion steps. No claim of uniform sampling across satisfying tuples or general mixed constraint solving.
+
+### QUAL-234 | Element and record solve order
+
+Fixed axes and supported bit records up to 32 bits. Conditional sampling supports one selector equality with point and range alternatives. General multi-variable conditional solve order remains open.
