@@ -2957,3 +2957,47 @@ The 18-source-ID replay compared the 11 accepted graphs to QUAL-168
 byte for byte. Regenerating all nine distinct models also produced
 byte-identical headers. These comparisons provide no new simulation or
 Python driver credit. See csharp-caller.json for exact scope and limits.
+
+## QUAL-170 | Joint signed constraints over nested objects
+
+Run QUAL-168 with the new graph probe. The CTest now also compiles
+csharp_graph_oracle.cpp against the emitted Vt.h. It enumerates 343
+triples for each of 4,096 seeded graphs (inputs 271001, draws 271002),
+checking feasibility, candidate legality and preservation after failure.
+1,193 feasible and 2,903 infeasible matched. Reversing the strict edge
+postcondition in an isolated generated header failed trial 21. This
+finite oracle checks the supported integer algebra, not distribution
+quality or full SystemVerilog compliance.
+
+### C# through the original Python drivers
+
+In a fresh Linux extraction of the pinned Verilator git archive,
+set VS to the absolute VeloSim checkout, SUITE to the extraction root,
+BUILD and CLI as in QUAL-168. Use dotnet.exe under WSL. Ensure z3
+and jq are on PATH. This uses the existing driver adapter. It accepts
+self-contained inputs with the pinned input.vc defaults, passes include
+and macro arguments and uses the original host. Library autoload,
+custom flags, timing-check semantics and compilation goldens are
+outside this diagnostic route. It gives no full-gate qualification.
+
+```bash
+set -eu
+test -d "$VS/tools/M10Qualification" && test -d "$VS/native/compiler" || exit 2
+test -d "$BUILD/bin" && test -d "$(dirname "$CLI")" || exit 2
+test -d "$SUITE/test_regress/t" && test ! -e "$SUITE/test_regress/obj_velosim" || exit 2
+cd "$SUITE/test_regress"
+cp "$VS/tools/M10Qualification"/{velosim_backend.py,upstream_host.cpp} .
+python3 velosim_backend.py
+export VELOSIM_CSHARP_DOTNET="${DOTNET:-dotnet}" VELOSIM_CSHARP_CLI="$CLI"
+export VELOSIM_CSHARP_READER="$BUILD/bin/velosim_csharp_uhdm"
+export VELOSIM_CSHARP_RUNTIME="$VS/native/compiler"
+timeout -k 10 3600 python3 -u velosim_driver.py --velosim -j 2 \
+  t/t_constraint_global_nested_member.py t/t_constraint_global_random.py
+```
+
+Both drivers passed. All four stages returned zero for each driver.
+Independent instrumented standalone runs reached all 19 generated
+stop guards. Changing all class methods to virtual had caused a null
+dereference at line 68 of the nested-member input. The generated
+method now follows its declaration and inherited C++ virtuality.
+Nine earlier standalone executions were repeated with identical output.

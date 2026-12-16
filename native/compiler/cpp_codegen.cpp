@@ -7416,7 +7416,14 @@ protected:
                           : f->ret_akind ? ((f->ret_akind == 1 ? std::string("std::vector<") : std::string("std::deque<")) + (f->ret_estr ? std::string("std::string") : stype(f->ret_ew)) + ">")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
                           : (f->ret_str ? std::string("std::string") : ty(f->rw)));
-        std::string vkw = (f->owner_cls && !f->is_ctor) ? (f->is_static ? "static " : "virtual ") : "";        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
+        // A hidden nonvirtual SV method stays bound to its declaring
+        // class. C++ already inherits virtual dispatch from a virtual base.
+        std::string vkw;
+        if (f->owner_cls && !f->is_ctor) {
+            if (f->is_static) vkw="static ";
+            else if (f->is_virtual || f->owner_cls->is_interface) vkw="virtual ";
+        }
+        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
             if (f->bindings.contains(f->params[i])) continue;
             if (emitted++) c += ", ";
@@ -8950,6 +8957,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (!classes_.empty()) {
             if (!random_classes_.empty())
                 o += "  std::mt19937_64 _object_seeds{0x9e3779b97f4a7c15ULL};\n";
+            if (!graph_draws_.empty()) o += graph_solver();
             o += "\n  // ---- SV classes ----\n";
             std::vector<Cls*> sorted;
             std::unordered_set<const Cls*> emitted;

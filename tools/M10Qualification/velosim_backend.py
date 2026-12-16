@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shlex
@@ -175,16 +176,52 @@ def install(namespace):
                 flags.append("+define+TEST_DUMPFILE=" + self.trace_filename)
             out = Path(self.obj_dir, f"build{len(self.events)}")
             out.mkdir()  # Refuse stale artifacts, including after a failed compile.
-            self.step("generate", 300, ["./velosim_cc", "--cc", "--verilator-compat",
-                      "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
-                      *flags, p["top_filename"]], self.compile_log_filename,
-                      expect_filename=p.get("expect_filename"))
+            runtime = []
+            if "VELOSIM_CSHARP_CLI" in os.environ:
+                # Opt-in diagnostic route for self-contained single-source
+                # fixtures. The pinned defaults use t for include and library
+                # search. There is no -y autoload or timing-check emulation
+                # in this route, so these runs cannot qualify a full gate.
+                dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
+                def managed(path):
+                    path = str(Path(path).resolve())
+                    if dotnet.endswith(".exe"):
+                        return subprocess.check_output(["wslpath", "-w", path], text=True,
+                                                       timeout=30).strip()
+                    return path
+
+                if (flags[:2] != ["-f", "input.vc"] or
+                        digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00" or
+                        any(option not in ("--timing", "--assert") for option in options) or
+                        p.get("expect_filename") or not self.name):
+                    self.unsupported("C# standalone driver contract")
+                    return
+                graph = out / "source.uhdm"
+                args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
+                        "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t")]
+                for flag in flags[2:]:
+                    if flag == "--timing":
+                        continue  # The packed reader enables executable delays.
+                    if not flag.startswith("+define+") or "+" in flag[8:]:
+                        self.unsupported("C# standalone option " + flag)
+                        return
+                    args.extend(["-D", flag[8:]])
+                args.append(managed(p["top_filename"]))
+                self.step("elaborate", 300, args, str(out / "elaborate.log"))
+                self.step("generate", 300, [os.environ["VELOSIM_CSHARP_READER"],
+                          str(graph), str(out / "Vt.h")], self.compile_log_filename)
+                runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
+            else:
+                self.step("generate", 300, ["./velosim_cc", "--cc", "--verilator-compat",
+                          "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
+                          *flags, p["top_filename"]], self.compile_log_filename,
+                          expect_filename=p.get("expect_filename"))
             binary = str(out / "Vt")
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
             self.step("native", 900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
-                      "-fslp-vectorize", "-pthread", "-I" + str(out),
+                      "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime,
                       f"-DVS_TIMING_LOOP={int(timed or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
                       f"-DVS_MULT={scale}ULL", "upstream_host.cpp",

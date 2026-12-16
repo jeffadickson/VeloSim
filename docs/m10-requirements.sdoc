@@ -2264,3 +2264,16 @@ ambiguous or unsupported captures. Unsatisfiable calls shall preserve
 stored fields. Trace capture_inputs to tests/native/csharp_caller.sv,
 compiler_csharp_packed and verification/m10/csharp-caller.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-170
+STATUS: Draft
+TITLE: Joint signed constraints over nested objects
+STATEMENT: >>>
+Solve interacting signed int fields together. Respect aliases and
+disabled fields, reject unrepresentable domains and validate candidate
+values before committing any write. Preserve nonvirtual method hiding
+and inherited virtual dispatch. Trace graph_draw, graph_solver and
+method emission to csharp_graph.sv, csharp_graph_oracle.cpp and
+verification/m10/csharp-graph.json.
+<<<

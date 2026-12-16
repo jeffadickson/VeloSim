@@ -1209,11 +1209,21 @@
         }
         return prepare_random(child,call);
     }
+#include "cpp_codegen_graph_random.inc"
+
     std::unordered_set<Cls*> random_classes_;
     bool prepare_random(Cls* type, Node* call) {
         if (!compat() || opts_.four_state || opts_.threads != 1 || !type || type->is_interface) {
             unsupported(call, "object randomization requires a concrete single-thread two-state model");
             return false;
+        }
+        if (graph_draws_.contains(type)) return true;
+        if (graph_block(ref1(call,"With")) || needs_graph(type)) {
+            auto draw=graph_draw(type,call,nullptr);
+            if (draw.empty()) return false;
+            graph_draws_.emplace(type,std::move(draw));
+            random_classes_.insert(type);
+            return true;
         }
         while (type->base) type = type->base;
         if (random_classes_.contains(type)) return true;
@@ -1345,6 +1355,16 @@
     std::unordered_map<Cls*, std::unordered_map<Node*, std::string>> inline_methods_;
     size_t inline_serial_ = 0;
     std::string inline_random_call(Node* call, Cls* type, const std::string& receiver, Node* block) {
+        if (graph_draws_.contains(type)) {
+            auto& methods=inline_methods_[type];
+            if (auto it=methods.find(block);it!=methods.end()) return receiver+it->second+"()";
+            auto draw=graph_draw(type,call,block);
+            if (draw.empty()) return "0ULL";
+            auto method="_inline_random_"+std::to_string(inline_serial_++);
+            inline_draws_[type]+="    int "+method+"() {\n"+draw+"    }\n";
+            methods.emplace(block,method);
+            return receiver+method+"()";
+        }
         // Sizing and expression emission may visit the same call twice.
         // Scope the cache to the concrete static specialization.
         InlineInputs inputs;
@@ -1576,7 +1596,15 @@
     // Emit only for referenced class families. One generator belongs to
     // the root subobject, including when accessed through a base handle.
     std::string random_members(Cls* c) {
-        if (!random_classes_.contains(c)) return {};
+        if (!random_classes_.contains(c)) {
+            // A child may only be reached from joint draws. Its per-field
+            // activity flags are still sampled by the parent.
+            std::string flags;
+            if (graph_children_.contains(c))
+                for (auto* f:c->fields) if (f->node->get_field_int("VpiRandType")==2)
+                    flags+="    bool _rand_enabled_"+f->cpp+" = true;\n";
+            return flags;
+        }
         std::string code;
         // Save and restore use the standard engine stream format within
         // one toolchain. Parse into a temporary before replacing live state.
@@ -1626,7 +1654,9 @@
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }
-        if (auto it = random_domains_.find(c); it != random_domains_.end())
+        if (auto graph=graph_draws_.find(c);graph!=graph_draws_.end())
+            draw=graph->second;
+        else if (auto it = random_domains_.find(c); it != random_domains_.end())
             draw = interval_draw(c, it->second);
         else
             draw += "      return true;\n";
