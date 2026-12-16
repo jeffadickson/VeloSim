@@ -210,6 +210,25 @@ class Contracts(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     t.compile(verilator_flags2=[wrong])
 
+    def test_csharp_function_and_public_options(self):
+        """Keep function calls and VPI independent of process splitting."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            for wrong in ("--public-flat-rwx", "--public-flat-rw --public-flat-rw",
+                          "--public-flat-rw --binary", "--public-flat-rw -fno-inline",
+                          "-fno-inline-funcs --fno-inline-funcs"):
+                with self.assertRaises(RuntimeError):
+                    t.compile(verilator_flags2=[wrong])
+            t.compile(verilator_flags2=["--public-flat-rw"])
+            self.assertEqual(t.events[-2]["argv"][-1], "--public-flat-rw")
+            self.assertNotIn("-fno-inline", t.events[-1]["argv"])
+            t.compile(v_flags2=["-fno-inline-funcs"])
+            self.assertNotIn("--no-inline", t.events[-2]["argv"])
+            self.assertEqual(t.events[-2]["function_inlining"], "disabled")
+            self.assertIn("-fno-inline", t.events[-1]["argv"])
+
     def test_csharp_positive_lint(self):
         """Pinned positive lint checks the model without providing an executable."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
@@ -584,6 +603,17 @@ class Reachability(unittest.TestCase):
                 self.assertEqual(replay.call_args_list[1].args[0][-2:], ["./probe", seed+"42"])
             events[1]["argv"].append("-fno-inline")
             self.assertEqual(observe(managed, base, base)["status"], "split-classes")
+            events[0]["function_inlining"] = "disabled"
+            events[0]["argv"] = ["reader", "--no-inline"]
+            self.assertEqual(observe(managed, base, base)["status"], "split-classes")
+            events[0]["argv"] = ["reader"]
+            with patch("velosim_reach.run", side_effect=simulate) as replay:
+                result = observe(managed, base, build)
+                self.assertTrue(result["output_match"])
+                self.assertIn("-fno-inline", replay.call_args_list[0].args[0])
+            events[1]["argv"].pop()
+            with self.assertRaisesRegex(ValueError, "inlining flag"):
+                observe(managed, base, base)
             managed["events"][0]["status"] = 1
             with self.assertRaisesRegex(ValueError, "positive simulation"):
                 observe(managed, base, base)

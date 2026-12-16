@@ -98,11 +98,17 @@ def observe(row, root, destination):
         return dict(result, status="no-stop-sites")
     flags = events[1]["argv"]
     includes = []
+    function_flags = []
     if managed:
         # The packed reader emits one header referencing the shared runtime.
         # A split-class build needs separate coverage for those fragments.
         if "-fno-inline" in flags:
-            return dict(result, status="split-classes")
+            if (events[0].get("function_inlining") != "disabled" or
+                    "--no-inline" in events[0].get("argv", ())):
+                return dict(result, status="split-classes")
+            function_flags.append("-fno-inline")
+        elif events[0].get("function_inlining") == "disabled":
+            raise ValueError("missing function inlining flag")
         includes = [a for a in flags if a.startswith("-I") and Path(a[2:]).is_absolute()]
         if len(includes) != 1 or not (Path(includes[0][2:]) / "velosim_verilated.hpp").is_file():
             raise ValueError("missing or ambiguous C# runtime")
@@ -131,7 +137,7 @@ def observe(row, root, destination):
             shutil.copyfile(root / fixture, local / fixture)
     run(["env", "TMPDIR=" + str(local), "clang++-19", "-std=c++20",
          "-O0", "-pthread", "-fprofile-instr-generate", "-fcoverage-mapping",
-         "-I" + str(model), *includes, *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
+         "-I" + str(model), *includes, *function_flags, *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
         local, 900, "build.log")
     run(["env", "LLVM_PROFILE_FILE=run.profraw", "./probe", *extra], local, 120, "run.log")
     run(["llvm-profdata-19", "merge", "-sparse", "run.profraw", "-o", "run.profdata"],

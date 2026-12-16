@@ -3405,3 +3405,11 @@ csharp_distguard.sv checks stale values, rule order, a false chained implication
 LLVM 19.1.1 generator line/branch percentages were 58.22/43.21 for cpp_codegen.cpp, 92.59/61.13 for cpp_codegen_scalar_relations.inc, 92.95/67.86 for cpp_codegen_random.inc and 96.67/65.47 for cpp_codegen_sequence_random.inc on 143 nonempty cs324full graphs, two previews and four directed inputs. Generated model branch coverage unmeasured.
 
 compiler_csharp_packed passed 1/1 in 435.02 s. Separate instrumented replays reached 36/36 guards with matching outputs.
+
+## QUAL-225 | Sequence exits, function calls and flat public access
+
+Use QUAL-168 and QUAL-177/178 with INTERVAL-068 Release CLI. csharp_tailseq.sv separates production return, whole-sequence break inside repeat, and 10,000 tail calls. Replace generated goto exits by break and the nested repeat fails at line 20. csharp_vpi_host.cpp writes 256 byte values by flat VPI name and reads the dependent always_comb result in csharp_publicflat.sv. The adapter maps -fno-inline-funcs to native -fno-inline on separate SV functions. Replay requires matching emission policy and flags. Existing split process requests remain separate.
+
+In a fresh pinned test_regress copy tools/M10Qualification/velosim_*.py, run python3 velosim_backend.py and then coverage run --branch --source=velosim_backend,velosim_reach velosim_contracts.py. The first coverage environment lacked distro. With PYTHONPATH=/usr/lib/python3/dist-packages, 33/33 passed. coverage json gave backend 208/225 lines and 115/122 branches, reach 108/134 lines and 62/74 branches. LLVM 19.1.1 generator coverage on 145 nonempty cs325full graphs, two previews and two directed graphs measured cpp_codegen.cpp 58.39/43.46 and csharp_uhdm.cpp 51.67/39.58 percent line/branch. Model branch coverage unmeasured. The alternate source branch of t_randsequence_svtests still declares duplicate productions. No VERILATOR macro substitution.
+
+compiler_csharp_packed passed 1/1 in 448.69 s. Separate instrumented replays reached 8/8 guards with matching outputs.

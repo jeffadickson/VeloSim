@@ -404,6 +404,9 @@ protected:
     int cur_part_ = 0;
     std::string chg_ = "_chg";
     std::vector<std::string> loop_labels_;
+    // A disable exits a lexical block by identity, not the innermost
+    // C++ loop. Labels are unique even for repeated production expansions.
+    std::unordered_map<Node*,std::string> block_exits_;
     std::vector<PartInfo> parts_;
     std::vector<int> epi_; // epilogue item indices in order
     std::vector<int> order_;
@@ -6419,9 +6422,15 @@ protected:
                     }
                     cur_scope_=saved_scope;
                 }
+                const bool target=s->object_type()==OT::NamedBegin && s->name()=="$vfe$randsequence";
+                if (target) block_exits_.emplace(s,"_exit_sequence_"+std::to_string(next_tmp_++));
                 for (Node* c : lst(s, "Stmts")) gen_stmt(c, o, in + 1, comb);
                 active_block_arrays_ = outer_arrays;
                 o += I + "}\n";
+                if (target) {
+                    o+=I+block_exits_.at(s)+":;\n";
+                    block_exits_.erase(s);
+                }
                 return;
             }
             case OT::IfStmt:
@@ -6632,6 +6641,16 @@ protected:
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
                 loop_labels_.pop_back();
                 o += I + "}\n";
+                return;
+            }
+            case OT::Disable: {
+                auto* ref=ref1(s,"VpiExpr");
+                auto* target=ref && ref->object_type()==OT::RefObj ? ref1(ref,"Actual_group") : nullptr;
+                if (!target || !block_exits_.contains(target) || ref->name()!=target->name()) {
+                    unsupported(s,"DISABLE_TARGET: expected enclosing sequence block");
+                    return;
+                }
+                o+=I+"goto "+block_exits_.at(target)+";\n";
                 return;
             }
             case OT::BreakStmt:

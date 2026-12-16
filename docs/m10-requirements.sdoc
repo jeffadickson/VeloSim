@@ -2717,3 +2717,11 @@ TITLE: Intersect hard domains with weighted distributions
 STATEMENT: >>>
 Resolve implication conditions from hard singleton domains after collecting active rules. Reject unresolved guards. Keep per-value weights when clipping literal bins to hard intervals. Check all frozen fields before publishing a bundle and read list-valued bins from current array and queue storage. Check fixed initializer extents. Trace INTERVAL-067, cpp_codegen.cpp, cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and cpp_codegen_scalar_relations.inc to csharp_distguard.sv, csharp_badgate.sv, csharp_disttables.sv, csharp_badtable.sv and verification/m10/csharp-weighted-tables.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-225
+STATUS: Draft
+TITLE: Execute packed production exits and expose live public storage
+STATEMENT: >>>
+Honor a C# sequence disable by enclosing block identity. Preserve native function calls on request and distinguish that policy from split processes in replay. For public flat read/write mode bind VPI access to model storage. Reject invalid option combinations. Trace INTERVAL-068, cpp_codegen.cpp, csharp_uhdm.cpp, velosim_backend.py and velosim_reach.py to velosim_contracts.py, csharp_tailseq.sv, csharp_publicflat.sv, csharp_vpi_host.cpp and verification/m10/csharp-sequence-exits.json.
+<<<

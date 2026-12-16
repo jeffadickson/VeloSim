@@ -159,6 +159,8 @@ def install(namespace):
                     continue
                 elif arg in ("-fno-inline", "--fno-inline"):
                     continue
+                elif csharp and arg in ("-fno-inline-funcs", "--fno-inline-funcs"):
+                    continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
                     self.unsupported("compile argument " + arg)
             # A generated binary owns its deadlines. Unlike the Python
@@ -200,9 +202,21 @@ def install(namespace):
             # CONSTRAINTIGN is Verilator-specific. Keep every unsupported
             # predicate fatal in C# and record this policy on the event.
             if csharp and any(option not in ("--binary", "--timing", "--assert", "-fno-inline",
-                                             "--fno-inline", "-Wno-CONSTRAINTIGN") for option in options):
+                                             "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
+                                             "--public-flat-rw", "-Wno-CONSTRAINTIGN") for option in options):
                 self.unsupported("C# standalone driver contract")
                 return
+            if csharp:
+                # SV methods already use separate functions. Keep native
+                # calls without requesting split process/class fragments.
+                function_flags = ("-fno-inline-funcs", "--fno-inline-funcs")
+                keep_calls = sum(flag in function_flags for flag in [*options, *flags])
+                public_flat = options.count("--public-flat-rw")
+                if (keep_calls > 1 or public_flat > 1 or
+                        (public_flat and (self_driven or any(
+                            f in ("-fno-inline", "--fno-inline") for f in flags)))):
+                    self.unsupported("combined or repeated C# emission options")
+                    return
             out = Path(self.obj_dir, f"build{len(self.events)}")
             out.mkdir()  # Refuse stale artifacts, including after a failed compile.
             runtime = []
@@ -229,7 +243,7 @@ def install(namespace):
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t")]
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 for flag in flags[2:]:
-                    if flag in ("-fno-inline", "--fno-inline"):
+                    if flag in ("-fno-inline", "--fno-inline", *function_flags):
                         continue  # Handled at process emission and native compilation below.
                     if flag == "--binary" and self_driven:
                         continue  # Implemented by VS_SELF_DRIVEN in the host.
@@ -250,12 +264,18 @@ def install(namespace):
                     self.events[-1]["constraint_policy"] = "reject-unsupported"
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
+                if public_flat:
+                    generate.append("--public-flat-rw")
+                if keep_calls and not no_inline:
+                    runtime.append("-fno-inline")
                 if no_inline:
                     # The class fragments inspected by upstream scripts are
                     # compiled directly, in their original enclosing scope.
                     generate.extend(["--no-inline", self.vm_prefix + "__" + out.name, self.obj_dir])
                     runtime.extend(["-fno-inline", "-I" + str(self.obj_dir)])
                 self.step("generate", 300, generate, self.compile_log_filename)
+                if keep_calls and not no_inline:
+                    self.events[-1]["function_inlining"] = "disabled"
                 if lint:
                     # Check the generated model too. Never create a binary,
                     # synthesize a run verdict or reuse a previous executable.

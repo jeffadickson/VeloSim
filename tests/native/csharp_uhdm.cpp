@@ -9,8 +9,9 @@
 int main(int argc, char** argv) {
     using namespace vfe::uhdm;
     const bool split=argc==6 && std::string(argv[3])=="--no-inline" && argv[4][0];
-    if (argc != 3 && !split) {
-        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h [--no-inline prefix existing-class-dir]\n";
+    const bool public_flat=argc==4 && std::string(argv[3])=="--public-flat-rw";
+    if (argc != 3 && !split && !public_flat) {
+        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h [--no-inline prefix existing-class-dir | --public-flat-rw]\n";
         return 2;
     }
     try {
@@ -29,6 +30,9 @@ int main(int argc, char** argv) {
         opts.verilator_compat=true;
         opts.require_executable_timing=true;
         opts.threads=1;
+        // Keep module data live and register its original SV names for
+        // flat VPI access. This is independent of process inlining.
+        opts.emit_vpi=public_flat;
         if (split) {
             opts.inline_processes=false;
             opts.class_source_prefix=argv[4];
