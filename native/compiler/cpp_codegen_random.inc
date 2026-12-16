@@ -302,8 +302,8 @@
         return type && type->object_type()==OT::EnumTypespec ? type : nullptr;
     }
 
-    static std::optional<int64_t> enum_number(Node* label, Sig* field) {
-        if (!label || label->object_type()!=OT::EnumConst || label->get_field_int("VpiSize")!=field->w)
+    static std::optional<int64_t> enum_number(Node* label, unsigned width, bool sign) {
+        if (!label || label->object_type()!=OT::EnumConst || label->get_field_int("VpiSize")!=width)
             return std::nullopt;
         const auto text=label->get_field_string("VpiValue");
         if (!text.starts_with("UINT:") && !text.starts_with("INT:")) return std::nullopt;
@@ -311,9 +311,13 @@
         int64_t value=0;
         const auto parsed=std::from_chars(text.data()+(text.front()=='U'?5:4),end,value);
         if (parsed.ec!=std::errc{} || parsed.ptr!=end) return std::nullopt;
-        const int64_t span=int64_t{1}<<field->w;
-        if (value>=span || value < (field->sgn ? -span/2 : 0)) return std::nullopt;
-        return field->sgn && value>=span/2 ? value-span : value;
+        const int64_t span=int64_t{1}<<width;
+        if (value>=span || value < (sign ? -span/2 : 0)) return std::nullopt;
+        return sign && value>=span/2 ? value-span : value;
+    }
+
+    static std::optional<int64_t> enum_number(Node* label, Sig* field) {
+        return enum_number(label,field->w,field->sgn);
     }
 
     static bool enum_relation(Node* rhs, Node* predicate, Sig* field, Cls* dynamic, RandDomain& d) {
@@ -556,6 +560,43 @@
             return block->get_field_bool("VpiIsConstraintEnabled") && lst(block,"Constraint_items").empty();
         if (attrs.size()==1 && attrs.front()->name()=="vfe.unsigned_bounds.1")
             return !domains.ordered && unsigned_terms(block,scope,dynamic,domains,inputs);
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.unique_array.1") {
+            auto items=lst(block,"Constraint_items");
+            if (!block->get_field_bool("VpiIsConstraintEnabled") || items.empty() || !items.front() ||
+                items.front()->object_type()!=OT::Operation ||
+                items.front()->get_field_int("VpiOpType")!=V::VpiListOp) return false;
+            auto refs=lst(items.front(),"Operands");
+            if (refs.size()!=1 || !refs[0] || refs[0]->object_type()!=OT::RefObj) return false;
+            auto* field=ref1(refs[0],"Actual_group");
+            auto* a=scope->find_arr_field(refs[0]->name());
+            auto vars=lst(scope->node,"Variables");
+            if (!a || !field || field->name()!=refs[0]->name() || field->object_type()!=OT::ArrayVar ||
+                std::find(vars.begin(),vars.end(),field)==vars.end() || dynamic->find_arr_field(field->name())!=a ||
+                !domains.arrays.contains(a) || a->akind || !a->axes.empty() || a->fixed_axes.size()>1 ||
+                a->depth<1 || a->depth>4096 || a->ew>32 || a->esgn) return false;
+            auto& seq=domains.arrays.at(a);
+            if (!seq.distinct.empty()) return false;
+            // A common domain yields an exact permutation. Never merge
+            // non-equivalent element domains into a union or intersection.
+            std::vector<RandDomain> bounds(a->depth,integral_domain(a->ew,false));
+            for (auto* op:items.subspan(1)) {
+                if (!op || op->object_type()!=OT::Operation) return false;
+                auto pair=lst(op,"Operands");
+                if (pair.size()!=2 || !pair[0] || pair[0]->object_type()!=OT::BitSelect ||
+                    pair[0]->name()!=field->name() || ref1(pair[0],"Actual_group")!=field) return false;
+                auto ix=interval_bound(ref1(pair[0],"VpiIndex")),bound=interval_bound(pair[1]);
+                if (!ix || !bound || *ix<a->lo || *ix>=a->lo+a->depth ||
+                    !restrict_interval(bounds[*ix-a->lo],op,*bound)) return false;
+            }
+            const auto& common=bounds.front();
+            for (const auto& d:bounds) if (d.lo!=common.lo || d.hi!=common.hi) return false;
+            seq.each.lo=std::max(seq.each.lo,common.lo);
+            seq.each.hi=std::min(seq.each.hi,common.hi);
+            seq.each.comparisons.insert(seq.each.comparisons.end(),common.comparisons.begin(),common.comparisons.end());
+            for (int64_t i=0;i<a->depth;++i) seq.distinct.push_back(i);
+            seq.whole_unique=true;
+            return true;
+        }
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.unique_elements.1") {
             const auto items=lst(block,"Constraint_items");
             if (!block->get_field_bool("VpiIsConstraintEnabled") || items.size()!=1 || !items[0] ||
@@ -880,6 +921,24 @@
                 // Widths 33..64 use raw engine bits. Their selectors
                 // never enter the signed interval machinery.
                 if (a->ew<=32) seq.each = integral_domain(a->ew, a->esgn);
+                // The encoded range is not the enum domain. A sparse
+                // enumeration may leave arbitrary holes between labels.
+                auto leaves=lst(v,"Variables");
+                if (leaves.size()==1 && leaves[0]->object_type()==OT::EnumVar) {
+                    auto* spec=unwrap_ts(ref1(leaves[0],"Typespec"));
+                    if (!spec || spec->object_type()!=OT::EnumTypespec || a->esgn || a->ew>32 ||
+                        ts_width(spec)!=a->ew || lst(spec,"Enum_consts").empty())
+                        return reject(v,"RAND_ARRAY_ENUM");
+                    std::set<int64_t> codes;
+                    RandSet legal;
+                    for (auto* label:lst(spec,"Enum_consts")) {
+                        auto value=enum_number(label,a->ew,false);
+                        if (!value || !codes.insert(*value).second) return reject(v,"RAND_ARRAY_LABEL");
+                        legal.emplace_back(*value,*value);
+                    }
+                    seq.each.memberships.push_back(std::move(legal));
+                    seq.enum_elements=true;
+                }
             }
         }
         std::unordered_set<std::string> names;

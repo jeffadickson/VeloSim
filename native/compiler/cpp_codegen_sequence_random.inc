@@ -36,6 +36,7 @@
         bool resize = false;
         bool distinct_ends = false;
         std::vector<int64_t> distinct; // Physical offsets for one explicit unique group.
+        bool whole_unique=false, enum_elements=false; // Sample legal enum ranks, never raw encodings.
         int64_t dst = -1, src = -1, offset = 0;
     };
     // Wide elements have no int64 interval representation. Keep equality
@@ -164,7 +165,9 @@
             auto inner = lst(leaves.front(),"Variables");
             return inner.size()==1 && integral_leaf(inner.front());
         }
-        if (leaves.size()!=1 || !integral_leaf(leaves.front())) return false;
+        const bool fixed_enum=!a->akind && a->ew<=32 && !a->esgn && leaves.size()==1 &&
+            leaves.front()->object_type()==OT::EnumVar;
+        if (leaves.size()!=1 || (!fixed_enum && !integral_leaf(leaves.front()))) return false;
         // Associative draws preserve every existing key. Do not treat a
         // map as a resizable, zero-based sequence.
         if (a->akind == 3)
@@ -722,13 +725,18 @@
                 else if (s.indices.front().first<0 || s.indices.back().second>2147483647-s.index_offset ||
                          (!a->akind && s.indices.back().second>=a->depth)) return false;
             }
+            if (s.enum_elements && !s.whole_unique) return false;
             if (!s.distinct.empty()) {
-                // A sparse permutation assumes an unrestricted element domain.
+                // With whole-array uniqueness all elements share the same
+                // bounds. Selected sparse groups still need unrestricted bits.
                 // Do not overwrite an independently constrained selection.
                 if (s.subscript || s.occurrences>=0 || s.unique_others || s.masked || s.index_scale>=0 ||
                     !s.indexed.empty() || s.distinct_ends || s.dst>=0 || !s.predicates.empty() ||
-                    !s.reduction.empty() || !s.each.memberships.empty() || !s.each.comparisons.empty()) return false;
-                if (s.distinct.size()>maskv(a->ew)+1 ||
+                    !s.reduction.empty() || (!s.whole_unique &&
+                    (!s.each.memberships.empty() || !s.each.comparisons.empty()))) return false;
+                uint64_t choices=0;
+                for (auto [lo,hi]:allowed_intervals(s.each)) choices+=hi-lo+1;
+                if (s.distinct.size()>choices ||
                     std::set<int64_t>(s.distinct.begin(),s.distinct.end()).size()!=s.distinct.size()) s.length.hi=-1;
             }
             if (s.occurrences>=0 || s.unique_others) {
@@ -992,7 +1000,7 @@
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
         const bool search = !s.predicates.empty() && s.reads_value;
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
-        if (a->axes.empty() && a->akind != 3 && !values.empty() && s.occurrences<0) {
+        if (!s.whole_unique && a->axes.empty() && a->akind != 3 && !values.empty() && s.occurrences<0) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = a->ew>32 ? "_rng()" :
                 s.index_product>=0 ? "_i * "+number(s.index_product) :
@@ -1044,13 +1052,30 @@
             // grows with the selected subset even for a 32-bit element.
             std::string offsets;
             for (auto i:s.distinct) offsets+=number(i)+",";
+            uint64_t choices=0;
+            std::string decode;
+            // Decode a sampled rank across holes in the enum. Preserve
+            // the original bit permutation for unrestricted subsets.
+            for (auto& interval:values) {
+                const auto [lo,hi]=interval;
+                auto offset=lo-static_cast<int64_t>(choices);
+                choices+=hi-lo+1;
+                if (&interval!=&values.back()) decode+="if (_r < "+lit(choices)+") ";
+                decode+="return static_cast<uint64_t>(static_cast<int64_t>(_r)+("+number(offset)+")); ";
+            }
+            if (!s.whole_unique) decode="return _r;";
+            if (!choices || choices<s.distinct.size()) {
+                sample+="      return false;\n";
+                return;
+            }
             sample+="      if ("+enabled+") {\n"
                     "        std::map<uint64_t,uint64_t> _slot;\n"
                     "        auto _read=[&](uint64_t k){ auto it=_slot.find(k); return it==_slot.end()?k:it->second; };\n"
-                    "        uint64_t _last="+lit(maskv(a->ew))+";\n"
+                    "        auto _decode=[](uint64_t _r)->uint64_t { "+decode+"};\n"
+                    "        uint64_t _last="+lit(choices-1)+";\n"
                     "        for (auto _j : {"+offsets+"}) {\n"
                     "          auto _k=std::uniform_int_distribution<uint64_t>(0,_last)(_rng);\n"
-                    "          "+temp+"[_j]=_read(_k); _slot[_k]=_read(_last--);\n"
+                    "          "+temp+"[_j]=_decode(_read(_k)) & "+lit(maskv(a->ew))+"; _slot[_k]=_read(_last--);\n"
                     "        }\n      }\n";
             verify+="        std::map<uint64_t,bool> _seen;\n"
                     "        for (auto _j : {"+offsets+"}) if (!_seen.emplace(_arr[_j],true).second) return false;\n";

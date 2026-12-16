@@ -3331,3 +3331,11 @@ awk '/^--- Test /{t++; next} /^(SimpleUnion|StructInUnion|UnionInUnion) /{
   if(!seen[t,v]++)diff[t]++
 } END{for(i=1;i<=6;i++){print i,n[i],diff[i];if(n[i]!=10 || diff[i]<2)bad++}if(bad || t!=6)exit 1}' "$log"
 ```
+
+## QUAL-217 | Whole-array uniqueness
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-060 Release CLI. The upstream driver checks only the derived pair for distinctness and does not verify legal enum encodings. The directed test csharp_wholeunique.sv uses sparse labels 0, 2, 9 and 15. The base and derived declarations admit different pairs. Seed 318001 drives 4096 draws. Require each ordering between 1750 and 2350 times. A separate three-element array has only two legal labels and must retain its prior contents on failure.
+
+Substituting the rank for its enum value tripped line 31. csharp_badunique.sv tests a satisfiable case with unequal per-index bounds. It must report unsupported (RAND_DOMAIN at 10:10 identifying rule 4:3, exit 4, no header), never unsatisfiable. LLVM 19.1.1 generator coverage in cpp_codegen_sequence_random.inc and cpp_codegen_random.inc was 96.92/65.93 and 93.41/69.33 percent line/branch respectively on 130 nonempty cs316full graphs, one inherited preview and two directed inputs.
+
+compiler_csharp_packed passed 1/1 in 345.10 s. Separate instrumented replay reached the sole guard in t_constraint_unq_arr_derived 100 times with matching output.

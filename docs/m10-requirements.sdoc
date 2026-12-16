@@ -2653,3 +2653,11 @@ TITLE: Draw disjoint member domains on shared aggregate storage
 STATEMENT: >>>
 For a single supported aggregate on the C# two-state path, honor disjoint literal equalities, membership sets and ranges. Preserve unpacked non-rand fields, disabled values and union aliasing. Sample unconstrained bits, deduplicate set entries and never publish partial updates. Diagnose unsupported overlapping predicates. Trace INTERVAL-059 and cpp_codegen_scalar_relations.inc to csharp_members.sv, csharp_badmembers.sv and verification/m10/csharp-members.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-217
+STATUS: Draft
+TITLE: Sample a fixed array without replacement from legal codes
+STATEMENT: >>>
+For unsigned fixed arrays with a common supported element domain, respect all bounds and enum labels, draw distinct legal elements and validate the result before committing. Preserve base class constraints. If the domain is too small, report failure without publishing partial values. Reject unsupported unequal per-index bounds. Trace INTERVAL-060 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_wholeunique.sv, csharp_badunique.sv and verification/m10/csharp-wholeunique.json.
+<<<
