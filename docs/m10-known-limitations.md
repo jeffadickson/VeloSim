@@ -822,3 +822,7 @@ Engine checkpoint strings are toolchain-specific. Original t_randstate_func and 
 ### QUAL-185 | Package container aliases and membership
 
 Equal-width integral elements through 32 bits, one-dimensional aliases and unbounded dynamic storage. Static class methods and members, parameterized package classes and nested arrays need further work.
+
+### QUAL-186 | Weighted choices and production argument capture
+
+Weighted runtime choice uses the existing single-thread compatibility generator with integral weights through 64 bits. Production inputs here are explicit int formals, positional calls and trailing defaults. No recursion or named arguments.

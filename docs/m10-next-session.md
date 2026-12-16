@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-186 | C# only
+
+Pair b587595 and 3732461. Fresh cs287full 71/165 in 286 s, 94 failures, 2 gains, zero losses. See verification/m10/csharp-choices.json. Separate replays reached 17/17 guards. Follow QUAL-168, QUAL-177/178 and QUAL-186. Next Support finite production dispatch, local return, weighted action blocks and ordered interleavings. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-185 | C# only
 
 Pair 558e1d1 and d663ff2. Fresh cs286full 69/165 in 438 s, 96 failures, 2 gains, zero losses. See verification/m10/csharp-sets.json. Separate replays reached 21/21 guards. Follow QUAL-168, QUAL-177/178 and QUAL-185. Next Recover weighted case execution and finite randsequence argument bindings and check constant evaluation. Full 2,238 gate outstanding. No other frontend campaigns.

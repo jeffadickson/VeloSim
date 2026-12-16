@@ -1259,3 +1259,7 @@ Two random-state drivers failed generation because string storage was lost. One 
 ### QUAL-185 | Package container aliases and membership
 
 Two generation failures fixed by preserving package class declarations and collection shapes and emitting whole-sequence membership. t_constraint_global_randMode now reaches RAND_OBJECT_GRAPH and t_randomize_class_inherit_size_foreach now identifies the unsupported uvm_sequence template at elaboration. Both remain failures.
+
+### QUAL-186 | Weighted choices and production argument capture
+
+C# omitted weighted statements and incorrectly folded a containing function to its unchanged local value. Parameterized production calls were rejected. Both t_randcase and t_randsequence_func now pass.

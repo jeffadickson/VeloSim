@@ -1215,3 +1215,7 @@ Resolve strings and string map keys to the same StringTypespec. Preserve a bare 
 ### QUAL-185 | Package container aliases and membership
 
 Package classes and module classes share scoped registration. Save typedef dimensions at definition and consume them at the array declaration. Procedural whole-sequence inside uses a read-only scan, independently of sampling.
+
+### QUAL-186 | Weighted choices and production argument capture
+
+Emit weighted CaseStmt arms in source order and decline folding past unmodeled statements. Expand production inputs into fresh automatic bindings before rule execution.
