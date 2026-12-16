@@ -196,8 +196,10 @@
             // Nested storage is established by registration. Require the same
             // rank and a scalar leaf before accepting an outer length domain.
             const bool fixed_rows=!a->akind && a->lo==0 && a->left==0 && a->axes.size()==2 &&
-                                  a->axes[1].kind==V::VpiQueueArray;
-            if (a->axes.size()!=2 || a->ew>64 || (!fixed_rows && a->akind!=1 && a->akind!=2) ||
+                                  (a->axes[1].kind==V::VpiQueueArray || a->axes[1].kind==V::VpiDynamicArray);
+            const bool mapped=a->akind==3 && !a->record_owner.empty() && a->axes.size()==2 &&
+                              a->axes[1].kind==V::VpiStaticArray;
+            if (a->axes.size()!=2 || a->ew>64 || (!fixed_rows && !mapped && a->akind!=1 && a->akind!=2) ||
                 leaves.size()!=1 || leaves.front()->object_type()!=OT::ArrayVar) return false;
             auto inner = lst(leaves.front(),"Variables");
             return inner.size()==1 && (integral_leaf(inner.front()) || record_leaf(inner.front()));
@@ -382,7 +384,8 @@
         auto& seq = domains.arrays.at(a);
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
-        if (!a->axes.empty() && kind!="vfe.array.size") return false;
+        if (!a->axes.empty() && kind!="vfe.array.size" &&
+            !(kind=="vfe.array.each" && code==V::VpiInsideOp && parts.size()==1 && a->ew<=32)) return false;
         // An unguarded equality a[i]==a[i-k] (k>0) partitions a fixed
         // range into chains. Each chain starts outside the range. For
         // bit/int this read has the type's zero default, so induction
@@ -717,7 +720,9 @@
     static bool shape_domains(Domains& d) {
         for (auto& [a, s] : d.arrays) {
             const auto all = allowed_intervals(s.each);
-            if (all.empty()) s.length.hi = 0;
+            // An empty value set can still satisfy foreach over nonempty
+            // outer arrays if every retained row has zero elements.
+            if (all.empty() && a->axes.empty()) s.length.hi = 0;
             for (auto& [key, domain] : s.keyed)
                 intersect_domain(domain,s.each);
             for (const auto& eq:d.map_equations) {
@@ -1175,9 +1180,14 @@
             // rows are empty, fixed rows have their declared extent. Publish
             // only after the common size checks and all sibling checks.
             sample += "        "+temp+" = "+a->cpp+";\n";
-            if (a->akind) sample += "        "+temp+".resize(static_cast<size_t>("+length+"));\n";
-            sample += "        for (auto& _row : "+temp+") for (auto& _v : _row) _v = _rng() & "+
-                      lit(maskv(a->ew))+";\n";
+            if (a->akind && a->akind!=3) sample += "        "+temp+".resize(static_cast<size_t>("+length+"));\n";
+            const std::string row=a->akind==3 ? "_row.second" : "_row";
+            if (values.empty()) sample+="        for (auto& _row : "+temp+") if (!"+row+".empty()) return false;\n";
+            else {
+                const auto draw=s.each.memberships.empty() ? "_rng()" : sequence_draw(values);
+                sample += "        for (auto& _row : "+temp+") for (auto& _v : "+row+") _v = "+
+                          draw+" & "+lit(maskv(a->ew))+";\n";
+            }
         } else if (a->akind == 3) {
             // Copy both keys and fallback. Only mapped values participate
             // in a draw. Empty domains passed preflight only for empty maps.
@@ -1298,8 +1308,14 @@
         if (s.length_field)
             verify += "        if (_size != _next_" + s.length_field->cpp + ") return false;\n";
         verify+=audit;
-        const auto each = predicates(s.each, read(a->akind == 3 ? "_item.second" : "_item"));
-        if (!each.empty()) verify += "        for (const auto& _item : _arr) {\n" + each + "        }\n";
+        const auto each = predicates(s.each, read(a->akind == 3 && a->axes.empty() ? "_item.second" : "_item"));
+        if (!each.empty()) {
+            const std::string loop=a->akind==3 && !a->axes.empty() ?
+                "for (const auto& _row : _arr) for (const auto& _item : _row.second)" :
+                a->axes.empty() ? "for (const auto& _item : _arr)" :
+                "for (const auto& _row : _arr) for (const auto& _item : _row)";
+            verify += "        "+loop+" {\n" + each + "        }\n";
+        }
         for (const auto& [i, domain] : s.indexed)
             verify += predicates(domain, read(i<0 ? "_arr.back()" : "_arr[" + number(i) + "]"));
         for (const auto& [key,domain] : s.keyed)

@@ -2821,3 +2821,11 @@ TITLE: Qualify transactional handle sequence projections
 STATEMENT: >>>
 Size the staged prefix before projecting constraints. Do not create objects while resizing. A projected null or impossible frozen field must prevent publication of both length and child values. Preserve alias identity. Reject relational ordering of object handles with CLASS_HANDLE_ORDER. Trace INTERVAL-079 and cpp_codegen_random.inc and cpp_codegen.cpp to csharp_retained.sv, csharp_badretained.sv and verification/m10/csharp-retained-handles.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-238
+STATUS: Draft
+TITLE: Qualify projected array fields and retained record storage
+STATEMENT: >>>
+A sparse record field write must create missing sibling storage at the same typed key while retaining prior values. Nested foreach domains must visit exactly the live cells. Preserve non-rand fields and reject an impossible populated draw before publication. Trace INTERVAL-080, cpp_codegen.cpp and cpp_codegen_sequence_random.inc to csharp_columns.sv, the original t_constraint_struct_complex driver and verification/m10/csharp-record-columns.json.
+<<<

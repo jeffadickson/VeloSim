@@ -89,6 +89,7 @@ struct Arr {
     bool constant_storage = false; // A selected draw cannot write through a const declaration.
     bool bounded_queue = false; // At least one explicit maximum across all axes.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
+    std::string record_owner; // Projected columns share one sparse outer key set.
     bool assoc_str_key = false;
     unsigned string_rank=0; // Complete sparse string paths, not a scalar key.
     bool wildcard_key = false; // Packed equality, string presentation in compatibility mode.
@@ -944,10 +945,14 @@ protected:
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
             for (auto* attr : lst(v,"Attributes"))
                 if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
+            for (auto* attr:lst(v,"Attributes"))
+                if (attr->name()=="vfe.record_columns.1") a->record_owner=attr->get_field_string("VpiValue");
             Node* leaf = elems[0];
             if (leaf->object_type() == OT::ArrayVar) {
-                const bool queue_rows = (atype==V::VpiStaticArray || atype==V::VpiAssocArray) &&
-                    leaf->get_field_int("VpiArrayType")==V::VpiQueueArray;
+                const bool queue_rows = ((atype==V::VpiStaticArray || atype==V::VpiAssocArray) &&
+                    leaf->get_field_int("VpiArrayType")==V::VpiQueueArray) ||
+                    (atype==V::VpiStaticArray && leaf->get_field_int("VpiArrayType")==V::VpiDynamicArray) ||
+                    (atype==V::VpiAssocArray && !a->record_owner.empty() && leaf->get_field_int("VpiArrayType")==V::VpiStaticArray);
                 if (queue_rows) {
                     any_container_ = true;
                     if (ref1(v,"Expr") || a->bounded_queue || (atype==V::VpiStaticArray && ranges.size()!=1)) {
@@ -3111,6 +3116,25 @@ protected:
 
     // Resolve one unpacked selection before treating the next index as a
     // packed bit. Fixed rows still require declared-bound translation.
+    // A field store creates the entire record. Insert sibling defaults
+    // without replacing values previously written at the same key.
+    std::string record_siblings(Arr* a,Node* site) {
+        if (!cur_fn_ || !cur_fn_->owner_cls || a->record_owner.empty()) {
+            unsupported(site,"record store requires the declaring class");
+            return {};
+        }
+        std::string code;
+        for (auto* member:cur_fn_->owner_cls->arr_fields) {
+            if (member==a || member->record_owner!=a->record_owner) continue;
+            if (member->akind!=3 || member->assoc_str_key!=a->assoc_str_key ||
+                member->key_width!=a->key_width || member->key_signed!=a->key_signed)
+                unsupported(site,"record columns have inconsistent key types");
+            if (cur_rw_) cur_rw_->writes.insert(member->id);
+            code+="(void)"+member->cpp+"[_key]; ";
+        }
+        return code;
+    }
+
     Arr* sequence_row(Node* row) {
         if (!row || row->object_type()!=OT::BitSelect) return nullptr;
         auto* a = base_of(row).arr;
@@ -6108,7 +6132,9 @@ protected:
                             return;
                         }
                     }
-                    o += I + ac + ".resize(static_cast<size_t>(std::max<int64_t>(0, " + nexpr + ")));\n";
+                    if (!la->record_owner.empty())
+                        o+=I+ac+".assign(static_cast<size_t>(std::max<int64_t>(0, "+nexpr+")), 0);\n";
+                    else o += I + ac + ".resize(static_cast<size_t>(std::max<int64_t>(0, " + nexpr + ")));\n";
                     cur_scope_ = save;
                     return;
                 }
@@ -6317,7 +6343,7 @@ protected:
                 return;
             }
             if (auto* a = sequence_row(b.expr)) {
-                if (a->akind==3) {
+                if (a->akind==3 && (a->record_owner.empty() || a->axes[1].kind!=V::VpiStaticArray)) {
                     unsupported(lhs,"indexed queue element store on associative outer array");
                     cur_scope_ = save;
                     return;
@@ -6331,7 +6357,11 @@ protected:
                 const SW rs = self(rhs);
                 const auto width = std::max(a->ew,rs.w);
                 const auto val = fit(gen(rhs,width,rs.s),width,false,a->ew);
-                o += I+"vsim_row_wr<"+(a->axes[0].kind==V::VpiQueueArray ? "true" : "false")+
+                if (a->akind==3) {
+                    o+=I+"{ const auto _value="+val+"; const auto _key="+access.index+"; const auto _slot="+inner+
+                        "; if (uint64_t(_slot)<"+lit(a->axes[1].count)+") { "+record_siblings(a,lhs)+
+                        access.storage+"[_key][_slot] = _value; } }\n";
+                } else o += I+"vsim_row_wr<"+(a->axes[0].kind==V::VpiQueueArray ? "true" : "false")+
                      ", "+(a->axes[1].kind==V::VpiQueueArray ? "true" : "false")+">("+
                      access.storage+", "+access.index+", "+inner+", "+val+");\n";
                 cur_scope_ = save;
@@ -6355,7 +6385,10 @@ protected:
                     uint32_t W = std::max(b.arr->ew, rs.w);
                     val = "static_cast<" + arr_elem_cpp_type(b.arr) + ">(" + fit(gen(rhs, W, rs.s), W, false, b.arr->ew) + ")";
                 }
-                if (b.arr->akind == 3) o += I + acc_arr(b.arr) + "[" + ix + "] = " + val + ";\n";
+                if (b.arr->akind==3 && !b.arr->record_owner.empty())
+                    o+=I+"{ const auto _value="+val+"; const auto _key="+ix+"; "+record_siblings(b.arr,lhs)+
+                        acc_arr(b.arr)+"[_key] = _value; }\n";
+                else if (b.arr->akind == 3) o += I + acc_arr(b.arr) + "[" + ix + "] = " + val + ";\n";
                 else if (b.arr->akind == 0) o += I + "{ const int64_t _i = " + ix + " - " + std::to_string(b.arr->lo) + "; if (_i >= 0 && _i < " + std::to_string(b.arr->depth) + ") " + acc_arr(b.arr) + "[static_cast<size_t>(_i)] = " + val + "; }\n";
                 else {
                     if (b.arr->bounded_queue) unsupported(lhs,"bounded queue indexed growth");
