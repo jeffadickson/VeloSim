@@ -2532,6 +2532,15 @@ protected:
         ClsAccess out;
         auto elems = path_elems(n);
         if (trim_mode && !elems.empty()) elems.pop_back();
+        else if (elems.size()>=2 && elems.back()->name()=="constraint_mode") {
+            if (auto query=named_mode(n,n,true)) {
+                out.ok=true;
+                out.is_container_query=true;
+                out.query_w=32;
+                out.expr=*query;
+                return out;
+            }
+        }
         else if (elems.size()>=2 && elems.back()->name()=="rand_mode") {
             auto bit=field_mode(n,elems.size()==2 ? elems.front() : n,elems.size()!=2);
             if (bit) {
@@ -3249,6 +3258,13 @@ protected:
                 unsupported(n, "inline randomization requires a built-in object randomize call");
                 return "0ULL";
             }
+        }
+        if (mname=="constraint_mode" && pfx && !infer_cls(pfx)) {
+            const bool task=n->object_type()==OT::MethodTaskCall;
+            if ((task && args.size()==1) || (!task && args.empty()))
+                if (auto value=named_mode(n,pfx,false,task ? args.front() : nullptr)) return *value;
+            unsupported(n,"RAND_CONSTRAINT_MODE: expected one named scalar constraint and task setter or function getter");
+            return "0ULL";
         }
         // A rand handle's activation belongs to its containing object.
         // A non-rand class receiver still selects the whole-object setter.

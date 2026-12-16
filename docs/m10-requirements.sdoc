@@ -2445,3 +2445,11 @@ TITLE: Ordered enum constraints and finite cyclic draws
 STATEMENT: >>>
 For the supported two-state independent scalar randc domains of up to 65536 legal values, draw permutations of all legal distinct values. Consume a candidate only after verification. Respect enum declaration identity and retain wide enum labels without truncation. Reject larger domains, cyclic inline restrictions and state restoration that cannot preserve the permutation. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc with field_mode in cpp_codegen.cpp to csharp_cyclic.sv, csharp_badcycle.sv, csharp_dynamiccycle.sv and verification/m10/csharp-cyclic.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-192
+STATUS: Draft
+TITLE: Per-instance named constraint modes
+STATEMENT: >>>
+Named scalar constraint_mode shall affect only the selected instance in two-state C# simulations, including during construction. Respect getters with or without parentheses and reject use of a setter as a value. Preserve rand_mode independently. A changed domain shall invalidate outstanding cyclic choices. An idempotent setting shall preserve them. Trace named_mode, mode_draw and resolve_cls_hier to tests/native/csharp_modes.sv and csharp_badmode.sv through compiler_csharp_packed and verification/m10/csharp-modes.json.
+<<<

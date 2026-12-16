@@ -763,7 +763,7 @@
         return true;
     }
 
-    bool collect_domains(Cls* dynamic, Domains& domains) {
+    bool collect_domains(Cls* dynamic, Domains& domains,std::optional<unsigned> active=std::nullopt) {
         // Report both the call and the offending declaration. A source-only
         // constraint requires frontend lowering before solver work can help.
         auto reject = [&](Node* decl, const char* reason) {
@@ -818,8 +818,13 @@
         }
         std::unordered_set<std::string> names;
         for (auto* scope = dynamic; scope; scope = scope->base) {
+            unsigned slot=0;
             for (auto* block : lst(scope->node, "Constraints")) {
                 if (!names.insert(block->name()).second) return reject(block, "RAND_OVERRIDE");
+                if (active) {
+                    const auto bit=1u<<slot++;
+                    if (!(*active & bit)) continue;
+                }
 
                 if (!collect_block(block, scope, dynamic, domains)) {
                     auto attrs = lst(block, "Attributes");
@@ -1722,6 +1727,85 @@
         return "0ULL";
     }
 
+    // Only materialize a mode table for classes which actually use
+    // constraint_mode. Each bit names a declaration in source order.
+    // Cap combinations so ordinary randomization cannot blow up code size.
+    std::unordered_map<Cls*,Node*> mode_users_;
+
+    std::optional<std::string> named_mode(Node* site,Node* prefix,bool trailing,
+                                          Node* argument=nullptr) {
+        if (!prefix) return std::nullopt;
+        Cls* owner=nullptr;
+        std::string receiver,name;
+        auto parts=path_elems(prefix);
+        if (trailing && !parts.empty()) parts.pop_back();
+        if (prefix->object_type()==OT::RefObj || parts.size()==1) {
+            if (!cur_cls_ || (cur_fn_ && cur_fn_->is_static)) return std::nullopt;
+            auto ref=resolve_ref(parts.size()==1 ? parts[0] : prefix);
+            if (ref.arr || ref.sig) return std::nullopt;
+            owner=cur_cls_;
+            name=parts.size()==1 ? parts[0]->name() : prefix->name();
+            receiver="this->";
+        } else if (parts.size()==2 && parts[0]->object_type()==OT::RefObj &&
+                   parts[1]->object_type()==OT::RefObj) {
+            owner=infer_cls(parts[0]);
+            if (!owner) return std::nullopt;
+            receiver=checked_instance(site,gen_cls_expr(parts[0]))+"->";
+            name=parts[1]->name();
+        } else return std::nullopt;
+        if (!owner || owner->base || owner->find_field(name) || owner->find_arr_field(name)) return std::nullopt;
+        for (const auto& entry:classes_)
+            if (entry.get()!=owner && class_assignable(entry.get(),owner)) return std::nullopt;
+        auto blocks=lst(owner->node,"Constraints");
+        if (blocks.empty() || blocks.size()>4) return std::nullopt;
+        unsigned bit=0;
+        for (size_t i=0;i<blocks.size();++i) {
+            auto labels=lst(blocks[i],"Attributes");
+            if (labels.size()!=1 || (labels[0]->name()!="vfe.hard_intervals.1" &&
+                labels[0]->name()!="vfe.hard_intervals.2" && labels[0]->name()!="vfe.hard_intervals.4" &&
+                labels[0]->name()!="vfe.hard_intervals.5")) return std::nullopt;
+            if (blocks[i]->name()==name) bit=1u<<i;
+        }
+        if (!bit || !prepare_random(owner,site)) return std::nullopt;
+        mode_users_.try_emplace(owner,site);
+        if (!argument) return "static_cast<uint64_t>(("+receiver+"_active_rules & "+
+                               std::to_string(bit)+"u)!=0)";
+        return receiver+"_set_rule("+std::to_string(bit)+"u, (("+gen(argument,32,false)+") & 1ULL)!=0)";
+    }
+
+    // Reuse interval normalization and independent verification for
+    // every legal mask. Never take a path that drops an inline predicate.
+    std::string mode_draw(Cls* c,Node* site,std::string& code) {
+        const auto size=lst(c->node,"Constraints").size();
+        unsigned fields=0;
+        std::string reset;
+        for (auto* f:c->fields) if (f->node->get_field_int("VpiRandType")!=1) {
+            ++fields;
+            if (f->node->get_field_int("VpiRandType")==3) reset+="        _cycle_"+f->cpp+".clear();\n";
+        }
+        auto it=random_domains_.find(c);
+        if (it==random_domains_.end() || inline_draws_.contains(c) || graph_draws_.contains(c) ||
+            !it->second.arrays.empty() || !it->second.wide.empty() ||
+            (!reset.empty() && (size!=1 || fields!=1)) ||
+            std::any_of(c->fields.begin(),c->fields.end(),[](auto* f){ return f->vkind==3; })) {
+            unsupported(site,"RAND_CONSTRAINT_MODE: requires independent scalar draws without activation lists");
+            return {};
+        }
+        const auto count=1u<<size;
+        code+="    unsigned _active_rules = "+std::to_string(count-1)+"u;\n"
+              "    void _set_rule(unsigned bit, bool enabled) {\n"
+              "      if (((_active_rules & bit)!=0)!=enabled) {\n"
+              "        _active_rules ^= bit;\n"+reset+"      }\n    }\n";
+        std::string draw="      switch (_active_rules) {\n";
+        for (unsigned mask=0;mask<count;++mask) {
+            Domains d;
+            d.invocation=site;
+            if (!collect_domains(c,d,mask)) return {};
+            draw+="      case "+std::to_string(mask)+": {\n"+interval_draw(c,d)+"      }\n";
+        }
+        return draw+"      }\n      return false;\n";
+    }
+
     // Emit only for referenced class families. One generator belongs to
     // the root subobject, including when accessed through a base handle.
     std::string random_members(Cls* c) {
@@ -1797,7 +1881,9 @@
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }
-        if (auto graph=graph_draws_.find(c);graph!=graph_draws_.end())
+        if (auto site=mode_users_.find(c);site!=mode_users_.end())
+            draw=mode_draw(c,site->second,code);
+        else if (auto graph=graph_draws_.find(c);graph!=graph_draws_.end())
             draw=graph->second;
         else if (auto it = random_domains_.find(c); it != random_domains_.end())
             draw = interval_draw(c, it->second);
