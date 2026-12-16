@@ -3957,3 +3957,23 @@ cs375rows ran 17 original drivers on three workers in 117 seconds. 14 accepted s
 The old CLI lost the declaration initializer, stopping at line 14 of the early probe. The old generator used resize even for a scalar source. With the same graph build375 published a header for badalloc. The new reader reports VSIM_UNSUPPORTED at 6:7, exits 4 and publishes no model. Before fixing block activation, realloc stopped at 41 and t_dynarray_cast_write reported null at 24. Verilator 5.050 and Clang 19 ASan and UBSan now print REALLOC_OK. LLVM lines/branches measured 59.11/42.50% Vt.h, 36.39/21.92% cpp_codegen.cpp across the final probe and three preview graphs, including the failing class cast. Release passed badalloc, realloc, rowvalues, aliasrows, tuplemap, rowshapes, livequery, liverows, typedmap and associative. Full build376 CTest was frozen before adding badalloc, which ran separately in this selection.
 
 cs376allocation exercised 21 original drivers in 99 seconds on three workers. 20 accepted simulations including all eight t_assoc drivers and seven of eight t_dynarray drivers. Eleven gains over D. Replay observed 629/629 identified sites across 19 models with matching output including 56 in t_dynarray and four in t_dynarray_cast_write. No sites for t_dynarray_concat. t_dynarray_param still stopped at 42. No full-gate credit.
+
+## Frozen C# inventory E | QUAL-268 • 2026-12-16
+
+The cs2238e370 run used 2ab277db1d202b31e9be114908dfbe855eab7d5c and 4c22a1a24a997763f2cdce711c81a51d08c26b6e with build369 reader 8ae1bb032c5d32d4a3f6ef432aa36278f15d9beabd7cead090afc9a02d1c8cf2. See verification/m10/csharp-inventory-e.json and csharp-inventory-e.tsv. The original v5.050 simulator and simulator_st drivers ran on three workers, single-thread two-state, 22:04:32 to 23:04:36 UTC. Driver time 3,602 seconds. Exit 10, 2,238 rows validated. No forced outcomes, negative process statuses or status 124 or 137 recorded. No retries. Flakiness and semantic failure count remain unmeasured.
+
+| Original framework outcome | Count |
+| --- | ---: |
+| Accepted with simulation | 791 |
+| Accepted without simulation | 45 |
+| Unsupported adapter | 639 |
+| Elaboration failure | 164 |
+| Generation failure | 327 |
+| Native compilation failure | 4 |
+| Simulation failure | 225 |
+| Driver or expectation failures | 42 |
+| Skipped t_array_pattern_enum | 1 |
+
+From E/test_regress, python3 -B velosim_compare.py ../../cs2238d362 ../../cs2238e370 matched all 2,238 IDs and hashes. D to E went from 816 to 836 accepted, from 772 to 791 with simulation, zero losses. t_param_array9 is the sole gain without simulation. The t_enum_value_assign loss in D recovered. Of the 791, 773 lacked a file golden, 14 used one and four were expected negative simulations. All 791 had C# CLI and reader events. The 45 included 42 compile-only, two lint and one diagnostic. No blanket semantic qualification. Preserve this snapshot separately from later work.
+
+All 165 rand|constr IDs, hashes, phase vectors and accepted IDs matched cs369full. 158 accepted, including 154 simulations. Recovery against the original 117 stays at 110, with the same seven open contracts listed under QUAL-239.
