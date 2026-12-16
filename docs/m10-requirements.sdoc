@@ -2917,3 +2917,11 @@ TITLE: Exercise instance-specific interface parameters and subroutines before fi
 STATEMENT: >>>
 On the two-state C# route, forwarded interface calls shall access the concrete caller's storage at the elaborated width. Directed verification shall wait for both sibling writes, check distinct values including truncation, and withhold semantic credit where an upstream test can finish before a delayed check. Trace csharp_generic.sv and csharp_packed.cmake to VFE-M10-INTERVAL-089 and verification/m10/csharp-generic-interfaces.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-249
+STATUS: Draft
+TITLE: Exercise multidimensional interface array connections through C# graphs
+STATEMENT: >>>
+The two-state C# route shall observe writes to distinct cells in a multidimensional interface array including negative indices. Require the declared delay and a neighbor check before accepting the result. Recheck the named modport import regressions and the class member width override. Trace VFE-M10-INTERVAL-090 to csharp_ifshape.sv, csharp_packed.cmake and verification/m10/csharp-interface-shapes.json.
+<<<
