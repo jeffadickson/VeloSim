@@ -978,3 +978,7 @@ Only independently staged single-child chains and signed int joint graphs with e
 ### QUAL-224 | Implication gates and independent weighted tables
 
 Requires hard singleton bit guards for implication trees. No general solution for correlated guards. Partially clipped shared-mass ranges remain unsupported. Bundles require independent signed int targets. Two-state results only.
+
+### QUAL-225 | Production exits and public flat access
+
+Direct tail calls only, without arguments, weights or multiple rules. No acceptance of duplicate productions. Flat VPI verified on a byte and its dependent combinational output. No four-state or general VPI qualification.

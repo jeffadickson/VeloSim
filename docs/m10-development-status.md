@@ -1367,3 +1367,7 @@ ee211a7 and 2337d77. Fresh cs321full 136/165 in 447 s, 29 failures, 2 gains, zer
 ### QUAL-224 | Implication gates and independent weighted tables
 
 f87778f and 550de66. Fresh cs325full 144/165 in 454 s, 21 failures, 2 gains, zero losses. See verification/m10/csharp-weighted-tables.json. Of those, 141 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 36/36 guards.
+
+### QUAL-225 | Production exits and public flat access
+
+4705375 and b8bd7aa. Fresh cs326full 146/165 in 468 s, 19 failures, 2 gains, zero losses. See verification/m10/csharp-sequence-exits.json. Of those, 143 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.

@@ -1415,3 +1415,7 @@ The field-mode path tried to solve all siblings as scalar intervals. Empty bases
 ### QUAL-224 | Implication gates and independent weighted tables
 
 Scalar implication chains and foreach gates fixed by other constraints were rejected. The original sampler allowed a single table without hard bounds. Positional array initializers and collection-valued list entries were missing.
+
+### QUAL-225 | Production exits and public flat access
+
+A production return was local, but a break needed the entire sequence boundary. The adapter rejected separate function calls and flat public storage.

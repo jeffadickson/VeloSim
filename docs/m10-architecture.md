@@ -1371,3 +1371,7 @@ Choose a solver for each dynamic descendant. Validate all reachable layouts, sup
 ### QUAL-224 | Implication gates and independent weighted tables
 
 Resolve all singleton gates after hard domains are known. Intersect per-value weighted bins with legal intervals before sampling. Preserve positional initializer order and use the original live collection as a list of tickets. Stage independent draws before committing the bundle.
+
+### QUAL-225 | Production exits and public flat access
+
+C# binds break to the enclosing sequence by UHDM identity. Tail recursion uses a loop. The reader uses the existing VPI register and access paths. The adapter records function-only inlining separately from split class generation.
