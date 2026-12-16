@@ -1271,3 +1271,7 @@ Allocate one tagged process declaration per C# design. Bind its per-initial engi
 ### QUAL-199 | Seed writeback and model-driven binary schedules
 
 Route C# --binary requests through the existing VS_SELF_DRIVEN and VS_TIMING_LOOP host controls. Share one random expression emitter across task and value contexts, applying the pinned Verilator draw and writeback order.
+
+### QUAL-200 | Scoped literal membership conjunctions
+
+Use the sequence interval contract for scalar sets and hard comparisons, without changing the original single-range path.

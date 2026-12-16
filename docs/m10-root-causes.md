@@ -1315,3 +1315,7 @@ Three drivers needed genuine process handles, stream restore across calls, objec
 ### QUAL-199 | Seed writeback and model-driven binary schedules
 
 Three original Python drivers requested a model-driven main in v_flags2. A discarded random draw still advances state. The seed driver also requires inout writeback distinct from urandom.
+
+### QUAL-200 | Scoped literal membership conjunctions
+
+Scoped draws previously rejected a comparison and set in one constraint body. Bind all operands to the sampled declaration and retain every alternative.

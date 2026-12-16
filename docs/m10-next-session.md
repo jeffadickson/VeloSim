@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-200 | C# only
+
+Pair 088f894 and cd9f828. Fresh cs301full 101/165 in 342 s, 64 failures, 1 gains, zero losses. See verification/m10/csharp-scopeset.json. Separate replays reached 4/4 guards. Follow QUAL-168, QUAL-177/178 and QUAL-200. Next Preserve input-first dependencies for pure constraint methods returning an argument or its bitwise mask. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-199 | C# only
 
 Pair 986cb13 and a7ba9e2. Fresh cs300full 100/165 in 347 s, 65 failures, 4 gains, zero losses. See verification/m10/csharp-seeds.json. Separate replays reached 15/15 guards. Follow QUAL-168, QUAL-177/178 and QUAL-199. Next Prioritize repeated constraint declaration and type-specialization failures, including inherited and cross-object domains. Full 2,238 gate outstanding. No other frontend campaigns.

@@ -878,3 +878,7 @@ Immediate initial blocks with explicit process handles only. Timed self lookups 
 ### QUAL-199 | Seed writeback and model-driven binary schedules
 
 Only simple writable 32-bit random seed variables. No bit-identical RNG claim, custom host support or general fork timing. Unsupported source features retain their original eligibility.
+
+### QUAL-200 | Scoped literal membership conjunctions
+
+Literal scalar sets only. No general side-effecting endpoints, soft scoped constraints or four-state qualification.
