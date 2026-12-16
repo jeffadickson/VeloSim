@@ -2453,3 +2453,11 @@ TITLE: Per-instance named constraint modes
 STATEMENT: >>>
 Named scalar constraint_mode shall affect only the selected instance in two-state C# simulations, including during construction. Respect getters with or without parentheses and reject use of a setter as a value. Preserve rand_mode independently. A changed domain shall invalidate outstanding cyclic choices. An idempotent setting shall preserve them. Trace named_mode, mode_draw and resolve_cls_hier to tests/native/csharp_modes.sv and csharp_badmode.sv through compiler_csharp_packed and verification/m10/csharp-modes.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-193
+STATUS: Draft
+TITLE: Scope foreach draws and dynamic rows
+STATEMENT: >>>
+In two-state C# simulations, std::randomize of a whole integral queue or dynamic array shall preserve length and publish no elements on failure. Respect empty foreach semantics. A selected row draw shall modify only the in-bounds element. Trace the packed scope reader to csharp_each.sv and csharp_rows.sv, compiler_csharp_packed and verification/m10/csharp-scope-each.json.
+<<<
