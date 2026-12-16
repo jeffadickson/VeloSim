@@ -3939,3 +3939,9 @@ cs372rows ran 19 original drivers on three workers in 93 seconds, 16 accepted wi
 QUAL-270 rejected t_foreach_array at 12 and 77. Module binding alone exposed the native cursor rejection at 77 and spurious size calls at 82 and 102. Registration already gives the loop unique storage. Check Actual_group and the common loop before permitting a non-stack slot. Verilator 5.050 and the instrumented Clang 19 reader with ASan and UBSan model both printed TUPLE_MAP_OK. LLVM lines/branches measured 73.64/49.12% Vt.h, 23.60/14.52% cpp_codegen.cpp for tuplemap and t_foreach_array, 24 visits to the new ownership check. Release build373 passed tuplemap, tuples, rowshapes, liverows, typedmap and associative.
 
 cs373tuple ran 17 original drivers on three workers in 97 seconds. 15 accepted simulations including all ten identified t_foreach_array guards. All 397 identified sites across 14 models observed with matching output. No sites for t_dynarray_concat. Five gains over D. t_foreach and t_foreach_const still failed elaboration with mixed packed axes and omitted cursors. No full-gate credit.
+
+## QUAL-272 | Runtime row typedefs and per-call initializers
+
+QUAL-271 rejected the new probe at lines 5 and 8. Verilator 5.050 and Clang 19 ASan and UBSan with the updated packed CLI and unchanged build373 reader printed ALIAS_ROWS_OK. The generated code allocates refrows within the task and reinitializes on every call. LLVM Vt.h coverage 63.79% lines and 44.34% branches. Release passed aliasrows, tuplemap, rowshapes, liverows and typedmap.
+
+cs374alias ran 15 original drivers in 100 seconds with three workers, 12 accepted simulations. Eight gains over D include t_queue_assignment with its check executed 12 times. Replay observed all 375 identified sites on ten models with matching output. No sites on t_dynarray_concat or t_queue_var_slice. t_queue_arg failed generation, t_queue_unpacked and t_dynarray_multid failed elaboration. No full-gate credit.

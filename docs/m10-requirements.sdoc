@@ -3101,3 +3101,11 @@ TITLE: Module string tuples and selected-row iteration
 STATEMENT: >>>
 A process cursor stored in the model must belong to the same loop as its traversal call. Preserve shadowed names, ordering, writes and selected row counts. Trace gen_assoc_step, tests/native/csharp_tuplemap.sv and verification/m10/csharp-tuple-foreach.json. See VFE-M10-INTERVAL-111.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-272
+STATUS: Draft
+TITLE: Runtime row typedefs and per-call initializers
+STATEMENT: >>>
+Check row cardinalities separately from values on repeated activations with independently modified expected arrays. Trace tests/native/csharp_aliasrows.sv and verification/m10/csharp-alias-rows.json. See VFE-M10-INTERVAL-112.
+<<<
