@@ -1259,3 +1259,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-197 | Bit-counting predicates and failure guard replay
 
 5357aa4 and 361b9ac. Fresh cs298full 93/165 in 317 s, 72 failures, 2 gains, zero losses. See verification/m10/csharp-bits.json. Separate replays reached 25/25 guards.
+
+### QUAL-198 | Process identity, stream ownership and shallow copies
+
+986cb13 and 1867373. Fresh cs299full 96/165 in 366 s, 69 failures, 3 gains, zero losses. See verification/m10/csharp-process.json. Separate replays reached 23/23 guards.

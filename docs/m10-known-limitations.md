@@ -870,3 +870,7 @@ Directly declared statics through simple class qualifiers. Does not establish in
 ### QUAL-197 | Bit-counting predicates and failure guard replay
 
 Up to 16 dense bits or single-field mandatory one-hot values up to 64 bits. No arbitrary user calls, inline clauses, activation lists, polymorphism or statistical qualification. Replay identifies recognized emitted guards only.
+
+### QUAL-198 | Process identity, stream ownership and shallow copies
+
+Immediate initial blocks with explicit process handles only. Timed self lookups and calls from inactive contexts fail. No general process scheduler, cross-tool stream equivalence or fork RNG qualification.

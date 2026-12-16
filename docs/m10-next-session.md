@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-198 | C# only
+
+Pair 986cb13 and 1867373. Fresh cs299full 96/165 in 366 s, 69 failures, 3 gains, zero losses. See verification/m10/csharp-process.json. Separate replays reached 23/23 guards. Follow QUAL-168, QUAL-177/178 and QUAL-198. Next Support the self-driven binary schedule via both original flag channels and preserve seed updates when discarding random results. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-197 | C# only
 
 Pair 5357aa4 and 361b9ac. Fresh cs298full 93/165 in 317 s, 72 failures, 2 gains, zero losses. See verification/m10/csharp-bits.json. Separate replays reached 25/25 guards. Follow QUAL-168, QUAL-177/178 and QUAL-197. Next Qualify process handles, seeded urandom, shallow copies and process-local object seeds. Full 2,238 gate outstanding. No other frontend campaigns.

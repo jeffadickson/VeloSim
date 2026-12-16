@@ -1263,3 +1263,7 @@ Bind static member references in the C# writer and preserve a discarded function
 ### QUAL-197 | Bit-counting predicates and failure guard replay
 
 Reuse the ordinary expression graph with a whitelist at both boundaries. Exhaust the bounded domain or sparse one-hot positions and reservoir sample matching assignments without modifying storage until success.
+
+### QUAL-198 | Process identity, stream ownership and shallow copies
+
+Allocate one tagged process declaration per C# design. Bind its per-initial engine with a scoped runtime guard during synchronous calls. Reuse checked instance dispatch, object engine state parsing and dynamic shallow copying.

@@ -1307,3 +1307,7 @@ Two drivers lost the class owner through source-only names. One constructor fail
 ### QUAL-197 | Bit-counting predicates and failure guard replay
 
 Two drivers needed typed system functions in constraints. Their checks include fatal calls and explicit FAIL displays that the stop-only observer missed.
+
+### QUAL-198 | Process identity, stream ownership and shallow copies
+
+Three drivers needed genuine process handles, stream restore across calls, object seed propagation and shallow class copies. The previous writer lost new followed by a handle.
