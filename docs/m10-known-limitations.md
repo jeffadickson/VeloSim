@@ -910,3 +910,7 @@ One constant unique subset per fixed array with independent unrestricted integra
 ### QUAL-207 | Inherited array lengths and iteration predicates
 
 One contiguous nonnegative numerator domain with a positive constant divisor. No coupled quotient domains, unrestricted intervals over 64-bit elements or arbitrary nested iteration expressions.
+
+### QUAL-208 | Seeded initialization of explicit X fills
+
+Explicit unbased X on scalar logic declarations through 64 bits in two-state compatibility mode. No claim about every X/Z expression, uninitialized storage, exact Verilator bit streams, procedural RNG seeding or four-state behavior.

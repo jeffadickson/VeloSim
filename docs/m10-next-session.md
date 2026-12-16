@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-208 | C# only
+
+Pair c47db2a and a8eb83c. Fresh cs309full 114/165 in 440 s, 51 failures, 1 gains, zero losses. See verification/m10/csharp-resetx.json. Of those, 112 ran simulations and 2 were positive lint only. Five seeded executions reproduced the five original bit strings in a separate run. The Python driver checks variability. This case has no SV failure guards. Follow QUAL-168, QUAL-177/178 and QUAL-208. Next Resolve inherited pure constraint prototypes, reject unimplemented concrete classes and exercise dispatch through base handles. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-207 | C# only
 
 Pair d0614ea and c9091d4. Fresh cs308full 113/165 in 394 s, 52 failures, 1 gains, zero losses. See verification/m10/csharp-quotient.json. Of those, 111 ran simulations and 2 were positive lint only. Separate replays reached 5/5 guards. Follow QUAL-168, QUAL-177/178 and QUAL-207. Next Exercise +verilator+rand+reset and seed controls with explicit X declarations and five independent executions per driver. Full 2,238 gate outstanding. No other frontend campaigns.

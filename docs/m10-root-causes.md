@@ -1347,3 +1347,7 @@ Unique selects were only recognized under weighted solve ordering. The object gr
 ### QUAL-207 | Inherited array lengths and iteration predicates
 
 After preserving the three clauses through elaboration, the reader rejected raw 64-bit elements and index products. A directed test then exposed inherited array mode lookup against only the receiver class.
+
+### QUAL-208 | Seeded initialization of explicit X fills
+
+The graph retained unbased X, but the two-state generator folded it to zero. Both reset setters were empty and the driver saw five identical results.

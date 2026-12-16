@@ -1299,3 +1299,7 @@ c574fce and 3c35995. Fresh cs307full 112/165 in 355 s, 53 failures, 2 gains, zer
 ### QUAL-207 | Inherited array lengths and iteration predicates
 
 d0614ea and c9091d4. Fresh cs308full 113/165 in 394 s, 52 failures, 1 gains, zero losses. See verification/m10/csharp-quotient.json. Of those, 111 ran simulations and 2 were positive lint only. Separate replays reached 5/5 guards.
+
+### QUAL-208 | Seeded initialization of explicit X fills
+
+c47db2a and a8eb83c. Fresh cs309full 114/165 in 440 s, 51 failures, 1 gains, zero losses. See verification/m10/csharp-resetx.json. Of those, 112 ran simulations and 2 were positive lint only. Five seeded executions reproduced the five original bit strings in a separate run. The Python driver checks variability. This case has no SV failure guards.

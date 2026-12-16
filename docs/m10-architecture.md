@@ -1303,3 +1303,7 @@ Reuse the selected operand list with an independent tag. Sample a sparse partial
 ### QUAL-207 | Inherited array lengths and iteration predicates
 
 Derive lengths from bounded integer candidates and invert the quotient for frozen storage. Sample raw dynamic elements without representing their domain as a signed 64-bit interval. Check only indices that exist. Resolve array activation at the class owning the storage.
+
+### QUAL-208 | Seeded initialization of explicit X fills
+
+Keep known initialization and bit conversions independent of context-local reset bits. Use a lazily allocated mt19937_64 stream, parse complete decimal seed and mode arguments and check errors before model construction.
