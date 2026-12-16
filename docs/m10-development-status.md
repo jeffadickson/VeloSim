@@ -1171,3 +1171,7 @@ Seven original drivers passed through C#, including six of the seven previously 
 ### QUAL-175 | C# constraint cohort
 
 All seven previous elaboration failures passed their original drivers together, including the two nested object cases. The fresh 18-driver run passed 16 and failed two in 112 s. See verification/m10/csharp-unsigned.json for the seven names, hashes and phase results. No change to the 2,238-driver denominator. No full C# campaign or four-state result.
+
+### QUAL-176 | C# source path correction
+
+The 18 original drivers passed 17/18 in 72 s on the two-state C# route. All seven earlier fixes remain passing. The sole failure requests unsupported identifier protection. See verification/m10/csharp-diagnostics.json. No 2,238-driver gate run or four-state claim.

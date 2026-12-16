@@ -1175,3 +1175,7 @@ The solver projects feasible ordered support before sampling. Distinct dependent
 ### QUAL-175 | Unsigned receiver constraints
 
 The C# packed graph keeps the caller declaration on captures and receiver-relative names for class state. The shared generator checks the tagged relation, promotes 32-bit unsigned endpoints to signed 64-bit bounds and verifies enabled and frozen candidates before commit. Positive divisor pairs are enumerated once up to the integer square root. For a zero dividend any nonzero divisor is valid. The no-inline path writes real nested class definitions included from the model header, retaining forward declarations and base-before-derived ordering. No new solver dependency.
+
+### QUAL-176 | Diagnostic spelling
+
+Keep driver-relative source names intact through the C# CLI. Its SourceManager already uses canonical paths for physical reads and retains the original name for source locations. Convert absolute transport paths for Windows tools. Never rewrite the simulator log for a golden comparison.
