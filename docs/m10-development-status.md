@@ -1375,3 +1375,7 @@ f87778f and 550de66. Fresh cs325full 144/165 in 454 s, 21 failures, 2 gains, zer
 ### QUAL-226 | Inherited modes and signed equality choices
 
 a21b3f4 and 2cd91f2. Fresh cs327full 147/165 in 474 s, 18 failures, 1 gains, zero losses. See verification/m10/csharp-equality-choice.json. Of those, 144 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 21/21 guards.
+
+### QUAL-227 | Joint queue sizing and retained handle arrays
+
+e072979 and fc3d238. Fresh cs328full 148/165 in 483 s, 17 failures, 1 gains, zero losses. See verification/m10/csharp-queue-growth.json. Of those, 145 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 21/21 guards.

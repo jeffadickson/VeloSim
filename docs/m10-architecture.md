@@ -1379,3 +1379,7 @@ C# binds break to the enclosing sequence by UHDM identity. Tail recursion uses a
 ### QUAL-226 | Inherited modes and signed equality choices
 
 Preserve the binary disjunction in UHDM. Form two equality rectangles, retain one copy of their common diagonal and sample by branch and integer rank. Number rule bits base first in a common object slot. Generate a bounded case table per dynamic class and include literal inline pins for each active subset.
+
+### QUAL-227 | Joint queue sizing and retained handle arrays
+
+Keep both axes as ArrayVar and preserve positional pattern boundaries. Sample contiguous scalar and length domains jointly after clipping to live frozen values. Stage retained handle contents by object identity and publish after every child succeeds. Added slots are null.

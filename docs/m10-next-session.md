@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-227 | C# only
+
+Pair e072979 and fc3d238. Fresh cs328full 148/165 in 483 s, 17 failures, 1 gains, zero losses. See verification/m10/csharp-queue-growth.json. Of those, 145 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 21/21 guards. Follow QUAL-168, QUAL-177/178 and QUAL-227. Next Qualify additional rank-two array expressions and inspect generated startup code for random concatenations. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-226 | C# only
 
 Pair a21b3f4 and 2cd91f2. Fresh cs327full 147/165 in 474 s, 18 failures, 1 gains, zero losses. See verification/m10/csharp-equality-choice.json. Of those, 144 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 21/21 guards. Follow QUAL-168, QUAL-177/178 and QUAL-226. Next Qualify queue-of-queue axes, coupled size lower bounds and transactional growth of class-handle arrays. Full 2,238 gate outstanding. No other frontend campaigns.

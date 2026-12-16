@@ -986,3 +986,7 @@ Direct tail calls only, without arguments, weights or multiple rules. No accepta
 ### QUAL-226 | Inherited modes and signed equality choices
 
 Up to four instance rules per lineage. One equality disjunction over three distinct signed int fields with contiguous domains. Inline negative decimals with magnitude at most INT_MAX. Static switches stay on the separate existing path. No four-state qualification.
+
+### QUAL-227 | Joint queue sizing and retained handle arrays
+
+Two unbounded dynamic or queue axes only. One signed int lower bound per bounded size domain. Constant handle array lengths require concrete children without custom callbacks. Mixed fixed and runtime dimensions and general row-indexed constraints remain open.

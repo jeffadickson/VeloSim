@@ -1423,3 +1423,7 @@ A production return was local, but a break needed the entire sequence boundary. 
 ### QUAL-226 | Inherited modes and signed equality choices
 
 The frontend lacked a disjunction contract and signed negative inline constants. Constraint switches were indexed only in the static class. Inline draws and parent handles could not use the switch table.
+
+### QUAL-227 | Joint queue sizing and retained handle arrays
+
+Nested unbounded queues were rejected. A singleton row was collapsed to a scalar. A bare array.size was misread as a class path, and size bounds involving a random scalar could not share a solve with the sequence.
