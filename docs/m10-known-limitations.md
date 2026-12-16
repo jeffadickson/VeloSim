@@ -842,3 +842,7 @@ Exact supported unsigned endpoints only. An unrelated enum is rejected with a ge
 ### QUAL-190 | Independent random child chains
 
 Single active child per level with concrete child types. Graph mutation inside callbacks, polymorphic children, sibling transactions and joint constraints are outside the qualified chain path. Callback side effects and RNG advancement are not rolled back.
+
+### QUAL-191 | Finite cyclic domains
+
+Unsigned scalar randc through 32 bits and finite enum labels through 62 bits with at most 65,536 legal values. Dynamic cyclic constraints, coupled solving, cyclic state replay and seed resets remain unsupported. Permutation coverage does not establish distribution equivalence.

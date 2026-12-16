@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-191 | C# only
+
+Pair 8718009 and ef96698. Fresh cs292full 80/165 in 327 s, 85 failures, 2 gains, zero losses. See verification/m10/csharp-cyclic.json. Separate replays reached 20/20 guards. Follow QUAL-168, QUAL-177/178 and QUAL-191. Next Support named constraint_mode settings at construction and between draws. Verify per-instance state and cycle invalidation. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-190 | C# only
 
 Pair e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero losses. See verification/m10/csharp-nested.json. Separate replays reached 36/36 guards. Follow QUAL-168, QUAL-177/178 and QUAL-190. Next Preserve ordered enum predicates and implement bounded cyclic draws over disjoint intervals. Exercise the separate constraint_mode gap. Full 2,238 gate outstanding. No other frontend campaigns.

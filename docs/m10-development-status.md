@@ -1231,3 +1231,7 @@ e414740 and afe1bf9. Fresh cs290corrected 76/165 in 304 s, 89 failures, 2 gains,
 ### QUAL-190 | Independent random child chains
 
 e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero losses. See verification/m10/csharp-nested.json. Separate replays reached 36/36 guards.
+
+### QUAL-191 | Finite cyclic domains
+
+8718009 and ef96698. Fresh cs292full 80/165 in 327 s, 85 failures, 2 gains, zero losses. See verification/m10/csharp-cyclic.json. Separate replays reached 20/20 guards.

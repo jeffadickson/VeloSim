@@ -1279,3 +1279,7 @@ Two drivers required based endpoints and inherited callback dispatch. Bound deco
 ### QUAL-190 | Independent random child chains
 
 The old one-leaf restriction rejected two nested drivers. Their scalar domains need neither joint solving nor handle replacement. Each level now defers writes until the next has succeeded.
+
+### QUAL-191 | Finite cyclic domains
+
+The frontend lost enum ordering or resolved labels as state variables. The generator rejected cyclic fields. Resolve labels first and sample the intersected, deduplicated legal values without replacement.

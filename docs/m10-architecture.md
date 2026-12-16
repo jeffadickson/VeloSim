@@ -1235,3 +1235,7 @@ Share SizedBound across endpoint consumers. Resolve scoped predicates before tes
 ### QUAL-190 | Independent random child chains
 
 Validate one acyclic chain using a preparation stack and record accepted edges by field identity. Split virtual pre traversal, checked draw and post traversal so failure cannot expose partial ancestor writes or successful post hooks.
+
+### QUAL-191 | Finite cyclic domains
+
+Per-object per-field vectors use std::shuffle on refill and pop only after all postconditions. Use the existing interval and membership constraints. Memory is bounded to 65,536 int64_t values per participating field. No solver dependency.
