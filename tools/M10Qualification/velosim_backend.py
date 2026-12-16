@@ -273,7 +273,17 @@ def install(namespace):
                     # compiled directly, in their original enclosing scope.
                     generate.extend(["--no-inline", self.vm_prefix + "__" + out.name, self.obj_dir])
                     runtime.extend(["-fno-inline", "-I" + str(self.obj_dir)])
+                elif not public_flat and not lint:
+                    # Expose the actual untimed startup body to source-inspection
+                    # contracts. Include it at its lexical execution site.
+                    startup = self.vm_prefix + "___024root__" + out.name + "__Slow.cpp"
+                    generate.extend(["--split-initial", startup, self.obj_dir])
+                    runtime.append("-I" + str(self.obj_dir))
                 self.step("generate", 300, generate, self.compile_log_filename)
+                if "--split-initial" in generate:
+                    part = Path(self.obj_dir) / startup
+                    if part.is_file():
+                        self.events[-1]["initial_source_sha256"] = digest(part)
                 if keep_calls and not no_inline:
                     self.events[-1]["function_inlining"] = "disabled"
                 if lint:

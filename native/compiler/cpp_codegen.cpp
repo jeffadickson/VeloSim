@@ -4711,6 +4711,44 @@ protected:
     }
 
     // Value of the expression evaluated in a W-bit context with signedness S; type is ty(W).
+    // Fold only homogeneous, unseeded calls. A seeded operand can update
+    // an lvalue, and a mixed selection can observe a different evaluation
+    // order. Preserve the existing least-significant-word-first stream.
+    std::string random_concat(Node* cat, uint32_t width) {
+        const auto parts=lst(cat,"Operands");
+        if (parts.size()<2 || parts.size()>kMaxWidth) return {};
+        unsigned step=0,bit=0;
+        for (auto* part:parts) {
+            auto unwrap=[](Node* x) {
+                while (x && x->object_type()==OT::Operation && x->get_field_int("VpiOpType")==V::VpiConcatOp) {
+                    const auto inner=lst(x,"Operands");
+                    if (inner.size()!=1) return static_cast<Node*>(nullptr);
+                    x=inner.front();
+                }
+                return x;
+            };
+            auto* draw=unwrap(part);
+            unsigned piece=32,offset=0;
+            if (draw && draw->object_type()==OT::BitSelect) {
+                auto* idx=ref1(draw,"VpiIndex");
+                if (!idx || idx->object_type()!=OT::Constant) return {};
+                auto value=parse_const(idx);
+                if (!value.ok || value.fill || value.v()>=32) return {};
+                offset=static_cast<unsigned>(value.v());
+                piece=1;
+                draw=unwrap(base_of(draw).expr);
+            }
+            if (!draw || draw->object_type()!=OT::SysFuncCall || draw->name()!="$random" ||
+                !lst(draw,"Tf_call_args").empty() || (step && (step!=piece || bit!=offset))) return {};
+            step=piece;
+            bit=offset;
+        }
+        if (parts.size()>kMaxWidth/step) return {};
+        return "vsim_draw_cat<"+(width<=64 ? std::string("uint64_t") : ty(width))+", "+
+            std::to_string(width)+", "+std::to_string(parts.size())+", "+std::to_string(step)+
+            ", "+std::to_string(bit)+">()";
+    }
+
     std::string gen(Node* n, uint32_t W, bool S) {
         if (!n) return zeroc(W == 0 ? 1 : W);
         if (W == 0) W = 1;
@@ -6300,8 +6338,16 @@ protected:
         }
         SW rs = self(rhs);
         uint32_t W = std::max(lv.w, rs.w);
-        std::string v = gen(rhs, W, rs.s);
-        if (W > lv.w) v = fit(v, W, false, lv.w);
+        // Concatenations are unsigned and self-determined. Fusing only
+        // the final store lets us skip packing discarded high bits.
+        std::string v;
+        if (compat() && lv.w && lv.w<=kMaxWidth && rhs && rhs->object_type()==OT::Operation &&
+            rhs->get_field_int("VpiOpType")==V::VpiConcatOp)
+            v=random_concat(rhs,lv.w);
+        if (v.empty()) {
+            v=gen(rhs,W,rs.s);
+            if (W>lv.w) v=fit(v,W,false,lv.w);
+        }
         cur_scope_ = lscope;
         emit_store(lv, v, !blocking, comb, o, in);
         cur_scope_ = save;
@@ -9149,6 +9195,23 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
 )CPP";
         o += "  static inline int64_t vsim_smod(int64_t a, int64_t b) { return (b == 0 || (a == INT64_MIN && b == -1)) ? 0 : a % b; }\n";
         o += "  static inline uint64_t vsim_bit(uint64_t v, int64_t i) { return (i >= 0 && i < 64) ? ((v >> i) & 1u) : 0ULL; }\n";
+        // Consume even the words discarded by context truncation. Keeping
+        // only destination bits avoids building a wide intermediate value.
+        if (compat()) o+=R"RT(  template<class Dest, unsigned Bits, unsigned Count, unsigned Step, unsigned Bit>
+  static Dest vsim_draw_cat() {
+    Dest result{};
+    for (unsigned i=0;i<Count;++i) {
+      const auto word=vsim_rt::sv_rand();
+      const unsigned pos=i*Step;
+      if (pos>=Bits) continue;
+      const uint64_t part=Step==1 ? vsim_bit(word,Bit) : word & 0xffffffffULL;
+      if constexpr (Bits<=64) result|=part<<pos;
+      else result.set_bits(pos,Step,part);
+    }
+    if constexpr (Bits<64) result&=(uint64_t{1}<<Bits)-1;
+    return result;
+  }
+)RT";
         o += "  static inline unsigned vsim_par(uint64_t v) { return static_cast<unsigned>(std::popcount(v) & 1); }\n";
         o += "  static inline uint64_t vsim_rep(uint64_t b, unsigned w, uint64_t n) { uint64_t r = 0; for (uint64_t i = 0; i < n; ++i) r |= (i * w < 64u) ? (b << (i * w)) : 0ULL; return r; }\n";
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
@@ -9576,7 +9639,18 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t i = 0; i < parts_[0].edge_code.size(); ++i)
                 o += "    prev_e0_" + std::to_string(i) + " = " + parts_[0].edge_code[i] + ";\n";
         }
-        o += has_delay_ ? "    resume_initial();\n" : initial_code();
+        if (has_delay_) o+="    resume_initial();\n";
+        else if (!opts_.initial_source_filename.empty() &&
+                 std::any_of(items_.begin(),items_.end(),[](const auto& it){return it->k==IK::Initial;})) {
+            const auto& name=opts_.initial_source_filename;
+            if (!name.ends_with(".cpp") || name.size()<=4 ||
+                name.substr(0,name.size()-4).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
+                res_.errors.emplace_back("VSIM_UNSUPPORTED invalid initial source filename");
+            else {
+                res_.initial_source=initial_code();
+                o+="#include \""+name+"\"\n";
+            }
+        } else o+=initial_code();
         o += "    if (!_finished) {\n";
         o += "    init_static();\n";
         o += sva_init_;

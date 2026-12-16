@@ -92,8 +92,30 @@ def observe(row, root, destination):
     path = Path("obj_velosim", name, "build0")
     model = root / path
     header = model / "Vt.h"
-    sites = guards(header.read_text())
+    # Keep line numbers local to each source. A header can have no
+    # guards while its included initial process contains all of them.
+    files = [header]
+    startup = events[0].get("initial_source_sha256")
+    if managed and "--split-initial" in events[0].get("argv", ()):
+        opt = events[0]["argv"]
+        filename = opt[-2]
+        if (opt[-3] != "--split-initial" or opt[-1] != str(path.parent) or
+                not re.fullmatch(r"[A-Za-z0-9_]+___024root__build0__Slow\.cpp", filename) or
+                "-I" + str(path.parent) not in events[1]["argv"]):
+            raise ValueError("invalid initial fragment contract")
+        part = model.parent / filename
+        included = ('#include "' + filename + '"') in header.read_text().splitlines()
+        if startup or included or part.exists():
+            if not included or not startup or not part.is_file() or digest(part) != startup:
+                raise ValueError("changed initial fragment")
+            files.append(part)
+    elif startup:
+        raise ValueError("missing initial fragment contract")
+    groups = [guards(f.read_text()) for f in files]
+    sites = [site for group in groups for site in group]
     result = dict(header=digest(header), guards=sites)
+    if startup:
+        result.update(initial=startup, sources=[f.name for f, group in zip(files, groups) for _ in group])
     if not sites:
         return dict(result, status="no-stop-sites")
     flags = events[1]["argv"]
@@ -112,6 +134,8 @@ def observe(row, root, destination):
         includes = [a for a in flags if a.startswith("-I") and Path(a[2:]).is_absolute()]
         if len(includes) != 1 or not (Path(includes[0][2:]) / "velosim_verilated.hpp").is_file():
             raise ValueError("missing or ambiguous C# runtime")
+    if startup:
+        includes.append("-I" + str(model.parent))
     defines = [a for a in flags if a.startswith("-D")]
     for option in ("TIMING_LOOP", "SELF_DRIVEN", "SIM_TIME", "MULT"):
         if sum(bool(re.fullmatch(r"-DVS_" + option + r"=\d+(?:ULL)?", d)) for d in defines) != 1:
@@ -132,7 +156,7 @@ def observe(row, root, destination):
     # Preserve relative fixture paths without sharing writable files or logs.
     (local / path.parent).mkdir(parents=True)
     (local / "t").mkdir()
-    for fixture in set(re.findall(r'"(t/[\w.-]+\.mem)"', header.read_text())):
+    for fixture in set(re.findall(r'"(t/[\w.-]+\.mem)"', "\n".join(f.read_text() for f in files))):
         if (root / fixture).is_file():
             shutil.copyfile(root / fixture, local / fixture)
     run(["env", "TMPDIR=" + str(local), "clang++-19", "-std=c++20",
@@ -142,14 +166,21 @@ def observe(row, root, destination):
     run(["env", "LLVM_PROFILE_FILE=run.profraw", "./probe", *extra], local, 120, "run.log")
     run(["llvm-profdata-19", "merge", "-sparse", "run.profraw", "-o", "run.profdata"],
         local, 120, "merge.log")
-    run(["llvm-cov-19", "show", "./probe", "-instr-profile=run.profdata", str(header)],
-        local, 120, "lines.log")
-    counts = {}
-    for line in (local / "lines.log").read_text().splitlines():
-        m = re.match(r"^\s*(\d+)\|\s*(\d+(?:\.\d+)?[kMGT]?)\|", line)
-        if m:
-            counts[int(m[1])] = m[2]
-    result["hits"] = [counts.get(guard) for _, guard in sites]
+    result["hits"] = []
+    for f, group in zip(files, groups):
+        if not group:
+            continue
+        log = "lines.log" if f == header else "initial.log"
+        run(["llvm-cov-19", "show", "./probe", "-instr-profile=run.profdata", str(f)],
+            local, 120, log)
+        counts = {}
+        for line in (local / log).read_text().splitlines():
+            m = re.match(r"^\s*(\d+)\|\s*(\d+(?:\.\d+)?[kMGT]?)\|", line)
+            if m:
+                counts[int(m[1])] = m[2]
+        result["hits"].extend(counts.get(guard) for _, guard in group)
+    if startup and digest(files[-1]) != startup:
+        raise ValueError("changed initial fragment")
     result["output_match"] = digest(local / "run.log") == digest(root / path.parent / "vlt_sim.log")
     if digest(header) != result["header"]:
         raise ValueError("changed model")

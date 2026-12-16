@@ -2749,3 +2749,11 @@ TITLE: Validate every axis before committing fixed grid candidates
 STATEMENT: >>>
 Use the bound loop variables and declared extents to enforce every supported predecessor relation including interior slices. Verify original values on frozen fields, sample all unrelated slices, preserve data on rejection and reject possibly wrapping predecessor additions. Trace INTERVAL-071, cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_grid.sv, csharp_badgrid.sv and verification/m10/csharp-fixed-grids.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-229
+STATUS: Draft
+TITLE: Preserve the RNG stream and expose compiled startup code
+STATEMENT: >>>
+For homogeneous unseeded random word or same-bit concatenations in two-state assignments, consume one draw per operand in least-significant-first order. Keep only destination bits and preserve zero extension. On request publish the actual untimed initial body as a fresh compiled fragment. Replay shall validate its digest and report guard counts against each contributing source. Trace cpp_codegen.cpp, csharp_uhdm.cpp, velosim_backend.py and velosim_reach.py to csharp_stream.sv, velosim_contracts.py and verification/m10/csharp-random-stream.json.
+<<<

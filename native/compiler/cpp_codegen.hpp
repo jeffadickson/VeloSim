@@ -39,6 +39,9 @@ struct EmitOptions {
     /// Optional portable basename prefix for separately inspectable SV class definitions.
     /// The caller must write each source beside the header or on the include path.
     std::string class_source_prefix;
+    /// Optional include basename for executable, untimed initial blocks.
+    /// The caller must put the returned fragment on the include path.
+    std::string initial_source_filename;
 };
 
 struct EmitStats {
@@ -66,6 +69,8 @@ struct EmitResult {
     /// Compiled include fragments referenced from inside the model definition.
     struct ClassSource { std::string filename, source; };
     std::vector<ClassSource> class_sources;
+    /// Empty for delayed models and models without initial processes.
+    std::string initial_source;
     bool ok() const noexcept { return errors.empty(); }
 };
 

@@ -16,6 +16,7 @@ class Stub:
         self.obj_dir = directory
         self.py_filename = "t/t_assoc.py"
         self.name = "t_assoc"
+        self.vm_prefix = "Vt_assoc"
         self.make_main = self.make_top_shell = self.main_time_multiplier = 1
         self.make_pli = self._force_pass = False
         self.sim_time = 1100
@@ -228,6 +229,19 @@ class Contracts(unittest.TestCase):
             self.assertNotIn("--no-inline", t.events[-2]["argv"])
             self.assertEqual(t.events[-2]["function_inlining"], "disabled")
             self.assertIn("-fno-inline", t.events[-1]["argv"])
+
+    def test_csharp_startup_contract(self):
+        """Require separate compiled startup names for successive builds."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            for _ in range(2):
+                i = len(t.events)  # build directory is keyed by the next event
+                t.compile()
+                suffix = f"Vt_assoc___024root__build{i}__Slow.cpp"
+                self.assertEqual(t.events[-2]["argv"][-3:], ["--split-initial", suffix, t.obj_dir])
+                self.assertIn("-I" + t.obj_dir, t.events[-1]["argv"])
 
     def test_csharp_positive_lint(self):
         """Pinned positive lint checks the model without providing an executable."""
@@ -587,6 +601,32 @@ class Reachability(unittest.TestCase):
                 result = observe(managed, base, runtime)
                 self.assertTrue(result["output_match"])
                 self.assertIn("-I" + str(runtime), replay.call_args_list[0].args[0])
+            # A startup guard at the same line as a header guard must
+            # carry the hit count for the correct source, even on replay.
+            part = build.parent / "Vt_assoc___024root__build0__Slow.cpp"
+            original = header.read_text()
+            part.write_text(original)
+            header.write_text(original + '\n#include "' + part.name + '"\n')
+            parent = str(Path("obj_velosim", name))
+            events[0]["argv"] = ["reader", "--split-initial", part.name, parent]
+            events[1]["argv"].append("-I" + parent)
+            events[0]["initial_source_sha256"] = backend.digest(part)
+            def separate(args, local, timeout, log):
+                if log == "initial.log":
+                    (local / log).write_text("   1|   9|if (bad) {")
+                else:
+                    simulate(args, local, timeout, log)
+            with patch("velosim_reach.run", side_effect=separate):
+                split = observe(managed, base, build.parent)
+                self.assertEqual(split["sources"], ["Vt.h", part.name])
+                self.assertEqual(split["hits"], ["0", "9"])
+            part.write_text("")
+            with self.assertRaisesRegex(ValueError, "changed initial"):
+                observe(managed, base, base)
+            del events[0]["initial_source_sha256"]
+            events[0]["argv"] = ["reader"]
+            events[1]["argv"].pop()
+            header.write_text(original)
             # Replay exactly one deterministic, nonzero C# seed. Extra
             # arguments, overflow, duplicates and other paths remain unknown.
             seed = "+verilator+seed+"
