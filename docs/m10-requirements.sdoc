@@ -3077,3 +3077,11 @@ TITLE: Dynamic outer axes and declared row direction
 STATEMENT: >>>
 Exercise nested integral sequences, descending and ascending row patterns, foreach order and indexed queue growth on C# graphs. Trace tests/native/csharp_liverows.sv and verification/m10/csharp-live-rows.json. See VFE-M10-INTERVAL-108.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-269
+STATUS: Draft
+TITLE: Live bounds on named runtime sequences
+STATEMENT: >>>
+An empty queue or dynamic array shall have right index minus one, independent of capacity and element width. After mutation query the new extent. Trace tests/native/csharp_livequery.sv and verification/m10/csharp-live-queries.json. See VFE-M10-INTERVAL-109.
+<<<
