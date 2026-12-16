@@ -1,6 +1,6 @@
-# C# randomization recovery through QUAL-234
+# C# randomization recovery through QUAL-237
 
-Of the 117 drivers failing at QUAL-178, **107 now pass and 10 still fail**. All 48 baseline passes are currently passing. One regressed in QUAL-209 and was restored in QUAL-210. Of the 155 passing contracts, 151 executed simulations, 1 requested native compilation only (t_srandom_class_dep), 2 requested lint only (t_std_randomize_mod, t_std_randomize_no_args) and 1 required a compile error (t_constraint_array_limit). Supplemental checks do not add pass credit. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
+Of the 117 drivers failing at QUAL-178, **108 now pass and 9 still fail**. All 48 baseline passes are currently passing. One regressed in QUAL-209 and was restored in QUAL-210. Of the 156 passing contracts, 152 executed simulations, 1 requested native compilation only (t_srandom_class_dep), 2 requested lint only (t_std_randomize_mod, t_std_randomize_no_args) and 1 required a compile error (t_constraint_array_limit). Supplemental checks do not add pass credit. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
 
 | Checkpoint | Group | Passing of 165 | Gains | Losses |
 |---|---|---:|---:|---:|
@@ -61,10 +61,13 @@ Of the 117 drivers failing at QUAL-178, **107 now pass and 10 still fail**. All 
 | 232 | Mixed fixed and ragged row constraints | 153 | 1 | 0 |
 | 233 | Implications and conditional soft cancellation | 154 | 1 | 0 |
 | 234 | Array element and record solve order | 155 | 1 | 0 |
+| 235 | String tuple and aggregate array draws | 156 | 1 | 0 |
+| 236 | Scalar arithmetic and signed literal diagnostics | 156 | 0 | 0 |
+| 237 | Handle projection and ordered handle diagnostics | 156 | 0 | 0 |
 
 ## Cross-check
 
-Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-234 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and the expected statuses. Positive phases require zero. For a negative compile require exit 1, no signal, an upstream pass, a matching diagnostic and golden file, and no emitted graph or executable. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Track each regression separately. Native compilation alone requires elaboration, generation and a successful build. The scan covered 9405 driver records with one transient loss. The restored t_randomize is included among gains, never counted as a new recovery from the original 117. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
+Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-237 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and the expected statuses. Positive phases require zero. For a negative compile require exit 1, no signal, an upstream pass, a matching diagnostic and golden file, and no emitted graph or executable. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Track each regression separately. Native compilation alone requires elaboration, generation and a successful build. The scan covered 9900 driver records with one transient loss. The restored t_randomize is included among gains, never counted as a new recovery from the original 117. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
 
 ## Interpretation
 
