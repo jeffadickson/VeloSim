@@ -1351,3 +1351,7 @@ After preserving the three clauses through elaboration, the reader rejected raw 
 ### QUAL-208 | Seeded initialization of explicit X fills
 
 The graph retained unbased X, but the two-state generator folded it to zero. Both reset setters were empty and the driver saw five identical results.
+
+### QUAL-209 | Class constraint declarations and external bodies
+
+Pure and external prototypes failed class elaboration. Qualified definitions went to the compilation unit. A Verilator-only warning option blocked inspection of four sources. Unsupported constraints still fail closed. t_randomize regressed at 66:9 with RAND_ORDERED mixed constraint contracts. The explicit empty rule must use the surrounding ordered distribution representation. This is an intermediate failed checkpoint.

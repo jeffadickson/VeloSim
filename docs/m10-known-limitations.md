@@ -914,3 +914,7 @@ One contiguous nonnegative numerator domain with a positive constant divisor. No
 ### QUAL-208 | Seeded initialization of explicit X fills
 
 Explicit unbased X on scalar logic declarations through 64 bits in two-state compatibility mode. No claim about every X/Z expression, uninitialized storage, exact Verilator bit streams, procedural RNG seeding or four-state behavior.
+
+### QUAL-209 | Class constraint declarations and external bodies
+
+Compilation-unit class definitions, supported predicate shapes and argument-free external void functions only. Construction alone does not demonstrate solving. The compile-only driver has no finish contract.

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-209 | C# only
+
+Pair c569984 and 48d7221. Fresh cs310full 117/165 in 465 s, 48 failures, 4 gains, one loss. t_randomize regressed at 66:9 with RAND_ORDERED mixed constraint contracts. The explicit empty rule must use the surrounding ordered distribution representation. This is an intermediate failed checkpoint. See verification/m10/csharp-prototypes.json. Of those, 114 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 5/5 guards in the two guarded drivers. See the report for the unguarded construction and compile-only checks. Follow QUAL-168, QUAL-177/178 and QUAL-209. Next Restore ordered empty conjunctions before promoting this change. Then qualify static field and constraint modes. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-208 | C# only
 
 Pair c47db2a and a8eb83c. Fresh cs309full 114/165 in 440 s, 51 failures, 1 gains, zero losses. See verification/m10/csharp-resetx.json. Of those, 112 ran simulations and 2 were positive lint only. Five seeded executions reproduced the five original bit strings in a separate run. The Python driver checks variability. This case has no SV failure guards. Follow QUAL-168, QUAL-177/178 and QUAL-208. Next Resolve inherited pure constraint prototypes, reject unimplemented concrete classes and exercise dispatch through base handles. Full 2,238 gate outstanding. No other frontend campaigns.

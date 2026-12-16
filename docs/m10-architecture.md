@@ -1307,3 +1307,7 @@ Derive lengths from bounded integer candidates and invert the quotient for froze
 ### QUAL-208 | Seeded initialization of explicit X fills
 
 Keep known initialization and bit conversions independent of context-local reset bits. Use a lazily allocated mt19937_64 stream, parse complete decimal seed and mode arguments and check errors before model construction.
+
+### QUAL-209 | Class constraint declarations and external bodies
+
+Check pure obligations across the base chain. Resolve definitions to the declaring class before lowering calls. Keep an explicit empty conjunction distinct from a prototype without a definition. Validate warning options before creating the build directory.
