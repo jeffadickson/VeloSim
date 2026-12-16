@@ -1339,3 +1339,7 @@ c6297fc and 15085a2. Fresh cs316full 127/165 in 438 s, 38 failures, 1 gains, zer
 ### QUAL-217 | Whole-array uniqueness across inherited enum fields
 
 553b679 and a870c12. Fresh cs318full 130/165 in 407 s, 35 failures, 1 gains, zero losses. See verification/m10/csharp-wholeunique.json. Of those, 127 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards.
+
+### QUAL-218 | Fixed handle array ordering and live queue bounds
+
+b4a2be9 and 977de7c. Fresh cs319full 132/165 in 429 s, 33 failures, 2 gains, zero losses. See verification/m10/csharp-objectarray.json. Of those, 129 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 16/16 guards.

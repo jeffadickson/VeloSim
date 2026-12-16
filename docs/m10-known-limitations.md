@@ -950,3 +950,7 @@ One rand aggregate per class, fixed layouts, scalar membership, simple descendin
 ### QUAL-217 | Whole-array uniqueness across inherited enum fields
 
 Fixed unsigned arrays through 32 bits per element and 4096 positions with equivalent interval bounds. No general distinct matching across unequal domains or four-state support.
+
+### QUAL-218 | Fixed handle array ordering and live queue bounds
+
+One fixed zero-based array through 4096 entries with a single unsigned bit field up to 32 bits, no child constraints or polymorphism, one range or complete forward order. Partial chains are unsupported. No four-state claim. State queues of int with strict comparisons and up to one bit selector. No nested iterators.

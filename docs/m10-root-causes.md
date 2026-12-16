@@ -1387,3 +1387,7 @@ The frontend omitted member rand qualifiers. The generator treated aggregate fie
 ### QUAL-217 | Whole-array uniqueness across inherited enum fields
 
 The frontend recognized selected-element uniqueness only. The generator rejected fixed enum arrays and the sparse permutation sampler assumed all bit encodings were legal.
+
+### QUAL-218 | Fixed handle array ordering and live queue bounds
+
+Array fields containing class handles were restricted to dynamic storage. Neither guarded predecessor selection nor a complete explicit chain was representable in a class constraint. State queue loops also needed per-loop iterator identity and bounds derived from live sizes and contents.

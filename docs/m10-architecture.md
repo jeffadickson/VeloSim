@@ -1343,3 +1343,7 @@ Bind the aggregate to a layout and resolve fixed member offsets with struct_slic
 ### QUAL-217 | Whole-array uniqueness across inherited enum fields
 
 Require a common per-index domain for whole-array uniqueness. Intersect it with declared enum labels. Apply the sparse Fisher-Yates sampler to ranks, then decode ranks across the legal intervals. Check uniqueness and membership on the actual candidate.
+
+### QUAL-218 | Fixed handle array ordering and live queue bounds
+
+Resolve each handle array reference and guarded binder before accepting a full order. For strict chains sample sorted subsets between frozen anchors. Reuse the identity-aware child projection solver for intervals. Resolve each queue loop independently. Intersect signed integer domains per selector value and weight each feasible branch by its legal population.

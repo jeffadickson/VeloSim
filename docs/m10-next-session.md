@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-218 | C# only
+
+Pair b4a2be9 and 977de7c. Fresh cs319full 132/165 in 429 s, 33 failures, 2 gains, zero losses. See verification/m10/csharp-objectarray.json. Of those, 129 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 16/16 guards. Follow QUAL-168, QUAL-177/178 and QUAL-218. Next Model dynamic shift bounds and sibling random handles with alias-safe rollback and frozen fields. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-217 | C# only
 
 Pair 553b679 and a870c12. Fresh cs318full 130/165 in 407 s, 35 failures, 1 gains, zero losses. See verification/m10/csharp-wholeunique.json. Of those, 127 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards. Follow QUAL-168, QUAL-177/178 and QUAL-217. Next Resolve array-of-object selectors and foreach ordering, including frozen fields, aliasing and strict index relationships. Full 2,238 gate outstanding. No other frontend campaigns.
