@@ -10,13 +10,16 @@
     };
     struct SequenceDomain {
         RandDomain length{0, 2147483647, false, {}, {}};
-        RandDomain each;
+        RandDomain each{};
         std::map<int64_t, RandDomain> indexed;
         // Keep conflicting equalities until verification, including aliases
         // produced by conversion to the declared key type.
         std::vector<std::pair<std::string,uint64_t>> map_pins;
         std::map<std::string,RandDomain> keyed;
         Sig* length_field = nullptr;
+        Sig* dividend = nullptr;
+        int64_t divisor = 0, index_product = -1;
+        std::set<int64_t> conditional_zero;
         Sig* subscript = nullptr;
         RandSet indices;
         RandSet enum_indices; // Only enabled index draws require a declared label.
@@ -149,7 +152,8 @@
 
     static bool random_sequence(Node* v, Arr* a) {
         if (!a || a->static_prop || (a->akind < 0 || a->akind > 3) || a->bounded_queue ||
-            a->ew == 0 || (a->ew > 32 && (a->ew <= 64 || a->akind == 3 || (!a->akind && a->lo != 0))) ||
+            a->ew == 0 || (a->ew>32 && a->ew<=64 && a->akind!=1 && a->akind!=2) ||
+            (a->ew>64 && (a->akind==3 || (!a->akind && a->lo!=0))) ||
             !v->get_field_bool("VpiIsRandomized")) return false;
         auto leaves = lst(v, "Variables");
         if (!a->axes.empty()) {
@@ -329,6 +333,36 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (!a->axes.empty() && kind!="vfe.array.size") return false;
+        // Preserve the division and the conditional iterator. A guarded
+        // subscript never imposes a minimum length on an empty sequence.
+        if (kind=="vfe.array.size_div") {
+            if ((a->akind!=1 && a->akind!=2) || parts.size()!=2 || code!=V::VpiEqOp ||
+                args.size()!=2 || args[1]->object_type()!=OT::RefObj || seq.dividend) return false;
+            auto divisor=interval_bound(parts[1]);
+            auto* f=scalar_target(scope,dynamic,args[1]->name());
+            if (!divisor || *divisor<1 || !f || f->node->object_type()!=OT::IntVar || !f->sgn) return false;
+            seq.dividend=f;
+            seq.divisor=*divisor;
+            seq.resize=true;
+            return true;
+        }
+        if (kind=="vfe.array.when_index" || kind=="vfe.array.index_product") {
+            if (code!=V::VpiEqOp || args.size()!=2 || (!a->akind && a->lo!=0)) return false;
+            auto value=interval_bound(args[1]);
+            if (!value || *value<0) return false;
+            if (kind=="vfe.array.index_product") {
+                if (parts.size()!=1 || seq.index_product>=0 || a->ew!=32) return false;
+                seq.index_product=*value;
+            } else {
+                if (parts.size()!=2 || *value) return false;
+                auto pos=interval_bound(parts[1]);
+                if (!pos || *pos<0) return false;
+                seq.conditional_zero.insert(*pos);
+            }
+            return true;
+        }
+        // Full-width raw draws have no signed int64 interval domain.
+        if (a->ew>32 && kind!="vfe.array.size") return false;
         if (kind=="vfe.array.key" || kind=="vfe.array.key_sum" || kind=="vfe.array.key_diff") {
             auto valid=[&](Arr* arr,Node* key) {
                 return arr && arr->akind==3 && arr->esgn && arr->ew==32 && key &&
@@ -647,6 +681,29 @@
                 s.length.lo = std::max<int64_t>(s.length.lo, a->depth);
                 s.length.hi = std::min<int64_t>(s.length.hi, a->depth);
             }
+            if (s.dividend) {
+                // Draw a bounded nonnegative int first. Only contiguous
+                // domains have the inverse used for frozen arrays below.
+                auto it=d.scalars.find(s.dividend);
+                if (d.preferences.contains(s.dividend) || d.enum_values.contains(s.dividend) ||
+                    it==d.scalars.end() || s.length_field || s.length.lo!=0 || s.length.hi!=2147483647 ||
+                    !s.length.memberships.empty() || !s.length.comparisons.empty() ||
+                    !outputs.insert(s.dividend).second || !d.order.empty()) return false;
+                auto spans=allowed_intervals(it->second);
+                if (spans.empty()) s.length.hi=-1;
+                else {
+                    if (spans.size()!=1 || spans[0].first<0 || spans[0].second==2147483647) return false;
+                    s.length.lo=spans[0].first/s.divisor;
+                    s.length.hi=spans[0].second/s.divisor;
+                }
+                for (auto& entry:d.arrays) if (entry.second.length_field==s.dividend) return false;
+            }
+            if (s.index_product>=0 || !s.conditional_zero.empty()) {
+                if ((s.index_product>=0 && !s.conditional_zero.empty()) ||
+                    s.subscript || s.occurrences>=0 || s.unique_others || s.masked || s.index_scale>=0 ||
+                    !s.distinct.empty() || !s.indexed.empty() || s.distinct_ends || s.dst>=0 || !s.predicates.empty() ||
+                    !s.reduction.empty() || !s.each.memberships.empty() || !s.each.comparisons.empty()) return false;
+            }
             if (s.length_field) s.length = d.scalars.at(s.length_field);
             auto sizes = allowed_intervals(s.length);
             if (auto* idx = s.subscript) {
@@ -898,7 +955,8 @@
             return a->esgn ? "vsim_sext(" + item + ", " + std::to_string(a->ew) + ")" :
                              "static_cast<int64_t>(" + item + ")";
         };
-        auto candidate = s.length_field ? "_next_" + s.length_field->cpp :
+        auto candidate = s.dividend ? "_next_"+s.dividend->cpp+"/"+number(s.divisor) :
+                         s.length_field ? "_next_" + s.length_field->cpp :
                          s.resize ? sequence_draw(sizes) : size;
         const auto fixed = s.resize ? "!" + enabled : std::string("true");
         check += "      if (" + fixed + " && !" + contains_value(sizes, size) + ") return false;\n";
@@ -936,9 +994,13 @@
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
         if (a->axes.empty() && a->akind != 3 && !values.empty() && s.occurrences<0) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
-            std::string draw = s.index_scale>=0
+            std::string draw = a->ew>32 ? "_rng()" :
+                s.index_product>=0 ? "_i * "+number(s.index_product) :
+                s.index_scale>=0
                 ? "std::uniform_int_distribution<int64_t>(0, _i * "+number(s.index_scale)+")(_rng)"
                 : sequence_draw(values);
+            for (auto i:s.conditional_zero)
+                draw = "_i==" + number(i) + " ? 0ULL : " + draw;
             for (const auto& [i, domain] : s.indexed)
                 draw = "_i==" + (i<0 ? length+"-1" : number(i)) + " ? " +
                        sequence_draw(allowed_intervals(domain)) + " : " + draw;
@@ -993,6 +1055,13 @@
             verify+="        std::map<uint64_t,bool> _seen;\n"
                     "        for (auto _j : {"+offsets+"}) if (!_seen.emplace(_arr[_j],true).second) return false;\n";
         }
+        if (s.dividend)
+            verify+="        if (_size!=_next_"+s.dividend->cpp+"/"+number(s.divisor)+") return false;\n";
+        for (auto i:s.conditional_zero)
+            verify+="        if (_size>"+number(i)+" && _arr["+number(i)+"]!=0) return false;\n";
+        if (s.index_product>=0)
+            verify+="        for (int64_t _j=0; _j<_size; ++_j) if (_arr[_j]!=static_cast<uint32_t>(_j*"+
+                    number(s.index_product)+")) return false;\n";
         if (s.subscript) selection_code(a, s, sample, verify);
         if (s.occurrences>=0) occurrence_code(a, s, sample, verify);
         if (!s.predicates.empty())

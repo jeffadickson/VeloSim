@@ -2573,3 +2573,11 @@ TITLE: Resolve selected elements and read-only structure fields
 STATEMENT: >>>
 In C# two-state simulations a supported fixed-array unique subset shall draw without replacement over that subset, reject invalid indices and fail impossible draws before publication. A selected signed 32-bit state field of a structure shall bind to current storage on every solve. Preserve unrelated members. Trace INTERVAL-049 and cpp_codegen_random, sequence_random and graph_random to csharp_uniqslots.sv, csharp_badslot.sv, csharp_memberread.sv and verification/m10/csharp-selections.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-207
+STATUS: Draft
+TITLE: Inherit array shape and element constraints
+STATEMENT: >>>
+The C# two-state path shall solve bounded nonnegative integer quotient lengths and guarded zero constraints on present elements, draw all bits of supported raw dynamic elements through 64 bits, and verify integer queue index products. Resolve inherited array activation at the declaration. Frozen storage shall remain unchanged on both success and failure. Trace INTERVAL-050, cpp_codegen.cpp and the sequence and random emitters to csharp_quotient.sv, csharp_badquotient.sv and verification/m10/csharp-quotient.json.
+<<<

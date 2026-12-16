@@ -873,7 +873,9 @@
                     continue;
                 }
                 auto& seq = domains.arrays[a];
-                seq.each = integral_domain(a->ew, a->esgn);
+                // Widths 33..64 use raw engine bits. Their selectors
+                // never enter the signed interval machinery.
+                if (a->ew<=32) seq.each = integral_domain(a->ew, a->esgn);
             }
         }
         std::unordered_set<std::string> names;
@@ -1318,6 +1320,26 @@
                 // when the scalar itself remains enabled.
                 std::string fixed;
                 for (const auto& [a, seq] : domains.arrays) {
+                    if (seq.dividend==f) {
+                        // Invert floor division only for the frozen length.
+                        // Keep every numerator in its preimage eligible.
+                        if (allowed.size()!=1 || !fixed.empty()) {
+                            unsupported(domains.invocation,"RAND_SIZE_DIV: expected one contiguous numerator domain");
+                            return {};
+                        }
+                        fixed="_fixed_"+f->cpp;
+                        auto scale=std::to_string(seq.divisor)+"LL";
+                        check+="      int64_t "+fixed+"=-1;\n"
+                               "      if (!_rand_enabled_"+a->cpp+") {\n"
+                               "        auto _n=static_cast<int64_t>("+a->cpp+".size());\n"
+                               "        if (_n>"+std::to_string(seq.length.hi)+"LL) return false;\n"
+                               "        auto _lo=std::max<int64_t>(_n*"+scale+","+std::to_string(allowed.front().first)+"LL);\n"
+                               "        auto _hi=std::min<int64_t>((_n+1)*"+scale+"-1,"+std::to_string(allowed.front().second)+"LL);\n"
+                               "        if (_lo>_hi) return false;\n"
+                               "        if ("+enabled+") "+fixed+"=std::uniform_int_distribution<int64_t>(_lo,_hi)(_rng);\n"
+                               "      }\n";
+                        continue;
+                    }
                     if (seq.length_field != f) continue;
                     if (fixed.empty()) {
                         fixed = "_fixed_" + f->cpp;

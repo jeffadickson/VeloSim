@@ -2525,9 +2525,15 @@ protected:
         }
         bool random_array = false;
         if (owner && sequence && !sequence->static_prop) {
-            for (auto* v : lst(owner->node, "Variables"))
-                if (v->name()==sequence->sv_name && v->get_field_int("VpiRandType")==2 &&
-                    (random_sequence(v, sequence) || handle_sequence(v, sequence))) random_array = true;
+            // The receiver may inherit the selected array. Only consult the
+            // declaration that owns its storage, never a same-named sibling.
+            for (auto* cls=owner; cls; cls=cls->base) {
+                if (std::find(cls->arr_fields.begin(),cls->arr_fields.end(),sequence)==cls->arr_fields.end()) continue;
+                for (auto* v : lst(cls->node, "Variables"))
+                    if (v->name()==sequence->sv_name && v->get_field_int("VpiRandType")==2 &&
+                        (random_sequence(v, sequence) || handle_sequence(v, sequence))) random_array = true;
+                break;
+            }
         }
         if (!owner || (!random_array && (!field || field->static_prop ||
             (field->node->get_field_int("VpiRandType")!=2 &&
