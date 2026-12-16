@@ -1279,3 +1279,7 @@ Use the sequence interval contract for scalar sets and hard comparisons, without
 ### QUAL-201 | Pure method calls in constraint bounds
 
 Preserve the method declaration and positional argument dependencies. Evaluate the emitted method after independent draws, intersect the results, then validate and commit.
+
+### QUAL-202 | Type specialization and inherited cyclic activation
+
+Intern specialization by declaration and class type argument. Reuse the checked interval draw and per-instance pending bag when an explicit activation selects one independent cyclic field.

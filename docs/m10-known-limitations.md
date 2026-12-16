@@ -886,3 +886,7 @@ Literal scalar sets only. No general side-effecting endpoints, soft scoped const
 ### QUAL-201 | Pure method calls in constraint bounds
 
 Single-level nonvirtual pure projections of integral inputs with optional constant AND/OR. Matching types and independent scalar intervals only. No implicit conversion or general call-graph solving.
+
+### QUAL-202 | Type specialization and inherited cyclic activation
+
+One type formal defaulting to int. Single-field independent integral activation only. Two upstream drivers have no failure guards. Supplemental generated copies separately checked one complete 16-bit cycle each.

@@ -1275,3 +1275,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-201 | Pure method calls in constraint bounds
 
 0da1a9a and b35dd5f. Fresh cs302full 103/165 in 340 s, 62 failures, 2 gains, zero losses. See verification/m10/csharp-functions.json. Separate replays reached 11/11 guards.
+
+### QUAL-202 | Type specialization and inherited cyclic activation
+
+1c960ff and 528ea5a. Fresh cs303full 106/165 in 358 s, 59 failures, 3 gains, zero losses. See verification/m10/csharp-typebase.json. Separate replays reached 6/6 guards in one driver. Two drivers have no failure guards. Separate generated copies of each exercised 65,536 distinct cyclic values.

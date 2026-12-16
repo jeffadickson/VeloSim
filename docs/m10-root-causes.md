@@ -1323,3 +1323,7 @@ Scoped draws previously rejected a comparison and set in one constraint body. Bi
 ### QUAL-201 | Pure method calls in constraint bounds
 
 Five constraints on projected or masked inputs failed elaboration. A call must see the new value of a randomized input even when the destination occurs earlier in the declaration list.
+
+### QUAL-202 | Type specialization and inherited cyclic activation
+
+Parameterized bases failed declaration binding. After resolving the types, cyclic single-field draws rejected the activation before any method code could run.
