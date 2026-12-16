@@ -958,3 +958,7 @@ One fixed zero-based array through 4096 entries with a single unsigned bit field
 ### QUAL-219 | Dynamic shift limits and sibling identity
 
 One instance rule, one unsigned scalar through 64 bits and an unsigned int state count. Siblings require one concrete leaf type without callbacks or inherited state. C# two-state only.
+
+### QUAL-220 | Priorities across nested and inherited handles
+
+Up to 12 bit fields across paths, 64 total leaves, random unsigned int ranges and Boolean implications with a single bit consequent. No callbacks, mixed hard and soft rows in one block, constraint overrides or new fields in dynamic subclasses. Two-state only.

@@ -1395,3 +1395,7 @@ Array fields containing class handles were restricted to dynamic storage. Neithe
 ### QUAL-219 | Dynamic shift limits and sibling identity
 
 The common count linked a guard to a variable shift. Its explicit zero extensions and multiple random children were outside the existing independent chain solver.
+
+### QUAL-220 | Priorities across nested and inherited handles
+
+A hard condition on a child bit and outer soft preferences were outside the signed equality graph. Visiting the same child again through a second path could promote its defaults above an enclosing preference.

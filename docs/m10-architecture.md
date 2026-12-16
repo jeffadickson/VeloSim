@@ -1351,3 +1351,7 @@ Resolve each handle array reference and guarded binder before accepting a full o
 ### QUAL-219 | Dynamic shift limits and sibling identity
 
 Validate a shared unsigned count and both operations. Draw the lower min(width, count) bits under the active guard. Check the original predicate before committing staged candidates once per object identity. Use the common checked handle path for nested constraint_mode.
+
+### QUAL-220 | Priorities across nested and inherited handles
+
+Order contributing declarations in postorder. Enumerate feasible Boolean assignments and retain the highest-priority feasible pins in reverse source order. Independent unsigned int intervals remain symbolic. Bind aliases by storage identity before freezing fields, check all hard predicates and commit only successful draws.

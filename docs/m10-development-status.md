@@ -1347,3 +1347,7 @@ b4a2be9 and 977de7c. Fresh cs319full 132/165 in 429 s, 33 failures, 2 gains, zer
 ### QUAL-219 | Dynamic shift limits and sibling identity
 
 0f0f7a3 and b20d236. Fresh cs320full 134/165 in 425 s, 31 failures, 2 gains, zero losses. See verification/m10/csharp-shiftlimit.json. Of those, 131 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 15/15 guards.
+
+### QUAL-220 | Priorities across nested and inherited handles
+
+ee211a7 and 2337d77. Fresh cs321full 136/165 in 447 s, 29 failures, 2 gains, zero losses. See verification/m10/csharp-objectpins.json. Of those, 133 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 12/12 guards.
