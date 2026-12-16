@@ -2741,3 +2741,11 @@ TITLE: Solve queue extents jointly and preserve retained object identity
 STATEMENT: >>>
 For supported contiguous domains sample a bounded length jointly with its strict or inclusive lower bound. Respect frozen operands. For a constant handle array extent preserve the retained prefix, append null handles, randomize each existing object once and publish field values only after all draws succeed. Reject open-ended resize requests. Trace INTERVAL-070 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_queuegrowth.sv, csharp_badgrowth.sv, csharp_ragged.sv and verification/m10/csharp-queue-growth.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-228
+STATUS: Draft
+TITLE: Validate every axis before committing fixed grid candidates
+STATEMENT: >>>
+Use the bound loop variables and declared extents to enforce every supported predecessor relation including interior slices. Verify original values on frozen fields, sample all unrelated slices, preserve data on rejection and reject possibly wrapping predecessor additions. Trace INTERVAL-071, cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_grid.sv, csharp_badgrid.sv and verification/m10/csharp-fixed-grids.json.
+<<<

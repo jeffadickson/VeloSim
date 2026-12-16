@@ -16,6 +16,8 @@
         // produced by conversion to the declared key type.
         std::vector<std::pair<std::string,uint64_t>> map_pins;
         std::map<std::string,RandDomain> keyed;
+        bool grid=false;
+        std::map<size_t,int64_t> gaps; // axis number -> positive predecessor spacing
         Sig* length_field = nullptr;
         Sig* floor_field = nullptr; // size >= field + strict, solved jointly
         bool strict = false;
@@ -741,6 +743,22 @@
                     if (domain.length_field==floor || domain.dividend==floor || domain.result==floor ||
                         domain.subscript==floor) return false;
             }
+            if (s.grid) {
+                if (a->akind || a->depth<1 || s.whole_unique || !s.each.memberships.empty() ||
+                    !s.indexed.empty() || s.result || s.subscript || !s.reduction.empty() ||
+                    s.index_product>=0 || !s.conditional_zero.empty() || s.dst>=0 ||
+                    !s.distinct.empty() || s.distinct_ends || s.occurrences>=0 || s.masked) return false;
+                int64_t span=0;
+                size_t volume=1;
+                for (auto [axis,gap]:s.gaps) {
+                    const auto count=a->fixed_axes[axis].second;
+                    // A wrapping packed addition is not a monotone edge.
+                    if (count>4/volume || s.each.hi+gap-1>static_cast<int64_t>(maskv(a->ew))) return false;
+                    volume*=count;
+                    span+=gap*static_cast<int64_t>(count-1);
+                }
+                if (s.each.hi-s.each.lo<span) s.length.hi=-1;
+            }
             if (s.dividend) {
                 // Draw a bounded nonnegative int first. Only contiguous
                 // domains have the inverse used for frozen arrays below.
@@ -1009,6 +1027,58 @@
         verify+="      if (static_cast<uint32_t>("+x+(eq.subtract?" - ":" + ")+y+")!="+z+") return false;\n";
     }
 
+    // An edge with gap g means next >= previous + g. Subtract
+    // sum(index*g) from each value. The residuals then share one
+    // interval and need only be nondecreasing. Each component has at
+    // most four cells, so an independent uniform trial succeeds with
+    // probability at least 1/4!, even on a chain.
+    static void grid_code(Arr* a,const SequenceDomain& s,const std::string& temp,
+                          std::string& sample,std::string& audit) {
+        std::vector<std::pair<int64_t,int64_t>> cells{{0,0}};
+        std::vector<std::pair<size_t,size_t>> edges;
+        int64_t span=0;
+        std::string origin;
+        for (auto [axis,gap]:s.gaps) {
+            int64_t stride=1;
+            for (size_t i=axis+1;i<a->fixed_axes.size();++i) stride*=a->fixed_axes[i].second;
+            const auto count=a->fixed_axes[axis].second;
+            const auto block=cells.size();
+            // Each slice has all earlier-axis edges as well as the
+            // edges crossing to its predecessor on this new axis.
+            const auto within=edges.size();
+            for (size_t j=1;j<count;++j) {
+                for (size_t k=0;k<within;++k) {
+                    const auto [from,to]=edges[k];
+                    edges.emplace_back(j*block+from,j*block+to);
+                }
+                for (size_t k=0;k<block;++k) {
+                    const auto p=cells.size()-block;
+                    edges.emplace_back(p,cells.size());
+                    cells.emplace_back(cells[p].first+stride,cells[p].second+gap);
+                }
+            }
+            span+=gap*static_cast<int64_t>(count-1);
+            const auto step=std::to_string(stride);
+            const auto coord="(_i/"+step+"%"+std::to_string(count)+")";
+            origin+=(origin.empty() ? "" : " || ")+coord+"!=0";
+            audit+="        for (size_t _i=0;_i<_arr.size();++_i) if ("+coord+"!=0 && uint64_t(_arr[_i]) < "+
+                   "uint64_t(_arr[_i-"+step+"])+ "+std::to_string(gap)+"ULL) return false;\n";
+        }
+        sample+="        for (size_t _i=0;_i<"+temp+".size();++_i) {\n"
+                "          if ("+origin+") continue;\n"
+                "          std::uniform_int_distribution<int64_t> _value("+std::to_string(s.each.lo)+"LL,"+
+                std::to_string(s.each.hi-span)+"LL);\n"
+                "          int64_t _v["+std::to_string(cells.size())+"];\n"
+                "          for (;;) {\n            for (auto& _cell : _v) _cell=_value(_rng);\n";
+        for (auto [from,to]:edges)
+            sample+="            if (_v["+std::to_string(from)+"]>_v["+std::to_string(to)+"]) continue;\n";
+        sample+="            break;\n          }\n";
+        for (size_t j=0;j<cells.size();++j)
+            sample+="          "+temp+"[_i+"+std::to_string(cells[j].first)+"]=_v["+std::to_string(j)+"]+"+
+                    std::to_string(cells[j].second)+"LL;\n";
+        sample+="        }\n";
+    }
+
     static void sequence_code(Arr* a, const SequenceDomain& s, std::string& check,
                               std::string& sample, std::string& verify, std::string& commit) {
         const auto enabled = "_rand_enabled_" + a->cpp, temp = "_next_" + a->cpp;
@@ -1058,7 +1128,9 @@
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
         const bool search = !s.predicates.empty() && s.reads_value;
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
-        if (!s.whole_unique && a->axes.empty() && a->akind != 3 && !values.empty() && s.occurrences<0) {
+        std::string audit;
+        if (!s.gaps.empty()) grid_code(a,s,temp,sample,audit);
+        else if (!s.whole_unique && a->axes.empty() && a->akind != 3 && !values.empty() && s.occurrences<0) {
             sample += "        for (int64_t _i=0; _i<" + length + "; ++_i) {\n";
             std::string draw = a->ew>32 ? "_rng()" :
                 s.index_product>=0 ? "_i * "+number(s.index_product) :
@@ -1154,6 +1226,7 @@
         else if (!s.reduction.empty()) reduction_code(a, s, sample, verify);
         if (s.length_field)
             verify += "        if (_size != _next_" + s.length_field->cpp + ") return false;\n";
+        verify+=audit;
         const auto each = predicates(s.each, read(a->akind == 3 ? "_item.second" : "_item"));
         if (!each.empty()) verify += "        for (const auto& _item : _arr) {\n" + each + "        }\n";
         for (const auto& [i, domain] : s.indexed)

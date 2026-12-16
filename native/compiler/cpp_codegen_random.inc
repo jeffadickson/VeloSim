@@ -694,6 +694,51 @@
 
 #include "cpp_codegen_alignment.inc"
 
+    // Bind a fixed-grid constraint to the exact class array and loop
+    // declarations. A predecessor edge is meaningful only on its own axis.
+    static bool grid_block(Node* block,Cls* scope,Cls* dynamic,Domains& d) {
+        auto items=lst(block,"Constraint_items");
+        if (!block->get_field_bool("VpiIsConstraintEnabled") || items.size()!=1 ||
+            !items[0] || items[0]->object_type()!=OT::ConstrForeach) return false;
+        auto* loop=items[0];
+        auto* ref=ref1(loop,"Variable");
+        if (!ref || ref->object_type()!=OT::RefObj) return false;
+        auto* a=scope->find_arr_field(ref->name());
+        const auto indices=lst(loop,"VpiLoopVars");
+        if (!a || a!=dynamic->find_arr_field(ref->name()) || !d.arrays.contains(a) ||
+            a->akind || a->esgn || a->ew>31 || a->fixed_axes.size()!=indices.size() ||
+            indices.size()<2 || indices.size()>8 || lst(loop,"Constraint_exprs").empty()) return false;
+        auto* storage=ref1(ref,"Actual_group");
+        const auto vars=lst(scope->node,"Variables");
+        if (!storage || storage->name()!=ref->name() || storage->object_type()!=OT::ArrayVar ||
+            std::find(vars.begin(),vars.end(),storage)==vars.end()) return false;
+        auto& s=d.arrays.at(a);
+        if (s.grid) return false;
+        s.grid=true;
+        std::set<std::string> names;
+        for (size_t i=0;i<indices.size();++i)
+            if (a->fixed_axes[i].first!=0 || !indices[i] || indices[i]->object_type()!=OT::IntVar ||
+                indices[i]->name().empty() || !names.insert(indices[i]->name()).second) return false;
+        for (auto* op:lst(loop,"Constraint_exprs")) {
+            if (!op || op->object_type()!=OT::Operation) return false;
+            const auto parts=lst(op,"Operands");
+            if (parts.size()<2 || !parts[0] || !parts[1] || parts[0]->object_type()!=OT::RefObj ||
+                parts[0]->name()!=storage->name() || ref1(parts[0],"Actual_group")!=storage) return false;
+            const auto kind=op->get_field_int("VpiOpType");
+            if (kind==V::VpiLeOp || kind==V::VpiGeOp) {
+                auto bound=unsigned_endpoint(parts[1],a->ew);
+                if (parts.size()!=2 || !bound || !restrict_interval(s.each,op,*bound)) return false;
+                continue;
+            }
+            if (kind!=V::VpiGtOp || parts.size()>3 || parts[1]->object_type()!=OT::RefObj) return false;
+            auto binding=std::find(indices.begin(),indices.end(),ref1(parts[1],"Actual_group"));
+            if (binding==indices.end() || (*binding)->name()!=parts[1]->name()) return false;
+            auto delta=parts.size()==3 ? unsigned_endpoint(parts[2],a->ew) : std::optional<int64_t>{0};
+            if (!delta || !s.gaps.emplace(binding-indices.begin(),*delta+1).second) return false;
+        }
+        return true;
+    }
+
     static bool equality_choice(Node* block, Cls* scope, Cls* dynamic, Domains& d) {
         auto items=lst(block,"Constraint_items");
         if (d.choice[0] || !block->get_field_bool("VpiIsConstraintEnabled") || items.size()!=1 ||
@@ -754,6 +799,8 @@
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.grid.1")
+            return grid_block(block,scope,dynamic,domains);
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.equality_choice.1")
             return equality_choice(block,scope,dynamic,domains);
         // A source-declared empty conjunction is true. Never treat an
