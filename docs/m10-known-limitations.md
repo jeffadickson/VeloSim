@@ -1038,3 +1038,7 @@ Two-state class-local bit/int member projections through 32 bits. Bounded fixed 
 ### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
 
 Qualified on scalar class probes and the original protected UNSATCONSTR driver. This provides source-name obfuscation only. User-visible data strings, tool paths and driver-selected filenames remain observable. Identifier protection for arbitrary SystemVerilog designs, netlists and protected libraries is unqualified.
+
+### QUAL-240 | Wildcard state and binary64 checks
+
+Two-state C# only. Limited to one-dimensional int wildcard members, at most 64 significant key bits and no wildcard random draws or traversal. Check-only receiver predicates remain restricted. Binary64 draws are unconstrained independent instance fields only. No binary32, numeric interval distribution or general real constraints. No claim of IEEE compliance.

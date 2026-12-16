@@ -1427,3 +1427,7 @@ c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero
 ### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
 
 19701cd and 98faf0c. Fresh cs340full 158/165 in 501 s, 7 failures, 1 gains, zero losses. See verification/m10/csharp-protected-identifiers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The protected warning driver executed and matched ten diagnostics exactly. See QUAL-239 for the seven remaining cases. No retry credit.
+
+### QUAL-240 | Wildcard state and binary64 checks
+
+5efee45 and 700c165. Fresh cs341cfull 158/165 in 504 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-wildcard-state.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Corrected two historical false positives in t_math_real_random and t_randomize_real. The original t_randomize_null_unsup source now builds, with six observed check-only calls in supplemental execution. Its incompatible driver contract stays open along with the other six cases. No retry credit.

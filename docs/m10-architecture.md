@@ -1431,3 +1431,7 @@ Project class-local unpacked record members into typed columns. Resolve name and
 ### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
 
 Apply deterministic keyed symbol projection during packed serialization in C#. Retain graph edges, runtime literals, class scope separators and source line numbers. The class conflict reporter recognizes the redacted-predicate marker. The adapter passes the key only during protected elaboration.
+
+### QUAL-240 | Wildcard state and binary64 checks
+
+Keep wildcard keys unsigned at their expression width. A typed declaration alone can supply a cursor. In check-only activation no member is active, so evaluate supported receiver constraints without recursively activating handles or redrawing containers. Reuse binary64 storage and per-object random state. Reject nonfinite proposals and keep numeric comparisons separate from bit reinterpretation.

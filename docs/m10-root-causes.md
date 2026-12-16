@@ -1475,3 +1475,7 @@ Nested foreach names and member selection expressions used different syntax node
 ### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
 
 The driver requested identifier protection. The adapter refused it because ordinary graphs, generated identifiers and UNSATCONSTR warnings contained source names and predicate text.
+
+### QUAL-240 | Wildcard state and binary64 checks
+
+Wildcard keys lacked a domain and constant indexing erased high bits. Check-only activation excluded arrays and handles. Illegal real-key testing revealed that real storage was a single bit and real literals became zero, invalidating two historical passes in every checked QUAL-178 through QUAL-239 report. See QUAL-240 for exclusions and independent numeric replay.

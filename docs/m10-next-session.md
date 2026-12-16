@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-240 | C# only
+
+Pair 5efee45 and 700c165. Fresh cs341cfull 158/165 in 504 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-wildcard-state.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Corrected two historical false positives in t_math_real_random and t_randomize_real. The original t_randomize_null_unsup source now builds, with six observed check-only calls in supplemental execution. Its incompatible driver contract stays open along with the other six cases. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-240. Next Investigate ragged dynamic-array row bounds, state-dependent predicates and cross-object comparisons in t_randomize_method_types_unsup. Preserve the negative goldens and all seven open driver contracts. Continue auditing baseline passes for missing predicates. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-239 | C# only
 
 Pair 19701cd and 98faf0c. Fresh cs340full 158/165 in 501 s, 7 failures, 1 gains, zero losses. See verification/m10/csharp-protected-identifiers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The protected warning driver executed and matched ten diagnostics exactly. See QUAL-239 for the seven remaining cases. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-239. Next Investigate remaining C# wildcard-key storage and recursive randomize(null) feasibility independently of the four contradictory golden contracts. Preserve seven open failures and the full gate. Full 2,238 gate outstanding. No other frontend campaigns.
