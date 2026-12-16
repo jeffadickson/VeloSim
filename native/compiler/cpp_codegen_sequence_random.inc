@@ -12,6 +12,9 @@
         RandDomain length{0, 2147483647, false, {}, {}};
         RandDomain each;
         std::map<int64_t, RandDomain> indexed;
+        // Keep conflicting equalities until verification, including aliases
+        // produced by conversion to the declared key type.
+        std::vector<std::pair<std::string,uint64_t>> map_pins;
         Sig* length_field = nullptr;
         Sig* subscript = nullptr;
         RandSet indices;
@@ -276,7 +279,7 @@
         return "("+result+")";
     }
 
-    static bool array_term(Node* op, Cls* scope, Cls* dynamic, Domains& domains,
+    bool array_term(Node* op, Cls* scope, Cls* dynamic, Domains& domains,
                            RandDomain*& domain, int& hex_width) {
         auto args = lst(op, "Operands");
         auto* selector = args.front();
@@ -306,6 +309,19 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (!a->axes.empty() && kind!="vfe.array.size") return false;
+        if (kind=="vfe.array.map_pin") {
+            if (a->akind!=3 || parts.size()!=2 || args.size()!=2 || code!=V::VpiEqOp ||
+                !parts[1] || parts[1]->object_type()!=OT::Constant ||
+                !args[1] || args[1]->object_type()!=OT::Constant ||
+                args[1]->get_field_int("VpiSize")!=a->ew ||
+                (parts[1]->get_field_string("VpiValue").starts_with("STRING:"))!=a->assoc_str_key ||
+                (!a->assoc_str_key && (!a->key_width || parts[1]->get_field_int("VpiSize")!=a->key_width)))
+                return false;
+            const auto value=parse_const(args[1]);
+            if (!value.ok || value.words.empty() || a->ew>32) return false;
+            seq.map_pins.emplace_back(array_key(a,parts[1]),value.v() & maskv(a->ew));
+            return true;
+        }
         if (a->akind == 3 && kind != "vfe.array.size" && kind != "vfe.array.each") return false;
         if (seq.subscript && kind!="vfe.array.each") return false;
         if (kind=="vfe.array.select") {
@@ -821,6 +837,11 @@
             if (!values.empty())
                 sample += "        for (auto& _entry : " + temp + ") _entry.second = static_cast<uint64_t>(" +
                           sequence_draw(values) + ") & " + lit(maskv(a->ew)) + ";\n";
+            // Never materialize absent keys. Missing entries read the
+            // fallback, including during constraint validation below.
+            for (const auto& [key,bits] : s.map_pins)
+                sample += "        if (auto _at = "+temp+".find("+key+"); _at != "+temp+
+                          ".end()) _at->second = "+lit(bits)+";\n";
         } else if (a->akind) sample += "        " + temp + ".resize(static_cast<size_t>(" + length + "));\n";
         const bool search = !s.predicates.empty() && s.reads_value;
         if (search) sample += "        for (unsigned _trial=0; ; ++_trial) {\n";
@@ -878,6 +899,8 @@
         if (!each.empty()) verify += "        for (const auto& _item : _arr) {\n" + each + "        }\n";
         for (const auto& [i, domain] : s.indexed)
             verify += predicates(domain, read(i<0 ? "_arr.back()" : "_arr[" + number(i) + "]"));
+        for (const auto& [key,bits] : s.map_pins)
+            verify += "        if (vsim_map_rd(_arr, "+key+") != "+lit(bits)+") return false;\n";
         if (s.distinct_ends) verify += "        if (_arr.front() == _arr.back()) return false;\n";
         if (s.dst>=0)
             verify += "        if (_arr[" + number(s.dst) + "] != static_cast<uint32_t>(_arr[" +

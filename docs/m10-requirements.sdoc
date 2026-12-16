@@ -2349,3 +2349,11 @@ TITLE: Typed associative arrays and membership sets
 STATEMENT: >>>
 The two-state C# packed-graph path shall order enum map keys by their base type and randomize mutable integral map values over existing entries only. Failed class constraints shall preserve the key set and prior values. Trace cpp_codegen.cpp bind_map_domain and cpp_codegen_fixed_scope.inc free_scope_call to csharp_associative.sv, compiler_csharp_packed and verification/m10/csharp-associative.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-180
+STATUS: Draft
+TITLE: Wide map selections and constrained entries
+STATEMENT: >>>
+The two-state packed C# graph consumer shall constrain present entries by full key, check absent entries without insertion, and validate all required equalities before replacing any storage. Trace cpp_codegen_sequence_random.inc to csharp_widemap.sv, compiler_csharp_packed and verification/m10/csharp-widemap.json.
+<<<
