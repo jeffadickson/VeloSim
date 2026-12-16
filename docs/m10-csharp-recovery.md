@@ -1,6 +1,6 @@
-# C# randomization recovery through QUAL-200
+# C# randomization recovery through QUAL-204
 
-Of the 117 drivers failing at QUAL-178, **53 now pass and 64 still fail**. The original 48 passes held. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
+Of the 117 drivers failing at QUAL-178, **61 now pass and 56 still fail**. The original 48 passes held. Of the 109 passing contracts, 107 executed simulations and 2 requested lint only (t_std_randomize_mod, t_std_randomize_no_args). Separate executions of those models do not add pass credit. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
 
 | Checkpoint | Group | Passing of 165 | New |
 |---|---|---:|---:|
@@ -27,11 +27,15 @@ Of the 117 drivers failing at QUAL-178, **53 now pass and 64 still fail**. The o
 | 198 | Process handles and copies | 96 | 3 |
 | 199 | Binary schedules and seed side effects | 100 | 4 |
 | 200 | Scoped set membership | 101 | 1 |
+| 201 | Pure projected method bounds | 103 | 2 |
+| 202 | Parameterized bases and cyclic field draws | 106 | 3 |
+| 203 | Type and width forwarding | 107 | 1 |
+| 204 | Two positive lint contracts | 109 | 2 |
 
 ## Cross-check
 
-Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-200 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and all four statuses zero. Check each successive before against the prior after. Require every recovered driver to keep passing. The scan covered 3795 driver records with no losses. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
+Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-204 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and each required status zero. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Require every recovered driver to keep passing. The scan covered 4455 driver records with no losses. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
 
 ## Interpretation
 
-All six typed associative drivers pass their original contracts. In t_constraint_assoc_arr_basic the original driver leaves two checks in an uncalled routine. Only the separate supplemental experiment exercised those checks. A pass here does not imply complete language support, four-state compatibility or repeatability of a full gate.
+All six typed associative drivers pass their original contracts. In t_constraint_assoc_arr_basic the original driver leaves two checks in an uncalled routine. Only the separate supplemental experiment exercised those checks. Two inherited cyclic drivers have no failure guards. See QUAL-202 for the independent 16-bit permutation checks. A pass here does not imply complete language support, four-state compatibility or repeatability of a full gate.
