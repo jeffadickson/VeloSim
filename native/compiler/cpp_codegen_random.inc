@@ -1510,6 +1510,117 @@
     // enumeration and frozen-field filtering cannot publish partial draws.
     std::unordered_map<Cls*,std::string> bit_draws_;
 
+    // Partition by at most two scalar selector bits. Each partition
+    // contributes zero, one or 2^width legal target values. A uniform
+    // rank over that union avoids bias toward a sparse pinned branch.
+    std::string guarded_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* site,const std::string& reason) {
+            unsupported(site,"RAND_GUARDED_PIN: "+reason);
+            return std::string{};
+        };
+        auto blocks=lst(type->node,"Constraints");
+        if (type->base || blocks.size()!=1 || !type->arr_fields.empty() ||
+            type->fields.size()!=lst(type->node,"Variables").size())
+            return reject(call,"expected one rule on a scalar class");
+        for (auto& cls:classes_)
+            if (cls.get()!=type && class_assignable(cls.get(),type)) return reject(call,"polymorphic class");
+        bool marked=false;
+        for (auto* a:lst(type->node,"Attributes"))
+            if (a->name()=="vfe.random_fields" && a->get_field_string("VpiValue")=="1") marked=true;
+        auto* block=blocks.front();
+        auto items=lst(block,"Constraint_items");
+        if (!marked || !block->get_field_bool("VpiIsConstraintEnabled") || lst(block,"Attributes").size()!=1 ||
+            items.size()<2 || items.size()>3) return reject(block,"incomplete guarded rule");
+        auto field=[&](Node* n)->Sig* {
+            if (!n || n->object_type()!=OT::RefObj) return nullptr;
+            auto* f=type->find_field(n->name());
+            if (!f || !f->node || ref1(n,"Actual_group")!=f->node || f->static_prop || f->vkind ||
+                !integral_leaf(f->node) || f->node->object_type()==OT::EnumVar || !f->w || f->w>32) return nullptr;
+            return f;
+        };
+        auto* eq=items.back();
+        auto terms=lst(eq,"Operands");
+        if (!eq || eq->object_type()!=OT::Operation || eq->get_field_int("VpiOpType")!=V::VpiEqOp ||
+            terms.size()!=2) return reject(block,"missing terminal equality");
+        auto* target=field(terms[0]);
+        auto pin=interval_bound(terms[1]);
+        if (!target || target->node->get_field_int("VpiRandType")!=2 || !pin ||
+            static_cast<uint64_t>(*pin)>maskv(target->w-target->sgn)) return reject(eq,"invalid target or literal");
+        std::vector<Sig*> selectors;
+        std::string when="true",fits="true",publish;
+        for (size_t i=0;i+1<items.size();++i) {
+            auto* guard=items[i];
+            auto args=lst(guard,"Operands");
+            if (!guard || guard->object_type()!=OT::Operation || args.size()!=2 || !args[0] ||
+                !args[1] || args[1]->object_type()!=OT::Constant) return reject(block,"invalid guard");
+            auto op=guard->get_field_int("VpiOpType");
+            auto k=parse_const(args[1]);
+            if ((op!=V::VpiEqOp && op!=V::VpiNeqOp) || !k.ok || k.w!=32 || k.v() ||
+                (!k.b4.empty() && k.b4[0])) return reject(guard,"expected zero comparison");
+            auto* input=args[0];
+            std::string value;
+            if (input->object_type()==OT::MethodFuncCall && input->name()=="size" &&
+                lst(input,"Tf_call_args").empty() && !ref1(input,"With")) {
+                auto* ref=ref1(input,"Prefix");
+                auto* decl=ref1(ref,"Actual_group");
+                auto it=arr_by_node_.find(decl);
+                if (!ref || ref->object_type()!=OT::RefObj || !decl || !decl->parent ||
+                    decl->name()!=ref->name() || decl->parent->object_type()!=OT::ModuleInst ||
+                    it==arr_by_node_.end() || it->second->akind!=2 || !it->second->axes.empty())
+                    return reject(input,"expected module queue");
+                value="_g_top->"+it->second->cpp+".size()";
+            } else {
+                auto* f=field(input);
+                if (!f || f==target) return reject(input,"unbound or circular guard");
+                if (f->node->get_field_int("VpiRandType")==1) value=f->cpp;
+                else {
+                    if (f->w!=1 || f->node->get_field_int("VpiRandType")!=2) return reject(input,"non-bit selector");
+                    auto found=std::find(selectors.begin(),selectors.end(),f);
+                    auto bit=std::to_string(found-selectors.begin());
+                    value="((_sel >> "+bit+") & 1u)";
+                    if (found==selectors.end()) {
+                        selectors.push_back(f);
+                        fits+=" && (_rand_enabled_"+f->cpp+" || "+value+"=="+f->cpp+")";
+                        publish+="        "+f->cpp+" = "+value+";\n";
+                    }
+                }
+            }
+            when+=" && ("+value+(op==V::VpiEqOp ? "==0)" : "!=0)");
+        }
+        for (auto* f:type->fields) {
+            if (f->node->get_field_int("VpiRandType")==1) continue;
+            if (!f->node->get_field_bool("VpiIsRandomized") || f->node->get_field_bool("VpiConstantVariable") ||
+                (f!=target && std::find(selectors.begin(),selectors.end(),f)==selectors.end()))
+                return reject(f->node,"unaccounted random field");
+        }
+        const auto var=target->cpp, enabled="_rand_enabled_"+var;
+        const auto size=std::to_string(1u<<selectors.size())+"u";
+        const auto literal=lit(static_cast<uint64_t>(*pin));
+        return "      const auto _pinned=[&](unsigned _sel) { return "+when+"; };\n"
+               "      const auto _count=[&](unsigned _sel)->uint64_t {\n"
+               "        if (!("+fits+")) return 0;\n"
+               "        if (_pinned(_sel)) return "+enabled+" || "+var+"=="+literal+";\n"
+               "        return "+enabled+" ? "+lit(1ULL<<target->w)+" : 1ULL;\n      };\n"
+               "      uint64_t _total=0;\n"
+               "      for (unsigned _sel=0;_sel<"+size+";++_sel) _total+=_count(_sel);\n"
+               "      if (!_total) return false;\n"
+               "      auto _rank=std::uniform_int_distribution<uint64_t>(0,_total-1)(_rng);\n"
+               "      for (unsigned _sel=0;_sel<"+size+";++_sel) {\n"
+               "        auto _mass=_count(_sel);\n"
+               "        if (_rank>=_mass) { _rank-=_mass; continue; }\n"
+               "        const auto _value=!"+enabled+" ? "+var+" : _pinned(_sel) ? "+literal+" : _rank;\n"
+               "        if (!("+fits+") || (_pinned(_sel) && _value!="+literal+")) return false;\n"+
+               publish+"        "+var+"=static_cast<"+stype(target->w)+">(_value);\n"
+               "        return true;\n      }\n      return false;\n";
+    }
+
+    bool guarded_pin(Cls* type) {
+        for (auto* block:lst(type->node,"Constraints"))
+            for (auto* tag:lst(block,"Attributes"))
+                if (tag->name()=="vfe.guarded_pin.1") return true;
+        return false;
+    }
+
     bool bit_predicates(Cls* type) {
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes"))
@@ -1640,13 +1751,13 @@
             unsupported(call, "object randomization requires a concrete single-thread two-state model");
             return false;
         }
-        if (bit_predicates(type)) {
+        if (bit_predicates(type) || guarded_pin(type)) {
             if (ref1(call,"With") || (call->name()=="randomize" && !lst(call,"Tf_call_args").empty())) {
                 unsupported(call,"RAND_BIT_PREDICATE: inline or partial activation");
                 return false;
             }
             if (bit_draws_.contains(type)) return true;
-            auto result=bit_draw(type,call);
+            auto result=guarded_pin(type) ? guarded_draw(type,call) : bit_draw(type,call);
             if (result.empty()) return false;
             bit_draws_.emplace(type,std::move(result));
             random_classes_.insert(type);

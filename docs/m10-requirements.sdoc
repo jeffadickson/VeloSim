@@ -2613,3 +2613,11 @@ TITLE: Bind immediate child processes and defer weighted branches
 STATEMENT: >>>
 In supported two-state initial blocks each immediate fork branch shall receive a distinct process identity and a child engine seeded from the parent. Restore the parent on return. Defer supported detached loop randcase weights and actions until the parent suspends or terminates. Reject unsupported loop-local captures at source. Trace INTERVAL-054 and cpp_codegen.cpp to csharp_forkstate.sv, csharp_detached.sv, csharp_badfork.sv and verification/m10/csharp-forkstate.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-212
+STATUS: Draft
+TITLE: Sample guarded integral pins over legal completions
+STATEMENT: >>>
+For a supported single guarded equality the two-state reader shall validate all participating declarations and sample partitions in proportion to their legal completions. Re-evaluate module queue sizes on every draw, preserve disabled fields and leave the object unchanged on failure. Reject unaccounted random fields. Trace INTERVAL-055 and cpp_codegen_random.inc to csharp_guardedpin.sv, csharp_badpin.sv and verification/m10/csharp-guardedpin.json.
+<<<
