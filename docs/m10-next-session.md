@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-189 | C# only
+
+Pair e414740 and afe1bf9. Fresh cs290corrected 76/165 in 304 s, 89 failures, 2 gains, zero losses. See verification/m10/csharp-callbacks.json. Separate replays reached 33/33 guards. Follow QUAL-168, QUAL-177/178 and QUAL-189. Next Enable checked draw and callback traversal through independent random child chains, including nested enums. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-188 | C# only
 
 Pair 05ceafc and c9f9fc6. Fresh cs289full 74/165 in 276 s, 91 failures, 1 gains, zero losses. See verification/m10/csharp-nulldraw.json. Separate replays reached 3/3 guards. Follow QUAL-168, QUAL-177/178 and QUAL-188. Next Resolve typed based literals and enum identity, then check virtual callback dispatch through base handles. Full 2,238 gate outstanding. No other frontend campaigns.

@@ -834,3 +834,7 @@ Two expression-block streams, eight blocks combined, literal bias in millionths.
 ### QUAL-188 | Null object draws
 
 Only a null receiver on a built-in draw has this return behavior. Ordinary instance calls still abort. An explicit null argument is a different operation. No native-wide or four-state campaign.
+
+### QUAL-189 | Typed bounds and randomization hooks
+
+Exact supported unsigned endpoints only. An unrelated enum is rejected with a generic diagnostic. Nested child dispatch remains open.

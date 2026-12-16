@@ -1271,3 +1271,7 @@ Two elaboration failures resolved using production case selection, weight blocks
 ### QUAL-188 | Null object draws
 
 t_randomize_null_object aborted on an unconditional instance check. Built-in randomization now returns failure on a null target. The remaining 91 cases stop in elaboration, contract checks, generation or driver checks.
+
+### QUAL-189 | Typed bounds and randomization hooks
+
+Two drivers required based endpoints and inherited callback dispatch. Bound decoding alone left the base reference bound to the wrong function. A scoped-label regression caught in a rejected build also showed why enum declaration identity matters.

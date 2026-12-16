@@ -1227,3 +1227,7 @@ A dedicated production lowering pass emits existing weighted CaseStmt nodes. Str
 ### QUAL-188 | Null object draws
 
 Preserve the explicit receiver in a local handle for the duration of the draw. Null returns failure before hooks or solver entry. Calls on this or super retain direct dispatch.
+
+### QUAL-189 | Typed bounds and randomization hooks
+
+Share SizedBound across endpoint consumers. Resolve scoped predicates before testing bare enum pins. Use virtual dispatch for validated instance hooks and retain explicit base calls.

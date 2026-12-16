@@ -1223,3 +1223,7 @@ b587595 and 3732461. Fresh cs287full 71/165 in 286 s, 94 failures, 2 gains, zero
 ### QUAL-188 | Null object draws
 
 05ceafc and c9f9fc6. Fresh cs289full 74/165 in 276 s, 91 failures, 1 gains, zero losses. See verification/m10/csharp-nulldraw.json. Separate replays reached 3/3 guards.
+
+### QUAL-189 | Typed bounds and randomization hooks
+
+e414740 and afe1bf9. Fresh cs290corrected 76/165 in 304 s, 89 failures, 2 gains, zero losses. See verification/m10/csharp-callbacks.json. Separate replays reached 33/33 guards.
