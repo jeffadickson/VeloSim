@@ -6313,6 +6313,41 @@ protected:
         return true;
     }
 
+    // new[N] creates fresh default elements even if N has not changed.
+    // Evaluate a positional source against the old destination and commit
+    // only after truncation or padding. An unrecognized source is an error.
+    void emit_dynamic_allocation(Arr* dst, Node* call, const std::string& ac,
+                                 std::string& o, const std::string& I) {
+        const auto args=lst(call,"Tf_call_args");
+        if (dst->akind!=1 || args.empty() || args.size()>2) {
+            unsupported(call,"expected a dynamic array, size and optional source");
+            return;
+        }
+        if (cur_rw_) cur_rw_->writes.insert(dst->id);
+        const auto extent=as_i64(args.front());
+        const auto type="std::vector<"+arr_elem_cpp_type(dst)+">";
+        if (args.size()==1) {
+            o+=I+ac+" = "+type+"(static_cast<size_t>(std::max<int64_t>(0, "+extent+")));\n";
+            return;
+        }
+        if (auto* src=resolve_arr_expr(args[1])) {
+            if (src->akind>1 || !src->axes.empty() || src->elem_cls!=dst->elem_cls ||
+                src->elem_is_str!=dst->elem_is_str || src->elem_is_real!=dst->elem_is_real ||
+                src->ew!=dst->ew) {
+                unsupported(call,"unsupported dynamic array copy source type");
+                return;
+            }
+            if (cur_rw_) cur_rw_->reads.insert(src->id);
+            o+=I+"vsim_dyn_resize_copy("+ac+", "+extent+", "+arr_expr_cpp(args[1])+");\n";
+            return;
+        }
+        o+=I+"{ const auto _count=static_cast<size_t>(std::max<int64_t>(0, "+extent+")); "+type+" _fresh;\n";
+        if (!(args[1]->object_type()==OT::FuncCall && args[1]->name()=="__empty_queue__") &&
+            !emit_sequence_pattern(dst,args[1],"_fresh",o,I+"  "))
+            unsupported(call,"expected a compatible array or positional new[] source");
+        o+=I+"  _fresh.resize(_count); "+ac+" = std::move(_fresh); }\n";
+    }
+
     // Share typed staging between declaration and assignment. Build the
     // replacement first so a self-splice still sees the entire source.
     bool emit_sequence_pattern(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
@@ -6527,18 +6562,8 @@ protected:
             cur_scope_ = rscope;
             if (la->akind != 0) {
                 if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__new_array__") {
-                    auto args = lst(rhs, "Tf_call_args");
-                    std::string nexpr = args.empty() ? "0" : as_i64(args[0]);
-                    if (args.size() >= 2) {
-                        if (resolve_arr_expr(args[1])) {
-                            o += I + "vsim_dyn_resize_copy(" + ac + ", " + nexpr + ", " + arr_expr_cpp(args[1]) + ");\n";
-                            cur_scope_ = save;
-                            return;
-                        }
-                    }
-                    if (!la->record_owner.empty())
-                        o+=I+ac+".assign(static_cast<size_t>(std::max<int64_t>(0, "+nexpr+")), 0);\n";
-                    else o += I + ac + ".resize(static_cast<size_t>(std::max<int64_t>(0, " + nexpr + ")));\n";
+                    if (!blocking) unsupported(lhs,"nonblocking dynamic allocation");
+                    else emit_dynamic_allocation(la,rhs,ac,o,I);
                     cur_scope_ = save;
                     return;
                 }
@@ -10631,12 +10656,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 cur_scope_ = saved;
                 continue;
             }
-            if (rhs && la->akind == 1 && la->elem_cls && rhs->object_type() == OT::FuncCall &&
-                rhs->name() == "__new_array__") {
-                const auto args = lst(rhs, "Tf_call_args");
-                if (args.size() != 1) unsupported(rhs, "class array initializer requires a single size");
-                else o += "    " + acc_arr(la) + ".resize(static_cast<size_t>(std::max<int64_t>(0, " +
-                          as_i64(args[0]) + ")));\n";
+            if (rhs && la->akind == 1 && rhs->object_type() == OT::FuncCall && rhs->name() == "__new_array__") {
+                Node* saved=cur_scope_;
+                cur_scope_=scope;
+                emit_dynamic_allocation(la,rhs,acc_arr(la),o,"    ");
+                cur_scope_=saved;
                 continue;
             }
             if (la->akind != 3 && emit_array_call(la, rhs, acc_arr(la), o, "    ")) continue;

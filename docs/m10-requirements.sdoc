@@ -3117,3 +3117,11 @@ TITLE: Dynamic row values and keyed lifetimes
 STATEMENT: >>>
 Retain value semantics in matching nested copies. Size and reduction read a single selected row. Deletion clears that row without erasing its parent. Trace sequence_value, bind_row, method lowering, tests/native/csharp_rowvalues.sv and verification/m10/csharp-row-values.json. See VFE-M10-INTERVAL-113.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-274
+STATUS: Draft
+TITLE: Fresh allocation and source preservation
+STATEMENT: >>>
+A dynamic allocation shall replace prior contents, stage positional sources before writing and preserve matching explicit copies with truncation or default padding. Reject scalar sources before publishing code. Trace emit_dynamic_allocation, csharp_realloc.sv, csharp_badalloc.sv and verification/m10/csharp-allocation.json. See VFE-M10-INTERVAL-114.
+<<<
