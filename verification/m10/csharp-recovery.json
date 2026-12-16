@@ -1,4 +1,15 @@
 {
+  "historicalPassExclusions": {
+    "firstCheckpoint": 178,
+    "lastCheckpoint": 239,
+    "drivers": [
+      "t_math_real_random",
+      "t_randomize_real"
+    ],
+    "excludedOutcomes": 124,
+    "correctedAt": 240,
+    "details": "csharp-wildcard-state.json"
+  },
   "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
   "eligible": 2238,
   "gateRun": false,
@@ -6,9 +17,9 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 239,
-  "frontend": "19701cda7202a1a6dd1ba5da8c02ed3bf3e9797a",
-  "velosim": "98faf0c619940ea335c1d51a69ed3660ca2f23d6",
+  "latest": 240,
+  "frontend": "5efee45b47ca88aa49f34b303ec65e86fc51740d",
+  "velosim": "700c165dc41fda3428cef61bb2d53c92419ebfcf",
   "negativeCompile": 1,
   "diagnosticDrivers": [
     "t_constraint_array_limit"
@@ -411,6 +422,12 @@
       239,
       158,
       1,
+      0
+    ],
+    [
+      240,
+      158,
+      0,
       0
     ]
   ],
