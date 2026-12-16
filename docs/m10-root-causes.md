@@ -1275,3 +1275,7 @@ t_randomize_null_object aborted on an unconditional instance check. Built-in ran
 ### QUAL-189 | Typed bounds and randomization hooks
 
 Two drivers required based endpoints and inherited callback dispatch. Bound decoding alone left the base reference bound to the wrong function. A scoped-label regression caught in a rejected build also showed why enum declaration identity matters.
+
+### QUAL-190 | Independent random child chains
+
+The old one-leaf restriction rejected two nested drivers. Their scalar domains need neither joint solving nor handle replacement. Each level now defers writes until the next has succeeded.

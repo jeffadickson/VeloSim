@@ -1227,3 +1227,7 @@ b587595 and 3732461. Fresh cs287full 71/165 in 286 s, 94 failures, 2 gains, zero
 ### QUAL-189 | Typed bounds and randomization hooks
 
 e414740 and afe1bf9. Fresh cs290corrected 76/165 in 304 s, 89 failures, 2 gains, zero losses. See verification/m10/csharp-callbacks.json. Separate replays reached 33/33 guards.
+
+### QUAL-190 | Independent random child chains
+
+e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero losses. See verification/m10/csharp-nested.json. Separate replays reached 36/36 guards.

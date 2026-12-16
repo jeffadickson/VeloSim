@@ -1231,3 +1231,7 @@ Preserve the explicit receiver in a local handle for the duration of the draw. N
 ### QUAL-189 | Typed bounds and randomization hooks
 
 Share SizedBound across endpoint consumers. Resolve scoped predicates before testing bare enum pins. Use virtual dispatch for validated instance hooks and retain explicit base calls.
+
+### QUAL-190 | Independent random child chains
+
+Validate one acyclic chain using a preparation stack and record accepted edges by field identity. Split virtual pre traversal, checked draw and post traversal so failure cannot expose partial ancestor writes or successful post hooks.

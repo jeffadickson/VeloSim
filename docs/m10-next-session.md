@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-190 | C# only
+
+Pair e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero losses. See verification/m10/csharp-nested.json. Separate replays reached 36/36 guards. Follow QUAL-168, QUAL-177/178 and QUAL-190. Next Preserve ordered enum predicates and implement bounded cyclic draws over disjoint intervals. Exercise the separate constraint_mode gap. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-189 | C# only
 
 Pair e414740 and afe1bf9. Fresh cs290corrected 76/165 in 304 s, 89 failures, 2 gains, zero losses. See verification/m10/csharp-callbacks.json. Separate replays reached 33/33 guards. Follow QUAL-168, QUAL-177/178 and QUAL-189. Next Enable checked draw and callback traversal through independent random child chains, including nested enums. Full 2,238 gate outstanding. No other frontend campaigns.

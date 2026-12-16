@@ -838,3 +838,7 @@ Only a null receiver on a built-in draw has this return behavior. Ordinary insta
 ### QUAL-189 | Typed bounds and randomization hooks
 
 Exact supported unsigned endpoints only. An unrelated enum is rejected with a generic diagnostic. Nested child dispatch remains open.
+
+### QUAL-190 | Independent random child chains
+
+Single active child per level with concrete child types. Graph mutation inside callbacks, polymorphic children, sibling transactions and joint constraints are outside the qualified chain path. Callback side effects and RNG advancement are not rolled back.
