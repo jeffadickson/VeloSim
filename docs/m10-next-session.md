@@ -1,5 +1,40 @@
 # Continue M10
 
+## QUAL-263 | C# typed arrays and class casts
+
+Resume codex/m10-completion with frontend 829d9c8098dbf2037ed4afc9759c601da720902e and VeloSim ccceffcb1bfcf7c216f666db3c86b7dfb5bfbc46. Check both branches for newer work first. C# only. Defer C++ and Rust frontend work to [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). The shared generator and runtime consume packed C# graphs. Preserve two-state execution for this inventory and separate four-state qualification.
+
+Three jobs were running on 2026-12-16 at 21:09 UTC. Inspect their results before launching more tests. Keep existing inputs immutable. All are in Ubuntu-24.04 under /tmp/m10dev1212. The Windows artifact parent is CODEX_ARTIFACT_ROOT/VeloSim/m10-port222.
+
+* cs2238d362 began 20:27 UTC on frozen QUAL-260 (c7939acf7c9ec8794a2d7abdbfdd3abfd46af20c, 1084cc627110e25119ccdee8be2e4264e1068438). This is inventory D with 2,238 original v5.050 simulator and simulator_st drivers, three workers. It predates QUAL-261 through 263. Check shell.pid, start.utc, campaign.log, exit, reconcile.log, complete.utc, drivers.jsonl and pinned362/gate.stderr. Verify all IDs and driver hashes against inventory C. Run the frozen comparator from its test_regress directory and write results to a fresh analysis directory. Never add later focused wins.
+* build365/ct365 began 21:04:36 UTC on QUAL-263 with 169 listed probes. Check ct365.pid, ct365.log, ct365.exit and ct365.done plus pinned365/ct365.err. The earlier build363 full compiler_csharp_packed CTest passed 1/1 in 1296.54 seconds. The build364 pack was focused.
+* cs365full began 21:06:03 UTC on QUAL-263 for 165 randomization drivers. Check runner.pid, start.utc, campaign.log, exit, complete.utc and pinned365/full365.err. Compare cs363full hashes, phase statuses and driver results with scope264/state425/cs363full.json and .ids. Do not retry for credit.
+
+```bash
+set -eu
+r=/tmp/m10dev1212
+for d in "$r" "$r/build365" "$r/cs365full" "$r/cs2238d362"; do test -d "$d" || exit 1; done
+tail -n 5 "$r/build365/ct365.log"
+for job in cs365full cs2238d362; do
+  tail -n 4 "$r/$job/campaign.log"
+  if test -f "$r/$job/complete.utc"; then cat "$r/$job/exit" "$r/$job/complete.utc"; fi
+done
+if test -f "$r/build365/ct365.done"; then
+  (cd "$r/build365" && cat ct365.exit && sha256sum -c --quiet ct365.sha256)
+fi
+if test -s "$r/cs2238d362/complete.utc"; then
+  test -d "$r/cs2238c353" && test -d "$r/cs2238d362/test_regress" || exit 1
+  test -s "$r/cs2238d362/drivers.jsonl" || exit 1
+  out=$(mktemp -d "$r/compareD.XXXXXXXX")
+  test -d "$out" || exit 1
+  (cd "$r/cs2238d362/test_regress" && python3 -B velosim_compare.py "$r/cs2238c353" "$r/cs2238d362") >"$out/delta.json"
+fi
+```
+
+Next work is bounded queues in C#. Preserve scope264/state432/bounded.sv and its pre-fix evidence. The identical reference source is verification/m10/bounded-queue-probe.sv. This is a known failing probe outside the acceptance pack. This independent probe passed Verilator 5.050 with BOUNDED_BEHAVIOR_OK. C# rejected both declarations on lines 5 and 6. Begin new output at state433 and pinned366. Bind the inclusive upper bound in declaration scope, preserve it on the packed queue, and implement consistent truncation across insertion, growth and replacement. Evaluate rejected writes for side effects. Keep invalid bounds, nested shapes and aliasing as controls. Include t_queue_bounded, t_queue, t_queue_slice and t_typename. Then address variable slices, class handles in record returns, and t_param_array9 as described below. Revisit the unimplemented constant formatting in t_display_p_elab without changing conditional compilation.
+
+Use .NET 11.0.101 Release and VFE_FUZZ_ITER=256. Follow the existing fresh extraction procedure with v5.050 revision 848d926ebd4addacacd294dc84e35d9d4ae8078c. Build only velosim_csharp_uhdm with clang++-19 and run ctest -V -R '^compiler_csharp_packed$' in a fresh build. See the exact case IDs, hashes, statuses and guard observations in verification/m10/csharp-{interface-arity,interface-slices,cast-domains,locator-results,null-casts}.json. Match each report to its own pair. See csharp-focused-259-263.json for cross-checks and failure groups.
+
 ## Start here | Frozen inventory C reconciled, QUAL-258 implementation ahead
 
 Use the QUAL-258 revision pair and monitor the active packed check below. Inventory C finished and validated 2238/2238. It accepted 800 including 757 simulations. See csharp-inventory-c.json. The historical launch notes below are superseded. cs360full matched cs359full and cs348full at 158/165 accepted, 154 simulated. Prioritize the three regressions still failing on cs360loss. Inspect UhdmElaborator.InterfaceCalls.cs:55 and SyntaxNode.cs:137 for separator counting in t_interface_update. Verify a real two-input call and reject missing arguments. Inspect Types.cs:973 for selectOut part selection in t_inst_dearray_slice and t_inst_slice_part_select. Compare the previously passing whole-array and incompatible-range tests. Then resume the typed array work.

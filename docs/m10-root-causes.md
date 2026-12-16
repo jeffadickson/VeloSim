@@ -1540,3 +1540,20 @@ The exploratory cs359typed sample deliberately selected eleven earlier failures 
 | Interface call regression | 1 | t_interface_update | Compile-only. VFE_INTERFACE_CALL rejects a two-argument function. InterfaceCalls.cs uses Parameters.Count including separators. Validate actual nodes and preserve missing-argument rejection, small |
 
 The three regressions still fail on d6f9337 and 2e2ec16. cs360loss is an independent diagnostic run, never a replacement. Ten other phase changes did not change verdicts. Five now report unsupported methods, three report interface shape, one reports a hidden interface method, and t_inst_port_reverse reaches simulation but fails.
+
+## QUAL-263 | First observed failure by family
+
+The disjoint 18 failures in cs364queues are grouped in verification/m10/csharp-focused-259-263.json. Counts indicate the first barrier. Additional failures may follow.
+
+| Count | Family | Example | Required change | Effort |
+|---:|---|---|---|---|
+| 4 | Bound lost or rejected | t_queue_bounded | Carry maximum index through shape binding and every queue mutation | Medium |
+| 4 | Nested and aliased shape | t_queue_array | Retain each unpacked dimension on array elements and formal types | High |
+| 3 | Runtime part select | t_queue_back | Resolve queue slices independently of packed constant part selects | Medium |
+| 3 | Selected records or class handles | t_queue_inherit_call | Use the element type when binding member access and storing handles | High |
+| 1 | Iterator projection | t_queue_method | Preserve nonintegral projection domains | High |
+| 1 | Empty port binding | t_queue_empty_pin | Carry the formal collection shape into the actual | Medium |
+| 1 | Task delay | t_queue_persistence_inl | Resume a suspended call without dropping local storage | High |
+| 1 | Driver options | t_queue_persistence_noinl | Check the standalone driver contract | Medium |
+
+In cs365casts, t_cast_string loses the explicit this array receiver, t_class_compare fails to resolve nested handle construction and t_class_trigger_null reports an unresolved interface. t_class_null_struct stops on line 33 after returning a record containing a live handle. t_sys_file_null produced a wrong file size despite process exit zero. t_randomize_null_unsup still has the QUAL-239 lint contract conflict.

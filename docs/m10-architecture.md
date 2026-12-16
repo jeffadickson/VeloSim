@@ -1471,3 +1471,9 @@ The C# type parameter and its instantiated property must agree on shape. Retain 
 Use a declaration-bound cursor for associative traversal. A sparse distinct-index result contains real keys. A simple queue or dynamic variable uses an extent snapshot per iteration in the graph. The increment compares the new extent to the saved extent, so continue still checks for shrink. This deliberately follows the v5.050 V3Begin.cpp behavior for a UVM use case with otherwise undefined iteration results. No runtime change to all queue mutations is needed. The additional reads may cost time on pure loops. Benchmark before introducing effect analysis.
 
 File input overlays sparse addresses. A completion marker cannot establish that a file image matches. Keep both original file comparisons and an independent overlay companion in the packed suite.
+
+## QUAL-259 through 263 | Preserve type and call context
+
+For an interface port slice, bind the selected instance suffixes in the caller before expanding the formal. Count actual argument nodes independently of separators. Reuse the existing typespec reference for a type-variable cast and for the element of a locator result queue. Keep the missing-key default separate from stored entries on integral map conversion. Complete selection before any destination mutation, especially when the source is also the destination.
+
+A null literal needs identity beyond its zero payload. A cast function used in a void context still executes, while only a task can raise a failed-cast diagnostic. The runtime receives the actual failure site. The upstream adapter selects fatal assertion behavior at startup and the ordinary host keeps recoverable task diagnostics. The existing model completion path performs error accounting and unwinding.

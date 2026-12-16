@@ -1482,3 +1482,9 @@ cs2238c353 completed in 4462 driver seconds at two workers. Verilator v5.050 rev
 Thirty-five simulations were gained and two lost. One compile-only acceptance was lost. Separate cs360loss confirmed all three losses at QUAL-258. Check the two selectOut range bindings and the two-argument ShiftIf.update before adding features. The 165 rand|constr driver statuses and verdicts matched QUAL-257 and QUAL-258. The historical tally remains 110/117.
 
 See verification/m10/csharp-inventory-c.json and csharp-inventory-c.tsv for the full matrix, comparison and frozen build hashes. Do not add the later focused recoveries to these totals.
+
+## 2026-12-16 | QUAL-259 through QUAL-263
+
+Latest verified focused pair is 829d9c8098dbf2037ed4afc9759c601da720902e and ccceffcb1bfcf7c216f666db3c86b7dfb5bfbc46, C# two-state. The five selections ran 130 contracts across 105 distinct original driver IDs. Every driver hash matched inventory C. Eighteen previously failing IDs were accepted in the most recent focused observation of each and no prior C acceptance was lost in these selections. The pairs differ and include earlier improvements. These comparisons do not change the full score. See verification/m10/csharp-focused-259-263.json.
+
+QUAL-260 recovered all three inventory C losses including one compile-only case. QUAL-261 recovered t_cast_types. QUAL-262 recovered t_queue_init and t_typename_min. QUAL-263 recovered t_cast_class, t_castdyn and the expected failure t_castdyn_run_bad. The last completed full run remains inventory C at 800 accepted, 1,437 failed and one skipped. No overall qualification credit. Inventory D, the newest packed CTest and the cs365full randomization run were in progress at 21:09 UTC. The earlier cs363full matched all 165 prior verdicts and phase vectors at 158 accepted including 154 simulations. Of 117 historical failures, 110 are restored and seven remain open.
