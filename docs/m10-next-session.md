@@ -190,7 +190,7 @@ Start with frontend 934f897 and VeloSim 7e1a4dc. See verification/m10/csharp-seq
 
 ## QUAL-177 | C# only
 
-Use frontend 28196f4 and the QUAL-177 manifest csharp-distributions.json. Keep the 165-driver filter fixed. 40 passed, 125 failed. Next lower verified one-dimensional sequence shapes, size and reduction constraints through existing packed tags. Check nested rand_mode and all nine gains. Keep [frontend issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.
+Use frontend 28196f4 and the QUAL-177 manifest csharp-weighted-tables.json. Keep the 165-driver filter fixed. 40 passed, 125 failed. Next lower verified one-dimensional sequence shapes, size and reduction constraints through existing packed tags. Check nested rand_mode and all nine gains. Keep [frontend issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.
 
 ## QUAL-176 | C# only
 

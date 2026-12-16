@@ -1366,4 +1366,4 @@ ee211a7 and 2337d77. Fresh cs321full 136/165 in 447 s, 29 failures, 2 gains, zer
 
 ### QUAL-224 | Implication gates and independent weighted tables
 
-f87778f and 550de66. Fresh cs325full 144/165 in 454 s, 21 failures, 2 gains, zero losses. See verification/m10/csharp-distributions.json. Of those, 141 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 36/36 guards.
+f87778f and 550de66. Fresh cs325full 144/165 in 454 s, 21 failures, 2 gains, zero losses. See verification/m10/csharp-weighted-tables.json. Of those, 141 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 36/36 guards.

@@ -2715,5 +2715,5 @@ UID: VSIM-M10-QUAL-224
 STATUS: Draft
 TITLE: Intersect hard domains with weighted distributions
 STATEMENT: >>>
-Resolve implication conditions from hard singleton domains after collecting active rules. Reject unresolved guards. Keep per-value weights when clipping literal bins to hard intervals. Check all frozen fields before publishing a bundle and read list-valued bins from current array and queue storage. Check fixed initializer extents. Trace INTERVAL-067, cpp_codegen.cpp, cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and cpp_codegen_scalar_relations.inc to csharp_distguard.sv, csharp_badgate.sv, csharp_disttables.sv, csharp_badtable.sv and verification/m10/csharp-distributions.json.
+Resolve implication conditions from hard singleton domains after collecting active rules. Reject unresolved guards. Keep per-value weights when clipping literal bins to hard intervals. Check all frozen fields before publishing a bundle and read list-valued bins from current array and queue storage. Check fixed initializer extents. Trace INTERVAL-067, cpp_codegen.cpp, cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and cpp_codegen_scalar_relations.inc to csharp_distguard.sv, csharp_badgate.sv, csharp_disttables.sv, csharp_badtable.sv and verification/m10/csharp-weighted-tables.json.
 <<<
