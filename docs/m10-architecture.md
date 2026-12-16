@@ -1203,3 +1203,7 @@ A keyed pattern constructs fresh storage. Fixed inner rows materialize unwritten
 ### QUAL-182 | Iterator projections and activation lifetime
 
 Bind item and item.index inside the projection, preserve condition and operand order, and recheck the fold on the staged data. Method-local declarations carry a lifetime separate from the static receiver qualifier.
+
+### QUAL-183 | Class arrays and queue construction
+
+Keep the unpacked range on the resolved alias until storage creation. Use the declared queue target to preserve singleton concatenations and resolve member targets with the same declaration walk as associative foreach.

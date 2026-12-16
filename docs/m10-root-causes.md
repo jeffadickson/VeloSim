@@ -1247,3 +1247,7 @@ Keyed patterns, mixed axes and independent modular equations resolved t_constrai
 ### QUAL-182 | Iterator projections and activation lifetime
 
 The array_index and array_index_simple drivers required preserving scoped iterator operations. The sum_with driver also needed automatic method-local storage to avoid retaining prior counts. The same lifetime correction changes t_randomize_rand_mode from a stop at line 79 to a pass because one_ne10 and two_ne10 initialize on every task activation.
+
+### QUAL-183 | Class arrays and queue construction
+
+Two generation failures came from a lost class alias extent and a collapsed singleton queue. An independent member replacement test detected a silent omission beyond these two driver checks.

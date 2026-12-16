@@ -810,3 +810,7 @@ Mixed axes require full literal access. Fixed inner rows support at most 64 cell
 ### QUAL-182 | Iterator projections and activation lifetime
 
 Signed int projections and selected explicit casts only. A bounded search failure remains distinct from an unsatisfiability result. No general iterator syntax or nested block lifetime claim.
+
+### QUAL-183 | Class arrays and queue construction
+
+Fixed, single-axis unpacked class aliases at compilation-unit scope and direct queue concatenation. Indexed and arbitrary computed receivers remain outside this check.

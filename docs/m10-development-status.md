@@ -1199,3 +1199,7 @@ c2f9ceb and a492deb moved the 165-driver diagnostic subset to 58 first-run passe
 ### QUAL-182 | Iterator projections and activation lifetime
 
 28a0548 and c197fe7. Fresh cs283full 62/165 in 588 s, 103 failures, 4 gains, zero losses. See verification/m10/csharp-iterator.json. Separate replays reached 69/69 guards.
+
+### QUAL-183 | Class arrays and queue construction
+
+d4b398e and f6c2ab4. Fresh cs284full 64/165 in 481 s, 101 failures, 2 gains, zero losses. See verification/m10/csharp-handles.json. Separate replays reached 8/8 guards.
