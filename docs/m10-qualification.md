@@ -3089,3 +3089,7 @@ The original drivers omit the VERILATOR-only equality guard. Separately repeat t
 ## QUAL-185 | Package collection aliases and membership
 
 QUAL-168 and QUAL-177/178 procedure, SDK 11.0.101 Release and WSL Ubuntu 24.04 clang++-19. The C# graph now supplies the existing read-only sequence scanner and scope sampler with typed package members. CTest compiler_csharp_packed passed 1/1 in 188.91 s. The directed probe checks empty-source refusal, unchanged destination, 24 rounds on queue, dynamic and fixed sources, singleton initialization and replacement. Independent literal checks complement direct membership expressions. Two of four focused original drivers passed in the preview. t_randomize_std_static and t_std_randomize_static_member still need scoped static methods and storage. No reader changes or native coverage run, no four-state or full-suite credit.
+
+## QUAL-186 | Runtime weighted statements and production arguments
+
+QUAL-168 and QUAL-177/178 procedure, SDK 11.0.101 Release and WSL Ubuntu 24.04 clang++-19. The first preview passed t_randsequence_func, but t_randcase failed with a generated constant zero in place of randfunc(). The corrected preview passed both. CTest compiler_csharp_packed passed 1/1 in 147.75 s. The new directed case checks 33 evaluations including an all-zero choice, forced and empty arms, a function-local choice, default and explicit arguments, capture before modifying caller storage and repeated production calls. No new native coverage run or four-state credit.

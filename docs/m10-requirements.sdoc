@@ -2397,3 +2397,11 @@ TITLE: Package collection aliases and membership
 STATEMENT: >>>
 A two-state C# scope draw from a supported equal-width integral sequence shall select a live element and leave the destination unchanged for an empty set. A separate procedural membership expression shall read current elements after replacement. Trace tests/native/csharp_sets.sv through compiler_csharp_packed to verification/m10/csharp-sets.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-186
+STATUS: Draft
+TITLE: Runtime weighted statements and production arguments
+STATEMENT: >>>
+Two-state single-thread C# execution shall select only enabled weighted actions, skip all actions at zero total, evaluate weights once, retain runtime function choices and capture arguments before executing a production. Trace tests/native/csharp_choices.sv through compiler_csharp_packed to verification/m10/csharp-choices.json.
+<<<
