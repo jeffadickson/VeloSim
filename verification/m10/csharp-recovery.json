@@ -6,9 +6,9 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 238,
-  "frontend": "3bb3955aa9d4cc10fe687e08d171c22ff66fa40c",
-  "velosim": "2ea036560549b76be13159e3127ec1f0ebfe6221",
+  "latest": 239,
+  "frontend": "19701cda7202a1a6dd1ba5da8c02ed3bf3e9797a",
+  "velosim": "98faf0c619940ea335c1d51a69ed3660ca2f23d6",
   "negativeCompile": 1,
   "diagnosticDrivers": [
     "t_constraint_array_limit"
@@ -17,14 +17,14 @@
   "compileDrivers": [
     "t_srandom_class_dep"
   ],
-  "simulatedPasses": 153,
+  "simulatedPasses": 154,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 109,
-  "outstanding": 8,
+  "recovered": 110,
+  "outstanding": 7,
   "losses": 1,
   "lossEvents": [
     [
@@ -406,6 +406,12 @@
       157,
       1,
       0
+    ],
+    [
+      239,
+      158,
+      1,
+      0
     ]
   ],
   "columns": [
@@ -456,7 +462,7 @@
     ["t_constraint_sysfunc","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",197,"pass",""],
     ["t_constraint_unpacked_array","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",228,"pass",""],
     ["t_constraint_unq_arr_derived","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",217,"pass",""],
-    ["t_constraint_unsat_protect_ids","4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36","unsupported",null,"unsupported","VSIM-ADAPTER: identifier protection requires backend support"],
+    ["t_constraint_unsat_protect_ids","4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36","unsupported",239,"pass",""],
     ["t_process_copy_constr","51fcdc2fa7a914ae4addf03199c30efcc69bc506e9dfeb4a2978a8b4bc2e46b4","generate",198,"pass",""],
     ["t_process_rand","355c4627ce383006c5f02e318af97d640f0083b2b1263f80f0aefa61db09a93f","unsupported",199,"pass",""],
     ["t_process_rand_state","ac573ce849007be509e12fd5468f74f060359e59e735dc215b5c67c9cd509dd0","generate",198,"pass",""],
