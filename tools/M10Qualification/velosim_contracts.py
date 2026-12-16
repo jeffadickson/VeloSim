@@ -491,6 +491,23 @@ class Reachability(unittest.TestCase):
                 self.assertNotIn("qualified", result)
                 self.assertEqual((base / name / "t" / "input.mem").read_bytes(), b"11")
 
+            managed = dict(row, events=[dict(phase="elaborate", checks={}, status=0), *events])
+            with self.assertRaisesRegex(ValueError, "C# runtime"):
+                observe(managed, base, base)
+            runtime = base / "runtime"
+            runtime.mkdir()
+            (runtime / "velosim_verilated.hpp").touch()
+            events[1]["argv"].append("-I" + str(runtime))
+            with patch("velosim_reach.run", side_effect=simulate) as replay:
+                result = observe(managed, base, runtime)
+                self.assertTrue(result["output_match"])
+                self.assertIn("-I" + str(runtime), replay.call_args_list[0].args[0])
+            events[1]["argv"].append("-fno-inline")
+            self.assertEqual(observe(managed, base, base)["status"], "split-classes")
+            managed["events"][0]["status"] = 1
+            with self.assertRaisesRegex(ValueError, "positive simulation"):
+                observe(managed, base, base)
+
 
 class DiagnosticTests(unittest.TestCase):
     """Keep failing-stage evidence distinct even in multi-error logs."""

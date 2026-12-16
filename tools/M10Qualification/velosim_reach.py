@@ -78,6 +78,11 @@ def observe(row, root, destination):
     if classify(row) not in ("driver-ok-other", "driver-ok-golden"):
         raise ValueError("requires positive simulation")
     events = row["events"]
+    # C# emits the packed graph in its own phase. Keep that event in
+    # classify() above so a failed elaboration can never become replayable.
+    managed = [e["phase"] for e in events] == ["elaborate", "generate", "native", "simulate"]
+    if managed:
+        events = events[1:]
     if [e["phase"] for e in events] != ["generate", "native", "simulate"]:
         return dict(status="multiple-builds")
     path = Path("obj_velosim", name, "build0")
@@ -88,6 +93,15 @@ def observe(row, root, destination):
     if not sites:
         return dict(result, status="no-stop-sites")
     flags = events[1]["argv"]
+    includes = []
+    if managed:
+        # The packed reader emits one header referencing the shared runtime.
+        # A split-class build needs separate coverage for those fragments.
+        if "-fno-inline" in flags:
+            return dict(result, status="split-classes")
+        includes = [a for a in flags if a.startswith("-I") and Path(a[2:]).is_absolute()]
+        if len(includes) != 1 or not (Path(includes[0][2:]) / "velosim_verilated.hpp").is_file():
+            raise ValueError("missing or ambiguous C# runtime")
     defines = [a for a in flags if a.startswith("-D")]
     for option in ("TIMING_LOOP", "SELF_DRIVEN", "SIM_TIME", "MULT"):
         if sum(bool(re.fullmatch(r"-DVS_" + option + r"=\d+(?:ULL)?", d)) for d in defines) != 1:
@@ -104,7 +118,7 @@ def observe(row, root, destination):
             shutil.copyfile(root / fixture, local / fixture)
     run(["env", "TMPDIR=" + str(local), "clang++-19", "-std=c++20",
          "-O0", "-pthread", "-fprofile-instr-generate", "-fcoverage-mapping",
-         "-I" + str(model), *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
+         "-I" + str(model), *includes, *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
         local, 900, "build.log")
     run(["env", "LLVM_PROFILE_FILE=run.profraw", "./probe"], local, 120, "run.log")
     run(["llvm-profdata-19", "merge", "-sparse", "run.profraw", "-o", "run.profdata"],

@@ -2333,3 +2333,11 @@ TITLE: Module-local classes and weighted distributions
 STATEMENT: >>>
 The C# driver campaign shall compare first-run outcomes of the same pinned driver IDs and hashes, report losses and unsupported contracts, and retain distribution and nested member checks. Driver success alone shall not confer qualification.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-178
+STATUS: Draft
+TITLE: Constraint projections on one-dimensional sequences
+STATEMENT: >>>
+The C# packed route shall verify constrained queue initialization, array reductions, symbolic element selection and preservation after contradictory length requests. Driver replay shall validate a successful elaboration, the original schedule and runtime path and report reachability separately from semantic credit.
+<<<
