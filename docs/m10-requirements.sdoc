@@ -2429,3 +2429,11 @@ TITLE: Typed bounds and randomization hooks
 STATEMENT: >>>
 On C# two-state graphs the actual object shall receive callback dispatch through a base handle and explicit super calls shall reach base implementations. Preserve scoped lookup precedence and reject a label of unrelated enum type before model generation. Trace tests/native/csharp_callbacks.sv and csharp_wrongenum.sv through compiler_csharp_packed to verification/m10/csharp-callbacks.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-190
+STATUS: Draft
+TITLE: Nested independent random object chains
+STATEMENT: >>>
+For single-thread two-state C# graphs, randomize active non-null independent concrete children recursively. Run pre callbacks from root to leaf and post callbacks from leaf to root after success. Failure shall not publish any sampled ancestor fields. Preserve object identity. Reject unsupported recursive and sibling shapes on this path before emission. Trace cpp_codegen_random.inc through tests/native/csharp_nested.sv and csharp_edges.sv, compiler_csharp_packed and verification/m10/csharp-nested.json.
+<<<

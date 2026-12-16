@@ -1084,12 +1084,10 @@
             if (f->node->get_field_int("VpiRandType") != 2) continue;
             const auto enabled = "_rand_enabled_" + f->cpp;
             if (f->vkind==3) {
-                // prepare_random permits just one independent, scalar-only
-                // child. Its checked draw is the last fallible operation.
-                // No parent writes are visible until the child succeeds.
-                auto access=checked_instance(domains.invocation,f->cpp);
-                if (!cur_cls_) access="_g_top->"+access;
-                child_draw="      if ("+enabled+" && !"+access+"->_draw_fields()) return false;\n";
+                // Null handles have no subobject to randomize. The child
+                // draw is the last fallible operation at each depth, so
+                // failed descendants leave all ancestor candidates private.
+                child_draw="      if ("+enabled+" && "+f->cpp+" && !"+f->cpp+"->_draw_fields()) return false;\n";
                 continue;
             }
             if (std::any_of(domains.order.begin(),domains.order.end(),[f](auto edge) {
@@ -1238,23 +1236,27 @@
         if (domains.handles) child_draw=handle_sequence_draw(domains);
         return check + sample + conditional_sample + verify + domains.literal_checks + child_draw + commit + "      return true;\n";
     }
-    // A single independent child can commit after all parent checks,
-    // without cloning objects, changing handle identity or exposing
-    // partial writes. Multiple children require a joint commit plan.
+    // Independent chains can commit from leaf to root. Siblings would
+    // need a joint commit plan. Track only the current preparation stack
+    // so that another root can reuse a previously verified child type.
+    std::unordered_set<Cls*> preparing_children_;
+    std::unordered_set<Sig*> independent_edges_;
     bool independent_child(Cls* owner, Sig* handle, Node* call) {
         auto* child=handle->cls;
         auto independent=[&](Cls* c) {
-            if (c->is_interface || c->find_method("randomize") ||
-                c->find_method("pre_randomize") || c->find_method("post_randomize")) return false;
+            if (c->is_interface || c->find_method("randomize") || needs_graph(c)) return false;
+            for (auto name:{"pre_randomize","post_randomize"})
+                if (auto* fn=c->find_method(name))
+                    if (!fn->is_virtual || fn->is_static || !fn->is_task || !fn->params.empty()) return false;
             for (auto* v:lst(c->node,"Variables"))
                 if (v->object_type()==OT::ArrayVar && v->get_field_int("VpiRandType")!=1) return false;
             for (auto* f:c->fields)
-                if (f!=handle && f->vkind==3 && f->node->get_field_int("VpiRandType")!=1) return false;
+                if (c!=child && f!=handle && f->vkind==3 && f->node->get_field_int("VpiRandType")!=1) return false;
             return true;
         };
-        // The leaf commits last. Every dynamic parent sharing this
-        // declaration must have exactly this one random handle, and
-        // the leaf must not dispatch to a different draw implementation.
+        // Every dynamic parent sharing this declaration must have
+        // exactly this random handle. A child's own outgoing edge is
+        // validated recursively. Disallow dynamic child substitution.
         bool safe=child && !child->base && child!=owner && independent(child);
         for (const auto& entry:classes_) {
             auto* c=entry.get();
@@ -1262,11 +1264,14 @@
             if (class_assignable(c,owner) || class_assignable(owner,c))
                 safe=safe && c!=child && independent(c);
         }
-        if (!safe) {
-            unsupported(call,"RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks");
+        if (!safe || !preparing_children_.insert(child).second) {
+            unsupported(call,"RAND_CHILD_GRAPH: expected an acyclic chain of independent concrete children with validated callbacks");
             return false;
         }
-        return prepare_random(child,call);
+        const bool ok=prepare_random(child,call);
+        preparing_children_.erase(child);
+        if (ok) independent_edges_.insert(handle);
+        return ok;
     }
 #include "cpp_codegen_graph_random.inc"
 
@@ -1470,11 +1475,11 @@
             }
             inline_draws_[dynamic] += "    virtual int " + method + "(" + inputs.parameters + ")" +
                 (dynamic == type ? "" : " override") + " {\n"
-                "      m_pre_randomize();\n"
+                "      _pre_tree();\n"
                 "      const bool solved = [&]() -> bool {\n" + preamble + interval_draw(dynamic, domains) +
                 "      }();\n"
                 "      if (!solved) return 0;\n"
-                "      m_post_randomize();\n"
+                "      _post_tree();\n"
                 "      return 1;\n"
                 "    }\n";
         }
@@ -1695,12 +1700,24 @@
       _rng = next;
     }
     virtual int _randomize() {
-      m_pre_randomize();
+      _pre_tree();
       if (!_draw_fields()) return 0;
-      m_post_randomize();
+      _post_tree();
       return 1;
     }
 )CPP";
+        // Visit the actual object once, even through a base reference.
+        // Complete all pre hooks before solving. Post hooks run only after
+        // the whole chain commits, with children visible to their parents.
+        std::string visit;
+        for (auto* scope=c; scope; scope=scope->base)
+            for (auto* f:scope->fields) if (independent_edges_.contains(f))
+                visit="      if (_rand_enabled_"+f->cpp+" && "+f->cpp+") "+f->cpp+"->";
+        code += "    virtual void _pre_tree() {\n      m_pre_randomize();\n";
+        if (!visit.empty()) code += visit+"_pre_tree();\n";
+        code += "    }\n    virtual void _post_tree() {\n";
+        if (!visit.empty()) code += visit+"_post_tree();\n";
+        code += "      m_post_randomize();\n    }\n";
         if (auto it = inline_draws_.find(c); it != inline_draws_.end()) code += it->second;
         std::string draw, mode;
         if (c->base) {
