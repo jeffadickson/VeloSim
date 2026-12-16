@@ -2605,3 +2605,11 @@ TITLE: Share static activation without losing frozen state
 STATEMENT: >>>
 On the two-state C# path, static rand integral storage and its activation shall be shared by declaring class within a simulation, including access through derived instances. Named static constraint modes shall combine with local modes during scalar draws. Explicit single-target draws on independent interval domains shall check frozen sibling constraints and preserve the persistent modes on both success and failure. Fail closed on shared cyclic invalidation. Preserve neutral factors in ordered distributions. Trace INTERVAL-053 and cpp_codegen.cpp and cpp_codegen_random.inc to csharp_sharedmode.sv, csharp_badshared.sv, csharp_ordered.sv and verification/m10/csharp-sharedmode.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-211
+STATUS: Draft
+TITLE: Bind immediate child processes and defer weighted branches
+STATEMENT: >>>
+In supported two-state initial blocks each immediate fork branch shall receive a distinct process identity and a child engine seeded from the parent. Restore the parent on return. Defer supported detached loop randcase weights and actions until the parent suspends or terminates. Reject unsupported loop-local captures at source. Trace INTERVAL-054 and cpp_codegen.cpp to csharp_forkstate.sv, csharp_detached.sv, csharp_badfork.sv and verification/m10/csharp-forkstate.json.
+<<<

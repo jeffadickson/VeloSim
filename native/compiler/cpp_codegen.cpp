@@ -1144,6 +1144,11 @@ protected:
     void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn, Node* startup_root=nullptr) {
         if (!st) return;
         switch (st->object_type()) {
+            case OT::ForkStmt:
+                // Sibling blocks can reuse local names. Register each
+                // declaration in its own scope before resolving handles.
+                for (Node* child:lst(st,"Stmts")) collect_block_vars(child,st,local,fn,startup_root);
+                break;
             case OT::Begin:
             case OT::NamedBegin:
                 for (Node* v : lst(st, "Variables")) {
@@ -6327,7 +6332,47 @@ protected:
     }
 
     // ---------------- statements ----------------
+    // A detached loop branch may outlive its lexical iteration. Only
+    // model-owned scalar references remain valid after the loop exits.
+    static bool persistent_operand(Node* expr,unsigned depth=0) {
+        if (!expr || depth>64) return false;
+        if (expr->object_type()==OT::Constant) return true;
+        if (expr->object_type()==OT::RefObj) {
+            auto* v=ref1(expr,"Actual_group");
+            return v && v->parent && v->parent->object_type()==OT::ModuleInst;
+        }
+        if (expr->object_type()!=OT::Operation) return false;
+        const auto op=expr->get_field_int("VpiOpType");
+        if (op==V::VpiAssignmentOp || op==V::VpiPostIncOp || op==V::VpiPostDecOp ||
+            op==V::VpiPreIncOp || op==V::VpiPreDecOp) return false;
+        for (auto* arg:lst(expr,"Operands")) if (!persistent_operand(arg,depth+1)) return false;
+        return true;
+    }
+
+    static bool detached_case(Node* branch) {
+        if (!branch || branch->object_type()!=OT::CaseStmt || branch->get_field_int("VpiRandType")!=2) return false;
+        for (auto* item:lst(branch,"Case_items")) {
+            auto* stmt=ref1(item,"Stmt");
+            for (auto* w:lst(item,"VpiExprs")) if (!persistent_operand(w)) return false;
+            if (!stmt) return false;
+            if (stmt->object_type()==OT::NullStmt) continue;
+            if (stmt->object_type()!=OT::Assignment || !stmt->get_field_bool("VpiBlocking") ||
+                !persistent_operand(ref1(stmt,"Lhs")) || !persistent_operand(ref1(stmt,"Rhs"))) return false;
+        }
+        return true;
+    }
+
+    // Non-null only while emitting a validated unconditional fork site.
+    Node* detached_site_=nullptr;
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        if (s && s->object_type()==OT::ForkStmt && s!=detached_site_) {
+            unsupported(s,"FORK_FRAME: nested fork requires a deferred single randcase with model-owned operands");
+            return;
+        }
+        if (s && s==detached_site_) {
+            o+=ind_s(in)+"_fork_seeds.push_back(vsim_rt::sv_rand());\n";
+            return;
+        }
         if (!s) return;
         const std::string I = ind_s(in);
         switch (s->object_type()) {
@@ -8355,7 +8400,20 @@ protected:
             for (auto* branch : lst(stmt, "Stmts")) {
                 slot = entry;
                 last_emitted = {};
-                if (branch && branch->object_type() == OT::Begin && lst(branch, "Variables").empty()) {
+                if (process_type_ && entry==StartupSlot{} && opts_.require_executable_timing &&
+                    opts_.threads==1 && !opts_.four_state) {
+                    // Child process identity and engine must agree throughout
+                    // method calls, including constructors and exceptional exit.
+                    // gen_stmt rejects any suspension inside this frame.
+                    it.code+="      {\n"
+                             "        struct Restore { decltype(_current)& slot; decltype(_current) parent;\n"
+                             "          ~Restore() { slot=parent; } } _restore{_current,_current};\n"
+                             "        _current=std::make_shared<"+process_type_->cpp+">();\n"
+                             "        _current->_rng.seed(vsim_rt::sv_rand());\n"
+                             "        vsim_rt::ProcessRngScope _child_rng(_current->_rng);\n";
+                    gen_stmt(branch,it.code,4,false);
+                    it.code+="      }\n";
+                } else if (branch && branch->object_type() == OT::Begin && lst(branch, "Variables").empty()) {
                     for (auto* part : lst(branch, "Stmts")) append(part, true);
                 } else append(branch, true);
                 barrier = std::max(barrier, slot);
@@ -8367,8 +8425,20 @@ protected:
         // Detached children become runnable when the parent suspends or
         // terminates. Keep their latest completion for a later wait fork.
         std::vector<Node*> deferred;
+        Node* pending_case=nullptr;
+        bool used_queue=false;
         StartupSlot children_done{};
         auto release = [&]() {
+            if (pending_case) {
+                // Capture a seed per dynamic activation, then evaluate
+                // weights and assignments only when the parent suspends.
+                it.code+="      for (auto seed:_fork_seeds) {\n"
+                         "        std::mt19937_64 engine(seed);\n"
+                         "        vsim_rt::ProcessRngScope _child_rng(engine);\n";
+                gen_stmt(pending_case,it.code,4,false);
+                it.code+="      }\n";
+                pending_case=nullptr;
+            }
             for (auto* fork : deferred)
                 children_done = std::max(children_done, launch(fork));
             deferred.clear();
@@ -8376,6 +8446,25 @@ protected:
         auto dispatch = [&](Node* stmt) {
             if (!stmt) return;
             const auto kind = stmt->object_type();
+#if defined(VFE_UHDM_FORK_JOIN_MODES) && defined(VFE_UHDM_FORK_CONTROLS)
+            if (kind==OT::ForStmt && !used_queue && !saw_fork && !stages && !process_type_ &&
+                slot==StartupSlot{} && opts_.require_executable_timing && opts_.threads==1 && !opts_.four_state) {
+                auto* body=ref1(stmt,"VpiStmt");
+                if (body && body->object_type()==OT::Begin && lst(body,"Variables").empty() &&
+                    lst(body,"Stmts").size()==1) body=lst(body,"Stmts").front();
+                if (body && body->object_type()==OT::ForkStmt && body->get_field_int("VpiJoinType")==V::VpiJoinNone &&
+                    lst(body,"Variables").empty() && lst(body,"Stmts").size()==1 &&
+                    detached_case(lst(body,"Stmts").front())) {
+                    used_queue=saw_fork=true;
+                    pending_case=lst(body,"Stmts").front();
+                    it.code+="      std::vector<uint64_t> _fork_seeds;\n";
+                    detached_site_=body;
+                    append(stmt,false);
+                    detached_site_=nullptr;
+                    return;
+                }
+            }
+#endif
             if (kind == OT::ForkStmt || kind == OT::WaitFork) {
                 saw_fork = true;
                 if (stages) {

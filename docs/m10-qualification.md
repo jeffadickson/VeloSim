@@ -3262,3 +3262,9 @@ timeout 60 "$probe/models"
 ```
 
 LLVM 19.1.1 generator line/branch percentages on 124 nonempty cs310full graphs, three previews and two directed inputs were 56.22/41.36 in cpp_codegen.cpp and 93.44/69.77 in cpp_codegen_random.inc. No coverage measurement on the two-model host. compiler_csharp_packed passed 1/1 in 366.26 s. Separate instrumented replays matched output and reached 84/84 generated guards (9 static constraint, 72 static field, 3 ordered). The ordered test restores a lost baseline pass.
+
+## QUAL-211 | Process handles and weighted fork branches
+
+Use QUAL-168 and QUAL-177/178 with the same INTERVAL-053 Release CLI. INTERVAL-054 adds C# graph tests only. The initial forked process failed at line 27. Enabling the frame alone still left both p and d unbound. Collecting branch declarations resolved those references. The new csharp_forkstate.sv checks sibling and parent identities, child reseeding, identical object draws and restoration of the parent after two seed draws. Removing the parent restoration tripped VSIM_PROCESS_CONTEXT at line 39. The deferred probe queues 64 activations then changes a weight, checks for no early effect and checks every increment after suspension. csharp_badfork.sv is rejected at 6:7 with FORK_FRAME, exit 4 and no header. General loop-local lifetime extension remains unsupported.
+
+LLVM 19.1.1 generator line/branch percentages on 125 nonempty cs311full graphs, two previews and three directed graphs were 57.31/41.91 in cpp_codegen.cpp. Separate guard replays for t_process_rand_state_fork and t_randcase_fork matched output and reached 4/4 guards exactly once. The weighted upstream check alone is statistical, so the directed deferred probe uses deterministic zero weights. compiler_csharp_packed passed 1/1 in 339.54 s.
