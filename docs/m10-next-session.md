@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-213 | C# only
+
+Pair bfb50f0 and 3be4250. Fresh cs314full 125/165 in 412 s, 40 failures, 1 gains, zero losses. See verification/m10/csharp-powers.json. Of those, 122 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards. Follow QUAL-168, QUAL-177/178 and QUAL-213. Next Combine bounded membership with nested class graph ordering. Check the actual values independently of the upstream finish marker. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-212 | C# only
 
 Pair 7dc0074 and 03104ba. Fresh cs313full 124/165 in 406 s, 41 failures, 2 gains, zero losses. See verification/m10/csharp-guardedpin.json. Of those, 121 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards. Follow QUAL-168, QUAL-177/178 and QUAL-212. Next Verify bounded integer power relations and their inverse when a field is frozen. Keep reviewing array and struct constraints as a group. Full 2,238 gate outstanding. No other frontend campaigns.

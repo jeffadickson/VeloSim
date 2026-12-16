@@ -1319,3 +1319,7 @@ cc0150f and dc816b3. Fresh cs311full 120/165 in 459 s, 45 failures, 3 gains, zer
 ### QUAL-212 | Guarded pins and live module queue state
 
 7dc0074 and 03104ba. Fresh cs313full 124/165 in 406 s, 41 failures, 2 gains, zero losses. See verification/m10/csharp-guardedpin.json. Of those, 121 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.
+
+### QUAL-213 | Bounded integer powers and inverse draws
+
+bfb50f0 and 3be4250. Fresh cs314full 125/165 in 412 s, 40 failures, 1 gains, zero losses. See verification/m10/csharp-powers.json. Of those, 122 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards.

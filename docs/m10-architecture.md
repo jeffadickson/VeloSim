@@ -1323,3 +1323,7 @@ Register fork branch locals before binding. Immediate process frames save and re
 ### QUAL-212 | Guarded pins and live module queue state
 
 Predeclare module classes, then populate their bodies after registration. Carry guard references and queue size reads into packed predicates. Sample a uniform rank across legal completions, re-read queue size on every draw and commit after checking the result.
+
+### QUAL-213 | Bounded integer powers and inverse draws
+
+Separate scalar relation dispatch and declaration checks into cpp_codegen_scalar_relations.inc. Reuse vsim_pow. Sample the direct relation without enumeration. For a frozen result, sample matching preimages uniformly and reject an empty set before committing.

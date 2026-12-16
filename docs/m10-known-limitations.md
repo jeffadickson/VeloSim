@@ -930,3 +930,7 @@ Single-thread two-state startup only. Immediate process handles require non-susp
 ### QUAL-212 | Guarded pins and live module queue state
 
 Single scalar guarded pin on a non-polymorphic class with at most two one-bit selectors, simple state or module queue zero tests and a nonnegative decimal literal. Additional random fields and general conditional solvers remain unsupported.
+
+### QUAL-213 | Bounded integer powers and inverse draws
+
+One integral pair, positive decimal radix, cast matching an unsigned result up to 32 bits, at most 65,536 representable exponent choices. No general exponent solver or four-state claim.

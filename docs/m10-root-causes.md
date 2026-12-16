@@ -1367,3 +1367,7 @@ The packed C# graph kept the two child scopes but collection skipped their varia
 ### QUAL-212 | Guarded pins and live module queue state
 
 An if with a conditional equality was unsupported. Module class bodies were bound before module queues were registered. The reader had no partition for a conditional pin with frozen state.
+
+### QUAL-213 | Bounded integer powers and inverse draws
+
+The interval solver could not bind a bounded exponent to a sized power result. A shift rewrite would obscure the signed exponent in the packed predicate.
