@@ -122,6 +122,13 @@ def install(namespace):
                 if options.count("--binary") + len(binary_flags) > 1:
                     self.unsupported("duplicate binary schedule")
                 options.extend(binary_flags)
+            # ASCRANGE is a Verilator lint category. C# has no such switch.
+            # Accept only the exact self-driven contract. Preserve diagnostics,
+            # including invalid dimensions, and record the request on the event.
+            range_preference = (csharp and len(options) == 2 and "--binary" in options
+                                and "-Wno-ASCRANGE" in options)
+            if range_preference:
+                options.remove("-Wno-ASCRANGE")
             # --binary without a harness requests a model-driven clock.
             # Never substitute this path for external mains, PLI or tracing.
             model_main = "--binary" in options and all(
@@ -303,6 +310,8 @@ def install(namespace):
                                 os.environ[name] = old
                 else:
                     self.step("elaborate", 300, args, str(out / "elaborate.log"))
+                if range_preference:
+                    self.events[-1]["range_policy"] = "verilator-only-preference"
                 if "-Wno-CONSTRAINTIGN" in options:
                     self.events[-1]["constraint_policy"] = "reject-unsupported"
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]

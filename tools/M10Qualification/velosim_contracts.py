@@ -232,6 +232,25 @@ class Contracts(unittest.TestCase):
         for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
             self.assertIn(flag, native["argv"])
 
+    def test_csharp_ascending_range_preference(self):
+        """A Verilator lint preference cannot change scheduling or disable C# checks."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            t.compile(verilator_flags2=["--binary", "-Wno-ASCRANGE"])
+            elab, gen, native = t.events[-3:]
+            self.assertEqual(elab["range_policy"], "verilator-only-preference")
+            self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
+            for event in (elab, gen, native):
+                self.assertNotIn("-Wno-ASCRANGE", event["argv"])
+            for bad in ("-Wno-ASCRANGEX", "-Wno-ASCRANGE --unknown",
+                        "-Wno-ASCRANGE -Wno-ASCRANGE", "-Wno-ASCRANGE --trace-fst"):
+                with self.assertRaises(RuntimeError):
+                    t.compile(verilator_flags2=["--binary", bad])
+            with self.assertRaises(RuntimeError):
+                t.compile(verilator_flags2=["-Wno-ASCRANGE"])
+
     def test_csharp_constraint_diagnostic_policy(self):
         """Upstream warning preferences must never disable semantic checks."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
