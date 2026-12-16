@@ -3053,3 +3053,11 @@ TITLE: Declaration order for dependent enum constants
 STATEMENT: >>>
 The C# packed model shall evaluate enum labels derived from overridden instance parameters, propagate typed constants to following declarations and preserve implicit successors. Trace tests/native/csharp_enumdependency.sv and verification/m10/csharp-dependent-enums.json. See VFE-M10-INTERVAL-105.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-266
+STATUS: Draft
+TITLE: Packed arrays of enum elements
+STATEMENT: >>>
+Preserve lane offsets across the C# packed graph and native reader. Do not remap normalized part-selects by the outer range a second time. Trace cpp_codegen.cpp to csharp_enumlanes.sv, t_enum and verification/m10/csharp-packed-enums.json. See VFE-M10-INTERVAL-106.
+<<<

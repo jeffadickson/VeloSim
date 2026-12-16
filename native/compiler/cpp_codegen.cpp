@@ -1220,6 +1220,23 @@ protected:
         }
         if (extract_range(v, s->left_range, s->right_range, &s->packed_ranges)) {
             s->has_range = true;
+            // C# lowers lane selections to flat bit offsets, but the
+            // packed array typespec carries only the outer axes. Retain
+            // the enum element axes too, or a nonzero outer bound would
+            // be applied to the already normalized offsets a second time.
+            if (Node* ts = unwrap_ts(ref1(v, "Typespec")); ts && ts->object_type() == OT::PackedArrayTypespec) {
+                Node* elem = unwrap_ts(ref1(ts, "Elem_typespec"));
+                if (elem && elem->object_type() == OT::EnumTypespec) {
+                    Node* base = unwrap_ts(ref1(elem, "Base_typespec"));
+                    std::vector<std::pair<int32_t, int32_t>> axes;
+                    int32_t l, r;
+                    if (!base || ts_width(ts) != s->w)
+                        unsupported(v, "packed enum storage width mismatch");
+                    else if (extract_range(base, l, r, &axes))
+                        s->packed_ranges.insert(s->packed_ranges.end(), axes.begin(), axes.end());
+                    else s->packed_ranges.emplace_back(static_cast<int32_t>(ts_width(base) - 1), 0);
+                }
+            }
             if (s->packed_ranges.size() > 1) {
                 s->left_range = static_cast<int32_t>(s->w) - 1;
                 s->right_range = 0;
