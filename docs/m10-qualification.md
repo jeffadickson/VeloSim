@@ -3676,3 +3676,19 @@ exit "$rc"
 Before exporting the C# variables in a separate prepared test_regress, run python3 -m coverage run --branch --source=velosim_results,velosim_compare velosim_contracts.py and python3 -m coverage json. CPython 3.12.3 and coverage.py 7.18.0 reported 37 passing contracts, including random malformed rows (seed 2238) and altered snapshot files. Line/branch counts were 74/90 and 40/48 for velosim_results.py and 49/64 and 24/32 for velosim_compare.py. The new snapshot test failed before implementation. Removing the VPI declarations from the manifest killed that mutant. The existing native comparison test still passes. No other frontend campaign was launched.
 
 The isolated transport check ran t_constraint_global_randMode, t_randomize_complex_associative_arrays and t_constraint_array_limit with the full Python adapter. All three passed in 9 seconds, including the expected negative diagnostic. Running the full reconciler on this partial set correctly returned 1 for 2,235 missing rows. Results do not replace any full-run row. See verification/m10/csharp-snapshot.json for the initial hashes and evidence.
+
+### C# inventory A | VSIM-M10-CS-SNAPSHOT-001
+
+The snapshot above completed on 2026-12-16 at 17:19:18 UTC. On 72a2eff and 14d6074 the unmodified simulator scenarios accepted 760 drivers, failed 1,477 and skipped t_array_pattern_enum. The driver returned 10 after 3,269 seconds. All 2,238 IDs and driver digests, ledger classifications, totals and campaign inputs reconciled. No retries. Of 998 drivers that reached simulation, 715 were accepted with the C# CLI and reader in their event sequences. Of these, 698 lacked a simulation file golden, 14 had a positive file golden and 3 exercised negative simulation. Another 42 compiled only, 2 linted and 1 checked a compile diagnostic. No semantic qualification follows from those counts. No four-state run.
+
+The prior native BH run had 1,039 accepted simulations. The intersection was 611, with 104 unique to C# and 428 unique to BH. Of those 428, 171 hit unsupported contracts, 86 failed elaboration, 79 failed generation, 82 failed simulation and 10 failed expectation or driver checks. This is a cross-backend difference. The C# rand|constr subset matched cs343full on all 165 IDs, hashes, verdicts and status vectors. It accounts for 98 of the 104 new simulated successes. Extrapolating from this subset would overstate overall compatibility.
+
+See verification/m10/csharp-inventory-a.json for the summary, input hashes, ledger fingerprints and transitions. In csharp-inventory-a.tsv, phase_status lists ordered process exit codes. An empty list means no process event. first_signal is a triage label, not an inferred language defect. It uses the adapter refusal, first VFE code, first generator diagnostic after graph statistics, or runtime symptom. BH_kind records the earlier classification. For comparison in the prepared C# test_regress with both ledgers present, run the following in Bash.
+
+```bash
+test -d "$BH/test_regress" && test -d "$CURRENT/test_regress" || exit 2
+cd "$CURRENT/test_regress" || exit 2
+python3 -B velosim_compare.py "$BH" "$CURRENT"
+```
+
+The C# adapter reports 640 unsupported contracts, including 439 generic standalone refusals from the option and input checks. Split these into specific flags, custom hosts, diagnostics and runtime obligations before considering any support. Of 164 frontend failures, 68 first report a class template, 23 an interface type and 19 an array shape. Of 379 generator failures, 65 start with hierarchical lookup and 55 with member access. Investigate resolved declaration identity and type specialization across these boundaries. The 244 simulator failures include 119 stops and 110 printed value mismatches. Inspect generated assignments and compare against independent state before assigning cause. Six native builds and 44 driver or expectation checks also failed.

@@ -1,10 +1,8 @@
 # Continue M10
 
-## Active C# inventory after QUAL-242
+## C# inventory A completed after QUAL-242
 
-The first full-inventory C# diagnostic cs2238a343 started 2026-12-16 16:24:47 UTC in Ubuntu-24.04 under /tmp/m10dev1212, using the C# campaign snapshot instructions in m10-qualification.md. Frontend 72a2eff, generator 14d6074 and pinned v5.050. This is a two-worker fresh extraction with all 2,238 driver IDs. Do not start a duplicate. After checking the directory exists, inspect start.utc, shell.pid, campaign.log and exit. The launch script start.sh owns results generation. Wait for complete.utc and reconcile.log before reading the final summary, drivers.jsonl and drivers.csv. If exit exists without completion, check the launcher stderr in pinned343/gate.stderr under the artifact root and preserve all partial results.
-
-Verify 2,238 IDs and hashes, classify each phase, separate original-driver successes from actual C# simulations, and audit passing neighbors. Keep the diagnostic adapter limits explicit. Other frontend ports remain deferred under [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).
+cs2238a343 has finished and reconciled. See verification/m10/csharp-inventory-a.{json,tsv} and the inventory section of m10-qualification.md. The baseline is 760 accepted out of 2,238, including 715 simulations. It predates subsequent focused changes. Keep original contracts and two-state diagnostic results separate from qualification credit. No other frontend campaigns. See [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.
 
 ## QUAL-242 | C# only
 
