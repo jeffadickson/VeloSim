@@ -2637,3 +2637,11 @@ TITLE: Sample small nested object domains jointly
 STATEMENT: >>>
 For the C# two-state graph path, intersect nested bounds before drawing and count each aliased storage location once. When at most 4096 tuples remain before testing strict order or sum relations, sample uniformly over legal tuples. Preserve all participating fields on failure and never report failure solely due to a rejection limit. Trace INTERVAL-057 and cpp_codegen_graph_random.inc to csharp_mixedgraph.sv, csharp_graph_oracle.cpp and verification/m10/csharp-mixedgraph.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-215
+STATUS: Draft
+TITLE: Sample feasible values in explicit solve order
+STATEMENT: >>>
+On the two-state C# path for a totally ordered unsigned bit domain of at most 16 combined bits, each feasible next field value shall have equal probability given the prior selections, regardless of the number of suffixes. Honor frozen values, reject cycles and preserve every field if no solution exists. Trace INTERVAL-058 and cpp_codegen_scalar_relations.inc to csharp_chain.sv, csharp_badchain.sv, csharp_chain_oracle.cpp and verification/m10/csharp-chain.json.
+<<<

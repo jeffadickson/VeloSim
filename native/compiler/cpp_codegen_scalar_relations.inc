@@ -1,9 +1,10 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power };
+    enum class ScalarRelation { none, bits, guarded, power, chain };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
+                if (tag->name()=="vfe.solve_chain.1") return ScalarRelation::chain;
                 if (tag->name()=="vfe.bit_predicate.1") return ScalarRelation::bits;
                 if (tag->name()=="vfe.guarded_pin.1") return ScalarRelation::guarded;
                 if (tag->name()=="vfe.bounded_power.1") return ScalarRelation::power;
@@ -118,6 +119,149 @@
                "        if (!("+fits+") || (_pinned(_sel) && _value!="+literal+")) return false;\n"+
                publish+"        "+var+"=static_cast<"+stype(target->w)+">(_value);\n"
                "        return true;\n      }\n      return false;\n";
+    }
+
+    // Give earlier solve variables the high bits of a finite rank. A
+    // prefix contributes exactly one ticket if any completion is legal.
+    // Counting completions instead would sample joint tuples, changing
+    // the marginal distribution requested by solve ... before.
+    std::string chain_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* at,const std::string& why) {
+            unsupported(at,"RAND_SOLVE_CHAIN: "+why);
+            return std::string{};
+        };
+        if (type->base || !type->arr_fields.empty() ||
+            type->fields.size()!=lst(type->node,"Variables").size())
+            return reject(call,"expected scalar class");
+        for (auto& cls:classes_)
+            if (cls.get()!=type && class_assignable(cls.get(),type)) return reject(call,"polymorphic class");
+        bool marked=false;
+        for (auto* a:lst(type->node,"Attributes"))
+            if (a->name()=="vfe.random_fields" && a->get_field_string("VpiValue")=="1") marked=true;
+        if (!marked) return reject(call,"missing field metadata");
+        unsigned width=0;
+        std::map<Sig*,std::set<Sig*>> predecessors;
+        for (auto* f:type->fields) {
+            if (!f->node || f->node->object_type()!=OT::BitVar || f->sgn || !f->w || f->vkind ||
+                f->static_prop || f->node->get_field_int("VpiRandType")!=2 ||
+                !f->node->get_field_bool("VpiIsRandomized") || f->node->get_field_bool("VpiConstantVariable") ||
+                f->w>16-width || enum_type(f)) return reject(call,"expected at most 16 unsigned rand bit positions");
+            predecessors[f];
+            width+=f->w;
+        }
+        std::vector<Node*> terms;
+        bool ordered=false;
+        for (auto* block:lst(type->node,"Constraints")) {
+            auto tags=lst(block,"Attributes");
+            if (tags.size()!=1 || tags[0]->name()!="vfe.solve_chain.1" ||
+                !block->get_field_bool("VpiIsConstraintEnabled") || lst(block,"Constraint_items").empty())
+                return reject(block,"invalid companion block");
+            for (auto* term:lst(block,"Constraint_items")) {
+                if (!term) return reject(block,"missing term");
+                if (term->object_type()!=OT::ConstraintOrdering) { terms.push_back(term); continue; }
+                auto a=lst(term,"Solve_befores"),b=lst(term,"Solve_afters");
+                if (a.size()!=1 || b.size()!=1) return reject(term,"expected single scalar edge");
+                auto* x=relation_field(type,a[0],true);
+                auto* y=relation_field(type,b[0],true);
+                if (!predecessors.contains(x) || !predecessors.contains(y) || x==y)
+                    return reject(term,"invalid ordering reference");
+                predecessors[y].insert(x);
+                ordered=true;
+            }
+        }
+        if (!ordered) return reject(call,"missing solve edge");
+        std::map<Sig*,std::string> slices;
+        std::string stages,commit,filter="true";
+        unsigned shift=width;
+        while (!predecessors.empty()) {
+            Sig* next=nullptr;
+            for (auto& [field,prior]:predecessors) if (prior.empty()) {
+                if (next) return reject(call,"partial order needs joint stages");
+                next=field;
+            }
+            if (!next) return reject(call,"cyclic solve order");
+            predecessors.erase(next);
+            for (auto& entry:predecessors) entry.second.erase(next);
+            shift-=next->w;
+            const auto slice="((_rank >> "+std::to_string(shift)+") & "+lit(maskv(next->w))+")";
+            slices[next]=slice;
+            stages+=(stages.empty() ? "" : ",")+std::to_string(1u<<shift)+"u";
+            filter+=" && (_rand_enabled_"+next->cpp+" || "+next->cpp+"=="+slice+")";
+            commit+="      "+next->cpp+"=static_cast<"+stype(next->w)+">("+slice+");\n";
+        }
+        // Compare only nonnegative integral constants and unsigned bit
+        // fields. The grammar deliberately excludes arithmetic and calls.
+        unsigned budget=256;
+        std::function<std::string(Node*,unsigned)> emit=[&](Node* n,unsigned depth)->std::string {
+            if (!n || depth>32 || !budget) return {};
+            --budget;
+            if (auto* f=relation_field(type,n,true)) {
+                auto it=slices.find(f);
+                return it==slices.end() ? std::string{} : it->second;
+            }
+            if (n->object_type()==OT::Constant) {
+                auto k=parse_const(n);
+                if (!k.ok || !k.w || k.w>32 || k.fill || (!k.b4.empty() && k.b4[0]) ||
+                    (k.sgn && (k.v() & (1ULL<<(k.w-1))))) return {};
+                return lit(k.v());
+            }
+            if (n->object_type()==OT::ConstrIf || n->object_type()==OT::ConstrIfElse) {
+                auto yes=lst(n,"Constraint_exprs"),no=lst(n,"Else_constraint_exprs");
+                if (yes.size()!=1 || no.size()!=(n->object_type()==OT::ConstrIf ? 0u : 1u)) return {};
+                auto test=emit(ref1(n,"Condition"),depth+1);
+                auto a=emit(yes[0],depth+1),b=no.empty() ? "true" : emit(no[0],depth+1);
+                if (test.empty() || a.empty() || b.empty()) return {};
+                return "("+test+" ? "+a+" : "+b+")";
+            }
+            if (n->object_type()!=OT::Operation) return {};
+            auto pair=lst(n,"Operands");
+            if (pair.size()!=2 || !pair[1]) return {};
+            auto a=emit(pair[0],depth+1);
+            if (a.empty()) return {};
+            auto op=n->get_field_int("VpiOpType");
+            if (op==V::VpiInsideOp && pair[1]->object_type()==OT::Range) {
+                auto l=emit(ref1(pair[1],"Left_expr"),depth+1);
+                auto h=emit(ref1(pair[1],"Right_expr"),depth+1);
+                if (l.empty() || h.empty() || !relation_field(type,pair[0],true)) return {};
+                return "("+a+">="+l+" && "+a+"<="+h+")";
+            }
+            auto b=emit(pair[1],depth+1);
+            if (b.empty()) return {};
+            std::string sign;
+            switch (op) {
+                case V::VpiEqOp: sign="=="; break;
+                case V::VpiLtOp: sign="<"; break;
+                case V::VpiLeOp: sign="<="; break;
+                case V::VpiGtOp: sign=">"; break;
+                case V::VpiGeOp: sign=">="; break;
+                case V::VpiLogAndOp: sign="&&"; break;
+                case V::VpiLogOrOp: sign="||"; break;
+                default: return {};
+            }
+            return "("+a+sign+b+")";
+        };
+        for (auto* term:terms) {
+            auto pred=emit(term,0);
+            if (pred.empty()) return reject(term,"invalid unsigned predicate or expression limit");
+            filter+=" && ("+pred+")";
+        }
+        // Each remaining suffix forms a contiguous block. Skip it after
+        // the first witness, then draw the next variable conditionally.
+        return "      const auto _legal=[&](unsigned _rank){ return "+filter+"; };\n"
+               "      unsigned _rank=0, _span="+std::to_string(1u<<width)+"u;\n"
+               "      for (unsigned _step:{"+stages+"}) {\n"
+               "        unsigned _pick=0,_count=0;\n"
+               "        for (unsigned _base=_rank;_base<_rank+_span;_base+=_step) {\n"
+               "          for (unsigned _i=_base;_i<_base+_step;++_i) if (_legal(_i)) {\n"
+               "            if (std::uniform_int_distribution<unsigned>(1,++_count)(_rng)==1) _pick=_base;\n"
+               "            break;\n"
+               "          }\n"
+               "        }\n"
+               "        if (!_count) return false;\n"
+               "        _rank=_pick; _span=_step;\n"
+               "      }\n"
+               "      if (!_legal(_rank)) return false;\n"+commit+
+               "      return true;\n";
     }
 
     // A bounded integer exponent has exactly one output for each input.
