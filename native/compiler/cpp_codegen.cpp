@@ -712,7 +712,7 @@ protected:
     // type from the leaf out so a queue of arrays is distinct from an
     // array of queues, including when the outer container is empty.
     std::string sequence_type(const Arr* a, size_t first) const {
-        std::string type = stype(a->ew);
+        std::string type = a->elem_is_str ? "std::string" : stype(a->ew);
         for (size_t i = a->axes.size(); i > first; --i) {
             const auto& axis = a->axes[i - 1];
             if (axis.kind == V::VpiStaticArray)
@@ -722,8 +722,24 @@ protected:
         return type;
     }
 
+    // Fixed arrays use low-index-first storage. Sequence rows always store
+    // declaration order. Reverse the detached value only at that boundary.
+    bool compatible_fixed_row(const Arr* rows,const Arr* flat) const {
+        return rows->axes.size()==2 && rows->axes[1].kind==V::VpiStaticArray &&
+            !flat->akind && flat->axes.empty() && flat->fixed_axes.empty() &&
+            flat->depth>0 && uint64_t(flat->depth)==rows->axes[1].count &&
+            !flat->elem_cls && !flat->elem_is_real && rows->elem_is_str==flat->elem_is_str &&
+            rows->ew==flat->ew && rows->esgn==flat->esgn;
+    }
+
+    std::string fixed_row_order(const Arr* flat,std::string value) const {
+        if (flat->left<=flat->right) return value;
+        return "[&](){ auto _copy="+value+"; std::reverse(_copy.begin(),_copy.end()); return _copy; }()";
+    }
+
     std::string sequence_value(Arr* a, Node* n, size_t level) {
         if (level == a->axes.size()) {
+            if (a->elem_is_str) return gen_str_expr(n);
             const SW sw = self(n);
             const auto width = std::max(a->ew, sw.w);
             return "static_cast<" + stype(a->ew) + ">(" +
@@ -733,8 +749,12 @@ protected:
         // container copy only for identical element and axis layouts.
         if (n && n->object_type()==OT::RefObj) {
             if (auto* src=resolve_arr_expr(n)) {
+                if (level==1 && compatible_fixed_row(a,src)) {
+                    if (cur_rw_) cur_rw_->reads.insert(src->id);
+                    return fixed_row_order(src,arr_expr_cpp(n));
+                }
                 bool matches=src->ew==a->ew && src->esgn==a->esgn && !src->elem_cls &&
-                    !src->elem_is_str && !src->elem_is_real && !src->queue_limit &&
+                    src->elem_is_str==a->elem_is_str && !src->elem_is_real && !src->queue_limit &&
                     (src->akind==1 || src->akind==2);
                 if (src->axes.empty()) {
                     matches=matches && level+1==a->axes.size() &&
@@ -1074,10 +1094,13 @@ protected:
                     if (children.size() != 1) { unsupported(leaf, "nested element type"); return; }
                     leaf = children[0];
                 }
-                if (leaf->get_field_int("VpiSize") <= 0 || leaf->get_field_int("VpiSize") > 64 ||
-                    leaf->object_type() == OT::StringVar || leaf->object_type() == OT::ClassVar ||
-                    leaf->object_type() == OT::RealVar) {
-                    unsupported(leaf, "nested sequence requires integral elements through 64 bits"); return;
+                const bool fixed_queue = !member && atype==V::VpiQueueArray &&
+                    a->axes.size()==2 && a->axes[1].kind==V::VpiStaticArray;
+                const auto width=leaf->get_field_int("VpiSize");
+                if (leaf->object_type()==OT::StringVar ? !fixed_queue :
+                    (width<=0 || width>(fixed_queue ? kMaxWidth : 64) ||
+                     leaf->object_type()==OT::ClassVar || leaf->object_type()==OT::RealVar)) {
+                    unsupported(leaf, "unsupported nested sequence leaf type or width"); return;
                 }
             }
             int64_t ew = leaf->get_field_int("VpiSize");
@@ -1090,7 +1113,7 @@ protected:
             if (elems[0]->object_type() == OT::ClassVar) {
                 a->elem_cls = resolve_class_of_var(elems[0]);
                 any_oop_ = true;
-            } else if (elems[0]->object_type() == OT::StringVar) {
+            } else if (leaf->object_type() == OT::StringVar) {
                 a->elem_is_str = true;
                 any_container_ = true;
             }
@@ -4404,7 +4427,8 @@ protected:
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
-                return b.arr && b.arr->elem_is_str;
+                if (auto* rows=sequence_row(b.expr)) return rows->elem_is_str;
+                return b.arr && b.arr->axes.empty() && b.arr->elem_is_str;
             }
             case OT::HierPath: {
                 ClsAccess ca = resolve_cls_hier(n);
@@ -4724,7 +4748,11 @@ protected:
         if (n->object_type() == OT::BitSelect) {
             Ref b = base_of(n);
             Node* idx = ref1(n, "VpiIndex");
-            if (b.arr && b.arr->elem_is_str) {
+            if (auto* rows=sequence_row(b.expr); rows && rows->elem_is_str) {
+                const auto access=bind_row(rows,b.expr);
+                return "vsim_seq_rd(vsim_seq_rd("+access.storage+", "+access.index+"), "+row_offset(rows,idx)+")";
+            }
+            if (b.arr && b.arr->axes.empty() && b.arr->elem_is_str) {
                 std::string k = array_key(b.arr, idx);
                 if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")";
                 if (b.arr->akind == 3) return "vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")";
@@ -5365,6 +5393,10 @@ protected:
                 }
                 if (auto* a = sequence_row(b.expr)) {
                     const auto access = bind_row(a,b.expr);
+                    if (a->elem_is_str || a->ew>64) {
+                        auto text="vsim_seq_rd(vsim_seq_rd("+access.storage+", "+access.index+"), "+row_offset(a,idx)+")";
+                        return a->elem_is_str ? "vsim_rt::sv_str_to_u64("+text+")" : text;
+                    }
                     return "[&]() -> uint64_t { auto* _row="+access.pointer(false)+
                         "; const auto _j="+row_offset(a,idx)+"; return _row ? vsim_seq_rd(*_row,_j) : 0; }()";
                 }
@@ -6704,6 +6736,18 @@ protected:
                     return;
                 }
             } else {
+                if (auto* rows=sequence_row(rhs); rows && rows->axes[1].kind==V::VpiStaticArray) {
+                    if (!blocking || rows->akind!=2 || !compatible_fixed_row(rows,la))
+                        unsupported(rhs,"incompatible fixed row assignment");
+                    else {
+                        auto access=bind_row(rows,rhs);
+                        if (cur_rw_) cur_rw_->writes.insert(la->id);
+                        auto value="vsim_seq_rd("+access.storage+", "+access.index+")";
+                        o+=I+ac+" = "+fixed_row_order(la,value)+";\n";
+                    }
+                    cur_scope_=save;
+                    return;
+                }
                 if (emit_array_call(la, rhs, ac, o, I)) {
                     cur_scope_ = save;
                     return;
@@ -6821,7 +6865,7 @@ protected:
                 cur_scope_ = rscope;
                 const SW rs = self(rhs);
                 const auto width = std::max(a->ew,rs.w);
-                const auto val = fit(gen(rhs,width,rs.s),width,false,a->ew);
+                const auto val = a->elem_is_str ? gen_str_expr(rhs) : fit(gen(rhs,width,rs.s),width,false,a->ew);
                 if (a->akind==3) {
                     o+=I+"{ const auto _value="+val+"; const auto _key="+access.index+"; const auto _slot="+inner+
                         "; if (uint64_t(_slot)<"+lit(a->axes[1].count)+") { "+record_siblings(a,lhs)+
@@ -9812,13 +9856,17 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
   }
 )CPP";
             // Validate both indices before appending to either queue.
-            o += R"CPP(  template<bool OuterQueue, bool InnerQueue, class C>
-  static void vsim_row_wr(C& c, int64_t i, int64_t j, uint64_t value) {
+            o += R"CPP(  template<bool OuterQueue, bool InnerQueue, class C, class Value>
+  static void vsim_row_wr(C& c, int64_t i, int64_t j, Value value) {
     if (i<0 || j<0 || uint64_t(i)>c.size()) return;
     if (uint64_t(i)==c.size()) {
       if constexpr (!OuterQueue) return;
       else {
-        if (!InnerQueue || j!=0) return;
+        using Row=typename C::value_type;
+        if constexpr (InnerQueue) { if (j!=0) return; }
+        else if constexpr (requires { std::tuple_size<Row>::value; }) {
+          if (uint64_t(j)>=std::tuple_size<Row>::value) return;
+        } else return; // Empty dynamic rows have no valid slot.
         c.emplace_back();
       }
     }

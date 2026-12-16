@@ -3133,3 +3133,11 @@ TITLE: Array values in constant function calls
 STATEMENT: >>>
 Fixed and dynamic array formals shall produce distinct prefix sums from a descending actual. Compare with independent elaboration values. Trace tests/native/csharp_arrayfold.sv and verification/m10/csharp-array-fold.json. See VFE-M10-INTERVAL-115.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-276
+STATUS: Draft
+TITLE: Queue values with fixed unpacked rows
+STATEMENT: >>>
+Preserve positional order and value copies across fixed arrays and queue rows including string and wide integral elements. Check both indices before queue growth. Trace cpp_codegen.cpp to tests/native/csharp_fixedrows.sv and verification/m10/csharp-fixed-rows.json. See VFE-M10-INTERVAL-116.
+<<<

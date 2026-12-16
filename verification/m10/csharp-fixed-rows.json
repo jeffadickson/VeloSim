@@ -1,0 +1,427 @@
+{
+  "frontend": "867825cff4f64606161a7c16d158027254752603",
+  "requirement": "VSIM-M10-QUAL-276",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "1418fe4a6bae3b0a96d5b0be81763a0d30822a4c41c60d8e2c152a5c493cc74e",
+  "eligible": 2238,
+  "run": "cs378fixed",
+  "selected": 17,
+  "accepted": 15,
+  "failed": 2,
+  "acceptedSimulations": 15,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 15  Failed 2  Time 1:10",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_assoc",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      17.429,
+      true
+    ],
+    [
+      "t_assoc2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.54,
+      true
+    ],
+    [
+      "t_assoc_compare",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.863,
+      true
+    ],
+    [
+      "t_assoc_enum",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.666,
+      true
+    ],
+    [
+      "t_assoc_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      30.099,
+      true
+    ],
+    [
+      "t_assoc_wildcard",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.448,
+      true
+    ],
+    [
+      "t_assoc_wildcard_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      16.266,
+      true
+    ],
+    [
+      "t_dynarray_concat",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.208,
+      true
+    ],
+    [
+      "t_dynarray_multid",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      15.796,
+      true
+    ],
+    [
+      "t_dynarray_unpacked",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.439,
+      true
+    ],
+    [
+      "t_foreach_array",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.063,
+      true
+    ],
+    [
+      "t_queue",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      16.612,
+      true
+    ],
+    [
+      "t_queue_arg",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        4
+      ],
+      0.603,
+      false
+    ],
+    [
+      "t_queue_array",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.14,
+      true
+    ],
+    [
+      "t_queue_assignment",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.773,
+      true
+    ],
+    [
+      "t_queue_struct",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        4
+      ],
+      0.781,
+      false
+    ],
+    [
+      "t_queue_unpacked",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.952,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_queue_unpacked",
+      "observed",
+      true,
+      8,
+      0,
+      "4b43b7894205f9798bba01ea70fe4e61740bba047e7338102fa57dc2cd96fb9d"
+    ],
+    [
+      "t_queue",
+      "observed",
+      true,
+      101,
+      0,
+      "e0d36066ffe60d494df7cc5ecac45f432ab0b74d0242a5cfb32de98b389d3031"
+    ],
+    [
+      "t_queue_array",
+      "observed",
+      true,
+      9,
+      0,
+      "f9e1ab1a71768a7654da75563406a0f5276e3d5d6b0797e615b9d26e644ee7a7"
+    ],
+    [
+      "t_queue_assignment",
+      "observed",
+      true,
+      1,
+      0,
+      "f6266d37e2eddca3c114bba16e953e8ddbd6c4e8fb448a9797974a36481623cd"
+    ],
+    [
+      "t_foreach_array",
+      "observed",
+      true,
+      10,
+      0,
+      "51d4741826d7c26b23d8dd3ef4b7ba94473970789c138dfe21b0f01e99d7d29e"
+    ],
+    [
+      "t_dynarray_multid",
+      "observed",
+      true,
+      103,
+      0,
+      "8bea06e3bef60d0b223d676b914e67eb0603a53b36be081957eaba502ee25d45"
+    ],
+    [
+      "t_dynarray_concat",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "91e7b0a69027af81cc3a58b1b35d0368f6e24352b4338d01a484db6038adc237"
+    ],
+    [
+      "t_dynarray_unpacked",
+      "observed",
+      true,
+      6,
+      0,
+      "0a59e103c35f17655e46fdb2834111d76b13d6baecef0b4e934360eed6709642"
+    ],
+    [
+      "t_assoc",
+      "observed",
+      true,
+      61,
+      0,
+      "5d780ead5e44fe186702792e44c5e356bc1478f502cbe815a405301478117a71"
+    ],
+    [
+      "t_assoc2",
+      "observed",
+      true,
+      2,
+      0,
+      "a6fa87ad44e1ffbf7ccf01567d4ceabb0f80573675d977a38a03b03de7623ed9"
+    ],
+    [
+      "t_assoc_compare",
+      "observed",
+      true,
+      20,
+      0,
+      "d784ba04e34f0fe4b3e951d82a70e4810ac87ef8710b37e2f00118f6bd7f761c"
+    ],
+    [
+      "t_assoc_method",
+      "observed",
+      true,
+      101,
+      0,
+      "ce515401c421af22572680a8c1dbcfbb3f1fed3aee9f37ff6a2b6104bfa60514"
+    ],
+    [
+      "t_assoc_enum",
+      "observed",
+      true,
+      2,
+      0,
+      "01c5f81a99b6bd12e0253adb04465c6873d735cf3742c1937c6634919944ce5f"
+    ],
+    [
+      "t_assoc_wildcard",
+      "observed",
+      true,
+      12,
+      0,
+      "b60e9a67a0e1d6302e9e2cec39582daada8d1ee7fb2ac4967f08a030efa1d859"
+    ],
+    [
+      "t_assoc_wildcard_method",
+      "observed",
+      true,
+      48,
+      0,
+      "1329b8b732d781b8ded03d66aaf4d4c68f43b5c4e7ca060130a8bae7edb9cf33"
+    ]
+  ],
+  "identified": 484,
+  "notObserved": 0,
+  "predecessor": "883c868c881576d013a93a51fd4ec532745332a6",
+  "scope": "Reader built from working sources in the commit introducing this file. The linter-only t_assoc_default_func was also named on the command line. Upstream selected only 17 simulator drivers. Wrapper returned 1 after driver exit 10 while checking that absent directory. Reconciled original outputs directly, no rerun.",
+  "checks": {
+    "units": 225,
+    "properties": 100,
+    "seed": "PCG(1,447001)",
+    "iterations": 256,
+    "mutant": "65IQLWBxv7a1",
+    "lineBranchPercent": {
+      "Vfe": [
+        57.56,
+        44.42
+      ],
+      "cpp_codegen": [
+        24.59,
+        13.65
+      ],
+      "generated": [
+        57.95,
+        44.34
+      ]
+    },
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "probes": "fixedrows arrayfold rowvalues aliasrows liverows rowstate wildstate rowsize",
+    "rowOracle": {
+      "feasible": 5040,
+      "infeasible": 12880
+    }
+  },
+  "supplemental": {
+    "revision": "QUAL-275",
+    "hostExit": [
+      3,
+      3
+    ],
+    "fields": "draw outer row1 i st x y",
+    "t_randomize_method_types_unsup": [
+      [
+        1,
+        10,
+        6,
+        -1225835904,
+        0,
+        -2129771274,
+        -2090255482
+      ],
+      [
+        1,
+        3,
+        7,
+        -999788347,
+        0,
+        -1668564055,
+        -1609127757
+      ]
+    ],
+    "t_randomize_null_unsup": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "driverCredit": false
+  }
+}
