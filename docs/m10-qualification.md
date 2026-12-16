@@ -3457,3 +3457,11 @@ Use QUAL-168 and QUAL-177/178 with INTERVAL-072 CLI. The pinned reference in V3R
 The new contract test failed before the adapter change. All 35 passed after it with coverage.py counts of 224/242 lines and 124/132 branches on velosim_backend.py. csharp_limits.cmake checks an unrestricted cached graph, an exact limit, three malformed limits and an ordinary sum. INTERVAL-072 records the generated property campaign, mutation and managed coverage.
 
 compiler_csharp_packed passed 1/1 in 528.1 s. cs331full observed the expected fatal diagnostic and a matching normalized log. Hashes in verification/m10/csharp-reduction-limit.json.
+
+## QUAL-231 | Independent packed sets and nonzero wide fields
+
+Use QUAL-168 and QUAL-177/178 with INTERVAL-073 CLI. The old reader refused the new graph at constraint A. Resolve enum label identity against its actual typespec and use interval intersection for positive finite alternatives. Above 62 bits the scalar path only accepts supports with a finite low upper bound. Above 64 bits use a separate nonzero draw for independent unsigned vectors. Fill each limb, normalize the top word and retry only zero. Frozen fields must satisfy the same predicate.
+
+All 25 calls in the original source succeeded in the preview. csharp_packedset.sv checks 512 draws at 358001 for coverage of all 131 bit positions in both states, sparse enum and union support, packed reduction, frozen conflict and rollback. Limiting draws to one limb stopped at line 45. The original probe passed ASan and UBSan with clang++-19 -O3 -fvectorize -fslp-vectorize -fsanitize=address,undefined -fno-sanitize-recover=all. csharp_badpackedset.sv rejects a wider inequality at 27:9 with RAND_DOMAIN and no header. LLVM 19.1.1 generator coverage on 150 nonempty cs330full graphs and three extra inputs measured 58.70/43.71 percent line/branch on cpp_codegen.cpp, 93.26/67.76 on cpp_codegen_random.inc and 97.72/65.92 on cpp_codegen_sequence_random.inc. Model branch coverage unmeasured.
+
+compiler_csharp_packed passed 1/1 in 513.05 s. Separate instrumented replay reached 5/5 guards 25 times each with matching output.

@@ -2765,3 +2765,11 @@ TITLE: Distinguish a matched reduction warning from a simulation pass
 STATEMENT: >>>
 Forward an explicit reduction limit for a supported negative C# compilation contract. Require upstream golden comparison, diagnostic identification, normal exit one and no new graph or executable. Record the diagnostic separately from lint and simulation results. Trace INTERVAL-072, velosim_backend.py, test_reduction_contract, csharp_limits.cmake and verification/m10/csharp-reduction-limit.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-231
+STATUS: Draft
+TITLE: Qualify packed finite supports and unsigned wide nonzero fields
+STATEMENT: >>>
+Validate declaring property and enum identity before sampling finite sets. Keep sparse support and positive bounds exact. For supported unsigned fields beyond 64 bits sample each limb and clear padding before testing nonzero. Validate frozen values, preserve prior fields on failure and reject unsupported wide inequalities. Trace INTERVAL-073 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_packedset.sv, csharp_badpackedset.sv and verification/m10/csharp-packed-sets.json.
+<<<

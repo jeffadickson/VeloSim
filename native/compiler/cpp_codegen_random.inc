@@ -694,6 +694,64 @@
 
 #include "cpp_codegen_alignment.inc"
 
+    // The C# producer retains the declaring field and the exact enum
+    // constant identities. Restrict wide fields to finite low supports
+    // or a nonzero predicate whose sampler can retain every high bit.
+    static bool packed_set(Node* block,Cls* scope,Cls* dynamic,Domains& d) {
+        const auto items=lst(block,"Constraint_items");
+        if (!block->get_field_bool("VpiIsConstraintEnabled") || items.empty()) return false;
+        for (auto* op:items) {
+            if (!op || op->object_type()!=OT::Operation) return false;
+            const auto parts=lst(op,"Operands");
+            if (parts.size()<2 || !parts[0] || parts[0]->object_type()!=OT::RefObj) return false;
+            auto* f=scope->find_field(parts[0]->name());
+            if (!f || f!=dynamic->find_field(parts[0]->name()) || !f->node ||
+                f->node!=ref1(parts[0],"Actual_group") || f->sgn || f->vkind || f->static_prop ||
+                !f->w || f->node->get_field_int("VpiRandType")!=2) return false;
+            auto* spec=enum_type(f);
+            if (!spec && f->node->object_type()!=OT::BitVar && f->node->object_type()!=OT::LogicVar) return false;
+            const auto kind=op->get_field_int("VpiOpType");
+            RandSet values;
+            for (size_t i=1;i<parts.size();++i) {
+                auto* atom=parts[i];
+                if (!atom) return false;
+                if (spec) {
+                    auto* label=ref1(atom,"Actual_group");
+                    const auto labels=lst(spec,"Enum_consts");
+                    if (atom->object_type()!=OT::RefObj || !label || label->name()!=atom->name() ||
+                        std::find(labels.begin(),labels.end(),label)==labels.end()) return false;
+                    auto value=enum_number(label,f);
+                    if (!value) return false;
+                    values.emplace_back(*value,*value);
+                } else {
+                    if (atom->object_type()!=OT::Constant || atom->get_field_int("VpiSize")!=32) return false;
+                    auto text=atom->get_field_string("VpiValue");
+                    if (!text.starts_with("UINT:")) return false;
+                    uint32_t value=0;
+                    auto end=text.data()+text.size();
+                    auto parsed=std::from_chars(text.data()+5,end,value);
+                    if (parsed.ec!=std::errc{} || parsed.ptr!=end || value>INT32_MAX) return false;
+                    values.emplace_back(value,value);
+                }
+            }
+            if (kind!=V::VpiInsideOp && (spec || values.size()!=1 ||
+                (kind!=V::VpiLtOp && kind!=V::VpiGtOp && kind!=V::VpiEqOp))) return false;
+            const auto bound=values.front().first;
+            if (f->w>64) {
+                if (kind!=V::VpiGtOp || bound!=0 || scope!=dynamic || scope->base) return false;
+                d.wide_nonzero.insert(f);
+                continue;
+            }
+            // For equality, membership and upper bounds on wider fields
+            // every feasible result still fits a nonnegative int32.
+            if (kind==V::VpiGtOp && f->w>62) return false;
+            auto& dest=d.scalars.try_emplace(f,integral_domain(std::min<unsigned>(62,f->w),false)).first->second;
+            if (kind==V::VpiInsideOp) dest.memberships.push_back(std::move(values));
+            else if (!restrict_interval(dest,op,bound)) return false;
+        }
+        return true;
+    }
+
     // Bind a fixed-grid constraint to the exact class array and loop
     // declarations. A predecessor edge is meaningful only on its own axis.
     static bool grid_block(Node* block,Cls* scope,Cls* dynamic,Domains& d) {
@@ -799,6 +857,8 @@
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.packed_set.1")
+            return packed_set(block,scope,dynamic,domains);
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.grid.1")
             return grid_block(block,scope,dynamic,domains);
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.equality_choice.1")
@@ -1653,6 +1713,24 @@
             }) || std::any_of(domains.order_bounds.begin(),domains.order_bounds.end(),
                               [f](const auto& bound){return bound.field==f;})) continue;
             const auto temp = "_next_" + f->cpp;
+            if (f->w>64) {
+                // Generate every limb independently and clear padding before
+                // testing nonzero. An inactive rule allows zero. A frozen
+                // value still participates in the final check, without a draw.
+                const bool nonzero=domains.wide_nonzero.contains(f);
+                if (domains.scalars.contains(f) || domains.unsigned_terms.contains(f)) {
+                    unsupported(domains.invocation,"RAND_WIDE: incompatible scalar predicate");
+                    return {};
+                }
+                sample+="      auto "+temp+"="+f->cpp+";\n"
+                        "      if ("+enabled+") do {\n"
+                        "        for (unsigned _j=0;_j<decltype("+temp+")::Words;++_j) "+temp+".w[_j]=_rng();\n"
+                        "        "+temp+".norm();\n"
+                        "      } while ("+(nonzero ? "!"+temp+".any()" : "false")+");\n";
+                if (nonzero) verify+="      if (!"+temp+".any()) return false;\n";
+                commit+="      if ("+enabled+") "+f->cpp+"="+temp+";\n";
+                continue;
+            }
             bool coupled=false;
             for (const auto& [a,seq]:domains.arrays) {
                 if (seq.floor_field!=f) continue;
@@ -2202,7 +2280,14 @@
                 unsupported(call,"RAND_CYCLE_DOMAIN: expected independent scalar intervals");
                 return false;
             }
-            if (has_child || domains.ordered || domains.address || domains.handles || domains.distributed || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            if (!domains.wide_nonzero.empty() && (has_child || c->base || has_cycles(c) ||
+                domains.ordered || domains.address || domains.distributed || domains.handles ||
+                !domains.arrays.empty() || !domains.wide.empty() || !domains.order.empty())) {
+                unsupported(call,"RAND_WIDE: expected independent unsigned fields");
+                return false;
+            }
+            if (has_child || domains.ordered || domains.address || domains.handles || domains.distributed ||
+                !domains.wide_nonzero.empty() || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
                 for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
                     if (f != c->find_field(f->sv_name)) {
                         unsupported(call, "shadowed fields in constrained class");
@@ -2228,7 +2313,9 @@
                     t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
                     t == OT::EnumVar;
                 if ((kind != 2 && kind != 3) || !integral || field == c->field_map.end() || field->second->node != v ||
-                    (field->second->static_prop && kind!=2) || field->second->w > 64 || !v->get_field_bool("VpiIsRandomized")) {
+                    (field->second->static_prop && kind!=2) || !v->get_field_bool("VpiIsRandomized") ||
+                    (field->second->w>64 && (!random_domains_.contains(c) ||
+                     !random_domains_.at(c).wide_nonzero.contains(field->second)))) {
                     unsupported(call, "object randomization needs rand or nonstatic randc integral fields up to 64 bits: " + v->name());
                     return false;
                 }
