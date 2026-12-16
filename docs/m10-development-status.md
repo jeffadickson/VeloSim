@@ -1355,3 +1355,7 @@ ee211a7 and 2337d77. Fresh cs321full 136/165 in 447 s, 29 failures, 2 gains, zer
 ### QUAL-221 | Fixed array recurrences and interface class construction
 
 37209d4 and 6a40f4f. Fresh cs322full 138/165 in 431 s, 27 failures, 2 gains, zero losses. See verification/m10/csharp-previous.json. Of those, 135 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.
+
+### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
+
+6abd662 and d08b6a1. Fresh cs323full 140/165 in 454 s, 25 failures, 2 gains, zero losses. See verification/m10/csharp-reductions.json. Of those, 137 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 55/55 guards.

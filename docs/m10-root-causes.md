@@ -1403,3 +1403,7 @@ A hard condition on a child bit and outer soft preferences were outside the sign
 ### QUAL-221 | Fixed array recurrences and interface class construction
 
 An unguarded predecessor selection was not representable and fixed child arrays were rejected before interval validation. Interface contracts were dropped and a scoped constructor expression lost the explicit base arguments.
+
+### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
+
+A required parameter could not defer layout. The simulator materialized every cyclic domain and had no solver for one-bit reductions. A descending foreach compared a wrapped unsigned index against zero, making the exit unreachable.

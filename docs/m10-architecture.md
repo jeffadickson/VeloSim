@@ -1359,3 +1359,7 @@ Order contributing declarations in postorder. Enumerate feasible Boolean assignm
 ### QUAL-221 | Fixed array recurrences and interface class construction
 
 Keep unguarded equalities as paired selectors. Each finite chain crosses the low bound and thus fixes its two-state members to the type default. Reuse the interval solver for intersections and rollback. Share formal resolution for prototypes and definitions. Carry interface links and explicit base constructor calls into existing checked dispatch.
+
+### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
+
+Specialize the value parameter before resolving method and field types. Use a 32-bit one-past sentinel for fixed foreach bounds. Key a bijection of the full unsigned domain once per large cycle. Stage a packed source with all its outputs and resolve frozen fields through a joint population count test.

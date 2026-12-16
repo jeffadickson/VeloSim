@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-222 | C# only
+
+Pair 6abd662 and d08b6a1. Fresh cs323full 140/165 in 454 s, 25 failures, 2 gains, zero losses. See verification/m10/csharp-reductions.json. Of those, 137 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 55/55 guards. Follow QUAL-168, QUAL-177/178 and QUAL-222. Next Qualify object draws and field modes across empty virtual bases and dynamic descendants. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-221 | C# only
 
 Pair 37209d4 and 6a40f4f. Fresh cs322full 138/165 in 431 s, 27 failures, 2 gains, zero losses. See verification/m10/csharp-previous.json. Of those, 135 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards. Follow QUAL-168, QUAL-177/178 and QUAL-221. Next Qualify required class value parameters, method-local dimensions and large cyclic domains. Full 2,238 gate outstanding. No other frontend campaigns.

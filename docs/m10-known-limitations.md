@@ -966,3 +966,7 @@ Up to 12 bit fields across paths, 64 total leaves, random unsigned int ranges an
 ### QUAL-221 | Fixed array recurrences and interface class construction
 
 Fixed one-dimensional int or bit elements through 32 bits and positive constant strides only. No guarded recurrence, four-state or unconstrained invalid index generalization. Interface parents use simple names and methods use pure virtual signatures. No new support for parameterized contracts.
+
+### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
+
+One decimal int or implicit class parameter. Full unsigned bit cycles from 17 through 32 bits use a family of keyed permutations, without a claim that every order is equally likely. Only the 17-bit path was exhausted twice. Restricted cycles over 65536 values remain unsupported. Reduction equalities require a single unsigned bit source, distinct one-bit destinations and no other fields. No four-state result.
