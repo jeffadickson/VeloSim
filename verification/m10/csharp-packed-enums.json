@@ -1,0 +1,106 @@
+{
+  "frontend": "38b3b541582e6844d1ab0b26becce84bd6b88bae",
+  "velosim": "6ac33f62f32c0516e0bd93037b22c6aabc1c554d",
+  "requirement": "VSIM-M10-QUAL-266",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "f7584b02341aca61a794b896c1f7f51fd7f4dab81f04646426280d5918dbdcb2",
+  "eligible": 2238,
+  "run": "cs368lanes",
+  "selected": 9,
+  "accepted": 5,
+  "failed": 4,
+  "acceptedSimulations": 5,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted",
+    "simulationAttempted"
+  ],
+  "cases": [
+    ["t_array_packed_endian","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,4],0.437,false,false],
+    ["t_array_packed_sign","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,1],5.115,false,true],
+    ["t_array_packed_sysfunct","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,1],5.661,false,true],
+    ["t_array_packed_write_read","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,1],6.067,false,true],
+    ["t_assoc_enum","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",[0,0,0,0],7.212,true,true],
+    ["t_enum","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],6.448,true,true],
+    ["t_enum_base","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",[0,0,0,0],6.409,true,true],
+    ["t_enum_size","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],5.123,true,true],
+    ["t_enum_value_assign","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],5.166,true,true]
+  ],
+  "replays": [
+    {
+      "id": "t_assoc_enum",
+      "header": "ce1a434a71f5fa27b95b2e74727cb096ab186506fc72fcd3a5be6c69b08e0872",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_enum",
+      "header": "905a60342bb16088574fe179712e49adda6e198c9b4b70b8e91a31a7ba21eee0",
+      "status": "observed",
+      "output_match": true,
+      "identified": 33,
+      "notObserved": 0
+    },
+    {
+      "id": "t_enum_base",
+      "header": "d61cc8567ac100fb98860b99471e4e2c3d3f98ae48831cb5b21ff62b3b519178",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_enum_size",
+      "header": "216aefbdf8e37c652af2c4fcd2244eba7e5c943a495b9816bcd10616aaec3e7a",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_enum_value_assign",
+      "header": "1550cfcd3ac936c5123fe26265b3eab3c9041581ecbd1aa7b0b6b0d91797284a",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    }
+  ],
+  "checks": {
+    "units": 214,
+    "properties": 90,
+    "iterations": 256,
+    "seed": "PCG(1,436001)",
+    "mutationSeed": "7En8mNaB1Qa1",
+    "vfeLineBranch": [
+      57.21,
+      43.72
+    ],
+    "generatedLineBranch": [
+      53.51,
+      35.42
+    ],
+    "readerCodegenLineBranch": [
+      17.56,
+      9.98
+    ],
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "probes": "enumlanes enumdependency typedmap"
+  },
+  "frameworkDeltaFromD": [
+    ["t_enum",true],
+    ["t_enum_value_assign",true]
+  ]
+}

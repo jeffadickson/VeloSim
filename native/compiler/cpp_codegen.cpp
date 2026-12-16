@@ -3296,6 +3296,66 @@ protected:
         return {a,storage,index};
     }
 
+    // A queue range yields a sequence even for i:i. Keep packed
+    // part-select sizing out of the path for these expressions.
+    Arr* queue_slice(Node* n) {
+        if (!n || n->object_type() != OT::PartSelect) return nullptr;
+        Arr* a = base_of(n).arr;
+        if (!a || a->akind != 2) return nullptr;
+        if (!a->axes.empty() || !a->record_owner.empty() || a->elem_cls ||
+            a->elem_is_real || (!a->elem_is_str && a->ew > 64))
+            unsupported(n, "expected a flat integral or string queue slice");
+        return a;
+    }
+
+    bool slice_compatible(Arr* dst, Arr* src) const {
+        return dst->akind == 2 && dst->axes.empty() && src->akind == 2 && src->axes.empty() &&
+            dst->elem_is_str == src->elem_is_str && dst->ew == src->ew && dst->esgn == src->esgn &&
+            !dst->elem_cls && !dst->elem_is_real && dst->record_owner.empty() && src->record_owner.empty();
+    }
+
+    std::string slice_index(Node* slice, const char* field) {
+        Node* n = ref1(slice, field);
+        if (!n || is_str_expr(n) || is_real_expr(n) || resolve_arr_expr(n) || self(n).w > 64) {
+            unsupported(slice, "expected a scalar queue slice bound up to 64 bits");
+            return "{}";
+        }
+        return as_i64(n);
+    }
+
+    std::string read_slice(Node* n, Arr* src) {
+        if (cur_rw_) cur_rw_->reads.insert(src->id);
+        const auto lo = slice_index(n, "Left_range");
+        const auto hi = slice_index(n, "Right_range");
+        return "([&]() { const int64_t _qlo = " + lo + "; const int64_t _qhi = " + hi +
+            "; return vsim_q_slice(" + acc_arr(src) + ", _qlo, _qhi); }())";
+    }
+
+    // Snapshot all RHS values before writing through a possibly aliased
+    // receiver. Keep each bound expression in its own full expression.
+    void assign_slice(Node* lhs, Arr* a, Node* rhs, Node* rscope, std::string& o, const std::string& I) {
+        if (cur_rw_) cur_rw_->writes.insert(a->id);
+        const auto dst = acc_arr(a);
+        const auto lo = slice_index(lhs, "Left_range");
+        const auto hi = slice_index(lhs, "Right_range");
+        cur_scope_ = rscope;
+        o += I + "{ std::deque<" + arr_elem_cpp_type(a) + "> _values;\n";
+        if (Arr* src = queue_slice(rhs)) {
+            if (!slice_compatible(a, src)) unsupported(rhs, "incompatible queue slice elements");
+            else o += I + "  _values = " + read_slice(rhs, src) + ";\n";
+        } else if (Arr* src = resolve_arr_expr(rhs)) {
+            if (!slice_compatible(a, src)) unsupported(rhs, "incompatible queue slice source");
+            else {
+                if (cur_rw_) cur_rw_->reads.insert(src->id);
+                o += I + "  _values = " + arr_expr_cpp(rhs) + ";\n";
+            }
+        } else if (!emit_sequence_pattern(a, rhs, "_values", o, I + "  ")) {
+            unsupported(rhs, "expected a queue, slice or positional sequence pattern");
+        }
+        o += I + "  const int64_t _lo = " + lo + "; const int64_t _hi = " + hi + ";\n";
+        o += I + "  vsim_q_store(" + dst + ", _lo, _hi, _values); }\n";
+    }
+
     Arr* resolve_arr_expr(Node* n) {
         if (!n) return nullptr;
         if (n->object_type() == OT::RefObj) {
@@ -3920,6 +3980,7 @@ protected:
                     std::string m = n->name();
                     if (a->akind == 3 && (m == "first" || m == "last" || m == "next" || m == "prev"))
                         return {32, true}; // signed int status includes -1 for a truncated key
+                    if (a->akind == 2 && m == "size") return {32, true};
                     if (m == "pop_back" || m == "pop_front") return {a->ew, a->esgn};
                     if (m=="sum" || m=="product" || m=="and" || m=="or" || m=="xor") {
                         if (auto* projection=ref1(n,"With")) {
@@ -4466,12 +4527,16 @@ protected:
                         ") : std::string(\"'{}\"); }())";
                 continue;
             }
-            if (a->object_type() == OT::RefObj || a->object_type() == OT::HierPath) {
+            auto* slice = queue_slice(a);
+            if (slice || a->object_type() == OT::RefObj || a->object_type() == OT::HierPath) {
                 // Keep the receiver attached when formatting a whole class
                 // array. A bare field name cannot identify the instance.
                 Ref ar;
                 std::string array_access;
-                if (a->object_type() == OT::RefObj) {
+                if (slice) {
+                    ar.arr = slice;
+                    array_access = read_slice(a, slice);
+                } else if (a->object_type() == OT::RefObj) {
                     ar = resolve_ref(a);
                     if (ar.arr) array_access = acc_arr(ar.arr);
                 } else {
@@ -6226,6 +6291,12 @@ protected:
                     // Unpacked concatenation splices a sequence, even when empty.
                     // Keep the destination intact until all aliased reads finish.
                     if (rhs->get_field_int("VpiOpType") == V::VpiConcatOp) {
+                        if (Arr* src = queue_slice(op)) {
+                            if (!slice_compatible(la, src)) unsupported(op, "incompatible queue slice splice");
+                            else o += I + "  { const auto _part = " + read_slice(op, src) +
+                                "; _nv.insert(_nv.end(), _part.begin(), _part.end()); }\n";
+                            continue;
+                        }
                         if (Arr* src = resolve_arr_expr(op)) {
                             if ((src->akind != 1 && src->akind != 2) ||
                                 src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
@@ -6302,6 +6373,12 @@ protected:
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
         cur_scope_ = lscope;
+        if (Arr* a = queue_slice(lhs)) {
+            if (!blocking) unsupported(lhs, "nonblocking queue slice store");
+            else assign_slice(lhs, a, rhs, rscope, o, I);
+            cur_scope_ = save;
+            return;
+        }
         // 1. Class handle assignment (`c = new(...)`, `c = null`, `c = d`, `c.sub = new(...)`)
         if (Cls* lcls = infer_cls(lhs)) {
             cur_scope_ = rscope;
@@ -6409,6 +6486,15 @@ protected:
                 }
                 if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__empty_queue__") {
                     o += I + ac + ".clear();\n";
+                    cur_scope_ = save;
+                    return;
+                }
+                if (Arr* src = queue_slice(rhs)) {
+                    if (!blocking || !slice_compatible(la, src)) unsupported(rhs, "unsupported queue slice assignment");
+                    else {
+                        if (cur_rw_) cur_rw_->writes.insert(la->id);
+                        o += I + ac + " = " + read_slice(rhs, src) + ";\n";
+                    }
                     cur_scope_ = save;
                     return;
                 }
@@ -9662,6 +9748,24 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) c.insert(c.begin() + i, v); }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); c.pop_back(); return v; }\n";
             o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); c.pop_front(); return v; }\n";
+            o += R"CPP(  // Intersect an inclusive signed range with existing indices.
+  // Adding one after clipping keeps even INT64_MAX safe.
+  template<class C>
+  static std::deque<typename C::value_type> vsim_q_slice(const C& q, int64_t low, int64_t high) {
+    low = std::max<int64_t>(0, low);
+    high = std::min<int64_t>(high, static_cast<int64_t>(q.size()) - 1);
+    if (low > high) return {};
+    return {q.begin() + low, q.begin() + (high + 1)};
+  }
+  template<class C>
+  static void vsim_q_store(C& q, int64_t low, int64_t high, const std::deque<typename C::value_type>& src) {
+    low = std::max<int64_t>(0, low);
+    high = std::min<int64_t>(high, static_cast<int64_t>(q.size()) - 1);
+    if (low > high) return;
+    const auto count = std::min<size_t>(src.size(), static_cast<size_t>(high - low + 1));
+    for (size_t i = 0; i < count; ++i) q[static_cast<size_t>(low) + i] = src[i];
+  }
+)CPP";
             // Centralize the queue invariant in storage. All mutation sites
             // (including indexed append, assignment patterns and locator
             // results) must retain the first Limit entries. An argument

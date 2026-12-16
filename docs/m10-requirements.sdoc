@@ -3061,3 +3061,11 @@ TITLE: Packed arrays of enum elements
 STATEMENT: >>>
 Preserve lane offsets across the C# packed graph and native reader. Do not remap normalized part-selects by the outer range a second time. Trace cpp_codegen.cpp to csharp_enumlanes.sv, t_enum and verification/m10/csharp-packed-enums.json. See VFE-M10-INTERVAL-106.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-267
+STATUS: Draft
+TITLE: Live queue bounds and value slices
+STATEMENT: >>>
+Read flat integral or string queue ranges by value. Evaluate each endpoint once. Intersect inclusive signed ranges with existing indices and stage RHS values before blocking slice stores. Limit writes to supplied elements without resizing. Trace cpp_codegen.cpp to tests/native/csharp_slices.sv and verification/m10/queue-intervals.cpp and csharp-queue-slices.json. See VFE-M10-INTERVAL-107.
+<<<
