@@ -2941,3 +2941,11 @@ TITLE: Verify enum values at every initialized array position
 STATEMENT: >>>
 The two-state C# route shall execute a directed check of every cell in a mixed-direction positional initialization using explicit and implicit enumerators. Require the original t_param_array driver to execute separately. Trace VFE-M10-INTERVAL-092 to csharp_labels.sv, csharp_packed.cmake and verification/m10/csharp-enum-initializers.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-252
+STATUS: Draft
+TITLE: Verify nested interface aliases and parameterized widths
+STATEMENT: >>>
+The C# two-state route shall observe distinct full-width writes through a nested port and verify them by direct qualified references after the worker has executed. Trace VFE-M10-INTERVAL-093 to csharp_nestedif.sv, csharp_packed.cmake and verification/m10/csharp-nested-interfaces.json.
+<<<

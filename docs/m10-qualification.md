@@ -3752,3 +3752,7 @@ The reader previously failed on left_bank.mem and right_bank.inner.mem. After IN
 ## QUAL-251 | Enum initializer recovery
 
 The original t_param_array driver checks only one pinout_static_const cell. The separate csharp_labels.sv probe checks six. Slang accepted the probe. Verilator 5.050 and the C# route printed LABELS_OK. Clang 19 ASan and UBSan passed on the generated model with 49.45% lines and 38.64% branches in Vt.h. All thirteen selected packed probes passed. In cs353enum the 19 original drivers had four simulated successes, 14 failures and the existing skip. The previous simulation loss t_param_array recovered. The earlier compile-only acceptance of t_param_array9 is still unverified and remains a failure. See verification/m10/csharp-enum-initializers.json.
+
+## QUAL-252 | Nested interfaces
+
+Slang accepted csharp_nestedif.sv. Verilator 5.050 and VeloSim produced NESTED_IF_OK after both selected cells were checked. Clang 19 ASan and UBSan passed on the emitted model with Vt.h coverage of 77.10% lines and 55.36% branches. Fourteen selected CMake packed probes passed. cs354views accepted 86 of 99 upstream drivers in 252 seconds. All 55 accepted simulations in the inventory A control subset remained accepted. The range driver still lacked adapter support in this run. See verification/m10/csharp-nested-interfaces.json. This pair is newer than the separately frozen inventory C.
