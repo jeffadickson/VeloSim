@@ -2365,3 +2365,11 @@ TITLE: Keyed assignment patterns and map entry relations
 STATEMENT: >>>
 In two-state packed C# models, selected signed int entries shall honor supported literal bounds and membership over present values. A modular sum or difference between independent entries shall be rechecked against both staged operands before commit. Trace cpp_codegen_sequence_random.inc and cpp_codegen_random.inc to csharp_entries.sv, compiler_csharp_packed and verification/m10/csharp-entries.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-182
+STATUS: Draft
+TITLE: Projected reductions and class method lifetime
+STATEMENT: >>>
+In two-state C# simulations, admitted projected reductions shall satisfy all predicates on the same candidate with independent verification of iterator values. An impossible index-only predicate shall fail without changing the array. A second invocation of a class method shall observe fresh automatic maps and scalars, retaining explicitly static storage. Trace tests/native/csharp_iterator.sv and cpp_codegen_sequence_random.inc to compiler_csharp_packed and verification/m10/csharp-iterator.json.
+<<<
