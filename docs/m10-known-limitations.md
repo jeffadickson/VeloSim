@@ -1080,3 +1080,9 @@ Unimplemented bounded associative output now reports VSIM_UNSUPPORTED. The overl
 ## QUAL-263 | Limits of the new evidence
 
 No full four-state, cross-port or performance result is implied. Equal-width integral map conversion is a two-state compatibility decision with a documented Slang disagreement. The unprojected locator scan covers flat integral values. More complex type queries can now fail explicitly. The signed minimum companion exposed a Verilator disagreement. Full declaration ordering and aggregate identity are still open. Some interface drivers finish before every check and the guard instrumentation does not cover every split model. Task failure output is verified on the tested scopes. No blanket claim about all time units, assertion switches or SystemVerilog compliance is made.
+
+## C# queues and enum storage through QUAL-268
+
+The new paths do not qualify arbitrary class, port, automatic or nested bounded storage, nonblocking slice stores, wide or heterogeneous slice elements, randomization of packed enum arrays, or general dynamic member queries. The generated interval helper was checked over a finite domain including signed extremes. No distribution guarantee or proof follows. Unobserved t_queue_class guards and unguarded drivers remain a qualification risk. See QUAL-264 and QUAL-267 for observed Verilator disagreements on insert, out-of-range endpoints and assignment to a bounded destination. Keep t_queue_slice as a failure. C++ and Rust producer parity is tracked under issue 58. Four-state execution and throughput remain unmeasured in these campaigns.
+
+QUAL-269. The direct named sequence query change does not resolve arbitrary hierarchical receivers or an inner dynamic axis. An independent Verilator 5.050 probe reported the live outer shape for dimension 2 of a dynamic array of packed nibbles. Retain the explicit [3:0] expectation and report that discrepancy. Fresh full regressions for the query change are outstanding.

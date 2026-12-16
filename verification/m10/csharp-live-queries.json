@@ -1,0 +1,218 @@
+{
+  "frontend": "8653a9125e620495dff75d4fbdd9de86ead6007a",
+  "velosim": "72b9229a675a4c63f11e741ffa4e4b970c55c5f6",
+  "requirement": "VSIM-M10-QUAL-269",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "8ae1bb032c5d32d4a3f6ef432aa36278f15d9beabd7cead090afc9a02d1c8cf2",
+  "eligible": 2238,
+  "run": "cs371queries",
+  "selected": 16,
+  "accepted": 16,
+  "failed": 0,
+  "acceptedSimulations": 16,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted",
+    "simulationAttempted"
+  ],
+  "cases": [
+    ["t_array_query","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.975,true,true],
+    ["t_dynarray_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],29.018,true,true],
+    ["t_dynarray_unpacked","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.5,true,true],
+    ["t_queue","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],25.984,true,true],
+    ["t_queue_back","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],12.337,true,true],
+    ["t_queue_bounded","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.998,true,true],
+    ["t_queue_class","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.263,true,true],
+    ["t_queue_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.182,true,true],
+    ["t_queue_concat_assign","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.598,true,true],
+    ["t_queue_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.613,true,true],
+    ["t_queue_insert_at_end","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.776,true,true],
+    ["t_queue_output_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.091,true,true],
+    ["t_queue_pushpop","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.809,true,true],
+    ["t_queue_slice_assign","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",[0,0,0,0],16.336,true,true],
+    ["t_queue_var_slice","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],14.089,true,true],
+    ["t_queue_void_ops","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],13.727,true,true]
+  ],
+  "replays": [
+    {
+      "id": "t_array_query",
+      "header": "3cc90951c5138654e503a3615e665a64816c29bdaf2b942dcfc0b8c218860705",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_method",
+      "header": "90d337013f2c509bbea383c20b6f1513a964f3bd3c8fc763af6940b38aef83eb",
+      "status": "observed",
+      "output_match": true,
+      "identified": 60,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_unpacked",
+      "header": "69828ec3833c4f5970c0ad5ec65762c03c373687a2c776cd4203fb963cf9d391",
+      "status": "observed",
+      "output_match": true,
+      "identified": 6,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue",
+      "header": "1d6f70460466690de36a83cb4789398136d47ff6e6bc85be4fb122d266dc74e2",
+      "status": "observed",
+      "output_match": true,
+      "identified": 101,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_back",
+      "header": "2080a21faed76bd67572eee0c19098db15a2e455b98dd10f6d9db2214e7a8eee",
+      "status": "observed",
+      "output_match": true,
+      "identified": 8,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_bounded",
+      "header": "afdc2e0d44a8f9f74709cb78e1922309397f54d5acba71e9a1e8f7c260461a3f",
+      "status": "observed",
+      "output_match": true,
+      "identified": 13,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_class",
+      "header": "eb7da05901b181994fe97cafac2c5bc981538fa06c17931fc3bfaa7d44cdc444",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 2
+    },
+    {
+      "id": "t_queue_compare",
+      "header": "2237516b92ede63b16e18d00fe8fe53b8ba4e5768ca0198bdc86f253ad9bce13",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_concat_assign",
+      "header": "07928ec40e73d29ef72a11594a241f07b7db1ad6774ac256461cff5c82e37e97",
+      "status": "observed",
+      "output_match": true,
+      "identified": 8,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_init",
+      "header": "1d88fb70b7e838d862559da6e99e3cf48aa748afba288e9731cca4caba44c0ef",
+      "status": "observed",
+      "output_match": true,
+      "identified": 18,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_insert_at_end",
+      "header": "a72fb00092c70380db397a1078c94c68454689422976598f1e77da70bf03aa8f",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_output_func",
+      "header": "56294e3e318efca68299281cfe44bb50214ca89b8fb9776b63523f637904862b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_pushpop",
+      "header": "d3f03fb3700733b5019af5f534ca7a9d992f7838a398537826051812868d03f6",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_slice_assign",
+      "header": "c420d6c24d859667608d6d5b8a9019cf189a7a95dced715bce694ffd501921f5",
+      "status": "observed",
+      "output_match": true,
+      "identified": 22,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_var_slice",
+      "header": "c9a571b55da1c7b10f18c1bba9107613aa40a7ff5015b8233beb09d2be743d53",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_void_ops",
+      "header": "b2d697e7c7574cdebb393b7bac18263bb612765d5e8885f0225d1357ec74fac3",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    }
+  ],
+  "checks": {
+    "units": 218,
+    "properties": 93,
+    "iterations": 256,
+    "seed": "PCG(1,439001)",
+    "mutationSeed": "9fb_lliSDqH1",
+    "vfeLineBranch": [
+      57.31,
+      43.92
+    ],
+    "generatedLineBranch": [
+      43.09,
+      36.59
+    ],
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "probes": "livequery liverows slices bounded enumlanes",
+    "driverSeconds": 78,
+    "referenceConflict": {
+      "verilator": "5.050",
+      "source": "csharp_livequery.sv",
+      "line": 18,
+      "secondDimensionSizeLeftRight": [
+        5,
+        0,
+        4
+      ],
+      "expected": [
+        4,
+        3,
+        0
+      ]
+    }
+  },
+  "frameworkDeltaFromD": [
+    ["t_dynarray_unpacked",true],
+    ["t_queue",true],
+    ["t_queue_back",true],
+    ["t_queue_bounded",true],
+    ["t_queue_init",true],
+    ["t_queue_slice_assign",true],
+    ["t_queue_var_slice",true]
+  ]
+}

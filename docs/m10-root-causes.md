@@ -1557,3 +1557,18 @@ The disjoint 18 failures in cs364queues are grouped in verification/m10/csharp-f
 | 1 | Driver options | t_queue_persistence_noinl | Check the standalone driver contract | Medium |
 
 In cs365casts, t_cast_string loses the explicit this array receiver, t_class_compare fails to resolve nested handle construction and t_class_trigger_null reports an unresolved interface. t_class_null_struct stops on line 33 after returning a record containing a live handle. t_sys_file_null produced a wrong file size despite process exit zero. t_randomize_null_unsup still has the QUAL-239 lint contract conflict.
+
+## D and later focused deltas through QUAL-268
+
+| Cause | Example and count | Dependency and corrective action | Evidence |
+| --- | --- | --- | --- |
+| Premature enum evaluation | One lost D simulation, t_enum_value_assign | Medium. Order binding after localparams, preserve actual values and reject missing labels | QUAL-265 reached 4/4 guards |
+| Lost packed enum axis | t_enum | Medium. Preserve declared axes and consume flattened offsets once | QUAL-266 reached 33/33 |
+| Capacity conflated with length | t_queue_bounded | Medium. Enforce capacity at writes, retain argument evaluation | QUAL-264 reached 13/13 |
+| Scalar collapse and variable endpoints | Three gains t_queue_back, t_queue_slice_assign and t_queue_var_slice | Medium. Bind live end, preserve patterns, snapshot overlapping data | QUAL-267, 30 guards plus manual variable range output |
+| Cross-capacity assignment | t_queue_slice | One open reference disagreement at 131. Keep six under [$:5] | QUAL-267, no credit |
+| Lost row origin and direction | t_dynarray_unpacked | Medium. Preserve two axes and iterate from declared left to right | QUAL-268 reached 6/6 |
+
+Counts describe demonstrated examples. No extrapolation to untested members of a family. The remaining seven constrained cases are unchanged at cs369full. See QUAL-239 for source and contract disagreements.
+
+QUAL-269. t_queue:53 was a dynamic dimension folded to an element bound. Direct named runtime queries now use the current signed size or size minus one. All 101 identified t_queue guards were reached. Further member and row expressions need receiver-aware resolution.
