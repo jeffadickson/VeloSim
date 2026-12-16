@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-179 | C# only
+
+Pair 44ceb35 and 5cd67a8. Read verification/m10/csharp-associative.json. Fresh cs280full 56/165 in 260 s, eight gains over cs279fixed, no regressions. Replays reach280early and reach280late hit 52 guards. Follow QUAL-168 and QUAL-177/178 for reproduction. Tackle typed wide map key constraints and nested selections next, keeping partial keys distinct from element selects. The full 2,238 gate remains outstanding. No other frontend campaigns.
+
 ## QUAL-178 | C# only
 
 Start with frontend 934f897 and VeloSim 7e1a4dc. See verification/m10/csharp-sequences.json and QUAL-168, 170, 177 and 178. 48/165 focused C# driver passes. No 2,238-driver rerun. Keep t_constraint_assoc_arr_others rejected until packed key identity, sparse writes, traversal and randomized values work together. Check original keys survive in generated storage and verify unrelated keys remain absent. Preserve tests for genuine singletons. Keep the two-state and four-state results distinct and update [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.

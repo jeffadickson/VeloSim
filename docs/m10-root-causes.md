@@ -1231,3 +1231,7 @@ Five weighted drivers, three constrained rand_mode drivers and one object RNG dr
 ### QUAL-178 | First stops on the C# route
 
 Eight new passes cover inherited and dynamic reductions, inline lengths, symbolic indices, queue constraints and wide elements. Remaining elaboration stops comprise class constraints (37), array shape (11), inline constraints (7), class templates (4), randsequence (4), class bases (3), incomplete classes (3) and scope randomization (1). Another 22 stop in generation, 19 at unsupported contracts, four in simulation and two during driver checks. Address typed associative keys and foreach semantics together. t_constraint_assoc_arr_others requires enum, packed struct and packed array keys. Compare with valid singleton controls and noncontiguous keys.
+
+### QUAL-179
+
+Four gains use associative arrays and four additional gains use scalar set membership on nested receivers. The 109 unresolved cases split into 60 elaboration, 24 generation, 19 unsupported contracts, 4 simulation and 2 driver checks. Two high-complexity cases t_constraint_assoc_arr_basic and t_constraint_assoc_arr_wide need typed selected keys across dimensions. Preserve full widths and avoid key creation on failure.

@@ -1183,3 +1183,7 @@ The broader name-selected group improved from 31 to 40 of 165 original drivers, 
 ### QUAL-178 | C# sequence projection
 
 48/165 focused drivers pass, up from 40 and the original 31. No losses at either checkpoint. All 17 new positive simulations replayed with identical output and 143/143 detected guard sites reached. 117 drivers still fail. The full 2,238 gate remains unrun on this pair. See verification/m10/csharp-sequences.json.
+
+### QUAL-179 | C# typed associative storage
+
+44ceb35 and 5cd67a8 moved the 165-driver diagnostic subset from 48 to 56 first-run passes, eight gains and zero losses in 260 s. Eight separate replays reached 52/52 stop guards. See verification/m10/csharp-associative.json. No 2,238 gate rerun.

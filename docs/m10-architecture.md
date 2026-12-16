@@ -1187,3 +1187,7 @@ Populate module classes through the same inheritance walk as compilation-unit cl
 ### QUAL-178 | C# sequence constraints
 
 The C# frontend records typed selector roles before constructing hard interval operations. Separate the sampled index from the current foreach binder. Preserve unbounded shape metadata only for known one-dimensional dynamic storage. Delay the choice of packed replication versus destination resize until the consumer sees an assignment pattern. Reject unresolved unpacked dimensions at their source. An earlier graph incorrectly represented associative arrays with singleton storage.
+
+### QUAL-179
+
+Declare class identities before unit typedefs, populate class fields after those typedefs. Keep map key and element types separate through serialization. A typed cursor advances through first and next, including on continue. Free scope draws stage a copy of existing entries after validating all destinations. Scalar membership uses the existing union of closed intervals.

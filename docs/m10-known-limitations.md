@@ -794,3 +794,7 @@ Class templates inside modules, package class imports, arbitrary conditional sup
 ### QUAL-178
 
 Typed associative storage and keyed foreach remain unqualified. Count zero in a class is rejected. The pre-existing zero-count module convention still produces graph metadata for a compatibility test and is not evidence of runtime correctness. Replays measure generated guard lines on single-header cases only. Split classes and custom runtime arguments are excluded from that diagnostic.
+
+### QUAL-179
+
+Only a single typed map dimension is bound. Selected-key constraints, nested maps and full alias handling remain open. Free map draws require writable integral entries through 64 bits in single-thread two-state mode. No four-state or other frontend credit.
