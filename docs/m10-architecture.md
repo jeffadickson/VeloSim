@@ -1155,3 +1155,7 @@ property against the current nonstatic class method and lexical field
 map before reading the value. The solver receives a copy on each draw.
 Static or unbound caller state is rejected when the required identity
 cannot be established.
+
+### QUAL-170/171
+
+C# retains member paths, enum identity, sized operands and predicates in the packed graph. The shared consumer joins runtime aliases, solves supported order edges and checks original predicates before writes. The alignment solver enumerates feasible guard/shift pairs and masks a wide random word only for active implications. The upstream Python adapter optionally passes C# packed data directly into the reader.

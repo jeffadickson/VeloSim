@@ -766,3 +766,7 @@ The new path covers explicit caller instance int equality. Nested
 handles, method results and general local:: expressions remain open.
 The nine unchanged emitted headers were compared without rerunning
 their executables. No fresh Stryker score is available.
+
+### QUAL-171
+
+Object graph draws and power-of-two alignment are separate two-state subsets. No general modular equations, arbitrary alias graph callbacks, or four-state randomization claim. C++/Rust frontend parity tracked by frontend issue 58.

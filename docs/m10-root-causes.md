@@ -1203,3 +1203,7 @@ t_randomize_method_with_scoping advanced from line 62 to the nested
 member equality on line 69. t_randomize_method_with no longer rejects
 line 58, but line 42 still needs a non-strict bound involving inherited
 state. Seven sources still reject at elaboration.
+
+### QUAL-170/171
+
+Two nested sources needed joint object and alias resolution. One shift source needed typedef widths and guarded modulo. Passing drivers 3/3. Remaining first stops are selected scope draws (1), class and inline scope resolution (2), and mixed class constraints (1).
