@@ -568,6 +568,20 @@ class Reachability(unittest.TestCase):
                 result = observe(managed, base, runtime)
                 self.assertTrue(result["output_match"])
                 self.assertIn("-I" + str(runtime), replay.call_args_list[0].args[0])
+            # Replay exactly one deterministic, nonzero C# seed. Extra
+            # arguments, overflow, duplicates and other paths remain unknown.
+            seed = "+verilator+seed+"
+            executable = events[2]["argv"][0]
+            for flags in ([seed+"0"], [seed+"-1"], [seed+"1", seed+"2"],
+                          [seed+"2147483648"], ["+other"], [seed+"1x"]):
+                events[2]["argv"] = [executable, *flags]
+                self.assertEqual(observe(managed, base, base)["status"], "custom-arguments")
+            events[2]["argv"] = [executable, seed+"42"]
+            self.assertEqual(observe(row, base, base)["status"], "custom-arguments")
+            with patch("velosim_reach.run", side_effect=simulate) as replay:
+                result = observe(managed, base, base / "t")
+                self.assertEqual(result["seed"], 42)
+                self.assertEqual(replay.call_args_list[1].args[0][-2:], ["./probe", seed+"42"])
             events[1]["argv"].append("-fno-inline")
             self.assertEqual(observe(managed, base, base)["status"], "split-classes")
             managed["events"][0]["status"] = 1

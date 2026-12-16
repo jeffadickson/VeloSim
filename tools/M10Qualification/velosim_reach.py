@@ -110,7 +110,16 @@ def observe(row, root, destination):
     for option in ("TIMING_LOOP", "SELF_DRIVEN", "SIM_TIME", "MULT"):
         if sum(bool(re.fullmatch(r"-DVS_" + option + r"=\d+(?:ULL)?", d)) for d in defines) != 1:
             raise ValueError("missing or ambiguous schedule")
-    if len(defines) != 4 or events[2]["argv"] != [str(path / "Vt")]:
+    # A single explicit seed is replayable without an arbitrary argument
+    # passthrough. Seed zero delegates to an external entropy source.
+    argv = events[2]["argv"]
+    extra = argv[1:]
+    if extra:
+        match = managed and len(extra) == 1 and re.fullmatch(r"\+verilator\+seed\+([1-9][0-9]{0,9})", extra[0])
+        if not match or int(match[1]) > 2147483647:
+            return dict(result, status="custom-arguments")
+        result["seed"] = int(match[1])
+    if len(defines) != 4 or argv[:1] != [str(path / "Vt")]:
         return dict(result, status="custom-arguments")
     local = destination / name
     local.mkdir()
@@ -124,7 +133,7 @@ def observe(row, root, destination):
          "-O0", "-pthread", "-fprofile-instr-generate", "-fcoverage-mapping",
          "-I" + str(model), *includes, *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
         local, 900, "build.log")
-    run(["env", "LLVM_PROFILE_FILE=run.profraw", "./probe"], local, 120, "run.log")
+    run(["env", "LLVM_PROFILE_FILE=run.profraw", "./probe", *extra], local, 120, "run.log")
     run(["llvm-profdata-19", "merge", "-sparse", "run.profraw", "-o", "run.profdata"],
         local, 120, "merge.log")
     run(["llvm-cov-19", "show", "./probe", "-instr-profile=run.profdata", str(header)],

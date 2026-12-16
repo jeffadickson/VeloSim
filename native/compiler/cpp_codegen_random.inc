@@ -1815,6 +1815,11 @@
             return false;
         }
         const auto relation=scalar_relation(type);
+        if (relation==ScalarRelation::shift) return prepare_shift_tree(type,call,true);
+        for (auto* f:type->fields)
+            if (f->vkind==3 && f->cls && scalar_relation(f->cls)==ScalarRelation::shift &&
+                f->node->get_field_int("VpiRandType")==2)
+                return prepare_shift_tree(type,call,false);
         if (relation!=ScalarRelation::none) {
             if (ref1(call,"With") || (call->name()=="randomize" && !lst(call,"Tf_call_args").empty())) {
                 unsupported(call,"RAND_BIT_PREDICATE: inline or partial activation");
@@ -2390,8 +2395,17 @@
             if (!owner) return std::nullopt;
             receiver=checked_instance(site,gen_cls_expr(parts[0]))+"->";
             name=parts[1]->name();
+        } else if (parts.size()>2 && parts.back()->object_type()==OT::RefObj) {
+            auto access=resolve_cls_hier(prefix,trailing ? 2 : 1);
+            if (!access.ok || !access.field_sig || access.field_sig->vkind!=3 || access.is_slice)
+                return std::nullopt;
+            owner=access.field_sig->cls;
+            receiver=checked_instance(site,access.expr)+"->";
+            name=parts.back()->name();
         } else return std::nullopt;
-        if (!owner || owner->base || owner->find_field(name) || owner->find_arr_field(name)) return std::nullopt;
+        if (!owner || owner->find_field(name) || owner->find_arr_field(name)) return std::nullopt;
+        const bool shift=scalar_relation(owner)==ScalarRelation::shift;
+        if (owner->base && !shift) return std::nullopt;
         for (const auto& entry:classes_)
             if (entry.get()!=owner && class_assignable(entry.get(),owner)) return std::nullopt;
         auto blocks=lst(owner->node,"Constraints");
@@ -2401,11 +2415,11 @@
             auto labels=lst(blocks[i],"Attributes");
             if (labels.size()!=1 || (labels[0]->name()!="vfe.hard_intervals.1" &&
                 labels[0]->name()!="vfe.hard_intervals.2" && labels[0]->name()!="vfe.hard_intervals.4" &&
-                labels[0]->name()!="vfe.hard_intervals.5")) return std::nullopt;
+                labels[0]->name()!="vfe.hard_intervals.5" && labels[0]->name()!="vfe.shift_limit.1")) return std::nullopt;
             if (blocks[i]->name()==name) bit=1u<<i;
         }
         if (!bit || !prepare_random(owner,site)) return std::nullopt;
-        mode_users_.try_emplace(owner,site);
+        if (!shift) mode_users_.try_emplace(owner,site);
         // Static access, like a static property, needs no live handle.
         if (shared_rules(owner)&bit) {
             auto slot=std::string(cur_cls_ ? "_g_top->" : "")+"_shared_rules_"+owner->cpp;
@@ -2546,6 +2560,7 @@
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }
+        if (auto it=shifts_.find(c);it!=shifts_.end()) code+=shift_members(it->second);
         if (auto site=mode_users_.find(c);site!=mode_users_.end())
             draw=mode_draw(c,site->second,code);
         else if (auto bits=scalar_draws_.find(c);bits!=scalar_draws_.end())

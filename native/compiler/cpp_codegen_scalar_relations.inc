@@ -1,12 +1,13 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues };
+    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* f:type->fields)
             for (auto* tag:lst(f->node,"Attributes"))
                 if (tag->name()=="vfe.scalar_layout.1") return ScalarRelation::members;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
+                if (tag->name()=="vfe.shift_limit.1") return ScalarRelation::shift;
                 if (tag->name()=="vfe.queue_bounds.1") return ScalarRelation::queues;
                 if (tag->name()=="vfe.solve_chain.1") return ScalarRelation::chain;
                 if (tag->name()=="vfe.bit_predicate.1") return ScalarRelation::bits;
@@ -14,6 +15,141 @@
                 if (tag->name()=="vfe.bounded_power.1") return ScalarRelation::power;
             }
         return ScalarRelation::none;
+    }
+
+    // A validated shift limit describes all values in [0, 2^size).
+    // The guard is false at size >=64. Never evaluate a C++ shift by 64.
+    struct ShiftFields { Sig* value; Sig* count; };
+    std::unordered_map<Cls*,ShiftFields> shifts_;
+    bool prepare_shift(Cls* type,Node* call) {
+        if (shifts_.contains(type)) return true;
+        auto reject=[&](const char* why) {
+            unsupported(call,std::string("RAND_SHIFT_LIMIT: ")+why);
+            return false;
+        };
+        bool marked=false;
+        for (auto* a:lst(type->node,"Attributes"))
+            if (a->name()=="vfe.random_fields" && a->get_field_string("VpiValue")=="1") marked=true;
+        auto rules=lst(type->node,"Constraints");
+        if (!marked || rules.size()!=1 || type->fields.size()!=2 ||
+            type->fields.size()+type->arr_fields.size()!=lst(type->node,"Variables").size() ||
+            lst(rules[0],"Attributes").size()!=1 || !rules[0]->get_field_bool("VpiIsConstraintEnabled") ||
+            rules[0]->get_field_int("VpiAllocScheme")!=2)
+            return reject("expected one instance rule, unsigned value and state count");
+        for (auto* f:lst(type->node,"Variables"))
+            if (f->object_type()==OT::ArrayVar && f->get_field_int("VpiRandType")!=1)
+                return reject("additional random array");
+        auto items=lst(rules[0],"Constraint_items");
+        if (items.size()!=1 || items[0]->object_type()!=OT::ConstrIf ||
+            !lst(items[0],"Else_constraint_exprs").empty()) return reject("expected guarded bound");
+        auto binary=[](Node* n,int op) {
+            return n && n->object_type()==OT::Operation && n->get_field_int("VpiOpType")==op &&
+                   lst(n,"Operands").size()==2;
+        };
+        auto literal=[&](Node* n,unsigned width,uint64_t value) {
+            if (!n || n->object_type()!=OT::Constant) return false;
+            auto k=parse_const(n);
+            return k.ok && k.w==width && k.v()==value && !k.fill && (k.b4.empty() || !k.b4[0]);
+        };
+        auto field=[&](Node* node,bool extend)->Sig* {
+            if (extend && binary(node,V::VpiConcatOp)) {
+                auto pair=lst(node,"Operands");
+                if (!literal(pair[0],32,0)) return nullptr;
+                node=pair[1];
+            }
+            if (!node || node->object_type()!=OT::RefObj) return nullptr;
+            auto* f=type->find_field(node->name());
+            if (!f || !f->node || ref1(node,"Actual_group")!=f->node || f->vkind || f->static_prop ||
+                !integral_leaf(f->node) || !f->w || f->w>64 || f->sgn || f->node->get_field_bool("VpiSigned") ||
+                !f->node->get_field_bool("VpiAutomatic")) return nullptr;
+            return f;
+        };
+        auto* guard=ref1(items[0],"Condition");
+        auto rows=lst(items[0],"Constraint_exprs");
+        if (!binary(guard,V::VpiGtOp) || rows.size()!=1 || !binary(rows[0],V::VpiLtOp))
+            return reject("expected strict guard and bound");
+        auto test=lst(guard,"Operands"),limit=lst(rows[0],"Operands");
+        if ((!literal(test[0],32,64) && !literal(test[0],64,64)) || !binary(limit[1],V::VpiLShiftOp))
+            return reject("expected a 64-bit shift domain");
+        auto shift=lst(limit[1],"Operands");
+        auto* count=field(test[1],true);
+        auto* value=field(limit[0],true);
+        if (!count || count!=field(shift[1],false) || count->w!=32 || count->node->get_field_int("VpiRandType")!=1 ||
+            !literal(shift[0],64,1) || !value || value->node->get_field_int("VpiRandType")!=2 ||
+            !value->node->get_field_bool("VpiIsRandomized") || value->node->get_field_bool("VpiConstantVariable"))
+            return reject("expected unsigned target through 64 bits and a common unsigned state count");
+        shifts_[type]={value,count};
+        return true;
+    }
+
+    // All enabled handles must refer to validated leaf types without
+    // callbacks. Stage candidates by object identity before publishing.
+    // Alias hits consume no extra random bits. Use the caller's stream.
+    bool prepare_shift_tree(Cls* type,Node* call,bool leaf) {
+        if (ref1(call,"With") || (call->name()=="randomize" && !lst(call,"Tf_call_args").empty())) {
+            unsupported(call,"RAND_SHIFT_LIMIT: inline or partial activation");
+            return false;
+        }
+        if (scalar_draws_.contains(type)) return true;
+        auto plain=[&](Cls* c) {
+            if (c->is_interface || c->find_method("randomize") || c->find_method("pre_randomize") ||
+                c->find_method("post_randomize")) return false;
+            for (auto* base=c->base;base;base=base->base)
+                if (!lst(base->node,"Variables").empty() || !lst(base->node,"Constraints").empty()) return false;
+            for (auto& other:classes_)
+                if (other.get()!=c && class_assignable(other.get(),c)) return false;
+            return true;
+        };
+        if (!plain(type)) {
+            unsupported(call,"RAND_SHIFT_LIMIT: polymorphism, callback or inherited state");
+            return false;
+        }
+        std::string draw;
+        if (leaf) {
+            if (!prepare_shift(type,call)) return false;
+            auto name=shifts_.at(type).value->cpp;
+            draw="      uint64_t _candidate;\n"
+                 "      if (!_choose_shift(_rng,_candidate)) return false;\n"
+                 "      "+name+"=static_cast<decltype("+name+")>(_candidate);\n";
+        } else {
+            auto* child=type->fields.front()->cls;
+            if (!child || child==type || !lst(type->node,"Constraints").empty() ||
+                type->fields.size()!=lst(type->node,"Variables").size()) {
+                unsupported(call,"RAND_SHIFT_LIMIT: expected independent handles");
+                return false;
+            }
+            if (!prepare_shift_tree(child,call,true)) return false;
+            auto name=shifts_.at(child).value->cpp;
+            draw="      std::map<"+child->cpp+"*,uint64_t> _pending;\n";
+            for (auto* f:type->fields) {
+                if (f->cls!=child || f->vkind!=3 || f->static_prop || f->node->get_field_int("VpiRandType")!=2) {
+                    unsupported(call,"RAND_SHIFT_LIMIT: expected a homogeneous group of random handles");
+                    return false;
+                }
+                draw+="      if (_rand_enabled_"+f->cpp+" && "+f->cpp+") {\n"
+                      "        auto [_slot,_fresh]=_pending.emplace("+f->cpp+".get(),0);\n"
+                      "        if (_fresh && !"+f->cpp+"->_choose_shift(_rng,_slot->second)) return false;\n"
+                      "      }\n";
+            }
+            draw+="      for (auto [_item,_v]:_pending) _item->"+name+"=static_cast<decltype(_item->"+name+")>(_v);\n";
+        }
+        scalar_draws_[type]=draw+"      return true;\n";
+        for (auto* c=type;c;c=c->base) random_classes_.insert(c);
+        return true;
+    }
+
+    static std::string shift_members(ShiftFields pair) {
+        auto name=pair.value->cpp;
+        auto width=std::to_string(pair.value->w);
+        return "    bool _shift_enabled=true;\n"
+               "    unsigned _rules() const { return _shift_enabled; }\n"
+               "    void _set_rule(unsigned,bool on) { _shift_enabled=on; }\n"
+               "    bool _choose_shift(std::mt19937_64& _source,uint64_t& _candidate) const {\n"
+               "      const auto _size=static_cast<uint64_t>("+pair.count->cpp+");\n"
+               "      const auto _mask=(_shift_enabled && _size<"+width+"u) ? (1ULL<<_size)-1 : "+lit(maskv(pair.value->w))+";\n"
+               "      _candidate=_rand_enabled_"+name+" ? (_source() & _mask) : static_cast<uint64_t>("+name+");\n"
+               "      return !_shift_enabled || _size>=64 || _candidate<(1ULL<<_size);\n"
+               "    }\n";
     }
 
     // Check object identity as well as spelling. An unrelated declaration

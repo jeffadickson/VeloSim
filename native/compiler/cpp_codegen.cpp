@@ -2547,10 +2547,15 @@ protected:
         return receiver + "_rand_enabled_" + (random_array ? sequence->cpp : field->cpp);
     }
 
-    ClsAccess resolve_cls_hier(Node* n, bool trim_mode=false) {
+    // Strip the mode operation and, for a named constraint, its rule
+    // before walking the same checked handle path used for data reads.
+    ClsAccess resolve_cls_hier(Node* n, size_t trim_mode=0) {
         ClsAccess out;
         auto elems = path_elems(n);
-        if (trim_mode && !elems.empty()) elems.pop_back();
+        if (trim_mode) {
+            if (trim_mode>=elems.size()) return out;
+            elems.resize(elems.size()-trim_mode);
+        }
         else if (elems.size()>=2 && elems.back()->name()=="constraint_mode") {
             if (auto query=named_mode(n,n,true)) {
                 out.ok=true;
