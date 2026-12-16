@@ -1163,3 +1163,7 @@ C# retains member paths, enum identity, sized operands and predicates in the pac
 ### QUAL-172
 
 Use a distinct declaration per foreach loop, including sibling names, and keep the array element selector bound to that identity. Packed fixed range draws compute feasibility once before writing. Constant slots are storage keys in the existing difference graph, with explicit unsigned type bounds and widening-only casts.
+
+### QUAL-173
+
+Delay class method bodies until enclosing constants and signatures exist. In a scoped equality, both path roots and declaration bindings survive serialization. The shared compiler checks function bodies, enum identity and handle activation before forming pins or read-only state predicates.

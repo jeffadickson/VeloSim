@@ -1211,3 +1211,7 @@ Two nested sources needed joint object and alias resolution. One shift source ne
 ### QUAL-172
 
 One scope source resolved by fixed-array domain projection, independent caller storage, selected members and private iterator names. Two method sources and mixed Packet constraints still rejected.
+
+### QUAL-173
+
+Caller and receiver identity, getters, enum ambiguity and missing queue contents accounted for the scoping driver. Remaining failures are a mixed distribution and a caller-dependent unsigned method source.

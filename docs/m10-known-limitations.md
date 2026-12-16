@@ -774,3 +774,7 @@ Object graph draws and power-of-two alignment are separate two-state subsets. No
 ### QUAL-172
 
 Wide fixed draws require a proven unsigned bound fitting 64 bits. The tuple path supports one signed-int or unsigned <=31-bit domain at a time. Loop variables now have unique storage but reentrant lifetime remains unverified. Inline function and nested state predicates remain open.
+
+### QUAL-173
+
+Direct getter projection is a compatibility subset, not full function constraint semantics. Additional virtual overrides, impure getter bodies, general class array initializers and multi-index queue predicates remain outside this slice.

@@ -1,5 +1,10 @@
 # Continue M10
 
+## QUAL-173 | C# only
+
+C# bba6bec and shared implementation 7e7d98c. See verification/m10/csharp-scoped.json. Six original drivers passed, 13 prior generated headers identical. Next t_randomize (ordered distribution and dependent leaves), t_randomize_method_with (unsigned receiver bounds, divisor, hierarchy, static calls, local typedef and driver --fno-inline plus per-class source checks). Do not satisfy the class file oracle with dummy files.
+
+
 ## QUAL-172 | C# only
 
 See verification/m10/csharp-tuple.json and QUAL-172 in m10-qualification.md. VeloSim 3ebbdd1 and frontend b02b55a. C# accepted 15/18 entries, 13 distinct source completions, 2 variant contracts unverified. Five focused original drivers passed without retry. Continue t_randomize_method_with_scoping, t_randomize_method_with, t_randomize. Check lexical captures in inherited fields, queue field initialization and state-only child access before accepting method operands. Preserve QUAL-171 commands and original driver oracles.

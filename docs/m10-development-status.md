@@ -1159,3 +1159,7 @@ The two global graph drivers and t_constraint_shift_width passed through the C# 
 ### QUAL-172
 
 C# b02b55a and VeloSim 3ebbdd1 brought t_std_randomize through its original Python driver. Five focused drivers passed, including four of the seven remaining at QUAL-169. See verification/m10/csharp-tuple.json. No C# full gate credit.
+
+### QUAL-173
+
+The scoped method driver joins the previous five original drivers. Five of seven prior failures pass with C# bba6bec and VeloSim 7e7d98c. See verification/m10/csharp-scoped.json. Two remaining elaboration failures.
