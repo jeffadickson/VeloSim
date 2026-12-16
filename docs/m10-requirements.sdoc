@@ -3125,3 +3125,11 @@ TITLE: Fresh allocation and source preservation
 STATEMENT: >>>
 A dynamic allocation shall replace prior contents, stage positional sources before writing and preserve matching explicit copies with truncation or default padding. Reject scalar sources before publishing code. Trace emit_dynamic_allocation, csharp_realloc.sv, csharp_badalloc.sv and verification/m10/csharp-allocation.json. See VFE-M10-INTERVAL-114.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-275
+STATUS: Draft
+TITLE: Array values in constant function calls
+STATEMENT: >>>
+Fixed and dynamic array formals shall produce distinct prefix sums from a descending actual. Compare with independent elaboration values. Trace tests/native/csharp_arrayfold.sv and verification/m10/csharp-array-fold.json. See VFE-M10-INTERVAL-115.
+<<<

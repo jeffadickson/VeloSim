@@ -3977,3 +3977,9 @@ The cs2238e370 run used 2ab277db1d202b31e9be114908dfbe855eab7d5c and 4c22a1a24a9
 From E/test_regress, python3 -B velosim_compare.py ../../cs2238d362 ../../cs2238e370 matched all 2,238 IDs and hashes. D to E went from 816 to 836 accepted, from 772 to 791 with simulation, zero losses. t_param_array9 is the sole gain without simulation. The t_enum_value_assign loss in D recovered. Of the 791, 773 lacked a file golden, 14 used one and four were expected negative simulations. All 791 had C# CLI and reader events. The 45 included 42 compile-only, two lint and one diagnostic. No blanket semantic qualification. Preserve this snapshot separately from later work.
 
 All 165 rand|constr IDs, hashes, phase vectors and accepted IDs matched cs369full. 158 accepted, including 154 simulations. Recovery against the original 117 stays at 110, with the same seven open contracts listed under QUAL-239.
+
+## QUAL-275 | Array values in constant function calls
+
+Before the fix arrayfold stopped at 23 and t_dynarray_param at 42. Slang 12.2.0+1130e4d42 --ast-json reported fixed and dynamic sums in declaration order [50,42,29] and [50,21,8] on the probe, [10,9,7,4] and [10,6,3,1] upstream. Verilator 5.050 --binary rejected the probe at 7:45 on constant CVTUNPACKEDTOQUEUE. Keep the original non-VERILATOR branch. ARRAY_FOLD_OK passed with Clang 19 ASan and UBSan, generated Vt.h 43.82% lines and 25.00% branches. Release passed arrayfold, badalloc, realloc, rowvalues, aliasrows, tuplemap, rowshapes and livequery.
+
+The intermediate cs377dyn build rejected t_dynarray_param, 7/8. The corrected cs377fold ran all eight t_dynarray drivers independently in 45 seconds on three workers, 8/8 accepted with simulation. All 252 identified sites observed across seven models with matching output including 12/12 in t_dynarray_param. t_dynarray_concat has print-only checks. No retries or combined gate credit.
