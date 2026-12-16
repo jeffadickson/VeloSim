@@ -1379,3 +1379,7 @@ Mixed interval and nested order terms did not survive elaboration together. Even
 ### QUAL-215 | Total solve order with conditional membership
 
 Only weighted ordered constraints preserved solve edges. A joint sampler gives extra probability to selectors with more legal suffixes.
+
+### QUAL-216 | Qualified struct members and shared union storage
+
+The frontend omitted member rand qualifiers. The generator treated aggregate fields as unsupported leaves and lacked a single backing value for random draws across union views.

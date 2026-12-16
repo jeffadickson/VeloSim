@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-216 | C# only
+
+Pair 762d5e4 and b86c1c5. Fresh cs317full 129/165 in 488 s, 36 failures, 2 gains, zero losses. See verification/m10/csharp-members.json. Of those, 126 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards. Follow QUAL-168, QUAL-177/178 and QUAL-216. Next Extend structured domains to arrays with member solve edges, keeping their static index and iterator binding. Verify all fields rather than only the upstream checks. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-215 | C# only
 
 Pair c6297fc and 15085a2. Fresh cs316full 127/165 in 438 s, 38 failures, 1 gains, zero losses. See verification/m10/csharp-chain.json. Of those, 124 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards. Follow QUAL-168, QUAL-177/178 and QUAL-215. Next Share typed bounded-domain handling with aggregate and array members. Prioritize array solve targets and member masks. Full 2,238 gate outstanding. No other frontend campaigns.

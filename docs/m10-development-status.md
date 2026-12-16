@@ -1331,3 +1331,7 @@ b84a713 and 4ecae90. Fresh cs315full 126/165 in 424 s, 39 failures, 1 gains, zer
 ### QUAL-215 | Total solve order with conditional membership
 
 c6297fc and 15085a2. Fresh cs316full 127/165 in 438 s, 38 failures, 1 gains, zero losses. See verification/m10/csharp-chain.json. Of those, 124 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards.
+
+### QUAL-216 | Qualified struct members and shared union storage
+
+762d5e4 and b86c1c5. Fresh cs317full 129/165 in 488 s, 36 failures, 2 gains, zero losses. See verification/m10/csharp-members.json. Of those, 126 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 13/13 guards.

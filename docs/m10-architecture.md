@@ -1335,3 +1335,7 @@ Retain ranges in the object graph and sample independent storage ranks after pro
 ### QUAL-215 | Total solve order with conditional membership
 
 Retain solve ordering and recursive conditionals in the packed graph. Topologically order the declared fields, put the earliest in the high bits and sample equally across feasible next values using one witness per suffix block. Recheck the complete tuple before publishing.
+
+### QUAL-216 | Qualified struct members and shared union storage
+
+Bind the aggregate to a layout and resolve fixed member offsets with struct_slice. Assign disjoint literal domains on a private copy, check frozen members, fill remaining writable bits and publish once. Alias views share the same bits.

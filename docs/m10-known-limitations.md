@@ -942,3 +942,7 @@ Small products up to 4096 tuples after propagation. Large ordered products still
 ### QUAL-215 | Total solve order with conditional membership
 
 Total orders spanning all rand bit fields, up to 16 bits combined. Partial orders, foreach solve targets, aggregates and signed fields are outside this contract. No four-state claim.
+
+### QUAL-216 | Qualified struct members and shared union storage
+
+One rand aggregate per class, fixed layouts, scalar membership, simple descending zero-based slices and non-overlapping domains. Complex nested arrays, enum-valued member draws, general intersections and four-state qualification remain open.
