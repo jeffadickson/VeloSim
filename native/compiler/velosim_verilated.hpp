@@ -171,7 +171,23 @@ public:
         args_.clear();
         for (int i = 0; i < argc; ++i) args_.emplace_back(argv[i] ? argv[i] : "");
         argv_.clear();
-        for (auto& s : args_) argv_.push_back(s.data());
+        for (auto& s : args_) {
+            argv_.push_back(s.data());
+            // Only consume complete decimal values. Partial parses would
+            // make a mistyped replay silently use a different seed.
+            auto parse=[&](std::string_view prefix,int hi,auto set) {
+                if (s.compare(0,prefix.size(),prefix)!=0) return;
+                auto* end=s.data()+s.size();
+                unsigned value=0;
+                auto result=std::from_chars(s.data()+prefix.size(),end,value);
+                if (result.ec!=std::errc{} || result.ptr!=end || value>static_cast<unsigned>(hi)) {
+                    std::fprintf(stderr,"VSIM_RESET_ARGUMENT: invalid %s\n",s.c_str());
+                    recordError();
+                } else set(static_cast<int>(value));
+            };
+            parse("+verilator+rand+reset+",2,[&](int value){randReset(value);});
+            parse("+verilator+seed+",std::numeric_limits<int>::max(),[&](int value){randSeed(value);});
+        }
         argv_.push_back(nullptr);
     }
     void commandArgs(int argc, char** argv) { commandArgs(argc, const_cast<const char* const*>(argv)); }
@@ -208,8 +224,31 @@ public:
     void timeprecision(int p) { prec_ = p; }
     int timeunit() const { return unit_; }
     void timeunit(int p) { unit_ = p; }
-    void randReset(int) {}
-    void randSeed(int) {}
+    // The reset stream is context-local, independent of procedural RNGs.
+    void randReset(int mode) {
+        if (mode<0 || mode>2) { recordError(); return; }
+        reset_mode_=mode;
+    }
+    int randReset() const { return reset_mode_; }
+    void randSeed(int seed) {
+        if (seed<0) { recordError(); return; }
+        if (!seed) {
+            std::random_device entropy;
+            seed=std::uniform_int_distribution<int>(1,std::numeric_limits<int>::max())(entropy);
+        }
+        reset_seed_=seed;
+        reset_rng_.reset();
+    }
+    int randSeed() const { return reset_seed_; }
+    // Produce low bits in the target storage width, including width 64.
+    uint64_t resetBits(unsigned width) {
+        if (width==0 || width>64) { recordError(); return 0; }
+        if (!reset_mode_) return 0;
+        uint64_t mask=~uint64_t{0}>>(64-width);
+        if (reset_mode_==1) return mask;
+        if (!reset_rng_) reset_rng_=std::make_unique<std::mt19937_64>(reset_seed_);
+        return (*reset_rng_)() & mask;
+    }
     void debug(int) {}
     void calcUnusedSigs(bool) {}
     void fatalOnError(bool) {}
@@ -227,6 +266,8 @@ private:
     bool assertions_ = true;
     int errors_ = 0;
     int unit_ = -9, prec_ = -12;
+    int reset_mode_=0, reset_seed_=1;
+    std::unique_ptr<std::mt19937_64> reset_rng_;
     std::vector<std::string> args_;
     std::vector<char*> argv_;
 };
@@ -242,8 +283,10 @@ struct Verilated {
     static bool assertOn() { return defaultContextp()->assertOn(); }
     static void assertOn(bool flag) { defaultContextp()->assertOn(flag); }
     static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
-    static void randReset(int) {}
-    static void randSeed(int) {}
+    static void randReset(int mode) { defaultContextp()->randReset(mode); }
+    static int randReset() { return defaultContextp()->randReset(); }
+    static void randSeed(int seed) { defaultContextp()->randSeed(seed); }
+    static int randSeed() { return defaultContextp()->randSeed(); }
     static void debug(int) {}
     static void mkdir(const char*) {}
     static void runFlushCallbacks() {}

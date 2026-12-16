@@ -9686,6 +9686,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "    " + s->cpp + " = " + gen_str_expr(s->init) + ";\n";
             return;
         }
+        // In compatibility mode an explicit unbased X on logic requests
+        // the context's reset policy. A bit variable still converts X to 0.
+        if (compat() && !opts_.four_state && v->object_type()==OT::LogicVar &&
+            s->init->object_type()==OT::Constant && s->init->get_field_int("VpiSize")==-1 &&
+            s->init->get_field_string("VpiValue")=="BIN:x" && s->w<=64) {
+            o+="    "+s->cpp+" = static_cast<"+stype(s->w)+">(_ctx->resetBits("+std::to_string(s->w)+"));\n";
+            return;
+        }
         SW sw = self(s->init);
         uint32_t W = std::max(s->w, sw.w);
         std::string val = gen(s->init, W, sw.s);

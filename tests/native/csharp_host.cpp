@@ -6,6 +6,7 @@
 int main(int argc, char** argv) {
     VerilatedContext context;
     context.commandArgs(argc, argv);
+    if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     Vt model(&context);
     while (!context.gotFinish() && !context.gotError() && !model._aborted) {
         model.eval();

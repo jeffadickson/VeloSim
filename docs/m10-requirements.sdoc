@@ -2581,3 +2581,11 @@ TITLE: Inherit array shape and element constraints
 STATEMENT: >>>
 The C# two-state path shall solve bounded nonnegative integer quotient lengths and guarded zero constraints on present elements, draw all bits of supported raw dynamic elements through 64 bits, and verify integer queue index products. Resolve inherited array activation at the declaration. Frozen storage shall remain unchanged on both success and failure. Trace INTERVAL-050, cpp_codegen.cpp and the sequence and random emitters to csharp_quotient.sv, csharp_badquotient.sv and verification/m10/csharp-quotient.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-208
+STATUS: Draft
+TITLE: Seeded reset of explicit unknown declarations
+STATEMENT: >>>
+For C# two-state compatibility initialization, explicit unbased X fills on logic through 64 bits shall honor reset modes zero, ones and seeded random. Keep known bits and bit variables independent of this stream. Preserve reproducibility and context independence for positive seeds. Reject invalid reset and seed arguments before simulation in both qualification hosts. Trace INTERVAL-051, cpp_codegen.cpp and velosim_verilated.hpp to csharp_resetx.sv, csharp_reset_oracle.cpp and verification/m10/csharp-resetx.json.
+<<<

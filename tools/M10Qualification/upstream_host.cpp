@@ -83,6 +83,7 @@ int exercise(Model& model, VerilatedContext& context) {
 int main(int argc, char** argv) {
     VerilatedContext context;
     context.commandArgs(argc, argv);
+    if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
     Vt model(&context);
     return exercise(model, context);
