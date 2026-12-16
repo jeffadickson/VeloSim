@@ -2357,3 +2357,11 @@ TITLE: Wide map selections and constrained entries
 STATEMENT: >>>
 The two-state packed C# graph consumer shall constrain present entries by full key, check absent entries without insertion, and validate all required equalities before replacing any storage. Trace cpp_codegen_sequence_random.inc to csharp_widemap.sv, compiler_csharp_packed and verification/m10/csharp-widemap.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-181
+STATUS: Draft
+TITLE: Keyed assignment patterns and map entry relations
+STATEMENT: >>>
+In two-state packed C# models, selected signed int entries shall honor supported literal bounds and membership over present values. A modular sum or difference between independent entries shall be rechecked against both staged operands before commit. Trace cpp_codegen_sequence_random.inc and cpp_codegen_random.inc to csharp_entries.sv, compiler_csharp_packed and verification/m10/csharp-entries.json.
+<<<

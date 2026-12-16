@@ -15,6 +15,7 @@
         // Keep conflicting equalities until verification, including aliases
         // produced by conversion to the declared key type.
         std::vector<std::pair<std::string,uint64_t>> map_pins;
+        std::map<std::string,RandDomain> keyed;
         Sig* length_field = nullptr;
         Sig* subscript = nullptr;
         RandSet indices;
@@ -74,7 +75,15 @@
         Node* block;
         int64_t lo, hi;
     };
+    // A pair of independent 32-bit entries with a modular sum or difference.
+    struct MapEquation {
+        Arr *lhs, *rhs;
+        std::string left, right;
+        uint32_t result;
+        bool subtract;
+    };
     struct Domains {
+        std::vector<MapEquation> map_equations;
         // Unsigned state constraints retained until the call supplies its values.
         std::map<Sig*,std::vector<std::pair<int,std::string>>> unsigned_terms;
         bool ordered=false; // Distribution and solve-before factors are solved together.
@@ -309,6 +318,33 @@
         const auto kind = selector->name();
         auto code = op->get_field_int("VpiOpType");
         if (!a->axes.empty() && kind!="vfe.array.size") return false;
+        if (kind=="vfe.array.key" || kind=="vfe.array.key_sum" || kind=="vfe.array.key_diff") {
+            auto valid=[&](Arr* arr,Node* key) {
+                return arr && arr->akind==3 && arr->esgn && arr->ew==32 && key &&
+                    key->object_type()==OT::Constant &&
+                    (arr->assoc_str_key ? key->get_field_string("VpiValue").starts_with("STRING:") :
+                     arr->key_width && key->get_field_int("VpiSize")==arr->key_width && parse_const(key).ok);
+            };
+            if (parts.size()<2 || !valid(a,parts[1])) return false;
+            auto left=array_key(a,parts[1]);
+            if (kind=="vfe.array.key") {
+                if (parts.size()!=2) return false;
+                domain=&seq.keyed.try_emplace(left,integral_domain(32,true)).first->second;
+                return true;
+            }
+            if (code!=V::VpiEqOp || args.size()!=2 || parts.size()!=4 ||
+                !parts[2] || parts[2]->object_type()!=OT::RefObj) return false;
+            auto* b=scope->find_arr_field(parts[2]->name());
+            auto target=interval_bound(args[1]);
+            if (!target || !valid(b,parts[3]) || !domains.arrays.contains(b) ||
+                dynamic->find_arr_field(parts[2]->name())!=b) return false;
+            auto right=array_key(b,parts[3]);
+            if (a==b && left==right) return false;
+            for (const auto& prev:domains.map_equations)
+                if (prev.lhs==a || prev.rhs==a || prev.lhs==b || prev.rhs==b) return false;
+            domains.map_equations.push_back({a,b,left,right,static_cast<uint32_t>(*target),kind=="vfe.array.key_diff"});
+            return true;
+        }
         if (kind=="vfe.array.map_pin") {
             if (a->akind!=3 || parts.size()!=2 || args.size()!=2 || code!=V::VpiEqOp ||
                 !parts[1] || parts[1]->object_type()!=OT::Constant ||
@@ -557,6 +593,15 @@
         for (auto& [a, s] : d.arrays) {
             const auto all = allowed_intervals(s.each);
             if (all.empty()) s.length.hi = 0;
+            for (auto& [key, domain] : s.keyed)
+                intersect_domain(domain,s.each);
+            for (const auto& eq:d.map_equations) {
+                if (a!=eq.lhs && a!=eq.rhs) continue;
+                // The inverse below assumes an unconstrained full-width
+                // operand. Do not claim that it solves coupled restrictions.
+                if (!s.keyed.empty() || !s.map_pins.empty() ||
+                    !s.each.memberships.empty() || !s.each.comparisons.empty()) return false;
+            }
             for (auto& [idx, domain] : s.indexed) {
                 intersect_domain(domain, s.each);
                 s.length.lo = std::max<int64_t>(s.length.lo, idx<0 ? 1 : idx+1);
@@ -804,6 +849,24 @@
         verify += "        }\n        if (_matches!="+count+") return false;\n";
     }
 
+    // Draw one operand uniformly, then invert in Z/(2^32). A frozen or
+    // missing operand instead determines the other one. Final checks read
+    // both candidates before either is published.
+    static void map_equation_code(const MapEquation& eq,std::string& sample,std::string& verify) {
+        auto active=[](Arr* a){return "_rand_enabled_"+a->cpp;};
+        auto next=[](Arr* a){return "_next_"+a->cpp;};
+        auto read=[&](Arr* a,const std::string& k){
+            return "vsim_map_rd(("+active(a)+" ? "+next(a)+" : "+a->cpp+"),"+k+")";
+        };
+        auto x=read(eq.lhs,eq.left), y=read(eq.rhs,eq.right), z=lit(eq.result);
+        auto u=next(eq.lhs), v=next(eq.rhs);
+        sample+="      if ("+active(eq.lhs)+" && "+u+".count("+eq.left+"))\n"
+                "        "+u+".at("+eq.left+")=static_cast<uint32_t>("+z+(eq.subtract?" + ":" - ")+y+");\n"
+                "      else if ("+active(eq.rhs)+" && "+v+".count("+eq.right+"))\n"
+                "        "+v+".at("+eq.right+")=static_cast<uint32_t>("+(eq.subtract?x+" - "+z:z+" - "+x)+");\n";
+        verify+="      if (static_cast<uint32_t>("+x+(eq.subtract?" - ":" + ")+y+")!="+z+") return false;\n";
+    }
+
     static void sequence_code(Arr* a, const SequenceDomain& s, std::string& check,
                               std::string& sample, std::string& verify, std::string& commit) {
         const auto enabled = "_rand_enabled_" + a->cpp, temp = "_next_" + a->cpp;
@@ -839,6 +902,12 @@
                           sequence_draw(values) + ") & " + lit(maskv(a->ew)) + ";\n";
             // Never materialize absent keys. Missing entries read the
             // fallback, including during constraint validation below.
+            for (const auto& [key,domain] : s.keyed) {
+                const auto allowed=allowed_intervals(domain);
+                sample += "        if (auto _at = "+temp+".find("+key+"); _at != "+temp+".end()) ";
+                sample += allowed.empty() ? "return false;\n" :
+                    "_at->second = static_cast<uint32_t>("+sequence_draw(allowed)+");\n";
+            }
             for (const auto& [key,bits] : s.map_pins)
                 sample += "        if (auto _at = "+temp+".find("+key+"); _at != "+temp+
                           ".end()) _at->second = "+lit(bits)+";\n";
@@ -899,6 +968,8 @@
         if (!each.empty()) verify += "        for (const auto& _item : _arr) {\n" + each + "        }\n";
         for (const auto& [i, domain] : s.indexed)
             verify += predicates(domain, read(i<0 ? "_arr.back()" : "_arr[" + number(i) + "]"));
+        for (const auto& [key,domain] : s.keyed)
+            verify += predicates(domain,read("vsim_map_rd(_arr, "+key+")"));
         for (const auto& [key,bits] : s.map_pins)
             verify += "        if (vsim_map_rd(_arr, "+key+") != "+lit(bits)+") return false;\n";
         if (s.distinct_ends) verify += "        if (_arr.front() == _arr.back()) return false;\n";

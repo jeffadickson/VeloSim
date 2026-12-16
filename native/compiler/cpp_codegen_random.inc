@@ -1233,6 +1233,8 @@
                     sequence_code(a, it->second, check, sample, verify, commit);
                 else if (auto wide = domains.wide.find(a); wide != domains.wide.end())
                     wide_sequence_code(a, wide->second, check, sample, verify, commit);
+        for (const auto& equation:domains.map_equations)
+            map_equation_code(equation,sample,verify);
         if (domains.handles) child_draw=handle_sequence_draw(domains);
         return check + sample + conditional_sample + verify + domains.literal_checks + child_draw + commit + "      return true;\n";
     }
