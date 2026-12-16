@@ -902,3 +902,7 @@ Positive lint does not exercise the simulator. The two supplemental runs are sep
 ### QUAL-205 | Validation-only instance randomization
 
 Validation covers matching integral member comparisons without inline constraints. Live cyclic lower bounds require unsigned matching widths through 16 bits. No general aggregate validation or four-state qualification.
+
+### QUAL-206 | Explicit array subsets and struct state reads
+
+One constant unique subset per fixed array with independent unrestricted integral elements up to 32 bits. State reads cover signed 32-bit direct members of non-random structures up to 64 bits. No arbitrary mixed groups, nested structures or randomized aggregate writes.

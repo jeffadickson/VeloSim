@@ -1291,3 +1291,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-205 | Validation-only instance randomization
 
 00d9add and 79acf40. Fresh cs306full 110/165 in 359 s, 55 failures, 1 gains, zero losses. See verification/m10/csharp-statecheck.json. Of those, 108 ran simulations and 2 were positive lint only. Separate replays reached 50/50 guards.
+
+### QUAL-206 | Explicit array subsets and struct state reads
+
+c574fce and 3c35995. Fresh cs307full 112/165 in 355 s, 53 failures, 2 gains, zero losses. See verification/m10/csharp-selections.json. Of those, 110 ran simulations and 2 were positive lint only. Separate replays reached 7/7 guards.

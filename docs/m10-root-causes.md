@@ -1339,3 +1339,7 @@ The two original lint drivers disable both harness components. The adapter treat
 ### QUAL-205 | Validation-only instance randomization
 
 Inclusive member comparisons failed elaboration. Constant lowering could not identify null activation and the reader lacked validation of unchanged longint fields.
+
+### QUAL-206 | Explicit array subsets and struct state reads
+
+Unique selects were only recognized under weighted solve ordering. The object graph solver also rejected read-only structure members as if they required class handles.

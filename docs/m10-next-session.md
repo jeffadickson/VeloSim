@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-206 | C# only
+
+Pair c574fce and 3c35995. Fresh cs307full 112/165 in 355 s, 53 failures, 2 gains, zero losses. See verification/m10/csharp-selections.json. Of those, 110 ran simulations and 2 were positive lint only. Separate replays reached 7/7 guards. Follow QUAL-168, QUAL-177/178 and QUAL-206. Next Resolve inherited quotient sizes, conditional elements and products of queue indices independently of storage width. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-205 | C# only
 
 Pair 00d9add and 79acf40. Fresh cs306full 110/165 in 359 s, 55 failures, 1 gains, zero losses. See verification/m10/csharp-statecheck.json. Of those, 108 ran simulations and 2 were positive lint only. Separate replays reached 50/50 guards. Follow QUAL-168, QUAL-177/178 and QUAL-205. Next Implement explicit all-different groups on selected fixed array elements independently of weighted ordering. Full 2,238 gate outstanding. No other frontend campaigns.

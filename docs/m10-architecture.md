@@ -1295,3 +1295,7 @@ Accept the pinned positive lint contract only, run C# elaboration and generation
 ### QUAL-205 | Validation-only instance randomization
 
 Keep the null marker distinct from integer zero. Dispatch the validator virtually on the current instance, call the pre hook before checking derived and inherited predicates and the post hook only after success. Invalidate a small unsigned cyclic candidate bag when its live floor changes.
+
+### QUAL-206 | Explicit array subsets and struct state reads
+
+Reuse the selected operand list with an independent tag. Sample a sparse partial permutation only at the selected offsets. Bind a read-only snapshot of a resolved structure slice to the equality solver for one draw.
