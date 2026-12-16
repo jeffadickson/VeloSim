@@ -2517,3 +2517,11 @@ TITLE: Random seed side effects and model-driven schedules
 STATEMENT: >>>
 The two-state C# path shall consume the same draws for discarded and retained system function results. Support the pinned Verilator ordering for a writable 32-bit $random seed and leave the $urandom argument unchanged. Honor the original binary schedule in either supported flag channel without substituting it for custom hosts or combining it with the wrapper clock. Trace cpp_codegen.cpp and velosim_backend.py to csharp_seeded.sv, csharp_badseed.sv, test_csharp_binary_schedule and verification/m10/csharp-seeds.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-200
+STATUS: Draft
+TITLE: Intersect scoped sets before publication
+STATEMENT: >>>
+The two-state reader shall combine literal membership alternatives as a union, intersect all hard clauses and preserve prior target storage on failure. Trace VFE-M10-INTERVAL-043 through cpp_codegen_scope_random.inc to csharp_scopeset.sv, compiler_csharp_packed and verification/m10/csharp-scopeset.json.
+<<<
