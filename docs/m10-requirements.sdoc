@@ -3085,3 +3085,11 @@ TITLE: Live bounds on named runtime sequences
 STATEMENT: >>>
 An empty queue or dynamic array shall have right index minus one, independent of capacity and element width. After mutation query the new extent. Trace tests/native/csharp_livequery.sv and verification/m10/csharp-live-queries.json. See VFE-M10-INTERVAL-109.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-270
+STATUS: Draft
+TITLE: Runtime rows under fixed and typed indices
+STATEMENT: >>>
+Reads of absent keyed queues shall preserve cardinality. Mutations shall affect the selected row. Preserve initial pattern lengths including singleton and empty rows. Trace tests/native/csharp_rowshapes.sv and verification/m10/csharp-row-shapes.json. See VFE-M10-INTERVAL-110.
+<<<
