@@ -1327,3 +1327,7 @@ Predeclare module classes, then populate their bodies after registration. Carry 
 ### QUAL-213 | Bounded integer powers and inverse draws
 
 Separate scalar relation dispatch and declaration checks into cpp_codegen_scalar_relations.inc. Reuse vsim_pow. Sample the direct relation without enumeration. For a frozen result, sample matching preimages uniformly and reject an empty set before committing.
+
+### QUAL-214 | Joint sampling for small nested interval graphs
+
+Retain ranges in the object graph and sample independent storage ranks after propagation. Fall back to exhaustive reservoir sampling for sparse small products, verify every predicate again and only then publish.

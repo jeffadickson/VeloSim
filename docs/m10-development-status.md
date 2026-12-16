@@ -1323,3 +1323,7 @@ cc0150f and dc816b3. Fresh cs311full 120/165 in 459 s, 45 failures, 3 gains, zer
 ### QUAL-213 | Bounded integer powers and inverse draws
 
 bfb50f0 and 3be4250. Fresh cs314full 125/165 in 412 s, 40 failures, 1 gains, zero losses. See verification/m10/csharp-powers.json. Of those, 122 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards.
+
+### QUAL-214 | Joint sampling for small nested interval graphs
+
+b84a713 and 4ecae90. Fresh cs315full 126/165 in 424 s, 39 failures, 1 gains, zero losses. See verification/m10/csharp-mixedgraph.json. Of those, 123 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards.

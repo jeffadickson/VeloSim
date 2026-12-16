@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-214 | C# only
+
+Pair b84a713 and 4ecae90. Fresh cs315full 126/165 in 424 s, 39 failures, 1 gains, zero losses. See verification/m10/csharp-mixedgraph.json. Of those, 123 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 1/1 guards. Follow QUAL-168, QUAL-177/178 and QUAL-214. Next Extend the existing ordered factors to finite solve-before domains with conditional ranges. Test selector probabilities independently. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-213 | C# only
 
 Pair bfb50f0 and 3be4250. Fresh cs314full 125/165 in 412 s, 40 failures, 1 gains, zero losses. See verification/m10/csharp-powers.json. Of those, 122 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards. Follow QUAL-168, QUAL-177/178 and QUAL-213. Next Combine bounded membership with nested class graph ordering. Check the actual values independently of the upstream finish marker. Full 2,238 gate outstanding. No other frontend campaigns.

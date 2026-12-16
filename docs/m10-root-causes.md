@@ -1371,3 +1371,7 @@ An if with a conditional equality was unsupported. Module class bodies were boun
 ### QUAL-213 | Bounded integer powers and inverse draws
 
 The interval solver could not bind a bounded exponent to a sized power result. A shift rewrite would obscure the signed exponent in the packed predicate.
+
+### QUAL-214 | Joint sampling for small nested interval graphs
+
+Mixed interval and nested order terms did not survive elaboration together. Even when all constraints were honored, equal successor probabilities biased the joint distribution.

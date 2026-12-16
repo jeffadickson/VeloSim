@@ -934,3 +934,7 @@ Single scalar guarded pin on a non-polymorphic class with at most two one-bit se
 ### QUAL-213 | Bounded integer powers and inverse draws
 
 One integral pair, positive decimal radix, cast matching an unsigned result up to 32 bits, at most 65,536 representable exponent choices. No general exponent solver or four-state claim.
+
+### QUAL-214 | Joint sampling for small nested interval graphs
+
+Small products up to 4096 tuples after propagation. Large ordered products still use constructive draws with possible bias. Signed int leaves, concrete classes and two-state only.
