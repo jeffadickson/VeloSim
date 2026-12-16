@@ -3339,3 +3339,13 @@ Follow QUAL-168 and QUAL-177/178 with INTERVAL-060 Release CLI. The upstream dri
 Substituting the rank for its enum value tripped line 31. csharp_badunique.sv tests a satisfiable case with unequal per-index bounds. It must report unsupported (RAND_DOMAIN at 10:10 identifying rule 4:3, exit 4, no header), never unsatisfiable. LLVM 19.1.1 generator coverage in cpp_codegen_sequence_random.inc and cpp_codegen_random.inc was 96.92/65.93 and 93.41/69.33 percent line/branch respectively on 130 nonempty cs316full graphs, one inherited preview and two directed inputs.
 
 compiler_csharp_packed passed 1/1 in 345.10 s. Separate instrumented replay reached the sole guard in t_constraint_unq_arr_derived 100 times with matching output.
+
+## QUAL-218 | Fixed handle arrays and state queues
+
+Follow QUAL-168 and QUAL-177/178 with INTERVAL-061 Release CLI. Bind explicit and foreach predecessor comparisons to the same strict order. An enabled range accepts repeated identities, while a strict order on repeated identities is infeasible. For order, split at frozen anchors and draw a sorted sample without replacement in each gap using Floyd's algorithm. Check all identities and strict comparisons before publishing. Reuse the existing child projection solver for the interval case.
+
+csharp_objectarray.sv checks all four possible triples across 4096 draws (seed 319001) with hit counts required in [820,1228]. It also checks a frozen middle field, failure rollback, an impossible alias and a legal alias. Removing the duplicate identity check tripped line 50. A partial chain in csharp_badobjectarray.sv rejected with RAND_DOMAIN at 13:9 identifying rule 7:3, exit 4, no header.
+
+The queue case csharp_queuebounds.sv has one legal value in the true branch and three in the false branch. Seed 320001, 4096 draws, require 810 to 1240 true. Also check vacuous loops, state edits, disabled selector, rollback and queue preservation. Skipping the first index tripped line 30. csharp_badqueuebounds.sv must reject longint queue with RAND_QUEUE_BOUNDS at 3:11, exit 4 and no header. LLVM 19.1.1 generator coverage in cpp_codegen_sequence_random.inc, cpp_codegen_scalar_relations.inc and cpp_codegen_random.inc was 96.92/66.00, 94.09/61.54 and 93.70/68.67 percent line/branch respectively on 132 nonempty cs317full graphs, two previews and five directed inputs. Generated simulator branch coverage unmeasured.
+
+compiler_csharp_packed passed 1/1 in 369.14 s. Separate instrumented replays reached six of six guards on t_constraint_cls_arr_member and ten of ten on t_constraint_foreach with matching output.

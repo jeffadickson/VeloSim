@@ -1,12 +1,13 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain, members };
+    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* f:type->fields)
             for (auto* tag:lst(f->node,"Attributes"))
                 if (tag->name()=="vfe.scalar_layout.1") return ScalarRelation::members;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
+                if (tag->name()=="vfe.queue_bounds.1") return ScalarRelation::queues;
                 if (tag->name()=="vfe.solve_chain.1") return ScalarRelation::chain;
                 if (tag->name()=="vfe.bit_predicate.1") return ScalarRelation::bits;
                 if (tag->name()=="vfe.guarded_pin.1") return ScalarRelation::guarded;
@@ -122,6 +123,130 @@
                "        if (!("+fits+") || (_pinned(_sel) && _value!="+literal+")) return false;\n"+
                publish+"        "+var+"=static_cast<"+stype(target->w)+">(_value);\n"
                "        return true;\n      }\n      return false;\n";
+    }
+
+    // Read-only queues restrict a signed scalar through a conjunction
+    // over live indices. A bit guard partitions the legal joint domain
+    // into at most two intervals, with empty loops contributing true.
+    std::string queue_bounds_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* at,const std::string& why) {
+            unsupported(at,"RAND_QUEUE_BOUNDS: "+why);
+            return std::string{};
+        };
+        auto blocks=lst(type->node,"Constraints");
+        if (type->base || blocks.size()!=1 || type->arr_fields.empty() ||
+            lst(type->node,"Variables").size()!=type->fields.size()+type->arr_fields.size())
+            return reject(call,"expected a concrete class with one rule");
+        for (auto& c:classes_)
+            if (c.get()!=type && class_assignable(c.get(),type)) return reject(call,"polymorphic class");
+        Sig *value=nullptr,*bit=nullptr;
+        for (auto* f:type->fields) {
+            if (f->static_prop || f->vkind || !f->node->get_field_bool("VpiIsRandomized") ||
+                f->node->get_field_int("VpiRandType")!=2 || f->node->get_field_bool("VpiConstantVariable"))
+                return reject(f->node,"expected mutable rand fields");
+            if (!value && f->sgn && f->w==32 && f->node->object_type()==OT::IntVar) value=f;
+            else if (!bit && !f->sgn && f->w==1 && f->node->object_type()==OT::BitVar) bit=f;
+            else return reject(f->node,"expected signed int and optional bit");
+        }
+        for (auto* v:lst(type->node,"Variables")) if (v->object_type()==OT::ArrayVar) {
+            auto* a=type->find_arr_field(v->name());
+            auto leaf=lst(v,"Variables");
+            if (v->get_field_int("VpiRandType")!=1 || !a || a->static_prop || a->akind!=2 ||
+                !a->axes.empty() || a->ew!=32 || !a->esgn || leaf.size()!=1 ||
+                leaf[0]->object_type()!=OT::IntVar) return reject(v,"expected state queue of int");
+        }
+        auto* block=blocks.front();
+        if (!value || lst(block,"Attributes").size()!=1 || !block->get_field_bool("VpiIsConstraintEnabled"))
+            return reject(block,"missing int field or inactive rule");
+        std::string code;
+        bool loop_seen=false;
+        unsigned budget=256;
+        auto visit=[&](auto&& self,Node* owner,const char* list,Node* binder,Node* array,unsigned depth)->bool {
+            auto items=lst(owner,list);
+            if (depth>10 || items.empty()) return false;
+            for (auto* n:items) {
+                if (!n || !budget) return false;
+                --budget;
+                if (!binder && (n->object_type()==OT::ConstrIf || n->object_type()==OT::ConstrIfElse)) {
+                    auto* guard=ref1(n,"Condition");
+                    if (!bit || !guard || guard->object_type()!=OT::Operation ||
+                        guard->get_field_int("VpiOpType")!=V::VpiEqOp) return false;
+                    auto args=lst(guard,"Operands");
+                    if (args.size()!=2 || relation_field(type,args[0],true)!=bit) return false;
+                    auto k=interval_bound(args[1]);
+                    if (!k || *k>1) return false;
+                    code+="        if (_sel=="+std::to_string(*k)+") {\n";
+                    if (!self(self,n,"Constraint_exprs",nullptr,nullptr,depth+1)) return false;
+                    if (n->object_type()==OT::ConstrIfElse) {
+                        code+="        } else {\n";
+                        if (!self(self,n,"Else_constraint_exprs",nullptr,nullptr,depth+1)) return false;
+                    }
+                    code+="        }\n";
+                    continue;
+                }
+                if (!binder && n->object_type()==OT::ConstrForeach) {
+                    auto vars=lst(n,"VpiLoopVars");
+                    auto* ref=ref1(n,"Variable");
+                    auto* decl=ref1(ref,"Actual_group");
+                    if (!ref || !decl || ref->object_type()!=OT::RefObj || decl->parent!=type->node ||
+                        decl->object_type()!=OT::ArrayVar || ref->name()!=decl->name() ||
+                        vars.size()!=1 || !vars[0] || vars[0]->object_type()!=OT::IntVar) return false;
+                    auto* q=type->find_arr_field(decl->name());
+                    if (!q) return false;
+                    loop_seen=true;
+                    code+="        for (int64_t _i=0;_i<static_cast<int64_t>("+q->cpp+".size());++_i) {\n";
+                    if (!self(self,n,"Constraint_exprs",vars[0],decl,depth+1)) return false;
+                    code+="        }\n";
+                    continue;
+                }
+                auto pair=lst(n,"Operands");
+                auto kind=n->get_field_int("VpiOpType");
+                if (n->object_type()!=OT::Operation || pair.size()!=2 || !pair[0] ||
+                    (kind!=V::VpiLtOp && kind!=V::VpiGtOp)) return false;
+                auto index=[&](Node* x) {
+                    return binder && x && x->object_type()==OT::RefObj && x->name()==binder->name() &&
+                           ref1(x,"Actual_group")==binder;
+                };
+                std::string rhs;
+                if (index(pair[1])) rhs="_i";
+                else if (auto k=interval_bound(pair[1],true)) rhs="("+std::to_string(*k)+"LL)";
+                else return false;
+                if (relation_field(type,pair[0],true)==value) {
+                    if (kind==V::VpiLtOp) code+="        _hi=std::min<int64_t>(_hi,"+rhs+"-1);\n";
+                    else code+="        _lo=std::max<int64_t>(_lo,"+rhs+"+1);\n";
+                } else {
+                    if (!array || pair[0]->object_type()!=OT::BitSelect || ref1(pair[0],"Actual_group")!=array ||
+                        pair[0]->name()!=array->name() || !index(ref1(pair[0],"VpiIndex"))) return false;
+                    code+="        if (!(vsim_sext("+type->find_arr_field(array->name())->cpp+"[_i],32)"+
+                          (kind==V::VpiLtOp?" < ":" > ")+rhs+")) return false;\n";
+                }
+            }
+            return true;
+        };
+        if (!visit(visit,block,"Constraint_items",nullptr,nullptr,0) || !loop_seen)
+            return reject(block,"invalid queue binding or comparator");
+        std::string enabled=bit ? "_rand_enabled_"+bit->cpp : "false";
+        std::string current=bit ? bit->cpp : "0";
+        std::string publish=bit ? "      if ("+enabled+") "+current+"=static_cast<uint8_t>(_sel);\n" : "";
+        const auto x=value->cpp;
+        return "      const auto _bounds=[&](unsigned _sel,int64_t& _lo,int64_t& _hi) {\n"
+               "        if (!"+enabled+" && _sel!="+current+") return false;\n"
+               "        if (!_rand_enabled_"+x+") _lo=_hi=vsim_sext("+x+",32);\n"+code+
+               "        return _lo<=_hi;\n"
+               "      };\n"
+               "      int64_t _lower[2]={-2147483648LL,-2147483648LL},_upper[2]={2147483647LL,2147483647LL};\n"
+               "      uint64_t _count[2]={};\n"
+               "      for (unsigned _s=0;_s<2;++_s) if (_bounds(_s,_lower[_s],_upper[_s]))\n"
+               "        _count[_s]=static_cast<uint64_t>(_upper[_s]-_lower[_s]+1);\n"
+               "      const auto _total=_count[0]+_count[1];\n"
+               "      if (!_total) return false;\n"
+               "      const auto _rank=std::uniform_int_distribution<uint64_t>(0,_total-1)(_rng);\n"
+               "      unsigned _sel=_rank>=_count[0];\n"
+               "      int64_t _v=_lower[_sel]+static_cast<int64_t>(_rank-(_sel?_count[0]:0));\n"
+               "      int64_t _a=_v,_b=_v;\n"
+               "      if (!_bounds(_sel,_a,_b)) return false;\n"+publish+
+               "      if (_rand_enabled_"+x+") "+x+"=static_cast<uint32_t>(_v);\n"
+               "      return true;\n";
     }
 
     // One aggregate has one backing value. Randomize a private copy,

@@ -2661,3 +2661,11 @@ TITLE: Sample a fixed array without replacement from legal codes
 STATEMENT: >>>
 For unsigned fixed arrays with a common supported element domain, respect all bounds and enum labels, draw distinct legal elements and validate the result before committing. Preserve base class constraints. If the domain is too small, report failure without publishing partial values. Reject unsupported unequal per-index bounds. Trace INTERVAL-060 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_wholeunique.sv, csharp_badunique.sv and verification/m10/csharp-wholeunique.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-218
+STATUS: Draft
+TITLE: Solve ranges and strict chains on handle arrays and live queue bounds
+STATEMENT: >>>
+On the C# two-state path, enforce a member interval or a complete strict adjacent order for existing object identities. Respect disabled fields, aliasing and nulls. Sample a uniform sorted subset in each feasible gap. Reject incomplete chains and preserve all member values on failed draws. Trace INTERVAL-061 and cpp_codegen_random.inc to csharp_objectarray.sv, csharp_badobjectarray.sv and verification/m10/csharp-objectarray.json. In cpp_codegen_scalar_relations.inc intersect live signed queue bounds for each feasible selector and weight branches by legal population. Never modify state queues. Verify with csharp_queuebounds.sv and csharp_badqueuebounds.sv.
+<<<

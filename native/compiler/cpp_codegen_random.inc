@@ -522,6 +522,116 @@
         return true;
     }
 
+    // Recognize only a complete, zero-based adjacent chain. Revalidate
+    // declaration identity, binder and the i!=0 guard on packed input.
+    bool collect_fixed_objects(Node* block,Cls* scope,Domains& domains) {
+        auto* a=domains.handles;
+        auto items=lst(block,"Constraint_items");
+        if (!a || a->akind || a->lo!=0 || a->depth<1 || a->depth>4096 || !a->axes.empty() ||
+            !block->get_field_bool("VpiIsConstraintEnabled") || items.empty() || !items.front() ||
+            lst(scope->node,"Constraints").size()!=1 || scope->arr_fields.size()!=1) return false;
+        auto* child=a->elem_cls;
+        if (!child || child->fields.size()!=1 || !lst(child->node,"Constraints").empty()) return false;
+        auto* f=child->fields.front();
+        if (f->static_prop || f->sgn || f->vkind || !f->w || f->w>32 ||
+            f->node->object_type()!=OT::BitVar || f->node->get_field_int("VpiRandType")!=2) return false;
+        auto is_array=[&](Node* n){
+            auto* decl=ref1(n,"Actual_group");
+            return n && decl && decl->parent==scope->node && n->name()==a->sv_name &&
+                decl->name()==a->sv_name && decl->object_type()==OT::ArrayVar;
+        };
+        Node* index=nullptr;
+        auto bound=[&](Node* n){
+            return n && index && n->object_type()==OT::RefObj &&
+                n->name()==index->name() && ref1(n,"Actual_group")==index;
+        };
+        auto match=[&](Node* path,int64_t offset) {
+            if (!path || path->object_type()!=OT::HierPath) return false;
+            auto parts=lst(path,"Path_elems");
+            if (parts.size()!=2 || !parts[0] || !parts[1] || parts[0]->object_type()!=OT::BitSelect ||
+                !is_array(parts[0]) || parts[1]->object_type()!=OT::RefObj ||
+                ref1(parts[1],"Actual_group") || parts[1]->name()!=f->sv_name) return false;
+            auto* sub=ref1(parts[0],"VpiIndex");
+            if (!index) return interval_bound(sub)==offset;
+            if (!offset) return bound(sub);
+            if (!sub || sub->object_type()!=OT::Operation || sub->get_field_int("VpiOpType")!=V::VpiSubOp)
+                return false;
+            auto args=lst(sub,"Operands");
+            return args.size()==2 && bound(args[0]) && interval_bound(args[1])==1;
+        };
+        if (items.front()->object_type()==OT::ConstrForeach) {
+            auto* group=items.front();
+            auto binders=lst(group,"VpiLoopVars");
+            auto body=lst(group,"Constraint_exprs");
+            if (items.size()!=1 || !is_array(ref1(group,"Variable")) || binders.size()!=1 ||
+                !(index=binders[0]) || index->object_type()!=OT::IntVar || body.size()!=1 || !body[0]) return false;
+            auto* item=body[0];
+            if (item->object_type()==OT::Operation && item->get_field_int("VpiOpType")==V::VpiInsideOp) {
+                auto args=lst(item,"Operands");
+                if (args.size()!=2 || !match(args[0],0) || !args[1] || args[1]->object_type()!=OT::Range) return false;
+                auto lo=interval_bound(ref1(args[1],"Left_expr")),hi=interval_bound(ref1(args[1],"Right_expr"));
+                if (!lo || !hi || *lo>*hi || static_cast<uint64_t>(*hi)>maskv(f->w)) return false;
+                auto d=integral_domain(f->w,false);
+                d.lo=*lo; d.hi=*hi;
+                d.comparisons={">="+std::to_string(*lo)+"LL","<="+std::to_string(*hi)+"LL"};
+                domains.projections.emplace(f,std::move(d));
+                return true;
+            }
+            auto* guard=ref1(item,"Condition");
+            if (item->object_type()!=OT::ConstrIf || !guard || guard->object_type()!=OT::Operation ||
+                guard->get_field_int("VpiOpType")!=V::VpiNeqOp) return false;
+            auto args=lst(guard,"Operands");
+            if (args.size()!=2 || !bound(args[0]) || interval_bound(args[1])!=0) return false;
+            items=lst(item,"Constraint_exprs");
+            if (items.size()!=1) return false;
+        } else if (items.size()!=static_cast<size_t>(a->depth-1)) return false;
+        int64_t pos=0;
+        for (auto* item:items) {
+            if (!item || item->object_type()!=OT::Operation || item->get_field_int("VpiOpType")!=V::VpiLtOp)
+                return false;
+            auto args=lst(item,"Operands");
+            if (args.size()!=2 || !match(args[0],index ? -1:pos) || !match(args[1],index ? 0:pos+1)) return false;
+            ++pos;
+        }
+        domains.increasing=f;
+        return true;
+    }
+
+    // A strictly increasing sequence is a sorted subset. Split the
+    // domain at frozen entries, then use Floyd's subset algorithm in
+    // each open gap. Aliased handles cannot be strictly ordered.
+    std::string increasing_objects(Arr* array,Sig* field) {
+        const auto f=field->cpp;
+        return "      {\n"
+               "        const auto& _rows=this->"+array->cpp+";\n"
+               "        constexpr size_t _n="+std::to_string(array->depth)+";\n"
+               "        std::array<uint64_t,_n> _values{};\n"
+               "        std::map<const void*,bool> _identities;\n"
+               "        size_t _start=0; uint64_t _floor=0;\n"
+               "        for (size_t _i=0;_i<=_n;++_i) {\n"
+               "          uint64_t _bound="+lit(1ULL<<field->w)+";\n"
+               "          if (_i<_n) {\n"
+               "            auto& _row=_rows[_i];\n"
+               "            if (!_row || !_identities.emplace(_row.get(),true).second) return false;\n"
+               "            if (_rand_enabled_"+array->cpp+" && _row->_rand_enabled_"+f+") continue;\n"
+               "            _values[_i]=_bound=_row->"+f+";\n"
+               "          }\n"
+               "          const size_t _need=_i-_start;\n"
+               "          if (_bound<_floor+_need) return false;\n"
+               "          std::map<uint64_t,bool> _subset;\n"
+               "          for (uint64_t _j=_bound-_need;_j<_bound;++_j) {\n"
+               "            auto _r=std::uniform_int_distribution<uint64_t>(_floor,_j)(_rng);\n"
+               "            if (!_subset.emplace(_r,true).second) _subset.emplace(_j,true);\n"
+               "          }\n"
+               "          for (const auto& _pair:_subset) _values[_start++]=_pair.first;\n"
+               "          _start=_i+1; _floor=_bound+1;\n"
+               "        }\n"
+               "        for (size_t _i=1;_i<_n;++_i) if (_values[_i-1]>=_values[_i]) return false;\n"
+               "        for (size_t _i=0;_i<_n;++_i) if (_rand_enabled_"+array->cpp+" && _rows[_i]->_rand_enabled_"+f+")\n"
+               "          _rows[_i]->"+f+"=static_cast<"+stype(field->w)+">(_values[_i]);\n"
+               "      }\n";
+    }
+
     bool collect_handle_foreach(Node* block, Domains& domains) {
         auto* a=domains.handles;
         auto items=lst(block,"Constraint_items");
@@ -698,6 +808,8 @@
             }
             return true;
         }
+        if (!inputs && attrs.size()==1 && attrs[0]->name()=="vfe.fixed_objects.1")
+            return collect_fixed_objects(block,scope,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_slot.1")
             return collect_handle_slot(block,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
@@ -979,6 +1091,13 @@
     // Class handles have no integral element width. Keep their shape
     // separate from the resizable integral sequence solver.
     static bool handle_sequence(Node* v, Arr* a) {
+        if (a && !a->akind && a->elem_cls && !a->static_prop && a->axes.empty() &&
+            a->fixed_axes.size()<=1 && v->get_field_bool("VpiIsRandomized") && v->parent) {
+            auto rules=lst(v->parent,"Constraints");
+            if (rules.size()!=1) return false;
+            auto tags=lst(rules[0],"Attributes");
+            return tags.size()==1 && tags[0]->name()=="vfe.fixed_objects.1";
+        }
         return a && a->elem_cls && !a->static_prop && !a->bounded_queue &&
                (a->akind==1 || a->akind==2) && a->axes.empty() &&
                v->get_field_bool("VpiIsRandomized");
@@ -1013,6 +1132,7 @@
     // the entire draw because the original sequence retains ownership.
     std::string handle_sequence_draw(const Domains& parent) {
         auto* a=parent.handles;
+        if (parent.increasing) return increasing_objects(a,parent.increasing);
         auto* child=a->elem_cls;
         Domains leaf;
         if (auto it=random_domains_.find(child); it!=random_domains_.end()) leaf=it->second;
@@ -1702,6 +1822,7 @@
             }
             if (scalar_draws_.contains(type)) return true;
             auto result=relation==ScalarRelation::guarded ? guarded_draw(type,call) :
+                        relation==ScalarRelation::queues ? queue_bounds_draw(type,call) :
                         relation==ScalarRelation::members ? member_draw(type,call) :
                         relation==ScalarRelation::chain ? chain_draw(type,call) :
                         relation==ScalarRelation::power ? power_draw(type,call) : bit_draw(type,call);

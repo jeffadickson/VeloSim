@@ -128,6 +128,7 @@
         std::unordered_map<Sig*, RandDomain> scalars;
         std::map<Arr*, SequenceDomain> arrays;
         std::optional<int64_t> slot; // A selected handle rather than all elements.
+        Sig* increasing = nullptr; // Full strict order on one fixed sequence of handles.
         Arr* handles = nullptr; // Existing identities, no length or element replacement.
         std::unordered_map<Sig*, RandDomain> projections; // Uniform foreach restrictions on scalar members.
         std::vector<std::pair<Sig*, Sig*>> solve_order;
