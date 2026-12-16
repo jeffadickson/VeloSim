@@ -1435,3 +1435,7 @@ Multidimensional foreach used only its first index. The packed graph lacked link
 ### QUAL-229 | Compiled startup fragments and width-aware random draws
 
 An original driver inspected startup code that existed only inside the header. Homogeneous random concatenations also emitted full-width temporaries even when high bits were discarded.
+
+### QUAL-230 | Fixed-array reduction limit diagnostics
+
+Explicit maximum reduction extent was absent. The standalone adapter refused negative compilation contracts, then a preview failed byte comparison on Windows line endings.

@@ -998,3 +998,7 @@ Zero-based fixed axes of rank 2 through 8, one grid block per field, same-width 
 ### QUAL-229 | Compiled startup fragments and width-aware random draws
 
 Only direct two-state assignments from unseeded homogeneous $random concatenations are fused. Seeded and mixed operands remain on the general path. No separate fragment for delayed startup, lint, public-flat or split-class mode. Generated size measurements do not establish throughput.
+
+### QUAL-230 | Fixed-array reduction limit diagnostics
+
+Only supported direct projected sequence folds on a fixed rank-one field. The CLI fails closed without implementing lint suppression or treating a rejected fold as a solvable constraint. Negative compilation is not simulation.

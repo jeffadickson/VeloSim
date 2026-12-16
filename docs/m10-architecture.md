@@ -1391,3 +1391,7 @@ Keep loop-variable identity through packed transport. Expand procedural foreach 
 ### QUAL-229 | Compiled startup fragments and width-aware random draws
 
 Emit the executable untimed process body once as a compiled include on request. Record its digest. Replay header and startup guard sites separately. Fuse homogeneous unseeded random word or equal-bit packing into the destination while preserving least-significant-first stream consumption.
+
+### QUAL-230 | Fixed-array reduction limit diagnostics
+
+Check resolved single-axis extents on supported projected folds. Keep the default API diagnostic, isolate CLI presentation and disable cache hits under the explicit policy. Use the actual upstream expected-failure oracle.

@@ -1387,3 +1387,7 @@ e072979 and fc3d238. Fresh cs328full 148/165 in 483 s, 17 failures, 1 gains, zer
 ### QUAL-229 | Compiled startup fragments and width-aware random draws
 
 15f050c and 0d45a19. Fresh cs330full 150/165 in 535 s, 15 failures, 1 gains, zero losses. See verification/m10/csharp-random-stream.json. Of those, 147 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards.
+
+### QUAL-230 | Fixed-array reduction limit diagnostics
+
+b20261e and 108b80f. Fresh cs331full 151/165 in 514 s, 14 failures, 1 gains, zero losses. See verification/m10/csharp-reduction-limit.json. Of those, 147 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output.

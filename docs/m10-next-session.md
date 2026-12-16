@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-230 | C# only
+
+Pair b20261e and 108b80f. Fresh cs331full 151/165 in 514 s, 14 failures, 1 gains, zero losses. See verification/m10/csharp-reduction-limit.json. Of those, 147 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Follow QUAL-168, QUAL-177/178 and QUAL-230. Next Investigate forward-declared class constraints and wide random fields, including t_randomize_method_constraints. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-229 | C# only
 
 Pair 15f050c and 0d45a19. Fresh cs330full 150/165 in 535 s, 15 failures, 1 gains, zero losses. See verification/m10/csharp-random-stream.json. Of those, 147 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 6/6 guards. Follow QUAL-168, QUAL-177/178 and QUAL-229. Next Trace reduction size-limit diagnostics through the C# frontend and upstream expected-failure oracle. Full 2,238 gate outstanding. No other frontend campaigns.
