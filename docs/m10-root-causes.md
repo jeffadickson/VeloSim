@@ -1311,3 +1311,7 @@ Two drivers needed typed system functions in constraints. Their checks include f
 ### QUAL-198 | Process identity, stream ownership and shallow copies
 
 Three drivers needed genuine process handles, stream restore across calls, object seed propagation and shallow class copies. The previous writer lost new followed by a handle.
+
+### QUAL-199 | Seed writeback and model-driven binary schedules
+
+Three original Python drivers requested a model-driven main in v_flags2. A discarded random draw still advances state. The seed driver also requires inout writeback distinct from urandom.

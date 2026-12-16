@@ -1267,3 +1267,7 @@ Reuse the ordinary expression graph with a whitelist at both boundaries. Exhaust
 ### QUAL-198 | Process identity, stream ownership and shallow copies
 
 Allocate one tagged process declaration per C# design. Bind its per-initial engine with a scoped runtime guard during synchronous calls. Reuse checked instance dispatch, object engine state parsing and dynamic shallow copying.
+
+### QUAL-199 | Seed writeback and model-driven binary schedules
+
+Route C# --binary requests through the existing VS_SELF_DRIVEN and VS_TIMING_LOOP host controls. Share one random expression emitter across task and value contexts, applying the pinned Verilator draw and writeback order.

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-199 | C# only
+
+Pair 986cb13 and a7ba9e2. Fresh cs300full 100/165 in 347 s, 65 failures, 4 gains, zero losses. See verification/m10/csharp-seeds.json. Separate replays reached 15/15 guards. Follow QUAL-168, QUAL-177/178 and QUAL-199. Next Prioritize repeated constraint declaration and type-specialization failures, including inherited and cross-object domains. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-198 | C# only
 
 Pair 986cb13 and 1867373. Fresh cs299full 96/165 in 366 s, 69 failures, 3 gains, zero losses. See verification/m10/csharp-process.json. Separate replays reached 23/23 guards. Follow QUAL-168, QUAL-177/178 and QUAL-198. Next Support the self-driven binary schedule via both original flag channels and preserve seed updates when discarding random results. Full 2,238 gate outstanding. No other frontend campaigns.

@@ -1263,3 +1263,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-198 | Process identity, stream ownership and shallow copies
 
 986cb13 and 1867373. Fresh cs299full 96/165 in 366 s, 69 failures, 3 gains, zero losses. See verification/m10/csharp-process.json. Separate replays reached 23/23 guards.
+
+### QUAL-199 | Seed writeback and model-driven binary schedules
+
+986cb13 and a7ba9e2. Fresh cs300full 100/165 in 347 s, 65 failures, 4 gains, zero losses. See verification/m10/csharp-seeds.json. Separate replays reached 15/15 guards.
