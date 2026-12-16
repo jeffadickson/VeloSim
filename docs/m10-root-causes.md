@@ -1287,3 +1287,7 @@ The frontend lost enum ordering or resolved labels as state variables. The gener
 ### QUAL-192 | Per-instance named constraint modes
 
 The reader could not resolve constraint_mode on a named block. Both constructor initialization and live domain changes require per-instance activity, independent of rand_mode.
+
+### QUAL-193 | Whole-sequence draws and dynamic rows
+
+Whole-queue std::randomize was being sent to the free scalar and associative path. Foreach terms need each selector bound to the destination declaration. A separate rank-two selection lost both dynamic dimensions at elaboration.

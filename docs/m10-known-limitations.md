@@ -850,3 +850,7 @@ Unsigned scalar randc through 32 bits and finite enum labels through 62 bits wit
 ### QUAL-192 | Per-instance named constraint modes
 
 Concrete non-inherited classes with up to four named scalar constraints and no inline draws or activation lists. Cyclic mode changes require one rule and one random field. Static or whole-object mode settings remain outside this implementation.
+
+### QUAL-193 | Whole-sequence draws and dynamic rows
+
+One integral queue or dynamic array with simple element predicates and decimal interval membership. Rank-two dynamic class members are limited to uninitialized bit, logic and int through 64 bits. Joint randomization of nested sequences remains open.

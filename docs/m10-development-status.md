@@ -1239,3 +1239,7 @@ e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero
 ### QUAL-192 | Per-instance named constraint modes
 
 8718009 and bee56b5. Fresh cs293full 82/165 in 348 s, 83 failures, 2 gains, zero losses. See verification/m10/csharp-modes.json. Separate replays reached 34/34 guards.
+
+### QUAL-193 | Whole-sequence draws and dynamic rows
+
+9bf826b and 43f6845. Fresh cs294full 84/165 in 297 s, 81 failures, 2 gains, zero losses. See verification/m10/csharp-scope-each.json. Separate replays reached 20/20 guards.

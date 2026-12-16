@@ -1243,3 +1243,7 @@ Per-object per-field vectors use std::shuffle on refill and pop only after all p
 ### QUAL-192 | Per-instance named constraint modes
 
 Use a declaration-order bit per named rule and emit checked interval plans by activity mask only for classes using the method. A changed bit invalidates a cyclic permutation. Setting the same value preserves it.
+
+### QUAL-193 | Whole-sequence draws and dynamic rows
+
+Share sequence emission between declaration constraints and scope draws. Carry the target through each selector and preserve unsigned bounds. Represent a two-dimensional dynamic member as nested ArrayVar nodes including a single typed leaf.

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-193 | C# only
+
+Pair 9bf826b and 43f6845. Fresh cs294full 84/165 in 297 s, 81 failures, 2 gains, zero losses. See verification/m10/csharp-scope-each.json. Separate replays reached 20/20 guards. Follow QUAL-168, QUAL-177/178 and QUAL-193. Next Resolve independent soft constraints by retaining compatible higher-priority predicates. Keep cross-object and dependent cases explicit. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-192 | C# only
 
 Pair 8718009 and bee56b5. Fresh cs293full 82/165 in 348 s, 83 failures, 2 gains, zero losses. See verification/m10/csharp-modes.json. Separate replays reached 34/34 guards. Follow QUAL-168, QUAL-177/178 and QUAL-192. Next Bind foreach element constraints on std::randomize queues and dynamic arrays. Test empty and unsatisfiable domains. Full 2,238 gate outstanding. No other frontend campaigns.
