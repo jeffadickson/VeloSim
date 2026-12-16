@@ -3093,3 +3093,7 @@ QUAL-168 and QUAL-177/178 procedure, SDK 11.0.101 Release and WSL Ubuntu 24.04 c
 ## QUAL-186 | Runtime weighted statements and production arguments
 
 QUAL-168 and QUAL-177/178 procedure, SDK 11.0.101 Release and WSL Ubuntu 24.04 clang++-19. The first preview passed t_randsequence_func, but t_randcase failed with a generated constant zero in place of randfunc(). The corrected preview passed both. CTest compiler_csharp_packed passed 1/1 in 147.75 s. The new directed case checks 33 evaluations including an all-zero choice, forced and empty arms, a function-local choice, default and explicit arguments, capture before modifying caller storage and repeated production calls. No new native coverage run or four-state credit.
+
+## QUAL-187 | Finite production dispatch and interleaving
+
+QUAL-168 and QUAL-177/178 procedure, SDK 11.0.101 Release, WSL Ubuntu 24.04 clang++-19. CTest compiler_csharp_packed passed 1/1 in 146.65 s. The directed probe runs 256 pairs of two-by-two joins, checking both endpoint biases and every observed order against the six legal shuffles. It requires contiguous and mixed results where appropriate, checks a default-first case, single zero weight, selected post-action and local return. This finite check does not establish distribution equivalence. Original t_randsequence_svtests still has unsupported break statements and duplicate productions under the active preprocessing contract. No change to upstream definitions. No native coverage rerun on this C#-only change or four-state credit.
