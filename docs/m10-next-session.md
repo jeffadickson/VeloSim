@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-192 | C# only
+
+Pair 8718009 and bee56b5. Fresh cs293full 82/165 in 348 s, 83 failures, 2 gains, zero losses. See verification/m10/csharp-modes.json. Separate replays reached 34/34 guards. Follow QUAL-168, QUAL-177/178 and QUAL-192. Next Bind foreach element constraints on std::randomize queues and dynamic arrays. Test empty and unsatisfiable domains. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-191 | C# only
 
 Pair 8718009 and ef96698. Fresh cs292full 80/165 in 327 s, 85 failures, 2 gains, zero losses. See verification/m10/csharp-cyclic.json. Separate replays reached 20/20 guards. Follow QUAL-168, QUAL-177/178 and QUAL-191. Next Support named constraint_mode settings at construction and between draws. Verify per-instance state and cycle invalidation. Full 2,238 gate outstanding. No other frontend campaigns.

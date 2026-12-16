@@ -1239,3 +1239,7 @@ Validate one acyclic chain using a preparation stack and record accepted edges b
 ### QUAL-191 | Finite cyclic domains
 
 Per-object per-field vectors use std::shuffle on refill and pop only after all postconditions. Use the existing interval and membership constraints. Memory is bounded to 65,536 int64_t values per participating field. No solver dependency.
+
+### QUAL-192 | Per-instance named constraint modes
+
+Use a declaration-order bit per named rule and emit checked interval plans by activity mask only for classes using the method. A changed bit invalidates a cyclic permutation. Setting the same value preserves it.

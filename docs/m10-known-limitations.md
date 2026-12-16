@@ -846,3 +846,7 @@ Single active child per level with concrete child types. Graph mutation inside c
 ### QUAL-191 | Finite cyclic domains
 
 Unsigned scalar randc through 32 bits and finite enum labels through 62 bits with at most 65,536 legal values. Dynamic cyclic constraints, coupled solving, cyclic state replay and seed resets remain unsupported. Permutation coverage does not establish distribution equivalence.
+
+### QUAL-192 | Per-instance named constraint modes
+
+Concrete non-inherited classes with up to four named scalar constraints and no inline draws or activation lists. Cyclic mode changes require one rule and one random field. Static or whole-object mode settings remain outside this implementation.

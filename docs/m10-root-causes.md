@@ -1283,3 +1283,7 @@ The old one-leaf restriction rejected two nested drivers. Their scalar domains n
 ### QUAL-191 | Finite cyclic domains
 
 The frontend lost enum ordering or resolved labels as state variables. The generator rejected cyclic fields. Resolve labels first and sample the intersected, deduplicated legal values without replacement.
+
+### QUAL-192 | Per-instance named constraint modes
+
+The reader could not resolve constraint_mode on a named block. Both constructor initialization and live domain changes require per-instance activity, independent of rand_mode.
