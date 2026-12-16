@@ -3143,3 +3143,11 @@ QUAL-168 and QUAL-177/178, unchanged QUAL-192 reader. Set VELOSIM_CSHARP_CLI to 
 QUAL-168, QUAL-177/178 and QUAL-190 procedure with an isolated Release CLI. CTest compiler_csharp_packed passed 1/1 in 168.54 s. The directed test requires the compatible older range after a rejected intermediate pin, an independent field, inline hard override, frozen compatible state and failed hard constraint without partial writes. Forcing the rejected pin 14 as the candidate failed at line 16.
 
 LLVM 19.1.1 generator line/branch coverage was 93.30/70.28 for cpp_codegen_random.inc and 96.90/65.93 for cpp_codegen_sequence_random.inc. Feed 100 nonempty cs294full build0 graphs (86 accepted, 14 rejected), both soft preview graphs and the directed graph. Generated model coverage and four-state behavior were not measured.
+
+## QUAL-195 | Graph state and transactional sequence publication
+
+QUAL-168, QUAL-177/178 and QUAL-190 procedure with unchanged INTERVAL-039 isolated CLI. Previously both state and global_subobj stopped at RAND_OBJECT_GRAPH. Bind referenced root child int members as state using the same address table as active leaves. Stage independent length-constrained sequences until scalar solving succeeds. Reject dependencies on a scalar candidate before emission.
+
+CTest compiler_csharp_packed passed 1/1 in 185.69 s. The positive case covers aliases, an unused null handle, negative state, frozen arrays and graph failure after staging. The coupled length probe requires exit 4 with RAND_OBJECT_GRAPH at line 10 and no header. Moving array publication before graph solving in the emitted header failed at line 28. Separate replays reached 28/28 guards across both drivers.
+
+LLVM 19.1.1 generator coverage as QUAL-190 with 100 nonempty cs294full graphs (88 accepted and 12 rejected) plus the directed positive graph. Line/branch percentages were 98.68/64.77 for cpp_codegen_graph_random.inc and 91.96/69.16 for cpp_codegen_random.inc. No generated simulation coverage or four-state run.

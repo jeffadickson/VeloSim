@@ -124,6 +124,7 @@
     // under several paths and aliases are only knowable at simulation time.
     std::unordered_map<Cls*,std::string> graph_draws_;
     std::unordered_set<Cls*> graph_children_;
+    std::unordered_set<Arr*> graph_sequences_;
 
     bool graph_block(Node* block) {
         if (!block) return false;
@@ -151,17 +152,19 @@
         std::map<std::vector<std::string>,Leaf> leaves;
         std::vector<Rule> rules;
         std::string binds,clauses;
+        Domains sequences;
+        sequences.invocation=call;
         auto reject=[&](Node* where,const std::string& why) {
             unsupported(where,"RAND_OBJECT_GRAPH: "+why);
             return std::string{};
         };
-        // No polymorphic child, hook, unbounded recursion, array or
-        // heterogeneous scalar storage may enter this int-only plan.
+        // The equality solver owns signed int leaves. Independent root
+        // sequences use the interval solver and a separate pending value.
         std::unordered_set<Cls*> ancestors;
         size_t visits=0;
         std::function<bool(Cls*,std::vector<std::string>,std::string,std::string)> visit =
             [&](Cls* c,std::vector<std::string> path,std::string access,std::string active) {
-            if (!c || c->base || c->is_interface || !c->arr_fields.empty() ||
+            if (!c || c->base || c->is_interface || (c!=type && !c->arr_fields.empty()) ||
                 c->find_method("pre_randomize") || c->find_method("post_randomize") ||
                 !ancestors.insert(c).second || path.size()>16 || ++visits>256) return false;
             for (auto& other:classes_)
@@ -169,7 +172,14 @@
             bool marked=false;
             for (auto* attr:lst(c->node,"Attributes"))
                 if (attr->name()=="vfe.random_fields" && attr->get_field_string("VpiValue")=="1") marked=true;
-            if (!marked || lst(c->node,"Variables").size()!=c->fields.size()) return false;
+            if (!marked || lst(c->node,"Variables").size()!=c->fields.size()+c->arr_fields.size()) return false;
+            for (auto* v:lst(c->node,"Variables")) if (v->object_type()==OT::ArrayVar) {
+                auto* a=c->find_arr_field(v->name());
+                if (v->get_field_int("VpiRandType")!=2 || !random_sequence(v,a) ||
+                    !a->axes.empty() || (a->akind!=1 && a->akind!=2) || a->ew>32) return false;
+                sequences.arrays[a].each=integral_domain(a->ew,a->esgn);
+                graph_sequences_.insert(a);
+            }
             if (c!=type) graph_children_.insert(c);
             for (auto* f:c->fields) {
                 auto key=path;
@@ -178,6 +188,9 @@
                 if (f->static_prop || (kind!=1 && kind!=2) ||
                     (kind==2)!=f->node->get_field_bool("VpiIsRandomized")) return false;
                 const auto enabled=kind==2 ? "("+active+" && "+access+"_rand_enabled_"+f->cpp+")" : "false";
+                // Non-rand handles are state. Bind only members actually
+                // referenced by predicates, never walk an unused null handle.
+                if (f->vkind==3 && kind==1 && c==type) continue;
                 if (f->vkind==3 && kind==2) {
                     binds+="      if (!"+access+f->cpp+") return false;\n";
                     if (!visit(f->cls,key,access+f->cpp+"->",enabled)) return false;
@@ -199,6 +212,19 @@
         for (const auto& rule:rules) {
             auto* block=rule.block;
             auto attrs=lst(block,"Attributes");
+            if (rule.prefix.empty() && attrs.size()==1 && attrs[0]->name()=="vfe.hard_intervals.3") {
+                // Never pass an expression coupling the array to a graph
+                // candidate into a solver that cannot see that candidate.
+                for (auto* op:lst(block,"Constraint_items")) {
+                    auto pair=lst(op,"Operands");
+                    if (pair.size()!=2 || !pair[0] || !pair[1] ||
+                        pair[0]->object_type()!=OT::SysFuncCall || pair[0]->name()!="vfe.array.size" ||
+                        pair[1]->object_type()!=OT::Constant)
+                        return reject(block,"expected independent literal size predicates");
+                }
+                if (!collect_block(block,type,type,sequences)) return reject(block,"invalid sequence bounds");
+                continue;
+            }
             if (attrs.size()!=1 || !block->get_field_bool("VpiIsConstraintEnabled") ||
                 lst(block,"Constraint_items").empty() ||
                 (!graph_block(block) && attrs[0]->name()!="vfe.hard_intervals.1" &&
@@ -216,8 +242,19 @@
                     if (parts.size()<2) return nullptr;
                     for (auto* p:parts) if (!append(p)) return nullptr;
                 } else if (!append(operand)) return nullptr;
-                auto it=leaves.find(key);
-                return it==leaves.end() ? nullptr : &it->second;
+                if (auto it=leaves.find(key);it!=leaves.end()) return &it->second;
+                if (key.size()!=2 || !rule.prefix.empty() || leaves.size()>=256) return nullptr;
+                auto* handle=type->find_field(key[0]);
+                if (!handle || handle->vkind!=3 || !handle->cls ||
+                    handle->node->get_field_int("VpiRandType")!=1) return nullptr;
+                auto* field=handle->cls->find_field(key[1]);
+                if (!field || field->static_prop || field->vkind || field->w!=32 || !field->sgn ||
+                    field->node->object_type()!=OT::IntVar) return nullptr;
+                // Storage identity handles aliases to another active path.
+                auto id=leaves.size();
+                binds+="      if (!"+handle->cpp+") return false;\n"
+                       "      _graph.bind("+std::to_string(id)+","+handle->cpp+"->"+field->cpp+",false);\n";
+                return &leaves.emplace(key,Leaf{id}).first->second;
             };
             auto id=[](Leaf* leaf){return std::to_string(leaf->id);};
             clauses+="      if ("+rule.active+") {\n";
@@ -271,6 +308,15 @@
             }
             clauses+="      }\n";
         }
+        std::string check,sample,verify,commit;
+        for (auto* a:type->arr_fields) {
+            auto it=sequences.arrays.find(a);
+            if (it==sequences.arrays.end()) return reject(call,"unbound array member");
+            if (allowed_intervals(it->second.length).empty()) return "      return false;\n";
+            sequence_code(a,it->second,check,sample,verify,commit);
+        }
+        // Graph solve is the last fallible operation before publishing
+        // pending containers. The scalar solver commits only on success.
         return "      _GraphDraw<"+std::to_string(leaves.size())+"> _graph;\n"+binds+clauses+
-               "      return _graph.solve(_rng);\n";
+               check+sample+verify+"      if (!_graph.solve(_rng)) return false;\n"+commit+"      return true;\n";
     }

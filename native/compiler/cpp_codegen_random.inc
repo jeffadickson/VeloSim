@@ -1912,8 +1912,8 @@
         }
         for (auto* a : c->arr_fields) {
             auto it = random_domains_.find(c);
-            if (it == random_domains_.end() ||
-                (a!=it->second.handles && !it->second.arrays.contains(a) && !it->second.wide.contains(a))) continue;
+            if (!graph_sequences_.contains(a) && (it == random_domains_.end() ||
+                (a!=it->second.handles && !it->second.arrays.contains(a) && !it->second.wide.contains(a)))) continue;
             code += "    bool _rand_enabled_" + a->cpp + " = true;\n";
             mode += "      _rand_enabled_" + a->cpp + " = on;\n";
         }

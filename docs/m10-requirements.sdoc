@@ -2469,3 +2469,11 @@ TITLE: Independent soft scalar preferences
 STATEMENT: >>>
 For independent two-state integral scalar draws, apply hard constraints first and retain each compatible preference in descending priority order. Discard an incompatible preference without removing other compatible terms. Check frozen fields against mandatory constraints and validate enabled candidates against retained preferences. Trace cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_soft.sv, compiler_csharp_packed and verification/m10/csharp-soft.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-195
+STATUS: Draft
+TITLE: Graph state and transactional sequence publication
+STATEMENT: >>>
+In the C# two-state path a non-random child used as a signed int source shall bind to the same storage as any active alias. Ignore unused state handles. Stage independent root sequences with literal length bounds until both sequence and graph constraints have succeeded. Unsupported coupled bounds shall fail generation. Trace cpp_codegen_graph_random.inc and cpp_codegen_random.inc to csharp_graphstate.sv, csharp_coupled.sv, compiler_csharp_packed and verification/m10/csharp-graphstate.json.
+<<<
