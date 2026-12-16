@@ -2,7 +2,7 @@
 // constraints. It uses the same interval algebra but the scope RNG stream.
 #include "cpp_codegen_fixed_scope.inc"
     static bool is_scope_draw(Node* n) {
-        return n && (n->name()=="vfe.std.fixed.1" || n->name()=="vfe.std.free.1" || n->name()=="vfe.std.joint.2" ||
+        return n && (n->name()=="vfe.std.empty.1" || n->name()=="vfe.std.fixed.1" || n->name()=="vfe.std.free.1" || n->name()=="vfe.std.joint.2" ||
                      n->name()=="vfe.std.guarded.1" || n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
                      n->name()=="vfe.object.selection.1");
     }
@@ -410,6 +410,13 @@
         if (!compat() || opts_.four_state || opts_.threads!=1)
             return reject("requires single-thread two-state compatibility mode");
         auto* prefix=ref1(call,"Prefix");
+        if (call->name()=="vfe.std.empty.1") {
+            // Empty, unconstrained scope randomization has a single
+            // feasible assignment (the empty tuple). No draws or writes.
+            if (prefix || ref1(call,"With") || !lst(call,"Tf_call_args").empty())
+                return reject("unexpected operand on empty scope draw");
+            return "1ULL";
+        }
         const bool frozen=call->name()=="vfe.object.selection.1";
         const bool selected=frozen || call->name()=="vfe.std.randomize.2";
         auto indices=lst(call,"Tf_call_args");

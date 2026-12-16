@@ -195,6 +195,28 @@ class Contracts(unittest.TestCase):
         for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
             self.assertIn(flag, native["argv"])
 
+    def test_csharp_positive_lint(self):
+        """Pinned positive lint checks the model without providing an executable."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        lint = dict(make_main=False, make_top_shell=False, verilator_make_gmake=False,
+                    verilator_flags=["--lint-only", "-Mdir", t.obj_dir, "--debug-check"])
+        with patch.dict(backend.os.environ, env):
+            t.compile()
+            self.assertTrue(t.binary)
+            t.compile(**lint)
+            self.assertIsNone(t.binary)
+            self.assertEqual([e["phase"] for e in t.events[-3:]], ["elaborate", "generate", "lint"])
+            self.assertIn("-fsyntax-only", t.events[-1]["argv"])
+            with self.assertRaises(RuntimeError):
+                t.execute()
+            for wrong in (dict(fails=True), dict(expect_filename="expected"), dict(make_pli=True),
+                          dict(make_main=True), dict(verilator_flags=["--lint-only"]),
+                          dict(verilator_flags2=["--binary"]), dict(timing_loop=True)):
+                with self.assertRaises(RuntimeError):
+                    t.compile(**{**lint, **wrong})
+
     def test_csharp_binary_schedule(self):
         """The executable owns time in either upstream binary flag channel."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",

@@ -2549,3 +2549,11 @@ TITLE: Forward caller fields through specialized method-local objects
 STATEMENT: >>>
 For matching supported widths, the C# two-state path shall use method inputs named by local:: even when the drawn object has identically named fields. Retain independent receiver state. Trace INTERVAL-046 and cpp_codegen_random.inc to csharp_forwarded.sv and verification/m10/csharp-forwarded.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-204
+STATUS: Draft
+TITLE: Empty scope tuples and positive lint-only drivers
+STATEMENT: >>>
+In single-thread two-state mode, an unconstrained empty scope tuple has one feasible assignment without writes or draws. Reject inconsistent operands. For the pinned positive lint contract only, require C# elaboration, generation and syntax validation of the generated model. Keep the executable absent and the result separate from simulation. Trace cpp_codegen_scope_random.inc and velosim_backend.py to csharp_empty.sv, test_csharp_positive_lint and verification/m10/csharp-lint.json.
+<<<

@@ -119,8 +119,18 @@ def install(namespace):
             model_main = "--binary" in options and all(
                 option in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline")
                 for option in options)
-            if ((not p["make_main"] and not model_main) or p["make_pli"] or not p["make_top_shell"]
-                    or p.get("make_flags") or p.get("save_time")):
+            # The pinned lint entry point intentionally has no harness.
+            # Recognize its complete positive contract. A custom compile
+            # without a main must never be mistaken for a lint request.
+            lint = csharp and p.get("verilator_flags") == [
+                "--lint-only", "-Mdir", self.obj_dir, "--debug-check"]
+            if lint:
+                if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
+                        or options or p.get("timing_loop") or p.get("expect_filename") or p.get("fails")
+                        or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
+                    self.unsupported("unsupported positive lint contract")
+            if ((not lint and ((not p["make_main"] and not model_main) or not p["make_top_shell"]))
+                    or p["make_pli"] or p.get("make_flags") or p.get("save_time")):
                 self.unsupported("custom host or PLI")
             timed = p.get("timing_loop", False)
             limit, scale = p["sim_time"], p["main_time_multiplier"]
@@ -237,6 +247,14 @@ def install(namespace):
                     generate.extend(["--no-inline", self.vm_prefix + "__" + out.name, self.obj_dir])
                     runtime.extend(["-fno-inline", "-I" + str(self.obj_dir)])
                 self.step("generate", 300, generate, self.compile_log_filename)
+                if lint:
+                    # Check the generated model too. Never create a binary,
+                    # synthesize a run verdict or reuse a previous executable.
+                    unit = out / "lint.cpp"
+                    unit.write_text('#include "Vt.h"\n', encoding="utf-8")
+                    self.step("lint", 900, ["clang++-19", "-std=c++20", "-fsyntax-only",
+                              "-pthread", *runtime, str(unit)], str(out / "lint.log"))
+                    return
             else:
                 self.step("generate", 300, ["./velosim_cc", "--cc", "--verilator-compat",
                           "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
