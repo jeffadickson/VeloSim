@@ -1030,3 +1030,7 @@ Single-thread two-state flat bit and int fields through 32 bits with supported c
 ### QUAL-237 | Transactional retained handle projections
 
 One dynamic handle array or queue with a supported member projection. No growth by fabricating objects. The invalid upstream Foo >= int comparison remains a failure.
+
+### QUAL-238 | Arrays of records and nested containers
+
+Two-state class-local bit/int member projections through 32 bits. Bounded fixed owners of string maps (up to 64). Whole-record copies and arbitrary record constructors remain unsupported. The upstream dynamic constructor enters an empty foreach before its allocation, so the original replay did not visit source lines 320 and 321.

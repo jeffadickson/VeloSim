@@ -1467,3 +1467,7 @@ Class-local scalar predicates could not share general arithmetic operations, and
 ### QUAL-237 | Transactional retained handle projections
 
 The frontend could not combine declared foreach projections with size equality. The generator previously rejected projected resizes. The original driver then orders a Foo handle against an integer, independently rejected by Slang.
+
+### QUAL-238 | Arrays of records and nested containers
+
+Nested foreach names and member selection expressions used different syntax nodes. A scalar packed word could not carry per-record shapes, sparse membership or independent non-rand state.

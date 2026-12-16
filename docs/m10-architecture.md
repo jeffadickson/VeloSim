@@ -1423,3 +1423,7 @@ Use existing expression sizing and evaluation on staged fields, partitioned by a
 ### QUAL-237 | Transactional retained handle projections
 
 Bind declaration and member identity across foreach and size. Retain a prefix of existing handles, deduplicate by identity and publish staged children and container only after all checks. Reject ordered object handle comparisons.
+
+### QUAL-238 | Arrays of records and nested containers
+
+Project class-local unpacked record members into typed columns. Resolve name and expression paths against lexical owner, outer and inner indices. Use vfe.record_columns.1 for coherent sparse insertion and dynamic replacement. Keep each fixed owner's string dictionary separate. Draw and recheck retained rows before commit.

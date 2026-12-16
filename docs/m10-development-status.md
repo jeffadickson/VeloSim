@@ -1419,3 +1419,7 @@ c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero
 ### QUAL-237 | Transactional retained handle projections
 
 03125a2 and 0c5ab9d. Fresh cs338full 156/165 in 509 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-retained-handles.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The handle probe reached 384 member checks. The upstream Foo >= int comparison remains a failure. No retry credit.
+
+### QUAL-238 | Arrays of records and nested containers
+
+3bb3955 and 2ea0365. Fresh cs339full 157/165 in 497 s, 8 failures, 1 gains, zero losses. See verification/m10/csharp-record-columns.json. Of those, 153 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The complex struct driver passed. Its original replay covered 38/40 guards. Separate populated copies reached the remaining two and both corruptions stopped as expected. No retry credit.
