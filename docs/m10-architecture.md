@@ -1463,3 +1463,11 @@ The same gen_assign path transfers rank-one variables and port values. Storage i
 ## QUAL-247 through QUAL-253 | Preserve binding context
 
 Resolve array method iterators at the call. A projected value, an element and a sparse index may all differ. Carry actual interface specialization through forwarding, including modport visibility and subroutine imports. Preserve the access path of a selected component through child instance binding so that a lookup in one array cell cannot reuse another cell's storage. Check shape, parameter and method consumers together. The adapter records the Verilator range preference only on the explicit C# binary contract. It cannot rewrite the model schedule or its checks.
+
+## QUAL-254 through QUAL-258 | Carry domains from declaration through iteration
+
+The C# type parameter and its instantiated property must agree on shape. Retain a string index on ArrayTypespec when a formal is IoDecl. A queue of object handles and a dictionary of those same handles need different specializations. Only an actual class declaration owns its name. Resolve a default in the declaration environment and an override at the use. A copied map has independent entries while its contained class handles retain identity.
+
+Use a declaration-bound cursor for associative traversal. A sparse distinct-index result contains real keys. A simple queue or dynamic variable uses an extent snapshot per iteration in the graph. The increment compares the new extent to the saved extent, so continue still checks for shrink. This deliberately follows the v5.050 V3Begin.cpp behavior for a UVM use case with otherwise undefined iteration results. No runtime change to all queue mutations is needed. The additional reads may cost time on pure loops. Benchmark before introducing effect analysis.
+
+File input overlays sparse addresses. A completion marker cannot establish that a file image matches. Keep both original file comparisons and an independent overlay companion in the packed suite.

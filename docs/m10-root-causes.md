@@ -1515,3 +1515,28 @@ A raw copy paired numeric storage slots across opposing declarations. A two-site
 | Parameter-dependent constant functions | t_param_array9 | Resolve predeclaration bounds and array-valued return without inventing a zero | High | Open compile-only loss |
 
 Samples overlap the full inventory and must not be added to it. See the QUAL-253 evidence for the separate delayed-check experiments.
+
+## QUAL-254 through QUAL-258 | Focused two-state observations
+
+| Cause | Restored drivers | Evidence | Remaining scope |
+|---|---:|---|---|
+| Missing wildcard literal domain and enum owner | 2 | t_assoc_wildcard and t_assoc_enum | Escapes and broad enum compatibility, medium |
+| Record field projection, evaluation count and sparse indices | 2 | t_assoc_method and t_assoc_wildcard_method | More record layouts and signatures, high |
+| Class argument shape and formal input domain | 1 | t_assoc_ref_type | Other alias and template combinations, high |
+| Shifted queue successor skipped | 1 | t_foreach_delete | Nested receivers and effect analysis, medium |
+| Sparse loader clears unrelated addresses and writer adds @0 | 1 | t_sys_readmem_assoc | Bounded writes and address conversion, medium |
+
+The exploratory cs359typed sample deliberately selected eleven earlier failures and accepted none. Two were restored on cs360typed. Nine require more work. Check the native assignment domains in t_cast_types, collection-valued returns and static lifetime in t_func_automatic_clear, result type and formatting in t_typename_min and t_display_p_elab, then template and alias binding in t_class_param, t_class_extends_param, t_class_typedef, t_uvm_typeof_type and t_param_typedef2. They are not nine newly introduced regressions.
+
+## Inventory C | Driver deltas from inventory B
+
+| Change | Count | Representative | Disposition |
+|---|---:|---|---|
+| Generic interface simulations gained | 20 | t_interface_generic | Hierarchy and method binding, review reach separately |
+| Multidimensional interface simulations gained | 9 | t_iface_array_multidim_3d | Index and port projection, delayed companions required for early finishes |
+| Array methods and reversal | 3 | t_array_method | New simulation acceptances |
+| Array parameters and package assignments | 3 | t_param_array | New simulation acceptances |
+| Interface slice regressions | 2 | t_inst_dearray_slice and t_inst_slice_part_select | VFE_INTERFACE_SHAPE rejects a selectOut subrange as if it were the entire instance. Resolve endpoints and map ordinals in generate scope, medium to high |
+| Interface call regression | 1 | t_interface_update | Compile-only. VFE_INTERFACE_CALL rejects a two-argument function. InterfaceCalls.cs uses Parameters.Count including separators. Validate actual nodes and preserve missing-argument rejection, small |
+
+The three regressions still fail on d6f9337 and 2e2ec16. cs360loss is an independent diagnostic run, never a replacement. Ten other phase changes did not change verdicts. Five now report unsupported methods, three report interface shape, one reports a hidden interface method, and t_inst_port_reverse reaches simulation but fails.

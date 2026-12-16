@@ -1468,3 +1468,17 @@ Inventory B finished at 768 accepted out of 2,238. Of these, 724 executed simula
 All counts are for two-state C# graphs. C++ and Rust frontend parity remains tracked in frontend issue 58. The four-state route and performance leadership are unmeasured in these runs.
 
 Instrumented replays matched all 32 original logs. Only 20 drivers reached their generated failure guards. Twelve terminate at time zero. They are explicitly separated in csharp-range-contract.json. The frozen C campaign began 18:55:45 UTC on Dec 16 with the QUAL-251 pair and is still pending. No later result is substituted.
+
+## QUAL-254 through QUAL-258 | C# associative storage
+
+On v5.050 the eight t_assoc* contracts moved from 3/8 in inventory B to 4, 5, 7 and 8 simulated successes in independent focused rounds. The last round cs360typed passed 17/17 in 92 seconds with three workers. It includes those eight and nine adjacent drivers. t_foreach_delete and t_sys_readmem_assoc had failed directly on QUAL-257. Ten matching diagnostic replays reached 271/271 identified failure guards. No retries, driver changes or full inventory credit.
+
+The earlier cs359full matched all 165 rand|constr IDs, driver hashes, phase status vectors and accepted IDs in cs348full. The 505 second run accepted 158, including 154 simulations. The historical recovery is still 110/117. The seven open contracts in QUAL-239 remain separate from the seven restored array-related drivers. The complete QUAL-257 compiler_csharp_packed CTest passed 1/1 in 1087.02 seconds.
+
+## Frozen inventory C | Reconciled on 2026-12-16
+
+cs2238c353 completed in 4462 driver seconds at two workers. Verilator v5.050 revision 848d926ebd4addacacd294dc84e35d9d4ae8078c, C# ea0883ba8e4321a1210d2f43cbd18f5fcaca6630 and VeloSim 3b4e0abc21dc4f033e29d68aa4c14486fc6bbdbb. This is QUAL-251, predating the focused improvements above. All 2238 driver IDs and hashes matched B. No retries. Framework acceptance rose from 768 to 800. Of these 757 had accepted simulations and 43 had no simulation. There were 1437 failed contracts and one upstream skip, t_array_pattern_enum. Zero semantic qualifications. Flakiness and total confirmed semantic failures are unmeasured.
+
+Thirty-five simulations were gained and two lost. One compile-only acceptance was lost. Separate cs360loss confirmed all three losses at QUAL-258. Check the two selectOut range bindings and the two-argument ShiftIf.update before adding features. The 165 rand|constr driver statuses and verdicts matched QUAL-257 and QUAL-258. The historical tally remains 110/117.
+
+See verification/m10/csharp-inventory-c.json and csharp-inventory-c.tsv for the full matrix, comparison and frozen build hashes. Do not add the later focused recoveries to these totals.

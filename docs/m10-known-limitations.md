@@ -1070,3 +1070,9 @@ No new guarantees for whole-array NBA timing, element conversions, or multidimen
 ## QUAL-253 | Time-zero completion
 
 Twelve generic drivers print completion and finish before their delayed checks. Even a matching replay cannot establish that such a check worked. Generated guard discovery recognizes specific emitter shapes and cannot find a check absent from the emitted model. Separate delayed companion experiments are diagnostic only. Preserve the original driver timings. The full C inventory predates QUAL-252 and QUAL-253. The seven open randomization cases remain unresolved.
+
+## QUAL-258 | Scope and residual risk
+
+C# two-state only. Four-state semantics, throughput and all-port parity remain unqualified. Track frontend parity in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). No Stryker score was obtained. The mutation evidence is directed. VeloSim and Verilator differed on a missing wildcard read in the additional QUAL-254 companion. Retain that discrepancy separately from original driver acceptance.
+
+Unimplemented bounded associative output now reports VSIM_UNSUPPORTED. The overlay tests establish nonnegative sparse addresses and valid data, not general key-domain conversion or transactional handling of malformed input. An indirect or nested sequence receiver is outside the new foreach extent rule. Do not infer general IEEE semantics from the deletion extension. The three source conflicts and four diagnostic contracts at QUAL-239 still prevent claiming 117 recoveries.

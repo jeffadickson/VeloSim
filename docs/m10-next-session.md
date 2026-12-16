@@ -1,5 +1,34 @@
 # Continue M10
 
+## Start here | Frozen inventory C reconciled, QUAL-258 implementation ahead
+
+Use the QUAL-258 revision pair and monitor the active packed check below. Inventory C finished and validated 2238/2238. It accepted 800 including 757 simulations. See csharp-inventory-c.json. The historical launch notes below are superseded. cs360full matched cs359full and cs348full at 158/165 accepted, 154 simulated. Prioritize the three regressions still failing on cs360loss. Inspect UhdmElaborator.InterfaceCalls.cs:55 and SyntaxNode.cs:137 for separator counting in t_interface_update. Verify a real two-input call and reject missing arguments. Inspect Types.cs:973 for selectOut part selection in t_inst_dearray_slice and t_inst_slice_part_select. Compare the previously passing whole-array and incompatible-range tests. Then resume the typed array work.
+
+## QUAL-258 | C# typed associative arrays
+
+Use frontend d6f933763fea7ebc365b4054711fc57c97d7cc28 with VeloSim 2e2ec1613f03aa32f3f4c17aee4441a2a255f1ec on codex/m10-completion. Keep C++ and Rust frontend parity deferred under [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). Preserve original tests. See verification/m10/csharp-{wildcard-literals,enum-dictionaries,map-iterators,handle-maps,sparse-overlay}.json. All eight t_assoc* drivers and both adjacent deletion and file regressions pass in fresh focused tests. Keep the frozen inventory separate for gate accounting.
+
+The complete packed CTest for QUAL-258 started Dec 16 at 20:07:28 UTC in Ubuntu-24.04 under /tmp/m10dev1212/build360. Inspect ct360.pid, ct360.start, ct360.log, ct360.exit and ct360.done before launching work. The Windows launcher logs are under CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinned360/ct360.err and ct360.out. Preserve the harness and binaries until complete. The prior build359 packed test passed. New work can use state426 or later under scope264. Try t_cast_types and t_typename_min for the next group. Check expected conversions and failing branches, including the output of min on fixed, queue and sparse storage. For t_param_array9 the typedef pass precedes body parameters. Resolve bounds in declaration order, preserve the unpacked constant-function result through the parameter override, and test all elements in a downstream companion. Compilation alone cannot show that.
+
+Run the Windows Release CLI and tests from pinned360/net/bin using SDK 11.0.101. Use VFE_FUZZ_ITER=256 with ClassConstraintTests. For native tests check directories first and use fresh snapshots rather than launching in an active output tree.
+
+```bash
+set -eu
+r=/tmp/m10dev1212
+test -d "$r" && test -d "$r/build360/build" || exit 1
+cd "$r/build360/build"
+test -f ../ct360.done && test -s ../ct360.exit || exit 1
+cat ../ct360.exit
+tail -15 ../ct360.log
+```
+
+To reproduce the focused compatibility checks use the existing pinned v5.050 adapter instructions with the C# CLI, build360/build/bin/velosim_csharp_uhdm and matching runtime headers. Use a new extraction and a new obj_velosim directory per selection. cs360typed used three workers with the following 17 IDs.
+
+```text
+t_assoc t_assoc2 t_assoc_compare t_assoc_enum t_assoc_method t_assoc_ref_type t_assoc_wildcard t_assoc_wildcard_method t_foreach_class t_foreach_delete t_sys_readmem t_sys_readmem_assoc t_sys_readmem_bad_end t_sys_readmem_bad_notfound t_sys_readmem_eof t_sys_writemem t_sys_writemem_b
+```
+
+
 ## QUAL-253 | Inventory C active, focused C# work ahead of it
 
 Use frontend 6fe138fcb963cff2b985c2982b4bf1ca128b8afc and VeloSim c0f65c21bc6b71e700e6c63db6c9e4ebea6c8ffe for new work. The focused build uses pinned354 under CODEX_ARTIFACT_ROOT/VeloSim/m10-port222 and the build348 reader in Ubuntu-24.04 under /tmp/m10dev1212. Verify directories first. Results, coverage and exact revision pairs are under verification/m10/csharp-{nested-interfaces,range-contract,delayed-companions}.json. Frontend parity is deferred to issue 58.
