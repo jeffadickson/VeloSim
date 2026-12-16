@@ -1247,3 +1247,7 @@ e414740 and 4bffe51. Fresh cs291full 78/165 in 340 s, 87 failures, 2 gains, zero
 ### QUAL-194 | Independent soft scalar preferences
 
 746aa50 and 3a13288. Fresh cs295full 86/165 in 297 s, 79 failures, 2 gains, zero losses. See verification/m10/csharp-soft.json. Separate replays reached 14/14 guards.
+
+### QUAL-195 | Graph state and transactional array writes
+
+746aa50 and d6a083b. Fresh cs296full 88/165 in 314 s, 77 failures, 2 gains, zero losses. See verification/m10/csharp-graphstate.json. Separate replays reached 28/28 guards.

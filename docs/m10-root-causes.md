@@ -1295,3 +1295,7 @@ Whole-queue std::randomize was being sent to the free scalar and associative pat
 ### QUAL-194 | Independent soft scalar preferences
 
 Two drivers require conflicting preferences to be discarded individually. Hard intervals can partly overlap preferred ranges and compatible older constraints on other fields must survive.
+
+### QUAL-195 | Graph state and transactional array writes
+
+Two original graph drivers combined scalar equalities with non-rand child state or independently sized arrays. Both previously failed at graph validation.

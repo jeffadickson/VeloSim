@@ -858,3 +858,7 @@ One integral queue or dynamic array with simple element predicates and decimal i
 ### QUAL-194 | Independent soft scalar preferences
 
 One scalar comparison or closed range per soft block in a non-inherited class. Cross-object preferences, compound soft expressions, coupled solves and soft inline clauses are outside the qualified subset.
+
+### QUAL-195 | Graph state and transactional array writes
+
+Signed int state one level below root. Independent root dynamic arrays and queues up to 32-bit elements. No cross-candidate length dependencies, graph inheritance or hooks in this path.

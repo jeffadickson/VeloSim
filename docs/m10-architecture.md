@@ -1251,3 +1251,7 @@ Share sequence emission between declaration constraints and scope draws. Carry t
 ### QUAL-194 | Independent soft scalar preferences
 
 Tag a single soft term separately in the packed graph. Normalize each preference in isolation, consider newest first after hard constraints, keep only nonempty intersections, and apply retained checks to enabled candidates before publication.
+
+### QUAL-195 | Graph state and transactional array writes
+
+Bind referenced non-rand handle properties as state with the existing storage identity map. Stage literal-length root sequences before solving scalar equalities and publish only after success.
