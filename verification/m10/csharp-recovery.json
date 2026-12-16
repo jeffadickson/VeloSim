@@ -17,9 +17,9 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 242,
-  "frontend": "72a2eff19523db27a6e2d3b0cdcffc3f1c24d4af",
-  "velosim": "14d6074aae73f74a3d722d17d144cbd1848a84d6",
+  "latest": 244,
+  "frontend": "e91f7168b9bb28f78f1c466141e251e67bb05c17",
+  "velosim": "2465281d1bbe588b1001642e820548f4efe5565f",
   "negativeCompile": 1,
   "diagnosticDrivers": [
     "t_constraint_array_limit"
@@ -438,6 +438,18 @@
     ],
     [
       242,
+      158,
+      0,
+      0
+    ],
+    [
+      243,
+      158,
+      0,
+      0
+    ],
+    [
+      244,
       158,
       0,
       0

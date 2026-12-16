@@ -536,7 +536,7 @@
       ]
     },
     "reference": {
-      "verilator": "5.050",
+      "verilatorVersion": "5.050",
       "binarySha256": "8ca12f6460f0c39ba777a1dd7380c0aa79e1520604e531f7d3fc1e37fcca4b54",
       "typedmap": "TYPED_MAP_OK",
       "mapalias": "build 0, stop line 10",
