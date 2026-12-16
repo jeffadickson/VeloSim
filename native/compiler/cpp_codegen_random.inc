@@ -665,16 +665,36 @@
                "      }\n";
     }
 
-    bool collect_handle_foreach(Node* block, Domains& domains) {
+    bool collect_handle_foreach(Node* block, Domains& domains,Cls* owner=nullptr) {
         auto* a=domains.handles;
         auto items=lst(block,"Constraint_items");
         if (!a || !block->get_field_bool("VpiIsConstraintEnabled") ||
-            items.size()!=1 || !items[0] || items[0]->object_type()!=OT::ConstrForeach) return false;
+            (items.size()!=1 && (!owner || items.size()!=2)) || !items[0] ||
+            items[0]->object_type()!=OT::ConstrForeach || !domains.peer_handles.empty()) return false;
         auto* loop=items[0];
+        Node* decl=nullptr;
+        if (owner) {
+            for (auto* v:lst(owner->node,"Variables")) if (v->name()==a->sv_name) decl=v;
+            if (!decl || owner->find_arr_field(a->sv_name)!=a || !a->akind ||
+                block->get_field_int("VpiAllocScheme")!=2) return false;
+            if (items.size()==2) {
+                auto* op=items[1];
+                if (!op || op->object_type()!=OT::Operation || op->get_field_int("VpiOpType")!=V::VpiEqOp)
+                    return false;
+                auto args=lst(op,"Operands");
+                if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::FuncCall ||
+                    args[0]->name()!="vfe.array.size") return false;
+                auto parts=lst(args[0],"Tf_call_args");
+                if (parts.size()!=1 || !parts[0] || ref1(parts[0],"Actual_group")!=decl) return false;
+                RandDomain* domain=nullptr;
+                int width=0;
+                if (!array_term(op,owner,owner,domains,domain,width)) return false;
+            }
+        }
         auto* var=ref1(loop,"Variable");
         auto binder=lst(loop,"VpiLoopVars");
         auto ops=lst(loop,"Constraint_exprs");
-        if (!var || var->object_type()!=OT::RefObj || ref1(var,"Actual_group") ||
+        if (!var || var->object_type()!=OT::RefObj || ref1(var,"Actual_group")!=decl ||
             var->name()!=a->sv_name || binder.size()!=1 || !binder[0] ||
             binder[0]->object_type()!=OT::IntVar || binder[0]->name().empty() ||
             binder[0]->name()==a->sv_name || ops.empty()) return false;
@@ -682,8 +702,9 @@
             if (!op || op->object_type()!=OT::Operation) return false;
             auto args=lst(op,"Operands");
             if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj ||
-                ref1(args[0],"Actual_group")) return false;
+                (!owner && ref1(args[0],"Actual_group"))) return false;
             auto* field=scalar_target(a->elem_cls,a->elem_cls,args[0]->name());
+            if (owner && (!field || ref1(args[0],"Actual_group")!=field->node)) return false;
             const auto bound=interval_bound(args[1]);
             if (!field || !bound || !integral_leaf(field->node) || field->static_prop) return false;
             auto& term=domains.projections.try_emplace(field,integral_domain(field->w,field->sgn)).first->second;
@@ -1213,6 +1234,8 @@
             return collect_fixed_objects(block,scope,domains);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_slot.1")
             return collect_handle_slot(block,domains);
+        if (!inputs && scope==dynamic && attrs.size()==1 && attrs[0]->name()=="vfe.handle_members.1")
+            return collect_handle_foreach(block,domains,scope);
         if (inputs && attrs.size()==1 && attrs[0]->name()=="vfe.handle_foreach.1")
             return collect_handle_foreach(block,domains);
         const bool functions=!inputs && scope==dynamic && attrs.size()==1 && attrs[0]->name()=="vfe.function_bounds.1";
@@ -1573,7 +1596,7 @@
     // the entire draw because the original sequence retains ownership.
     std::string handle_sequence_draw(const Domains& parent) {
         auto* a=parent.handles;
-        if (parent.handle_count && (parent.increasing || parent.slot || !parent.projections.empty())) {
+        if (parent.handle_count && (parent.increasing || parent.slot)) {
             unsupported(parent.invocation,"RAND_HANDLE_SIZE: resizing with member projections");
             return {};
         }
@@ -1636,6 +1659,10 @@
         if (parent.handle_count) {
             const auto count=std::to_string(*parent.handle_count)+"ULL";
             select+="      if (!_rand_enabled_"+a->cpp+" && "+objects+".size()!="+count+") return false;\n";
+            // Resizing a handle sequence cannot construct new objects.
+            // Every retained handle must exist for a member predicate.
+            if (!parent.projections.empty())
+                select+="      if ("+objects+".size()<"+count+") return false;\n";
             staged="        auto _handles="+objects+"; _handles.resize("+count+");\n";
             install="        "+objects+"=std::move(_handles);\n";
             objects="_handles";
@@ -1664,7 +1691,7 @@
                "        struct _Candidate {\n"+members+"        };\n"
                "        std::map<"+child->cpp+"*, _Candidate> _pending;\n"
                "        for (const auto& _handle : "+objects+") {\n"
-               "          if (!_handle) "+((parent.handle_count || parent.projections.empty()) ? "continue;" : "return false;")+"\n"
+               "          if (!_handle) "+(parent.projections.empty() ? "continue;" : "return false;")+"\n"
                "          auto* _item = _handle.get();\n"
                "          auto [_entry, _first] = _pending.try_emplace(_item);\n"
                "          if (!_first) continue;\n"

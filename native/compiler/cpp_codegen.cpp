@@ -5498,6 +5498,11 @@ protected:
                     SW vs = self(v);
                     return std::string("(static_cast<uint64_t>(") + gen(v, std::max<uint32_t>(vs.w, 1), false) + ") " + (neq ? "!=" : "==") + " 0ULL ? 1ULL : 0ULL)";
                 }
+                if ((t==V::VpiGeOp || t==V::VpiGtOp || t==V::VpiLeOp || t==V::VpiLtOp) &&
+                    (infer_cls(op(0)) || infer_cls(op(1)))) {
+                    unsupported(n,"CLASS_HANDLE_ORDER: select an integral member before ordering class handles");
+                    return "0ULL";
+                }
                 if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
                     (infer_cls(op(0)) || infer_cls(op(1)) || is_null_node(op(0)) || is_null_node(op(1)))) {
                     const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
