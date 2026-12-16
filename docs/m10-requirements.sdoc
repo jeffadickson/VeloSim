@@ -2789,3 +2789,11 @@ TITLE: Check disjoint selector regions and conditional object preferences
 STATEMENT: >>>
 Respect inline and frozen domains, nested alternatives, masks and array rules in supported guarded conjunctions. Validate a candidate before committing it. Exhaust eligible preferred regions before relaxing one guarded preference. Conditional disable soft shall cancel only earlier preferences on the selected storage. Reject unsupported combined domains. Trace INTERVAL-075 and cpp_codegen_random.inc, cpp_codegen_sequence_random.inc and cpp_codegen_graph_random.inc to csharp_guardtree.sv, csharp_badguardtree.sv and verification/m10/csharp-guard-trees.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-234
+STATUS: Draft
+TITLE: Qualify fixed element and member solve order
+STATEMENT: >>>
+Validate binding, acyclicity and signedness of supported ordering operands. Draw a constrained selector before its dependent array, independent of how many complete arrays satisfy each mode. Retain existing frozen storage when feasible and do not publish a losing candidate. Require representable layouts for packed and individually randomized unpacked bit fields. Trace INTERVAL-076 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_elementorder.sv, csharp_badelementorder.sv and verification/m10/csharp-element-order.json.
+<<<

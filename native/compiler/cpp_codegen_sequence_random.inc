@@ -134,6 +134,12 @@
         bool array_terms = false; // Separate element constraints require joint solving.
         std::vector<Weight> weights;
         std::map<Arr*, WidePins> wide;
+        using Element=std::tuple<Node*,int64_t,Node*>;
+        std::map<Element,std::set<Element>> precedence;
+        Sig* ordered_field=nullptr;
+        Arr* ordered_array=nullptr;
+        int64_t match=0;
+        RandDomain on_match{},otherwise{};
         std::vector<Node*> guards; // Branch predicates awaiting inline restrictions.
         std::map<Sig*,uint32_t> cleared;
         Node* invocation = nullptr; // Report unsupported shapes at the requesting call.
@@ -180,6 +186,18 @@
                 leaves.size()!=1 || leaves.front()->object_type()!=OT::ArrayVar) return false;
             auto inner = lst(leaves.front(),"Variables");
             return inner.size()==1 && integral_leaf(inner.front());
+        }
+        if (!a->akind && a->ew<=32 && leaves.size()==1 && leaves[0]->object_type()==OT::StructVar) {
+            auto* type=unwrap_ts(ref1(leaves[0],"Typespec"));
+            if (!type || type->object_type()!=OT::StructTypespec || lst(type,"Members").empty()) return false;
+            for (auto* member:lst(type,"Members")) {
+                auto* part=unwrap_ts(ref1(member,"Typespec"));
+                if (!part || part->object_type()!=OT::BitTypespec ||
+                    (!type->get_field_bool("VpiPacked") && !member->get_field_bool("VpiRandType"))) return false;
+            }
+            for (auto* tag:lst(v,"Attributes"))
+                if (tag->name()=="vfe.record_sequence.1") return true;
+            return false;
         }
         const bool fixed_enum=!a->akind && a->ew<=32 && !a->esgn && leaves.size()==1 &&
             leaves.front()->object_type()==OT::EnumVar;

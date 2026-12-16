@@ -901,6 +901,159 @@
         return true;
     }
 
+    // Solve order changes the distribution of coupled variables. Preserve
+    // storage, coordinate and member identity separately. Independent leaves
+    // have a product measure, so no RNG-call ordering is required for them.
+    bool element_order(Node* block,Cls* c,Domains& d) {
+        auto items=lst(block,"Constraint_items");
+        if (items.size()!=1 || !items[0] || !block->get_field_bool("VpiIsConstraintEnabled") || c->base)
+            return false;
+        auto declared=lst(c->node,"Variables");
+        auto storage=[&](Node* ref)->Node* {
+            auto* v=ref ? ref1(ref,"Actual_group"):nullptr;
+            if (!v || ref->name()!=v->name() || v->get_field_int("VpiRandType")!=2 ||
+                std::find(declared.begin(),declared.end(),v)==declared.end()) return nullptr;
+            return v;
+        };
+        auto fixed=[&](Node* v)->Arr* {
+            if (!v || v->object_type()!=OT::ArrayVar) return nullptr;
+            auto* a=c->find_arr_field(v->name());
+            if (!a || !d.arrays.contains(a) || a->akind || a->lo || !a->axes.empty() ||
+                a->ew>32 || a->fixed_axes.size()>1 || a->depth<1 || a->depth>256) return nullptr;
+            return a;
+        };
+        Node* binder=nullptr;
+        Node* target=nullptr;
+        Arr* a=nullptr;
+        if (items[0]->object_type()==OT::ConstrForeach) {
+            auto* loop=items[0];
+            auto vars=lst(loop,"VpiLoopVars");
+            auto* ref=ref1(loop,"Variable");
+            if (!ref || ref->object_type()!=OT::RefObj || vars.size()!=1 || !vars[0] ||
+                vars[0]->object_type()!=OT::IntVar || !(a=fixed(target=storage(ref)))) return false;
+            binder=vars[0];
+            items=lst(loop,"Constraint_exprs");
+        }
+        if (items.empty() || !items.front() || items.front()->object_type()!=OT::ConstraintOrdering) return false;
+        using Key=Domains::Element;
+        auto endpoint=[&](Node* expr,int64_t index)->std::optional<Key> {
+            if (!expr) return {};
+            Node* member=nullptr;
+            if (expr->object_type()==OT::HierPath) {
+                auto path=lst(expr,"Path_elems");
+                if (path.size()!=2 || !path[0] || !path[1] || path[1]->object_type()!=OT::RefObj ||
+                    !(member=ref1(path[1],"Actual_group")) || member->name()!=path[1]->name()) return {};
+                expr=path[0];
+            }
+            auto* v=storage(expr);
+            if (!v) return {};
+            if (expr->object_type()==OT::RefObj && !member && integral_leaf(v)) {
+                auto* f=c->find_field(v->name());
+                if (f && f->node==v && f->w<=32) return Key{v,-1,nullptr};
+                return {};
+            }
+            auto* arr=fixed(v);
+            if (!arr || expr->object_type()!=OT::BitSelect) return {};
+            auto* sub=ref1(expr,"VpiIndex");
+            if (binder) {
+                if (v!=target || !sub || sub->object_type()!=OT::RefObj ||
+                    sub->name()!=binder->name() || ref1(sub,"Actual_group")!=binder) return {};
+            } else {
+                auto literal=interval_bound(sub);
+                if (!literal || *literal>=arr->depth) return {};
+                index=*literal;
+            }
+            auto leaves=lst(v,"Variables");
+            if (leaves.size()!=1 || !leaves[0]) return {};
+            if (member) {
+                auto* type=unwrap_ts(ref1(leaves[0],"Typespec"));
+                if (!type || type->object_type()!=OT::StructTypespec || ts_width(type)!=arr->ew) return {};
+                auto fields=lst(type,"Members");
+                if (std::find(fields.begin(),fields.end(),member)==fields.end()) return {};
+            } else if (!integral_leaf(leaves[0])) return {};
+            return Key{v,index,member};
+        };
+        auto predicate=[&](Node* op,RandDomain& domain) {
+            if (!op || op->object_type()!=OT::Operation || !a || a->esgn || a->ew>31) return false;
+            auto args=lst(op,"Operands");
+            if (args.size()<2 || endpoint(args[0],0)!=Key{target,0,nullptr}) return false;
+            auto kind=op->get_field_int("VpiOpType");
+            if (kind==V::VpiEqOp) {
+                auto bound=unsigned_endpoint(args[1],a->ew);
+                return args.size()==2 && bound && restrict_interval(domain,op,*bound);
+            }
+            if (kind!=V::VpiInsideOp) return false;
+            RandSet set;
+            for (auto* term:args.subspan(1)) {
+                if (!term) return false;
+                const bool range=term->object_type()==OT::Range;
+                auto lo=unsigned_endpoint(range ? ref1(term,"Left_expr"):term,a->ew);
+                auto hi=range ? unsigned_endpoint(ref1(term,"Right_expr"),a->ew):lo;
+                if (!lo || !hi || *lo>*hi) return false;
+                set.emplace_back(*lo,*hi);
+            }
+            domain.memberships.push_back(std::move(set));
+            return true;
+        };
+        for (auto* term:items) {
+            if (!term) return false;
+            if (term->object_type()==OT::ConstraintOrdering) {
+                auto before=lst(term,"Solve_befores"),after=lst(term,"Solve_afters");
+                if (before.size()!=1 || after.empty()) return false;
+                for (int64_t i=0;i<(a?a->depth:1);++i) {
+                    auto source=endpoint(before.front(),i);
+                    if (!source) return false;
+                    for (auto* val:after) {
+                        auto dest=endpoint(val,i);
+                        if (!dest || source==dest || d.precedence.size()>=4096) return false;
+                        d.precedence[*source].insert(*dest);
+                    }
+                }
+            } else if (a && term->object_type()==OT::ConstrIfElse) {
+                auto* cond=ref1(term,"Condition");
+                if (d.ordered_field || !cond || cond->object_type()!=OT::Operation ||
+                    cond->get_field_int("VpiOpType")!=V::VpiEqOp) return false;
+                auto args=lst(cond,"Operands"),yes=lst(term,"Constraint_exprs"),no=lst(term,"Else_constraint_exprs");
+                if (args.size()!=2 || yes.size()!=1 || no.size()!=1) return false;
+                auto* v=storage(args[0]);
+                auto* mode=v ? c->find_field(v->name()):nullptr;
+                auto value=interval_bound(args[1]);
+                if (!mode || !value || mode->node!=v || mode->sgn || !mode->w || mode->w>31 ||
+                    *value>static_cast<int64_t>(maskv(mode->w))) return false;
+                d.scalars.try_emplace(mode,integral_domain(mode->w,false));
+                for (int64_t i=0;i<a->depth;++i)
+                    if (!d.precedence[Key{v,-1,nullptr}].contains(Key{target,i,nullptr})) return false;
+                d.ordered_field=mode;
+                d.ordered_array=a;
+                d.match=*value;
+                d.on_match=d.otherwise=integral_domain(a->ew,false);
+                if (!predicate(yes[0],d.on_match) || !predicate(no[0],d.otherwise)) return false;
+            } else if (!a || !predicate(term,d.arrays.at(a).each)) return false;
+        }
+        return true;
+    }
+
+    static bool valid_precedence(const Domains& d) {
+        // Kahn's algorithm avoids recursion on long chains of elements.
+        std::map<Domains::Element,size_t> incoming;
+        for (const auto& [source,edges]:d.precedence) {
+            incoming.try_emplace(source,0);
+            for (const auto& dest:edges) ++incoming[dest];
+        }
+        std::vector<Domains::Element> ready;
+        for (const auto& [v,count]:incoming) if (!count) ready.push_back(v);
+        size_t visited=0;
+        while (!ready.empty()) {
+            auto node=ready.back();
+            ready.pop_back();
+            ++visited;
+            auto pos=d.precedence.find(node);
+            if (pos!=d.precedence.end()) for (const auto& dest:pos->second)
+                if (!--incoming[dest]) ready.push_back(dest);
+        }
+        return visited==incoming.size();
+    }
+
     bool collect_block(Node* block, Cls* scope, Cls* dynamic, Domains& domains,
                        const InlineInputs* inputs=nullptr) {
         auto attrs = lst(block, "Attributes");
@@ -1313,6 +1466,10 @@
                 }
 
                 auto tags=lst(block,"Attributes");
+                if (tags.size()==1 && tags.front()->name()=="vfe.element_order.1") {
+                    if (active || !element_order(block,dynamic,domains)) return reject(block,"RAND_ELEMENT_ORDER");
+                    continue;
+                }
                 if (tags.size()==1 && tags.front()->name()=="vfe.guard_tree.1") {
                     auto items=lst(block,"Constraint_items");
                     if (!block->get_field_bool("VpiIsConstraintEnabled") || items.empty() || active)
@@ -1344,6 +1501,15 @@
                         return reject(block, "RAND_OPAQUE");
                     return reject(block, "RAND_DOMAIN");
                 }
+            }
+        }
+        if (!domains.precedence.empty()) {
+            if (!valid_precedence(domains)) return reject(dynamic->node,"RAND_ELEMENT_CYCLE");
+            for (auto* block:lst(dynamic->node,"Constraints")) {
+                auto tags=lst(block,"Attributes");
+                if (tags.size()!=1 || (tags[0]->name()!="vfe.element_order.1" &&
+                    tags[0]->name()!="vfe.hard_intervals.1" && tags[0]->name()!="vfe.hard_intervals.2" &&
+                    tags[0]->name()!="vfe.hard_intervals.4")) return reject(block,"RAND_ELEMENT_COMPANION");
             }
         }
         if (table && !collect_distribution(table,dynamic,dynamic,domains,true,false,false,true))
@@ -1807,7 +1973,51 @@
         return result+"      return false;\n";
     }
 
+    // Choose a feasible selector uniformly before drawing array elements.
+    // Sampling satisfying tuples would over-weight a branch with more legal
+    // arrays. If frozen storage excludes one branch, the other still applies.
+    std::string element_draw(Cls* c,Domains d) {
+        auto* selector=d.ordered_field;
+        auto* array=d.ordered_array;
+        d.ordered_field=nullptr;
+        auto& choice=d.scalars.at(selector);
+        const auto value=d.match;
+        const auto support=allowed_intervals(choice);
+        bool possible=false;
+        int64_t total=0;
+        for (auto [lo,hi]:support) {
+            possible|=lo<=value && value<=hi;
+            total+=hi-lo+1;
+        }
+        auto yes=d;
+        auto& pin=yes.scalars.at(selector);
+        pin.memberships.push_back({{value,value}});
+        RandSet rest;
+        if (choice.lo<value) rest.emplace_back(choice.lo,value-1);
+        if (choice.hi>value) rest.emplace_back(value+1,choice.hi);
+        choice.memberships.push_back(std::move(rest));
+        intersect_domain(yes.arrays.at(array).each,d.on_match);
+        intersect_domain(d.arrays.at(array).each,d.otherwise);
+        if (!possible) return interval_draw(c,std::move(d));
+        if (total==1) return interval_draw(c,std::move(yes));
+        auto pass=interval_draw(c,std::move(yes));
+        auto fail=interval_draw(c,std::move(d));
+        return "      auto _equal=[&]() -> bool {\n"+pass+"      };\n"
+               "      auto _different=[&]() -> bool {\n"+fail+"      };\n"
+               "      if (std::uniform_int_distribution<int64_t>(1,"+std::to_string(total)+"LL)(_rng)==1)\n"
+               "          return _equal() || _different();\n"
+               "      return _different() || _equal();\n";
+    }
+
     std::string interval_draw(Cls* c, Domains domains, Sig* only=nullptr, bool validate_others=false) {
+        if (domains.ordered_field) {
+            if (!only && !validate_others && !has_cycles(c) && !domains.handles && !domains.distributed &&
+                !domains.address && domains.captures.empty() && domains.unsigned_terms.empty() &&
+                !ref1(domains.invocation,"With"))
+                return element_draw(c,std::move(domains));
+            unsupported(c->node,"RAND_ELEMENT_ORDER: incompatible activation");
+            return {};
+        }
         if (!domains.guards.empty()) {
             if (!only && !validate_others) return guard_draw(c,std::move(domains));
             unsupported(c->node,"RAND_GUARD_TREE: partial activation");
