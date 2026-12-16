@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-188 | C# only
+
+Pair 05ceafc and c9f9fc6. Fresh cs289full 74/165 in 276 s, 91 failures, 1 gains, zero losses. See verification/m10/csharp-nulldraw.json. Separate replays reached 3/3 guards. Follow QUAL-168, QUAL-177/178 and QUAL-188. Next Resolve typed based literals and enum identity, then check virtual callback dispatch through base handles. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-187 | C# only
 
 Pair 05ceafc and 139d2ba. Fresh cs288full 73/165 in 324 s, 92 failures, 2 gains, zero losses. See verification/m10/csharp-joins.json. Separate replays reached 42/42 guards. Follow QUAL-168, QUAL-177/178 and QUAL-187. Next Check built-in null receiver draws through the C# reader while retaining errors for ordinary methods. Full 2,238 gate outstanding. No other frontend campaigns.

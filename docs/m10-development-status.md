@@ -1219,3 +1219,7 @@ b587595 and 3732461. Fresh cs287full 71/165 in 286 s, 94 failures, 2 gains, zero
 ### QUAL-187 | Ordered joins and production control
 
 05ceafc and 139d2ba. Fresh cs288full 73/165 in 324 s, 92 failures, 2 gains, zero losses. See verification/m10/csharp-joins.json. Separate replays reached 42/42 guards.
+
+### QUAL-188 | Null object draws
+
+05ceafc and c9f9fc6. Fresh cs289full 74/165 in 276 s, 91 failures, 1 gains, zero losses. See verification/m10/csharp-nulldraw.json. Separate replays reached 3/3 guards.

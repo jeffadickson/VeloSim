@@ -830,3 +830,7 @@ Weighted runtime choice uses the existing single-thread compatibility generator 
 ### QUAL-187 | Ordered joins and production control
 
 Two expression-block streams, eight blocks combined, literal bias in millionths. No general recursion or sequence-wide break. Replays measure guard reachability and separate order-sensitive probes challenge the upstream counter-only oracle.
+
+### QUAL-188 | Null object draws
+
+Only a null receiver on a built-in draw has this return behavior. Ordinary instance calls still abort. An explicit null argument is a different operation. No native-wide or four-state campaign.

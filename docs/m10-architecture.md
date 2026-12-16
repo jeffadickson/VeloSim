@@ -1223,3 +1223,7 @@ Emit weighted CaseStmt arms in source order and decline folding past unmodeled s
 ### QUAL-187 | Ordered joins and production control
 
 A dedicated production lowering pass emits existing weighted CaseStmt nodes. Stream indices advance independently. Each production that returns has a private local exit. Unsupported shapes are diagnosed.
+
+### QUAL-188 | Null object draws
+
+Preserve the explicit receiver in a local handle for the duration of the draw. Null returns failure before hooks or solver entry. Calls on this or super retain direct dispatch.

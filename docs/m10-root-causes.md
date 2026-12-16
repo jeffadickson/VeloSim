@@ -1267,3 +1267,7 @@ C# omitted weighted statements and incorrectly folded a containing function to i
 ### QUAL-187 | Ordered joins and production control
 
 Two elaboration failures resolved using production case selection, weight blocks and bounded ordered action streams. t_randsequence_svtests still rejects sequence-wide break and duplicate production definitions.
+
+### QUAL-188 | Null object draws
+
+t_randomize_null_object aborted on an unconditional instance check. Built-in randomization now returns failure on a null target. The remaining 91 cases stop in elaboration, contract checks, generation or driver checks.
