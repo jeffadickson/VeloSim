@@ -3616,3 +3616,24 @@ t_constraint_global_nested prints its values but only tests randomize success. W
 For t_randomize_complex_associative_arrays replay the cs342full header with csharp_host.cpp and the parent directory on the include path. The original passed. In separate disposable headers force either inline randomizer's final field write to zero, then independently force either return to false. The value corruptions stopped at 48 and 54 and the false returns stopped at 45 and 51. Both receiver paths and both return checks are live.
 
 Coverage in verification/m10/csharp-row-state.json records the line and branch percentages separately. Merge each profile with llvm-profdata-19 merge -sparse and inspect with llvm-cov-19 report. Build a separate reader with -O0 -fprofile-instr-generate -fcoverage-mapping and replay all nonempty campaign graphs, the three new probes, original method_types and the three malformed shapes. C# verification is in INTERVAL-083. The typed-map replay, mutation results and oracle comparisons supplement the unmodified driver contracts.
+
+## QUAL-242 | Live recursive receivers and nested signed bounds
+
+The previous C# writer rejected csharp_livestate.sv at line 7. It accepted csharp_aliasstate.sv but the reader rejected the nested state endpoint at 6:22. INTERVAL-084 carries each signed offset and state declaration. The graph consumer resolves the receiver path before reading the state, wraps addition or subtraction at int width and widens before strict bound adjustments.
+
+For classes containing signed ints and self-typed rand handles with local predicates, queue enabled children in declaration order and key pending graphs by object identity. A repeated edge cannot cause an extra draw. Stage all scalar proposals before publishing any field. Inline rules apply to the explicit receiver. Mixed recursive containers, mutual recursion, hooks and constraints crossing recursive edges are outside this traversal. The existing rowrecursion negative now includes a queue to exercise the unsupported mixed case. The scalar-only case has a separate positive test. No general distribution or four-state claim.
+
+Use QUAL-241 with fresh pinned343, build343 and cs343full outputs, SDK 11.0.101 and Ubuntu clang++-19 19.1.1 Release. The staged reader and Release reader emitted byte-identical headers on the three executable probes. Slang 12.2.0 accepted all four SV sources with --std 1800-2023 --top t. As in QUAL-241, compile the strict host and oracle with ASan, UBSan and LLVM instrumentation. The alias and recursive probes exited 0, mixed recursion reported RAND_GRAPH_RECURSION and exited 1, and csharp_crosslink failed generation at 6:24 with RAND_OBJECT_GRAPH (4, no header).
+
+The live oracle used seeds 408002 through 440769. It computed transitive closure for every three-identity arrangement of two ordered links per identity (null or one of three objects), crossed with all eight value activation masks. All 32,768 checks agreed, including 8,608 successful draws and 24,160 rejections. Successful cases consumed the same random stream as one separate draw per reachable identity. The fixture explicitly breaks reference cycles after the test. This checks finite graph semantics, not automatic reclamation of cyclic ownership.
+
+In disposable headers, publishing before the last receiver, applying inline predicates to children and ignoring a disabled first edge stopped at lines 30, 25 and 37 respectively. Reading a child limit from the parent stopped at aliasstate line 25. Consuming one extra RNG word on an already visited object survived the SV test but failed the oracle at seed 408010, shape 1, frozen mask 0.
+
+### Independent checks of original register drivers
+
+Build tools/M10Qualification/csharp_register_oracle.cpp as in QUAL-241 using the respective original cs343full driver build0, its parent and native/compiler as include directories. The original initial blocks run in the generated model constructors. The oracle then checks additional instances.
+
+* t_constraint_global_randMode checks success but misses the equality postcondition. At seed 408005 the oracle checked 4,096 combinations of unequal starting values and activation, including 3,072 successes and 1,024 conflicts. Deleting the graph equality let the original startup finish but failed trial 0 with both fields frozen.
+* t_constraint_global_randmode_subobj (compile with -DREGISTER_PAIR) only checks preserved data when a draw succeeds. Seed 408004 exercised 2,048 successful draws across both field roles and eight configured widths. Forcing every register draw to fail before commit let startup finish but the oracle rejected draw 0. No false positive was observed in the unmodified models.
+
+See verification/m10/csharp-live-receivers.json for separate line and branch coverage. Replay nonempty focused graphs plus the four directed graphs with the instrumented reader. The directed replays, mutations and oracle runs add no driver credit.

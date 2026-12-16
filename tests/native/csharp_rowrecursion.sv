@@ -1,7 +1,9 @@
 // A recursive field's declaration does not imply an allocated child.
-// Reject an actual live subtree that a single graph cannot represent.
+// A live recursive child with independent container storage is outside
+// the scalar traversal. Never silently omit its queue.
 class Item;
   rand Item child;
+  rand int q[$];
   rand int x;
   int state_value;
   constraint bound { x > state_value + 1; }

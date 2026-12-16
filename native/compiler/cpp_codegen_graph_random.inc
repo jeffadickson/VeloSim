@@ -38,7 +38,18 @@
       c.lo=std::max(c.lo,lo);
       c.hi=std::min(c.hi,hi);
     }
+    // Recursive receivers stage independent local graphs. All storage
+    // bindings remain live until every reachable receiver has a witness.
+    void publish() const {
+      for (size_t i=0;i<N;++i) if (cells[i].active)
+        *cells[i].storage=static_cast<uint32_t>(cells[root(i)].next);
+    }
     bool solve(std::mt19937_64& rng) {
+      if (!prepare(rng)) return false;
+      publish();
+      return true;
+    }
+    bool prepare(std::mt19937_64& rng) {
       // Convert disabled and ordinary state to singleton domains only
       // after seeing all aliases. Equality does not activate a field.
       for (size_t i=0;i<N;++i) {
@@ -155,8 +166,6 @@
         if (!done[root(i)] || value(i)<cells[i].lo || value(i)>cells[i].hi) return false;
       for (auto e:order) if (value(e.a)>=value(e.b)) return false;
       for (auto s:sums) if (value(s.a)+value(s.b)>s.upper) return false;
-      for (size_t i=0;i<N;++i) if (cells[i].active)
-        *cells[i].storage=static_cast<uint32_t>(value(i));
       return true;
     }
   };
@@ -481,7 +490,26 @@
 
     std::string graph_draw(Cls* type,Node* call,Node* extra) {
         struct Leaf { size_t id; };
-        struct Rule { Node* block; std::vector<std::string> prefix; std::string active; };
+        struct Rule {
+            Node* block;
+            std::vector<std::string> prefix;
+            std::string active;
+            Cls* owner;
+            std::string access;
+        };
+        // Only independent scalar receivers can be expanded at runtime.
+        // Traversal follows enabled self handles. A predicate crossing a
+        // recursive edge has no local leaf and is rejected by lookup.
+        bool self_edge=false;
+        bool local_only=type->arr_fields.empty();
+        for (auto* f:type->fields) {
+            if (f->vkind==3 && f->cls==type && f->node->get_field_int("VpiRandType")==2)
+                self_edge=true;
+            else if (f->vkind || f->node->object_type()!=OT::IntVar) local_only=false;
+        }
+        const bool walk=self_edge && local_only;
+        const std::string root_access=walk ? "_current->" : "this->";
+        std::string enqueue;
         std::map<std::vector<std::string>,Leaf> leaves;
         std::vector<Rule> rules;
         std::string binds,clauses;
@@ -536,6 +564,11 @@
                 if (f->vkind==3 && kind==2) {
                     // A null recursive edge contributes no object. Do not
                     // silently truncate a live subtree at declaration depth.
+                    if (walk && f->cls==c) {
+                        enqueue+="        if ("+enabled+" && "+access+f->cpp+") _work.push_back("+
+                                 access+f->cpp+".get());\n";
+                        continue;
+                    }
                     if (f->cls==c) {
                         binds+="      if ("+enabled+" && "+access+f->cpp+") {\n"
                                "        std::fputs(\"VSIM_UNSUPPORTED RAND_GRAPH_RECURSION "+cstr(f->node->file)+
@@ -553,13 +586,13 @@
                     binds+="      _graph.bind("+std::to_string(i)+","+access+f->cpp+","+enabled+");\n";
                 }
             }
-            for (auto* block:lst(c->node,"Constraints")) rules.push_back({block,path,active});
+            for (auto* block:lst(c->node,"Constraints")) rules.push_back({block,path,active,c,access});
             ancestors.erase(c);
             return true;
         };
-        if (!visit(type,{},"this->","true") || leaves.empty())
-            return reject(call,"expected acyclic concrete signed int objects with active rand handles and no hooks");
-        if (extra) rules.push_back({extra,{},"true"});
+        if (!visit(type,{},root_access,"true") || leaves.empty())
+            return reject(call,"expected concrete signed int objects without hooks or mutual recursion");
+        if (extra) rules.push_back({extra,{},walk ? "_current==this" : "true",type,root_access});
         for (const auto& rule:rules) {
             auto* block=rule.block;
             auto attrs=lst(block,"Attributes");
@@ -633,24 +666,29 @@
                 if (pair.size()!=2 || !pair[0] || !pair[1]) return reject(op,"expected binary relation");
                 const auto kind=op->get_field_int("VpiOpType");
                 if (attrs[0]->name()=="vfe.field_order.3") {
-                    // Read receiver state afresh. The addition wraps at
-                    // int width *before* widening for the strict endpoint.
-                    if (!rule.prefix.empty() || pair[0]->object_type()!=OT::RefObj ||
-                        pair[1]->object_type()!=OT::Operation || pair[1]->get_field_int("VpiOpType")!=V::VpiAddOp ||
-                        (kind!=V::VpiLtOp && kind!=V::VpiGtOp)) return reject(op,"expected signed state bound");
+                    // State lives on the declaring receiver, which can be
+                    // a nested object. Wrap at int width before widening.
+                    const auto step=pair[1]->get_field_int("VpiOpType");
+                    const bool lower=kind==V::VpiGtOp || kind==V::VpiGeOp;
+                    if (pair[0]->object_type()!=OT::RefObj || pair[1]->object_type()!=OT::Operation ||
+                        (step!=V::VpiAddOp && step!=V::VpiSubOp) ||
+                        (!lower && kind!=V::VpiLtOp && kind!=V::VpiLeOp)) return reject(op,"expected signed state bound");
                     auto args=lst(pair[1],"Operands");
-                    if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj ||
-                        !args[1] || !interval_bound(args[1])) return reject(op,"expected state plus int");
-                    auto* state=type->find_field(args[0]->name());
+                    if (args.size()!=2 || !args[0] || args[0]->object_type()!=OT::RefObj || !args[1])
+                        return reject(op,"expected state and int offset");
+                    auto offset=interval_bound(args[1]);
+                    if (!offset || *offset<0) return reject(op,"expected nonnegative int offset");
+                    auto* state=rule.owner->find_field(args[0]->name());
                     auto* dest=lookup(pair[0]);
                     if (!dest || !state || state->node!=ref1(args[0],"Actual_group") ||
                         state->node->get_field_int("VpiRandType")!=1 ||
                         state->node->object_type()!=OT::IntVar || !state->sgn || state->w!=32)
                         return reject(op,"expected non-random signed int state");
-                    const auto endpoint="vsim_sext(uint32_t(this->"+state->cpp+")+uint32_t("+
-                                        std::to_string(*interval_bound(args[1]))+"),32)";
-                    clauses+="        _graph.range("+id(dest)+","+(kind==V::VpiLtOp ?
-                        "-2147483648LL,"+endpoint+"-1" : endpoint+"+1,2147483647LL")+");\n";
+                    const auto endpoint="vsim_sext(uint32_t("+rule.access+state->cpp+")"+
+                        (step==V::VpiAddOp ? "+" : "-")+"uint32_t("+std::to_string(*offset)+"),32)";
+                    const auto limit=endpoint+(kind==V::VpiLtOp ? "-1" : kind==V::VpiGtOp ? "+1" : "");
+                    clauses+="        _graph.range("+id(dest)+","+(lower ?
+                        limit+",2147483647LL" : "-2147483648LL,"+limit)+");\n";
                     continue;
                 }
                 auto bound=interval_bound(pair[1]);
@@ -699,6 +737,20 @@
                 clauses+="        _graph.range("+id(a)+","+std::to_string(lo)+"LL,"+std::to_string(hi)+"LL);\n";
             }
             clauses+="      }\n";
+        }
+        if (walk) {
+            // Visit by identity in declaration order. Aliases and back
+            // edges neither consume another draw nor publish twice.
+            return "      std::vector<decltype(this)> _work{this};\n"
+                   "      std::map<decltype(this),_GraphDraw<"+std::to_string(leaves.size())+">> _pending;\n"
+                   "      for (size_t _i=0;_i<_work.size();++_i) {\n"
+                   "        auto* _current=_work[_i];\n"
+                   "        auto [_pos,_fresh]=_pending.try_emplace(_current);\n"
+                   "        if (!_fresh) continue;\n"
+                   "        auto& _graph=_pos->second;\n"+binds+clauses+
+                   "        if (!_graph.prepare(_rng)) return false;\n"+enqueue+"      }\n"
+                   "      for (const auto& _entry:_pending) _entry.second.publish();\n"
+                   "      return true;\n";
         }
         if (!shape_domains(sequences)) return reject(call,"expected bounded independent sequence sizes");
         std::string check,sample,verify,commit;
