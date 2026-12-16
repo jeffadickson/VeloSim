@@ -3021,3 +3021,11 @@ TITLE: Typed casts and associative index conversions
 STATEMENT: >>>
 For C# two-state graphs, direct incompatible variable casts shall report failure without a store. String casts shall consume the packed source width once. In Verilator compatibility mode, reinterpret equal-width signed and unsigned integral map indices without collisions, retaining the missing-key value and value independence. Reject lossy index copies. Trace cpp_codegen.cpp to csharp_castdomains, csharp_rekey and csharp_baddomain in csharp_packed.cmake and verification/m10/csharp-cast-domains.json. See VFE-M10-INTERVAL-101.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-262
+STATUS: Draft
+TITLE: Queue results of integral array locators
+STATEMENT: >>>
+For flat integral values a locator without a projection shall format and assign the same zero or one selected value. Preserve the source until selection finishes and use declared signed order. In compatibility mode $typename shall derive the supported queue name from its element type. Trace cpp_codegen.cpp to csharp_locator.sv and verification/m10/csharp-locator-results.json. See VFE-M10-INTERVAL-102.
+<<<

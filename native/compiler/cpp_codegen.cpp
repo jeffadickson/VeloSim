@@ -4273,7 +4273,7 @@ protected:
             }
             case OT::SysFuncCall: {
                 std::string nm = n->name();
-                return nm == "$sformatf" || nm == "$psprintf";
+                return nm == "$sformatf" || nm == "$psprintf" || nm == "$typename";
             }
             case OT::MethodFuncCall: {
                 Node* pfx = ref1(n, "Prefix");
@@ -4342,6 +4342,66 @@ protected:
         return (rooted ? "top" : "top.$unit") + suffix;
     }
 
+    // An unprojected locator produces zero or one element. Compute it
+    // before replacing any destination, including the receiver itself.
+    // Formatting and assignment share value selection and signed order.
+    std::string extremum_scan(Node* prefix, const Arr* a, bool minimum) {
+        if (a->elem_is_real || a->elem_is_str || a->elem_cls || !a->axes.empty() || a->fixed_axes.size()>1) {
+            unsupported(prefix, "extremum requires a flat integral collection");
+            return {};
+        }
+        if (cur_rw_) cur_rw_->reads.insert(a->id);
+        const std::string item = a->akind == 3 ? "_entry.second" : "_entry";
+        const std::string left = minimum ? "_value" : "_best";
+        const std::string right = minimum ? "_best" : "_value";
+        const auto key = [&](const std::string& value) {
+            return a->esgn ? "vsim_sext(" + value + ", " + std::to_string(a->ew) + ")" : value;
+        };
+        const auto less = a->ew > 64
+            ? left + (a->esgn ? ".slt(" : ".ult(") + right + ")"
+            : key(left) + " < " + key(right);
+        return "bool _found = false; " + arr_elem_cpp_type(a) +
+            " _best{}; for (const auto& _entry : " + arr_expr_cpp(prefix) +
+            ") { const auto& _value = " + item + "; if (!_found || " + less +
+            ") { _best = _value; _found = true; } } ";
+    }
+
+    // Use the actual result typespec. An index type or the width of a
+    // scalar expression cannot distinguish byte from bit [7:0].
+    std::string type_name_expr(Node* call) {
+        auto args = lst(call, "Tf_call_args");
+        Node* type = args.size() == 1 ? unwrap_ts(ref1(args[0], "Typespec")) : nullptr;
+        std::string suffix;
+        if (type && type->object_type() == OT::ArrayTypespec &&
+            type->get_field_int("VpiArrayType") == V::VpiQueueArray && lst(type,"Ranges").empty()) {
+            suffix = "$[$]";
+            type = unwrap_ts(ref1(type, "Elem_typespec"));
+        }
+        std::string name;
+        if (type) switch (type->object_type()) {
+            case OT::ByteTypespec: name = "byte"; break;
+            case OT::ShortIntTypespec: name = "shortint"; break;
+            case OT::IntTypespec: name = "int"; break;
+            case OT::LongIntTypespec: name = "longint"; break;
+            case OT::IntegerTypespec: name = "integer"; break;
+            case OT::StringTypespec: name = "string"; break;
+            case OT::BitTypespec: case OT::LogicTypespec:
+                name = type->object_type() == OT::BitTypespec ? "bit" : "logic";
+                if (!lst(type, "Ranges").empty()) {
+                    int32_t left, right;
+                    std::vector<std::pair<int32_t, int32_t>> ranges;
+                    if (!extract_range(type, left, right, &ranges) || ranges.size() != lst(type, "Ranges").size())
+                        name.clear();
+                    else for (const auto& [l, r] : ranges)
+                        name += "[" + std::to_string(l) + ":" + std::to_string(r) + "]";
+                }
+                break;
+            default: break;
+        }
+        if (name.empty()) unsupported(call, "unresolved $typename operand type");
+        return "std::string(\"" + name + suffix + "\")";
+    }
+
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
         std::string list;
         int k = 0;
@@ -4355,6 +4415,17 @@ protected:
                     if (i == first && v.find('%') != std::string::npos && v.find_first_of("mM") != std::string::npos)
                         list += ", \"" + cstr(format_scope()) + "\"";
                     list += ")";
+                    continue;
+                }
+            }
+            if (a->object_type() == OT::MethodFuncCall && (a->name()=="min" || a->name()=="max") &&
+                !ref1(a, "With") && lst(a,"Tf_call_args").empty()) {
+                Node* source = ref1(a, "Prefix");
+                if (Arr* array = resolve_arr_expr(source)) {
+                    const auto value = array->ew > 64 ? "wide(_best.w, " : "u64(_best, ";
+                    list += "vsim_rt::FmtArg::raw_str([&]() { " + extremum_scan(source, array, a->name()=="min") +
+                        "if (!_found) return std::string(\"'{}\"); return \"'{\" + vsim_rt::pattern_hex(vsim_rt::FmtArg::" +
+                        value + std::to_string(array->ew) + ", false)) + \"}\"; }())";
                     continue;
                 }
             }
@@ -4520,6 +4591,7 @@ protected:
                 }
             }
         }
+        if (n->object_type() == OT::SysFuncCall && n->name() == "$typename") return type_name_expr(n);
         if (n->object_type() == OT::SysFuncCall && compat()) {
             std::string fnm = n->name();
             if (fnm == "$sformatf" || fnm == "$psprintf") {
@@ -5464,7 +5536,8 @@ protected:
                         const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                         return "vsim_rt::sv_sformatf_u64({" + gen_fmt_list(args, 0) + "}, " + ctx_t + ")";
                     }
-                    if (fnm == "$sformatf" || fnm == "$psprintf" || fnm == "$typename") {
+                    if (fnm == "$typename") return "vsim_rt::sv_str_to_u64(" + type_name_expr(n) + ")";
+                    if (fnm == "$sformatf" || fnm == "$psprintf") {
                         return "0ULL";
                     }
                     { std::string io = gen_io_func(fnm, args); if (!io.empty()) return io; }
@@ -6393,25 +6466,13 @@ protected:
                     if (mp && (mn == "min" || mn == "max") && resolve_arr_expr(mp) && lst(rhs, "Tf_call_args").empty() &&
                         !ref1(rhs, "With")) {
                         Arr* sa = resolve_arr_expr(mp);
-                        const std::string sc = arr_expr_cpp(mp);
-                        const unsigned ew = sa->ew ? sa->ew : 32u;
-                        if (ew>64 && sa->akind==3) {
-                            if (la->ew!=ew) unsupported(rhs,"incompatible wide extremum destination");
-                            const auto less=std::string(sa->esgn ? "slt" : "ult");
-                            const auto cmp=mn=="min" ? "_x.second."+less+"(_best)" : "_best."+less+"(_x.second)";
-                            o+=I+"{ const auto& _src="+sc+"; "+ac+".clear(); if (!_src.empty()) { auto _best=_src.begin()->second;"
-                                " for (const auto& _x:_src) if ("+cmp+") _best=_x.second; "+ac+".push_back(_best); } }\n";
-                            cur_scope_=save;
-                            return;
-                        }
-                        const std::string key = sa->esgn && ew < 64
-                            ? "vsim_sext(static_cast<uint64_t>(vsim_seq_val(_x)), " + std::to_string(ew) + ")"
-                            : sa->esgn ? "static_cast<int64_t>(vsim_seq_val(_x))" : "vsim_seq_val(_x)";
-                        const std::string cmp = mn == "min" ? "<" : ">";
-                        o += I + "{ const auto& _src = " + sc + "; " + ac + ".clear(); bool _h = false; uint64_t _bv = 0; " +
-                             std::string(sa->esgn ? "int64_t" : "uint64_t") + " _bk{};\n";
-                        o += I + "  for (const auto& _x : _src) { const auto _k = " + key + "; if (!_h || _k " + cmp + " _bk) { _bk = _k; _bv = vsim_seq_val(_x); _h = true; } }\n";
-                        o += I + "  if (_h) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_bv)); }\n";
+                        if ((sa->ew>64 || la->ew>64) && la->ew!=sa->ew)
+                            unsupported(rhs,"incompatible wide extremum destination");
+                        const auto selected = sa->ew>64 ? "_best" : "static_cast<" + arr_elem_cpp_type(la) + ">(" +
+                            (sa->esgn && sa->ew<la->ew ? "vsim_sext(_best," + std::to_string(sa->ew) + ")" :
+                             "(_best & " + lit(maskv(la->ew)) + ")") + ")";
+                        o += I + "{ " + extremum_scan(mp,sa,mn=="min") + ac + ".clear(); if (_found) " +
+                             ac + ".push_back(" + selected + "); }\n";
                         cur_scope_ = save;
                         return;
                     }
