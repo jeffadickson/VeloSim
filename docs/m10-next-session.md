@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-244 | C# only
+
+Pair e91f716 and 2465281. Fresh cs345full 158/165 in 622 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-map-defaults.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Three of eight original associative drivers now pass in a separate group. Verilator differs on missing-key reads. Seven unresolved contracts as in QUAL-239. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-244. Next Verify static unpacked declaration initialization and investigate positional array copies. Prioritize unresolved member and hierarchy families without altering the seven open contracts. See inventory A below for the preceding full C# diagnostic. No other frontend campaigns.
+
 ## QUAL-243 | C# only
 
 Pair 17b48f7 and cb67491. Fresh cs344full 158/165 in 594 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-typed-maps.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Two of eight original associative drivers now pass in a separate group. A stronger test caught an incorrect postincrement missed by the t_assoc2 finish contract. Seven unresolved contracts as in QUAL-239. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-243. Next Complete associative aliases and defaults, then investigate fixed unpacked declaration initialization and hierarchical member resolution. Retain all seven open rand|constr contracts. See inventory A below for the preceding full C# diagnostic. No other frontend campaigns.

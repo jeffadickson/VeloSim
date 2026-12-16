@@ -1447,3 +1447,7 @@ Bind each signed state operand by declaration and evaluate it through the curren
 ### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
 
 Use the canonical class typespec and identity-preserving storage. Pack complete known unsigned paired key axes in declaration order. Share the same lvalue node between a store and its implicit read, returning the old value for postfix updates. Keep assignment pattern ownership and result semantics distinct.
+
+### QUAL-244 | Typed aliases and non-mutating defaults
+
+Resolve supported key domains at typedef declaration. The variable keeps its own element typespec and wraps the same index typespec even under shadowing. Encode the missing-key value as a terminal TaggedPattern and use a zero-operand operation for Verilator-style empty replacement.

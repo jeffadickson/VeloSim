@@ -1054,3 +1054,7 @@ C# two-state only. Local signed-int graph traversal excludes mutual recursion, c
 ### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
 
 Known exact paired indices only, no row operations. Index sample replay has no first-run credit. t_array_index_increment advances past string updates, then stops at 84. The generated fixed array lacks declaration initialization. No four-state or cross-port result. The full C# inventory predates this change.
+
+### QUAL-244 | Typed aliases and non-mutating defaults
+
+Single associative alias dimension. No nested default rows or duplicate defaults. The reference tool inserts a missing element on the directed default lookup. Slang rejects the empty pattern. Keep the read-only check and mark the empty spelling as compatibility behavior.

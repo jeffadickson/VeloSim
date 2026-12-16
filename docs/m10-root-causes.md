@@ -1491,3 +1491,7 @@ The C# writer recognized only a single strict bound with addition. Nested state 
 ### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
 
 Inventory A exposed eight associative failures outside the focused cohort. Class and paired logic domains failed to bind. Restoring them exposed a silent zero in postincrement expressions. The t_assoc2 finish check missed the lost updates. An independent value check now guards this. Two of eight accepted in cs344maps. Five elaboration failures and one native failure remain.
+
+### QUAL-244 | Typed aliases and non-mutating defaults
+
+The C# writer skipped block aliases with dimensions and rejected a default as an invalid key. After binding the alias and preserving a terminal fallback, t_assoc joins t_assoc_compare and t_assoc2. Four elaboration failures and one native build failure remain among the eight.
