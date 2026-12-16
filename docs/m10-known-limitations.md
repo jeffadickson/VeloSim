@@ -814,3 +814,7 @@ Signed int projections and selected explicit casts only. A bounded search failur
 ### QUAL-183 | Class arrays and queue construction
 
 Fixed, single-axis unpacked class aliases at compilation-unit scope and direct queue concatenation. Indexed and arbitrary computed receivers remain outside this check.
+
+### QUAL-184 | String state and seeded replay
+
+Engine checkpoint strings are toolchain-specific. Original t_randstate_func and t_randstate_obj omit their VERILATOR-only equality checks. Separate -D VERILATOR runs included those guards and passed. The permanent directed test also checks distinct draws and rejected state.

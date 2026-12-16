@@ -1251,3 +1251,7 @@ The array_index and array_index_simple drivers required preserving scoped iterat
 ### QUAL-183 | Class arrays and queue construction
 
 Two generation failures came from a lost class alias extent and a collapsed singleton queue. An independent member replacement test detected a silent omission beyond these two driver checks.
+
+### QUAL-184 | String state and seeded replay
+
+Two random-state drivers failed generation because string storage was lost. One simulation failed with equal seeds after a bare call resetting the hash became a null statement. All three passed after both fixes.

@@ -1207,3 +1207,7 @@ Bind item and item.index inside the projection, preserve condition and operand o
 ### QUAL-183 | Class arrays and queue construction
 
 Keep the unpacked range on the resolved alias until storage creation. Use the declared queue target to preserve singleton concatenations and resolve member targets with the same declaration walk as associative foreach.
+
+### QUAL-184 | String state and seeded replay
+
+Resolve strings and string map keys to the same StringTypespec. Preserve a bare subroutine call as TaskCall and report unresolved procedures. The C# graph now selects the existing state serialization code.

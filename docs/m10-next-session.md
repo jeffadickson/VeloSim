@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-184 | C# only
+
+Pair c384fd9 and 34bb988. Fresh cs285full 67/165 in 353 s, 98 failures, 3 gains, zero losses. See verification/m10/csharp-state.json. Separate replays reached 12/12 guards. Follow QUAL-168, QUAL-177/178 and QUAL-184. Next Preserve package container typedefs and emit sequence membership through the C# graph. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-183 | C# only
 
 Pair d4b398e and f6c2ab4. Fresh cs284full 64/165 in 481 s, 101 failures, 2 gains, zero losses. See verification/m10/csharp-handles.json. Separate replays reached 8/8 guards. Follow QUAL-168, QUAL-177/178 and QUAL-183. Next Preserve string storage for random state and lower bare procedure calls, then check seeded reproducibility. Full 2,238 gate outstanding. No other frontend campaigns.
