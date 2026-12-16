@@ -2373,3 +2373,11 @@ TITLE: Projected reductions and class method lifetime
 STATEMENT: >>>
 In two-state C# simulations, admitted projected reductions shall satisfy all predicates on the same candidate with independent verification of iterator values. An impossible index-only predicate shall fail without changing the array. A second invocation of a class method shall observe fresh automatic maps and scalars, retaining explicitly static storage. Trace tests/native/csharp_iterator.sv and cpp_codegen_sequence_random.inc to compiler_csharp_packed and verification/m10/csharp-iterator.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-183
+STATUS: Draft
+TITLE: Class handle arrays and queue construction
+STATEMENT: >>>
+Two-state C# simulation shall preserve array slot identity and queue handle identity on construction and replacement. Subsequent writes through the original handle shall be visible through the queue. Trace tests/native/csharp_handles.sv through compiler_csharp_packed to verification/m10/csharp-handles.json.
+<<<
