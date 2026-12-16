@@ -1459,3 +1459,7 @@ Solve-before endpoints lost constant coordinates, iterator and member identity. 
 ### QUAL-235 | Sparse string tuples and aggregate arrays
 
 Multidimensional maps and class-local record declarations lost shape. Wide unsigned fields required an active nonzero predicate. Array draws could not share a handle transaction. Early default expansion also initialized only the low record member.
+
+### QUAL-236 | Factored scalar predicates and signed literal provenance
+
+Class-local scalar predicates could not share general arithmetic operations, and based signed literals lost signedness. The upstream operator driver also omits the constraint's explicit int cast in the line 105 check.

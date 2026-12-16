@@ -1411,3 +1411,7 @@ b4c3c1f and 76ce3cd. Fresh cs335full 155/165 in 515 s, 10 failures, 1 gains, zer
 ### QUAL-235 | Sparse string tuples and aggregate arrays
 
 031741c and bac7ef7. Fresh cs336full 156/165 in 506 s, 9 failures, 1 gains, zero losses. See verification/m10/csharp-aggregate-arrays.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 18/18 guards.
+
+### QUAL-236 | Factored scalar predicates and signed literal provenance
+
+c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-word-predicates.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The separate 257-run operator experiment reproduced seven line 105 stops. No retry credit.

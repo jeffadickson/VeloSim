@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-236 | C# only
+
+Pair c7ac3f3 and 296f170. Fresh cs337full 156/165 in 502 s, 9 failures, 0 gains, zero losses. See verification/m10/csharp-word-predicates.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The separate 257-run operator experiment reproduced seven line 105 stops. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-236. Next Preserve container storage identity and size/member restrictions in dynamic handle arrays. Keep the upstream invalid handle comparison visible. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-235 | C# only
 
 Pair 031741c and bac7ef7. Fresh cs336full 156/165 in 506 s, 9 failures, 1 gains, zero losses. See verification/m10/csharp-aggregate-arrays.json. Of those, 152 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Separate instrumented replay reached 18/18 guards. Follow QUAL-168, QUAL-177/178 and QUAL-235. Next Resolve coupled scalar word predicates and review remaining unsupported diagnostic contracts. Full 2,238 gate outstanding. No other frontend campaigns.

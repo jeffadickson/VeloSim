@@ -1022,3 +1022,7 @@ Fixed axes and supported bit records up to 32 bits. Conditional sampling support
 ### QUAL-235 | Sparse string tuples and aggregate arrays
 
 All-string maps of int with two to eight complete components, zero-free strings, no prefix maps or cross-map constraints. Restricted literal defaults and records up to 64 bits. Single fixed rand array member storage excludes general record copies. Multiple handle arrays require compatible unprojected draws.
+
+### QUAL-236 | Factored scalar predicates and signed literal provenance
+
+Single-thread two-state flat bit and int fields through 32 bits with supported constant power predicates. No inference of unsatisfiability from sample exhaustion. The uncast upstream guard can reject a valid assignment. Retain the original verdict.

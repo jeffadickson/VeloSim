@@ -1415,3 +1415,7 @@ Check a graph of concrete declaration/index/member dependencies for cycles. Samp
 ### QUAL-235 | Sparse string tuples and aggregate arrays
 
 Carry string axes and full component selections through the packed graph. Terminate nonzero-byte string components with NUL for prefix order. Bind fixed array views and retain record layout eligibility. Share one pending object map across enabled same-type handle sequences.
+
+### QUAL-236 | Factored scalar predicates and signed literal provenance
+
+Use existing expression sizing and evaluation on staged fields, partitioned by actual declaration. Exhaust small supports and sample larger ones with a bounded, diagnostic exit. Treat fully frozen contradictions as proven failures.
