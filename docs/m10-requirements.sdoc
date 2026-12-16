@@ -2509,3 +2509,11 @@ TITLE: Process-local random state and copy behavior
 STATEMENT: >>>
 For a C# design with process handles and immediate two-state initial blocks, share identity within one block and its synchronous calls. Keep peer handles distinct. Seed, save and restore the active engine across draws and object construction. A shallow copy shall preserve values without invoking the constructor. Reject unsupported suspended and inactive contexts. Trace cpp_codegen.cpp, cpp_codegen_random.inc and ProcessRngScope to csharp_process.sv, csharp_proctimed.sv and csharp_procfinal.sv through compiler_csharp_packed and verification/m10/csharp-process.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-199
+STATUS: Draft
+TITLE: Random seed side effects and model-driven schedules
+STATEMENT: >>>
+The two-state C# path shall consume the same draws for discarded and retained system function results. Support the pinned Verilator ordering for a writable 32-bit $random seed and leave the $urandom argument unchanged. Honor the original binary schedule in either supported flag channel without substituting it for custom hosts or combining it with the wrapper clock. Trace cpp_codegen.cpp and velosim_backend.py to csharp_seeded.sv, csharp_badseed.sv, test_csharp_binary_schedule and verification/m10/csharp-seeds.json.
+<<<

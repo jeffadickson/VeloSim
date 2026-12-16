@@ -105,6 +105,15 @@ def install(namespace):
                             self.unsupported("identifier protection requires backend support")
                             return
             options = [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
+            # Both flag channels can request a generated main. Preserve all
+            # other flags in their original channel, including file operands.
+            csharp = "VELOSIM_CSHARP_CLI" in os.environ
+            if csharp:
+                binary_flags = [arg for group in p["v_flags2"] for arg in shlex.split(group)
+                                if arg == "--binary"]
+                if options.count("--binary") + len(binary_flags) > 1:
+                    self.unsupported("duplicate binary schedule")
+                options.extend(binary_flags)
             # --binary without a harness requests a model-driven clock.
             # Never substitute this path for external mains, PLI or tracing.
             model_main = "--binary" in options and all(
@@ -136,6 +145,8 @@ def install(namespace):
                     if not operand or operand.startswith(("-", "+")) or (
                             arg == "-f" and operand != "input.vc"):
                         self.unsupported("compile argument " + arg + " " + operand)
+                elif csharp and arg == "--binary" and "--binary" in options:
+                    continue
                 elif arg in ("-fno-inline", "--fno-inline"):
                     continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
@@ -192,7 +203,7 @@ def install(namespace):
 
                 if (flags[:2] != ["-f", "input.vc"] or
                         digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00" or
-                        any(option not in ("--timing", "--assert", "-fno-inline", "--fno-inline") for option in options) or
+                        any(option not in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline") for option in options) or
                         p.get("expect_filename") or not self.name):
                     self.unsupported("C# standalone driver contract")
                     return
@@ -203,6 +214,8 @@ def install(namespace):
                 for flag in flags[2:]:
                     if flag in ("-fno-inline", "--fno-inline"):
                         continue  # Handled at process emission and native compilation below.
+                    if flag == "--binary" and self_driven:
+                        continue  # Implemented by VS_SELF_DRIVEN in the host.
                     if flag == "--timing":
                         continue  # The packed reader enables executable delays.
                     if not flag.startswith("+define+") or "+" in flag[8:]:

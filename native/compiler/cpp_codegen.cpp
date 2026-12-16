@@ -4647,6 +4647,38 @@ protected:
             ">(" + x + ", " + y + ", " + (self(base).s ? "true" : "false") + ", " + (ew.s ? "true" : "false") + ")";
         return width > 64 ? value : and_mask(value, width);
     }
+    // Used by both expression and statement calls. Discarding a return
+    // value must consume the same stream entries as storing that value.
+    std::string system_random(Node* n) {
+        auto args=lst(n,"Tf_call_args");
+        const std::string draw="(vsim_rt::sv_rand() & 0xffffffffULL)";
+        if (args.empty()) return draw;
+        if (args.size()!=1) {
+            unsupported(n,"RANDOM_SEED: expected a single seed");
+            return "0ULL";
+        }
+        if (n->name()=="$urandom")
+            return "(vsim_rt::sv_srandom(static_cast<uint32_t>("+gen(args[0],32,false)+")), "+draw+")";
+        // Verilator compatibility uses two successive draws. The first
+        // updates the seed variable and the second supplies the result.
+        auto* arg=args[0];
+        if (arg && arg->object_type()==OT::RefObj) {
+            auto* seed=resolve_ref(arg).sig;
+            if (seed && !seed->vkind && seed->w==32 && seed->node &&
+                !seed->node->get_field_bool("VpiConstantVariable")) {
+                auto lv=parse_lv(arg);
+                if (lv.sig==seed && !lv.slice) {
+                    std::string body="[&]() -> uint64_t { vsim_rt::sv_srandom(static_cast<uint32_t>("+
+                        rd(seed)+"));\n";
+                    emit_store(lv,draw,false,false,body,1);
+                    return body+"  return "+draw+"; }()";
+                }
+            }
+        }
+        unsupported(n,"RANDOM_SEED: $random requires a writable 32-bit variable");
+        return "0ULL";
+    }
+
     // Value of the expression evaluated in a W-bit context with signedness S; type is ty(W).
     std::string gen(Node* n, uint32_t W, bool S) {
         if (!n) return zeroc(W == 0 ? 1 : W);
@@ -5031,15 +5063,7 @@ protected:
                         unsupported(n, "$cast requires a destination and a source");
                         return "0ULL";
                     }
-                    // A supplied seed resets the caller's engine before the
-                    // draw. Evaluate its expression exactly once.
-                    if (fnm=="$urandom") {
-                        if (args.size()>1) unsupported(n,"$urandom takes at most one seed");
-                        const std::string draw="(vsim_rt::sv_rand() & 0xffffffffULL)";
-                        if (args.empty()) return draw;
-                        return "(vsim_rt::sv_srandom(static_cast<uint32_t>("+gen(args[0],32,false)+")), "+draw+")";
-                    }
-                    if (fnm=="$random") return "(vsim_rt::sv_rand() & 0xffffffffULL)";
+                    if (fnm=="$random" || fnm=="$urandom") return system_random(n);
                     if (fnm == "$urandom_range") {
                         if (args.empty()) return "(vsim_rt::sv_rand() & 0xffffffffULL)";
                         SW a0 = self(args[0]);
@@ -6686,6 +6710,10 @@ protected:
                 auto args = lst(s, "Tf_call_args");
                 const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
                 if (trace_task(s, o, I, ctx_owner)) return;
+                if (nm=="$random" || nm=="$urandom") {
+                    o+=I+"(void)("+system_random(s)+");\n";
+                    return;
+                }
                 // Termination belongs to the model, including calls from worker threads.
                 if (nm == "$cast") {
                     if (args.size() != 2) {

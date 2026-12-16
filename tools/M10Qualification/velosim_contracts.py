@@ -195,6 +195,25 @@ class Contracts(unittest.TestCase):
         for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
             self.assertIn(flag, native["argv"])
 
+    def test_csharp_binary_schedule(self):
+        """The executable owns time in either upstream binary flag channel."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        with patch.dict(backend.os.environ, env):
+            for key in ("v_flags2", "verilator_flags2"):
+                self.test.compile(**{key: ["--binary"]})
+                front, generate, native = self.test.events[-3:]
+                self.assertNotIn("--binary", front["argv"])
+                self.assertNotIn("--binary", generate["argv"])
+                self.assertIn("-DVS_TIMING_LOOP=1", native["argv"])
+                self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
+            for opts in (dict(timing_loop=True), dict(make_pli=True),
+                         dict(verilator_flags2=["--binary"]), dict(verilator_flags2=["--sc"])):
+                with self.assertRaises(RuntimeError):
+                    self.test.compile(v_flags2=["--binary"], **opts)
+            with self.assertRaises(RuntimeError):
+                self.test.compile(v_flags2=["-v --binary"])
+
     def test_self_driven_binary(self):
         self.test.compile(verilator_flags2=["--binary --assert"])
         gen, native = self.test.events
