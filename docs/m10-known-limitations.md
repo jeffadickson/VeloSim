@@ -970,3 +970,7 @@ Fixed one-dimensional int or bit elements through 32 bits and positive constant 
 ### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
 
 One decimal int or implicit class parameter. Full unsigned bit cycles from 17 through 32 bits use a family of keyed permutations, without a claim that every order is equally likely. Only the 17-bit path was exhausted twice. Restricted cycles over 65536 values remain unsupported. Reduction equalities require a single unsigned bit source, distinct one-bit destinations and no other fields. No four-state result.
+
+### QUAL-223 | Virtual child draws and nested enum fields
+
+Only independently staged single-child chains and signed int joint graphs with empty ancestors. Unsupported sibling and direct recursive declarations retain diagnostics. Finite chains use the process stack. Whole integral structures require a complete unqualified layout, no constraints and enum leaves through 32 bits. No four-state claim.

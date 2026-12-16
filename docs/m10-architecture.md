@@ -1363,3 +1363,7 @@ Keep unguarded equalities as paired selectors. Each finite chain crosses the low
 ### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
 
 Specialize the value parameter before resolving method and field types. Use a 32-bit one-past sentinel for fixed foreach bounds. Key a bijection of the full unsigned domain once per large cycle. Stage a packed source with all its outputs and resolve frozen fields through a joint population count test.
+
+### QUAL-223 | Virtual child draws and nested enum fields
+
+Choose a solver for each dynamic descendant. Validate all reachable layouts, support a storage-free base and track live identity across a derived-to-base edge before recursive draws. For plain structures recurse over declared member widths and sample enum label sets separately.

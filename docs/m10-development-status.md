@@ -1359,3 +1359,7 @@ ee211a7 and 2337d77. Fresh cs321full 136/165 in 447 s, 29 failures, 2 gains, zer
 ### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
 
 6abd662 and d08b6a1. Fresh cs323full 140/165 in 454 s, 25 failures, 2 gains, zero losses. See verification/m10/csharp-reductions.json. Of those, 137 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 55/55 guards.
+
+### QUAL-223 | Virtual child draws and nested enum fields
+
+5c8d43d and 959c485. Fresh cs324full 142/165 in 461 s, 23 failures, 2 gains, zero losses. See verification/m10/csharp-dispatch.json. Of those, 139 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 38/38 guards.

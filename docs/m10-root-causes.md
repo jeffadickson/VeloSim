@@ -1407,3 +1407,7 @@ An unguarded predecessor selection was not representable and fixed child arrays 
 ### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
 
 A required parameter could not defer layout. The simulator materialized every cyclic domain and had no solver for one-bit reductions. A descending foreach compared a wrapped unsigned index against zero, making the exit unreachable.
+
+### QUAL-223 | Virtual child draws and nested enum fields
+
+The field-mode path tried to solve all siblings as scalar intervals. Empty bases prevented object graph preparation. A base-typed slot was rejected regardless of its actual value. Unqualified structures containing sparse enums lacked a validated leaf layout.
