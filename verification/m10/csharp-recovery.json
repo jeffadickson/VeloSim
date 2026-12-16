@@ -6,21 +6,21 @@
   "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
   "selection": "165 rand|constr driver IDs retained from QUAL-178",
   "baseline": 178,
-  "latest": 225,
-  "frontend": "470537503f6bc04893563b6470151ff014be5e7e",
-  "velosim": "b8bd7aa3a4cd93dd2ea3b9196440b2dea8800491",
+  "latest": 227,
+  "frontend": "e07297934904719d4da0c888199ea2a3f4a6699b",
+  "velosim": "fc3d238d466bd47fad0c49d06fd9b96827237e52",
   "compileOnlyPasses": 1,
   "compileDrivers": [
     "t_srandom_class_dep"
   ],
-  "simulatedPasses": 143,
+  "simulatedPasses": 145,
   "lintOnlyPasses": 2,
   "lintDrivers": [
     "t_std_randomize_mod",
     "t_std_randomize_no_args"
   ],
-  "recovered": 98,
-  "outstanding": 19,
+  "recovered": 100,
+  "outstanding": 17,
   "losses": 1,
   "lossEvents": [
     [
@@ -324,6 +324,18 @@
       146,
       2,
       0
+    ],
+    [
+      226,
+      147,
+      1,
+      0
+    ],
+    [
+      227,
+      148,
+      1,
+      0
     ]
   ],
   "columns": [
@@ -360,7 +372,7 @@
     ["t_constraint_global_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",195,"pass",""],
     ["t_constraint_implication_set","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
     ["t_constraint_inside_typedef_array","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",185,"pass",""],
-    ["t_constraint_mode","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_mode","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",226,"pass",""],
     ["t_constraint_mode_ctor","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",192,"pass",""],
     ["t_constraint_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",210,"pass",""],
     ["t_constraint_nested_class","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported",221,"pass",""],
@@ -418,7 +430,7 @@
     ["t_randomize_prepost","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",189,"pass",""],
     ["t_randomize_prepost_nested","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",190,"pass",""],
     ["t_randomize_prepost_with_baseref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate",189,"pass",""],
-    ["t_randomize_queue_size","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",null,"elaborate","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_randomize_queue_size","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate",227,"pass",""],
     ["t_randomize_rand_mode","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate",182,"pass",""],
     ["t_randomize_rand_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate",210,"pass",""],
     ["t_randomize_shift_distribution","7439770158cc0a4d651aab8e5c611c88de06c6dc1a3175af63b0f79e2a5362b0","elaborate",219,"pass",""],

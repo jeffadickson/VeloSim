@@ -1,6 +1,6 @@
-# C# randomization recovery through QUAL-225
+# C# randomization recovery through QUAL-227
 
-Of the 117 drivers failing at QUAL-178, **98 now pass and 19 still fail**. All 48 baseline passes are currently passing. One regressed in QUAL-209 and was restored in QUAL-210. Of the 146 passing contracts, 143 executed simulations, 1 requested native compilation only (t_srandom_class_dep) and 2 requested lint only (t_std_randomize_mod, t_std_randomize_no_args). Supplemental checks do not add pass credit. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
+Of the 117 drivers failing at QUAL-178, **100 now pass and 17 still fail**. All 48 baseline passes are currently passing. One regressed in QUAL-209 and was restored in QUAL-210. Of the 148 passing contracts, 145 executed simulations, 1 requested native compilation only (t_srandom_class_dep) and 2 requested lint only (t_std_randomize_mod, t_std_randomize_no_args). Supplemental checks do not add pass credit. The [inventory](../verification/m10/csharp-recovery.json) records each original failure, its first passing checkpoint if any, and its latest stage and first diagnostic. This is a focused two-state comparison. The 2,238-driver qualification gate is unchanged.
 
 | Checkpoint | Group | Passing of 165 | Gains | Losses |
 |---|---|---:|---:|---:|
@@ -52,10 +52,12 @@ Of the 117 drivers failing at QUAL-178, **98 now pass and 19 still fail**. All 4
 | 223 | Virtual child draws and nested enum fields | 142 | 2 | 0 |
 | 224 | Implications and live distribution tables | 144 | 2 | 0 |
 | 225 | Sequence exits and public flat storage | 146 | 2 | 0 |
+| 226 | Inherited rules and equality alternatives | 147 | 1 | 0 |
+| 227 | Nested queue and handle array growth | 148 | 1 | 0 |
 
 ## Cross-check
 
-Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-225 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and each required status zero. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Track each regression separately. Native compilation alone requires elaboration, generation and a successful build. The scan covered 7920 driver records with one transient loss. The restored t_randomize is included among gains, never counted as a new recovery from the original 117. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
+Use the 165-case C# reports under verification/m10 from QUAL-178 through QUAL-227 in numerical order. Match driver ID and SHA-256 to the baseline. For each baseline failure, record the first checkpoint with after equal to pass and each required status zero. Simulation needs elaboration, generation, compilation and execution. Positive lint requires elaboration, generation and syntax-only validation. Check each successive before against the prior after. Track each regression separately. Native compilation alone requires elaboration, generation and a successful build. The scan covered 8250 driver records with one transient loss. The restored t_randomize is included among gains, never counted as a new recovery from the original 117. Individual reports retain the source revisions and timings. Guard replays and development previews earn no additional passes. See [qualification notes](m10-qualification.md) for reproductions.
 
 ## Interpretation
 
