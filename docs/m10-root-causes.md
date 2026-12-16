@@ -1355,3 +1355,7 @@ The graph retained unbased X, but the two-state generator folded it to zero. Bot
 ### QUAL-209 | Class constraint declarations and external bodies
 
 Pure and external prototypes failed class elaboration. Qualified definitions went to the compilation unit. A Verilator-only warning option blocked inspection of four sources. Unsupported constraints still fail closed. t_randomize regressed at 66:9 with RAND_ORDERED mixed constraint contracts. The explicit empty rule must use the surrounding ordered distribution representation. This is an intermediate failed checkpoint.
+
+### QUAL-210 | Shared mode ownership and ordered neutral factors
+
+Class qualifiers rejected shared constraints. The reader lost the declaring type for static fields, and per-instance activation could not represent their shared state. QUAL-209 also regressed a previously passing ordered distribution when the generic empty constraint marker displaced an empty ordered factor.

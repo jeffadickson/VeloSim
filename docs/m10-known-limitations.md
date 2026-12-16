@@ -918,3 +918,7 @@ Explicit unbased X on scalar logic declarations through 64 bits in two-state com
 ### QUAL-209 | Class constraint declarations and external bodies
 
 Compilation-unit class definitions, supported predicate shapes and argument-free external void functions only. Construction alone does not demonstrate solving. The compile-only driver has no finish contract.
+
+### QUAL-210 | Shared mode ownership and ordered neutral factors
+
+Two-state single-thread integral rand fields. Named modes remain restricted to supported independent interval rules on a single class. Shared randc invalidation, activation lists with callbacks and arbitrary joint predicates are unsupported. The three gains include the restored QUAL-209 regression.

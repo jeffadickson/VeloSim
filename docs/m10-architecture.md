@@ -1311,3 +1311,7 @@ Keep known initialization and bit conversions independent of context-local reset
 ### QUAL-209 | Class constraint declarations and external bodies
 
 Check pure obligations across the base chain. Resolve definitions to the declaring class before lowering calls. Keep an explicit empty conjunction distinct from a prototype without a definition. Validate warning options before creating the build directory.
+
+### QUAL-210 | Shared mode ownership and ordered neutral factors
+
+Encode instance vs static allocation on constraint declarations. Store shared activation once per declaring class within each model, combine it with instance masks at use, and resolve static field references to model storage. Keep frozen sibling checks for single-target interval draws without mutating persistent modes. Select ordered lowering before the generic empty conjunction.

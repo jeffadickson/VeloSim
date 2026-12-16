@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-210 | C# only
+
+Pair cc0150f and dc816b3. Fresh cs311full 120/165 in 459 s, 45 failures, 3 gains, zero losses. See verification/m10/csharp-sharedmode.json. Of those, 117 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 84/84 guards. Follow QUAL-168, QUAL-177/178 and QUAL-210. Next Verify process identities, child RNG binding and delayed start of detached weighted branches. Keep original compile-only, lint and simulation contracts separate. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-209 | C# only
 
 Pair c569984 and 48d7221. Fresh cs310full 117/165 in 465 s, 48 failures, 4 gains, one loss. t_randomize regressed at 66:9 with RAND_ORDERED mixed constraint contracts. The explicit empty rule must use the surrounding ordered distribution representation. This is an intermediate failed checkpoint. See verification/m10/csharp-prototypes.json. Of those, 114 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 5/5 guards in the two guarded drivers. See the report for the unguarded construction and compile-only checks. Follow QUAL-168, QUAL-177/178 and QUAL-209. Next Restore ordered empty conjunctions before promoting this change. Then qualify static field and constraint modes. Full 2,238 gate outstanding. No other frontend campaigns.
