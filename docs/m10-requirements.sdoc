@@ -2997,3 +2997,11 @@ TITLE: Sequence deletion and sparse address preservation
 STATEMENT: >>>
 The two-state C# route shall update only addressed associative memory entries on file input, omit a redundant address marker at zero, emit explicit markers at gaps and reject unsupported bounded sparse writes before publication. Preserve queue and map iteration on deletion. Trace cpp_codegen.cpp and csharp_packed.cmake to csharp_shrink.sv, csharp_overlay.sv, csharp_badoverlay.sv and verification/m10/csharp-sparse-overlay.json. See VFE-M10-INTERVAL-098.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-259
+STATUS: Draft
+TITLE: Interface call positional arity
+STATEMENT: >>>
+The C# route shall preserve both arguments through packed reload and execution of a two-input interface function and task. Trace csharp_paircall.sv and csharp_packed.cmake to verification/m10/csharp-interface-arity.json. See VFE-M10-INTERVAL-099.
+<<<
