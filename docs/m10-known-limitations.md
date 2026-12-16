@@ -894,3 +894,7 @@ One type formal defaulting to int. Single-field independent integral activation 
 ### QUAL-203 | Type and width forwarding with explicit caller captures
 
 One int-default type and one positive int width up to 64. Matching caller captures through 32 bits. No arbitrary expression actuals.
+
+### QUAL-204 | Positive lint-only contracts and empty scope draws
+
+Positive lint does not exercise the simulator. The two supplemental runs are separate. Unsupported expected diagnostics and custom harnesses remain rejected.

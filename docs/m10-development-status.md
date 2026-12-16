@@ -1283,3 +1283,7 @@ f69712b and 7995cd5. Fresh cs297full 91/165 in 307 s, 74 failures, 3 gains, zero
 ### QUAL-203 | Type and width forwarding with explicit caller captures
 
 7d1bfdc and af36f0d. Fresh cs304full 107/165 in 367 s, 58 failures, 1 gains, zero losses. See verification/m10/csharp-forwarded.json. Separate replays reached 2/2 guards.
+
+### QUAL-204 | Positive lint-only contracts and empty scope draws
+
+126d4ec and e7cf753. Fresh cs305full 109/165 in 346 s, 56 failures, 2 gains, zero losses. See verification/m10/csharp-lint.json. Of those passes, 107 ran simulations and 2 were positive lint only. Separate simulations reached 2/2 guards in the lint models.

@@ -1331,3 +1331,7 @@ Parameterized bases failed declaration binding. After resolving the types, cycli
 ### QUAL-203 | Type and width forwarding with explicit caller captures
 
 Separated parameter lists include commas. After binding both parameters, explicit caller input names on local object draws were still rejected.
+
+### QUAL-204 | Positive lint-only contracts and empty scope draws
+
+The two original lint drivers disable both harness components. The adapter treated these as a custom host. One source also exposed an unresolved empty std::randomize call.

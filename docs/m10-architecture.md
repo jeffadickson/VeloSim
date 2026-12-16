@@ -1287,3 +1287,7 @@ Intern specialization by declaration and class type argument. Reuse the checked 
 ### QUAL-203 | Type and width forwarding with explicit caller captures
 
 Resolve both arguments in caller scope, bind metadata in the defining scope and retain explicit input declaration references.
+
+### QUAL-204 | Positive lint-only contracts and empty scope draws
+
+Accept the pinned positive lint contract only, run C# elaboration and generation and syntax-check the model without publishing an executable. A separate empty-tuple marker requires zero arguments, no prefix and no predicates.
