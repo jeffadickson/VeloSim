@@ -2413,3 +2413,11 @@ TITLE: Finite production dispatch and interleaving
 STATEMENT: >>>
 Two-state C# simulation shall preserve source order within each joined stream. Unit bias shall retain the current nonempty stream and zero bias shall allow repicking. Returning from a production shall resume its caller. Trace tests/native/csharp_joins.sv through compiler_csharp_packed to verification/m10/csharp-joins.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-188
+STATUS: Draft
+TITLE: Nullable built-in draws
+STATEMENT: >>>
+Two-state simulation of a C# packed graph shall evaluate an explicit object randomize receiver once, keep a live receiver through the call and return zero on a null receiver without invoking the solver or callbacks. Preserve null dereference errors for ordinary instance methods. Trace gen_method_call_expr in cpp_codegen.cpp to tests/native/csharp_nulldraw.sv, csharp_nullmethod.sv, compiler_csharp_packed and verification/m10/csharp-nulldraw.json.
+<<<

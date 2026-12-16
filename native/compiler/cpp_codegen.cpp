@@ -3271,6 +3271,17 @@ protected:
             bool is_super = (pfx && pfx->object_type() == OT::RefObj && pfx->name() == "super");
             Fn* m = (mname == "new") ? pc->ctor : pc->find_method(mname);
             if (!m && random_builtin(mname)) {
+                // A null target fails the built-in draw without entering the
+                // solver or invoking hooks. Bind once so an indexed receiver
+                // or a function returning a handle is evaluated only once.
+                // Keep the ordinary dereference diagnostic for other methods.
+                if (mname == "randomize" && !is_super && pfx && pfx->name() != "this") {
+                    const auto handle = tmp();
+                    const auto source = gen_cls_expr(pfx);
+                    const auto draw = random_call(n, pc, handle + "->");
+                    return "[&]() -> uint64_t { const auto " + handle + " = (" + source +
+                           "); if (!" + handle + ") return 0ULL; return " + draw + "; }()";
+                }
                 const auto receiver = is_super || (pfx && pfx->name() == "this")
                     ? "this->" : checked_instance(n, gen_cls_expr(pfx)) + "->";
                 return random_call(n, pc, receiver);
