@@ -16,6 +16,8 @@
         // produced by conversion to the declared key type.
         std::vector<std::pair<std::string,uint64_t>> map_pins;
         std::map<std::string,RandDomain> keyed;
+        std::optional<std::array<uint32_t,3>> affine; // row, column, constant
+        std::map<std::pair<uint32_t,uint32_t>,RandDomain> cells;
         bool grid=false;
         std::map<size_t,int64_t> gaps; // axis number -> positive predecessor spacing
         Sig* length_field = nullptr;
@@ -170,7 +172,9 @@
         if (!a->axes.empty()) {
             // Nested storage is established by registration. Require the same
             // rank and a scalar leaf before accepting an outer length domain.
-            if (a->axes.size()!=2 || a->ew>32 || (a->akind!=1 && a->akind!=2) ||
+            const bool fixed_rows=!a->akind && a->lo==0 && a->left==0 && a->axes.size()==2 &&
+                                  a->axes[1].kind==V::VpiQueueArray;
+            if (a->axes.size()!=2 || a->ew>32 || (!fixed_rows && a->akind!=1 && a->akind!=2) ||
                 leaves.size()!=1 || leaves.front()->object_type()!=OT::ArrayVar) return false;
             auto inner = lst(leaves.front(),"Variables");
             return inner.size()==1 && integral_leaf(inner.front());
@@ -744,6 +748,13 @@
                     if (domain.length_field==floor || domain.dividend==floor || domain.result==floor ||
                         domain.subscript==floor) return false;
             }
+            if ((s.affine || !s.cells.empty()) &&
+                (s.grid || s.resize || s.length_field || s.floor_field || s.dividend || s.result || s.subscript ||
+                 !s.length.comparisons.empty() || !s.length.memberships.empty() || s.whole_unique ||
+                 !s.each.memberships.empty() || !s.each.comparisons.empty() || !s.indexed.empty() ||
+                 !s.reduction.empty() || !s.predicates.empty() || s.index_product>=0 || s.index_scale>=0 ||
+                 !s.conditional_zero.empty() || s.dst>=0 || !s.distinct.empty() || s.distinct_ends ||
+                 s.occurrences>=0 || s.masked || a==d.dist_array)) return false;
             if (s.grid) {
                 if (a->akind || a->depth<1 || s.whole_unique || !s.each.memberships.empty() ||
                     !s.indexed.empty() || s.result || s.subscript || !s.reduction.empty() ||
@@ -1080,9 +1091,44 @@
         sample+="        }\n";
     }
 
+    // Keep the original ragged shape. Check point references before any
+    // access, stage every draw and validate frozen storage just like a draw.
+    static void row_code(Arr* a,const SequenceDomain& s,const std::string& enabled,const std::string& temp,
+                         std::string& check,std::string& sample,std::string& verify,std::string& commit) {
+        const bool nested=!a->axes.empty();
+        sample+="      auto "+temp+" = "+a->cpp+";\n      if ("+enabled+") {\n";
+        if (s.affine) {
+            const auto [i,j,c]=*s.affine;
+            auto loop="        for (size_t _i=0; _i<"+temp+".size(); ++_i) ";
+            if (nested) loop+="for (size_t _j=0; _j<"+temp+"[_i].size(); ++_j) ";
+            const auto item=temp+(nested ? "[_i][_j]" : "[_i]");
+            const auto formula=std::to_string(i)+"u*uint32_t(_i)+"+
+                (nested ? std::to_string(j)+"u*uint32_t(_j)+" : "")+std::to_string(c)+"u";
+            sample+=loop+item+" = "+formula+";\n";
+            verify+=loop+"if ("+item+" != ("+formula+")) return false;\n";
+        } else {
+            sample+=nested ? "        for (auto& _r : "+temp+") for (auto& _v : _r) _v = uint32_t(_rng());\n" :
+                             "        for (auto& _v : "+temp+") _v = uint32_t(_rng());\n";
+            for (const auto& [cell,domain]:s.cells) {
+                const auto [i,j]=cell;
+                const auto x=std::to_string(i),y=std::to_string(j);
+                if (nested)
+                    check+="      if ("+a->cpp+".size() <= "+x+" || "+a->cpp+"["+x+"].size() <= "+y+") return false;\n";
+                const auto at=temp+"["+(nested ? x+"]["+y : std::to_string(i*a->fixed_axes[1].second+j))+"]";
+                const auto support=allowed_intervals(domain);
+                if (support.empty()) check+="      return false;\n";
+                else sample+="        "+at+" = uint32_t("+sequence_draw(support)+");\n";
+                verify+=predicates(domain,"vsim_sext("+at+", 32)");
+            }
+        }
+        sample+="      }\n";
+        commit+="      if ("+enabled+") "+a->cpp+" = std::move("+temp+");\n";
+    }
+
     static void sequence_code(Arr* a, const SequenceDomain& s, std::string& check,
                               std::string& sample, std::string& verify, std::string& commit) {
         const auto enabled = "_rand_enabled_" + a->cpp, temp = "_next_" + a->cpp;
+        if (s.affine || !s.cells.empty()) return row_code(a,s,enabled,temp,check,sample,verify,commit);
         const auto sizes = allowed_intervals(s.length), values = allowed_intervals(s.each);
         const auto size = "static_cast<int64_t>(" + a->cpp + ".size())";
         const auto length = "_len_" + a->cpp;
@@ -1104,9 +1150,9 @@
             // Preserve each retained row's independent length. New dynamic
             // rows are empty, fixed rows have their declared extent. Publish
             // only after the common size checks and all sibling checks.
-            sample += "        "+temp+" = "+a->cpp+";\n"
-                      "        "+temp+".resize(static_cast<size_t>("+length+"));\n"
-                      "        for (auto& _row : "+temp+") for (auto& _v : _row) _v = _rng() & "+
+            sample += "        "+temp+" = "+a->cpp+";\n";
+            if (a->akind) sample += "        "+temp+".resize(static_cast<size_t>("+length+"));\n";
+            sample += "        for (auto& _row : "+temp+") for (auto& _v : _row) _v = _rng() & "+
                       lit(maskv(a->ew))+";\n";
         } else if (a->akind == 3) {
             // Copy both keys and fallback. Only mapped values participate

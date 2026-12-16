@@ -2773,3 +2773,11 @@ TITLE: Qualify packed finite supports and unsigned wide nonzero fields
 STATEMENT: >>>
 Validate declaring property and enum identity before sampling finite sets. Keep sparse support and positive bounds exact. For supported unsigned fields beyond 64 bits sample each limb and clear padding before testing nonzero. Validate frozen values, preserve prior fields on failure and reject unsupported wide inequalities. Trace INTERVAL-073 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_packedset.sv, csharp_badpackedset.sv and verification/m10/csharp-packed-sets.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-232
+STATUS: Draft
+TITLE: Check staged same-shape integer matrix draws
+STATEMENT: >>>
+Bind row rules to declared storage and validate rank. Use actual ragged row sizes, zero-based fixed extents and 32-bit modular arithmetic. Intersect signed cell restrictions, validate every staged draw before publishing and fail without partial writes on missing required cells. Reject combined resizing and row constraints. Trace INTERVAL-074 and cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_rowdomain.sv, csharp_badrowdomain.sv and verification/m10/csharp-row-domains.json.
+<<<

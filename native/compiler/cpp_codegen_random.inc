@@ -752,6 +752,53 @@
         return true;
     }
 
+    // Reject rank or binding drift at the packed graph boundary. Fixed
+    // matrices are flattened in row-major order. Ragged matrices must keep
+    // their runtime row lengths and cannot use a rectangular stride.
+    static bool row_block(Node* block,Cls* scope,Cls* dynamic,Domains& d) {
+        const auto terms=lst(block,"Constraint_items"), vars=lst(scope->node,"Variables");
+        if (terms.empty() || !block->get_field_bool("VpiIsConstraintEnabled")) return false;
+        for (auto* op:terms) {
+            if (!op || op->object_type()!=OT::Operation) return false;
+            const auto parts=lst(op,"Operands");
+            if (parts.size()<5 || !parts[0] || parts[0]->object_type()!=OT::RefObj) return false;
+            auto* node=ref1(parts[0],"Actual_group");
+            auto* a=scope->find_arr_field(parts[0]->name());
+            if (!node || node->object_type()!=OT::ArrayVar || node->name()!=parts[0]->name() ||
+                std::find(vars.begin(),vars.end(),node)==vars.end() || !a ||
+                a!=dynamic->find_arr_field(node->name()) || !d.arrays.contains(a) || a->ew!=32 ||
+                !a->esgn || a->akind==3 || (!a->akind && (a->lo!=0 || a->left!=0))) return false;
+            const bool flat=a->fixed_axes.size()==2;
+            if (flat && (a->akind || a->fixed_axes[0].first || a->fixed_axes[1].first)) return false;
+            if (!a->axes.empty() && (a->axes.size()!=2 || a->axes[1].first || a->axes[1].descending))
+                return false;
+            std::vector<uint32_t> values;
+            for (size_t i=1;i<parts.size();++i) {
+                auto n=interval_bound(parts[i]);
+                if (!n) return false;
+                values.push_back(static_cast<uint32_t>(*n));
+            }
+            auto& s=d.arrays.at(a);
+            const auto kind=op->get_field_int("VpiOpType");
+            if (values[0]!=0) {
+                if (values.size()!=4 || flat || kind!=V::VpiEqOp || s.affine || !s.cells.empty() ||
+                    (a->axes.empty() ? !a->akind || values[0]!=1 || values[2]!=0 : values[0]!=2)) return false;
+                s.affine=std::array{values[1],values[2],values[3]};
+            } else {
+                values.erase(values.begin()); // Point rule, followed by two coordinates.
+                if (s.affine || (!flat && a->axes.empty()) ||
+                    (flat && (values[0]>=a->fixed_axes[0].second || values[1]>=a->fixed_axes[1].second))) return false;
+                auto& domain=s.cells.try_emplace(std::pair{values[0],values[1]},integral_domain(32,true)).first->second;
+                if (kind==V::VpiInsideOp) {
+                    RandSet points;
+                    for (size_t i=2;i<values.size();++i) points.emplace_back(values[i],values[i]);
+                    domain.memberships.push_back(std::move(points));
+                } else if (values.size()!=3 || !restrict_interval(domain,op,values[2])) return false;
+            }
+        }
+        return true;
+    }
+
     // Bind a fixed-grid constraint to the exact class array and loop
     // declarations. A predecessor edge is meaningful only on its own axis.
     static bool grid_block(Node* block,Cls* scope,Cls* dynamic,Domains& d) {
@@ -859,6 +906,8 @@
         auto attrs = lst(block, "Attributes");
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.packed_set.1")
             return packed_set(block,scope,dynamic,domains);
+        if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.row_domain.1")
+            return row_block(block,scope,dynamic,domains);
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.grid.1")
             return grid_block(block,scope,dynamic,domains);
         if (!inputs && attrs.size()==1 && attrs.front()->name()=="vfe.equality_choice.1")
