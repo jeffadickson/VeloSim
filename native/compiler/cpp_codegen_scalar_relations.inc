@@ -1,6 +1,6 @@
 // Included inside the generator. Choose one lowering family per class.
 // The selected consumer must still validate every companion block.
-    enum class ScalarRelation { none, bits, guarded, power, chain, members, queues, shift, reduction, structure, bundle };
+    enum class ScalarRelation { none, words, bits, guarded, power, chain, members, queues, shift, reduction, structure, bundle };
     static ScalarRelation scalar_relation(Cls* type) {
         for (auto* f:type->fields)
             for (auto* tag:lst(f->node,"Attributes"))
@@ -8,6 +8,7 @@
                 else if (tag->name()=="vfe.struct_value.1") return ScalarRelation::structure;
         for (auto* rule:lst(type->node,"Constraints"))
             for (auto* tag:lst(rule,"Attributes")) {
+                if (tag->name()=="vfe.word_predicates.1") return ScalarRelation::words;
                 if (tag->name()=="vfe.dist.bundle.1") return ScalarRelation::bundle;
                 if (tag->name()=="vfe.reduction_pin.1") return ScalarRelation::reduction;
                 if (tag->name()=="vfe.shift_limit.1") return ScalarRelation::shift;
@@ -18,6 +19,285 @@
                 if (tag->name()=="vfe.bounded_power.1") return ScalarRelation::power;
             }
         return ScalarRelation::none;
+    }
+
+    // Factor pure hard predicates by declaration identity. Only necessary
+    // bounds may prune a component. Evaluate its original expressions before
+    // staging the next component, then recheck the entire assignment.
+    std::string word_draw(Cls* type,Node* call) {
+        auto reject=[&](Node* where,const std::string& why) {
+            unsupported(where,"RAND_WORD: "+why);
+            return std::string{};
+        };
+        if (type->base || !type->arr_fields.empty() || type->fields.empty() ||
+            type->fields.size()!=lst(type->node,"Variables").size() || type->fields.size()>128)
+            return reject(call,"expected a flat integral class");
+        for (auto& c:classes_)
+            if (c.get()!=type && class_assignable(c.get(),type)) return reject(call,"derived class");
+        struct Domain {
+            int64_t lo=0,hi=0;
+            uint64_t mask=0,value=0;
+            unsigned group=0;
+        };
+        std::map<Sig*,Domain> support;
+        std::string locals,commit;
+        for (auto* f:type->fields) {
+            auto* v=f->node;
+            if (f->vkind || f->static_prop || !v || !f->w || f->w>32 ||
+                (v->object_type()!=OT::BitVar && v->object_type()!=OT::IntVar) ||
+                (v->get_field_int("VpiRandType")!=1 && v->get_field_int("VpiRandType")!=2))
+                return reject(v,"expected instance bit or int fields");
+            if (v->get_field_int("VpiRandType")==1) continue;
+            if (!v->get_field_bool("VpiIsRandomized")) return reject(v,"missing rand qualifier");
+            auto& d=support[f];
+            d.group=static_cast<unsigned>(support.size());
+            d.lo=f->sgn ? -(1LL<<(f->w-1)) : 0;
+            d.hi=f->sgn ? (1LL<<(f->w-1))-1 : maskv(f->w);
+            locals+="      auto "+f->cpp+"=this->"+f->cpp+";\n";
+            commit+="      this->"+f->cpp+"="+f->cpp+";\n";
+        }
+        if (support.empty()) return reject(call,"no randomized fields");
+        auto field=[&](Node* node)->Sig* {
+            if (!node || (node->object_type()!=OT::RefObj && node->object_type()!=OT::PartSelect)) return nullptr;
+            auto* f=type->find_field(node->name());
+            return f && ref1(node,"Actual_group")==f->node ? f:nullptr;
+        };
+        auto number=[&](Node* node)->std::optional<int64_t> {
+            if (!node) return {};
+            bool neg=node->object_type()==OT::Operation && node->get_field_int("VpiOpType")==V::VpiMinusOp;
+            if (neg && lst(node,"Operands").size()==1) node=lst(node,"Operands")[0];
+            if (!node || node->object_type()!=OT::Constant) return {};
+            auto k=parse_const(node);
+            if (!k.ok || k.fill || !k.w || k.w>32 || (!k.b4.empty() && k.b4[0])) return {};
+            int64_t value=k.v();
+            if (k.sgn && (value & (1LL<<(k.w-1)))) value-=1LL<<k.w;
+            if (neg && (!k.sgn || value==-(1LL<<(k.w-1)))) return {};
+            return neg ? -value:value;
+        };
+        auto code=[](Node* n) {return n && n->object_type()==OT::Operation ? n->get_field_int("VpiOpType") : int64_t{-1};};
+        using Vars=std::set<Sig*>;
+        unsigned budget=8192;
+        std::function<bool(Node*,Vars&,unsigned)> valid=[&](Node* n,Vars& vars,unsigned depth) {
+            if (!n || depth>28 || !budget) return false;
+            --budget;
+            if (auto* f=field(n)) {
+                if (support.contains(f)) vars.insert(f);
+                if (n->object_type()==OT::RefObj) return true;
+                auto l=number(ref1(n,"Left_range")),r=number(ref1(n,"Right_range"));
+                return l && r && *r>=0 && *l>=*r && *l<f->w;
+            }
+            if (n->object_type()==OT::Constant) {
+                auto k=parse_const(n);
+                return k.ok && k.w && k.w<=64 && !k.fill && (k.b4.empty() || !k.b4[0]);
+            }
+            if (n->object_type()!=OT::Operation) return false;
+            const auto ops=lst(n,"Operands");
+            size_t arity=2;
+            switch (code(n)) {
+                case V::VpiCastOp:
+                    if (n->get_field_int("VpiSize")<1 || n->get_field_int("VpiSize")>64) return false;
+                    [[fallthrough]];
+                case V::VpiBitNegOp: case V::VpiNotOp: case V::VpiMinusOp: arity=1; break;
+                case V::VpiConcatOp: if (ops.empty()) return false; arity=ops.size(); break;
+                case V::VpiConditionOp: arity=3; break;
+                case V::VpiPowerOp: if (ops.size()!=2 || !number(ops[1])) return false; break;
+                case V::VpiModOp: case V::VpiDivOp:
+                    if (ops.size()!=2 || number(ops[1]).value_or(0)==0) return false;
+                    break;
+                case V::VpiAddOp: case V::VpiSubOp: case V::VpiMultOp:
+                case V::VpiEqOp: case V::VpiNeqOp: case V::VpiLtOp: case V::VpiLeOp: case V::VpiGtOp: case V::VpiGeOp:
+                case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp: case V::VpiLogAndOp: case V::VpiLogOrOp:
+                case V::VpiLShiftOp: case V::VpiRShiftOp: case V::VpiArithRShiftOp: case V::VpiArithLShiftOp: break;
+                default: return false;
+            }
+            if (ops.size()!=arity) return false;
+            for (auto* child:ops) if (!valid(child,vars,depth+1)) return false;
+            return true;
+        };
+        using Guards=std::vector<std::pair<Node*,bool>>;
+        struct Term {Node* expr; Guards path; Vars guards,all;};
+        std::vector<Term> terms;
+        std::function<bool(Node*,Guards,Vars)> visit=[&](Node* n,Guards path,Vars guards) {
+            if (!n || path.size()>12 || !budget) return false;
+            if (n->object_type()==OT::ConstrIf || n->object_type()==OT::ConstrIfElse) {
+                auto* condition=ref1(n,"Condition");
+                if (!valid(condition,guards,0)) return false;
+                path.emplace_back(condition,true);
+                auto yes=lst(n,"Constraint_exprs"),no=lst(n,"Else_constraint_exprs");
+                if (yes.empty() || (n->object_type()==OT::ConstrIfElse)!=!no.empty()) return false;
+                for (auto* item:yes) if (!visit(item,path,guards)) return false;
+                path.back().second=false;
+                for (auto* item:no) if (!visit(item,path,guards)) return false;
+                return true;
+            }
+            auto vars=guards;
+            if (!valid(n,vars,0)) return false;
+            if (!vars.empty()) {
+                auto label=support.at(*vars.begin()).group;
+                for (auto* f:vars) {
+                    auto old=support.at(f).group;
+                    if (old!=label) for (auto& [_,d]:support) if (d.group==old) d.group=label;
+                }
+            }
+            terms.push_back({n,path,guards,vars});
+            return true;
+        };
+        for (auto* rule:lst(type->node,"Constraints")) {
+            auto tags=lst(rule,"Attributes");
+            if (tags.size()!=1 || tags[0]->name()!="vfe.word_predicates.1" ||
+                rule->get_field_int("VpiAllocScheme")!=2 || !rule->get_field_bool("VpiIsConstraintEnabled") ||
+                lst(rule,"Constraint_items").empty()) return reject(rule,"unsupported companion");
+            for (auto* n:lst(rule,"Constraint_items"))
+                if (!visit(n,{},{})) return reject(n,"invalid or impure predicate");
+        }
+        // In a 32-bit unsigned nonzero test, an AND factor cannot
+        // vanish. A disjunction of zero-filling shifts with the same
+        // distance vanishes once that distance reaches the word width.
+        std::function<Sig*(Node*)> distance=[&](Node* op)->Sig* {
+            auto kind=code(op);
+            if (kind<0) return nullptr;
+            auto args=lst(op,"Operands");
+            if (args.size()!=2) return nullptr;
+            if (kind==V::VpiBitOrOp) {
+                auto* left=distance(args[0]);
+                return left && left==distance(args[1]) ? left:nullptr;
+            }
+            if (kind!=V::VpiLShiftOp && kind!=V::VpiRShiftOp && kind!=V::VpiArithRShiftOp) return nullptr;
+            auto* a=field(args[0]);auto* b=field(args[1]);
+            return a && b && support.contains(b) && !a->sgn && !b->sgn && a->w==32 &&
+                args[0]->object_type()==OT::RefObj && args[1]->object_type()==OT::RefObj ? b:nullptr;
+        };
+        for (const auto& t:terms) {
+            if (!t.path.empty() || code(t.expr)<0) continue;
+            auto op=code(t.expr);
+            auto args=lst(t.expr,"Operands");
+            if (args.size()!=2) continue;
+            auto val=number(args[1]);
+            if (!val) continue;
+            if (op==V::VpiGtOp && *val==0 && code(args[0])==V::VpiBitAndOp) {
+                auto factors=lst(args[0],"Operands");
+                // Restrict the other operand to word-sized XOR. A wider
+                // operand can widen the shifts through expression context.
+                for (size_t i=0;i<2;i++) if (auto* dist=distance(factors[i])) {
+                    auto* other=factors[1-i];
+                    if (code(other)!=V::VpiBitXorOp) continue;
+                    auto pair=lst(other,"Operands");
+                    if (field(pair[0]) && field(pair[1]))
+                        support.at(dist).hi=std::min<int64_t>(31,support.at(dist).hi);
+                }
+            }
+            auto* f=field(args[0]);
+            if (!f || !support.contains(f)) continue;
+            auto& d=support.at(f);
+            if (op==V::VpiEqOp) {
+                const bool part=args[0]->object_type()==OT::PartSelect;
+                auto first=part ? *number(ref1(args[0],"Right_range")):0;
+                auto last=part ? *number(ref1(args[0],"Left_range")):f->w-1;
+                auto mask=maskv(last-first+1)<<first;
+                auto bits=(uint64_t(*val)<<first)&mask;
+                if ((d.value^bits)&d.mask&mask) return "      return false;\n";
+                d.value|=bits;
+                d.mask|=mask;
+            } else if (args[0]->object_type()==OT::RefObj && args[1]->object_type()==OT::Constant &&
+                       (f->sgn ? parse_const(args[1]).sgn : *val>=0)) {
+                if (op==V::VpiGtOp) d.lo=std::max<int64_t>(d.lo,*val+1);
+                if (op==V::VpiLtOp) d.hi=std::min<int64_t>(d.hi,*val-1);
+            } else if (args[0]->object_type()==OT::RefObj && f->sgn &&
+                       code(args[1])==V::VpiMinusOp && parse_const(lst(args[1],"Operands")[0]).sgn) {
+                if (op==V::VpiGtOp) d.lo=std::max<int64_t>(d.lo,*val+1);
+                if (op==V::VpiLtOp) d.hi=std::min<int64_t>(d.hi,*val-1);
+            }
+        }
+        auto* saved=cur_cls_;
+        auto* scope=cur_scope_;
+        auto* fn=cur_fn_;
+        cur_cls_=type;
+        cur_scope_=type->node;
+        cur_fn_=nullptr;
+        auto expr=[&](Node* n) {auto s=self(n);return "(("+gen(n,s.w,s.s)+") != 0)";};
+        std::map<unsigned,std::string> checks,draws,fixes;
+        std::string audit;
+        for (auto& t:terms) {
+            std::string active="true";
+            for (auto [cond,yes]:t.path) active+=" && "+std::string(yes?"":"!")+expr(cond);
+            const auto group=t.all.empty() ? 0:support.at(*t.all.begin()).group;
+            const auto legal=" && (!("+active+") || "+expr(t.expr)+")";
+            checks[group]+=legal;
+            audit+=legal;
+            // A clause depending exclusively on frozen fields is a proof
+            // of failure on its own, even in a much larger component.
+            if (!t.all.empty()) {
+                std::string fixed="true";
+                for (auto* member:type->fields) if (t.all.contains(member))
+                    fixed+=" && !_rand_enabled_"+member->cpp;
+                locals+="      if ("+fixed+" && !(true"+legal+")) return false;\n";
+            }
+            // A conditional pin is safe to project when its guard has
+            // no free bits. A random guard would change relative weights.
+            if (t.path.empty() || code(t.expr)!=V::VpiEqOp ||
+                !std::all_of(t.guards.begin(),t.guards.end(),[&](auto* f){return support.at(f).mask==maskv(f->w);})) continue;
+            auto args=lst(t.expr,"Operands");
+            auto* f=field(args[0]);auto value=number(args[1]);
+            if (value && f && support.contains(f) && args[0]->object_type()==OT::RefObj &&
+                !support.at(f).mask)
+                fixes[group]+="          if (_rand_enabled_"+f->cpp+" && ("+active+")) "+f->cpp+"="+lit(uint64_t(*value)&maskv(f->w))+";\n";
+        }
+        cur_fn_=fn; cur_scope_=scope; cur_cls_=saved;
+        for (auto* f:type->fields) if (support.contains(f)) {
+            auto d=support.at(f);
+            if (d.lo>d.hi) return "      return false;\n";
+            auto mask=maskv(f->w);
+            std::string value=lit(d.value);
+            if (d.mask!=mask) {
+                // A masked interval is sampled from the entire masked cube,
+                // then checked against the original comparisons.
+                auto random=d.mask ? "_rng()" : "std::uniform_int_distribution<int64_t>("+
+                    std::to_string(d.lo)+"LL,"+std::to_string(d.hi)+"LL)(_rng)";
+                value+=" | (uint64_t("+random+") & "+lit(mask^d.mask)+")";
+            }
+            draws[d.group]+="          if (_rand_enabled_"+f->cpp+") "+f->cpp+"="+value+";\n";
+        }
+        if (checks.contains(0)) locals+="      if (!(true"+checks[0]+")) return false;\n";
+        for (auto& [group,sample]:draws) {
+            // Exhaust small independent components in mixed radix. Repeated
+            // frozen values have identical multiplicity at every legal rank.
+            // Reservoir selection avoids materializing a solution vector.
+            uint64_t count=1;
+            std::string save,restore,chosen,decode,movable;
+            for (auto* f:type->fields) if (support.contains(f) && support.at(f).group==group) {
+                auto d=support.at(f);
+                auto width=d.mask==maskv(f->w) ? 1ULL : uint64_t(d.hi-d.lo+1);
+                if (width>1) movable+=" || _rand_enabled_"+f->cpp;
+                if (count>4096 || (d.mask && d.mask!=maskv(f->w)) || width>4096/count) {
+                    count=4097;
+                    continue;
+                }
+                const auto name=f->cpp;
+                const auto tmp="_chosen_"+name;
+                chosen+="        auto "+tmp+"="+name+";\n";
+                save+="            "+tmp+"="+name+";\n";
+                restore+="        "+name+"="+tmp+";\n";
+                auto value=d.mask ? lit(d.value) : "uint64_t("+std::to_string(d.lo)+"LL+int64_t((_index/"+
+                    std::to_string(count)+"ULL)%"+std::to_string(width)+"ULL)) & "+lit(maskv(f->w));
+                decode+="          if (_rand_enabled_"+name+") "+name+"="+value+";\n";
+                count*=width;
+            }
+            if (count<=4096) {
+                locals+="      {\n        unsigned _seen=0;\n"+chosen+
+                        "        for (unsigned _index=0;_index<"+std::to_string(count)+";++_index) {\n"+
+                        decode+fixes[group]+"          if (true"+checks[group]+
+                        " && std::uniform_int_distribution<unsigned>(1,++_seen)(_rng)==1) {\n"+save+
+                        "          }\n        }\n        if (!_seen) return false;\n"+restore+"      }\n";
+                continue;
+            }
+            locals+="      {\n        for (unsigned _trial=0;;++_trial) {\n"+sample+fixes[group]+
+              "          if (true"+checks[group]+") break;\n"
+              "          if (!(false"+movable+")) return false;\n"
+              "          if (_trial>=65535) { std::fprintf(stderr,\"VSIM_UNSUPPORTED %s:%u RAND_WORD_SEARCH: budget exhausted\\n\",\""+
+              cstr(call->file)+"\","+std::to_string(call->line_no)+"u); _g_top->_record_task(true,true); return false; }\n"
+              "        }\n      }\n";
+        }
+        return locals+"      if (!(true"+audit+")) return false;\n"+commit+"      return true;\n";
     }
 
     // Validate each table as an independent domain. Array-valued

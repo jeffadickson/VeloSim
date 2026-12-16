@@ -2688,7 +2688,8 @@
                 return false;
             }
             if (scalar_draws_.contains(type)) return true;
-            auto result=relation==ScalarRelation::guarded ? guarded_draw(type,call) :
+            auto result=relation==ScalarRelation::words ? word_draw(type,call) :
+                        relation==ScalarRelation::guarded ? guarded_draw(type,call) :
                         relation==ScalarRelation::reduction ? reduction_draw(type,call) :
                         relation==ScalarRelation::queues ? queue_bounds_draw(type,call) :
                         relation==ScalarRelation::bundle ? bundle_draw(type,call) :

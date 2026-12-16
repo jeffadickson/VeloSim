@@ -2805,3 +2805,11 @@ TITLE: Qualify sparse string tuples and mixed aggregate draws
 STATEMENT: >>>
 Keep tuple storage distinct across empty components and prefix collisions. Iterate in lexicographic component order. Randomize existing leaves without creating keys. Sample supported unsigned wide fields and retained record rows across all bits. Retain null entries and stage aliased peers by object identity. Trace INTERVAL-077 and cpp_codegen.cpp, cpp_codegen_random.inc and cpp_codegen_sequence_random.inc to csharp_tuples.sv, csharp_shapes.sv and verification/m10/csharp-aggregate-arrays.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-236
+STATUS: Draft
+TITLE: Distinguish exact scalar predicate failure from bounded search exhaustion
+STATEMENT: >>>
+Partition supported scalar hard predicates by shared declarations. Evaluate predicates on staged values using normal expression semantics. Exhaust small components and use uniform reservoir selection. Do not conflate an inconclusive bounded search with unsatisfiability. Do not publish a rejected assignment. Trace INTERVAL-078 and cpp_codegen_scalar_relations.inc and cpp_codegen_random.inc to csharp_words.sv, csharp_wordbudget.sv, csharp_wordcast.sv and verification/m10/csharp-word-predicates.json.
+<<<
