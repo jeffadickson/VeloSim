@@ -6269,9 +6269,19 @@ protected:
                     return;
                 }
                 if (Arr* ra = resolve_arr_expr(rhs); ra && ra->akind == 0 && ra->depth == la->depth) {
-                    // whole-array copy (`o = sub.o`): record both sides so a continuous copy is comb, not static
+                    // Both assignments and input ports pair elements by declaration
+                    // position. Physical slots run from numeric low to high.
                     if (cur_rw_) { cur_rw_->reads.insert(ra->id); cur_rw_->writes.insert(la->id); }
-                    o += I + ac + " = " + arr_expr_cpp(rhs) + ";\n";
+                    const auto source = arr_expr_cpp(rhs);
+                    if (la->depth > 1 && la->fixed_axes.empty() && ra->fixed_axes.empty() &&
+                        (la->left > la->right) != (ra->left > ra->right)) {
+                        // Bind the destination only once. Copy before reversing so
+                        // aliased storage never overlaps a reverse_copy range.
+                        o += I + "{ auto& _dst = " + ac + "; _dst = " + source +
+                             "; std::reverse(_dst.begin(), _dst.end()); }\n";
+                    } else {
+                        o += I + ac + " = " + source + ";\n";
+                    }
                     cur_scope_ = save;
                     return;
                 }

@@ -2893,3 +2893,11 @@ TITLE: Observe array declaration values before initial-process index updates
 STATEMENT: >>>
 The C# two-state path shall expose initialized literal values before initial processes run, including singletons, mixed axis directions and nonzero bounds. Verify an updated cursor selects the expected stored value exactly once. Trace INTERVAL-087 and cpp_codegen.cpp array initialization to csharp_fixedinit.sv, compiler_csharp_packed and verification/m10/csharp-fixed-init.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-246
+STATUS: Draft
+TITLE: Pair fixed array assignments and input ports by declaration position
+STATEMENT: >>>
+For the C# two-state route, equal-length rank-one fixed array copies with compatible element storage shall pair elements by declaration position independently of lower bound and direction. A connected input shall reflect later changes of the source while a previously assigned variable retains its value. Trace cpp_codegen.cpp gen_assign to csharp_poscopy.sv, compiler_csharp_packed, t_array_rev and verification/m10/csharp-positional-copy.json.
+<<<
