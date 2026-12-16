@@ -1375,3 +1375,7 @@ Resolve all singleton gates after hard domains are known. Intersect per-value we
 ### QUAL-225 | Production exits and public flat access
 
 C# binds break to the enclosing sequence by UHDM identity. Tail recursion uses a loop. The reader uses the existing VPI register and access paths. The adapter records function-only inlining separately from split class generation.
+
+### QUAL-226 | Inherited modes and signed equality choices
+
+Preserve the binary disjunction in UHDM. Form two equality rectangles, retain one copy of their common diagonal and sample by branch and integer rank. Number rule bits base first in a common object slot. Generate a bounded case table per dynamic class and include literal inline pins for each active subset.

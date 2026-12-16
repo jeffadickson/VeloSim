@@ -1371,3 +1371,7 @@ f87778f and 550de66. Fresh cs325full 144/165 in 454 s, 21 failures, 2 gains, zer
 ### QUAL-225 | Production exits and public flat access
 
 4705375 and b8bd7aa. Fresh cs326full 146/165 in 468 s, 19 failures, 2 gains, zero losses. See verification/m10/csharp-sequence-exits.json. Of those, 143 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards.
+
+### QUAL-226 | Inherited modes and signed equality choices
+
+a21b3f4 and 2cd91f2. Fresh cs327full 147/165 in 474 s, 18 failures, 1 gains, zero losses. See verification/m10/csharp-equality-choice.json. Of those, 144 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 21/21 guards.

@@ -1419,3 +1419,7 @@ Scalar implication chains and foreach gates fixed by other constraints were reje
 ### QUAL-225 | Production exits and public flat access
 
 A production return was local, but a break needed the entire sequence boundary. The adapter rejected separate function calls and flat public storage.
+
+### QUAL-226 | Inherited modes and signed equality choices
+
+The frontend lacked a disjunction contract and signed negative inline constants. Constraint switches were indexed only in the static class. Inline draws and parent handles could not use the switch table.

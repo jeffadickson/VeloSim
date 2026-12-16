@@ -982,3 +982,7 @@ Requires hard singleton bit guards for implication trees. No general solution fo
 ### QUAL-225 | Production exits and public flat access
 
 Direct tail calls only, without arguments, weights or multiple rules. No acceptance of duplicate productions. Flat VPI verified on a byte and its dependent combinational output. No four-state or general VPI qualification.
+
+### QUAL-226 | Inherited modes and signed equality choices
+
+Up to four instance rules per lineage. One equality disjunction over three distinct signed int fields with contiguous domains. Inline negative decimals with magnitude at most INT_MAX. Static switches stay on the separate existing path. No four-state qualification.

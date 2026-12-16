@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-226 | C# only
+
+Pair a21b3f4 and 2cd91f2. Fresh cs327full 147/165 in 474 s, 18 failures, 1 gains, zero losses. See verification/m10/csharp-equality-choice.json. Of those, 144 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 21/21 guards. Follow QUAL-168, QUAL-177/178 and QUAL-226. Next Qualify queue-of-queue axes, coupled size lower bounds and transactional growth of class-handle arrays. Full 2,238 gate outstanding. No other frontend campaigns.
+
 ## QUAL-225 | C# only
 
 Pair 4705375 and b8bd7aa. Fresh cs326full 146/165 in 468 s, 19 failures, 2 gains, zero losses. See verification/m10/csharp-sequence-exits.json. Of those, 143 ran simulations, 1 compiled only and 2 were positive lint only. Separate replays reached 8/8 guards. Follow QUAL-168, QUAL-177/178 and QUAL-225. Next Qualify equality choices with inherited constraint_mode and a nested child reached through a base handle. Full 2,238 gate outstanding. No other frontend campaigns.
