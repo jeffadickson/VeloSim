@@ -1443,3 +1443,7 @@ The selected row is an explicit argument to vfe.array.row_size. Intersect bounds
 ### QUAL-242 | Live recursive receivers and nested state windows
 
 Bind each signed state operand by declaration and evaluate it through the current receiver. Prepare independent local signed-int graphs in declaration order, deduplicate enabled self edges by live identity and publish only after every receiver has a witness. Keep the original nonrecursive path free of traversal storage.
+
+### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
+
+Use the canonical class typespec and identity-preserving storage. Pack complete known unsigned paired key axes in declaration order. Share the same lvalue node between a store and its implicit read, returning the old value for postfix updates. Keep assignment pattern ownership and result semantics distinct.

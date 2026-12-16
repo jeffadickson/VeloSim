@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-243 | C# only
+
+Pair 17b48f7 and cb67491. Fresh cs344full 158/165 in 594 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-typed-maps.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Two of eight original associative drivers now pass in a separate group. A stronger test caught an incorrect postincrement missed by the t_assoc2 finish contract. Seven unresolved contracts as in QUAL-239. No retry credit. Follow QUAL-168, QUAL-177/178 and QUAL-243. Next Complete associative aliases and defaults, then investigate fixed unpacked declaration initialization and hierarchical member resolution. Retain all seven open rand|constr contracts. See inventory A below for the preceding full C# diagnostic. No other frontend campaigns.
+
 ## C# inventory A completed after QUAL-242
 
 cs2238a343 has finished and reconciled. See verification/m10/csharp-inventory-a.{json,tsv} and the inventory section of m10-qualification.md. The baseline is 760 accepted out of 2,238, including 715 simulations. It predates subsequent focused changes. Keep original contracts and two-state diagnostic results separate from qualification credit. No other frontend campaigns. See [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58) for parity.

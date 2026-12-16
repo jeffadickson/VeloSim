@@ -1050,3 +1050,7 @@ C# two-state path only. Two dynamic dimensions, constant nonnegative row indices
 ### QUAL-242 | Live recursive receivers and nested state windows
 
 C# two-state only. Local signed-int graph traversal excludes mutual recursion, cross-edge constraints, callbacks and recursive container storage. No automatic collection of shared ownership cycles was verified. Seven original rand|constr contracts remain open. The independent checks do not grant driver credit.
+
+### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
+
+Known exact paired indices only, no row operations. Index sample replay has no first-run credit. t_array_index_increment advances past string updates, then stops at 84. The generated fixed array lacks declaration initialization. No four-state or cross-port result. The full C# inventory predates this change.

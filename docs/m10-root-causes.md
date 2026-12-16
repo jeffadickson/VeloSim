@@ -1487,3 +1487,7 @@ The C# constraint matcher accepted only a bare size receiver and could not prese
 ### QUAL-242 | Live recursive receivers and nested state windows
 
 The C# writer recognized only a single strict bound with addition. Nested state bounds were rejected and live self links lacked an identity-aware transaction. The two register drivers leave equality or failed draw status unchecked. Supplemental oracles detect both mutations. All seven earlier driver failures remain open.
+
+### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
+
+Inventory A exposed eight associative failures outside the focused cohort. Class and paired logic domains failed to bind. Restoring them exposed a silent zero in postincrement expressions. The t_assoc2 finish check missed the lost updates. An independent value check now guards this. Two of eight accepted in cs344maps. Five elaboration failures and one native failure remain.

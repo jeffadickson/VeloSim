@@ -1439,3 +1439,7 @@ e65609d and a7cc308. Fresh cs342full 158/165 in 501 s, 7 failures, 0 gains, zero
 ### QUAL-242 | Live recursive receivers and nested state windows
 
 72a2eff and 14d6074. Fresh cs343full 158/165 in 500 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-live-receivers.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. The live graph oracle agreed on 32,768 combinations. Supplemental register checks caught two injected errors that the original startup blocks missed. Seven unresolved contracts as in QUAL-239. No retry credit.
+
+### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
+
+17b48f7 and cb67491. Fresh cs344full 158/165 in 594 s, 7 failures, 0 gains, zero losses. See verification/m10/csharp-typed-maps.json. Of those, 154 ran simulations, 1 compiled only, 2 were positive lint only and 1 verified a required compile failure against the golden output. Two of eight original associative drivers now pass in a separate group. A stronger test caught an incorrect postincrement missed by the t_assoc2 finish contract. Seven unresolved contracts as in QUAL-239. No retry credit.
