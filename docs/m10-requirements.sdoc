@@ -3005,3 +3005,11 @@ TITLE: Interface call positional arity
 STATEMENT: >>>
 The C# route shall preserve both arguments through packed reload and execution of a two-input interface function and task. Trace csharp_paircall.sv and csharp_packed.cmake to verification/m10/csharp-interface-arity.json. See VFE-M10-INTERVAL-099.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-260
+STATUS: Draft
+TITLE: Interface array port slices
+STATEMENT: >>>
+C# interface array port reads and writes shall observe the same source storage for a row, direct range or generated indexed range. Trace csharp_portslice.sv and csharp_rowslice.sv via csharp_packed.cmake to verification/m10/csharp-interface-slices.json. See VFE-M10-INTERVAL-100.
+<<<
