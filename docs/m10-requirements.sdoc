@@ -3301,3 +3301,11 @@ TITLE: Place constant array keys and spliced ranges
 STATEMENT: >>>
 Verify scalar, array, package and slice values through tests/native/csharp_placement.sv and verification/m10/csharp-array-placement.json. Preserve ordinary assignment order outside this compatibility extension. See VFE-M10-INTERVAL-136.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-297
+STATUS: Draft
+TITLE: Resolve class member types in the selected specialization
+STATEMENT: >>>
+Exercise class exports, differing specializations and host type shadows through tests/native/csharp_schema.sv and verification/m10/csharp-class-schema.json. Compare widths with independently elaborated type information. See VFE-M10-INTERVAL-137.
+<<<

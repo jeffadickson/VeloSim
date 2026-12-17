@@ -1561,3 +1561,7 @@ Share BindAtomKeys between constant evaluation and contextual record assignment.
 ## QUAL-296 | Place constant array keys and spliced ranges
 
 Stage a new LocalConstArray until placement succeeds. LinearIndex1D translates explicit keys and source indices separately. Occupancy disambiguates zero from missing and rejects overlap. Delay default fill until all explicit spans have been placed. Scalar selects use the usual constant coercion.
+
+## QUAL-297 | Resolve class member types in the selected specialization
+
+The same ClassMemberType path serves direct declarations and parameter type expressions. Cache the actual definition scope. Materialize a dependent local type only after the value parameter. Guard an early typedef-only request against re-entry and reuse it in the regular class pass.

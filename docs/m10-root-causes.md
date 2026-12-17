@@ -1676,3 +1676,7 @@ Typed assignment keys | t_struct_pat plus one directed differential | integer at
 ## QUAL-296 | Place constant array keys and spliced ranges
 
 Constant array placement | two H simulation failures | t_array_pattern_concat, t_param_pattern_init | parameter and package lookup | medium | splice array elements and route scalar values by declared index | 75/75 guards reached on these two.
+
+## QUAL-297 | Resolve class member types in the selected specialization
+
+Class member typedefs | 8 H failures | t_mod_param_class_typedef2 | specialized class scope and dependent vector type | medium | resolve scoped type requests and module arguments against one definition | focused passes. Record-valued actual still open.

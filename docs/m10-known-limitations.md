@@ -1166,3 +1166,7 @@ Record type keys cover integer atom types and aliases in the flat subset. Nested
 ## QUAL-296 | Place constant array keys and spliced ranges
 
 Only the Verilator-style splice in a one-dimensional constant pattern enumerates numeric source indices in ascending order. Slang rejects this extension. Mixed widths, multidimensional splicing and general array expressions are outside this result.
+
+## QUAL-297 | Resolve class member types in the selected specialization
+
+Dependent local type follows a single integer parameter. Literal use and aliased class types are supported in this slice. A declaration in the compilation unit may force a typedef-only body early. Method bodies and inheritance need separate work. Verilator 5.050 reuses the first width for a second specialization in csharp_schema.sv.

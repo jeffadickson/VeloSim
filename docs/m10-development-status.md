@@ -1603,3 +1603,7 @@ The independent cs398maps run accepted all eight t_assoc drivers and all five se
 ## QUAL-296 | Place constant array keys and spliced ranges
 
 Two array driver gains vs H. 21/24 accepted including 20 simulations on the selected group. Keep these separate from inventory I and the historical randomization cohort.
+
+## QUAL-297 | Resolve class member types in the selected specialization
+
+8 original driver gains from 16 class and module tests. All 22 recognized guards reached. Independent Slang and Verilator disagreement on simultaneous class specializations recorded.
