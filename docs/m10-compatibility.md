@@ -331,3 +331,7 @@ Four new simulations vs R, zero losses. t_bitsel_enum, t_display_enum_format, t_
 ## QUAL-375 | Frozen C# inventory T
 
 December 17 UTC. VeloSim 2fe9bfec738eb79a3e20960bb0e22d3e0afda56a and C# frontend d26664633152e6efd65f96e8b23f523c651f6016. Windows SDK 11.0.101 Release pin492 Vfe.dll SHA-256 e1074884df45dd60c874a460fc1492207ac31c9e5448e8bcb93d65b0d36daaed, WSL Ubuntu 24.04 build443 reader e3303d7447c8ebc7dcc43908a7a478100641dceb124de5ee99fe7df09530a5fa, clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state. Unchanged original 2238 Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c, three workers, 300/300/900/120 seconds and overall 28800, no retries. Includes QUAL-369 through QUAL-374. No C++ or Rust frontend campaigns. Port work tracked under issue 58 through comment 7808623517.
+
+## QUAL-383 | C# inventory U queued
+
+December 17 UTC. VeloSim 878d4125bc23de8a74343bfb20337f14541b6200 and C# frontend 7c8fa269c13551145aac33fded67935dfad4c6d6, SDK 11.0.101 Release pin499 Vfe.dll SHA-256 688b166999d4628e08c6ccd9f7381dca16c3a419f456227549f4a2d346bc5290. WSL Ubuntu 24.04 build446 Release clang++-19 -O3 -fvectorize -fslp-vectorize -march=native, two-state. Frozen inputs for all 2238 original Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c. Three workers, 300/300/900/120 s and 28800 s overall. No retries. C++ and Rust frontend parity pending under frontend issue 58 through comment 7810432039. No new inventory credit.

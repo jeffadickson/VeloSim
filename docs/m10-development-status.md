@@ -2018,3 +2018,7 @@ Two more original simulations recovered in the focused group, t_func_automatic_c
 ## QUAL-382 | Explicit static function result identity
 
 All nine focused simulations and the separate fixed-table control accepted. t_func_return_init now passes its original repeated-call contract. Cross-site reference disagreement remains documented.
+
+## QUAL-383 | C# inventory U queued
+
+December 17 UTC. VeloSim 878d4125bc23de8a74343bfb20337f14541b6200 and C# frontend 7c8fa269c13551145aac33fded67935dfad4c6d6, SDK 11.0.101 Release pin499 Vfe.dll SHA-256 688b166999d4628e08c6ccd9f7381dca16c3a419f456227549f4a2d346bc5290. WSL Ubuntu 24.04 build446 Release clang++-19 -O3 -fvectorize -fslp-vectorize -march=native, two-state. Frozen inputs for all 2238 original Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c. Three workers, 300/300/900/120 s and 28800 s overall. No retries. C++ and Rust frontend parity pending under frontend issue 58 through comment 7810432039. No new inventory credit.
