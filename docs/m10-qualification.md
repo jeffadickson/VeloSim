@@ -4422,3 +4422,7 @@ The fresh two-state run cs441templates37 selected every row with first_signal VF
 All 16 instrumentable outputs matched with 137/142 generated sites reached. The missing sites were three multi-line increments in t_class_inc and two instances of the uncalled add method in t_class_param_extends3. Four tests have no stop sites. One uses split class sources. No full qualification inferred.
 
 Independent cross-check of QUAL-326 with pin441/build415, outside the 37. In a scratch copy of csharp_classpair.sv replace the declaration with Pair#(.Right(Value),.Left(Inc)) p and invoke Pair#(Inc,Value)::combine(). SHA256 cbbbcdca2651aa11fb6f2de564e378b3221dbf91c44f75ad1bb1d588fdf6f357 with LF endings. The C# graph printed CLASS_PAIR_OK under ASan/UBSan with Vt.h 53.19/32.14% lines/branches. Slang accepted that form while Verilator 5.050 rejected the base assignment. The original upstream scripts remain unchanged.
+
+## QUAL-327 | Independent reference checks for deferred class values
+
+The four candidate sources listed in csharp-class-value-references.json passed Slang with zero errors or warnings, Verilator lint and standalone Verilator simulation through $finish. Pin441 rejected all four during elaboration. t_class_param_noinit declares an unused template and cannot establish instance behavior. Retain the full upstream driver contract on replay. These reference runs grant no gate credit.
