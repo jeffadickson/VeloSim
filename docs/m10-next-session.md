@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-285 | Bind interface aliases through actual receivers
+
+Frontend 9a89b98243ace656f90296305c8c2b6157471a55 and VeloSim commit introducing verification/m10/csharp-interface-types.json. All 24 original t_lparam_assign_iface drivers accepted in cs389iftypes (34/40 overall). Seven of the 24 have no stop sites. Full inventory G predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-284 | Return fixed arrays by position
 
 Frontend e3d80fa52844eb8a212d64684c577eb139e4eca6 and VeloSim commit introducing verification/m10/csharp-array-return.json. cs387return accepted 20/20, including all eight t_param_array drivers. Unchanged build386 with pinned387. These focused results are separate from frozen inventory G. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

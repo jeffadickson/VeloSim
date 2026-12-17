@@ -1513,3 +1513,7 @@ Keep variable-length text separate from constant numeric storage. Attach a strin
 ## QUAL-284 | Return fixed arrays by position
 
 Lower proven whole-array returns as assignment patterns using the existing constant interpreter and a completeness check. Require matching leaf type, sign, width and cardinality. Unsupported runtime calls get VFE_ARRAY_RETURN.
+
+## QUAL-285 | Bind interface aliases through actual receivers
+
+Elaborate a requested interface once per enclosing scope before consuming its type. Carry the concrete scope alongside the restricted method table. Map an array view by declaration position, then take typedefs and parameter fields from that receiver only.

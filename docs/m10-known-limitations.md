@@ -1114,3 +1114,7 @@ Simple runtime string selectors are bounded to 1024 elements. Out-of-range strin
 ## QUAL-284 | Return fixed arrays by position
 
 Bounded pure constructor calls only. No generic aggregate call ABI or arbitrary control flow. Four-state not exercised. The packed pattern driver still misses 14 checks.
+
+## QUAL-285 | Bind interface aliases through actual receivers
+
+Direct instance type references follow the Verilator dialect. Slang rejects two in csharp_iftype.sv. Generic modport guard coverage remains incomplete. Array-valued struct fields and nested interface array wiring remain open.

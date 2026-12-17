@@ -1616,3 +1616,7 @@ Packing declared strings into integers made ordering depend on byte count. Expli
 ## QUAL-284 | Return fixed arrays by position
 
 The scalar call evaluator collapsed fixed-array function results to one leaf. Preserve every write in declaration order and reject partial, effectful or incompatible constructors.
+
+## QUAL-285 | Bind interface aliases through actual receivers
+
+Local interface type aliases were rejected before the owning instance existed. Bind the actual declaration once, retaining specialization through bare formals, modports and slices. The expanded group exposes one loss versus F, t_interface_derived_type on the one-dimensional actual guard, plus aggregate member, concat width, dependent parameter, inherited port header and nested port issues.

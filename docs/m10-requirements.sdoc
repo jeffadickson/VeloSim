@@ -3205,3 +3205,11 @@ TITLE: Fixed-array function results in declaration order
 STATEMENT: >>>
 The C# path shall preserve individual element values and left-to-left assignment across compatible bounds without scalar broadcast. See tests/native/csharp_aliasreturn.sv and verification/m10/csharp-array-return.json. See VFE-M10-INTERVAL-124.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-285
+STATUS: Draft
+TITLE: Specialized interface member types and constants
+STATEMENT: >>>
+C# packed graphs shall preserve specialized widths through nested and indexed receivers and independently bound formal ports. See tests/native/csharp_iftype.sv and verification/m10/csharp-interface-types.json. Direct hierarchical typedef access targets Verilator compatibility. See VFE-M10-INTERVAL-125.
+<<<
