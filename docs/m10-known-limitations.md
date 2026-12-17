@@ -1294,3 +1294,7 @@ Failure to equate Store#() and Store#(bit [7:0]) on standalone Verilator is a re
 ## QUAL-330 | Executable reachability through class helper types
 
 The native unresolved reference diagnostic in livehelper lacks a source coordinate. Static graph reachability does not establish execution of all methods.
+
+## QUAL-331 | Qualified class specialization with caller arguments
+
+The module parameter case t_mod_param_class_typedef7 still exits 5. The standalone Verilator named order disagreement also affects nested package applications.

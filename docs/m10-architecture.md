@@ -1689,3 +1689,7 @@ Resolve the element and index types together before import. Use the same canonic
 ## QUAL-330 | Executable reachability through class helper types
 
 Conditional publication covers applied classes too. The factory retains all declarations. A default body creating a specialization no longer anchors an otherwise dead cycle in AllClasses.
+
+## QUAL-331 | Qualified class specialization with caller arguments
+
+Use a pre-resolved declaration for package-qualified vectors, keeping the same type and value conversion, interning and recursion controls used for ordinary applications.

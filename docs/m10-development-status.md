@@ -1790,3 +1790,7 @@ Pin445, reader build415. 24/27 original simulations accepted in cs445mapalias, i
 ## QUAL-330 | Executable reachability through class helper types
 
 26/37 original driver simulations accepted on pin446 with build415. Five gains from QUAL-327 including t_class_param_typedef. Does not change frozen inventory M.
+
+## QUAL-331 | Qualified class specialization with caller arguments
+
+cs447qualifiedports accepted 20/21 original simulations, recovering t_class_param_typedef8. This is a focused group, separate from the 37-template cohort and inventory M.

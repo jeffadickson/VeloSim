@@ -1846,3 +1846,7 @@ Previously the compilation unit dropped non-class unpacked dimensions and packag
 ## QUAL-330 | Executable reachability through class helper types
 
 Initializing the unused Bar#(int) default created a Foo helper. Treating that helper as a simulation root pulled an unresolved S::x into generation. Following concrete class, storage, inheritance and static-call edges preserves the two valid targets and rejects reachable invalid helpers.
+
+## QUAL-331 | Qualified class specialization with caller arguments
+
+Qualified classes previously entered a single value parameter path. The shared class resolver now receives the exact package definition and the caller environment separately.

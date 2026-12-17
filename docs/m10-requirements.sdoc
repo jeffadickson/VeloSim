@@ -3573,3 +3573,11 @@ TITLE: Reachable class applications through helper typedefs
 STATEMENT: >>>
 Check both sides of the C# executable class graph with an unused invalid helper, a statically called valid specialization and a reachable invalid helper. Reject the live error without generating a simulator. See VFE-M10-INTERVAL-170.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-331
+STATUS: Draft
+TITLE: Qualified class application with independent actual scope
+STATEMENT: >>>
+Verify a qualified specialization projected through a nested typedef preserves class identity and field widths. Use packed simulation and original drivers, including t_class_param_typedef8. See VFE-M10-INTERVAL-171.
+<<<

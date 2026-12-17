@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-331 | Qualified class specialization with caller arguments
+
+Frontend a3845a62e8114a4b8ce5abd10d703e36bd7c3c8d and VeloSim commit introducing verification/m10/csharp-package-class-applications.json. cs447qualifiedports accepted 20/21 original simulations, recovering t_class_param_typedef8. This is a focused group, separate from the 37-template cohort and inventory M. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-330 | Executable reachability through class helper types
 
 Frontend 42804335b2a4582a6b3996eef8c9ecfaa8238331 and VeloSim commit introducing verification/m10/csharp-class-application-reach.json. 26/37 original driver simulations accepted on pin446 with build415. Five gains from QUAL-327 including t_class_param_typedef. Does not change frozen inventory M. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
