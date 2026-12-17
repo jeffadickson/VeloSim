@@ -1886,3 +1886,7 @@ cs469constaxes 5/8 simulated, all 142 identified sites observed. No new credit. 
 ## QUAL-353 | String bounds and elaboration output
 
 cs470consttext simulated 3/5 with 21/21 identified sites observed. Only PAR11 still fails to evaluate in t_foreach_const.
+
+## QUAL-354 | Constant nested packed record iteration
+
+cs471constrecord simulated 6/8 with 158/158 sites observed. Gained t_foreach_const against cs469constaxes. CTest 427 running from 10:52:28 UTC on pin471, build422 reader and 277 registered probes. Frozen gate P uses pin464.

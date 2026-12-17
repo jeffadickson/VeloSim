@@ -3757,3 +3757,11 @@ TITLE: Local string bounds and elaboration observations
 STATEMENT: >>>
 C# packed verification shall separately check the CLI elaboration messages in order and the simulation checksum of csharp_consttext.sv. See VFE-M10-INTERVAL-193.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-354
+STATUS: Draft
+TITLE: Constant record patterns and selected member iteration
+STATEMENT: >>>
+Verify order-sensitive checksums of constant packed member reads in csharp_constrecord.sv and run the original t_foreach_const driver without changing the source or checks. See VFE-M10-INTERVAL-194.
+<<<

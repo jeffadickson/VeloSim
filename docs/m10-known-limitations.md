@@ -1374,3 +1374,7 @@ Nonlocal array shape queries are a Verilator extension. The VFE_CONST_FOREACH fa
 ## QUAL-353 | String bounds and elaboration output
 
 Single signed 32-bit elaboration display only, checked through the CLI. No general formatting claim. Only literal local string lengths and literal reassignments exercised.
+
+## QUAL-354 | Constant nested packed record iteration
+
+This covers whole-array constant assignment to nested records and outer packed lane patterns. It does not establish arbitrary named or replicated record patterns, dynamic member indexing or four-state constant evaluation.

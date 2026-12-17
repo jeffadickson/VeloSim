@@ -1769,3 +1769,7 @@ Constant iteration shares the statement budget, visits named dimensions only, re
 ## QUAL-353 | String bounds and elaboration output
 
 Buffer displays for a direct parameter evaluation. Expose completed events through UhdmDatabase.ConstantDisplays, outside packed persistence. The CLI renders them to stderr after successful elaboration.
+
+## QUAL-354 | Constant nested packed record iteration
+
+Bind the element typespec and array axes in the constant call scope. Fill a temporary declared-order image and commit it on success. The procedural and constant paths consult the same packed field axes and retain local selector identity.

@@ -1938,3 +1938,7 @@ Constant interpreter previously aborted every foreach, then the module parameter
 ## QUAL-353 | String bounds and elaboration output
 
 Two formerly unresolved calls required byte lengths independent of packed width and observable elaboration displays. t_const_string_func stops at 18 and needs string-return assignment with formatted concatenation.
+
+## QUAL-354 | Constant nested packed record iteration
+
+PAR11 was the last unresolved direct call in t_foreach_const. Local record storage lacked the element typespec, packed positional lane conversion and the selected field shape needed for traversal.

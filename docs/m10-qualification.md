@@ -4598,3 +4598,7 @@ Pin469, build422, two-state. QUAL-270 and QUAL-349 with constaxes;foreachflow;me
 ## QUAL-353 | String bounds and elaboration output
 
 Pin470 build422 two-state. QUAL-270 and QUAL-349 with consttext;constaxes;foreachflow;arrayfold;memberaxis (5 passed). Pin469 rejected both constant calls. Slang 12.2.0 accepted. Verilator 5.050 and C# both emitted Info for 5 and 4 padded to eleven columns during compilation. Verilator and sanitized C# simulation printed CONST_TEXT_OK. LLVM 19 Vt.h lines/branches 45.12/27.27 percent. See VFE-M10-INTERVAL-193.
+
+## QUAL-354 | Constant nested packed record iteration
+
+Pin471, build422, two-state. QUAL-270 and QUAL-349 with constrecord;consttext;constaxes;foreachflow;arrayfold;memberaxis;badgrid;grid (8 passed). Pin470 rejected the fold at 14. Slang 12.2.0 accepted. Verilator 5.050 and sanitized C# both printed CONST_RECORD_OK after validating order-sensitive 2154. LLVM 19 Vt.h line/branch 45.12/27.27 percent. Original t_foreach_const now emitted the same Info pair 7 and 8 during elaboration as Verilator, ran through finish and passed its original driver. Replay observed 16/16 stop sites. See VFE-M10-INTERVAL-194 for managed evidence.

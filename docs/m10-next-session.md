@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-354 | Constant nested packed record iteration
+
+Frontend 3a13bc48e774089f8b2ac6d195bfa334b2a60fdc and VeloSim commit introducing verification/m10/csharp-const-record.json. cs471constrecord simulated 6/8 with 158/158 sites observed. Gained t_foreach_const against cs469constaxes. CTest 427 running from 10:52:28 UTC on pin471, build422 reader and 277 registered probes. Frozen gate P uses pin464. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-353 | String bounds and elaboration output
 
 Frontend 3bab6fb5e5b7ac674a7dadf4a559b014ea2d1d9d and VeloSim commit introducing verification/m10/csharp-const-text.json. cs470consttext simulated 3/5 with 21/21 identified sites observed. Only PAR11 still fails to evaluate in t_foreach_const. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
