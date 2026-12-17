@@ -1713,3 +1713,7 @@ Resolve a constant array after checking for nearer runtime declarations. Preserv
 ## QUAL-336 | Package method declaration order
 
 Share the declaration and body passes for compilation units, packages and modules. Keep binding the exact method node across serialization. Preserve task-as-function diagnostics.
+
+## QUAL-337 | Detached class input handles
+
+Create a child list local to each immediate initial only when the design needs method forks. Each child holds its own copied handle and seed. Evaluate an optional field comparison at release. Restore the parent RNG and process using scoped guards. Destroy pending captures on termination.

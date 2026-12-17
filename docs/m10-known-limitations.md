@@ -1318,3 +1318,7 @@ Whole parameter drivers currently cover one fixed unpacked dimension with up to 
 ## QUAL-336 | Package method declaration order
 
 Class-method join_none remains unsupported by build420. t_class_class_extends does not call its guard method, so any future acceptance needs an additional runtime probe.
+
+## QUAL-337 | Detached class input handles
+
+Immediate startup only. No mixed direct forks, delayed children, captures of mutable activation state or nested child creation. Nested enqueue without an active parent is a runtime error. t_class_class_extends by itself tests construction only. Neither unobserved stop site earns semantic credit.

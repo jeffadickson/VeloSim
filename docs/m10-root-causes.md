@@ -1874,3 +1874,7 @@ An unpacked unit alias exposed the absence of a runtime reference for a folded c
 ## QUAL-336 | Package method declaration order
 
 Late class groups used to bind an earlier method before registering later methods. Detach pending bodies before traversing them so nested package loading cannot re-enter the outer traversal.
+
+## QUAL-337 | Detached class input handles
+
+A detached child could outlive its enclosing method. Accept only a complete method containing one join_none branch calling a zero-argument method through a by-value class input. Check receiver identity on the packed graph. Other captures, event waits and delays stay rejected.

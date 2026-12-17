@@ -1818,3 +1818,7 @@ Pin451 fixed the first compile-only loss observed in N. Sixteen related simulati
 ## QUAL-336 | Package method declaration order
 
 C# pin452 and build420 passed 20/21 focused simulations. Forward static dispatch now works through a package typedef. The outstanding class guard needs deferred execution. N remains separate.
+
+## QUAL-337 | Detached class input handles
+
+Frontend pin452, reader build422. t_class_class_extends now executes successfully. Independent probes verify retained inputs, deferred guards, virtual dispatch, distinct child identities and release at wait fork or parent exit. Full packed CTest 423 and inventory N are separate runs.

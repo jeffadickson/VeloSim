@@ -3621,3 +3621,11 @@ TITLE: Forward class method binding
 STATEMENT: >>>
 Verify a call to a later package class with signed arguments, and check nested class and static member control cases. See VFE-M10-INTERVAL-176.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-337
+STATUS: Draft
+TITLE: Detached class input handles
+STATEMENT: >>>
+For the immediate single-thread two-state C# model, defer supported terminal join_none method calls through by-value class inputs until a direct wait fork or parent termination. Evaluate guards and dispatch on the retained handle at child execution. Isolate child random streams and process identity. Reject unsupported mixed, delayed, or escaping frames explicitly. Verify methodfork, methodexit and badmethodfork, including guard mutation and an actual virtual call.
+<<<

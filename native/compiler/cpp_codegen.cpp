@@ -7382,11 +7382,101 @@ protected:
 
     unsigned synchronous_forever_depth_=0;
 
+    // A terminal fork in a class method can outlive the method frame.
+    // Admit only a call through a by-value input handle (optionally
+    // guarded by a field comparison). The handle is captured at spawn,
+    // but the guard and virtual dispatch execute when the parent yields.
+    Node* method_fork_site_=nullptr;
+    bool direct_fork_=false;
+    bool emit_method_child(Node* fork,std::string& o,int in) {
+#if defined(VFE_UHDM_FORK_JOIN_MODES) && defined(VFE_UHDM_FORK_CONTROLS)
+        if (!cur_fn_ || !cur_cls_ || cur_fn_->is_ctor || !compat() || !opts_.require_executable_timing ||
+            opts_.four_state || opts_.threads!=1 || fork->get_field_int("VpiJoinType")!=V::VpiJoinNone ||
+            !lst(fork,"Variables").empty() || lst(fork,"Stmts").size()!=1) return false;
+        auto single=[](Node* node) -> Node* {
+            if (node && node->object_type()==OT::Begin)
+                return lst(node,"Variables").empty() && lst(node,"Stmts").size()==1
+                    ? lst(node,"Stmts").front() : nullptr;
+            return node;
+        };
+        if (single(ref1(cur_fn_->node,"Stmt"))!=fork) return false;
+        auto* body=single(lst(fork,"Stmts").front());
+        if (!body) return false;
+        bool guarded=body->object_type()==OT::IfStmt;
+        auto* call=guarded ? single(ref1(body,"VpiStmt")) : body;
+        if (!call || call->object_type()!=OT::MethodTaskCall || !lst(call,"Tf_call_args").empty()) return false;
+        auto* receiver=ref1(call,"Prefix");
+        if (!receiver || receiver->object_type()!=OT::RefObj) return false;
+        Sig* input=nullptr;
+        for (size_t i=0;i<cur_fn_->params.size();++i)
+            if (cur_fn_->param_dirs[i]==1 && cur_fn_->params[i]->node==ref1(receiver,"Actual_group"))
+                input=cur_fn_->params[i];
+        if (!input || !input->cls || input->parr || cur_fn_->bindings.contains(input)) return false;
+        auto* callee=input->cls->find_method(call->name());
+        if (!callee || callee->is_static || callee->is_ctor || !callee->params.empty()) return false;
+        if (guarded) {
+            auto* test=ref1(body,"VpiCondition");
+            if (!test || test->object_type()!=OT::Operation ||
+                (test->get_field_int("VpiOpType")!=V::VpiNeqOp && test->get_field_int("VpiOpType")!=V::VpiEqOp))
+                return false;
+            const auto& operands=lst(test,"Operands");
+            if (operands.size()!=2 || !operands[0] || operands[0]->object_type()!=OT::HierPath ||
+                !operands[1] || operands[1]->object_type()!=OT::Constant) return false;
+            const auto& path=lst(operands[0],"Path_elems");
+            if (path.size()!=2 || !path[0] || !path[1] || path[0]->object_type()!=OT::RefObj ||
+                ref1(path[0],"Actual_group")!=input->node || path[1]->object_type()!=OT::RefObj ||
+                !input->cls->find_field(path[1]->name())) return false;
+        }
+        method_fork_site_=fork;
+        const auto pad=ind_s(in);
+        o+=pad+"_g_top->_defer_method(["+input->cpp+"] {\n";
+        o+=pad+"  if (!"+input->cpp+") { std::fputs(\"VSIM_FORK_NULL "+cstr(fork->file)+":"+
+            std::to_string(fork->line_no)+"\\n\",stderr); _g_top->_record_task(true,true); return; }\n";
+        gen_stmt(body,o,in+1,false);
+        o+=pad+"});\n";
+        return true;
+#else
+        (void)fork; (void)o; (void)in;
+        return false;
+#endif
+    }
+
+    // Jobs belong to an initial activation. A thrown ModelExit destroys
+    // pending captures without running them. No callback may silently
+    // enqueue work outside the supported, immediate parent context.
+    std::string method_child_members() const {
+        std::string code =
+            "  using _ChildList = std::vector<std::pair<uint64_t, std::function<void()>>>;\n"
+            "  _ChildList* _children=nullptr;\n"
+            "  void _defer_method(std::function<void()> action) {\n"
+            "    if (!_children) { std::fputs(\"VSIM_FORK_FRAME no active initial parent\\n\",stderr); _record_task(true,true); return; }\n"
+            "    _children->emplace_back(vsim_rt::sv_rand(),std::move(action));\n"
+            "  }\n"
+            "  void _release_children() {\n"
+            "    auto* pending=_children; _children=nullptr;\n"
+            "    for (auto& [seed,action]:*pending) {\n";
+        if (process_type_)
+            code+="      struct Restore { decltype(_current)& slot; decltype(_current) parent;\n"
+                  "        ~Restore() { slot=parent; } } restore{_current,_current};\n"
+                  "      _current=std::make_shared<"+process_type_->cpp+">();\n"
+                  "      _current->_rng.seed(seed);\n"
+                  "      vsim_rt::ProcessRngScope child_rng(_current->_rng);\n";
+        else
+            code+="      std::mt19937_64 engine(seed);\n"
+                  "      vsim_rt::ProcessRngScope child_rng(engine);\n";
+        return code+
+            "      action();\n"
+            "    }\n"
+            "    pending->clear(); _children=pending;\n"
+            "  }\n";
+    }
+
     // Non-null only while emitting a validated unconditional fork site.
     Node* detached_site_=nullptr;
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
         if (s && s->object_type()==OT::ForkStmt && s!=detached_site_) {
-            unsupported(s,"FORK_FRAME: nested fork requires a deferred single randcase with model-owned operands");
+            if (emit_method_child(s,o,in)) return;
+            unsupported(s,"FORK_FRAME: expected a supported detached activation or a single deferred randcase");
             return;
         }
         if (s && s==detached_site_) {
@@ -9579,6 +9669,7 @@ protected:
                 }
             }
 #endif
+            if (kind==OT::ForkStmt) direct_fork_=true;
             if (kind == OT::ForkStmt || kind == OT::WaitFork) {
                 saw_fork = true;
                 if (stages) {
@@ -9592,6 +9683,7 @@ protected:
             }
             if (kind == OT::WaitFork) {
                 release();
+                if (method_fork_site_) it.code+="      _release_children();\n";
                 slot = std::max(slot, children_done);
                 return;
             }
@@ -9719,7 +9811,12 @@ protected:
                 // A task or constructor called by this initial shares its engine.
                 if (process_type_) code+="      _current=std::make_shared<"+process_type_->cpp+">();\n"
                                           "      vsim_rt::ProcessRngScope _bind(_current->_rng);\n";
-                code += it->code + "    }\n";
+                if (method_fork_site_) code+=
+                    "      _ChildList jobs; _children=&jobs;\n"
+                    "      struct ResetChildren { _ChildList*& slot; ~ResetChildren(){ slot=nullptr; } } reset{_children};\n";
+                code += it->code;
+                if (method_fork_site_) code+="      _release_children();\n";
+                code += "    }\n";
             }
         return code + "    } catch (const ModelExit&) {}\n";
     }
@@ -10152,6 +10249,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n";
+        if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
         if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n";
@@ -10486,6 +10584,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             }
         }
         o += "\n";
+        if (method_fork_site_) {
+            if (has_delay_ || wait_processes_ || !conditional_.empty() || direct_fork_)
+                unsupported(method_fork_site_,"FORK_FRAME: method children require immediate initials without other fork sites");
+            o+=method_child_members();
+        }
         if (process_type_) {
             if (process_site_ && (has_delay_ || wait_processes_ || opts_.threads!=1 || opts_.four_state))
                 unsupported(process_site_,"PROCESS_CONTEXT: expected immediate two-state initial blocks");
