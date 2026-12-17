@@ -1704,3 +1704,7 @@ Check Ubuntu-24.04 /tmp/m10dev1212 and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-p
 ## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
 
 Both hierarchy variants recovered. Focused 42/53 with 40 simulations, +8 acceptances vs J including six earlier aliases. Build409 adds fixed-bit internal clock provenance after the focused driver run. K remains frozen at QUAL-311.
+
+## QUAL-315 | Instance arrays and whole unpacked words
+
+Four further instance-array drivers accepted, 22/32 focused simulations. K excludes these changes. No full inventory extrapolation.

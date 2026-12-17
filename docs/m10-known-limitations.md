@@ -1234,3 +1234,7 @@ Explicit modport aliases support simple and nested signal paths. Computed expres
 ## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
 
 Explicitly unsupported replicated shapes include computed expressions and shared output drivers. Only direct scalar port copies and constant one-bit slices propagate startup clock eligibility. No four-state change or qualification.
+
+## QUAL-315 | Instance arrays and whole unpacked words
+
+Module arrays requiring interface port specialization and replicated connections with partial packed selects still need support. t_inst_array_partial now diagnoses the unsupported width at elaboration instead of running incorrect wiring.

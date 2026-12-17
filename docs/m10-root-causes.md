@@ -1760,3 +1760,7 @@ ExtractModportDirs captured the external names but Expose only matched the raw d
 ## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
 
 Replicated interface elaboration returned before actual connections were applied. s8_clk and s10_clk had no driver although the sequential process wrote both data slots. An additional startup eligibility check lost provenance across a constant clock slice.
+
+## QUAL-315 | Instance arrays and whole unpacked words
+
+A module array was built as a single unindexed child. Hierarchical accesses discarded the index and parallel output connections shared a destination. Instance paths now use module or interface scope identity, independently of array storage.

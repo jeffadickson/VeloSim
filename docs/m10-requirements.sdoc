@@ -3445,3 +3445,11 @@ TITLE: Connect each arrayed interface instance to its actuals
 STATEMENT: >>>
 The packed reader shall propagate internal timed driver provenance through a single fixed bit connection and update each interface instance on its own edge. External clocks and arbitrary computed expressions remain outside the finite startup contract. Exercise csharp_ifacesplit and csharp_ifacelanes with independent clocks and distinguishable lane values. See VFE-M10-INTERVAL-154.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-315
+STATUS: Draft
+TITLE: Keep separate module array scopes and connect unpacked words
+STATEMENT: >>>
+The C# graph reader shall preserve instance identity and parent writes through packed and unpacked connections with independently ordered ranges. Check the modulelanes model and the original instance-array drivers. See VFE-M10-INTERVAL-155.
+<<<

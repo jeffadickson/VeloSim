@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-315 | Instance arrays and whole unpacked words
+
+Frontend 0b7ef2bfea6fd0cf14d36c781ab5bc884cb3b496 and VeloSim commit introducing verification/m10/csharp-module-lanes.json. Four further instance-array drivers accepted, 22/32 focused simulations. K excludes these changes. No full inventory extrapolation. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
 
 Frontend 3097add123fdc4f553b0264fe31e6452e210ec77 and VeloSim commit introducing verification/m10/csharp-interface-lanes.json. Both hierarchy variants recovered. Focused 42/53 with 40 simulations, +8 acceptances vs J including six earlier aliases. Build409 adds fixed-bit internal clock provenance after the focused driver run. K remains frozen at QUAL-311. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

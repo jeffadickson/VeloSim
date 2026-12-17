@@ -1629,3 +1629,7 @@ Keep the external member on the flattened formal and path components on its high
 ## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
 
 ConnectInstancePorts now shares scalar, named, ordered and wildcard binding, then selects packed lanes by declared position. The native scheduler tracks a single timed dependency through fixed one-bit port selects, without a synthetic clock.
+
+## QUAL-315 | Instance arrays and whole unpacked words
+
+Keep module-array names separate from interface types. Reuse the bounded constant dimension expander. Select a whole parent element for each 1D unpacked connection by declaration position and preserve its index on writes.
