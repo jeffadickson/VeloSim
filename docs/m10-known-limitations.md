@@ -1386,3 +1386,7 @@ Nonrandom class instance records of fixed int matrices only. Static fields, aggr
 ## QUAL-357 | Unsigned sparse record owners
 
 Only module maps with one int-valued associative member and two unsigned int domains. Independent empty owners, deletion, key insertion during iteration, arbitrary side-effecting subscripts, standalone inner iteration and whole-row copies are outside the verified contract. Two-state only.
+
+## QUAL-358 | Constant string results and decimal formatting
+
+Only %s, %0s, %d, %0d and %% in the new constant formatter, decimal operands through 64 bits. String input formals remain open. VFE_CONST_STRING rejection covers direct unresolved string parameter calls. t_string_octal replay has null counts.

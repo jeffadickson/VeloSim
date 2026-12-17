@@ -1781,3 +1781,7 @@ Recognize nonrandom matrix layouts separately from randomized column aliases. Re
 ## QUAL-357 | Unsigned sparse record owners
 
 The high word identifies a record and the low word its member key. Outer next seeks past the maximum low word. Copy the outer cursor for inner traversal and compare the upper word before exposing each entry. Existing ordered map first/next and packed graph operations suffice.
+
+## QUAL-358 | Constant string results and decimal formatting
+
+Per-call string storage carries named function results through assignments and explicit returns. Decimal formatting interprets the operand at its declared signed width.

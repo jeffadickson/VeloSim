@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-358 | Constant string results and decimal formatting
+
+Frontend ba47babe6cd2a338f1763b0b3861300f319dfb66 and VeloSim commit introducing verification/m10/csharp-const-format.json. Pin475 simulated all 14 selected drivers, including two recoveries vs P, outside frozen Q. Full packed runs 427 and 428 passed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## December 17 | C# pin474 continuation
 
 VeloSim 849deb04fdd6ca9996f3ef1e7598ae6508141179 with frontend 7acbbbc6c8338c192acd38bdb47c777fec4f0602. Windows .NET 11.0.101 Release pin474 Vfe.dll 77e760961aaa1566e0d2cfee3523b8924fd970cc8beaea96bb15af09e83f8905 and Linux build422 reader as QUAL-356. CTest 427 on pin471 and CTest 428 on pin474 were active at 11:10 UTC. Verify exit, completion timestamps, CLI and input manifests before claiming results. Q is the independent pin472 inventory. Do not mix focused or later test results into it.

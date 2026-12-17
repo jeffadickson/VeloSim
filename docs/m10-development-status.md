@@ -1902,3 +1902,7 @@ cs472classmatrix simulated 17/20 with 247/249 identified sites observed. t_forea
 ## QUAL-357 | Unsigned sparse record owners
 
 cs474sparserows simulated all 10 selected drivers with 192/194 identified sites observed. Recovered t_foreach_sideeff_uvm including all three guards. Two sites remain unobserved in t_constraint_assoc_arr_basic. Inventory Q stays on pin472. CTest 428 runs on pin474.
+
+## QUAL-358 | Constant string results and decimal formatting
+
+Pin475 simulated all 14 selected drivers, including two recoveries vs P, outside frozen Q. Full packed runs 427 and 428 passed.
