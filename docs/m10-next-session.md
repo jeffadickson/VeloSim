@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-292 | Reference disagreement on omitted fields
+
+Slang 12.2.0 accepted t_struct_unpacked_init and t_struct_pat but rejected t_struct_unpacked_init_param.v:22:22 for two missing member keys (m_lo and m_mid). The original driver expects the declaration defaults on this partial pattern. VeloSim stopped at line 31 with zero instead of five. Separate the normal variable initializer case from the compatibility behavior for a partial named pattern. Do not silently substitute zero. Reproduce with `slang --std 1800-2023 --top t --ast-json <fresh.json> <source.v>` per source. Logs and ASTs in scope264/state471/defaults. All three inputs compared byte-for-byte with inventory H.
+
 ## QUAL-292 | Typed arrays, interface views and record assignment, 2026-12-17 UTC
 
 C# only. Verified pushes d883b7a050780e684127013a41db65b9ff007e1a frontend and 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6 VeloSim. Keep C++ and Rust ports deferred on [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). Use the packed reader and C# two-state driver only for this inventory. Reports in verification/m10/csharp-{record-constants,interface-views,record-slices,packed-record,typed-arrays-292}.json. The 23 distinct matched focused recoveries are across successive builds. No full campaign includes them yet.
