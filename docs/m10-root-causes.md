@@ -1620,3 +1620,7 @@ The scalar call evaluator collapsed fixed-array function results to one leaf. Pr
 ## QUAL-285 | Bind interface aliases through actual receivers
 
 Local interface type aliases were rejected before the owning instance existed. Bind the actual declaration once, retaining specialization through bare formals, modports and slices. The expanded group exposes one loss versus F, t_interface_derived_type on the one-dimensional actual guard, plus aggregate member, concat width, dependent parameter, inherited port header and nested port issues.
+
+## QUAL-286 | Check multidimensional override shape
+
+The guard introduced while binding one-dimensional arrays also rejected valid matrices forwarded to interface parameters. Preserve all extents and strides, including nested replications. Reject transposed shapes even if the total element count matches.

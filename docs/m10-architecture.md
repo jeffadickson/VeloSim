@@ -1517,3 +1517,7 @@ Lower proven whole-array returns as assignment patterns using the existing const
 ## QUAL-285 | Bind interface aliases through actual receivers
 
 Elaborate a requested interface once per enclosing scope before consuming its type. Carry the concrete scope alongside the restricted method table. Map an array view by declaration position, then take typedefs and parameter fields from that receiver only.
+
+## QUAL-286 | Check multidimensional override shape
+
+Reuse the constant-pattern walker with exact extents at each depth for overrides. Check the dimension product before growing the stride, then match actuals by each axis and copy the declaration-order elements.

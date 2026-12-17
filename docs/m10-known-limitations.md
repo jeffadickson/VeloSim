@@ -1118,3 +1118,7 @@ Bounded pure constructor calls only. No generic aggregate call ABI or arbitrary 
 ## QUAL-285 | Bind interface aliases through actual receivers
 
 Direct instance type references follow the Verilator dialect. Slang rejects two in csharp_iftype.sv. Generic modport guard coverage remains incomplete. Array-valued struct fields and nested interface array wiring remain open.
+
+## QUAL-286 | Check multidimensional override shape
+
+No-stop t_interface_derived_type provides no value oracle. Verilator rejects the stronger selected constant expression. Slang agrees with the directed probe. The strict count path covers overrides only.

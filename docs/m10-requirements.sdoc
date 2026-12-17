@@ -3213,3 +3213,11 @@ TITLE: Specialized interface member types and constants
 STATEMENT: >>>
 C# packed graphs shall preserve specialized widths through nested and indexed receivers and independently bound formal ports. See tests/native/csharp_iftype.sv and verification/m10/csharp-interface-types.json. Direct hierarchical typedef access targets Verilator compatibility. See VFE-M10-INTERVAL-125.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-286
+STATUS: Draft
+TITLE: Shape-checked multidimensional parameter overrides
+STATEMENT: >>>
+The C# simulation path shall retain all row positions across actual forwarding and reversed bounds. See tests/native/csharp_rowbind.sv and verification/m10/csharp-row-binding.json. See VFE-M10-INTERVAL-126.
+<<<

@@ -1543,3 +1543,7 @@ cs387return accepted 20/20, including all eight t_param_array drivers. Unchanged
 ## QUAL-285 | Bind interface aliases through actual receivers
 
 All 24 original t_lparam_assign_iface drivers accepted in cs389iftypes (34/40 overall). Seven of the 24 have no stop sites. Full inventory G predates these changes.
+
+## QUAL-286 | Check multidimensional override shape
+
+cs390rowbind accepted 13/13. Recovered t_interface_derived_type and separately tested nontrivial matrix values in csharp_rowbind.sv. No updates to frozen G.

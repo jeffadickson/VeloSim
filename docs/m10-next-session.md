@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-286 | Check multidimensional override shape
+
+Frontend 2151a25c95bdbd67078a2c747b5af767d8a09834 and VeloSim commit introducing verification/m10/csharp-row-binding.json. cs390rowbind accepted 13/13. Recovered t_interface_derived_type and separately tested nontrivial matrix values in csharp_rowbind.sv. No updates to frozen G. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-285 | Bind interface aliases through actual receivers
 
 Frontend 9a89b98243ace656f90296305c8c2b6157471a55 and VeloSim commit introducing verification/m10/csharp-interface-types.json. All 24 original t_lparam_assign_iface drivers accepted in cs389iftypes (34/40 overall). Seven of the 24 have no stop sites. Full inventory G predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
