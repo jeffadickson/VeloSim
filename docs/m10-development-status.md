@@ -1920,3 +1920,7 @@ All IDs and driver hashes matched P. Unchanged rand|constr verdicts and phase ve
 ## QUAL-360 | Fixed byte literals and integer atom signedness
 
 Build430 pin477 simulated 30 successful drivers of 32 selected, one compile-only acceptance, t_string_byte remains incompatible. t_string recovered outside Q. Packed build429 and 430 running.
+
+## QUAL-361 | Wide string casts in the C# consumer
+
+Build431 on pin477 recovered t_string_to_bit with all 26 guards hit, outside frozen Q. Nine of ten selected original drivers passed.

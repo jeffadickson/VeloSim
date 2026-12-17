@@ -1793,3 +1793,7 @@ Save the owner in the high half of a 64-bit lower bound. Short-circuit exists be
 ## QUAL-360 | Fixed byte literals and integer atom signedness
 
 Emit declaration-order positional patterns for byte literals. The shared generator checks the matching atom typespec before falling back to signed defaults. Only C# graphs were tested.
+
+## QUAL-361 | Wide string casts in the C# consumer
+
+Use the existing string-to-words conversion directly at the integral cast width and mask unused high bits before fitting to the parent context. No solver or new dependency.

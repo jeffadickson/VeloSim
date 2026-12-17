@@ -851,12 +851,14 @@ inline int64_t sv_ferror(uint32_t fd, std::string& msg) {
 inline void sv_str_to_words(const std::string& s, uint64_t* w, unsigned bits) {
     const unsigned nw = (bits + 63) / 64;
     for (unsigned i = 0; i < nw; ++i) w[i] = 0;
-    const size_t cap = bits / 8;
+    // The high byte may be partial, e.g. the ninth byte of a 65-bit cast.
+    const size_t cap = bits / 8 + (bits % 8 != 0);
     const size_t n = std::min(s.size(), cap);
     for (size_t k = 0; k < n; ++k) {
         const size_t byte = n - 1 - k;  // byte index from LSB
         w[byte / 8] |= static_cast<uint64_t>(static_cast<uint8_t>(s[s.size() - 1 - byte])) << ((byte % 8) * 8);
     }
+    if (bits % 64) w[nw - 1] &= (uint64_t{1} << (bits % 64)) - 1;
 }
 inline std::string sv_words_to_str(const uint64_t* w, unsigned bits) {
     std::string s;

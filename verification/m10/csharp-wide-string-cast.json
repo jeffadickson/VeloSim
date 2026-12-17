@@ -1,0 +1,249 @@
+{
+  "frontend": "798e0fb02b5a34b87d057efc1952c134b3df5235",
+  "requirement": "VSIM-M10-QUAL-361",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "b04b47b0b33d092991c58bcce2e4fa555ab901591e6bd5d645c11aff95d2345a",
+  "eligible": 2238,
+  "run": "cs478widecast",
+  "selected": 10,
+  "accepted": 9,
+  "failed": 1,
+  "acceptedSimulations": 9,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 9  Failed 1  Time 0:34",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_concat_string",
+      "2398e76072340df4c63e14bc3df24d2f8384bbaca8a762d4b06ba0e7288918e3",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.062,
+      true
+    ],
+    [
+      "t_const_string_func",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.981,
+      true
+    ],
+    [
+      "t_math_cv_format",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.426,
+      true
+    ],
+    [
+      "t_param_implicit_string",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      6.863,
+      true
+    ],
+    [
+      "t_string",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.908,
+      true
+    ],
+    [
+      "t_string_byte",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      7.123,
+      false
+    ],
+    [
+      "t_string_convert2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.008,
+      true
+    ],
+    [
+      "t_string_repl",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.059,
+      true
+    ],
+    [
+      "t_string_to_bit",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.415,
+      true
+    ],
+    [
+      "t_sys_sformat",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.889,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_string_to_bit",
+      "observed",
+      true,
+      26,
+      0,
+      "07529c57a661ef60cec7ed2b6324f683c1e537c89ee6f25403a0ecbe462eff45"
+    ],
+    [
+      "t_string",
+      "observed",
+      true,
+      45,
+      0,
+      "abf8b8a8463570cadad1bdb82dc2052f82c36b0ed62bb3456a52c09d5917c8d7"
+    ],
+    [
+      "t_concat_string",
+      "observed",
+      true,
+      3,
+      0,
+      "75813ddef51b7f365154cfad049ba77ec88152d20edb6e7ace58016048058144"
+    ],
+    [
+      "t_string_convert2",
+      "observed",
+      true,
+      1,
+      0,
+      "327e27bf04bb99fe203d23e60994722efaeb23b70985cf33e3df57dc78ab294f"
+    ],
+    [
+      "t_string_repl",
+      "observed",
+      true,
+      7,
+      0,
+      "9565b26e8abe3f300dd5ef59d3abcab83972f00b0d390d484e06d3cc22a8b145"
+    ],
+    [
+      "t_const_string_func",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "b987bdf8d075005cbb5445409844f63254d308051f7aff64550327f27199c787"
+    ],
+    [
+      "t_param_implicit_string",
+      "observed",
+      true,
+      1,
+      0,
+      "e9b47c761a48b187d04f7cb17094dd98c4dfaaef049fd27c4cc92a7f6bb7a42b"
+    ],
+    [
+      "t_sys_sformat",
+      "observed",
+      true,
+      22,
+      0,
+      "6e1c6424da08d7060504fba147879a0f6aba188de7517e33579402798649e337"
+    ],
+    [
+      "t_math_cv_format",
+      "observed",
+      true,
+      3,
+      0,
+      "7047d5885b922d9e3b86a35480cd973731f02ccd9f4df052b6b2cb289787b5ef"
+    ]
+  ],
+  "identified": 108,
+  "notObserved": 0,
+  "vfeDllSha256": "2e38ed03bc28be46f5495df95ed90bb7e7c4a6671b25e1b7380b2cad31b9ed95",
+  "coveragePercent": {
+    "Vt": [
+      40.14,
+      28.33
+    ],
+    "runtime": [
+      3.74,
+      6.11
+    ],
+    "generator": [
+      17.89,
+      9.41
+    ]
+  },
+  "property": {
+    "seed": 552001,
+    "cases": 10578
+  }
+}

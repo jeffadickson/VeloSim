@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-361 | Wide string casts in the C# consumer
+
+Frontend 798e0fb02b5a34b87d057efc1952c134b3df5235 and VeloSim commit introducing verification/m10/csharp-wide-string-cast.json. Build431 on pin477 recovered t_string_to_bit with all 26 guards hit, outside frozen Q. Nine of ten selected original drivers passed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-360 | Fixed byte literals and integer atom signedness
 
 Frontend 798e0fb02b5a34b87d057efc1952c134b3df5235 and VeloSim commit introducing verification/m10/csharp-byte-literal.json. Build430 pin477 simulated 30 successful drivers of 32 selected, one compile-only acceptance, t_string_byte remains incompatible. t_string recovered outside Q. Packed build429 and 430 running. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

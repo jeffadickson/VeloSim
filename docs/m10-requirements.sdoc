@@ -3813,3 +3813,11 @@ TITLE: Literal conversion for fixed unpacked bytes
 STATEMENT: >>>
 Preserve signedness from matching integer atom typespecs in C# graphs, including array elements. Exercise both declaration directions, nonzero bounds, packed versus unpacked padding and high-bit signed and unsigned comparisons. See VFE-M10-INTERVAL-200.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-361
+STATUS: Draft
+TITLE: Dynamic string to wide packed cast
+STATEMENT: >>>
+For C# graphs, a dynamic string cast to a packed integral destination wider than 64 bits shall use the rightmost bits of the entire string. Retain partial leading bytes, zero pad short strings, clear unused high bits and avoid writes past the destination. Exercise csharp_widestringcast.sv and csharp_string_words.cpp.
+<<<

@@ -6398,6 +6398,12 @@ protected:
                 SW a = self(op(0));
                 int64_t sz = n->get_field_int("VpiSize");
                 if (sz > 0) {
+                    // Dynamic strings have no fixed packed width. Convert them
+                    // directly to the cast width before fitting to the parent.
+                    // Going through the scalar expression path loses high bytes.
+                    if (sz > 64 && is_str_expr(op(0)))
+                        return "vsim_rt::sv_str_to_wide<" + ty(static_cast<uint32_t>(sz)) + ">(" +
+                               gen_str_expr(op(0)) + ", " + std::to_string(sz) + ")";
                     uint32_t cw = std::max<uint32_t>(a.w, static_cast<uint32_t>(sz));
                     return fit(gen(op(0), cw, a.s), cw, a.s, static_cast<uint32_t>(sz));
                 }

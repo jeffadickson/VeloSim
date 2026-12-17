@@ -1974,3 +1974,7 @@ Inner foreach previously needed the live cursor of an enclosing traversal. A sav
 ## QUAL-360 | Fixed byte literals and integer atom signedness
 
 Literal byte arrays lost assignment shape and explicit unsigned atoms were read as signed. Probe 255 now compares as positive without altering the signed byte case.
+
+## QUAL-361 | Wide string casts in the C# consumer
+
+Dynamic string conversion first lost bytes above 64 bits. The existing runtime helper then discarded the high partial byte for non-byte-aligned casts.

@@ -159,6 +159,12 @@ if(VELOSIM_BUILD_COMPILER)
         "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler" "-DOUTPUT=${CMAKE_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_packed.cmake")
       set_tests_properties(compiler_csharp_packed PROPERTIES TIMEOUT 3200)
+      # Check the packed-string conversion used by C# graph consumers
+      # against a bit-at-a-time oracle, including partial high bytes.
+      add_executable(velosim_csharp_string_words tests/native/csharp_string_words.cpp)
+      target_include_directories(velosim_csharp_string_words PRIVATE native/compiler)
+      target_compile_features(velosim_csharp_string_words PRIVATE cxx_std_20)
+      add_test(NAME compiler_csharp_string_words COMMAND velosim_csharp_string_words)
     endif()
     if(WIN32)
       target_link_options(velosim_csharp_uhdm PRIVATE "LINKER:/STACK:16777216")
