@@ -9096,7 +9096,15 @@ protected:
             if (f->is_static) vkw="static ";
             else if (f->is_virtual || f->owner_cls->is_interface) vkw="virtual ";
         }
-        std::string c = "  " + vkw + rtype + " " + f->cpp + "(";
+        // A static function's implicit result variable belongs to this
+        // model instance. A C++ function-local static would cross instances.
+        bool static_result=false;
+        if (!f->is_task && !f->owner_cls && !f->ret_akind)
+            for (auto* attr:lst(ref1(f->node,"Return"),"Attributes"))
+                if (attr->name()=="vfe.static_result.1") static_result=true;
+        const std::string slot=f->cpp+"_result";
+        std::string c = static_result ? "  "+rtype+" "+slot+"{};\n" : "";
+        c += "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
             if (f->bindings.contains(f->params[i])) continue;
             if (emitted++) c += ", ";
@@ -9115,6 +9123,7 @@ protected:
         if (pure) f->code = c + ") = 0;\n";
         c += ") {\n";
         if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";
+        else if (static_result) c += "    auto& _ret = "+slot+";\n";
         else if (!f->is_task) c += "    " + rtype + " _ret{};\n";
         c += prologue;
         for (Arr* a : f->automatic_containers) {

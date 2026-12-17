@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-382 | Explicit static function result identity
+
+Frontend 7c8fa269c13551145aac33fded67935dfad4c6d6 and VeloSim commit introducing verification/m10/csharp-return-storage.json. All nine focused simulations and the separate fixed-table control accepted. t_func_return_init now passes its original repeated-call contract. Cross-site reference disagreement remains documented. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-381 | Automatic scalar re-entry and static locals
 
 Frontend b546f904900c7523dfc6cc4215968f7fe0ecd866 and VeloSim commit introducing verification/m10/csharp-loop-lifetime.json. Two more original simulations recovered in the focused group, t_func_automatic_clear and t_mod_automatic. All 33 expected visits to the former’s eleven checks observed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

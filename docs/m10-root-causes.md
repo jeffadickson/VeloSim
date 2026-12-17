@@ -2054,3 +2054,7 @@ Omitted dynamic and fixed initializers left model defaults in place. Carry the d
 ## QUAL-381 | Automatic scalar re-entry and static locals
 
 Automatic scalar calls were hoisted to function entry and explicit static counters were either folded or freshly allocated per call. Preserve the call and keep persistent state inside the model.
+
+## QUAL-382 | Explicit static function result identity
+
+The generated result was always a fresh local and constant folding erased some stateful calls. Each explicitly static scalar function now uses a single result variable in its model instance.

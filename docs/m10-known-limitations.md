@@ -1470,3 +1470,7 @@ No broad fixed-array assignment expansion. Pure table constructors keep their ex
 ## QUAL-381 | Automatic scalar re-entry and static locals
 
 Static result storage, named forks, static nested block locals and broader four-state initialization remain separate issues. t_class_static_order has no identified stop sites.
+
+## QUAL-382 | Explicit static function result identity
+
+The distinct-site test disagrees with both Verilator and Icarus. Default lifetime, explicit return statements updating persistent storage, class and container results and static constant contexts need separate verification.

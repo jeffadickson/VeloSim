@@ -1,0 +1,236 @@
+{
+  "frontend": "7c8fa269c13551145aac33fded67935dfad4c6d6",
+  "requirement": "VSIM-M10-QUAL-382",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux instrumented reader clang++-19 -O0 -march=native with Release reader support objects",
+  "readerSha256": "2edb8c11f891edecea2c4d00a347a40a41af34268865e8e09f447066d71fefd0",
+  "eligible": 2238,
+  "run": "cs499pre",
+  "selected": 9,
+  "accepted": 9,
+  "failed": 0,
+  "acceptedSimulations": 9,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, PASSED: Passed 9  Failed 0  Time 1:41",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_class_static",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      17.709,
+      true
+    ],
+    [
+      "t_const_string_func",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.111,
+      true
+    ],
+    [
+      "t_func",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.452,
+      true
+    ],
+    [
+      "t_func_automatic_clear",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.332,
+      true
+    ],
+    [
+      "t_func_call_order",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.915,
+      true
+    ],
+    [
+      "t_func_return_init",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.599,
+      true
+    ],
+    [
+      "t_func_uninit",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.185,
+      true
+    ],
+    [
+      "t_mod_automatic",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.206,
+      true
+    ],
+    [
+      "t_queue_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      51.891,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_func_return_init",
+      "observed",
+      true,
+      4,
+      0,
+      "7a76aca0b89d9a0023cf728eb829a96bec94b751f0e4da7bb3fed70a9a4f7332"
+    ],
+    [
+      "t_func_automatic_clear",
+      "observed",
+      true,
+      11,
+      0,
+      "50276927170ab773f52e882cf9b6605b18ecbc5845c298c768bb7fbd7827f0bd"
+    ],
+    [
+      "t_mod_automatic",
+      "observed",
+      true,
+      1,
+      0,
+      "582b0705c23507b9ce357d9306cb0ca07fc5e2b07d63423467eace9bd52ffc19"
+    ],
+    [
+      "t_func_call_order",
+      "observed",
+      true,
+      4,
+      0,
+      "d65e445a5da5a5618a883063be9dc6f84823a2fe2317a79af95dce383681060f"
+    ],
+    [
+      "t_const_string_func",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "b987bdf8d075005cbb5445409844f63254d308051f7aff64550327f27199c787"
+    ],
+    [
+      "t_func",
+      "observed",
+      true,
+      19,
+      0,
+      "c39f921915b6dde8ba279eb385383608c823b9903259b0ea27009874c914af62"
+    ],
+    [
+      "t_func_uninit",
+      "observed",
+      true,
+      2,
+      0,
+      "64485ae5ba3c6d5c83adda392ec9daeefc6100eb670c1dbf1cede410f55e63b3"
+    ],
+    [
+      "t_class_static",
+      "observed",
+      true,
+      20,
+      0,
+      "d21b13b5f41e3316950c7cc93b1d5ccdb73558e6801a9d484bdf9bb27ab2c9dd"
+    ],
+    [
+      "t_queue_method",
+      "observed",
+      true,
+      82,
+      0,
+      "013c5ab8561179cdf0b87fbe16f8a69233c06eda4c4b0521ead93f4af7869129"
+    ]
+  ],
+  "identified": 143,
+  "notObserved": 0,
+  "generatedCoveragePercent": {
+    "line": 52.8,
+    "branch": 31.25
+  },
+  "before": "b546f904900c7523dfc6cc4215968f7fe0ecd866",
+  "vfeDllSha256": "688b166999d4628e08c6ccd9f7381dca16c3a419f456227549f4a2d346bc5290",
+  "sameSiteSource": "module t;\n    function static string collect(input int n);\n        for (int i=0;i<n;i++) collect={collect,\"x\"};\n    endfunction\n    string values[];\n    initial begin\n        values=new[2];\n        foreach (values[i]) values[i]=collect(1+i);\n        $display(\"first=%s second=%s\",values[0],values[1]);\n        if (values[0]!=\"x\" || values[1]!=\"xxx\") $fatal(1,\"same call site\");\n        $display(\"SAME_SITE_OK\");\n        $finish;\n    end\nendmodule",
+  "references": {
+    "crossSite": {
+      "verilator5050": "failed shared",
+      "icarus12": "failed shared",
+      "slang122": "elaboration accepted"
+    },
+    "sameSite": {
+      "verilator5050": "SAME_SITE_OK",
+      "csharp": "SAME_SITE_OK"
+    }
+  }
+}

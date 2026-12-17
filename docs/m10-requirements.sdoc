@@ -3981,3 +3981,11 @@ TITLE: Automatic scalar re-entry and static locals
 STATEMENT: >>>
 Use model-owned static storage and reinitialize automatic scalar declarations on block entry in two-state functions. Trace cpp_codegen.cpp to csharp_looplifetime.sv and verification/m10/csharp-loop-lifetime.json. See VFE-M10-INTERVAL-221.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-382
+STATUS: Draft
+TITLE: Explicit static function result identity
+STATEMENT: >>>
+Use one model-owned return variable for the supported explicit static function across calls and separate storage for automatic functions. Trace cpp_codegen.cpp to csharp_returnstorage.sv and verification/m10/csharp-return-storage.json. See VFE-M10-INTERVAL-222.
+<<<

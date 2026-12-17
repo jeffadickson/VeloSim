@@ -1865,3 +1865,7 @@ Preserve the element variable kind, fixed bounds and sequence kind through Array
 ## QUAL-381 | Automatic scalar re-entry and static locals
 
 VpiAutomatic on routine and declaration records inherited and overridden lifetime. A vfe.static_local.1 attribute identifies module routine statics even when inherited flags are absent in older graphs. Scalar automatic initialization executes at each sequential block entry.
+
+## QUAL-382 | Explicit static function result identity
+
+Attach vfe.static_result.1 on supported explicit static module scalar returns. Emit a model field with an alias in the function body. Keep automatic return slots independent.

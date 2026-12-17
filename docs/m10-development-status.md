@@ -2014,3 +2014,7 @@ Five focused simulations accepted. The independent automatic string and fixed-ar
 ## QUAL-381 | Automatic scalar re-entry and static locals
 
 Two more original simulations recovered in the focused group, t_func_automatic_clear and t_mod_automatic. All 33 expected visits to the former’s eleven checks observed.
+
+## QUAL-382 | Explicit static function result identity
+
+All nine focused simulations and the separate fixed-table control accepted. t_func_return_init now passes its original repeated-call contract. Cross-site reference disagreement remains documented.
