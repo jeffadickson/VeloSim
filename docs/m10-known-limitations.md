@@ -1230,3 +1230,7 @@ A lexical break is necessary for the synchronous lowering, and cannot prove prog
 ## QUAL-313 | Bind explicit scalar modport views
 
 Explicit modport aliases support simple and nested signal paths. Computed expressions, arbitrary selected lvalues and remapping between different restricted views are unqualified. The array modport clock failures remain.
+
+## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
+
+Explicitly unsupported replicated shapes include computed expressions and shared output drivers. Only direct scalar port copies and constant one-bit slices propagate startup clock eligibility. No four-state change or qualification.

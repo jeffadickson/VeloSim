@@ -8859,8 +8859,22 @@ protected:
         for (bool changed = true; changed;) {
             changed = false;
             for (const auto& it : items_) {
-                if (it->k != IK::Bind || it->rhs->object_type() != OT::RefObj ||
-                    it->rw.reads.size() != 1 || it->rw.writes.size() != 1) continue;
+                if (it->k != IK::Bind || it->rw.reads.size() != 1 || it->rw.writes.size() != 1) continue;
+                // An arrayed clock port may copy one fixed bit of a timed
+                // packed driver. It has the same wakeup as a direct copy.
+                // Exclude dynamic indices and combinations of drivers.
+                auto* rhs = it->rhs;
+                if (rhs->object_type() != OT::RefObj) {
+                    if (rhs->object_type() != OT::PartSelect || rhs->get_field_int("VpiSize") != 1)
+                        continue;
+                    auto* base = ref1(rhs, "Actual_group");
+                    auto* left = ref1(rhs, "Left_range");
+                    auto* right = ref1(rhs, "Right_range");
+                    if (!base || base->object_type() != OT::RefObj ||
+                        !left || !right || left->object_type() != OT::Constant ||
+                        right->object_type() != OT::Constant || parse_const(left).v() != parse_const(right).v())
+                        continue;
+                }
                 if (driven.contains(*it->rw.reads.begin()))
                     changed |= driven.insert(*it->rw.writes.begin()).second;
             }

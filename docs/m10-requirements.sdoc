@@ -3437,3 +3437,11 @@ TITLE: Modport aliases for scalar paths
 STATEMENT: >>>
 Exercise a forwarded parameterized view in csharp_modportalias. Run the unmodified direct, hierarchical and nested expression drivers with and without inlining and preserve outputs. See VFE-M10-INTERVAL-153.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-314
+STATUS: Draft
+TITLE: Connect each arrayed interface instance to its actuals
+STATEMENT: >>>
+The packed reader shall propagate internal timed driver provenance through a single fixed bit connection and update each interface instance on its own edge. External clocks and arbitrary computed expressions remain outside the finite startup contract. Exercise csharp_ifacesplit and csharp_ifacelanes with independent clocks and distinguishable lane values. See VFE-M10-INTERVAL-154.
+<<<

@@ -1625,3 +1625,7 @@ Reuse the loop-label stack for continue. A structural scan stops at nested loops
 ## QUAL-313 | Bind explicit scalar modport views
 
 Keep the external member on the flattened formal and path components on its high connection. Specialization provides the element width, while the declared modport direction still controls write checks.
+
+## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
+
+ConnectInstancePorts now shares scalar, named, ordered and wildcard binding, then selects packed lanes by declared position. The native scheduler tracks a single timed dependency through fixed one-bit port selects, without a synthetic clock.

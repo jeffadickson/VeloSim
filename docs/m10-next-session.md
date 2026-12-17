@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
+
+Frontend 3097add123fdc4f553b0264fe31e6452e210ec77 and VeloSim commit introducing verification/m10/csharp-interface-lanes.json. Both hierarchy variants recovered. Focused 42/53 with 40 simulations, +8 acceptances vs J including six earlier aliases. Build409 adds fixed-bit internal clock provenance after the focused driver run. K remains frozen at QUAL-311. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-313 | C# only, after J
 
 Frontend aa4d2f61204af7933cfb125c2a7a447a30492b1d and VeloSim 6c69472914d4df9b0495c3e40ef8cd9c495480e7 on codex/m10-completion. Issue 58 defers C++ and Rust parity through comment 7795944066. Use fresh pin424, scope264/state498, build409 or later after checking actual jobs, directories and branches. Keep mode, seed, diagnostics and upstream sources unchanged.

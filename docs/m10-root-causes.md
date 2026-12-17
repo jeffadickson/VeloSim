@@ -1756,3 +1756,7 @@ The previous tool grouped 265 of J's 273 generation failures by the reader's cla
 ## QUAL-313 | Bind explicit scalar modport views
 
 ExtractModportDirs captured the external names but Expose only matched the raw declarations. Use the specialized physical path when connecting an instance and the visible name for a forwarded view. Investigate missing clock propagation to array elements separately.
+
+## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
+
+Replicated interface elaboration returned before actual connections were applied. s8_clk and s10_clk had no driver although the sequential process wrote both data slots. An additional startup eligibility check lost provenance across a constant clock slice.
