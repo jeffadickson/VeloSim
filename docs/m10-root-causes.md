@@ -1710,3 +1710,7 @@ Unrequested generic defaults compiled as concrete code | two I failures | t_clas
 ## QUAL-303 | Required type parameters and concrete bases
 
 Missing type defaults previously rejected two static forwarding examples during declaration. Resolve nested actuals before entering the derived lexical environment. t_class_param_upcast remains compile-only by contract.
+
+## QUAL-304 | Typed associative keys supplied as class type parameters
+
+Class actual domain previously depended on the default. Explicit scalar, vector and forwarded handle layouts now determine identity. Exact-width constraints on sized key literals incorrectly rejected widening. Two class drivers recovered.

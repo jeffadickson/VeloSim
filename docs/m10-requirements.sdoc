@@ -3357,3 +3357,11 @@ TITLE: Required type actuals across specialized class bases
 STATEMENT: >>>
 The two-state C# packed path shall preserve construction and static calls through a required class type passed to a parameterized base. Verify concrete receiver identity and inherited storage. See VFE-M10-INTERVAL-143.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-304
+STATUS: Draft
+TITLE: Vector class actuals as typed associative keys
+STATEMENT: >>>
+The C# packed two-state path shall keep distinct associative entries whose indices differ above bit 63 for both 65-bit logic and 79-bit bit type actuals. Check membership, count and values after every successful solve. See VFE-M10-INTERVAL-144.
+<<<

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-304 | Typed associative keys supplied as class type parameters
+
+Frontend 219c57d8919ccee4a240e8a146e2461059fa232f and VeloSim commit introducing verification/m10/csharp-class-key-types.json. Pin 414 accepted 35/52 focused drivers including 34 simulations. Typed associative subgroup 13/13 with two unreached guards. The other seven QUAL-239 contracts remain open. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-303 | Required type parameters and concrete bases
 
 Frontend 57906eb64427ca8975d680b8cc2e3c56cb2fa202 and VeloSim commit introducing verification/m10/csharp-required-bases.json. 20/29 accepted including 19 simulations on pin 413. Keep J frozen on 412. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

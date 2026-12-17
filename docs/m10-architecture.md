@@ -1589,3 +1589,7 @@ Publish the executable class list after elaboration. Traverse existing packed ed
 ## QUAL-303 | Required type parameters and concrete bases
 
 Defer required class bodies. Resolve the base after binding formal types and follow concrete extends edges to detect cycles. Limit recursive class application to 64 active resolutions.
+
+## QUAL-304 | Typed associative keys supplied as class type parameters
+
+Use the caller source manager for override dimensions. Keep state domain, signedness, explicit ranges and direction in the specialization key. Reuse ConstBits.ResizeWithExt for typed literal indices of int-valued maps.

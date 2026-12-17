@@ -1194,3 +1194,7 @@ Class root selection covers type templates. It relies on declaration edges in th
 ## QUAL-303 | Required type parameters and concrete bases
 
 No general multiple type parameter inference. The directed 64-level recursion guard is an implementation limit. See csharp-required-bases.json for remaining driver failures.
+
+## QUAL-304 | Typed associative keys supplied as class type parameters
+
+Key conversion here concerns single-axis literal keys of int-valued maps. A pattern or constraint expression does not imply variable-width runtime axis support. No X/Z qualification in this two-state run.

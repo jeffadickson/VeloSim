@@ -1639,3 +1639,7 @@ Build400 and cs2238i398 remain in progress. See m10-next-session.md for revision
 ## QUAL-303 | Required type parameters and concrete bases
 
 20/29 accepted including 19 simulations on pin 413. Keep J frozen on 412.
+
+## QUAL-304 | Typed associative keys supplied as class type parameters
+
+Pin 414 accepted 35/52 focused drivers including 34 simulations. Typed associative subgroup 13/13 with two unreached guards. The other seven QUAL-239 contracts remain open.
