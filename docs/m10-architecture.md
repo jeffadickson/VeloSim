@@ -1605,3 +1605,7 @@ Restrict early enum queries to an enum variable without receiver effects or argu
 ## QUAL-307 | Enum navigation inside constant functions
 
 Retain the declared enum alongside each constant-function slot. Resolve chained methods against that declaration and use a separate string result for name.
+
+## QUAL-308 | Runtime enum method chains and packed fields
+
+C# emits a typed PartSelect or method result as Prefix. The shared generator reads the enum declaration and base width and evaluates each receiver and scalar step once. Lookup uses declaration order with unsigned 32-bit steps and returns an empty name for a nonmember.

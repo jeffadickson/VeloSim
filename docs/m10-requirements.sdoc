@@ -3389,3 +3389,11 @@ TITLE: Enum methods in constant-function frames
 STATEMENT: >>>
 Run csharp_enumframe through packed C# elaboration and check wrapped values and string results. Recheck t_enum_const_methods with its original driver. See VFE-M10-INTERVAL-147.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-308
+STATUS: Draft
+TITLE: Typed runtime enum paths
+STATEMENT: >>>
+Read the C# graph's actual enum declaration from selected fields and navigation results. In two-state mode evaluate each receiver and step once and apply declaration order, wrapping and label lookup. Verify with csharp_enumpath and original drivers. See VFE-M10-INTERVAL-148.
+<<<

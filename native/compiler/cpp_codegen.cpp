@@ -3663,7 +3663,70 @@ protected:
 
 #include "cpp_codegen_random.inc"
 
+    // A selected field or navigation result is a value, not necessarily
+    // a signal. Bind the receiver's declaration, never an equal-width enum
+    // or an associative container with a similarly named method.
+    Node* enum_receiver(Node* call) {
+        auto* p=ref1(call,"Prefix");
+        if (!p) return nullptr;
+        if (p->object_type()==OT::RefObj) {
+            p=ref1(p,"Actual_group");
+            if (!p || p->object_type()!=OT::EnumVar) return nullptr;
+        } else if (p->object_type()!=OT::MethodFuncCall &&
+                   !(p->object_type()==OT::PartSelect && p->get_field_bool("VpiStructMember"))) {
+            return nullptr;
+        }
+        auto* ts=unwrap_ts(ref1(p,"Typespec"));
+        return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
+    }
+
+    std::string enum_call(Node* n,Node* type) {
+        const auto method=n->name();
+        const bool label=method=="name", move=method=="next" || method=="prev";
+        auto args=lst(n,"Tf_call_args");
+        auto members=lst(type,"Enum_consts");
+        auto width=ts_width(type);
+        auto fail=[&](const std::string& reason) {
+            unsupported(n,"enum "+method+": "+reason);
+            return label ? std::string("std::string{}") : std::string("0ULL");
+        };
+        if (opts_.four_state || width<1 || width>64 || members.empty())
+            return fail("expected a nonempty two-state simulation table of at most 64 bits");
+        if ((!move && !label && method!="num" && method!="first" && method!="last") ||
+            args.size()>(move ? 1U : 0U) || ref1(n,"With"))
+            return fail("invalid method or arguments");
+        // Capture the receiver before the step. Evaluate both exactly once,
+        // even on invalid encodings and value-independent endpoint calls.
+        auto* receiver=ref1(n,"Prefix");
+        std::string out=label ? "[&]() -> std::string { " : "[&]() -> uint64_t { ";
+        out+="[[maybe_unused]] const uint64_t _cur = "+gen(receiver,static_cast<uint32_t>(width),false)+"; ";
+        std::string count=std::to_string(members.size())+"ULL";
+        if (method=="num") return out+"return "+count+"; }()";
+        if (move) {
+            auto step=args.empty() ? std::string("1U") : "static_cast<uint32_t>("+as_i64(args[0])+")";
+            out+="const uint64_t _step = "+step+" % "+count+"; ";
+        }
+        out+=label ? "switch (_cur) { " : "static constexpr uint64_t _ev[] = {";
+        for (auto* member:members) {
+            auto cv=parse_const(member);
+            if (!cv.ok || cv.w>64) return fail("unresolved enum literal");
+            if (label) out+="case "+lit(cv.v())+": return \""+cstr(member->name())+"\"; ";
+            else out+=lit(cv.v())+", ";
+        }
+        if (label) return out+"default: return {}; } }()";
+        out+="}; ";
+        if (!move) return out+"return _ev["+(method=="first" ? "0" : count+"-1")+"]; }()";
+        // A nonmember yields the base type's default in two-state mode.
+        // Do not promote it to the first (possibly nonzero) enumerator.
+        out+="for (uint64_t _i=0; _i<"+count+"; ++_i) if (_ev[_i]==_cur) return _ev[(_i+";
+        return out+(method=="next" ? "_step" : count+"-_step")+")%"+count+"]; return 0ULL; }()";
+    }
+
     std::string gen_method_call_expr(Node* n) {
+        if (auto* type=enum_receiver(n)) {
+            auto value=enum_call(n,type);
+            return n->name()=="name" ? "vsim_rt::sv_str_to_u64("+value+")" : value;
+        }
         if (is_scope_draw(n)) return scope_random_call(n);
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
@@ -4090,6 +4153,12 @@ protected:
             }
             case OT::MethodFuncCall: {
                 if (is_scope_draw(n)) return {32,true};
+                if (auto* type=enum_receiver(n)) {
+                    if (n->name()=="num") return {32,true};
+                    if (n->name()=="name") return {64,false};
+                    auto* base=unwrap_ts(ref1(type,"Base_typespec"));
+                    return {static_cast<uint32_t>(ts_width(type)),base && base->get_field_bool("VpiSigned")};
+                }
                 Node* pfx = ref1(n, "Prefix");
                 if (Fn* sf = resolve_scope_fn(n)) return {sf->rw, sf->rsgn};
                 if (Cls* pc = infer_cls(pfx)) {
@@ -4503,6 +4572,7 @@ protected:
             case OT::MethodFuncCall: {
                 Node* pfx = ref1(n, "Prefix");
                 std::string mn = n->name();
+                if (mn=="name" && enum_receiver(n)) return true;
                 if (Fn* sf = resolve_scope_fn(n)) return sf->ret_str;
                 if (Cls* pc = infer_cls(pfx)) {
                     Fn* m = pc->find_method(mn);
@@ -4841,6 +4911,7 @@ protected:
         if (n->object_type() == OT::MethodFuncCall) {
             Node* pfx = ref1(n, "Prefix");
             std::string mn = n->name();
+            if (mn=="name") if (auto* type=enum_receiver(n)) return enum_call(n,type);
             auto args = lst(n, "Tf_call_args");
             if (Cls* pc = infer_cls(pfx)) {
                 Fn* m = pc->find_method(mn);

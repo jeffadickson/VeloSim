@@ -1210,3 +1210,7 @@ The default inner class still generates an uncalled method. Do not infer its cov
 ## QUAL-307 | Enum navigation inside constant functions
 
 The upstream enum syntax in t_enum_const_methods was rejected by Slang. Use the portable enumframe fixture for reference values. Runtime receiver paths remain separate.
+
+## QUAL-308 | Runtime enum method chains and packed fields
+
+Runtime typed paths tested only in two-state mode up to 64 bits, on simple enum variables and direct packed fields. No four-state claim. Dynamic step rejected by the Verilator reference.
