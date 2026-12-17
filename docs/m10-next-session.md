@@ -16,7 +16,11 @@ test -d build402 && (cd build402 && tail -5 ct402.log && cat ct402.exit ct402.do
 test -d cs2238j412/test_regress && (cd cs2238j412/test_regress && test -s ../complete.utc && sha256sum -c --quiet ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238i398 ../../cs2238j412)
 ```
 
-Build402 started 04:11:04 UTC on 2026-12-17, PID 1852219, pin 417, QUAL-306. Check pinned417/ct402.err on Windows. Neither active job has a final result in this handoff. Use fresh pinned418, scope264/state491 and build403 or higher. Continue with typed constant-function frames and sequence formal binding. Preserve the seven unresolved contracts and do not tune seeds, fabricate zero values or weaken diagnostics.
+Build402 started 04:11:04 UTC on 2026-12-17, PID 1852219, pin 417, QUAL-306. Check pinned417/ct402.err on Windows. These jobs have no final result in this handoff.
+
+A third independent run, cs165a417, started 04:14:29 UTC on pin 417 (PID 1864352, two workers). It selects all 165 rand|constr IDs from column one of the verified inventory I matrix. From its verified test_regress directory run sha256sum -c --quiet ../inputs.sha256 and inspect ../campaign.log, ../exit, ../phases.jsonl, ../complete.utc and Windows pinned417/rand.stderr after completion. Compare the original 117 failures and all 165 hashes, phase vectors and driver outcomes against I. Preserve compile-only counts separately. Do not add these results to J.
+
+Use fresh pinned418, scope264/state491 and build403 or higher. Continue with typed constant-function frames and sequence formal binding. Preserve the seven unresolved contracts and do not tune seeds, fabricate zero values or weaken diagnostics.
 
 ## QUAL-306 | Enum order and names across class specializations
 
