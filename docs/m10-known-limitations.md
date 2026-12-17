@@ -1138,3 +1138,7 @@ The 117 historical failures now split into 106 recovered simulation contracts, f
 ## QUAL-289 | Fixed array fields in constants and nested type aliases
 
 One fixed array dimension in supported constant integral record fields. This does not establish general variable record slices. A supplemental clock is outside a --binary driver. Separately, t_queue_slice:131 expects only five entries after an oversized copy to [$:5]. Pinned Verilator 5.050 reproduces that expectation with resize(N_MaxSize - 1) in verilated_types.h, while VeloSim preserves six. Keep open for reference adjudication.
+
+## QUAL-290 | Interface header nets, modport paths and generated consumers
+
+Explicit modport expression aliases are outside named storage views. Counter replay does not measure split classes or establish correctness of unguarded prints. The four-state target was not run.

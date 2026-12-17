@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-290 | Interface header nets, modport paths and generated consumers
+
+Frontend 1e4f3fdfd7c27c4ef32d9b681670b547dce29b5c and VeloSim commit introducing verification/m10/csharp-interface-views.json. 12/13 focused original drivers accepted with 10 gains against 394, including t_interface_gen2,3,4,8 and input_port_assign with their no-inline variants. Full packed CTest on QUAL-288 passed in 1725.38 s. H remains separately frozen. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-289 | Fixed array fields in constants and nested type aliases
 
 Frontend 0687bea19cb434cd641663a5dcdfc7b88e5a80a6 and VeloSim commit introducing verification/m10/csharp-record-constants.json. QUAL-289 C# 30/31 original drivers accepted including all 17 t_lparam_dep_iface, with 95/95 observed guards. Full inventory H and packed 392 started earlier on QUAL-288. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

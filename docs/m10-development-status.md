@@ -1567,3 +1567,7 @@ At QUAL-288 all 13 focused associative drivers accepted. Seven historical failur
 ## QUAL-289 | Fixed array fields in constants and nested type aliases
 
 QUAL-289 C# 30/31 original drivers accepted including all 17 t_lparam_dep_iface, with 95/95 observed guards. Full inventory H and packed 392 started earlier on QUAL-288.
+
+## QUAL-290 | Interface header nets, modport paths and generated consumers
+
+12/13 focused original drivers accepted with 10 gains against 394, including t_interface_gen2,3,4,8 and input_port_assign with their no-inline variants. Full packed CTest on QUAL-288 passed in 1725.38 s. H remains separately frozen.

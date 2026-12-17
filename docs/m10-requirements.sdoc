@@ -3245,3 +3245,11 @@ TITLE: Fixed array members in record constants and transitive interface types
 STATEMENT: >>>
 The C# packed path shall check unequal and equal 65-bit records, signed subscripts and specialization-dependent alias widths through csharp_recordarray.sv and csharp_typechain.sv. Record original driver outcomes separately from supplemental external-clock runs in verification/m10/csharp-record-constants.json. See VFE-M10-INTERVAL-129.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-290
+STATUS: Draft
+TITLE: Preserve interface storage through modports and generate scopes
+STATEMENT: >>>
+The C# path shall bind generated consumers to their common producer and propagate two different widths through a modport. Check csharp_ifaceview.sv, csharp_ifacescope.sv and verification/m10/csharp-interface-views.json. See VFE-M10-INTERVAL-130.
+<<<

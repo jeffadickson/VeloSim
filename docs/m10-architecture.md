@@ -1533,3 +1533,7 @@ Share the existing explicit-parameter coercion rule with numeric casts, typed ca
 ## QUAL-289 | Fixed array fields in constants and nested type aliases
 
 Materialize the actual interface once before resolving a dependent typedef. Preserve its original identity across re-exports. Record array types keep declaration bounds and element signedness. Use declaration-order high lanes for constant projection and preserve the unpacked range in UHDM.
+
+## QUAL-290 | Interface header nets, modport paths and generated consumers
+
+Collect data declarations through transparent generate regions in both module elaboration and interface views. Formals reuse specialized header types and derive access direction from the selected view. Keep named views on their original storage and check enclosing interface bindings before inferring implicit wires.

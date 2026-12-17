@@ -1644,3 +1644,7 @@ Four adapter contract conflicts, two source or generation rejections and one sim
 ## QUAL-289 | Fixed array fields in constants and nested type aliases
 
 Ten nested aliases used a receiver before its interface existed. Typed aggregate fields also consumed the width of one element, losing three bytes in a 65-bit record. External clock absence is an independent failure after correcting the layout.
+
+## QUAL-290 | Interface header nets, modport paths and generated consumers
+
+Four modport paths treated the view as a sub-instance. Two bare generate regions lost data declarations. Two interface inputs lacked formal signals and two generate bodies created a scalar net shadowing the receiver. All ten advanced through original execution. Control t_array_in_struct selects one bit per 32-bit element.
