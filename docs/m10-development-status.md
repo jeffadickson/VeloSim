@@ -1980,3 +1980,13 @@ The stronger counter probe caught a duplicated function call in an accepted driv
 ## QUAL-374 | Text and unequal-width sequence membership
 
 Pin492 instrumented 12/12 simulations including five focused recoveries since the inventory S freeze. S still uses pin486. Next release build443 with 296 packed probes. Preserve the independent sequence-set oracle and the observed Verilator discrepancy.
+
+## QUAL-368 | Inventory S reconciled
+
+Frozen VeloSim 524240bddf94190e81a37cd91e55c936a4bc3a3c and C# frontend 14d00a12dd944388a379635b90f3c42fc79422e1, pin486 build438 as specified above. Completed 14:11:05 UTC on December 17. All 2238 original v5.050 driver IDs and hashes matched R. No retries, forced verdicts, timeouts or kills. The original framework exited 10 in 3466 seconds with 1095 accepted, 1142 failed and one upstream skip (t_array_pattern_enum). Of 1048 accepted simulations, 1025 had no file golden, 19 had golden comparisons and four were negative runs. The 47 accepted without simulation include 44 compile-only, two lint and one diagnostic. No blanket semantic credit. In particular, the archived fragment for t_inside_impure_unsized contains four get_val call expressions for two subjects. QUAL-373 documents the stronger check and later correction.
+
+Four new simulations vs R, zero losses. t_bitsel_enum, t_display_enum_format, t_string_dyn_num and t_string_size. All 165 rand|constr driver hashes and phase status vectors matched R, 158 accepted including 154 simulated. Historical 117 failures unchanged at 110 accepted including 106 simulated. Seven conflicts remain as in QUAL-239 and QUAL-309. Flakiness unmeasured. See verification/m10/csharp-inventory-s.json and csharp-inventory-s.tsv (LF SHA-256 5e01aef1ba81034607cb1ed1880417e7169064d02ebf940c8379ca6728306a0a). The later 12/12 focused run in QUAL-374 is not included.
+
+## QUAL-375 | Frozen C# inventory T
+
+December 17 UTC. VeloSim 2fe9bfec738eb79a3e20960bb0e22d3e0afda56a and C# frontend d26664633152e6efd65f96e8b23f523c651f6016. Windows SDK 11.0.101 Release pin492 Vfe.dll SHA-256 e1074884df45dd60c874a460fc1492207ac31c9e5448e8bcb93d65b0d36daaed, WSL Ubuntu 24.04 build443 reader e3303d7447c8ebc7dcc43908a7a478100641dceb124de5ee99fe7df09530a5fa, clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state. Unchanged original 2238 Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c, three workers, 300/300/900/120 seconds and overall 28800, no retries. Includes QUAL-369 through QUAL-374. No C++ or Rust frontend campaigns. Port work tracked under issue 58 through comment 7808623517.

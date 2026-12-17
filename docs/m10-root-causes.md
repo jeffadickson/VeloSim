@@ -2026,3 +2026,7 @@ t_inside_impure_unsized checked the Boolean results without checking counter. Th
 ## QUAL-374 | Text and unequal-width sequence membership
 
 t_inside_dyn and t_inside_queue_elem needed whole strings in declarations and membership. Equal-width checks also rejected unsized needles. A narrowed comparison accepted 3 against {0,1} in Verilator 5.050. The C# path and Slang agree on the stronger test.
+
+## QUAL-368 | Inventory S reconciled
+
+First reported stages for 1142 failures include 639 unsupported, 250 generation, 148 simulation, 65 elaboration, 25 expectation or driver, 13 driver and two native. These are observations, not independent root causes. See csharp-inventory-s.tsv. Five later focused recoveries span initializer lifetime, projection binding and membership. Next inspect t_queue_method and associative return types in t_func_automatic_clear. Keep the seven contract conflicts separate.

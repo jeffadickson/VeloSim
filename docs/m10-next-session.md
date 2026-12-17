@@ -1,5 +1,21 @@
 # Continue M10
 
+## QUAL-375 | Frozen C# inventory T
+
+December 17 UTC. VeloSim 2fe9bfec738eb79a3e20960bb0e22d3e0afda56a and C# frontend d26664633152e6efd65f96e8b23f523c651f6016. Windows SDK 11.0.101 Release pin492 Vfe.dll SHA-256 e1074884df45dd60c874a460fc1492207ac31c9e5448e8bcb93d65b0d36daaed, WSL Ubuntu 24.04 build443 reader e3303d7447c8ebc7dcc43908a7a478100641dceb124de5ee99fe7df09530a5fa, clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state. Unchanged original 2238 Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c, three workers, 300/300/900/120 seconds and overall 28800, no retries. Includes QUAL-369 through QUAL-374. No C++ or Rust frontend campaigns. Port work tracked under issue 58 through comment 7808623517.
+
+Started 14:12:06 UTC WSL /tmp/m10dev1212/cs2238t492 PID 3607643. Verify campaign.log, start.utc, complete.utc, exit, reconcile.log, summary.json and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinned492/gate.stderr. Verify directories exist. From cs2238t492/test_regress use sha256sum -c --quiet ../inputs.sha256 then after complete.utc run python3 -B velosim_compare.py ../../cs2238s486 ../../cs2238t492. Check all 2238 IDs, 165 rand|constr and the 117 historical failures against scope264/inventory486. S remains latest reconciled with 1095 accepted including 1048 simulations, 1142 failures and one skip. S contains a confirmed duplicated call in an accepted driver, see QUAL-373. The five subsequent focused recoveries have no inventory credit until reconciled.
+
+Full compiler_csharp_packed CTests active. WSL build441 pin489 started 13:53:35 PID 3558068 with 293 probes. Build443 pin492 started 14:12:07 PID 3607739 with 296 probes. Verify ct441.log, ct441.exit, ct441.done, pinned489/ct441.err and corresponding ct443 files with pinned492/ct443.err. In each build directory verify sha256sum -c --quiet inputs.sha256 cli.sha256 ct441.sha256 substituting the correct build number.
+
+Continue C# only. Inspect remaining array methods t_queue_method, typed map returns t_func_automatic_clear and side effects in membership operands. Compare against local Verilator ref5050/src/V3Width.cpp, Surelog 09a23194 and Slang 1130e4d42 sources in scope264/guides566. See QUAL-373 for source links and QUAL-374 for the independent Slang disagreement test. Retain all upstream contracts.
+
+## QUAL-368 | Inventory S reconciled
+
+Frozen VeloSim 524240bddf94190e81a37cd91e55c936a4bc3a3c and C# frontend 14d00a12dd944388a379635b90f3c42fc79422e1, pin486 build438 as specified above. Completed 14:11:05 UTC on December 17. All 2238 original v5.050 driver IDs and hashes matched R. No retries, forced verdicts, timeouts or kills. The original framework exited 10 in 3466 seconds with 1095 accepted, 1142 failed and one upstream skip (t_array_pattern_enum). Of 1048 accepted simulations, 1025 had no file golden, 19 had golden comparisons and four were negative runs. The 47 accepted without simulation include 44 compile-only, two lint and one diagnostic. No blanket semantic credit. In particular, the archived fragment for t_inside_impure_unsized contains four get_val call expressions for two subjects. QUAL-373 documents the stronger check and later correction.
+
+Four new simulations vs R, zero losses. t_bitsel_enum, t_display_enum_format, t_string_dyn_num and t_string_size. All 165 rand|constr driver hashes and phase status vectors matched R, 158 accepted including 154 simulated. Historical 117 failures unchanged at 110 accepted including 106 simulated. Seven conflicts remain as in QUAL-239 and QUAL-309. Flakiness unmeasured. See verification/m10/csharp-inventory-s.json and csharp-inventory-s.tsv (LF SHA-256 5e01aef1ba81034607cb1ed1880417e7169064d02ebf940c8379ca6728306a0a). The later 12/12 focused run in QUAL-374 is not included.
+
 ## QUAL-374 | Text and unequal-width sequence membership
 
 Frontend d26664633152e6efd65f96e8b23f523c651f6016 and VeloSim commit introducing verification/m10/csharp-sequence-set.json. Pin492 instrumented 12/12 simulations including five focused recoveries since the inventory S freeze. S still uses pin486. Next release build443 with 296 packed probes. Preserve the independent sequence-set oracle and the observed Verilator discrepancy. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

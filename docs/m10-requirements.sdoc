@@ -3925,3 +3925,11 @@ TITLE: Text and unequal-width sequence membership
 STATEMENT: >>>
 For two-state integral membership compare at common width, sign extending only if both operands are signed. Compare text sequence entries as complete strings. Test cpp_codegen_scope_random.inc with csharp_sequenceset.sv, the Slang constant oracle and verification/m10/csharp-sequence-set.json. See VFE-M10-INTERVAL-214.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-375
+STATUS: Draft
+TITLE: Original C# driver inventory T
+STATEMENT: >>>
+Replay all 2238 pinned simulator and simulator_st Python contracts on the two-state C# graph after QUAL-374. Compare every ID and driver SHA-256 with inventory S. Separate execution, diagnostic acceptance and skips. Preserve first attempts and the 117 historical failure cohort. Trace tools/M10Qualification/velosim_backend.py and velosim_results.py to the run manifest and the inventory T evidence specified in m10-qualification.md.
+<<<
