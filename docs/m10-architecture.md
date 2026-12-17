@@ -1797,3 +1797,7 @@ Emit declaration-order positional patterns for byte literals. The shared generat
 ## QUAL-361 | Wide string casts in the C# consumer
 
 Use the existing string-to-words conversion directly at the integral cast width and mask unused high bits before fitting to the parent context. No solver or new dependency.
+
+## QUAL-362 | Separate literal and dynamic text widths
+
+Module text parameters preserve destination type during binding. Constant evaluation and expression lowering now share direct literal equality. Plain dynamic string assignment removes zero bytes independently from unpacked byte array handling.

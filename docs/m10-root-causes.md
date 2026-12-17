@@ -1978,3 +1978,7 @@ Literal byte arrays lost assignment shape and explicit unsigned atoms were read 
 ## QUAL-361 | Wide string casts in the C# consumer
 
 Dynamic string conversion first lost bytes above 64 bits. The existing runtime helper then discarded the high partial byte for non-byte-aligned casts.
+
+## QUAL-362 | Separate literal and dynamic text widths
+
+Width-one empty literals and packed parameter widths lost to text storage broke $bits. Direct equality also used host string equality before integral extension. t_string_size now reaches finish, then fails its golden.

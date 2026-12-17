@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-362 | Separate literal and dynamic text widths
+
+Frontend c37c102df285f762351965621aaf277f05545646 and VeloSim commit introducing verification/m10/csharp-text-width.json. Pin480 passed 11/13 original string drivers with the two failure contracts preserved. Full packed 432 active. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-361 | Wide string casts in the C# consumer
 
 Frontend 798e0fb02b5a34b87d057efc1952c134b3df5235 and VeloSim commit introducing verification/m10/csharp-wide-string-cast.json. Build431 on pin477 recovered t_string_to_bit with all 26 guards hit, outside frozen Q. Nine of ten selected original drivers passed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

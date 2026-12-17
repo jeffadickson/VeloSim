@@ -1924,3 +1924,7 @@ Build430 pin477 simulated 30 successful drivers of 32 selected, one compile-only
 ## QUAL-361 | Wide string casts in the C# consumer
 
 Build431 on pin477 recovered t_string_to_bit with all 26 guards hit, outside frozen Q. Nine of ten selected original drivers passed.
+
+## QUAL-362 | Separate literal and dynamic text widths
+
+Pin480 passed 11/13 original string drivers with the two failure contracts preserved. Full packed 432 active.

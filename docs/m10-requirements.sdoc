@@ -3821,3 +3821,11 @@ TITLE: Dynamic string to wide packed cast
 STATEMENT: >>>
 For C# graphs, a dynamic string cast to a packed integral destination wider than 64 bits shall use the rightmost bits of the entire string. Retain partial leading bytes, zero pad short strings, clear unused high bits and avoid writes past the destination. Exercise csharp_widestringcast.sv and csharp_string_words.cpp.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-362
+STATUS: Draft
+TITLE: Separate literal and dynamic text widths
+STATEMENT: >>>
+Check declaration and assignment paths, embedded zero bytes, overflowing packed initializers, empty strings and integral equality. Preserve original driver file comparisons. See VFE-M10-INTERVAL-202.
+<<<
