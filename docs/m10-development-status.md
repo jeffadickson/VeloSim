@@ -1691,3 +1691,12 @@ The previous tool grouped 265 of J's 273 generation failures by the reader's cla
 ## QUAL-313 | Bind explicit scalar modport views
 
 All six expression modport drivers passed. The 17-driver group has two remaining failures at t_interface_modport_hier.v:127 with and without inlining. Inventory K predates this fix.
+
+## QUAL-313 | Frozen campaigns and current frontend
+
+The two-state C# gate is the 2238 unmodified v5.050 simulator and simulator_st Python drivers at 848d926ebd4addacacd294dc84e35d9d4ae8078c. J remains the last complete result, 989 accepted including 944 simulations, 1248 failures and one skip. No retry credit, no semantic qualification claim. QUAL-309 rechecked the seven remaining historical failures directly. Preserve the exact driver goldens and random seed. 110/117 recovered, 106 simulated, also confirmed by the separate 165-driver run.
+
+Check Ubuntu-24.04 /tmp/m10dev1212 and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222. Verify each directory exists. All times UTC 2026-12-17. Three jobs started.
+
+* build407/ct407 at 05:02:39, PID 1933020, pin421 QUAL-311. build408/ct408 at 05:12:27, PID 1962077, pin423 QUAL-313. Each runs compiler_csharp_packed, 6800s CTest timeout. Inspect .log, .exit, .done and Windows pin directories ct407.err and ct408.err. From the appropriate build directory run sha256sum -c --quiet inputs.sha256 cli.sha256 ct407.sha256 or replace ct407 with ct408.
+* Inventory K cs2238k421 started 05:04:26, PID 1935486. Three workers, frozen QUAL-311, .NET 11.0.101 Release and clang++-19 -O3 -fvectorize -fslp-vectorize. Inspect campaign.log, exit, complete.utc, reconcile.log, drivers.jsonl, summary.json, baseline.json and pinned421/gate.stderr. From its test_regress use sha256sum -c --quiet ../inputs.sha256 and python3 -B velosim_compare.py ../../cs2238j412 ../../cs2238k421. Compare identities, phase statuses and accepted sets of the 165 and 117, inspect every loss, publish JSON and TSV like J. Never add focused deltas. K excludes the alias changes.

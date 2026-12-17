@@ -1,5 +1,18 @@
 # Continue M10
 
+## QUAL-313 | C# only, after J
+
+Frontend aa4d2f61204af7933cfb125c2a7a447a30492b1d and VeloSim 6c69472914d4df9b0495c3e40ef8cd9c495480e7 on codex/m10-completion. Issue 58 defers C++ and Rust parity through comment 7795944066. Use fresh pin424, scope264/state498, build409 or later after checking actual jobs, directories and branches. Keep mode, seed, diagnostics and upstream sources unchanged.
+
+The two-state C# gate is the 2238 unmodified v5.050 simulator and simulator_st Python drivers at 848d926ebd4addacacd294dc84e35d9d4ae8078c. J remains the last complete result, 989 accepted including 944 simulations, 1248 failures and one skip. No retry credit, no semantic qualification claim. QUAL-309 rechecked the seven remaining historical failures directly. Preserve the exact driver goldens and random seed. 110/117 recovered, 106 simulated, also confirmed by the separate 165-driver run.
+
+Check Ubuntu-24.04 /tmp/m10dev1212 and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222. Verify each directory exists. All times UTC 2026-12-17. Three jobs started.
+
+* build407/ct407 at 05:02:39, PID 1933020, pin421 QUAL-311. build408/ct408 at 05:12:27, PID 1962077, pin423 QUAL-313. Each runs compiler_csharp_packed, 6800s CTest timeout. Inspect .log, .exit, .done and Windows pin directories ct407.err and ct408.err. From the appropriate build directory run sha256sum -c --quiet inputs.sha256 cli.sha256 ct407.sha256 or replace ct407 with ct408.
+* Inventory K cs2238k421 started 05:04:26, PID 1935486. Three workers, frozen QUAL-311, .NET 11.0.101 Release and clang++-19 -O3 -fvectorize -fslp-vectorize. Inspect campaign.log, exit, complete.utc, reconcile.log, drivers.jsonl, summary.json, baseline.json and pinned421/gate.stderr. From its test_regress use sha256sum -c --quiet ../inputs.sha256 and python3 -B velosim_compare.py ../../cs2238j412 ../../cs2238k421. Compare identities, phase statuses and accepted sets of the 165 and 117, inspect every loss, publish JSON and TSV like J. Never add focused deltas. K excludes the alias changes.
+
+Next investigate arrayed interface header ports in t_interface_modport_hier and its noinl variant. In cs423mpview both fail at line 127. In the ordinary generated Vt.h, seq2 assigns A0 and A1 to the correct data slots, but s8_clk is initialized to zero and sampled for the edge detector without any emitted update. Trace bus_if bus_arr[2](clk) from C# instance array expansion and High_conn through native port binding. Compare with the working scalar instance, then test separate clocks and a broadcast clock. Do not force a clock in the host. QUAL-312 groups 273 first reader failures with ID lists for the next work.
+
 ## QUAL-313 | Bind explicit scalar modport views
 
 Frontend aa4d2f61204af7933cfb125c2a7a447a30492b1d and VeloSim commit introducing verification/m10/csharp-modport-aliases.json. All six expression modport drivers passed. The 17-driver group has two remaining failures at t_interface_modport_hier.v:127 with and without inlining. Inventory K predates this fix. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

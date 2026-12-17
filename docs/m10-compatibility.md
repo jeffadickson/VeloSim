@@ -197,3 +197,18 @@ Full revisions and a per-driver comparison are in verification/m10/csharp-classe
 989/2238 accepted, 944 simulated, 1248 failed and one skipped. The 32 gains from I all ran simulation. No lost acceptances. This counts original driver outcomes only. See verification/m10/csharp-inventory-j.json and matching TSV. Separately pin417 passed compiler_csharp_packed and repeated 158/165 randomization outcomes, 110/117 historical recoveries including 106 simulations. Seven contracts remain open.
 
 Inventory J pairs aa95f2033745ee8cdf439462ad3dc23688f3fa99 with f8f75575190ffa9f1538bae21eb4ddd5cc955707. Separate cs165a417 and build402 checks pair 03c3b23752fba68d13ac5e04dbebb987ec471abe with 465e858358c3571bd229261f8e75266a2d0f547b. Both use build398 reader e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53.
+
+## C# producer and two-state consumer | 2026-12-17 UTC
+
+| QUAL | Frontend | VeloSim | Original drivers | Report |
+| --- | --- | --- | --- | --- |
+| 307 | b5a032d1c | 094613f09 | 10/13 | csharp-enum-frames.json |
+| 308 | 4a14c8e9e | fe15a41b8 | 11/13 | csharp-enum-paths.json |
+| 309 | 676eb8081 | d30818d63 | 33/40 | csharp-sequence-formals.json |
+| 310 | cda6503fe | 990c5459a | 30/31 | csharp-enum-patterns.json |
+| 311 | cda6503fe | 8c93610ce | 35/59 | csharp-forever-exit.json |
+| 312 | unchanged | 5e4eab156 | offline diagnostics | csharp-diagnostics-j.json |
+
+These groups overlap. The full campaign K uses QUAL-311 pin421 with build407 reader 63e6e37ea60603dd97efdb72f7401c8a14383f0db733ef3b866349199a99d71b. It predates modport expression aliases. Reuse the verified reader with the updated CLI only in an independent run. C++ and Rust frontend parity remains deferred under frontend issue 58.
+
+QUAL-313 pairs aa4d2f61204af7933cfb125c2a7a447a30492b1d with 6c69472914d4df9b0495c3e40ef8cd9c495480e7. See csharp-modport-aliases.json, 15/17 with 14 simulations. Pinned423 and build408 reuse the build407 reader. Pinned419/build403 completed compiler_csharp_packed 1/1. Builds407 and 408 were in progress at handoff.
