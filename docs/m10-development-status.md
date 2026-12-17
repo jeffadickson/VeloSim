@@ -1623,3 +1623,7 @@ Build400 and cs2238i398 remain in progress. See m10-next-session.md for revision
 ## QUAL-300 | Bind static members to concrete class specializations
 
 9/19 selected static class drivers accepted. Three static function cases gained versus H and all five recognized guards ran. Independent width disagreement with Verilator retained.
+
+## QUAL-301 | Select the declaring class through nested scopes
+
+11/19 class and static drivers accepted, two gains from qualified static access with all 19 new guards observed.

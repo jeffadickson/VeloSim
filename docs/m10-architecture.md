@@ -1577,3 +1577,7 @@ ValueTemplate separates integer defaults from required packed record parameters.
 ## QUAL-300 | Bind static members to concrete class specializations
 
 Resolve the selected class definition before binding a method or storage. Write the declaration edge on FuncCall, TaskCall or RefObj and use the resolved name for explicit specializations. Reject an absent member instead of falling through to a same-named free function.
+
+## QUAL-301 | Select the declaring class through nested scopes
+
+Resolve a qualified receiver using only the enclosing class body or elaborated package dictionary. Identical leaf names in different scopes keep distinct declaration edges.

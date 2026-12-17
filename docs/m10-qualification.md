@@ -4194,3 +4194,9 @@ Repeat QUAL-270 with pinned410, state483, build398, cs410staticowner and verific
 Pin409 failed generation of csharp_staticowner.sv with unresolved ::pack, ::bump and ::count. Pin410 passed generated ASan+UBSan and CMake staticowner classconfig classactuals. LLVM 19 Vt.h line/branch 45.41/33.33%. Slang 12.2.0 --std 1800-2023 --top t --ast-json confirms separate logic[4:0] and logic[8:0] fields. Verilator 5.050 --binary --timing -Wno-fatal --top t stopped at line 21. A display-only variant showed 31 and 1, widths 5 and 5. Preserve 31 and 257 for the independent specializations.
 
 Release .NET 11.0.101 252/252 units and 125/125 ClassConstraintTests with VFE_FUZZ_ITER=256 and PCG(1,483001). Forcing ClassReceiver to use the default class failed StaticClass_Receiver at width 2, seed eRTkZqB1kTP1. Directed mutation only. Coverlet Vfe 58.46/45.73%, Classes Impl 93.35/77.16 and Expressions 85.06/72.83. Both StrictDoc exports passed.
+
+## QUAL-301 | Select the declaring class through nested scopes
+
+Same 19 drivers as QUAL-300, pin411, state484, build398, cs411qualified. 11/19 accepted simulations in 52s and 62/62 recognized guards reached. t_class_static_order has no guards. Gained t_class_static_member and t_class_static_member_pkg with 19/19 recognized guards. See verification/m10/csharp-qualified-static.json.
+
+Pin410 failed generation on three qualified method references in csharp_qualifiedstatic.sv. Pin411 passed ASan+UBSan (Vt.h LLVM line/branch 43.87/33.33%) and CMake qualifiedstatic staticowner. Slang 12.2.0 accepted and Verilator 5.050 --binary --timing -Wno-fatal --top t printed QUALIFIED_STATIC_OK. .NET 11.0.101 Release 253/253 units, 126/126 ClassConstraintTests, PCG(1,484001), VFE_FUZZ_ITER=256. Looking up the package class in the caller instead left an unbound field, failing QualifiedClass_Static, seed blI_OwvAJ7D1 at 4. Direct mutation only. Coverlet Vfe 58.47/45.75%, Classes Impl 93.34/77.17. Both StrictDoc exports passed.

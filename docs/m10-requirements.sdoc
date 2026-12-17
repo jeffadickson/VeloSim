@@ -3333,3 +3333,11 @@ TITLE: Bind static members to concrete class specializations
 STATEMENT: >>>
 Check member identity, packed result width and state isolation using tests/native/csharp_staticowner.sv and verification/m10/csharp-static-owner.json. See VFE-M10-INTERVAL-140.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-301
+STATUS: Draft
+TITLE: Select the declaring class through nested scopes
+STATEMENT: >>>
+Verify package isolation and shared outer storage from tests/native/csharp_qualifiedstatic.sv and verification/m10/csharp-qualified-static.json. See VFE-M10-INTERVAL-141.
+<<<

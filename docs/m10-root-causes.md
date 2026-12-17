@@ -1692,3 +1692,7 @@ Record-valued class argument | one H template failure | t_mod_param_class_typede
 ## QUAL-300 | Bind static members to concrete class specializations
 
 Lost receiver in static method invocation | three H failures | t_class_param_typedef5 | canonical class identity and return type | medium | share ClassReceiver with scoped type lookup | t_class_param_typedef3,4,5 accepted.
+
+## QUAL-301 | Select the declaring class through nested scopes
+
+Nested static owner resolution | two H failures | t_class_static_member and t_class_static_member_pkg | package and class type dictionaries | medium | follow declaring namespace to canonical class | focused passes.

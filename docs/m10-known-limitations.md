@@ -1182,3 +1182,7 @@ A single required packed record on a typedef-only class accepts a named constant
 ## QUAL-300 | Bind static members to concrete class specializations
 
 Static class calls using direct value specializations and their aliases have focused coverage. Package and nested owners, unused defaults and static default arguments require separate checks.
+
+## QUAL-301 | Select the declaring class through nested scopes
+
+Direct class names in package and nested scopes are covered. This does not establish complete package-scoped class specialization or inherited static resolution.

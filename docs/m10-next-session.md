@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-301 | Select the declaring class through nested scopes
+
+Frontend 5f411591e32c96016bdbfc60f21eb51484e0d3ae and VeloSim commit introducing verification/m10/csharp-qualified-static.json. 11/19 class and static drivers accepted, two gains from qualified static access with all 19 new guards observed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-300 | Bind static members to concrete class specializations
 
 Frontend 9c0adaf6f51b2567fdaa353597046e1107f44c43 and VeloSim commit introducing verification/m10/csharp-static-owner.json. 9/19 selected static class drivers accepted. Three static function cases gained versus H and all five recognized guards ran. Independent width disagreement with Verilator retained. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
