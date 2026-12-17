@@ -1094,3 +1094,7 @@ Typed row work is limited to the tested two-state integral domains. General reco
 ## QUAL-279 | C# arrays and records
 
 Only unbounded homogeneous string record queues with positional construction and input forwarding are covered. Class %p support here requires a complete record-only layout. Mixed structs, keyed records and general object formatting remain open. t_queue_struct still fails. Fixed patterns cover bounded 1D/2D arrays of at most 4,096 elements, integral leaves up to 64 bits and blocking, side-effect-free assignments. No extension to four-state behavior.
+
+## QUAL-280 | Packed keys and function calls
+
+The packed lane subset covers bit and logic with explicit ranges up to 4096 bits. Type-keyed patterns, side effects in defaults and arbitrary unpacked call layouts are unqualified. A delay inside repeat remains unsupported. Keep the three cs382packed failures and all seven QUAL-239 contracts open.

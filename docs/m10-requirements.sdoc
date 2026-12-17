@@ -3165,3 +3165,11 @@ TITLE: Fixed unpacked patterns and constant slices
 STATEMENT: >>>
 Read type-correct scalar stores through the two-state reader. Verify positional slice copies, replication, defaults and nonzero or negative bounds. Trace tests/native/csharp_fixedpatterns.sv and verification/m10/csharp-fixed-patterns.json. See VFE-M10-INTERVAL-119.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-280
+STATUS: Draft
+TITLE: Declared packed pattern lanes and keyed array calls
+STATEMENT: >>>
+Exercise procedural packed inputs and function results with explicit keys, verify NBA timing and require exactly two calls when constructing a pair from two calls. Trace tests/native/csharp_packedfields.sv and csharp_packedclock.sv to verification/m10/csharp-packed-fields.json. See VFE-M10-INTERVAL-120.
+<<<

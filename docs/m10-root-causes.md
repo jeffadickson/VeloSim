@@ -1590,3 +1590,7 @@ Counts identify examples, not extrapolated prevalence. Frozen E separates 639 ad
 ## QUAL-279 | C# arrays and records
 
 String field lookup lost record and instance identity in t_queue_arg. Counting commas in free scope calls cut the actual destination limit from eight to four. Fixed array pattern stores needed declared-order binding in three recovered array drivers. Five cs381patterns failures remain in t_array_in_struct, t_array_mda, t_array_pattern_concat, t_array_pattern_packed and t_array_pattern_side_effect. Separate packed destination typing from call evaluation and aggregate copies.
+
+## QUAL-280 | Packed keys and function calls
+
+Numeric keys collapsed to the last value, and unsized elements took 32 bits per item. Recovered t_array_pattern_packed and t_array_pattern_side_effect in cs382packed using destination typing. Additional coverage requires a clocked probe because initial $finish prevents traversal of 14 sites.

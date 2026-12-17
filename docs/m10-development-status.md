@@ -1519,3 +1519,7 @@ C# 566ec27 and reader build380 accepted 17/22 focused cases. The preceding 25/26
 ## Inventory F | Frozen QUAL-275 (2026-12-17 UTC)
 
 The original v5.050 gate accepted 845 of 2,238 drivers on the first run in 3,152 s, up nine from E with no acceptance losses. 800 accepted drivers ran simulation, including four expected simulation failures. Another 42 compiled only, two linted successfully and one matched an expected compile diagnostic. 1,392 failed and t_array_pattern_enum skipped. Exit 10. Never pool the later focused results. No timeout or kill status and no forced result were observed. Flakiness and the count of independently proven semantic failures remain unmeasured. No automatic qualification credit.
+
+## QUAL-280 | Packed keys and function calls
+
+Two more focused acceptances in cs382packed. No updated full number until inventory G completes. Frozen F remains 845/2238, including 800 with simulation.

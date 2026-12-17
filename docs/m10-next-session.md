@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-280 | Packed keys and function calls
+
+Frozen inventory F is in d32cb0c. Inventory G cs2238g382 started 00:06:29 UTC on 17 December with frontend 4245e6316f105bc8f69315ed4fb49e491f3d8c5b and VeloSim reader c51f957b3172386f0ea413471e0dae6840562fa5 (pinned382/build380). Check PID 1230024, stderr, manifests, reconciliation and comparison with F before recording changes. QUAL-278 full packed CTest passed. Next investigate no-port array constant functions and comparison in t_param_array3. Use state452 and pinned383 or newer. C# only, two-state evidence, issue 58 for parity.
+
 ## QUAL-279 | C# arrays and records
 
 Use frontend 566ec2700ef1055df3ffa14674a98e1e2a7aafcf (pinned381), build380 reader and the commit introducing verification/m10/csharp-fixed-patterns.json. Check cs2238f377 and build380/ct380.log before launching a new inventory. Investigate numeric keys on packed targets and side effects on keyed unpacked assignments. Preserve the seven open historical driver contracts and the t_queue_slice discrepancy. Other ports deferred to frontend issue 58.

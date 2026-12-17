@@ -1493,3 +1493,7 @@ Allocation and replacement are distinct operations. Evaluate explicit sources ag
 ## QUAL-279 | C# arrays and records
 
 Use nominal typespec identity and validate every member at the packed reader boundary. Carry an explicit positional pattern marker to distinguish records from ordinary concatenations. Keep numeric handle formatting independent of the %p snapshot. Plan all scalar writes for a fixed pattern before publishing a graph. Traverse in declaration order and translate to low-index-first storage only at a leaf.
+
+## QUAL-280 | Packed keys and function calls
+
+Bind the packed declaration before generic concat lowering. Expand numeric keys in declared left-to-right order, casting each expression to one lane's width. Keep fixed unpacked calls as individual operands for the reader's existing staged copy.
