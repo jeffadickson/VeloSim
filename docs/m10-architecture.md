@@ -1649,3 +1649,7 @@ BindFixedInitializer consumes unpacked dimensions before interpreting a packed w
 ## QUAL-319 | Rooted and enclosing module references
 
 Keep the lexical path in packed UHDM. The shared hierarchy_root walk distinguishes absolute and enclosing module paths before selecting any member or slice.
+
+## QUAL-320 | Resolve array storage through generated hierarchy
+
+Register generated scopes and iterations as children. At module level, perform stable ordering of processes and continuous assignments after child creation. ArrayChild permits unambiguous Verilator loop shorthand without duplicating physical storage.

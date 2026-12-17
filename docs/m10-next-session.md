@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-320 | Resolve array storage through generated hierarchy
+
+Frontend 970d5bd91c037088312719c69d769a6e90e0aafa and VeloSim commit introducing verification/m10/csharp-generated-banks.json. Both t_var_dotted2 drivers and t_gen_for recovered in the focused generated-scope run. Pin433 build410 accepted 32/44. These are outside K. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## Inventory K | Frozen QUAL-311, 2026-12-17 UTC
 
 The original 2,238 simulator and simulator_st drivers accepted 1,006 cases including 960 simulated, 43 compile-only, two positive lint and a diagnostic. 1,231 failed and t_array_pattern_enum skipped. All IDs and hashes match J. 17 new simulations, one additional compile-only acceptance and one lost simulation. K predates QUAL-313 onward. No retry or focused additions. This is framework acceptance, with no semantic qualification credit.

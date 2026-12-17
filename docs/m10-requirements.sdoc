@@ -3485,3 +3485,11 @@ TITLE: Resolve rooted and enclosing module references in C# graphs
 STATEMENT: >>>
 The shared reader shall resolve $root paths only against the selected top and resolve upward module definitions against their enclosing instance. Test sibling read and write isolation with rootscope and reject badroot without leaving an executable header.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-320
+STATUS: Draft
+TITLE: Bind generated memory banks before lowering their consumers
+STATEMENT: >>>
+Verify generated memory reads and writes with a dynamic address and two constant bank indices. Run the forward-reference genbank probe and both original t_var_dotted2 drivers. See VFE-M10-INTERVAL-160.
+<<<

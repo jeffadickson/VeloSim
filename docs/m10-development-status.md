@@ -1730,3 +1730,7 @@ Recovered the three t_var_dotted1 driver variants with the same C# writer and an
 The original 2,238 simulator and simulator_st drivers accepted 1,006 cases including 960 simulated, 43 compile-only, two positive lint and a diagnostic. 1,231 failed and t_array_pattern_enum skipped. All IDs and hashes match J. 17 new simulations, one additional compile-only acceptance and one lost simulation. K predates QUAL-313 onward. No retry or focused additions. This is framework acceptance, with no semantic qualification credit.
 
 The sole lost acceptance, t_randomize_std_static, failed generation on the scope draw at line 37. Its writable enum target was mistaken for an enum method receiver. All 165 randomization/constraint identities matched J and 164 phase vectors and verdicts matched. K accepted 157/165, 153 simulated. Of the 117 historical failures, 109 recovered including 105 simulations and four compile-only cases. The original seven and the new regression remain failures in K.
+
+## QUAL-320 | Resolve array storage through generated hierarchy
+
+Both t_var_dotted2 drivers and t_gen_for recovered in the focused generated-scope run. Pin433 build410 accepted 32/44. These are outside K.

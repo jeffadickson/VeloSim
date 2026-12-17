@@ -1254,3 +1254,7 @@ Literal concatenation initializers require known sized operands, bounded to 6553
 ## QUAL-319 | Rooted and enclosing module references
 
 Generated memory paths in t_var_dotted2 still fail. Explicit root resolution assumes the single selected top. No four-state campaign run.
+
+## QUAL-320 | Resolve array storage through generated hierarchy
+
+Only a unique named loop directly under an anonymous single-loop wrapper receives the short compatibility lookup. Slang rejects the short spelling. Ambiguous aliases are not used.
