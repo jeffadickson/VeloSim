@@ -1537,3 +1537,7 @@ Materialize the actual interface once before resolving a dependent typedef. Pres
 ## QUAL-290 | Interface header nets, modport paths and generated consumers
 
 Collect data declarations through transparent generate regions in both module elaboration and interface views. Formals reuse specialized header types and derive access direction from the selected view. Keep named views on their original storage and check enclosing interface bindings before inferring implicit wires.
+
+## QUAL-291 | Unpacked record slices and signed storage bounds
+
+Project storage through the existing multidimensional select lowering while retaining array ranges in the graph. Apply typed constant patterns at the assignment boundary. The native type width computation now shares array_bound with storage allocation, measures distances without signed overflow, and rejects illegal widths before multiplication.

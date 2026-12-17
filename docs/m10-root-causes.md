@@ -1648,3 +1648,7 @@ Ten nested aliases used a receiver before its interface existed. Typed aggregate
 ## QUAL-290 | Interface header nets, modport paths and generated consumers
 
 Four modport paths treated the view as a sub-instance. Two bare generate regions lost data declarations. Two interface inputs lacked formal signals and two generate bodies created a scalar net shadowing the receiver. All ten advanced through original execution. Control t_array_in_struct selects one bit per 32-bit element.
+
+## QUAL-291 | Unpacked record slices and signed storage bounds
+
+t_array_in_struct wrote one bit per 32-bit element. A further defect read masked negative bounds as positive integers, turning a four-element field into a maximum-width store and overwriting neighboring storage.

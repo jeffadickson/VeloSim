@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-291 | Unpacked record slices and signed storage bounds
+
+Frontend c02ca89ca0241cdff117e271b5fdee3ebffe7841 and VeloSim commit introducing verification/m10/csharp-record-slices.json. Pinned397 passed 243 units and 116 properties. t_array_in_struct recovered with 16 reached guards on build386. The strengthened recordslice probe exposed an independent negative-bound defect, fixed and tested in build398. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-290 | Interface header nets, modport paths and generated consumers
 
 Frontend 1e4f3fdfd7c27c4ef32d9b681670b547dce29b5c and VeloSim commit introducing verification/m10/csharp-interface-views.json. 12/13 focused original drivers accepted with 10 gains against 394, including t_interface_gen2,3,4,8 and input_port_assign with their no-inline variants. Full packed CTest on QUAL-288 passed in 1725.38 s. H remains separately frozen. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

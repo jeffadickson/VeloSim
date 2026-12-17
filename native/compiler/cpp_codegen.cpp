@@ -2226,6 +2226,20 @@ protected:
     static std::string zeroc(uint32_t W) { return W <= 64 ? "0ULL" : ty(W) + "::zero()"; }
 
     // ---------------- typespec helpers (packed structs / unions) ----------------
+    // Range operands are width-masked. Decode their signed endpoints
+    // before measuring the distance, just as for unpacked array storage.
+    // Subtract in unsigned arithmetic to handle intervals crossing zero.
+    int64_t dimension_width(int64_t element, Node* range, const ConstVal& l, const ConstVal& r) {
+        const auto left = array_bound(l), right = array_bound(r);
+        const auto distance = static_cast<uint64_t>(std::max(left, right))
+                            - static_cast<uint64_t>(std::min(left, right));
+        if (element <= 0 || distance >= kMaxWidth || static_cast<uint64_t>(element) > kMaxWidth / (distance + 1)) {
+            unsupported(range, "VSIM_TYPE_RANGE width exceeds " + std::to_string(kMaxWidth) + " bits");
+            return kMaxWidth; // emission is blocked after a diagnostic
+        }
+        return element * static_cast<int64_t>(distance + 1);
+    }
+
     int64_t ts_width(Node* ts, int depth = 0) {
         ts = unwrap_ts(ts);
         if (!ts || depth > 12) return 1;
@@ -2255,7 +2269,7 @@ protected:
                 int64_t ew = ts_width(ts->get_field_ref("Elem_typespec"), depth + 1);
                 for (Node* r : lst(ts, "Ranges")) {
                     ConstVal l = parse_const(ref1(r, "Left_expr")), rr = parse_const(ref1(r, "Right_expr"));
-                    if (l.ok && rr.ok) ew *= std::abs(static_cast<int64_t>(l.v()) - static_cast<int64_t>(rr.v())) + 1;
+                    if (l.ok && rr.ok) ew = dimension_width(ew, r, l, rr);
                 }
                 return std::max<int64_t>(1, ew);
             }
@@ -2265,7 +2279,7 @@ protected:
                 int64_t total = 1;
                 for (Node* r : ranges) {
                     ConstVal l = parse_const(ref1(r, "Left_expr")), rr = parse_const(ref1(r, "Right_expr"));
-                    if (l.ok && rr.ok) total *= std::abs(static_cast<int64_t>(l.v()) - static_cast<int64_t>(rr.v())) + 1;
+                    if (l.ok && rr.ok) total = dimension_width(total, r, l, rr);
                 }
                 return std::max<int64_t>(1, total);
             }

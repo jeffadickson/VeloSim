@@ -3253,3 +3253,11 @@ TITLE: Preserve interface storage through modports and generate scopes
 STATEMENT: >>>
 The C# path shall bind generated consumers to their common producer and propagate two different widths through a modport. Check csharp_ifaceview.sv, csharp_ifacescope.sv and verification/m10/csharp-interface-views.json. See VFE-M10-INTERVAL-130.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-291
+STATUS: Draft
+TITLE: Element and slice widths of unpacked record fields
+STATEMENT: >>>
+The C# reader shall interpret signed range bounds before computing the packed storage footprint and reject over-limit types with source context. The adjacent fields shall survive whole-array and slice writes. Trace cpp_codegen.cpp dimension_width, csharp_recordslice.sv and csharp_badextent.sv to verification/m10/csharp-record-slices.json. See VFE-M10-INTERVAL-131.
+<<<

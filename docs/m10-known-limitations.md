@@ -1142,3 +1142,7 @@ One fixed array dimension in supported constant integral record fields. This doe
 ## QUAL-290 | Interface header nets, modport paths and generated consumers
 
 Explicit modport expression aliases are outside named storage views. Counter replay does not measure split classes or establish correctness of unguarded prints. The four-state target was not run.
+
+## QUAL-291 | Unpacked record slices and signed storage bounds
+
+Signed and dynamic subscript arithmetic beyond the tested cases remains open. t_array_pattern_packed stops in its initial block via $finish before 14 clock-dependent guards. Keep the original verdict separate from reach evidence.

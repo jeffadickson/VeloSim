@@ -1571,3 +1571,7 @@ QUAL-289 C# 30/31 original drivers accepted including all 17 t_lparam_dep_iface,
 ## QUAL-290 | Interface header nets, modport paths and generated consumers
 
 12/13 focused original drivers accepted with 10 gains against 394, including t_interface_gen2,3,4,8 and input_port_assign with their no-inline variants. Full packed CTest on QUAL-288 passed in 1725.38 s. H remains separately frozen.
+
+## QUAL-291 | Unpacked record slices and signed storage bounds
+
+Pinned397 passed 243 units and 116 properties. t_array_in_struct recovered with 16 reached guards on build386. The strengthened recordslice probe exposed an independent negative-bound defect, fixed and tested in build398.
