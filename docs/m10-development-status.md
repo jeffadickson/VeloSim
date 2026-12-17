@@ -1631,3 +1631,7 @@ Build400 and cs2238i398 remain in progress. See m10-next-session.md for revision
 ## Inventory I | Frozen QUAL-292, 2026-12-17 UTC
 
 957/2238 original driver acceptances, 912 with simulation. Net +51 versus H and no losses. 1,280 failed and one skipped. Frozen C# d883b7a050780e684127013a41db65b9ff007e1a and VeloSim 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6. See verification/m10/csharp-inventory-i.json and csharp-inventory-i.tsv. No retries or semantic qualification credit.
+
+## QUAL-302 | Distinguish type template declarations from executable defaults
+
+16/23 focused class acceptances with 76/76 recognized guards. Both concrete-only requests gained. Directly used invalid defaults still reject. Full packed CTest on QUAL-299 passed in 1353.64s.

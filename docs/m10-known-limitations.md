@@ -1186,3 +1186,7 @@ Static class calls using direct value specializations and their aliases have foc
 ## QUAL-301 | Select the declaring class through nested scopes
 
 Direct class names in package and nested scopes are covered. This does not establish complete package-scoped class specialization or inherited static resolution.
+
+## QUAL-302 | Distinguish type template declarations from executable defaults
+
+Class root selection covers type templates. It relies on declaration edges in the packed graph. Purely textual references remain a risk. It does not suppress frontend diagnostics or defer syntax and type checks.

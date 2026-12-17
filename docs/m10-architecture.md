@@ -1581,3 +1581,7 @@ Resolve the selected class definition before binding a method or storage. Write 
 ## QUAL-301 | Select the declaring class through nested scopes
 
 Resolve a qualified receiver using only the enclosing class body or elaborated package dictionary. Identical leaf names in different scopes keep distinct declaration edges.
+
+## QUAL-302 | Distinguish type template declarations from executable defaults
+
+Publish the executable class list after elaboration. Traverse existing packed edges iteratively from design and concrete classes, including parent links for static references. A default with no path remains visible in the declaration factory, outside the executable roots. Avoid a graph walk when there are no type templates.

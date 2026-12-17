@@ -3341,3 +3341,11 @@ TITLE: Select the declaring class through nested scopes
 STATEMENT: >>>
 Verify package isolation and shared outer storage from tests/native/csharp_qualifiedstatic.sv and verification/m10/csharp-qualified-static.json. See VFE-M10-INTERVAL-141.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-302
+STATUS: Draft
+TITLE: Distinguish type template declarations from executable defaults
+STATEMENT: >>>
+Verify concrete specializations with unused non-constructible defaults and reject the same invalid construction in a live default. See tests/native/csharp_concreteclasses.sv, csharp_baddefault.sv and verification/m10/csharp-concrete-classes.json. See VFE-M10-INTERVAL-142.
+<<<
