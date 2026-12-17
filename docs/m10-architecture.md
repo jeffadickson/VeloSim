@@ -1837,3 +1837,7 @@ Retain one method subject under VpiInsideOp. Bind a ClassVar iterator to the exi
 ## QUAL-373 | Single evaluation of integral function membership
 
 Reference implementation review used [Verilator v5.050 V3Width.cpp](https://github.com/verilator/verilator/blob/848d926ebd4addacacd294dc84e35d9d4ae8078c/src/V3Width.cpp#L3498-L3614) for materialization of impure subjects before comparison, [Surelog CompileExpression.cpp](https://github.com/chipsalliance/Surelog/blob/09a23194c3b189640dc15de2a79c050b9e81923b/src/DesignCompile/CompileExpression.cpp#L3004-L3026) for traversal of every set member and [Slang OperatorExpressions.cpp](https://github.com/MikePopoloski/slang/blob/1130e4d42f799d2915b3253dfa9ff429f8cd3e14/source/ast/expressions/OperatorExpressions.cpp#L1767-L1825) for single subject evaluation and recursive membership. Surelog represents a pair of endpoints with vpiListOp. We retain both endpoints using the existing Range schema. This was source review, no new Surelog execution or graph equivalence claim.
+
+## QUAL-374 | Text and unequal-width sequence membership
+
+Use context to distinguish string literals from packed bit strings. Compare integral elements in the common width with sign extension only for two signed operands. Do not change candidate sampling or constrained-random key domains to accommodate membership expressions.

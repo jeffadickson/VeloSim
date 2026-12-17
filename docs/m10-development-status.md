@@ -1976,3 +1976,7 @@ Pin490 build442 t_inside3 now passes with t_with and t_array_query_with. Ordinar
 ## QUAL-373 | Single evaluation of integral function membership
 
 The stronger counter probe caught a duplicated function call in an accepted driver. Pin491 instrumented two-state passed it and 5/5 focused drivers. S remains frozen at pin486. Next unequal-width integral and string sequence membership.
+
+## QUAL-374 | Text and unequal-width sequence membership
+
+Pin492 instrumented 12/12 simulations including five focused recoveries since the inventory S freeze. S still uses pin486. Next release build443 with 296 packed probes. Preserve the independent sequence-set oracle and the observed Verilator discrepancy.

@@ -1,0 +1,290 @@
+{
+  "frontend": "d26664633152e6efd65f96e8b23f523c651f6016",
+  "requirement": "VSIM-M10-QUAL-374",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux instrumented reader clang++-19 -O0 -march=native with Release reader support objects",
+  "readerSha256": "155e3ef6342c0d384211e0fc91902d7a2e553dd699cdd7fbd9df9122df824ce4",
+  "eligible": 2238,
+  "run": "cs492final",
+  "selected": 12,
+  "accepted": 12,
+  "failed": 0,
+  "acceptedSimulations": 12,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, PASSED: Passed 12  Failed 0  Time 1:16",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_array_query_with",
+      "d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.911,
+      true
+    ],
+    [
+      "t_assoc_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      33.924,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_basic",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.651,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_wide",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.536,
+      true
+    ],
+    [
+      "t_inside3",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.366,
+      true
+    ],
+    [
+      "t_inside_dyn",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.407,
+      true
+    ],
+    [
+      "t_inside_impure_unsized",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.518,
+      true
+    ],
+    [
+      "t_inside_nonint",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.67,
+      true
+    ],
+    [
+      "t_inside_queue_elem",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.686,
+      true
+    ],
+    [
+      "t_inside_unpacked",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.327,
+      true
+    ],
+    [
+      "t_queue_class",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.407,
+      true
+    ],
+    [
+      "t_with",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.55,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_inside_dyn",
+      "observed",
+      true,
+      6,
+      0,
+      "1c65e5be72a3d7ca24634e43ae6c0a7c3ac77809a213a7578aec597156fdec3f"
+    ],
+    [
+      "t_inside_queue_elem",
+      "observed",
+      true,
+      9,
+      0,
+      "30cadc8fd06c612cd085b152f8fe7e463f63b2708749e7830c3c3553a60693a3"
+    ],
+    [
+      "t_inside3",
+      "observed",
+      true,
+      6,
+      0,
+      "30a8254a1ca9b31be9afffbdacf7d0bcfc6f9a8689f64e39d053c328443a290c"
+    ],
+    [
+      "t_queue_class",
+      "observed",
+      true,
+      4,
+      2,
+      "fd3e1006ae77f6ee1904c9ec1bf3015dcc3b4f7da9d3930a45cb9395437d44f7"
+    ],
+    [
+      "t_array_query_with",
+      "observed",
+      true,
+      6,
+      0,
+      "77d29333e7a57e19cbac301e02dfb8108e0070709b40ae1279ac566fbcad09c1"
+    ],
+    [
+      "t_with",
+      "observed",
+      true,
+      16,
+      0,
+      "9ee3c236ff10534c2a43290f833f145e664abb4c34536061918b9d4ac222db9a"
+    ],
+    [
+      "t_inside_impure_unsized",
+      "observed",
+      true,
+      6,
+      0,
+      "bb9e1af36df983fb8c45abe8f7331709c1a71fccb086d612ab8d873a64cb4f27"
+    ],
+    [
+      "t_inside_unpacked",
+      "observed",
+      true,
+      4,
+      0,
+      "aead4f71ae7b60fdb8d299d1efdde60ee81de2756c28dbd34a39cfcaffb1c415"
+    ],
+    [
+      "t_inside_nonint",
+      "observed",
+      true,
+      6,
+      0,
+      "9558cb5dada836bc40c4c9554ac0f56c68e74b40bacee8086dc2bcea9c3bf95a"
+    ],
+    [
+      "t_constraint_assoc_arr_basic",
+      "observed",
+      true,
+      24,
+      2,
+      "ec75fa2846c29ce29d83258a92a3281d20e06b81da220dd3632ec5f4d410e7cc"
+    ],
+    [
+      "t_constraint_assoc_arr_wide",
+      "observed",
+      true,
+      12,
+      0,
+      "e9e66c799a7ea4fca669fe08c8b8a71a04bd61f655392ce6211584fbea07e18f"
+    ],
+    [
+      "t_assoc_method",
+      "observed",
+      true,
+      101,
+      0,
+      "aebef7e7b4463a4d3f5aa04bbe0d7e3c91596eaa3a85d35d9f2faf00d7a6664b"
+    ]
+  ],
+  "identified": 200,
+  "notObserved": 4,
+  "generatedCoveragePercent": {
+    "line": 45.09,
+    "branch": 39.09
+  },
+  "before": "924b2a2f42cca21895597e4777758816f3d46fa1",
+  "vfeDllSha256": "e1074884df45dd60c874a460fc1492207ac31c9e5448e8bcb93d65b0d36daaed",
+  "reference": {
+    "slang": "1130e4d42f799d2915b3253dfa9ff429f8cd3e14",
+    "oracle": "sequence-set-oracle.sv",
+    "observedBits": "0110",
+    "verilatorDivergence": "3 compared as 1U against a bit array, fatal at csharp_sequenceset.sv:11"
+  }
+}

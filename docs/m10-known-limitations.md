@@ -1442,3 +1442,7 @@ Handle find uses matching class types and a signed int no-argument method with d
 ## QUAL-373 | Single evaluation of integral function membership
 
 Only no-argument integral functions up to 32 bits against decimal alternatives covered. Calls with arguments, nonliteral ranges, wider subjects and other impure expression shapes need separate evidence. Exclude the old t_inside_impure_unsized acceptance from semantic claims.
+
+## QUAL-374 | Text and unequal-width sequence membership
+
+Two-state plain sequences with integral elements up to 32 bits and subjects up to 64 bits or dynamic and queue strings. No equivalence claim for unknowns, nested sequences or other domains. Original Verilator v5.050 failed the independent narrowing probe.

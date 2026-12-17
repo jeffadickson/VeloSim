@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-374 | Text and unequal-width sequence membership
+
+Frontend d26664633152e6efd65f96e8b23f523c651f6016 and VeloSim commit introducing verification/m10/csharp-sequence-set.json. Pin492 instrumented 12/12 simulations including five focused recoveries since the inventory S freeze. S still uses pin486. Next release build443 with 296 packed probes. Preserve the independent sequence-set oracle and the observed Verilator discrepancy. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-373 | Single evaluation of integral function membership
 
 Frontend b1daf0e1f5af47748b0fe93da2f4b455b89fdffc and VeloSim commit introducing verification/m10/csharp-call-set.json. The stronger counter probe caught a duplicated function call in an accepted driver. Pin491 instrumented two-state passed it and 5/5 focused drivers. S remains frozen at pin486. Next unequal-width integral and string sequence membership. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

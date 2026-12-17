@@ -39,15 +39,36 @@
     // candidate list. Evaluate the left operand once, even for an empty set.
     std::string sequence_membership(Node* op, Node* lhs, Node* rhs) {
         auto* seq=resolve_arr_expr(rhs);
-        if (!lhs || !membership_source(seq) || opts_.four_state || lst(op,"Operands").size()!=2 ||
-            resolve_arr_expr(lhs) || self(lhs).w!=seq->ew || is_real_expr(lhs) || is_str_expr(lhs)) {
-            unsupported(op,"INSIDE_SEQUENCE: expected equal-width integral scalar and sequence");
+        const bool text=seq && seq->elem_is_str && seq->axes.empty() &&
+            (seq->akind==1 || seq->akind==2);
+        // A quoted literal is a string in this context, but retains
+        // packed-bit semantics against an integral sequence.
+        const bool literal=text && lhs && lhs->object_type()==OT::Constant &&
+            lhs->get_field_string("VpiValue").starts_with("STRING:");
+        if (!lhs || (!text && !membership_source(seq)) || opts_.four_state || lst(op,"Operands").size()!=2 ||
+            resolve_arr_expr(lhs) || is_real_expr(lhs) || text!=(literal || is_str_expr(lhs))) {
+            unsupported(op,"INSIDE_SEQUENCE: expected compatible integral or string operands");
             return "0ULL";
         }
         if (cur_rw_) cur_rw_->reads.insert(seq->id);
-        const auto mask=lit(maskv(seq->ew));
-        return "[&]() -> uint64_t { const uint64_t _key = ("+gen(lhs,seq->ew,false)+") & "+mask+
-               "; for (auto _item : "+arr_expr_cpp(rhs)+") if ((static_cast<uint64_t>(_item) & "+mask+
+        const auto source=arr_expr_cpp(rhs);
+        if (text) {
+            return "[&]() -> uint64_t { const std::string _key = "+gen_str_expr(lhs)+
+                   "; for (const auto& _item : "+source+") if (_item == _key) return 1ULL; return 0ULL; }()";
+        }
+        // Compare in a common domain. Narrowing a 32-bit subject to a
+        // single-bit element here would falsely match 3 against {0,1}.
+        const auto needle=self(lhs);
+        if (!needle.w || needle.w>64) {
+            unsupported(op,"INSIDE_SEQUENCE: subject exceeds 64 bits");
+            return "0ULL";
+        }
+        const auto width=std::max(needle.w,seq->ew);
+        const bool sign=needle.s && seq->esgn;
+        const auto mask=lit(maskv(width));
+        const auto item=fit(and_mask("static_cast<uint64_t>(_item)",seq->ew),seq->ew,sign,width);
+        return "[&]() -> uint64_t { const uint64_t _key = ("+gen(lhs,width,sign)+") & "+mask+
+               "; for (const auto& _item : "+source+") if (("+item+" & "+mask+
                ") == _key) return 1ULL; return 0ULL; }()";
     }
 

@@ -2022,3 +2022,7 @@ Expanding a membership test to repeated comparisons duplicated side-effecting su
 ## QUAL-373 | Single evaluation of integral function membership
 
 t_inside_impure_unsized checked the Boolean results without checking counter. The reader previously evaluated the subject once per bound. The first successful membership changed counter twice. csharp_callset.sv detects this even if the result stays correct.
+
+## QUAL-374 | Text and unequal-width sequence membership
+
+t_inside_dyn and t_inside_queue_elem needed whole strings in declarations and membership. Equal-width checks also rejected unsized needles. A narrowed comparison accepted 3 against {0,1} in Verilator 5.050. The C# path and Slang agree on the stronger test.

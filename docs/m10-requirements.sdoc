@@ -3917,3 +3917,11 @@ TITLE: Single evaluation of integral function membership
 STATEMENT: >>>
 Evaluate an integral inside subject once before scalar or interval comparisons. Compare at 32 bits using signedness of the subject against signed decimal bounds. Verify calls and typed map reads with csharp_callset.sv and t_inside_impure_unsized in verification/m10/csharp-call-set.json. See VFE-M10-INTERVAL-213.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-374
+STATUS: Draft
+TITLE: Text and unequal-width sequence membership
+STATEMENT: >>>
+For two-state integral membership compare at common width, sign extending only if both operands are signed. Compare text sequence entries as complete strings. Test cpp_codegen_scope_random.inc with csharp_sequenceset.sv, the Slang constant oracle and verification/m10/csharp-sequence-set.json. See VFE-M10-INTERVAL-214.
+<<<
