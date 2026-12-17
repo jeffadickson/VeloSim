@@ -2006,3 +2006,7 @@ The C# producer lost enum declaration identity on selections and conditional arm
 ## QUAL-369 | Text locators and pure sort keys
 
 t_array_query_with previously failed on text results and conditional sort keys. Resolving those exposed missing bare class function calls and lost array initializers. t_with also requires projected calls used as statements, casts and nested reductions.
+
+## QUAL-370 | Local query initialization and iterator predicates
+
+C# dropped local sequence patterns and index projections. Unqualified class getters lost the call edge. Static method dispatch also concealed automatic block storage. Returning typed maps by value still fails in t_func_automatic_clear.

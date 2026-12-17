@@ -1960,3 +1960,7 @@ t_bitsel_enum and t_display_enum_format recovered in focused C# simulation along
 ## QUAL-369 | Text locators and pure sort keys
 
 C# pin487 build439 retained 17/17 associative controls and t_array_method. Full packed 435 and 438 passed. Frozen S uses 438. Next repair function-local sequence initializers and predicate binding.
+
+## QUAL-370 | Local query initialization and iterator predicates
+
+Pin488 build440 recovered t_array_query_with. 13/14 simulated, 8/8 packed. Continue with nested fixed reductions, typed projections and class method predicates. S still uses pin486.

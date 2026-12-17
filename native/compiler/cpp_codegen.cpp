@@ -142,7 +142,7 @@ struct Fn {
     bool interface_inputs = false;
     std::unordered_map<Sig*, Node*> bindings;
     std::vector<Sig*> locals;
-    std::vector<struct Arr*> local_arr_inits; // function-local container arrays initialised from a container-returning call
+    std::vector<struct Arr*> local_arr_inits; // automatic sequences in declaration order
     Sig* ret = nullptr;
     std::string code;
     bool generated = false;
@@ -1248,7 +1248,7 @@ protected:
             arr_by_node_[v] = p;
             const bool call_init = ref1(v, "Expr") && ref1(v, "Expr")->object_type() == OT::FuncCall &&
                                    ref1(v, "Expr")->name().rfind("__", 0) != 0;
-            if ((p->akind == 3 || call_init) && v->get_field_bool("VpiAutomatic") && scope &&
+            if ((p->akind == 3 || call_init || (fn && (p->akind == 1 || p->akind == 2))) && v->get_field_bool("VpiAutomatic") && scope &&
                 (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin)) {
                 p->block_array = true;
                 p->init = ref1(v, "Expr");
@@ -1259,11 +1259,18 @@ protected:
                 p->init = ref1(v, "Expr");
                 fn->automatic_containers.push_back(p);
                 if (p->init && p->akind != 3 && p->axes.empty()) {
-                    if (p->init->object_type() == OT::FuncCall && p->init->name().rfind("__", 0) != 0)
+                    if ((p->init->object_type() == OT::FuncCall && p->init->name().rfind("__", 0) != 0) ||
+                        ((p->akind == 1 || p->akind == 2) &&
+                         (p->init->object_type() == OT::Operation || p->init->object_type() == OT::MethodFuncCall)))
                         fn->local_arr_inits.push_back(p);
                     else unsupported(v, "automatic sequence initializer");
                 }
-            } else if (!local && ref1(v, "Expr")) {
+            } else if (ref1(v, "Expr") && (!local ||
+                       (fn && scope == fn->node && (p->akind == 1 || p->akind == 2) &&
+                        (ref1(v, "Expr")->object_type() == OT::Operation ||
+                         ref1(v, "Expr")->object_type() == OT::MethodFuncCall)))) {
+                // A static function-local sequence belongs to the model and
+                // initializes once at startup, in declaration order.
                 p->init = ref1(v, "Expr");
                 if (p->akind == 3 && v->get_field_bool("VpiAutomatic"))
                     unsupported(v, "automatic associative declaration outside a sequential block");
@@ -6877,6 +6884,56 @@ protected:
         o+=I+"  _fresh.resize(_count); "+ac+" = std::move(_fresh); }\n";
     }
 
+    // Shared by assignments and static and automatic sequence initializers.
+    // Snapshot the source before clearing the result in case the two alias.
+    bool emit_projection(Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
+        if (!rhs || rhs->object_type() != OT::MethodFuncCall || !ref1(rhs, "With")) return false;
+        Node* mp = ref1(rhs, "Prefix");
+        const auto& mn = rhs->name();
+        if (mp && resolve_arr_expr(mp)) {
+            static const std::set<std::string> kQ = {"find", "find_index", "find_first", "find_first_index",
+                                                      "find_last", "find_last_index", "min", "max", "unique", "unique_index", "map"};
+            Arr* sa = resolve_arr_expr(mp);
+            const bool string_index = sa->elem_is_str && sa->akind != 3 &&
+                (mn == "find_index" || mn == "find_first_index" || mn == "find_last_index");
+            if (kQ.count(mn) && (!sa->elem_is_str || string_index) && !sa->elem_cls) {
+                std::string kx; uint32_t kw = 64; bool ks = false;
+                if (with_iter_expr(rhs, kx, kw, ks)) {
+                    const std::string sc = arr_expr_cpp(mp);
+                    const bool idx = mn.find("index") != std::string::npos;
+                    const bool assoc = sa->akind == 3;
+                    const std::string kt = ks ? "int64_t" : "uint64_t";
+                    const std::string key = ks && kw < 64 ? "vsim_sext(static_cast<uint64_t>(" + kx + "), " + std::to_string(kw) + ")"
+                                          : ks ? "static_cast<int64_t>(" + kx + ")" : "static_cast<uint64_t>(" + kx + ")";
+                    const std::string et = "std::decay_t<decltype(" + ac + "[0])>";
+                    std::string loop = assoc
+                        ? "for (const auto& _x : _src) { const int64_t _p = static_cast<int64_t>(_x.first); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_x); (void)_wi; const " + kt + " _k = " + key + "; BODY }"
+                        : "for (size_t _pi = 0; _pi < _src.size(); ++_pi) { const int64_t _p = static_cast<int64_t>(_pi); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; " +
+                          (string_index ? std::string("const auto& _wi = _src[_pi]; ") : "const uint64_t _wi = vsim_seq_val(_src[_pi]); ") +
+                          "(void)_wi; const " + kt + " _k = " + key + "; BODY }";
+                    std::string body, pre, post;
+                    const std::string out_v = idx ? "_p" : "_wi";
+                    auto push = "{ " + ac + ".push_back(static_cast<" + et + ">(" + out_v + ")); }";
+                    if (mn == "map") body = "{ " + ac + ".push_back(static_cast<" + et + ">(static_cast<uint64_t>(_k))); }";
+                    else if (mn == "find" || mn == "find_index") body = "if (_k) " + push;
+                    else if (mn == "find_first" || mn == "find_first_index") body = "if (_k) { " + push + " break; }";
+                    else if (mn == "find_last" || mn == "find_last_index") {
+                        pre = idx ? "int64_t _last = 0; " : "uint64_t _last = 0; ";
+                        body = "if (_k) { _h = true; _last = " + out_v + "; }";
+                        post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_last)); ";
+                    }
+                    else if (mn == "min" || mn == "max") { pre = kt + " _bk{}; uint64_t _bv = 0; "; body = "if (!_h || _k " + std::string(mn == "min" ? "<" : ">") + " _bk) { _h = true; _bk = _k; _bv = _wi; }"; post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_bv)); "; }
+                    else { pre = "std::vector<" + kt + "> _seen; "; body = "{ bool _d = false; for (auto _s : _seen) if (_s == _k) { _d = true; break; } if (!_d) { _seen.push_back(_k); " + push + " } }"; }
+                    const size_t bp = loop.find("BODY");
+                    loop = loop.substr(0, bp) + body + loop.substr(bp + 4);
+                    o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); bool _h = false; (void)_h; " + pre + loop + " " + post + "}\n";
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     // Share typed staging between declaration and assignment. Build the
     // replacement first so a self-splice still sees the entire source.
     bool emit_sequence_pattern(Arr* la, Node* rhs, const std::string& ac, std::string& o, const std::string& I) {
@@ -7147,52 +7204,9 @@ protected:
                         auto he = lst(rhs, "Path_elems");
                         if (he.size() == 2) { mp = he[0]; mn = he[1]->name(); }
                     }
-                    // `r = q.find* with (e)` / `r = q.min|max|unique with (e)` (IEEE 1800 7.12.1-7.12.3): build the
-                    // result queue by walking the source; `with` binds the iterator per element. Index forms yield
-                    // positions (the key for an associative array).
-                    if (mp && rhs->object_type() == OT::MethodFuncCall && ref1(rhs, "With") && resolve_arr_expr(mp)) {
-                        static const std::set<std::string> kQ = {"find", "find_index", "find_first", "find_first_index",
-                                                                  "find_last", "find_last_index", "min", "max", "unique", "unique_index", "map"};
-                        Arr* sa = resolve_arr_expr(mp);
-                        // String locator predicates need the original string, not a packed integer.
-                        const bool string_index = sa->elem_is_str && sa->akind != 3 &&
-                            (mn == "find_index" || mn == "find_first_index" || mn == "find_last_index");
-                        if (kQ.count(mn) && (!sa->elem_is_str || string_index) && !sa->elem_cls) {
-                            std::string kx; uint32_t kw = 64; bool ks = false;
-                            if (with_iter_expr(rhs, kx, kw, ks)) {
-                                const std::string sc = arr_expr_cpp(mp);
-                                const bool idx = mn.find("index") != std::string::npos;
-                                const bool assoc = sa->akind == 3;
-                                const std::string kt = ks ? "int64_t" : "uint64_t";
-                                const std::string key = ks && kw < 64 ? "vsim_sext(static_cast<uint64_t>(" + kx + "), " + std::to_string(kw) + ")"
-                                                      : ks ? "static_cast<int64_t>(" + kx + ")" : "static_cast<uint64_t>(" + kx + ")";
-                                const std::string et = "std::decay_t<decltype(" + ac + "[0])>";
-                                // per element: _p = position/key, _v = value, _k = key expression of `with`
-                                std::string loop = assoc
-                                    ? "for (const auto& _x : _src) { const int64_t _p = static_cast<int64_t>(_x.first); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_x); (void)_wi; const " + kt + " _k = " + key + "; BODY }"
-                                    : "for (size_t _pi = 0; _pi < _src.size(); ++_pi) { const int64_t _p = static_cast<int64_t>(_pi); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; " +
-                                      (string_index ? std::string("const auto& _wi = _src[_pi]; ") : "const uint64_t _wi = vsim_seq_val(_src[_pi]); ") +
-                                      "(void)_wi; const " + kt + " _k = " + key + "; BODY }";
-                                std::string body, pre, post;
-                                const std::string out_v = idx ? "_p" : "_wi";
-                                auto push = "{ " + ac + ".push_back(static_cast<" + et + ">(" + out_v + ")); }";
-                                if (mn == "map") body = "{ " + ac + ".push_back(static_cast<" + et + ">(static_cast<uint64_t>(_k))); }";
-                                else if (mn == "find" || mn == "find_index") body = "if (_k) " + push;
-                                else if (mn == "find_first" || mn == "find_first_index") body = "if (_k && !_h) { _h = true; " + push + " }";
-                                else if (mn == "find_last" || mn == "find_last_index") {
-                                    pre = idx ? "int64_t _last = 0; " : "uint64_t _last = 0; ";
-                                    body = "if (_k) { _h = true; _last = " + out_v + "; }";
-                                    post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_last)); ";
-                                }
-                                else if (mn == "min" || mn == "max") { pre = kt + " _bk{}; uint64_t _bv = 0; "; body = "if (!_h || _k " + std::string(mn == "min" ? "<" : ">") + " _bk) { _h = true; _bk = _k; _bv = _wi; }"; post = "if (_h) " + ac + ".push_back(static_cast<" + et + ">(_bv)); "; }
-                                else { pre = "std::vector<" + kt + "> _seen; "; body = "{ bool _d = false; for (auto _s : _seen) if (_s == _k) { _d = true; break; } if (!_d) { _seen.push_back(_k); " + push + " } }"; }
-                                const size_t bp = loop.find("BODY");
-                                loop = loop.substr(0, bp) + body + loop.substr(bp + 4);
-                                o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); bool _h = false; (void)_h; " + pre + loop + " " + post + "}\n";
-                                cur_scope_ = save;
-                                return;
-                            }
-                        }
+                    if (emit_projection(rhs, ac, o, I)) {
+                        cur_scope_ = save;
+                        return;
                     }
                     // `r = q.min` / `r = q.max` (IEEE 1800 7.12.1): a queue holding the extreme element, empty for an
                     // empty source; elements of a signed type compare signed.
@@ -7663,7 +7677,7 @@ protected:
                         Node* saved = cur_scope_;
                         cur_scope_ = s;
                         if (map->akind != 3) {
-                            if (!emit_array_call(map, map->init, map->cpp, o, I + "  "))
+                            if (map->init && !emit_array_call(map, map->init, map->cpp, o, I + "  "))
                                 unsupported(map->init, "automatic array initializer");
                         } else if (map->init && !emit_map_value(map, map->init, map->cpp, o, I + "  "))
                             unsupported(map->init, "automatic map requires an assignment pattern");
@@ -9004,7 +9018,10 @@ protected:
                 unsupported(a->init, "automatic map initializer");
         }
         for (Arr* la : f->local_arr_inits) {
-            if (!emit_array_call(la, la->init, acc_arr(la), c, "    "))
+            if (!emit_sequence_pattern(la, la->init, acc_arr(la), c, "    ") &&
+                !emit_text_locator(la, acc_arr(la), la->init, true, c, "    ") &&
+                !emit_projection(la->init, acc_arr(la), c, "    ") &&
+                !emit_array_call(la, la->init, acc_arr(la), c, "    "))
                 unsupported(la->init, "automatic array initializer");
         }
         c += body;
@@ -11411,10 +11428,12 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             if (la->akind == 1 || la->akind == 2) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
-                const bool emitted = emit_sequence_pattern(la, rhs, acc_arr(la), o, "    ");
+                const bool emitted = emit_sequence_pattern(la, rhs, acc_arr(la), o, "    ") ||
+                                     emit_text_locator(la, acc_arr(la), rhs, true, o, "    ") ||
+                                     emit_projection(rhs, acc_arr(la), o, "    ");
                 cur_scope_ = saved;
                 if (emitted) continue;
-                if (rhs && rhs->object_type() == OT::Operation) {
+                if (rhs && (rhs->object_type() == OT::Operation || rhs->object_type() == OT::MethodFuncCall)) {
                     unsupported(rhs, "unsupported sequence initializer");
                     continue;
                 }

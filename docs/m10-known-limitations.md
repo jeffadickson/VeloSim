@@ -1426,3 +1426,7 @@ Only canonical constant label selections are folded. Dynamic and ascending enum 
 ## QUAL-369 | Text locators and pure sort keys
 
 Text locators cover sequence string values and string keys for integral maps. No general string sort, arbitrary side effects in comparisons or four-state qualification.
+
+## QUAL-370 | Local query initialization and iterator predicates
+
+No general scalar/container initialization interleaving or arbitrary side-effecting predicate support. Only tested automatic sequence and static function examples. Four-state not run.

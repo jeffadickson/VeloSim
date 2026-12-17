@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-370 | Local query initialization and iterator predicates
+
+Frontend 0a12d483f5fc53848c944c513b47e83f618d7a24 and VeloSim commit introducing verification/m10/csharp-query-init.json. Pin488 build440 recovered t_array_query_with. 13/14 simulated, 8/8 packed. Continue with nested fixed reductions, typed projections and class method predicates. S still uses pin486. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-369 | Text locators and pure sort keys
 
 Frontend 1bee9c7a8cb623627909087dcfe237a38fdad3f6 and VeloSim commit introducing verification/m10/csharp-text-locator.json. C# pin487 build439 retained 17/17 associative controls and t_array_method. Full packed 435 and 438 passed. Frozen S uses 438. Next repair function-local sequence initializers and predicate binding. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

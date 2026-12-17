@@ -3885,3 +3885,11 @@ TITLE: Text locator results and conditional iterator keys
 STATEMENT: >>>
 C# graph consumption shall retain string keys and string values without conversion to positions or integers. Stage the result before replacing an aliased input. Verify csharp_textlocator.sv with long text, duplicate matches, sparse keys, empty results, aliasing, shadowing and a signed sort expression. See VFE-M10-INTERVAL-209.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-370
+STATUS: Draft
+TITLE: Local query initialization and iterator predicates
+STATEMENT: >>>
+Use one projection emitter for explicit assignment and local sequence initialization. Execute static initialization once and automatic initialization per activation. Preserve repeated class method calls and one-argument iterator functions through cpp_codegen.cpp. Verify csharp_queryinit.sv and t_array_query_with in verification/m10/csharp-query-init.json. See VFE-M10-INTERVAL-210.
+<<<

@@ -1821,3 +1821,7 @@ Carry ConstBits alongside legacy scalar lookup. Require shared declaration ident
 ## QUAL-369 | Text locators and pure sort keys
 
 The packed call keeps the value iterator separate from the map domain. The consumer collects string values or complete keys before writing the result so aliases remain readable during traversal.
+
+## QUAL-370 | Local query initialization and iterator predicates
+
+Carry inherited activation lifetime separately from class receiver type. Emit declaration-order patterns and locator projections through the same native routines as explicit assignments. Place static function storage at startup and automatic block storage in its C++ scope.
