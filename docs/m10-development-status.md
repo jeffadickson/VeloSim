@@ -1948,3 +1948,7 @@ Typed sparse size, num and exists now distinguish rows from cells, with 17/17 fo
 ## QUAL-366 | Typed sparse navigation and missing-value warnings
 
 C# sparse first, last, next and prev passed with aliasing, holes and both extrema. Missing sparse value reads now issue source-located warnings. All 17 map drivers simulated successfully.
+
+## QUAL-363 | Inventory R reconciled
+
+Frozen two-state C# run cs2238r480 on a2ee92dd778a5fbef63580831876da3c237402f4 with frontend c37c102df285f762351965621aaf277f05545646 (pin480 build431), Verilator 848d926ebd4addacacd294dc84e35d9d4ae8078c. See the frozen launch procedure above. December 17, 12:09:43–13:09:50 UTC, driver 3604 s, exit 10. All 2238 IDs and driver hashes matched Q. Inputs verified, gate.stderr empty, 2238 validated rows. First attempts only. 1091 accepted including 1044 simulations (+7, zero losses), 44 compile-only, two lint and one diagnostic. 1146 failed and t_array_pattern_enum skipped. No forced or timeout/kill statuses. Flakiness and semantic failure totals unmeasured. No automatic qualification credit. All 165 rand|constr vectors matched Q. 110/117 historical failures recovered including 106 simulated, same seven unresolved as QUAL-239. No later focused results included. See verification/m10/csharp-inventory-r.json and csharp-inventory-r.tsv.

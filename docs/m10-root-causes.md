@@ -1994,3 +1994,7 @@ Counting physical entries conflates rows with cells. Read the axis from the call
 ## QUAL-366 | Typed sparse navigation and missing-value warnings
 
 A flat next can visit the same owner repeatedly. Form composite keys at the first and last cell of each row. Reject neighbors from other rows before writing the caller cursor.
+
+## QUAL-363 | Inventory R reconciled
+
+New simulations t_const_string_func, t_display_string, t_for_local, t_foreach_sideeff_uvm, t_param_implicit_string, t_string and t_string_to_bit. Two earlier failures now stop during elaboration (t_display_p_elab and t_unroll_nested_param). t_string_size reached golden comparison and still failed in R. 639 unsupported, 251 generation, 149 simulation, 65 elaboration, 27 expectation or driver, 13 driver and two native failures. These are phase classifications.

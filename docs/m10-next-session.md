@@ -1,5 +1,11 @@
 # Continue M10
 
+## QUAL-363 | Inventory R reconciled
+
+Frozen two-state C# run cs2238r480 on a2ee92dd778a5fbef63580831876da3c237402f4 with frontend c37c102df285f762351965621aaf277f05545646 (pin480 build431), Verilator 848d926ebd4addacacd294dc84e35d9d4ae8078c. See the frozen launch procedure above. December 17, 12:09:43–13:09:50 UTC, driver 3604 s, exit 10. All 2238 IDs and driver hashes matched Q. Inputs verified, gate.stderr empty, 2238 validated rows. First attempts only. 1091 accepted including 1044 simulations (+7, zero losses), 44 compile-only, two lint and one diagnostic. 1146 failed and t_array_pattern_enum skipped. No forced or timeout/kill statuses. Flakiness and semantic failure totals unmeasured. No automatic qualification credit. All 165 rand|constr vectors matched Q. 110/117 historical failures recovered including 106 simulated, same seven unresolved as QUAL-239. No later focused results included. See verification/m10/csharp-inventory-r.json and csharp-inventory-r.tsv.
+
+Later QUAL-364 through 366 are outside R. Packed CTest build434 pin481 passed 286 probes in 1961.87 seconds at 13:08:51 UTC, exit 0, hashes verified, empty stderr, ct434.log SHA256 3e10c94cfd66368cd2416f76aaa172e66099057686b0bda9fc80cef17a9f52f0.
+
 ## QUAL-366 | Typed sparse navigation and missing-value warnings
 
 Frontend 4acde71540b00e098029728ce459d39980d53469 and VeloSim commit introducing verification/m10/csharp-sparse-cursor.json. C# sparse first, last, next and prev passed with aliasing, holes and both extrema. Missing sparse value reads now issue source-located warnings. All 17 map drivers simulated successfully. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
