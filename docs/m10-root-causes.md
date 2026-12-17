@@ -1668,3 +1668,7 @@ Unpacked scalar record field initializers were discarded at type construction. W
 ## QUAL-294 | Specialized interface widths through nested receivers
 
 Receiver type query confused with data access | 7 unresolved direct graphs and one wrong signal width | t_paramgraph_nested_iface_typedef | bound types and declaration axes | medium | walk actual receivers for both | focused pass. Module parameter and selected output chains in t_iface_nested_width2 and t_iface_param_type_derived_range remain open.
+
+## QUAL-295 | Resolve integral record pattern type keys
+
+Typed assignment keys | t_struct_pat plus one directed differential | integer atom resolution and scoped aliases | medium | explicit fields then last compatible type then default | flat keys pass. Nested array stores still block the driver.

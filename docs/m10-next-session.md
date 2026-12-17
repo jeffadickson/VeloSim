@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-295 | Resolve integral record pattern type keys
+
+Frontend cded4f0bdfe2543903125583905a318399e1e66c and VeloSim commit introducing verification/m10/csharp-record-keys.json. 16/18 original drivers accepted. Type-key probe passed end to end. No new driver gain claimed. Nested records remain open. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-294 | Specialized interface widths through nested receivers
 
 Frontend undefined and VeloSim commit introducing verification/m10/csharp-interface-bits.json. 27/29 original interface drivers accepted with simulation, 72/72 recognized guards reached. Frozen QUAL-292 CTest passed in 1608.67 s. Inventory I still uses QUAL-292. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

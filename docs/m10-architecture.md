@@ -1553,3 +1553,7 @@ Evaluate supported integral member defaults at the definition in the specialized
 ## QUAL-294 | Specialized interface widths through nested receivers
 
 Unwind post-dot selections when demanding a localparam dependency. InterfaceReceiver follows lexical lookup only at the root, then traverses concrete bindings. Resolve typedefs and signal declarations in separate direct dictionaries and multiply only a known fixed extent.
+
+## QUAL-295 | Resolve integral record pattern type keys
+
+Share BindAtomKeys between constant evaluation and contextual record assignment. Resolve repeated types separately from explicit fields, then bind by integer atom and signedness. Replication counts expressions only. SeparatedSyntaxList.Count also counts comma tokens.

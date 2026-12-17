@@ -3285,3 +3285,11 @@ TITLE: Specialized interface widths through nested receivers
 STATEMENT: >>>
 On C# packed input, retain the actual nested interface width in both localparams and inline checks. Verify with tests/native/csharp_ifacebits.sv and verification/m10/csharp-interface-bits.json. See VFE-M10-INTERVAL-134.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-295
+STATUS: Draft
+TITLE: Resolve integral record pattern type keys
+STATEMENT: >>>
+Exercise packed and unpacked C# patterns with heterogeneous fields, repeated type keys, constants and multi-item replication via tests/native/csharp_typekeys.sv and verification/m10/csharp-record-keys.json. See VFE-M10-INTERVAL-135.
+<<<

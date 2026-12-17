@@ -1158,3 +1158,7 @@ The compatibility fallback for omitted named constants is rejected by Slang. t_s
 ## QUAL-294 | Specialized interface widths through nested receivers
 
 Hierarchical $bits compatibility extension. Slang rejects the fixture. Verilator 5.050 reports a default width for the nested signal localparam but a specialized inline width. Separate arrays bridged through an interface formal still encounter an unresolved assignment target. No four-state result.
+
+## QUAL-295 | Resolve integral record pattern type keys
+
+Record type keys cover integer atom types and aliases in the flat subset. Nested aggregate, real and vector type keys remain separate. The partial reach of t_array_pattern_packed excludes full semantic credit.

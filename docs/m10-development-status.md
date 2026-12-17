@@ -1595,3 +1595,7 @@ The independent cs398maps run accepted all eight t_assoc drivers and all five se
 ## QUAL-294 | Specialized interface widths through nested receivers
 
 27/29 original interface drivers accepted with simulation, 72/72 recognized guards reached. Frozen QUAL-292 CTest passed in 1608.67 s. Inventory I still uses QUAL-292.
+
+## QUAL-295 | Resolve integral record pattern type keys
+
+16/18 original drivers accepted. Type-key probe passed end to end. No new driver gain claimed. Nested records remain open.
