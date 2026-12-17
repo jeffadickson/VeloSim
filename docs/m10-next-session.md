@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-298 | Canonicalize caller class arguments
+
+Frontend 3bd904124fa24c082974f87b73182a432e063e58 and VeloSim commit introducing verification/m10/csharp-class-actuals.json. 10/16 class group accepted with 24/24 recognized guards reached. Two gains since QUAL-297. t_param_pattern3 has no stop sites, so the independent classactuals probe checks handle identity. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-297 | Resolve class member types in the selected specialization
 
 Frontend 471e0436ebaeae56668c046e70bee380b6f8394a and VeloSim commit introducing verification/m10/csharp-class-schema.json. 8 original driver gains from 16 class and module tests. All 22 recognized guards reached. Independent Slang and Verilator disagreement on simultaneous class specializations recorded. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

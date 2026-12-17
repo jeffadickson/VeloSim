@@ -1565,3 +1565,7 @@ Stage a new LocalConstArray until placement succeeds. LinearIndex1D translates e
 ## QUAL-297 | Resolve class member types in the selected specialization
 
 The same ClassMemberType path serves direct declarations and parameter type expressions. Cache the actual definition scope. Materialize a dependent local type only after the value parameter. Guard an early typedef-only request against re-entry and reuse it in the regular class pass.
+
+## QUAL-298 | Canonicalize caller class arguments
+
+Normalize integer parameter references before lookup. For a scalar logic default, key a vector specialization by state, sign and both declared bounds. Keep scalar and one-bit packed vector identities separate.

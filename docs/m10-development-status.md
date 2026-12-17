@@ -1607,3 +1607,7 @@ Two array driver gains vs H. 21/24 accepted including 20 simulations on the sele
 ## QUAL-297 | Resolve class member types in the selected specialization
 
 8 original driver gains from 16 class and module tests. All 22 recognized guards reached. Independent Slang and Verilator disagreement on simultaneous class specializations recorded.
+
+## QUAL-298 | Canonicalize caller class arguments
+
+10/16 class group accepted with 24/24 recognized guards reached. Two gains since QUAL-297. t_param_pattern3 has no stop sites, so the independent classactuals probe checks handle identity.

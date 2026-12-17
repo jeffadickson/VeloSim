@@ -1680,3 +1680,7 @@ Constant array placement | two H simulation failures | t_array_pattern_concat, t
 ## QUAL-297 | Resolve class member types in the selected specialization
 
 Class member typedefs | 8 H failures | t_mod_param_class_typedef2 | specialized class scope and dependent vector type | medium | resolve scoped type requests and module arguments against one definition | focused passes. Record-valued actual still open.
+
+## QUAL-298 | Canonicalize caller class arguments
+
+Caller parameter and vector identity | two more H failures | t_param_pattern3 and t_class_param_typedef6 | explicit value and layout keys | medium | resolve before entering the body | focused passes.

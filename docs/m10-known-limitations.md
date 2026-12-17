@@ -1170,3 +1170,7 @@ Only the Verilator-style splice in a one-dimensional constant pattern enumerates
 ## QUAL-297 | Resolve class member types in the selected specialization
 
 Dependent local type follows a single integer parameter. Literal use and aliased class types are supported in this slice. A declaration in the compilation unit may force a typedef-only body early. Method bodies and inheritance need separate work. Verilator 5.050 reuses the first width for a second specialization in csharp_schema.sv.
+
+## QUAL-298 | Canonicalize caller class arguments
+
+Single nonnegative integer literals and caller parameter identifiers only. The vector type argument extension targets a single scalar logic default and at most one packed dimension. Multi-parameter forwarding, general expressions and static calls are separate.
