@@ -1478,3 +1478,7 @@ The distinct-site test disagrees with both Verilator and Icarus. Default lifetim
 ## QUAL-383 | Inventory U audit notes
 
 Confirmed false-positive acceptance paths in Inventory U: t_alias_simple accepted at cycle 0 because NetAliasSyntax is silently skipped during C# elaboration; t_disable_empty accepted because DisableStatementSyntax is silently lowered to NullStmt. Procedural force/release, event trigger (->/->>), wait_order, assign/deassign and MinTypMaxExpressionSyntax (defaulting to 0) are likewise missing explicit lowering/diagnostics in the C# elaborator at 7c8fa269c13551145aac33fded67935dfad4c6d6.
+
+## QUAL-384 | Force/release, MinTypMax and remaining limits
+
+At frontend b0b3e2f6b28dfc8b19fc31625230370e108362f6 / QUAL-384, procedural force/release and MinTypMaxExpressionSyntax.Typ are lowered and assign/deassign, event trigger (->/->>), wait_order and malformed force reject honestly at elaboration. Unsupported dynamic-RHS slice/expression live forces (such as t_force_struct_partial) and four-state force/release now reject honestly at codegen rather than silently snapshotting or substituting two-state mode. NetAliasSyntax (blocking t_force_release_net and responsible for t_alias_simple's cycle-0 pass) and DisableStatementSyntax remain to be lowered in Intervals 224-225; general expression/slice live-force re-evaluation and four-state force remain open.

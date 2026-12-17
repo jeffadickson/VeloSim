@@ -8391,19 +8391,30 @@ protected:
                 const bool isf = s->object_type() == OT::Force;
                 Node* rhs = isf ? ref1(s, "Rhs") : nullptr;
                 Sig* source = rhs && rhs->object_type() == OT::RefObj ? resolve_ref(rhs).sig : nullptr;
-                if (!lv.sig || lv.slice || lv.sig->vkind || lv.sig->w > 64 || cur_cls_ || comb ||
-                    (isf && (!rhs || (rhs->object_type() != OT::Constant &&
-                     (!source || source->local || source->is_net || source->vkind || source->w != lv.sig->w))))) {
-                    unsupported_live_force_ = s;
+                if (isf) {
+                    if (rhs && rhs->object_type() == OT::Constant) {
+                        for (const LV* x : leaves) {
+                            if (force_links_.contains(x->sig->id)) {
+                                if (x->slice) unsupported_live_force_ = s;
+                                else o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
+                            }
+                        }
+                    } else if (lv.concat || !lv.sig || lv.slice || lv.sig->vkind || lv.sig->w > 64 || cur_cls_ || comb ||
+                               !source || source->local || source->is_net || source->vkind || source->w != lv.sig->w) {
+                        unsupported_live_force_ = s;
+                    } else {
+                        force_links_[lv.sig->id][source->id] = {lv.sig, source};
+                        if (force_links_.contains(lv.sig->id))
+                            o += I + "_force_from" + std::to_string(lv.sig->id) + " = " +
+                                 std::to_string(source->id) + ";\n";
+                    }
                 } else {
-                    if (source) force_links_[lv.sig->id][source->id] = {lv.sig, source};
-                    // Replacing a force disconnects the old source, even if
-                    // the replacement is a constant and the mask stays set.
-                    // Discovery collects links before the final pass, so even a
-                    // lexically earlier release disconnects a live source.
-                    if (force_links_.contains(lv.sig->id))
-                        o += I + "_force_from" + std::to_string(lv.sig->id) + " = " +
-                             std::to_string(source ? source->id : -1) + ";\n";
+                    for (const LV* x : leaves) {
+                        if (force_links_.contains(x->sig->id)) {
+                            if (x->slice) unsupported_live_force_ = s;
+                            else o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
+                        }
+                    }
                 }
                 if (isf) {
                     Node* r = ref1(s, "Rhs");
@@ -9427,11 +9438,11 @@ protected:
             if (opts_.threads != 1 || opts_.emit_vpi || (res_.stats.seq_procs != 0 && oscillators_.empty() && !startup_edges_))
                 unsupported(top_node_, "timed startup with workers, VPI or external-only edge processes");
         }
+        if (unsupported_live_force_)
+            unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
         if (has_delay_ || !force_links_.empty()) {
             if (!force_links_.empty() && opts_.threads != 1)
                 unsupported(top_node_, "live force across worker partitions");
-            if (unsupported_live_force_)
-                unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
             // Discovery and final emission both visit this block.
             force_order_.clear();
             // Sort the union of potential bindings once. Every active subset

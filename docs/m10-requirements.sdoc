@@ -3997,3 +3997,11 @@ TITLE: C# inventory U
 STATEMENT: >>>
 Reconcile each of the unchanged 2238 simulator drivers at the frozen two-state revisions after QUAL-376 through QUAL-382. Compare phase outcomes to T, retain original negatives and non-simulated contracts separately, and audit the historical 117 and all 165 rand or constraint cases. Trace tools/M10Qualification to verification/m10/csharp-inventory-u.json and csharp-inventory-u.tsv.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-384
+STATUS: Draft
+TITLE: Force/release live soundness, MinTypMax typical selection and silent drop removal
+STATEMENT: >>>
+Enforce ``unsupported_live_force_`` unconditionally in cpp_codegen.cpp across non-delayed designs while allowing constant-RHS slice and concatenation force targets and disconnecting live links per leaf on constant force/release. Verify with csharp_forcerelease.sv, csharp_badforce.sv, csharp_badprocstmt.sv, compiler_tests.cpp and verification/m10/csharp-force-release.json. See VFE-M10-INTERVAL-223.
+<<<

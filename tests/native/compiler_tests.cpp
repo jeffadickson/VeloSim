@@ -644,6 +644,12 @@ void qualification_boundaries() {
                                   bad + " #1 $finish; end endmodule", "top", opts);
         CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
     }
+    auto no_delay_slice = emit_text("module top; logic [3:0] a, b; initial begin force a[1:0] = b[1:0]; end endmodule", "top", opts);
+    CHECK(!no_delay_slice.ok(), "non-delayed dynamic slice force must fail honestly");
+    opts.four_state = true;
+    auto four_force = emit_text("module top; logic a; initial begin force a = 1; end endmodule", "top", opts);
+    CHECK(!four_force.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
+    opts.four_state = false;
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
     // The executable object_random regression requires both bit values

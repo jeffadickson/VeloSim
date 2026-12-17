@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-384 | Force/release soundness, MinTypMax and procedural drop removal
+
+Frontend `b0b3e2f6b28dfc8b19fc31625230370e108362f6` (`pin500`, `Vfe.dll` SHA-256 `22a5b6bb652cc7c17e9d8df02485ef224bceb1d90c1b1a3e80731c74516b5824`) and native `build447` (`velosim_csharp_uhdm` SHA-256 `f97a844b677a425824454264ab8601a59956e2cd3f871df0d215c71d18eb90b7`, Clang 19.1.1 Release). Full 306-probe `compiler_csharp_packed` CTest passed 1/1 in 1437.40 s (`ct447.log` SHA-256 `448965149910ed8c4b754269e098b63e7a014d3bf70fb73c8a4b9c309b42d250`), plus 56/56 fast CTests, ASan/UBSan (`FORCERELEASE_OK`), and 76.02% generated `Vt.h` line coverage. Focused Verilator v5.050 campaign `cs500force` achieved 7 genuine simulation gains (`t_clocked_release_combo`, `t_force_cond`, `t_force_multi`, `t_force_release_var`, `t_force_subnet`, `t_force_subvar`, `t_param_mintypmax`, 54/56 reachability guards hit), closed false positive `t_force_struct_partial` (`live force requires`), and made `t_event_control_{assign,double_excessive,double_lost}` fail honestly (`VFE_UNSUPPORTED_EVENT_TRIGGER`). See `verification/m10/csharp-force-release.json`. Proceed directly into Priority A (`QUAL-385`, Interval 224) named scopes, fork lifetimes and synchronous `disable`.
+
 ## QUAL-383 | Inventory U reconciled
 
 Reproduced and reconciled on Ubuntu 24.04 Linux x86_64: VeloSim 878d4125bc23de8a74343bfb20337f14541b6200, frontend 7c8fa269c13551145aac33fded67935dfad4c6d6, .NET SDK 11.0.101 Release (pin499 Vfe.dll SHA-256 84983920ffbfae9616d054d88cb073e81c6518798135b42c5da980d70bf4cee3), build446 reader (d0286561d7863bedd503062faaec302e5115fac3f96d355425f225869784346f) with Clang 19.1.1 `-O3 -fvectorize -fslp-vectorize -march=native`. Full 303-probe `compiler_csharp_packed` CTest passed 1/1 in 1389.03 s (exit 0, ct446.log SHA-256 33933e0b74a77d489cc070cbbf33f4a4ac05f50935e74fba53153c606ef3dc9e).

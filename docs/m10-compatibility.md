@@ -349,3 +349,7 @@ Five simulation gains, zero losses. t_array_query_with, t_inside3 and t_with for
 ## QUAL-383 | Inventory U reconciled
 
 Ubuntu 24.04 Linux x86_64 reproduction of VeloSim 878d4125bc23de8a74343bfb20337f14541b6200 and C# frontend 7c8fa269c13551145aac33fded67935dfad4c6d6 (.NET SDK 11.0.101 Release pin499, build446 Clang 19.1.1 Release). 303-probe compiler_csharp_packed passed 1/1 in 1389.03 s. cs2238u499 reconciled all 2238 original Verilator v5.050 drivers in 2590 s: 1106 accepted including 1059 simulated (+6 vs T, 0 losses), 47 non-simulated, 1131 failed and 1 skip. Rand|constr (158/165 accepted, 154 simulated) and historical 117 (110/117) unchanged. See verification/m10/csharp-inventory-u.json and csharp-inventory-u.tsv.
+
+## QUAL-384 | Force/release soundness, MinTypMax and procedural drop removal
+
+Frontend b0b3e2f6b28dfc8b19fc31625230370e108362f6 (pin500) + build447 Clang 19.1.1 Release: 306-probe compiler_csharp_packed passed 1/1 in 1437.40 s, 56/56 non-paused CTests passed, ASan/UBSan clean on csharp_forcerelease, and 4-state mode confirmed to reject unsupported force statements rather than silently falling back to two-state. Focused cs500force achieved 7 genuine Verilator v5.050 gains (t_clocked_release_combo, t_force_cond, t_force_multi, t_force_release_var, t_force_subnet, t_force_subvar, t_param_mintypmax) and closed the non-delayed dynamic slice force snapshot bug on t_force_struct_partial. See verification/m10/csharp-force-release.json.
