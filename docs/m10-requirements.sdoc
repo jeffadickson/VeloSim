@@ -3717,3 +3717,11 @@ TITLE: Mixed declaration axes in procedural foreach
 STATEMENT: >>>
 Run csharp_mixedforeach through the C# two-state consumer and check counts, order, empty and sparse lists, and a partial packed prefix. Retain existing associative and dynamic traversal probes. See VFE-M10-INTERVAL-188.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-349
+STATUS: Draft
+TITLE: Validate C# packed probe registration
+STATEMENT: >>>
+The packed qualification runner shall validate source inventory before simulation. Reject missing, duplicate and unregistered probes even in focused mode. Explicitly distinguish a strict subset run from the default complete CTest selection. Exclude only the separate Icarus power reference.
+<<<

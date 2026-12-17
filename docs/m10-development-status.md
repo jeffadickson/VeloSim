@@ -1866,3 +1866,7 @@ VeloSim 3f34e0bbbf06bd0aa92c0015dae99749c80d0e28, frontend 0324c68081dad576d1737
 ## QUAL-348 | Mixed declaration axes in procedural foreach
 
 Pin466 passed mixedforeach with omitted and mixed packed/unpacked axes. 13/18 original simulations accepted. Next inspect member dimensions in t_foreach:118 and t_foreach_nested:13. Verify the separate constant evaluator in t_foreach_const:185.
+
+## QUAL-349 | Packed C# probe registry
+
+272 packed sources registered. Full CTest 426 and inventory P running. See m10-compatibility.md for independent frozen inputs.
