@@ -1946,3 +1946,7 @@ PAR11 was the last unresolved direct call in t_foreach_const. Local record stora
 ## QUAL-347 | Reconciled C# inventory P
 
 Failures by first observed phase include 639 unsupported, 65 elaboration, 253 generation, 2 native, 156 simulation, 28 expectations or driver and 12 driver failures. These are symptoms. Confirmed semantic and infrastructure totals remain unclassified. All 165 rand|constr hashes and status vectors matched O, with 158 accepted including 154 simulated. The original 117 have 110 recoveries including 106 simulations and the same seven open per QUAL-239/309.
+
+## QUAL-355 | Class record matrix iteration
+
+An explicit this receiver failed column lookup and treating selected rows as runtime containers generated unresolved size. Reuse static declaration bounds for the unselected suffix. t_foreach_sideeff_uvm needs a separate typed sparse representation, t_foreach_iface still fails generation and t_foreach fails its unrolling contract.

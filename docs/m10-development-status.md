@@ -1894,3 +1894,7 @@ cs471constrecord simulated 6/8 with 158/158 sites observed. Gained t_foreach_con
 ## QUAL-347 | Reconciled C# inventory P
 
 Original Verilator v5.050 two-state run cs2238p464 finished 2026-12-17 10:52:32 UTC. All 2,238 IDs and driver hashes matched O. First run 1,082 driver acceptances (1,035 simulations, 47 without simulation), 1,155 failures and one skip t_array_pattern_enum. Gained 9 simulations with zero losses. No retries, forced exits or phase timeouts observed. No independent semantic qualification credit assigned. Flakiness unmeasured.
+
+## QUAL-355 | Class record matrix iteration
+
+cs472classmatrix simulated 17/20 with 247/249 identified sites observed. t_foreach_nested and t_foreach_const gained against cs468foreachflow. Two additional class controls passed. The two missed sites remain in t_constraint_assoc_arr_basic.

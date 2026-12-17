@@ -1773,3 +1773,7 @@ Buffer displays for a direct parameter evaluation. Expose completed events throu
 ## QUAL-354 | Constant nested packed record iteration
 
 Bind the element typespec and array axes in the constant call scope. Fill a temporary declared-order image and commit it on success. The procedural and constant paths consult the same packed field axes and retain local selector identity.
+
+## QUAL-355 | Class record matrix iteration
+
+Recognize nonrandom matrix layouts separately from randomized column aliases. Resolve explicit this from class scope. Preserve the original strides and drop already selected dimensions only for loop bounds.

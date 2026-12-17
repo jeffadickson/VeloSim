@@ -3765,3 +3765,11 @@ TITLE: Constant record patterns and selected member iteration
 STATEMENT: >>>
 Verify order-sensitive checksums of constant packed member reads in csharp_constrecord.sv and run the original t_foreach_const driver without changing the source or checks. See VFE-M10-INTERVAL-194.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-355
+STATUS: Draft
+TITLE: Fixed class record matrices and explicit receivers
+STATEMENT: >>>
+Verify nested foreach writes with ordinary for-loop reads of a nonsquare class matrix, including a local hiding the record name. Run the original t_foreach_nested driver. See VFE-M10-INTERVAL-195.
+<<<

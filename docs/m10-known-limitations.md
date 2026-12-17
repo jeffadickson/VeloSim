@@ -1378,3 +1378,7 @@ Single signed 32-bit elaboration display only, checked through the CLI. No gener
 ## QUAL-354 | Constant nested packed record iteration
 
 This covers whole-array constant assignment to nested records and outer packed lane patterns. It does not establish arbitrary named or replicated record patterns, dynamic member indexing or four-state constant evaluation.
+
+## QUAL-355 | Class record matrix iteration
+
+Nonrandom class instance records of fixed int matrices only. Static fields, aggregate copies, randomization and side-effecting row selectors remain outside this result.
