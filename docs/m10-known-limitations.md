@@ -1098,3 +1098,7 @@ Only unbounded homogeneous string record queues with positional construction and
 ## QUAL-280 | Packed keys and function calls
 
 The packed lane subset covers bit and logic with explicit ranges up to 4096 bits. Type-keyed patterns, side effects in defaults and arbitrary unpacked call layouts are unqualified. A delay inside repeat remains unsupported. Keep the three cs382packed failures and all seven QUAL-239 contracts open.
+
+## QUAL-281 | Portless array constant functions
+
+No general non-ANSI argument binding, implicit function lifetime inference or comparison of arbitrary array types. No new evidence for other ports or four-state simulation. Active full runs must finish and reconcile separately.

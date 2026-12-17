@@ -1,5 +1,13 @@
 # Continue M10
 
+## QUAL-281 | Portless array constant functions
+
+Use C# 89e2f30392c5107b0a0c58b4e8136b3896928aee and VeloSim commit introducing verification/m10/csharp-static-rows.json. Reader c51f957b3172386f0ea413471e0dae6840562fa5. No other frontend campaigns. Defer parity to [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). Verify branch, Git status and live jobs before work. Use pinned384 and state453 or newer.
+
+* Inventory G cs2238g382 PID 1230024 uses QUAL-280, pinned382. See below. Verify ../inputs.sha256 from its test_regress and reconcile.log, complete.utc, summary and stderr. Compare against F using python3 -B velosim_compare.py ../../cs2238f377 ../../cs2238g382. F has exit and summary but no complete.utc. Its independent reconciliation is documented under Inventory F. Do not add t_param_array3 to G.
+* Full compiler_csharp_packed CTest PID 1246284 started 00:12:17 UTC in build383 with pinned383. Check ct383.log, .exit, .done, pinned383/ct383.err and verify inputs.sha256 cli.sha256 ct383.sha256 from build383.
+* Next trace array parameter overrides through instance binding and specialization. Use t_param_array2 and t_param_array8 with passing t_param_array and t_param_array4 controls. Check declaration order and runtime indexing, then t_param_array7. Keep the seven original QUAL-239 contracts open and preserve the t_queue_slice discrepancy.
+
 ## QUAL-280 | Packed keys and function calls
 
 Frozen inventory F is in d32cb0c. Inventory G cs2238g382 started 00:06:29 UTC on 17 December with frontend 4245e6316f105bc8f69315ed4fb49e491f3d8c5b and VeloSim reader c51f957b3172386f0ea413471e0dae6840562fa5 (pinned382/build380). Check PID 1230024, stderr, manifests, reconciliation and comparison with F before recording changes. QUAL-278 full packed CTest passed. Next investigate no-port array constant functions and comparison in t_param_array3. Use state452 and pinned383 or newer. C# only, two-state evidence, issue 58 for parity.

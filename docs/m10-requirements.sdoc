@@ -3173,3 +3173,11 @@ TITLE: Declared packed pattern lanes and keyed array calls
 STATEMENT: >>>
 Exercise procedural packed inputs and function results with explicit keys, verify NBA timing and require exactly two calls when constructing a pair from two calls. Trace tests/native/csharp_packedfields.sv and csharp_packedclock.sv to verification/m10/csharp-packed-fields.json. See VFE-M10-INTERVAL-120.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-281
+STATUS: Draft
+TITLE: Portless constant functions returning fixed int arrays
+STATEMENT: >>>
+Verify two invocations of an explicit static function with a descending int array result. Check equality against opposite-direction arrays and inequality when one element differs. Trace tests/native/csharp_staticrows.sv to verification/m10/csharp-static-rows.json. See VFE-M10-INTERVAL-121.
+<<<

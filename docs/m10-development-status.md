@@ -1523,3 +1523,7 @@ The original v5.050 gate accepted 845 of 2,238 drivers on the first run in 3,152
 ## QUAL-280 | Packed keys and function calls
 
 Two more focused acceptances in cs382packed. No updated full number until inventory G completes. Frozen F remains 845/2238, including 800 with simulation.
+
+## QUAL-281 | Portless array constant functions
+
+cs383static accepted 10/14. t_param_array3 recovered in this selection. The frozen full result remains 845/2238 accepted including 800 simulated. Inventory G and full packed CTest are running on separate revisions.

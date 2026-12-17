@@ -1594,3 +1594,7 @@ String field lookup lost record and instance identity in t_queue_arg. Counting c
 ## QUAL-280 | Packed keys and function calls
 
 Numeric keys collapsed to the last value, and unsized elements took 32 bits per item. Recovered t_array_pattern_packed and t_array_pattern_side_effect in cs382packed using destination typing. Additional coverage requires a clocked probe because initial $finish prevents traversal of 14 sites.
+
+## QUAL-281 | Portless array constant functions
+
+Recovered t_param_array3 after separating body ports from zero arguments and supporting comparison of two int array constants. Of the four open cs383static failures, t_param_array2 and t_param_array7 use whole parameter overrides. The latter also requires strings, structs, wide leaves and runtime indices. t_param_array8 requires hierarchical parameter access and a positional override. t_param_array5 uses a logic array typedef return at elaboration and runtime.

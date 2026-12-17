@@ -1497,3 +1497,7 @@ Use nominal typespec identity and validate every member at the packed reader bou
 ## QUAL-280 | Packed keys and function calls
 
 Bind the packed declaration before generic concat lowering. Expand numeric keys in declared left-to-right order, casting each expression to one lane's width. Keep fixed unpacked calls as individual operands for the reader's existing staged copy.
+
+## QUAL-281 | Portless array constant functions
+
+Absence of an ANSI port list requires inspecting the function body for ports. Check the argument count before evaluating any calls. Maintain one result-written bitmap per invocation. Compare fixed, one-dimensional constant int arrays in declaration order, using element type metadata and matching signedness.
