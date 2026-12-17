@@ -1857,3 +1857,7 @@ Compute the absolute slice from nested relative ranges. Preserve wide iterator s
 ## QUAL-379 | Typed associative results at automatic declarations
 
 Attach the associative array typespec to a scalar return variable, match element and key domains independently and preserve the declaration call into the block. Inherit default lifetime across loop scopes.
+
+## QUAL-380 | Array result shape on loop entry
+
+Preserve the element variable kind, fixed bounds and sequence kind through ArrayTypespec. Separate table constant construction from automatic declaration calls.

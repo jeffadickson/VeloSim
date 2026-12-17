@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-380 | Array result shape on loop entry
+
+Frontend 7b98a34cc523f4867adfd7fd535b0939fae9e639 and VeloSim commit introducing verification/m10/csharp-array-init-call.json. Five focused simulations accepted. The independent automatic string and fixed-array reproducer now passes. Scalar loop lifetime remains the first stop in t_func_automatic_clear. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-379 | Typed associative results at automatic declarations
 
 Frontend 4b5bdec1ae0658b24912cb8d0549e5a7484ba2f4 and VeloSim commit introducing verification/m10/csharp-map-init-call.json. Nine focused simulations accepted. The t_func_automatic_clear map diagnostics are gone. A separate block-entry lifetime error stops the driver at line 101. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

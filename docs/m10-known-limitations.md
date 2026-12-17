@@ -1462,3 +1462,7 @@ Scalar leaves through 64 bits, packed paths through 32 components and matching r
 ## QUAL-379 | Typed associative results at automatic declarations
 
 Requires a matching recognized scalar value and key type or wildcard and a populated function signature. No broad static initialization or class method return guarantee.
+
+## QUAL-380 | Array result shape on loop entry
+
+No broad fixed-array assignment expansion. Pure table constructors keep their existing checks. Initializers require a matching resolved module function and supported one-dimensional type.

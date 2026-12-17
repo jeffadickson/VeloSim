@@ -3965,3 +3965,11 @@ TITLE: Typed associative results at automatic declarations
 STATEMENT: >>>
 Evaluate a matching associative return initializer once per automatic block activation and replace the destination map by value. Trace cpp_codegen.cpp emit_map_value and note_container_return to csharp_mapinitcall.sv and verification/m10/csharp-map-init-call.json. See VFE-M10-INTERVAL-219.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-380
+STATUS: Draft
+TITLE: Array result shape on loop entry
+STATEMENT: >>>
+Invoke a compatible array result exactly once per automatic block entry preserving dynamic length and fixed element order. Trace cpp_codegen.cpp emit_array_call to csharp_arrayinitcall.sv and verification/m10/csharp-array-init-call.json. See VFE-M10-INTERVAL-220.
+<<<

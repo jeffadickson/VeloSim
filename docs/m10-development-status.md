@@ -2006,3 +2006,7 @@ All six focused simulations accepted. The three projection changes together reco
 ## QUAL-379 | Typed associative results at automatic declarations
 
 Nine focused simulations accepted. The t_func_automatic_clear map diagnostics are gone. A separate block-entry lifetime error stops the driver at line 101.
+
+## QUAL-380 | Array result shape on loop entry
+
+Five focused simulations accepted. The independent automatic string and fixed-array reproducer now passes. Scalar loop lifetime remains the first stop in t_func_automatic_clear.

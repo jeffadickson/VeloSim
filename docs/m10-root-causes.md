@@ -2046,3 +2046,7 @@ A 96-bit packed record locator needs both the original element width and the enc
 ## QUAL-379 | Typed associative results at automatic declarations
 
 The signature lost the map domain, the scalar folder could replace a call with a scalar and the loop scope dropped automatic lifetime. Inspecting generated C++ also exposed scalar declaration calls hoisted before the loop.
+
+## QUAL-380 | Array result shape on loop entry
+
+Omitted dynamic and fixed initializers left model defaults in place. Carry the dimension on the function return and the call on the automatic declaration.
