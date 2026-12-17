@@ -18,6 +18,16 @@ def diagnostic(log):
     lines = log.splitlines()
     if not lines:
         return "empty log"
+    # The packed reader prints graph counts before lowering. For this
+    # stream, a later error: line may be cascading. Preserve the first
+    # diagnostic, including operand kind, method, and numeric VPI codes.
+    if re.fullmatch(r"classes=\d+ calls=\d+ tasks=\d+", lines[0]):
+        message = next((line.strip() for line in lines[1:] if line.strip()), "")
+        if not message:
+            return "missing generation diagnostic"
+        message = re.sub(r"^VSIM_UNSUPPORTED .+?:\d+:\d+ ", "", message)
+        message = re.sub(r" at line \d+$", "", message)
+        return re.sub(r"'[^']+'", "<name>", message)
     msg = next((x for x in lines if "error:" in x), lines[0])
     msg = re.sub(r"^.*?:\d+:\d+: error: ", "parser: ", msg)
     msg = re.sub(r"^codegen error: VSIM_UNSUPPORTED .*?:\d+:\d+:? ", "unsupported: ", msg)

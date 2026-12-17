@@ -1,0 +1,698 @@
+{
+  "ledger": "7028ed3be0d8af9497f3bb91a025aec82e55a0865b5d9047aeab5073d6d02109",
+  "selected": 2238,
+  "groups": [
+    {
+      "message": "unsupported hierarchical reference <name>",
+      "count": 30,
+      "drivers": [
+        "t_clocking_concat",
+        "t_clocking_event_sense",
+        "t_clocking_inout",
+        "t_gen_intdot2",
+        "t_iface_nested_width2",
+        "t_iface_param_type_derived_range",
+        "t_inst_array_inl0",
+        "t_inst_array_inl1",
+        "t_interface_array_nocolon",
+        "t_interface_modport_expr",
+        "t_interface_modport_expr_hier",
+        "t_interface_modport_expr_hier_noinl",
+        "t_interface_modport_expr_nested",
+        "t_interface_modport_expr_nested_noinl",
+        "t_interface_modport_expr_noinl",
+        "t_interface_parameter_access",
+        "t_mod_interface_clocking",
+        "t_package_dot",
+        "t_param_mem_attr",
+        "t_struct_unpacked",
+        "t_tri_root_ref",
+        "t_var_dotted1_inl0",
+        "t_var_dotted1_inl1",
+        "t_var_dotted1_inl2",
+        "t_var_dotted2_inl0",
+        "t_var_dotted2_inl1",
+        "t_var_init_static_automatic",
+        "t_virtual_interface_method_sched",
+        "t_virtual_interface_param",
+        "t_virtual_interface_param_bind"
+      ]
+    },
+    {
+      "message": "unresolved reference <name>",
+      "count": 25,
+      "drivers": [
+        "t_assigndly_deep_ref",
+        "t_assigndly_deep_ref_array",
+        "t_bind",
+        "t_class_trigger_null",
+        "t_disable_task_join",
+        "t_gen_genblk",
+        "t_initialstatic_circ",
+        "t_interface_func_no_paren",
+        "t_interface_virtual_func_module_call",
+        "t_interface_virtual_func_runtime_instance",
+        "t_interface_virtual_opt",
+        "t_interface_virtual_sub_iface",
+        "t_interface_virtual_sub_iface_method",
+        "t_package_using_dollar_unit",
+        "t_param_func2",
+        "t_process",
+        "t_process_finished",
+        "t_process_propagation",
+        "t_scheduling_7",
+        "t_static_function_in_class_noparen",
+        "t_static_init_pkg_order",
+        "t_tri_pull_implicit",
+        "t_virtual_interface_delayed",
+        "t_virtual_interface_member_trigger",
+        "t_virtual_interface_only_with_assignw"
+      ]
+    },
+    {
+      "message": "FORK_FRAME: nested fork requires a deferred single randcase with model-owned operands",
+      "count": 21,
+      "drivers": [
+        "t_disable_fork1",
+        "t_disable_outside4",
+        "t_finish_stops_nonfinal",
+        "t_fork_dynscope",
+        "t_fork_dynscope_out",
+        "t_fork_join_none_any_nested",
+        "t_fork_join_none_class_cap",
+        "t_fork_join_none_virtual",
+        "t_fork_join_none_wait_ev",
+        "t_fork_jumpblock",
+        "t_fork_output_arg",
+        "t_fork_write_after_timing",
+        "t_jumps_uninit_destructor_call",
+        "t_process_fork",
+        "t_timing_fork_join",
+        "t_timing_fork_many",
+        "t_timing_fork_rec_method",
+        "t_timing_func_join",
+        "t_timing_localevent",
+        "t_timing_zerodly",
+        "t_vlprocess_missing"
+      ]
+    },
+    {
+      "message": "unresolved function call <name>",
+      "count": 15,
+      "drivers": [
+        "t_assert_cover_off",
+        "t_class_class",
+        "t_class_extends_dot",
+        "t_class_param_typedef8",
+        "t_class_type_param_upcast_chain",
+        "t_fork_join_none_capture",
+        "t_fork_join_none_nested_triggered",
+        "t_func_gen",
+        "t_func_ref_arg",
+        "t_lint_infinite",
+        "t_mailbox_concurrent",
+        "t_package",
+        "t_process_always",
+        "t_semaphore_concurrent",
+        "t_timescale_nobackwards"
+      ]
+    },
+    {
+      "message": "fork child requires straight-line statements and constant delays",
+      "count": 13,
+      "drivers": [
+        "t_disable_fork2",
+        "t_disable_fork3",
+        "t_event_control_double_excessive",
+        "t_event_dynamic_wait",
+        "t_fork_join_none_inactive",
+        "t_fork_join_none_waiters",
+        "t_fork_none_var",
+        "t_mailbox_class",
+        "t_semaphore_class",
+        "t_semaphore_class_nested",
+        "t_semaphore_fifo_block",
+        "t_static_task_args",
+        "t_timing_dlyassign"
+      ]
+    },
+    {
+      "message": "unresolved assignment target <name>",
+      "count": 13,
+      "drivers": [
+        "t_array_mda",
+        "t_array_packed_endian",
+        "t_assign_expr",
+        "t_class_package",
+        "t_clocking_sampled_unpacked",
+        "t_concat_impure",
+        "t_event_control_assign",
+        "t_param_passed_to_port",
+        "t_stream_crc_example",
+        "t_struct_pat",
+        "t_timing_dynscope",
+        "t_unpacked_str_pair",
+        "t_var_in_fork"
+      ]
+    },
+    {
+      "message": "initial wait requires one direct scalar edge",
+      "count": 12,
+      "drivers": [
+        "t_clocking_iff_class",
+        "t_clocking_input_0_delay",
+        "t_clocking_input_default",
+        "t_clocking_react",
+        "t_clocking_virtual",
+        "t_delay_1step",
+        "t_event_array_fire",
+        "t_interface_virtual_func_wait",
+        "t_interface_virtual_if",
+        "t_timing_off",
+        "t_virtual_interface_nba_assign",
+        "t_wait_iface_vif"
+      ]
+    },
+    {
+      "message": "member access <name> on a non-struct/union type",
+      "count": 12,
+      "drivers": [
+        "t_class_enum",
+        "t_enum_name3",
+        "t_enum_param_class2",
+        "t_event",
+        "t_interface_array_class_new",
+        "t_interface_virtual_modport_sel",
+        "t_interface_virtual_param",
+        "t_interface_virtual_sched_nba",
+        "t_interface_virtual_unused2",
+        "t_queue_empty_pin",
+        "t_string_type_methods",
+        "t_sv_bus_mux_demux"
+      ]
+    },
+    {
+      "message": "unsupported statement named_fork",
+      "count": 9,
+      "drivers": [
+        "t_disable",
+        "t_disable_empty_outside",
+        "t_disable_inside",
+        "t_disable_outside",
+        "t_disable_outside2",
+        "t_disable_outside3",
+        "t_disable_task_simple",
+        "t_fork_label_timing",
+        "t_unroll_automatic_task_fork"
+      ]
+    },
+    {
+      "message": "VSIM_INVALID_INPUT_GRAPH expected one elaborated design with one top and no errors",
+      "count": 8,
+      "drivers": [
+        "t_class_reference_name_colision",
+        "t_exit",
+        "t_multitop_xref",
+        "t_program",
+        "t_timescale_udp",
+        "t_timing_finish",
+        "t_typedef",
+        "t_udp_binary"
+      ]
+    },
+    {
+      "message": "event_control requires a direct scalar initial-process suspension",
+      "count": 8,
+      "drivers": [
+        "t_array_event",
+        "t_event_control_double_lost",
+        "t_scheduling_beforeTrig_life_opt",
+        "t_struct_initial_assign",
+        "t_timing_nba_2",
+        "t_timing_sched",
+        "t_timing_sched_nba",
+        "t_unpacked_wide_unknown"
+      ]
+    },
+    {
+      "message": "unsupported SVA clocking event (need @(posedge/negedge sig))",
+      "count": 8,
+      "drivers": [
+        "t_assert_iff_clk",
+        "t_assert_pre",
+        "t_assert_procedural",
+        "t_assert_procedural_gated",
+        "t_assert_property_stop_bad",
+        "t_property_local_var_delay",
+        "t_property_untyped",
+        "t_sequence_local_var"
+      ]
+    },
+    {
+      "message": "unsupported statement forever_stmt",
+      "count": 8,
+      "drivers": [
+        "t_enum_type_pins",
+        "t_fork_finish",
+        "t_fork_repeat_reset",
+        "t_interface_virtual_timing",
+        "t_sys_monitor_dotted",
+        "t_time_param",
+        "t_timing_pong",
+        "t_virtual_interface_unused_task_trigger"
+      ]
+    },
+    {
+      "message": "unresolved select base <name>",
+      "count": 7,
+      "drivers": [
+        "t_bitsel_enum",
+        "t_inst_port_array",
+        "t_interface_array4",
+        "t_interface_dearray",
+        "t_slice_cmp",
+        "t_stream_dynamic",
+        "t_stream_integer_type"
+      ]
+    },
+    {
+      "message": "unresolved select base <name> in assignment target",
+      "count": 7,
+      "drivers": [
+        "t_concat_unpack",
+        "t_mem_slice",
+        "t_stream_unpack",
+        "t_stream_unpack_wider",
+        "t_stream_unpacked_struct",
+        "t_unpacked_slice",
+        "t_unpacked_slice_range"
+      ]
+    },
+    {
+      "message": "top-level port <name> has no resolvable signal (unpacked/aggregate ports are not supported)",
+      "count": 6,
+      "drivers": [
+        "t_array_sel_wide",
+        "t_foreach_iface",
+        "t_func_unit",
+        "t_mem_cond",
+        "t_var_pins_array_assign",
+        "t_var_top_struct"
+      ]
+    },
+    {
+      "message": "periodic process requires positive literal delay and blocking scalar self-inversion",
+      "count": 4,
+      "drivers": [
+        "t_clocking_timing1",
+        "t_disable_task_by_name",
+        "t_timing_finish2",
+        "t_timing_nba_1"
+      ]
+    },
+    {
+      "message": "unresolved method push_back",
+      "count": 3,
+      "drivers": [
+        "t_func_complex",
+        "t_func_complex_noinl",
+        "t_queue_struct"
+      ]
+    },
+    {
+      "message": "unresolved method size",
+      "count": 3,
+      "drivers": [
+        "t_cast_string",
+        "t_foreach_nested",
+        "t_foreach_sideeff_uvm"
+      ]
+    },
+    {
+      "message": "INSIDE_SEQUENCE: expected equal-width integral scalar and sequence",
+      "count": 2,
+      "drivers": [
+        "t_inside_dyn",
+        "t_inside_queue_elem"
+      ]
+    },
+    {
+      "message": "fixed array pattern length mismatch",
+      "count": 2,
+      "drivers": [
+        "t_slice_init",
+        "t_unpacked_concat"
+      ]
+    },
+    {
+      "message": "mixed edge/level sensitivity list is not supported",
+      "count": 2,
+      "drivers": [
+        "t_clk_latch_edgestyle",
+        "t_interface_virtual_sched_act"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/if/event/always",
+      "count": 2,
+      "drivers": [
+        "t_clocking_out_on_change",
+        "t_timing_always"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/initial",
+      "count": 2,
+      "drivers": [
+        "t_clocking_zero_delay",
+        "t_timing_strobe"
+      ]
+    },
+    {
+      "message": "procedural delay context=while/block/task",
+      "count": 2,
+      "drivers": [
+        "t_func_ref_arg_default",
+        "t_func_ref_arg_default_noinl"
+      ]
+    },
+    {
+      "message": "sampled-value function <name> is only supported inside assertions",
+      "count": 2,
+      "drivers": [
+        "t_past_funcs",
+        "t_past_strobe"
+      ]
+    },
+    {
+      "message": "timed startup with workers, VPI or external-only edge processes",
+      "count": 2,
+      "drivers": [
+        "t_assigndly_dynamic",
+        "t_process_kill"
+      ]
+    },
+    {
+      "message": "unsupported SVA repetition ([->N] / [=N])",
+      "count": 2,
+      "drivers": [
+        "t_assert_goto_rep",
+        "t_assert_nonconsec_rep"
+      ]
+    },
+    {
+      "message": "unsupported expression node property_inst",
+      "count": 2,
+      "drivers": [
+        "t_default_disable_iff_scope",
+        "t_property_case"
+      ]
+    },
+    {
+      "message": "unsupported operator (VpiOpType=50)",
+      "count": 2,
+      "drivers": [
+        "t_math_arith",
+        "t_property_pexpr"
+      ]
+    },
+    {
+      "message": "unsupported operator (VpiOpType=93)",
+      "count": 2,
+      "drivers": [
+        "t_property_until",
+        "t_property_until_implication"
+      ]
+    },
+    {
+      "message": "unsupported port direction on <name> (ref)",
+      "count": 2,
+      "drivers": [
+        "t_var_ref",
+        "t_var_ref_noinline"
+      ]
+    },
+    {
+      "message": "CLASS_HANDLE_ORDER: select an integral member before ordering class handles",
+      "count": 1,
+      "drivers": [
+        "t_constraint_global_cls_arr"
+      ]
+    },
+    {
+      "message": "PROCESS_CONTEXT: expected immediate two-state initial blocks",
+      "count": 1,
+      "drivers": [
+        "t_timing_wait3"
+      ]
+    },
+    {
+      "message": "conditional wait requires a pure predicate and no fork in this process",
+      "count": 1,
+      "drivers": [
+        "t_process_fork_block"
+      ]
+    },
+    {
+      "message": "fork requires join or join_none without local storage",
+      "count": 1,
+      "drivers": [
+        "t_fork_repeat"
+      ]
+    },
+    {
+      "message": "inertial delay requires a positive constant precision interval",
+      "count": 1,
+      "drivers": [
+        "t_risefall_delay"
+      ]
+    },
+    {
+      "message": "initial NBA before first edge wait requires a time-zero commit",
+      "count": 1,
+      "drivers": [
+        "t_initial_dlyass2"
+      ]
+    },
+    {
+      "message": "initial edge wait requires single-thread timing without VPI",
+      "count": 1,
+      "drivers": [
+        "t_struct_initial_assign_public"
+      ]
+    },
+    {
+      "message": "missing or incompatible implementation of Icls::ifunc",
+      "count": 1,
+      "drivers": [
+        "t_implements_typed"
+      ]
+    },
+    {
+      "message": "nested sequence method next",
+      "count": 1,
+      "drivers": [
+        "t_math_shortcircuit_dynsel"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/always",
+      "count": 1,
+      "drivers": [
+        "t_clocking_xref"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/event/always",
+      "count": 1,
+      "drivers": [
+        "t_timing_reentry"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/if/block/event/always",
+      "count": 1,
+      "drivers": [
+        "t_timing_initial_always"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/if/block/initial",
+      "count": 1,
+      "drivers": [
+        "t_timing_long"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/repeat/block/initial",
+      "count": 1,
+      "drivers": [
+        "t_virtual_interface_member_trigger_real"
+      ]
+    },
+    {
+      "message": "procedural delay context=block/task",
+      "count": 1,
+      "drivers": [
+        "t_queue_persistence_inl"
+      ]
+    },
+    {
+      "message": "procedural delay context=if/block/event/always",
+      "count": 1,
+      "drivers": [
+        "t_timing_sched_if"
+      ]
+    },
+    {
+      "message": "procedural delay context=locals/initial",
+      "count": 1,
+      "drivers": [
+        "t_stream_queue"
+      ]
+    },
+    {
+      "message": "sequence composition requires finite nonempty operands within expansion budget",
+      "count": 1,
+      "drivers": [
+        "t_sequence_bool_ops"
+      ]
+    },
+    {
+      "message": "system task $assertcontrol",
+      "count": 1,
+      "drivers": [
+        "t_assert_ctl_type_runtime_bad"
+      ]
+    },
+    {
+      "message": "unresolved $typename operand type",
+      "count": 1,
+      "drivers": [
+        "t_typename"
+      ]
+    },
+    {
+      "message": "unresolved method foo",
+      "count": 1,
+      "drivers": [
+        "t_function_generate"
+      ]
+    },
+    {
+      "message": "unresolved method get",
+      "count": 1,
+      "drivers": [
+        "t_semaphore_fair"
+      ]
+    },
+    {
+      "message": "unresolved method get_inst_coverage",
+      "count": 1,
+      "drivers": [
+        "t_covergroup_coverpoint_method_unsup"
+      ]
+    },
+    {
+      "message": "unresolved method put",
+      "count": 1,
+      "drivers": [
+        "t_semaphore_always"
+      ]
+    },
+    {
+      "message": "unresolved method send",
+      "count": 1,
+      "drivers": [
+        "t_modport_export_task"
+      ]
+    },
+    {
+      "message": "unresolved method set",
+      "count": 1,
+      "drivers": [
+        "t_func_link"
+      ]
+    },
+    {
+      "message": "unresolved qualified static method std::process::self",
+      "count": 1,
+      "drivers": [
+        "t_process_task"
+      ]
+    },
+    {
+      "message": "unsupported $readmemh target",
+      "count": 1,
+      "drivers": [
+        "t_dpi_export_unpack"
+      ]
+    },
+    {
+      "message": "unsupported operator (VpiOpType=77)",
+      "count": 1,
+      "drivers": [
+        "t_property_if_else"
+      ]
+    },
+    {
+      "message": "unsupported operator (VpiOpType=83)",
+      "count": 1,
+      "drivers": [
+        "t_prop_followed_by"
+      ]
+    },
+    {
+      "message": "unsupported operator (VpiOpType=85)",
+      "count": 1,
+      "drivers": [
+        "t_property_accept_reject_on"
+      ]
+    },
+    {
+      "message": "unsupported operator (VpiOpType=89)",
+      "count": 1,
+      "drivers": [
+        "t_assert_property_unsized"
+      ]
+    },
+    {
+      "message": "unsupported or incompatible fixed array comparison",
+      "count": 1,
+      "drivers": [
+        "t_assign_pattern_cmp"
+      ]
+    },
+    {
+      "message": "unsupported system function <name>",
+      "count": 1,
+      "drivers": [
+        "t_assert_future"
+      ]
+    },
+    {
+      "message": "virtual interface input requires an unrestricted nonparameterized definition",
+      "count": 1,
+      "drivers": [
+        "t_interface_array3"
+      ]
+    }
+  ],
+  "requirement": "VSIM-M10-QUAL-312",
+  "campaign": "cs2238j412",
+  "qualified": 0,
+  "priorSummaryHeaders": 265,
+  "coverage": {
+    "module": "velosim_diagnostics.py",
+    "lines": [
+      47,
+      47
+    ],
+    "branches": [
+      18,
+      18
+    ]
+  },
+  "tests": 39,
+  "seed": 496001
+}

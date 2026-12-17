@@ -799,6 +799,24 @@ class DiagnosticTests(unittest.TestCase):
             self.assertEqual(diagnostic(f"codegen error: VSIM_UNSUPPORTED {tag} delay\nerror: later"),
                              "unsupported: delay")
 
+    def test_managed_generation_banner(self):
+        from velosim_diagnostics import diagnostic
+        rng = random.Random(496001)
+        for _ in range(128):
+            count = rng.randrange(1000)
+            prefix = f"classes={count} calls={count+1} tasks={count+2}\r\n"
+            path = rf"C:\work space\hdl\unit{count}.sv:{count}:5"
+            msg = f"VSIM_UNSUPPORTED {path} FORK_FRAME: nested fork"
+            self.assertEqual(diagnostic(prefix + msg + "\nerror: secondary"), "FORK_FRAME: nested fork")
+            self.assertEqual(diagnostic(prefix + f"unsupported hierarchical reference 'u{count}' at line {count}"),
+                             "unsupported hierarchical reference <name>")
+        self.assertEqual(diagnostic(prefix), "missing generation diagnostic")
+        self.assertEqual(diagnostic(prefix + "unsupported operator (VpiOpType=58)"),
+                         "unsupported operator (VpiOpType=58)")
+        self.assertEqual(diagnostic("classes=x calls=0 tasks=0"), "classes=x calls=0 tasks=0")
+        self.assertEqual(diagnostic(prefix + "VSIM_UNSUPPORTED invalid location"),
+                         "VSIM_UNSUPPORTED invalid location")
+
     def test_evidence(self):
         from velosim_diagnostics import group
         with tempfile.TemporaryDirectory() as tmp:

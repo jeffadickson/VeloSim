@@ -3421,3 +3421,11 @@ TITLE: Procedural forever loops with local break
 STATEMENT: >>>
 Execute a synchronous C# ForeverStmt with an explicit local break so continue targets the innermost loop and an outer for still runs its increment. Reject loops whose only break belongs to a nested loop, and reject unsupported suspension in the synchronous path. Exercise csharp_foreverexit and csharp_forevernested. Retain the independent clock scheduling path.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-312
+STATUS: Draft
+TITLE: Generation diagnostics for packed reader logs
+STATEMENT: >>>
+When grouping failed generation logs distinguish packed reader count headers from the first diagnostic. Preserve method and operator distinctions, driver IDs and the evidence ledger. Do not modify contracts or confer simulation credit.
+<<<

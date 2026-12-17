@@ -1748,3 +1748,7 @@ A folded literal lost its declaring enum. Record fields shared a scalar signal a
 ## QUAL-311 | Synchronous forever with a loop-local break
 
 The packed graph already contained ForeverStmt and a correctly nested BreakStmt. The shared consumer lacked a synchronous branch. Timing-dependent loops require a suspendable process.
+
+## QUAL-312 | Group the first packed reader diagnostic
+
+The previous tool grouped 265 of J's 273 generation failures by the reader's class, call and task counts. The corrected tool accounts for all 273 IDs exactly once across 67 groups in csharp-diagnostics-j.json. These are initial diagnostics, not verified causes. The largest groups include 30 hierarchical references, 25 unresolved references, 21 nested fork frames and 15 unresolved functions. Six of the first 30 use modport expressions. Compare simple identity aliases, forwarded interfaces and nested views before attempting general expression ports.

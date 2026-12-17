@@ -1683,3 +1683,7 @@ t_class_static_default_arg and t_queue_empty_pin both passed in a 40-driver samp
 ## QUAL-311 | Synchronous forever with a loop-local break
 
 31/31 of the QUAL-310 group accepted on build407. In the combined sample with 28 additional forever users, 35/59 accepted. Inventory K and full CTest build407 started separately.
+
+## QUAL-312 | Group the first packed reader diagnostic
+
+The previous tool grouped 265 of J's 273 generation failures by the reader's class, call and task counts. The corrected tool accounts for all 273 IDs exactly once across 67 groups in csharp-diagnostics-j.json. These are initial diagnostics, not verified causes. The largest groups include 30 hierarchical references, 25 unresolved references, 21 nested fork frames and 15 unresolved functions. Six of the first 30 use modport expressions. Compare simple identity aliases, forwarded interfaces and nested views before attempting general expression ports.
