@@ -1894,3 +1894,7 @@ Out-of-block methods lost enclosing names or were restricted to void zero-input 
 ## QUAL-340 | External constructor and result specialization
 
 A definition scoped by Box::T must bind in the current specialization. Resolving the implementation signature against the default class produced 32-bit results even for a two-bit specialization in a mutation. Verify the constructor formal and function result separately.
+
+## QUAL-342 | Unsigned class keys and external factories
+
+t_class_extern2 needed distinct signed and unsigned specialization keys and a symbolic owner comparison for externally defined factories. The type argument and unsigned base rejection also blocked typed associative maps.

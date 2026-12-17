@@ -1334,3 +1334,7 @@ Integral inputs with matching syntax only, without defaults or lifetime changes.
 ## QUAL-340 | External constructor and result specialization
 
 Qualified direct type references work for the tested specialization forms. t_class_extern2 requires unsigned defaults and applied return types. No claim for general factories, every type qualifier or cross-port behavior.
+
+## QUAL-342 | Unsigned class keys and external factories
+
+Single positional self-type factory signatures only. Verilator 5.050 disagrees on signed associative key order in wordkey. The upstream wide-key self_check is never invoked by t_constraint_assoc_arr_basic.

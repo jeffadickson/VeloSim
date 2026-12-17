@@ -1729,3 +1729,7 @@ Use the existing syntax printer with trivia disabled to check individual formal 
 ## QUAL-340 | External constructor and result specialization
 
 Keep a reusable set of out-of-block syntax definitions and a separate record of matched prototypes. Each class method owns its resolved signature. Resolve prototype types under the specialized class and elaborate body syntax with its own source manager.
+
+## QUAL-342 | Unsigned class keys and external factories
+
+Use a single canonical word identity for explicit, alias and default type arguments. Preserve the int or integer state domain and sign. Match an external self-application symbolically before binding the class declaration in each concrete specialization.

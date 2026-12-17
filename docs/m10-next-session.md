@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-342 | Unsigned class keys and external factories
+
+Frontend 2cabe558601e8df357a63c641e073a3cf58b7187 and VeloSim commit introducing verification/m10/csharp-word-key-factory.json. Pin460 accepted 28/28 original class and associative simulations, including both t_class_extern2 guards. CTest 424 passed on earlier pin458. Next check compilation-unit imports in t_uvm_static_func1 and qualified actuals in t_class_extends_dot. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-340 | External constructor and result specialization
 
 Frontend fa2b65bae7297b4d9ffe83615fbd4edb94e4628c and VeloSim commit introducing verification/m10/csharp-external-type-specialization.json. Pin458 and reader build422 recovered t_class_extern_typeref, now 15/16 in the external method group. Inventory O started 09:05:15 UTC on pin456. CTest 424 started 09:10:19 on pin458. For exact manifests and commands see m10-compatibility.md under Inventory O. Investigate t_class_extern2 in the original v5.050 suite with a directed static factory returning both self_t and Class#(T). Pin458 rejects int unsigned defaults at lines 7 and 15 and the external signatures at 12 and 19. Inspect RegisterTypeTemplate, DescribeArgument and MatchingExternalSignature. Preserve the existing negative test for int unsigned as an unsupported base argument until independently validated. Distinguish signed and unsigned default specializations. Recheck t_class_extern_typeref, t_class_extern, t_class_uses_this and the class group. Never count the isolated successes toward O. The seven historical cases are still open in N. See QUAL-239 and QUAL-309. Keep the uncast arithmetic check, the invalid handle comparison, the duplicate production, and four diagnostic contracts visible. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
