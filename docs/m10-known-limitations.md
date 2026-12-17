@@ -1322,3 +1322,7 @@ Class-method join_none remains unsupported by build420. t_class_class_extends do
 ## QUAL-337 | Detached class input handles
 
 Immediate startup only. No mixed direct forks, delayed children, captures of mutable activation state or nested child creation. Nested enqueue without an active parent is a runtime error. t_class_class_extends by itself tests construction only. Neither unobserved stop site earns semantic credit.
+
+## QUAL-338 | Inherited nested types and local enums
+
+Early module type binding applies to classes containing only data and typedefs without inheritance or parameters. Verilator 5.050 rejects the direct multiple-scope declaration in the probe. The alias-equivalent variant was checked separately.

@@ -1826,3 +1826,7 @@ Frontend pin452, reader build422. t_class_class_extends now executes successfull
 ## QUAL-332 | Inventory N results
 
 All 2238 original driver IDs and hashes matched M. N accepted 1063 including 1017 simulated, 46 without simulation, 1174 failed and one skipped. Twenty more accepted simulations, none lost. No retries. Verification of every accepted result remains open.
+
+## QUAL-338 | Inherited nested types and local enums
+
+Pin455 with reader build422 passed the 18-driver class group including t_class2 and t_class_compare. All 162 identified stop sites observed. These results postdate N.

@@ -1882,3 +1882,7 @@ A detached child could outlive its enclosing method. Accept only a complete meth
 ## QUAL-332 | Inventory N results
 
 The 28 changed phase outcomes include 20 additional simulations, one new compile-only acceptance, one lost compile-only acceptance, four changes from elaboration to generation failure, and two earlier failures in conditional slices. Inspect the first_signal and M_kind fields of csharp-inventory-n.tsv. First diagnostic counts are triage data.
+
+## QUAL-338 | Inherited nested types and local enums
+
+The intermediate and final :: selectors ignored inherited types. Module data could demand an enum before its declaring local class was populated. A missing intermediate name could result in one-bit storage. All three cases now have permanent tests.

@@ -3629,3 +3629,11 @@ TITLE: Detached class input handles
 STATEMENT: >>>
 For the immediate single-thread two-state C# model, defer supported terminal join_none method calls through by-value class inputs until a direct wait fork or parent termination. Evaluate guards and dispatch on the retained handle at child execution. Isolate child random streams and process identity. Reject unsupported mixed, delayed, or escaping frames explicitly. Verify methodfork, methodexit and badmethodfork, including guard mutation and an actual virtual call.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-338
+STATUS: Draft
+TITLE: Inherited class type lookup
+STATEMENT: >>>
+Exercise packed declaration identity and width on an inherited nested class and a module-local enum. Verify handle aliasing and reject missing intermediate types. See VFE-M10-INTERVAL-178.
+<<<

@@ -1717,3 +1717,7 @@ Share the declaration and body passes for compilation units, packages and module
 ## QUAL-337 | Detached class input handles
 
 Create a child list local to each immediate initial only when the design needs method forks. Each child holds its own copied handle and seed. Evaluate an optional field comparison at release. Restore the parent RNG and process using scoped guards. Destroy pending captures on termination.
+
+## QUAL-338 | Inherited nested types and local enums
+
+Look up qualified types through the declared base links and stop at a nearer non-type. Never borrow a lexical parent's symbols. Populate early data-only class bodies once and reuse the existing class environment in the normal pass.
