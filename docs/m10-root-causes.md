@@ -1740,3 +1740,7 @@ Chained methods and selected fields had no enum signal to look up. Resolve the a
 ## QUAL-309 | Queue and dynamic input defaults
 
 The frontend had discarded unpacked formal dimensions and the static call path emitted 0ULL. Preserve an ArrayTypespec and share typed input binding across calls. 33/40 accepted, two gains from J.
+
+## QUAL-310 | Nominal literals and aggregate enum presentation
+
+A folded literal lost its declaring enum. Record fields shared a scalar signal and handles used numeric conversion. Preserve the label or a complete assignment pattern alongside numeric formatting.

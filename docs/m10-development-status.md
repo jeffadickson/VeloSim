@@ -1675,3 +1675,7 @@ t_enum_name3 passed and t_enum_type_methods reached the enum literal formatting 
 ## QUAL-309 | Queue and dynamic input defaults
 
 t_class_static_default_arg and t_queue_empty_pin both passed in a 40-driver sample. Direct seven-source recheck shows all three syntactically valid unsupported diagnostic probes now compile, still zero new driver acceptances for that set.
+
+## QUAL-310 | Nominal literals and aggregate enum presentation
+
+30/31 enum, class and associative drivers passed. Both formatting failures now pass and t_enum_type_pins remains blocked on forever_stmt.

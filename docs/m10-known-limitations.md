@@ -1218,3 +1218,7 @@ Runtime typed paths tested only in two-state mode up to 64 bits, on simple enum 
 ## QUAL-309 | Queue and dynamic input defaults
 
 Integral one-dimensional inputs only. Class array covariance, bounded or nested formals and defaults needing declaration-time name resolution remain unsupported. t_queue_class missed two recognized guards.
+
+## QUAL-310 | Nominal literals and aggregate enum presentation
+
+Formatting covered directly bound literals up to 64 bits, flattened unpacked enum-only structs through 64 bits and plain enum-only class objects, including a 96-bit field. Mixed layouts, inheritance and four-state values need separate work.

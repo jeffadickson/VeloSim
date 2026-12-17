@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-310 | Nominal literals and aggregate enum presentation
+
+Frontend cda6503fe53dbd696a4016801b027abd0d36f774 and VeloSim commit introducing verification/m10/csharp-enum-patterns.json. 30/31 enum, class and associative drivers passed. Both formatting failures now pass and t_enum_type_pins remains blocked on forever_stmt. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-309 | Queue and dynamic input defaults
 
 Frontend 676eb8081c6c40762de0e967e563121698ce86d2 and VeloSim commit introducing verification/m10/csharp-sequence-formals.json. t_class_static_default_arg and t_queue_empty_pin both passed in a 40-driver sample. Direct seven-source recheck shows all three syntactically valid unsupported diagnostic probes now compile, still zero new driver acceptances for that set. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

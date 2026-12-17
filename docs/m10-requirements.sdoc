@@ -3405,3 +3405,11 @@ TITLE: Integral sequence input formals and defaults
 STATEMENT: >>>
 Use the C# formal to pass a fresh sequence value for each input, with a declared default only when omitted. Reject a missing required input. Verify csharp_queueinput and csharp_missingqueue through the packed reader. See VFE-M10-INTERVAL-149.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-310
+STATUS: Draft
+TITLE: Enum labels and assignment patterns
+STATEMENT: >>>
+In two-state compatibility mode render the declared label for enum literals under %p and %s and retain numeric conversions. Format complete enum-only records and plain enum-only class objects in declaration order. Verify csharp_enumpattern and the original enum drivers. See VFE-M10-INTERVAL-150.
+<<<

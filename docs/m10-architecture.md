@@ -1613,3 +1613,7 @@ C# emits a typed PartSelect or method result as Prefix. The shared generator rea
 ## QUAL-309 | Queue and dynamic input defaults
 
 ANSI and body ports use the same BindFormalType. Preserve singleton braces via QueueValues. Native sequence_argument shares sequence assignment staging and copies compatible actuals by value, including across queue and dynamic storage.
+
+## QUAL-310 | Nominal literals and aggregate enum presentation
+
+Preserve the literal Typespec through the packed graph. Use typed FmtArg metadata for enum labels and object snapshots while retaining ordinary numeric conversions. Inspect the class field declaration directly.

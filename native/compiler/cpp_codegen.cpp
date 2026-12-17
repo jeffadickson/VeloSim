@@ -314,6 +314,9 @@ Node* unwrap_ts(Node* ts) {
 
 bool ts_signed(const Node* n) {
     Node* ts = unwrap_ts(ref1(n, "Typespec"));
+    // A literal's nominal type refers to its underlying signedness.
+    if (ts && ts->object_type()==OT::EnumTypespec && n->object_type()==OT::Constant)
+        ts=unwrap_ts(ref1(ts,"Base_typespec"));
     return ts && ts->get_field_bool("VpiSigned");
 }
 
@@ -4755,6 +4758,68 @@ protected:
         return "std::string(\"" + name + suffix + "\")";
     }
 
+    // A format argument can carry both its ordinary numeric value and an
+    // assignment pattern. Use the declared enum and keep the numeric view
+    // intact for %d, %x, etc. No reverse lookup across unrelated types.
+    std::string enum_literal_format(Node* value) {
+        auto* type=unwrap_ts(ref1(value,"Typespec"));
+        if (!type || type->object_type()!=OT::EnumTypespec) return {};
+        auto bits=parse_const(value);
+        if (!bits.ok || bits.w>64) return {};
+        for (auto* item:lst(type,"Enum_consts")) {
+            auto entry=parse_const(item);
+            if (!entry.ok || entry.w!=bits.w || entry.v()!=bits.v()) continue;
+            return "[&]{ auto _arg=vsim_rt::FmtArg::u64("+lit(bits.v())+", "+std::to_string(bits.w)+
+                (bits.sgn ? ", true" : ", false")+"); _arg.enum_name=\""+cstr(item->name())+"\"; return _arg; }()";
+        }
+        return {};
+    }
+
+    // Flattened records occupy one signal. Walk in declaration order, taking
+    // the most significant member first. Only format a fully known layout.
+    std::string enum_record_format(Sig* sig) {
+        if (!sig || sig->w>64 || !sig->node) return {};
+        auto* type=unwrap_ts(ref1(sig->node,"Typespec"));
+        if (!type || type->object_type()!=OT::StructTypespec || type->get_field_bool("VpiPacked")) return {};
+        auto bits=sig->w;
+        std::string fields;
+        for (auto* member:lst(type,"Members")) {
+            auto* field=unwrap_ts(ref1(member,"Typespec"));
+            if (!field || field->object_type()!=OT::EnumTypespec) return {};
+            auto width=ts_width(field);
+            if (width<1 || width>bits) return {};
+            bits-=static_cast<uint32_t>(width);
+            fields+="_arg.r+=\""+std::string(fields.empty() ? "" : ", ")+cstr(member->name())+
+                ":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::u64((_arg.u>>"+std::to_string(bits)+")&"+
+                lit(maskv(static_cast<uint32_t>(width)))+","+std::to_string(width)+",false)); ";
+        }
+        if (bits || fields.empty()) return {};
+        return "[&]{ auto _arg=vsim_rt::FmtArg::u64("+rd(sig)+","+std::to_string(sig->w)+
+            (sig->sgn ? ",true" : ",false")+"); _arg.r=\"'{\"; "+fields+"_arg.r+=\"}\"; return _arg; }()";
+    }
+
+    // The class field storage is separate. Bind the object once, including
+    // for null handles and for expressions that return a new object.
+    std::string enum_object_format(Node* value,Cls* cls) {
+        if (cls->base || cls->fields.empty() || !cls->arr_fields.empty()) return {};
+        for (auto* field:cls->fields) {
+            // Class members have no module-level enum value cache.
+            auto* type=unwrap_ts(ref1(field->node,"Typespec"));
+            if (field->static_prop || !type || type->object_type()!=OT::EnumTypespec) return {};
+        }
+        std::string code="[&]{ const auto _obj="+gen_cls_expr(value,cls)+
+            "; auto _arg=vsim_rt::FmtArg::u64(reinterpret_cast<uintptr_t>(_obj.get()),64,false); "
+            "if (!_obj) { _arg.r=\"null\"; return _arg; } _arg.r=\"'{\"; ";
+        for (auto* field:cls->fields) {
+            if (cur_rw_) cur_rw_->reads.insert(field->id);
+            auto access="_obj->"+field->cpp;
+            auto payload=field->w>64 ? "wide("+access+".w" : "u64("+access;
+            code+="_arg.r+=\""+std::string(field==cls->fields.front() ? "" : ", ")+cstr(field->sv_name)+
+                ":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(field->w)+",false)); ";
+        }
+        return code+"_arg.r+=\"}\"; return _arg; }()";
+    }
+
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
         std::string list;
         int k = 0;
@@ -4762,6 +4827,10 @@ protected:
             Node* a = args[i];
             if (!list.empty()) list += ", ";
             if (a->object_type() == OT::Constant) {
+                if (auto literal=enum_literal_format(a); !literal.empty()) {
+                    list+=literal;
+                    continue;
+                }
                 std::string v = a->get_field_string("VpiValue");
                 if (v.rfind("STRING:", 0) == 0) {
                     list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\"";
@@ -4809,6 +4878,10 @@ protected:
                 }
                 // Preserve the numeric value for radix conversions. Only
                 // string and pattern formats request the member name.
+                if (auto record=enum_record_format(ar.sig); !record.empty()) {
+                    list+=record;
+                    continue;
+                }
                 if (ar.sig && ar.sig->w <= 64 && !ar.sig->enum_vals.empty()) {
                     const auto width = std::to_string(ar.sig->w);
                     list += "[&]() { auto _enum = vsim_rt::FmtArg::u64(" + rd(ar.sig) + ", " +
@@ -4879,6 +4952,10 @@ protected:
                 if (all_str) { list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")"; continue; }
             }
             if (Cls* ac = infer_cls(a)) {
+                if (auto pattern=enum_object_format(a,ac); !pattern.empty()) {
+                    list+=pattern;
+                    continue;
+                }
                 if (auto record=string_record_object(a,ac); !record.empty()) {
                     list+=record;
                     continue;
