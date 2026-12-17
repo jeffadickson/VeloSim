@@ -1238,3 +1238,7 @@ Explicitly unsupported replicated shapes include computed expressions and shared
 ## QUAL-315 | Instance arrays and whole unpacked words
 
 Module arrays requiring interface port specialization and replicated connections with partial packed selects still need support. t_inst_array_partial now diagnoses the unsupported width at elaboration instead of running incorrect wiring.
+
+## QUAL-316 | Packed slices and concatenated destinations
+
+Dynamic offsets and lanes split between separate concatenation operands remain unsupported. Success on matching overlapping drivers does not establish general net resolution.

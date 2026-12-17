@@ -1764,3 +1764,7 @@ Replicated interface elaboration returned before actual connections were applied
 ## QUAL-315 | Instance arrays and whole unpacked words
 
 A module array was built as a single unindexed child. Hierarchical accesses discarded the index and parallel output connections shared a destination. Instance paths now use module or interface scope identity, independently of array storage.
+
+## QUAL-316 | Packed slices and concatenated destinations
+
+A sliced aggregate needs its own base index before distribution. Concatenated destinations must retain distinct parent storage. Indexed direction chooses endpoints while declaration direction chooses ordering.

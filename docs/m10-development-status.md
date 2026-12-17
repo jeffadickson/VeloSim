@@ -1708,3 +1708,7 @@ Both hierarchy variants recovered. Focused 42/53 with 40 simulations, +8 accepta
 ## QUAL-315 | Instance arrays and whole unpacked words
 
 Four further instance-array drivers accepted, 22/32 focused simulations. K excludes these changes. No full inventory extrapolation.
+
+## QUAL-316 | Packed slices and concatenated destinations
+
+t_inst_array_partial recovered through distributed selected connections. Focused 11/17 simulated. The frozen K run excludes these changes.

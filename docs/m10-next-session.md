@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-316 | Packed slices and concatenated destinations
+
+Frontend 7a68d2dfa3407cef70627d941cbe56db1e8880d0 and VeloSim commit introducing verification/m10/csharp-instance-parts.json. t_inst_array_partial recovered through distributed selected connections. Focused 11/17 simulated. The frozen K run excludes these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-315 | Instance arrays and whole unpacked words
 
 Frontend 0b7ef2bfea6fd0cf14d36c781ab5bc884cb3b496 and VeloSim commit introducing verification/m10/csharp-module-lanes.json. Four further instance-array drivers accepted, 22/32 focused simulations. K excludes these changes. No full inventory extrapolation. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

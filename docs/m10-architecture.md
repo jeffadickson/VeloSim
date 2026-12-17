@@ -1633,3 +1633,7 @@ ConnectInstancePorts now shares scalar, named, ordered and wildcard binding, the
 ## QUAL-315 | Instance arrays and whole unpacked words
 
 Keep module-array names separate from interface types. Reuse the bounded constant dimension expander. Select a whole parent element for each 1D unpacked connection by declaration position and preserve its index on writes.
+
+## QUAL-316 | Packed slices and concatenated destinations
+
+PackedPortRange validates constant endpoints. BindSelectedLane locates the left-to-right connection fragment and reuses SetPackedLane for reads and writes.

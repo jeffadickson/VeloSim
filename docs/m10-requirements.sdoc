@@ -3453,3 +3453,11 @@ TITLE: Keep separate module array scopes and connect unpacked words
 STATEMENT: >>>
 The C# graph reader shall preserve instance identity and parent writes through packed and unpacked connections with independently ordered ranges. Check the modulelanes model and the original instance-array drivers. See VFE-M10-INTERVAL-155.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-316
+STATUS: Draft
+TITLE: Distribute aligned part-selects and concatenated output ports
+STATEMENT: >>>
+Generate parent slice writes to the proper underlying signal for each instance. Check opposite range directions, both indexed operators, lane contents and the original t_inst_array_partial checksum. See VFE-M10-INTERVAL-156.
+<<<
