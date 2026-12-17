@@ -1890,3 +1890,7 @@ cs470consttext simulated 3/5 with 21/21 identified sites observed. Only PAR11 st
 ## QUAL-354 | Constant nested packed record iteration
 
 cs471constrecord simulated 6/8 with 158/158 sites observed. Gained t_foreach_const against cs469constaxes. CTest 427 running from 10:52:28 UTC on pin471, build422 reader and 277 registered probes. Frozen gate P uses pin464.
+
+## QUAL-347 | Reconciled C# inventory P
+
+Original Verilator v5.050 two-state run cs2238p464 finished 2026-12-17 10:52:32 UTC. All 2,238 IDs and driver hashes matched O. First run 1,082 driver acceptances (1,035 simulations, 47 without simulation), 1,155 failures and one skip t_array_pattern_enum. Gained 9 simulations with zero losses. No retries, forced exits or phase timeouts observed. No independent semantic qualification credit assigned. Flakiness unmeasured.

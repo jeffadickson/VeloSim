@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-347 | Reconciled C# inventory P
+
+Original Verilator v5.050 two-state run cs2238p464 finished 2026-12-17 10:52:32 UTC. All 2,238 IDs and driver hashes matched O. First run 1,082 driver acceptances (1,035 simulations, 47 without simulation), 1,155 failures and one skip t_array_pattern_enum. Gained 9 simulations with zero losses. No retries, forced exits or phase timeouts observed. No independent semantic qualification credit assigned. Flakiness unmeasured. Pin464 predates the focused foreach changes. Continue from QUAL-354 with pin471 and CTest 427, preserving P. Next investigate explicit class receivers and sparse record owners.
+
 ## QUAL-354 | Constant nested packed record iteration
 
 Frontend 3a13bc48e774089f8b2ac6d195bfa334b2a60fdc and VeloSim commit introducing verification/m10/csharp-const-record.json. cs471constrecord simulated 6/8 with 158/158 sites observed. Gained t_foreach_const against cs469constaxes. CTest 427 running from 10:52:28 UTC on pin471, build422 reader and 277 registered probes. Frozen gate P uses pin464. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

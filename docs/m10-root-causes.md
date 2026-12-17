@@ -1942,3 +1942,7 @@ Two formerly unresolved calls required byte lengths independent of packed width 
 ## QUAL-354 | Constant nested packed record iteration
 
 PAR11 was the last unresolved direct call in t_foreach_const. Local record storage lacked the element typespec, packed positional lane conversion and the selected field shape needed for traversal.
+
+## QUAL-347 | Reconciled C# inventory P
+
+Failures by first observed phase include 639 unsupported, 65 elaboration, 253 generation, 2 native, 156 simulation, 28 expectations or driver and 12 driver failures. These are symptoms. Confirmed semantic and infrastructure totals remain unclassified. All 165 rand|constr hashes and status vectors matched O, with 158 accepted including 154 simulated. The original 117 have 110 recoveries including 106 simulations and the same seven open per QUAL-239/309.
