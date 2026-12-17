@@ -1306,3 +1306,7 @@ Require the paired VSIM-M10-QUAL-332 reader for VFE-M10-INTERVAL-172 signatures.
 ## QUAL-333 | Qualified bases in nested classes
 
 Nested classes declaring their own template ports remain unsupported. No general access-control or visibility conformance claim.
+
+## QUAL-334 | Nested classes extending a specialization
+
+Applied base support excludes nested classes with their own type parameter lists. The original t_class_class_extends now reaches generation. No scheduler or deferred method correction is implied.

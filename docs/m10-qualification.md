@@ -4476,3 +4476,9 @@ Use QUAL-270 with 18 IDs from csharp-pure-class-methods.json. Seventeen original
 Pin448 rejected csharp_nestedbase.sv with both VFE_UNSUPPORTED_CLASS_TEMPLATE and VFE_UNSUPPORTED_NESTED_CLASS. Slang 12.2.0 accepted the source, Verilator 5.050 and pin449 with build420 printed NESTED_BASE_OK. ASan and UBSan clean, Vt.h LLVM 19 coverage 50.57% lines and 30.43% branches. Packed subset nestedbase puredispatch purewidth classreach livehelper formalbase qualifiedports passed. Both StrictDoc exports succeeded. See VFE-M10-INTERVAL-173 for mutation and managed coverage.
 
 Reproduce with QUAL-270 and the 25 IDs in csharp-nested-class-bases.json. 24 original simulations accepted. The one failure was t_class_class_extends with an applied nested base. Twenty-three matching guard replays, one case with no sites, 169/170 guards observed. The missing hit is the same uncalled add method as QUAL-330. All four t_class_class, ten t_class_virtual and 22 t_class_extends_this sites were observed. This revision postdates inventory N.
+
+## QUAL-334 | Nested classes extending a specialization
+
+The earlier pin449 rejected csharp_appliedbase.sv with VFE_UNSUPPORTED_NESTED_CLASS. Slang 12.2.0 accepted the probe. Verilator 5.050 and pin450 with build420 printed APPLIED_BASE_OK. ASan/UBSan clean, LLVM 19 Vt.h 56.20% lines and 30.56% branches. The packed CMake subset appliedbase nestedbase classreach puredispatch purewidth qualifiedports passed. See VFE-M10-INTERVAL-174 for mutation, malformed inputs and .NET coverage. Both StrictDoc exports passed.
+
+Use QUAL-270 with the 15 original IDs in csharp-nested-applied-base.json, three workers. Fourteen original simulations passed. All fourteen instrumented replays matched, with 125/125 identified generated stop sites observed, including 16 in t_class_local. This measures generated sites only. t_class_class_extends remains a failure at generation. See the compatibility manifest for running CTests 420 and 421 and gate N.

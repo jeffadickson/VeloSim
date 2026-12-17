@@ -1701,3 +1701,7 @@ The versioned vfe.pure_method.1 class attribute names a pure method. Preserve th
 ## QUAL-333 | Qualified bases in nested classes
 
 Use the declared base's member environment and the derived enclosing class's lexical bindings. Bind and intern string types without treating their nominal handle width as arithmetic width.
+
+## QUAL-334 | Nested classes extending a specialization
+
+Keep the nested declaration's registry key independent of lexical lookup. Both qualified and applied base member views now walk the same declaration edges and retain the derived type environment.

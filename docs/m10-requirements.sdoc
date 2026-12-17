@@ -3597,3 +3597,11 @@ TITLE: Qualified nested bases and lexical class types
 STATEMENT: >>>
 Exercise same-named inner classes under multiple enclosing specializations. Check inherited data, virtual calls through base handles and independent string and numeric fields. Reject missing, cyclic and invalid bases. See VFE-M10-INTERVAL-173.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-334
+STATUS: Draft
+TITLE: Applied bases under an enclosing class
+STATEMENT: >>>
+Verify base storage, inherited calls, independent child field widths and handle identity through a nested base application in packed C# simulation. See VFE-M10-INTERVAL-174.
+<<<

@@ -1862,3 +1862,7 @@ Pure virtual signatures were only represented on interface classes. A missing bo
 ## QUAL-333 | Qualified bases in nested classes
 
 A nested class declaration previously rejected every extends clause. Scoped selectors now resolve the owning class first. t_class_class_extends requires a class application rather than a qualified inner type.
+
+## QUAL-334 | Nested classes extending a specialization
+
+Inherited and outer type lookups need separate environments. Nested base applications now retain the outer type when an unrelated base formal is used. Next isolate the two remaining generation errors for t_class_class_extends. Pin449 rejected transaction_sequence at elaboration. Pin450 now resolves its applied base and reports unresolved uvm_root::m_uvm_get_root and an unsupported nested fork at line 50. Inspect deferred package method body binding and static calls through forward declarations. Keep the fork diagnostic until activation lifetime and join_none scheduling are represented. Cross-check t_timing_at_class and existing passing fork cases. t_mod_param_class_typedef7 is a separate simultaneous #1 finish and ready-process issue, explicitly rejected by the oracle. Keep that rejection until the check is exercised. See docs/m10-compatibility.md for the three active runs and exact pinned inputs. Do not add focused gains to frozen inventory M or N.
