@@ -1531,3 +1531,7 @@ cs383static accepted 10/14. t_param_array3 recovered in this selection. The froz
 ## QUAL-282 | Instance-specific int array parameters
 
 cs385arrays recovered t_param_array2 and t_param_array8. G excludes both changes. Next handle typed text and packed struct array overrides.
+
+## QUAL-283 | Typed string, wide and packed record parameters
+
+cs386typed recovered t_param_array7. Seven of eight selected t_param_array through t_param_array8 drivers accepted. Investigate the remaining array-valued function in t_param_array5. G predates these changes.

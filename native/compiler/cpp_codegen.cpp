@@ -4450,6 +4450,13 @@ protected:
     bool is_str_expr(Node* n) {
         if (!n) return false;
         switch (n->object_type()) {
+            case OT::Constant: {
+                // A string parameter element remains a string in a conditional
+                // lookup. Ordinary quoted literals can still be packed bits.
+                Node* type = unwrap_ts(ref1(n, "Typespec"));
+                return type && type->object_type() == OT::StringTypespec &&
+                       n->get_field_string("VpiValue").starts_with("STRING:");
+            }
             case OT::RefObj: {
                 Ref r = resolve_ref(n);
                 return r.sig && r.sig->vkind == 2;

@@ -1608,3 +1608,7 @@ Slang 12.2.0 --std 1800-2023 --top t --ast-json gave {11,13,17}, {23,29,31} and 
 ## QUAL-282 | Instance-specific int array parameters
 
 Two cs383static failures recovered. The lack of a value channel caused the default to replace an explicit argument. The separate member-selection path had only handled mutable child storage. t_param_array7 needs full typed leaves.
+
+## QUAL-283 | Typed string, wide and packed record parameters
+
+Packing declared strings into integers made ordering depend on byte count. Explicit typing is necessary even where equality happens to pass. Static array inputs with nominal packed struct elements need identity checks before copying.

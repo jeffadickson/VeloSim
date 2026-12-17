@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-283 | Typed string, wide and packed record parameters
+
+Frontend c9c62454c3284b572d792cd71097e5327f258df6 and VeloSim commit introducing verification/m10/csharp-typed-params.json. cs386typed recovered t_param_array7. Seven of eight selected t_param_array through t_param_array8 drivers accepted. Investigate the remaining array-valued function in t_param_array5. G predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-282 | Instance-specific int array parameters
 
 Frontend 5b636538655833a16cc5a4f0add7c398c2f8d129 and VeloSim commit introducing verification/m10/csharp-array-slots.json. cs385arrays recovered t_param_array2 and t_param_array8. G excludes both changes. Next handle typed text and packed struct array overrides. See QUAL-281 for the active run revisions and paths. C# only. Port parity deferred under frontend issue 58.

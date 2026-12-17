@@ -1505,3 +1505,7 @@ Absence of an ANSI port list requires inspecting the function body for ports. Ch
 ## QUAL-282 | Instance-specific int array parameters
 
 Defer array binding until the formal's shape is known. Preserve every positional slot, including array expressions that have no scalar projection. Bind the value before consulting defaults and retain declaration order. Reuse the instance scope for hierarchical parameter lookup.
+
+## QUAL-283 | Typed string, wide and packed record parameters
+
+Keep variable-length text separate from constant numeric storage. Attach a string typespec to an elaborated text leaf so native comparisons are lexical. Leave ordinary source literals context-sensitive. Packed records bind only with a shared nominal layout.

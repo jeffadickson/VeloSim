@@ -1106,3 +1106,7 @@ No general non-ANSI argument binding, implicit function lifetime inference or co
 ## QUAL-282 | Instance-specific int array parameters
 
 Typed strings, structs, multidimensional parameters and keyed array actuals are outside this checkpoint. Mixed-direction binding matches Slang on the recorded example and disagrees with Verilator.
+
+## QUAL-283 | Typed string, wide and packed record parameters
+
+Simple runtime string selectors are bounded to 1024 elements. Out-of-range string selection in the directed check disagrees with Verilator 5.050. Arbitrary string expressions, alternate record layouts and four-state behavior are unqualified.
