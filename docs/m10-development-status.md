@@ -1663,3 +1663,7 @@ Compare the most recent selection per ID across QUAL-300 through QUAL-306 with I
 ## QUAL-307 | Enum navigation inside constant functions
 
 t_enum_const_methods passed its original driver after the line 49 enum_last failure. Next inspect member and runtime chains in t_enum_name3 and t_enum_type_methods.
+
+## Inventory J | Frozen QUAL-302, 2026-12-17 UTC
+
+989/2238 accepted, 944 simulated, 1248 failed and one skipped. The 32 gains from I all ran simulation. No lost acceptances. This counts original driver outcomes only. See verification/m10/csharp-inventory-j.json and matching TSV. Separately pin417 passed compiler_csharp_packed and repeated 158/165 randomization outcomes, 110/117 historical recoveries including 106 simulations. Seven contracts remain open.

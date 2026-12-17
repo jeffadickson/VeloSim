@@ -1726,3 +1726,9 @@ Bind first, last and num using declaration order in the same helper for simple e
 ## QUAL-307 | Enum navigation inside constant functions
 
 A frame retained numeric locals without their nominal enum. This lost sparse declaration order even where module-level endpoints worked.
+
+## Inventory J | Frozen QUAL-302, 2026-12-17 UTC
+
+989/2238 accepted, 944 simulated, 1248 failed and one skipped. The 32 gains from I all ran simulation. No lost acceptances. This counts original driver outcomes only. See verification/m10/csharp-inventory-j.json and matching TSV. Separately pin417 passed compiler_csharp_packed and repeated 158/165 randomization outcomes, 110/117 historical recoveries including 106 simulations. Seven contracts remain open.
+
+13 elaboration, 13 generation, one native and five simulation failures became accepted simulations. Four unresolved cases moved earlier. t_class2 and t_class_compare now reject unresolved class types, t_display_class and t_virtual_interface_gen_for_ref reject unsupported class arguments. t_mod_param_class_typedef7 and t_unpacked_to_queue now fail simulation. t_struct_pat now fails generation. Remaining phases are 639 unsupported, 273 generation, 168 simulation, 124 elaboration, three native and 41 driver or expectation failures. Phase counts are not semantic diagnoses.

@@ -191,3 +191,9 @@ Latest tested pair VeloSim 465e858358c3571bd229261f8e75266a2d0f547b with fronten
 | 306 | 465e85835 | 03c3b23752 | 9/13 | 9 | csharp-enum-order.json |
 
 Full revisions and a per-driver comparison are in verification/m10/csharp-classes-vs-i.json. Inventory J uses QUAL-302, before the last four groups. Compiler flags do not imply measured vectorization or throughput gains.
+
+## Inventory J | Frozen QUAL-302, 2026-12-17 UTC
+
+989/2238 accepted, 944 simulated, 1248 failed and one skipped. The 32 gains from I all ran simulation. No lost acceptances. This counts original driver outcomes only. See verification/m10/csharp-inventory-j.json and matching TSV. Separately pin417 passed compiler_csharp_packed and repeated 158/165 randomization outcomes, 110/117 historical recoveries including 106 simulations. Seven contracts remain open.
+
+Inventory J pairs aa95f2033745ee8cdf439462ad3dc23688f3fa99 with f8f75575190ffa9f1538bae21eb4ddd5cc955707. Separate cs165a417 and build402 checks pair 03c3b23752fba68d13ac5e04dbebb987ec471abe with 465e858358c3571bd229261f8e75266a2d0f547b. Both use build398 reader e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53.

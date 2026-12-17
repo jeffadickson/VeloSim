@@ -1,5 +1,9 @@
 # Continue M10
 
+## Inventory J | Frozen QUAL-302, 2026-12-17 UTC
+
+989/2238 accepted, 944 simulated, 1248 failed and one skipped. The 32 gains from I all ran simulation. No lost acceptances. This counts original driver outcomes only. See verification/m10/csharp-inventory-j.json and matching TSV. Separately pin417 passed compiler_csharp_packed and repeated 158/165 randomization outcomes, 110/117 historical recoveries including 106 simulations. Seven contracts remain open.
+
 ## QUAL-307 | Enum navigation inside constant functions
 
 Frontend b5a032d1c01fb365219a21bc2f399933e01b1288 and VeloSim commit introducing verification/m10/csharp-enum-frames.json. t_enum_const_methods passed its original driver after the line 49 enum_last failure. Next inspect member and runtime chains in t_enum_name3 and t_enum_type_methods. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
