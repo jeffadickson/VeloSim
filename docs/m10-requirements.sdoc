@@ -3909,3 +3909,11 @@ TITLE: Single evaluation of class membership subjects
 STATEMENT: >>>
 Bind the handle iterator, evaluate the checked method once per visited handle and preserve identity through a self-assigned find. Test direct negative intervals and side effects in csharp_handlefind.sv and t_inside3. See verification/m10/csharp-handle-find.json. See VFE-M10-INTERVAL-212.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-373
+STATUS: Draft
+TITLE: Single evaluation of integral function membership
+STATEMENT: >>>
+Evaluate an integral inside subject once before scalar or interval comparisons. Compare at 32 bits using signedness of the subject against signed decimal bounds. Verify calls and typed map reads with csharp_callset.sv and t_inside_impure_unsized in verification/m10/csharp-call-set.json. See VFE-M10-INTERVAL-213.
+<<<

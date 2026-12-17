@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-373 | Single evaluation of integral function membership
+
+Frontend b1daf0e1f5af47748b0fe93da2f4b455b89fdffc and VeloSim commit introducing verification/m10/csharp-call-set.json. The stronger counter probe caught a duplicated function call in an accepted driver. Pin491 instrumented two-state passed it and 5/5 focused drivers. S remains frozen at pin486. Next unequal-width integral and string sequence membership. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-372 | Single evaluation of class membership subjects
 
 Frontend 924b2a2f42cca21895597e4777758816f3d46fa1 and VeloSim commit introducing verification/m10/csharp-handle-find.json. Pin490 build442 t_inside3 now passes with t_with and t_array_query_with. Ordinary function range evaluation remains incorrect in t_inside_impure_unsized. Treat this historical acceptance as suspect until the stronger counter probe passes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

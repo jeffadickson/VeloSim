@@ -1972,3 +1972,7 @@ Pin489 build441 t_with now passes alongside t_array_query_with. Focused 10/12 si
 ## QUAL-372 | Single evaluation of class membership subjects
 
 Pin490 build442 t_inside3 now passes with t_with and t_array_query_with. Ordinary function range evaluation remains incorrect in t_inside_impure_unsized. Treat this historical acceptance as suspect until the stronger counter probe passes.
+
+## QUAL-373 | Single evaluation of integral function membership
+
+The stronger counter probe caught a duplicated function call in an accepted driver. Pin491 instrumented two-state passed it and 5/5 focused drivers. S remains frozen at pin486. Next unequal-width integral and string sequence membership.

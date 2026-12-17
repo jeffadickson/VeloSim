@@ -1438,3 +1438,7 @@ No mixed fold operators or side effects across nested axes. Integral sequence st
 ## QUAL-372 | Single evaluation of class membership subjects
 
 Handle find uses matching class types and a signed int no-argument method with decimal set or closed interval. No general class unique, sort, or mutable-source traversal claim.
+
+## QUAL-373 | Single evaluation of integral function membership
+
+Only no-argument integral functions up to 32 bits against decimal alternatives covered. Calls with arguments, nonliteral ranges, wider subjects and other impure expression shapes need separate evidence. Exclude the old t_inside_impure_unsized acceptance from semantic claims.

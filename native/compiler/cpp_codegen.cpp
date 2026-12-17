@@ -6374,19 +6374,25 @@ protected:
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
         switch (t) {
             case V::VpiInsideOp:
-                // A signed method may mutate its receiver. Materialize its
+                // A function may mutate its receiver. Materialize its
                 // value once, including for both ends of a closed interval.
-                if (op(0) && op(0)->object_type()==OT::MethodFuncCall && ops.size()>1 &&
+                if (op(0) && (op(0)->object_type()==OT::MethodFuncCall || op(0)->object_type()==OT::FuncCall) &&
+                    ops.size()>1 && op(1) &&
                     (op(1)->object_type()==OT::Range || op(1)->object_type()==OT::Constant)) {
                     const auto type=self(op(0));
                     auto bound=[](Node* x) {
                         return x && x->object_type()==OT::Constant && x->get_field_int("VpiSize")==32;
                     };
-                    if (type.w!=32 || !type.s) {
-                        unsupported(n,"expected signed int method in literal membership");
+                    if (!type.w || type.w>32) {
+                        unsupported(n,"expected integral function up to 32 bits in literal membership");
                         return "0ULL";
                     }
-                    auto number=[&](Node* x) { return "vsim_sext("+gen(x,32,false)+",32)"; };
+                    // Unsized decimal bounds are signed int. Extend the
+                    // subject first and use unsigned comparisons when it is unsigned.
+                    auto number=[&](Node* x) {
+                        auto bits=gen(x,32,type.s);
+                        return type.s ? "vsim_sext("+bits+",32)" : "static_cast<uint32_t>("+bits+")";
+                    };
                     std::string code="[&]() -> uint64_t { const auto _subject="+number(op(0))+"; return false";
                     for (size_t i=1;i<ops.size();++i) {
                         Node* entry=ops[i];
@@ -6400,18 +6406,6 @@ protected:
                             return "0ULL";
                         }
                     }
-                    return code+"; }()";
-                }
-                // Literal sets on int projections carry one subject followed
-                // by int constants. Evaluate the subject exactly once per row.
-                if (op(0) && op(0)->object_type()==OT::FuncCall && self(op(0)).w==32 &&
-                    ops.size()>1 && std::all_of(ops.begin()+1, ops.end(), [](Node* e) {
-                        return e && e->object_type()==OT::Constant && e->get_field_int("VpiSize")==32;
-                    })) {
-                    std::string code="[&]() -> uint64_t { const auto _subject=static_cast<uint32_t>("+
-                        gen(op(0),32,false)+"); return false";
-                    for (size_t i=1; i<ops.size(); ++i)
-                        code+=" || _subject == static_cast<uint32_t>("+gen(op(i),32,false)+")";
                     return code+"; }()";
                 }
                 return sequence_membership(n,op(0),op(1));

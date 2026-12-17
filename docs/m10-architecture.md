@@ -1833,3 +1833,7 @@ Fixed integer fold chains with identical associative operators and identity leaf
 ## QUAL-372 | Single evaluation of class membership subjects
 
 Retain one method subject under VpiInsideOp. Bind a ClassVar iterator to the existing checked call path. Snapshot source handles and stage output before replacing an aliased queue.
+
+## QUAL-373 | Single evaluation of integral function membership
+
+Reference implementation review used [Verilator v5.050 V3Width.cpp](https://github.com/verilator/verilator/blob/848d926ebd4addacacd294dc84e35d9d4ae8078c/src/V3Width.cpp#L3498-L3614) for materialization of impure subjects before comparison, [Surelog CompileExpression.cpp](https://github.com/chipsalliance/Surelog/blob/09a23194c3b189640dc15de2a79c050b9e81923b/src/DesignCompile/CompileExpression.cpp#L3004-L3026) for traversal of every set member and [Slang OperatorExpressions.cpp](https://github.com/MikePopoloski/slang/blob/1130e4d42f799d2915b3253dfa9ff429f8cd3e14/source/ast/expressions/OperatorExpressions.cpp#L1767-L1825) for single subject evaluation and recursive membership. Surelog represents a pair of endpoints with vpiListOp. We retain both endpoints using the existing Range schema. This was source review, no new Surelog execution or graph equivalence claim.

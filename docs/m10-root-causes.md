@@ -2018,3 +2018,7 @@ Projected reductions lacked cast binding and nested fixed-array handling. Module
 ## QUAL-372 | Single evaluation of class membership subjects
 
 Expanding a membership test to repeated comparisons duplicated side-effecting subjects. Handle projection binding lacked the iterator class. Ordinary functions still repeated at this checkpoint.
+
+## QUAL-373 | Single evaluation of integral function membership
+
+t_inside_impure_unsized checked the Boolean results without checking counter. The reader previously evaluated the subject once per bound. The first successful membership changed counter twice. csharp_callset.sv detects this even if the result stays correct.
