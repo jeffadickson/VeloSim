@@ -1752,3 +1752,7 @@ Added per-compile rejection provenance and reproduced K's 438 standalone exclusi
 ## QUAL-323 | Scoped integral class specializations and factory returns
 
 Focused three simulation gains. No K losses in this group. L was frozen before this fix. Full packed CTest started with pin436/build414 at 06:34 UTC. Inspect ct414.log, exit, done and manifests.
+
+## QUAL-324 | Resolve dependent class constants through concrete owners
+
+Two further focused simulation gains in the class template family. Full packed CTest 414 covers through QUAL-323. Keep the later constant changes separate.

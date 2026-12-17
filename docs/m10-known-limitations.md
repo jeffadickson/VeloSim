@@ -1266,3 +1266,7 @@ Evidence covers a static enum queue, the empty unsatisfiable case, singleton mem
 ## QUAL-323 | Scoped integral class specializations and factory returns
 
 One integral parameter with supported literals, names or a packed record. No general multi-formal binding, dependent class constants or claim of four-state qualification. The first scoped factory pass cannot certify all specialization paths.
+
+## QUAL-324 | Resolve dependent class constants through concrete owners
+
+Static constant getters require a single return of an owned integral parameter and no arguments. Class actual arithmetic covers addition and subtraction of supported decimal literals. This does not resolve every fallback in general parameter evaluation.

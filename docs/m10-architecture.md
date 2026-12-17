@@ -1661,3 +1661,7 @@ Dispatch scope draw operations by their existing graph identity before inferring
 ## QUAL-323 | Scoped integral class specializations and factory returns
 
 Key a value template by its declaring class node. Resolve actuals in the caller and use ConstBits.Resize before interning in the declaration scope. Re-enter that same environment for method-local self types. Emit typed formals through the existing parameter serializer.
+
+## QUAL-324 | Resolve dependent class constants through concrete owners
+
+Evaluate a parameter expression with the caller's source manager. Follow the alias to its owner, read only that body's members, and pass a checked static getter to the existing constant function evaluator. Keep nested argument resolution bounded.

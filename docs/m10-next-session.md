@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-324 | Resolve dependent class constants through concrete owners
+
+Frontend f5b78089914303168cfbb51734b53db497ca8129 and VeloSim commit introducing verification/m10/csharp-class-constants.json. Two further focused simulation gains in the class template family. Full packed CTest 414 covers through QUAL-323. Keep the later constant changes separate. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-323 | Scoped integral class specializations and factory returns
 
 Frontend 10cc9b051541828541d9a0ea86fbea3670171b47 and VeloSim commit introducing verification/m10/csharp-scoped-factory.json. Focused three simulation gains. No K losses in this group. L was frozen before this fix. Full packed CTest started with pin436/build414 at 06:34 UTC. Inspect ct414.log, exit, done and manifests. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
