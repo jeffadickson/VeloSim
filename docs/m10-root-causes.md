@@ -1790,3 +1790,7 @@ K phases include 639 unsupported contracts, 117 elaboration failures, 266 genera
 ## QUAL-320 | Resolve array storage through generated hierarchy
 
 An initial block could precede declaration of the receiver, and generated scopes lacked indexed entries. Array reads and writes now resolve a declaration in a particular iteration before evaluating dynamic addresses in the caller.
+
+## QUAL-321 | Restore scope randomization with enum targets
+
+Scope draws encode the writable destination in Prefix. Treating the destination as an enum method receiver routed a valid randomization request to the wrong emitter.

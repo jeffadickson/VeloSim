@@ -1734,3 +1734,7 @@ The sole lost acceptance, t_randomize_std_static, failed generation on the scope
 ## QUAL-320 | Resolve array storage through generated hierarchy
 
 Both t_var_dotted2 drivers and t_gen_for recovered in the focused generated-scope run. Pin433 build410 accepted 32/44. These are outside K.
+
+## QUAL-321 | Restore scope randomization with enum targets
+
+The sole K regression t_randomize_std_static passes in the focused check. 13/20 accepted including 11 simulations. Await independent L reconciliation before changing inventory counts.

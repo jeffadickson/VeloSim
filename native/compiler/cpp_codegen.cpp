@@ -3792,11 +3792,13 @@ protected:
     }
 
     std::string gen_method_call_expr(Node* n) {
+        // Scope draws carry the writable target in Prefix. Classify
+        // the call before inspecting that target's type, as in self().
+        if (is_scope_draw(n)) return scope_random_call(n);
         if (auto* type=enum_receiver(n)) {
             auto value=enum_call(n,type);
             return n->name()=="name" ? "vsim_rt::sv_str_to_u64("+value+")" : value;
         }
-        if (is_scope_draw(n)) return scope_random_call(n);
         Node* pfx = ref1(n, "Prefix");
         std::string mname = n->name();
         auto args = lst(n, "Tf_call_args");

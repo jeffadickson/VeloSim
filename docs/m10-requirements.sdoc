@@ -3493,3 +3493,11 @@ TITLE: Bind generated memory banks before lowering their consumers
 STATEMENT: >>>
 Verify generated memory reads and writes with a dynamic address and two constant bank indices. Run the forward-reference genbank probe and both original t_var_dotted2 drivers. See VFE-M10-INTERVAL-160.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-321
+STATUS: Draft
+TITLE: Keep enum scope draws distinct from enum methods
+STATEMENT: >>>
+A C# scope randomization expression targeting an enum shall use the scope solver and return integer success. Empty membership shall fail without changing the prior value. Singleton membership shall succeed and assign that value. Ordinary enum methods must retain their independent semantics. Check enumdraw and the unmodified t_randomize_std_static.
+<<<

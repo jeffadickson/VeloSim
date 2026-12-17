@@ -1653,3 +1653,7 @@ Keep the lexical path in packed UHDM. The shared hierarchy_root walk distinguish
 ## QUAL-320 | Resolve array storage through generated hierarchy
 
 Register generated scopes and iterations as children. At module level, perform stable ordering of processes and continuous assignments after child creation. ArrayChild permits unambiguous Verilator loop shorthand without duplicating physical storage.
+
+## QUAL-321 | Restore scope randomization with enum targets
+
+Dispatch scope draw operations by their existing graph identity before inferring receiver methods. This keeps sizing and expression emission consistent.

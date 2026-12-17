@@ -1258,3 +1258,7 @@ Generated memory paths in t_var_dotted2 still fail. Explicit root resolution ass
 ## QUAL-320 | Resolve array storage through generated hierarchy
 
 Only a unique named loop directly under an anonymous single-loop wrapper receives the short compatibility lookup. Slang rejects the short spelling. Ambiguous aliases are not used.
+
+## QUAL-321 | Restore scope randomization with enum targets
+
+Evidence covers a static enum queue, the empty unsatisfiable case, singleton membership and ordinary enum method dispatch. It does not establish sampling uniformity or four-state support.

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-321 | Restore scope randomization with enum targets
+
+Frontend 970d5bd91c037088312719c69d769a6e90e0aafa and VeloSim commit introducing verification/m10/csharp-enum-scope-draw.json. The sole K regression t_randomize_std_static passes in the focused check. 13/20 accepted including 11 simulations. Await independent L reconciliation before changing inventory counts. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-320 | Resolve array storage through generated hierarchy
 
 Frontend 970d5bd91c037088312719c69d769a6e90e0aafa and VeloSim commit introducing verification/m10/csharp-generated-banks.json. Both t_var_dotted2 drivers and t_gen_for recovered in the focused generated-scope run. Pin433 build410 accepted 32/44. These are outside K. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
