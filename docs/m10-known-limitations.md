@@ -1262,3 +1262,7 @@ Only a unique named loop directly under an anonymous single-loop wrapper receive
 ## QUAL-321 | Restore scope randomization with enum targets
 
 Evidence covers a static enum queue, the empty unsatisfiable case, singleton membership and ordinary enum method dispatch. It does not establish sampling uniformity or four-state support.
+
+## QUAL-323 | Scoped integral class specializations and factory returns
+
+One integral parameter with supported literals, names or a packed record. No general multi-formal binding, dependent class constants or claim of four-state qualification. The first scoped factory pass cannot certify all specialization paths.

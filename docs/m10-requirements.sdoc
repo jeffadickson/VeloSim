@@ -3509,3 +3509,11 @@ TITLE: Diagnose standalone C# driver exclusions
 STATEMENT: >>>
 The Python adapter shall distinguish rejected option lists, manifest failures, compile goldens and missing identities without granting execution credit. Preserve effective token order, repetitions and operands after protection processing, reset evidence on each compile, and keep rejected options out of the build. Trace tools/M10Qualification/velosim_backend.py to velosim_contracts.py and verification/m10/csharp-standalone-options.json.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-323
+STATUS: Draft
+TITLE: Scoped integral class specializations and factory returns
+STATEMENT: >>>
+Execute csharp_factory.sv via the C# packed graph. Require two non-null handles, distinct widths and the exact SCOPED_FACTORY_OK result. Preserve prior working parameterized class simulations. See VFE-M10-INTERVAL-163.
+<<<

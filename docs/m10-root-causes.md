@@ -1806,3 +1806,7 @@ The same message has two producers. The 438 zero-event rows in csharp-adapter-k.
 ## QUAL-322 | Explain standalone C# driver rejections
 
 The source language cannot explain these 438 failures. Exact rejected lists include 30 --stats, 22 -trace, 15 --trace-vcd and 6 --cc. Check what the original scripts inspect before implementing any option. Compiler-specific counters and compile-time goldens require genuine output. Counting rejected tokens separately can double-count drivers.
+
+## QUAL-323 | Scoped integral class specializations and factory returns
+
+Of 37 K class template first errors, 15 reported scoped class and 22 rejected a compilation-unit shape. All three t_uvm_return_type variants now execute, including the six-type driver. t_class_nested_link now exposes an unresolved unit variable. Next resolve class-scoped constants and their aliases.

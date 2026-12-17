@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-323 | Scoped integral class specializations and factory returns
+
+Frontend 10cc9b051541828541d9a0ea86fbea3670171b47 and VeloSim commit introducing verification/m10/csharp-scoped-factory.json. Focused three simulation gains. No K losses in this group. L was frozen before this fix. Full packed CTest started with pin436/build414 at 06:34 UTC. Inspect ct414.log, exit, done and manifests. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-322 | Explain standalone C# driver rejections
 
 Inventory L remains pinned to QUAL-321. See verification/m10/csharp-standalone-options.json for the 438 adapter exclusions reproduced separately with exact options. Preserve the original driver contracts. Continue with scoped parameterized classes and review L losses.

@@ -1748,3 +1748,7 @@ Next split the 438 generic standalone adapter rejections using the actual driver
 ## QUAL-322 | Explain standalone C# driver rejections
 
 Added per-compile rejection provenance and reproduced K's 438 standalone exclusions. This instrumentation is outside frozen L. No frontend or simulation semantics changed.
+
+## QUAL-323 | Scoped integral class specializations and factory returns
+
+Focused three simulation gains. No K losses in this group. L was frozen before this fix. Full packed CTest started with pin436/build414 at 06:34 UTC. Inspect ct414.log, exit, done and manifests.

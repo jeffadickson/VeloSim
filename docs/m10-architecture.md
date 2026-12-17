@@ -1657,3 +1657,7 @@ Register generated scopes and iterations as children. At module level, perform s
 ## QUAL-321 | Restore scope randomization with enum targets
 
 Dispatch scope draw operations by their existing graph identity before inferring receiver methods. This keeps sizing and expression emission consistent.
+
+## QUAL-323 | Scoped integral class specializations and factory returns
+
+Key a value template by its declaring class node. Resolve actuals in the caller and use ConstBits.Resize before interning in the declaration scope. Re-enter that same environment for method-local self types. Emit typed formals through the existing parameter serializer.
