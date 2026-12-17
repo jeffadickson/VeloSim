@@ -1583,3 +1583,7 @@ Two more original drivers recovered for packed record patterns. 13/15 accepted, 
 ## QUAL-292 | Typed associative array recheck and matched driver outcomes
 
 The independent cs398maps run accepted all eight t_assoc drivers and all five selected associative randomization drivers. The seven historical open contracts still fail. All 20 driver hashes, phase status vectors and verdicts match QUAL-288. The earlier full recovery count stays at 110/117, including 106 simulations. No new full-suite result is claimed. Across four successive changes 23 distinct original drivers changed from failure to acceptance in matched groups. See verification/m10/csharp-typed-arrays-292.json.
+
+## Inventory H | Frozen QUAL-288, 2026-12-17 UTC
+
+906/2238 original driver acceptances, including 861 with simulation. Net +53 vs G, with 54 newly accepted simulations and one loss. 1331 failures and one skip. No retry or semantic qualification credit. Frozen C# 8a9ec669602a1bfec83ad4b8be7ec12268f5379d, VeloSim e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d. See verification/m10/csharp-inventory-h.json and csharp-inventory-h.tsv.

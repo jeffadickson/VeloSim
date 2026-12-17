@@ -1,5 +1,11 @@
 # Continue M10
 
+## Inventory H | Frozen QUAL-288, 2026-12-17 UTC
+
+906/2238 original driver acceptances, including 861 with simulation. Net +53 vs G, with 54 newly accepted simulations and one loss. 1331 failures and one skip. No retry or semantic qualification credit. Frozen C# 8a9ec669602a1bfec83ad4b8be7ec12268f5379d, VeloSim e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d. See verification/m10/csharp-inventory-h.json and csharp-inventory-h.tsv.
+
+Inventory I started 02:19:34 UTC PID 1567922, Ubuntu-24.04 /tmp/m10dev1212/cs2238i398, frozen QUAL-292 C# d883b7a050780e684127013a41db65b9ff007e1a and VeloSim 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6 (build398 reader e0159e10). Inspect campaign.log, exit, summary.json, drivers.jsonl, baseline.json, complete.utc and reconcile.log plus Windows pinned398/gate.stderr. From its checked test_regress path verify `sha256sum -c --quiet ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238h392 ../../cs2238i398` after completion. Reconcile as for H. Keep the independent packed CTest on build399 and pinned398 separate.
+
 ## QUAL-292 | Reference disagreement on omitted fields
 
 Slang 12.2.0 accepted t_struct_unpacked_init and t_struct_pat but rejected t_struct_unpacked_init_param.v:22:22 for two missing member keys (m_lo and m_mid). The original driver expects the declaration defaults on this partial pattern. VeloSim stopped at line 31 with zero instead of five. Separate the normal variable initializer case from the compatibility behavior for a partial named pattern. Do not silently substitute zero. Reproduce with `slang --std 1800-2023 --top t --ast-json <fresh.json> <source.v>` per source. Logs and ASTs in scope264/state471/defaults. All three inputs compared byte-for-byte with inventory H.

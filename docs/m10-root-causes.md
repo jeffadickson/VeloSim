@@ -1656,3 +1656,7 @@ t_array_in_struct wrote one bit per 32-bit element. A further defect read masked
 ## QUAL-292 | Context-sized packed record assignments
 
 Field widths were absent from untyped pattern concatenation. Declaration-order binding and per-field casts fixed t_struct_pat_width and t_struct_packed_value_list. Next separate type-key precedence from initialization of omitted unpacked fields.
+
+## Inventory H | Frozen QUAL-288, 2026-12-17 UTC
+
+Of 1331 failures, 639 were unsupported driver contracts, 303 generation, 171 elaboration, 173 simulation, 4 native, 29 expectation or driver and 12 driver failures. These are phase counts. See the TSV for first signals. 37 transitions into VFE_INTERFACE_TYPE include the one lost acceptance. Compare against QUAL-292 before attributing any of these to missing types.
