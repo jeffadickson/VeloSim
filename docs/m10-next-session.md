@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-336 | Package method declaration order
+
+Frontend b151d4d9eb55f051c90fa4416a1fd1f489bc09f6 and VeloSim commit introducing verification/m10/csharp-forward-static.json. C# pin452 and build420 passed 20/21 focused simulations. Forward static dispatch now works through a package typedef. The outstanding class guard needs deferred execution. N remains separate. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-335 | Continuous constant unpacked arrays
 
 Frontend f3add0155df70e8f2831097f1c494cea8d5adfce and VeloSim commit introducing verification/m10/csharp-constant-array-drives.json. Pin451 fixed the first compile-only loss observed in N. Sixteen related simulations passed and two additional compile-only contracts passed in separate focused runs. Inventory N remains frozen on pin448. Full CTests 420 and 421 passed on their respective earlier inputs. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

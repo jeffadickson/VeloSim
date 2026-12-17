@@ -1814,3 +1814,7 @@ Pin450 with build420 accepted 14/15 original simulations in cs450appliedbase. Ne
 ## QUAL-335 | Continuous constant unpacked arrays
 
 Pin451 fixed the first compile-only loss observed in N. Sixteen related simulations passed and two additional compile-only contracts passed in separate focused runs. Inventory N remains frozen on pin448. Full CTests 420 and 421 passed on their respective earlier inputs.
+
+## QUAL-336 | Package method declaration order
+
+C# pin452 and build420 passed 20/21 focused simulations. Forward static dispatch now works through a package typedef. The outstanding class guard needs deferred execution. N remains separate.

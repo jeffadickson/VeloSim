@@ -1709,3 +1709,7 @@ Keep the nested declaration's registry key independent of lexical lookup. Both q
 ## QUAL-335 | Continuous constant unpacked arrays
 
 Resolve a constant array after checking for nearer runtime declarations. Preserve source declaration order and use the destination left bound and direction to form each BitSelect. Share the cell builder with procedural fixed patterns. Preserve delay and source metadata.
+
+## QUAL-336 | Package method declaration order
+
+Share the declaration and body passes for compilation units, packages and modules. Keep binding the exact method node across serialization. Preserve task-as-function diagnostics.

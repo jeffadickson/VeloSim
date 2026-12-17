@@ -1314,3 +1314,7 @@ Applied base support excludes nested classes with their own type parameter lists
 ## QUAL-335 | Continuous constant unpacked arrays
 
 Whole parameter drivers currently cover one fixed unpacked dimension with up to 4096 matching integral cells and 32-bit indices. Neither compile-only result demonstrates execution. Four-state remains unmeasured.
+
+## QUAL-336 | Package method declaration order
+
+Class-method join_none remains unsupported by build420. t_class_class_extends does not call its guard method, so any future acceptance needs an additional runtime probe.

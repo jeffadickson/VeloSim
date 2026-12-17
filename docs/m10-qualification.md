@@ -4490,3 +4490,9 @@ Follow QUAL-270 with pin451 and reader build420. Pin450 rejected MASK during gen
 cs451arraydrive ran 16 original positive drivers and observed all 195 identified guard sites on separate output-matching replays. cs451compileonly additionally accepted t_initarray_nonarray and t_param_array9 without executing them. Original t_initarray_nonarray in M assigned zero to a scalar byte. N rejected IMP_MASK. Pin451 emits an eight-byte array with eight writes. Frozen counts stay unchanged.
 
 Prior full compiler_csharp_packed CTests 420 on pin448 and 421 on pin450 passed 1/1 in 1380.74 and 1346.95 seconds respectively. Verified three manifests per run, exit 0 and empty Windows stderr.
+
+## QUAL-336 | Package method declaration order
+
+QUAL-270 commands, pin452 and build420. Pin451 failed with unresolved Product::twice. Slang 12.2.0 accepted csharp_forwardstatic.sv. Verilator 5.050 and the ASan/UBSan VeloSim host printed FORWARD_STATIC_OK. LLVM 19 generated Vt.h coverage 52.00% lines and 33.33% branches. Packed forwardstatic, appliedbase, nestedbase, puredispatch, purewidth, classforward, forwardtype, qualifiedstatic, staticowner and arraydrive passed including expected rejection. Both StrictDoc exports passed. See VFE-M10-INTERVAL-176 for managed coverage and mutation.
+
+cs452forwardstatic accepted 20/21 original simulations. Observed all 135 identified guards in 18 output-matching replays. t_class_static_order and t_package_twodeep had no identified stop sites. t_class_class_extends no longer reports unresolved uvm_root::m_uvm_get_root. Still rejected at line 50 for FORK_FRAME.

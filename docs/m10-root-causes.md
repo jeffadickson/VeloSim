@@ -1870,3 +1870,7 @@ Inherited and outer type lookups need separate environments. Nested base applica
 ## QUAL-335 | Continuous constant unpacked arrays
 
 An unpacked unit alias exposed the absence of a runtime reference for a folded constant. Assign one cell per declaration position and reject incompatible cardinality. The older scalar-zero output would have passed compilation alone.
+
+## QUAL-336 | Package method declaration order
+
+Late class groups used to bind an earlier method before registering later methods. Detach pending bodies before traversing them so nested package loading cannot re-enter the outer traversal.
