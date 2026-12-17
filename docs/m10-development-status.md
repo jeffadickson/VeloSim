@@ -1858,3 +1858,7 @@ Pin463 accepted 22/22 class simulations, adding t_class_new_typed and t_class_ex
 ## QUAL-346 | External constructor defaults and real type arguments
 
 Pin464 accepted 23/23 focused simulations including t_class_new_noparen. Freeze this set of changes for the full inventory. CTest 425 started at 09:56:30 UTC on pin464.
+
+## QUAL-341 | Frozen C# inventory O
+
+VeloSim 3f34e0bbbf06bd0aa92c0015dae99749c80d0e28, frontend 0324c68081dad576d1737b5ac0c1e73e19c17273, upstream 848d926ebd4addacacd294dc84e35d9d4ae8078c. Pin456 and build422 two-state. The first run from 09:05:15 to 09:58:25 UTC on December 17 returned exit 10. All 2238 original IDs and hashes matched N. 1073 framework acceptances including 1026 simulated, 1164 failed and one skipped. Nine new simulations, no lost acceptances. The compile-only t_initarray_nonarray recovered. No retries. See verification/m10/csharp-inventory-o.json and the per-driver TSV. Later focused passes are separate.

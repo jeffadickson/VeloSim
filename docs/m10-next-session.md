@@ -1,5 +1,17 @@
 # Continue M10
 
+## QUAL-341 | Frozen C# inventory O
+
+VeloSim 3f34e0bbbf06bd0aa92c0015dae99749c80d0e28, frontend 0324c68081dad576d1737b5ac0c1e73e19c17273, upstream 848d926ebd4addacacd294dc84e35d9d4ae8078c. Pin456 and build422 two-state. The first run from 09:05:15 to 09:58:25 UTC on December 17 returned exit 10. All 2238 original IDs and hashes matched N. 1073 framework acceptances including 1026 simulated, 1164 failed and one skipped. Nine new simulations, no lost acceptances. The compile-only t_initarray_nonarray recovered. No retries. See verification/m10/csharp-inventory-o.json and the per-driver TSV. Later focused passes are separate.
+
+## QUAL-347 | Frozen C# inventory P
+
+December 17 UTC. Independent Windows clones on codex/m10-completion. VeloSim 330118bad189aaf55cd307e014d6d7a2baa73a81 and frontend 1182f8bbacb78d22d3eea7de5f210b447cbf517f. Windows .NET SDK 11.0.101 Release, pin464 Vfe.dll 3b943bbc20f43abc3fbea409eb9bb2d299d283f634a2a0899e558262c39c6591. WSL Ubuntu-24.04 build422 reader e4a9cb3bba03096c9a177aecce43bc7802b2972e1288104fea77bb322b4a1d35. clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. The original Verilator v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c simulator and simulator_st drivers use the same adapter and limits as O. Three workers, phase limits 300/300/900/120 seconds and 28800 overall.
+
+WSL /tmp/m10dev1212/cs2238p464 PID 2869363 started 09:59:22 UTC. Verify all directories first. Check campaign.log, start.utc, complete.utc, exit, reconcile.log, summary.json and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinned464/gate.stderr. From cs2238p464/test_regress verify sha256sum -c --quiet ../inputs.sha256 and run python3 -B velosim_compare.py ../../cs2238o456 ../../cs2238p464 after completion. Compare IDs, driver hashes, the 165 rand|constr statuses and 117 historical cases. Baseline files in scope264/inventory456. No retries or additions from focused runs.
+
+CTest 425 PID 2862187 started 09:56:30 with the same pin464 and a separate frozen copy of the same reader and native sources. Check build425/ct425.log, ct425.exit, ct425.done and pinned464/ct425.err. Verify sha256sum -c --quiet inputs.sha256 cli.sha256 ct425.sha256 from build425. CTest timeout 6800 seconds. Previous CTest 424 passed on pin458 in 1279.13 seconds, see QUAL-342. Keep new work in pin465, state539 and build426 or later.
+
 ## QUAL-346 | External constructor defaults and real type arguments
 
 Frontend 1182f8bbacb78d22d3eea7de5f210b447cbf517f and VeloSim commit introducing verification/m10/csharp-external-defaults.json. Pin464 accepted 23/23 focused simulations including t_class_new_noparen. Freeze this set of changes for the full inventory. CTest 425 started at 09:56:30 UTC on pin464. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

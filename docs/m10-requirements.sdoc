@@ -3701,3 +3701,11 @@ TITLE: External constructor defaults and real type arguments
 STATEMENT: >>>
 Verify omitted and overridden constructor defaults through C# specializations in csharp_externdefault and the upstream t_class_new_noparen driver. See VFE-M10-INTERVAL-186.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-347
+STATUS: Draft
+TITLE: Frozen C# inventory P
+STATEMENT: >>>
+Run the unchanged 2238 original Verilator v5.050 simulator and simulator_st Python drivers on frozen pin464 and build422. Verify manifests, exact ID and driver hashes, phase outcomes and ledger completeness against O. Report changes in all 165 rand or constraint statuses and all 117 historical failures. Record skips, lost acceptances, non-executed outcomes and infrastructure interruptions separately. Do not mix later focused results or retries into P.
+<<<

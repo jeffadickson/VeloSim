@@ -1914,3 +1914,7 @@ The C# path rejected scoped new and dropped support for positional extends input
 ## QUAL-346 | External constructor defaults and real type arguments
 
 The class type argument resolver lacked real. The external signature checker rejected all constructor defaults even when the declaration and definition matched. Both affected t_class_new_noparen.
+
+## QUAL-341 | Frozen C# inventory O
+
+O had 639 unsupported, 256 generate, 156 simulation, 71 elaboration, 28 expectation or driver, 12 driver and two native failures. These are first failure categories. The unresolved semantic and infrastructure totals require individual evidence. See the immutable TSV for all rows.
