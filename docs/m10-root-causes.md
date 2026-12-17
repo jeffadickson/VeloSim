@@ -1962,3 +1962,7 @@ Next investigate t_const_string_func on pin474. The original source passed Slang
 ## QUAL-358 | Constant string results and decimal formatting
 
 Named function return assignments lost text inside constant evaluation. The resulting numeric zero retained an apparent width of 80 in t_const_string_func.
+
+## QUAL-359 | Independent sparse record member traversal
+
+Inner foreach previously needed the live cursor of an enclosing traversal. A saved lower bound now handles independent literal and integer owners without altering allocation.

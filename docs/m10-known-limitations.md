@@ -1390,3 +1390,7 @@ Only module maps with one int-valued associative member and two unsigned int dom
 ## QUAL-358 | Constant string results and decimal formatting
 
 Only %s, %0s, %d, %0d and %% in the new constant formatter, decimal operands through 64 bits. String input formals remain open. VFE_CONST_STRING rejection covers direct unresolved string parameter calls. t_string_octal replay has null counts.
+
+## QUAL-359 | Independent sparse record member traversal
+
+Only one int-valued sparse member, both axes unsigned int. No missing-entry warning, whole owner deletion or storage for independently created empty owners. Original coverage-expression driver needs instrumentation and is outside the 17 selected drivers.

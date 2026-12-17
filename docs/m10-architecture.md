@@ -1785,3 +1785,7 @@ The high word identifies a record and the low word its member key. Outer next se
 ## QUAL-358 | Constant string results and decimal formatting
 
 Per-call string storage carries named function results through assignments and explicit returns. Decimal formatting interprets the operand at its declared signed width.
+
+## QUAL-359 | Independent sparse record member traversal
+
+Save the owner in the high half of a 64-bit lower bound. Short-circuit exists before next to preserve zero. Check high words at each iteration. Retain the enclosing cursor fast path.

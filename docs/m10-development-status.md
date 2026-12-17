@@ -1906,3 +1906,7 @@ cs474sparserows simulated all 10 selected drivers with 192/194 identified sites 
 ## QUAL-358 | Constant string results and decimal formatting
 
 Pin475 simulated all 14 selected drivers, including two recoveries vs P, outside frozen Q. Full packed runs 427 and 428 passed.
+
+## QUAL-359 | Independent sparse record member traversal
+
+Pin476 simulated 17/17 associative and sparse member drivers. Complete packed build429 running. These results are separate from inventory Q.

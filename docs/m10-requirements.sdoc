@@ -3797,3 +3797,11 @@ TITLE: Named string results and constant formatting
 STATEMENT: >>>
 Verify named assignment, loop updates, padding, unsigned magnitude, independent calls and malformed format rejection. Run original t_const_string_func and t_param_implicit_string plus negative output checks. See VFE-M10-INTERVAL-198.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-359
+STATUS: Draft
+TITLE: Independent sparse record member traversal
+STATEMENT: >>>
+Exercise sparse owner lookup, first key zero, empty rows, missed probes, variable mutation and maximal key values. Check that reads do not insert entries. Keep differential warning and storage observations separate. See VFE-M10-INTERVAL-199.
+<<<

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-359 | Independent sparse record member traversal
+
+Frontend 8fc9006d7dd6cf03c9560e21ea407422efa16e2b and VeloSim commit introducing verification/m10/csharp-sparse-seek.json. Pin476 simulated 17/17 associative and sparse member drivers. Complete packed build429 running. These results are separate from inventory Q. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-358 | Constant string results and decimal formatting
 
 Frontend ba47babe6cd2a338f1763b0b3861300f319dfb66 and VeloSim commit introducing verification/m10/csharp-const-format.json. Pin475 simulated all 14 selected drivers, including two recoveries vs P, outside frozen Q. Full packed runs 427 and 428 passed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
