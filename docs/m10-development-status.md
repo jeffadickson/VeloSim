@@ -1587,3 +1587,7 @@ The independent cs398maps run accepted all eight t_assoc drivers and all five se
 ## Inventory H | Frozen QUAL-288, 2026-12-17 UTC
 
 906/2238 original driver acceptances, including 861 with simulation. Net +53 vs G, with 54 newly accepted simulations and one loss. 1331 failures and one skip. No retry or semantic qualification credit. Frozen C# 8a9ec669602a1bfec83ad4b8be7ec12268f5379d, VeloSim e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d. See verification/m10/csharp-inventory-h.json and csharp-inventory-h.tsv.
+
+## QUAL-293 | Constant declaration defaults in unpacked records
+
+11/12 focused original drivers accepted. t_struct_unpacked_init and its parameter variant gained, with 86/86 observed guards across all accepted cases. The %p rendering gap remains. Inventory I and CTest build399 are on QUAL-292.

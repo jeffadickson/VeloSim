@@ -1545,3 +1545,7 @@ Project storage through the existing multidimensional select lowering while reta
 ## QUAL-292 | Context-sized packed record assignments
 
 Use one field-to-cast conversion for packed array patterns and flat record patterns. Match explicit keys to the declared order, fill defaults only for omitted fields and keep runtime operands live under continuous assignment.
+
+## QUAL-293 | Constant declaration defaults in unpacked records
+
+Evaluate supported integral member defaults at the definition in the specialized scope. Index them by member identity. A variable without a declaration initializer receives the complete initial value. An explicit pattern default takes precedence over an omitted field fallback.

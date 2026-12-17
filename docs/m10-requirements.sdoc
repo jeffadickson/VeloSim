@@ -3269,3 +3269,11 @@ TITLE: Size packed struct patterns before concatenation
 STATEMENT: >>>
 The packed C# path shall preserve declaration order, field widths and subsequent changes to a continuous pattern input. Verify csharp_packedrecord.sv, t_struct_pat_width and t_struct_packed_value_list in verification/m10/csharp-packed-record.json. See VFE-M10-INTERVAL-132.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-293
+STATUS: Draft
+TITLE: Bind integral unpacked struct defaults in the declaring instance
+STATEMENT: >>>
+Two specializations of an unpacked record with an all-ones 94-bit mask shall retain independent values through emission and simulation. Verify csharp_recordinit.sv, t_struct_unpacked_init and t_struct_unpacked_init_param in verification/m10/csharp-record-defaults.json. Check output formatting independently of guard reach. See VFE-M10-INTERVAL-133.
+<<<

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-293 | Constant declaration defaults in unpacked records
+
+Frontend aa3e0fed60bc3f628657a71b6163e9949da9d930 and VeloSim commit introducing verification/m10/csharp-record-defaults.json. 11/12 focused original drivers accepted. t_struct_unpacked_init and its parameter variant gained, with 86/86 observed guards across all accepted cases. The %p rendering gap remains. Inventory I and CTest build399 are on QUAL-292. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## Inventory H | Frozen QUAL-288, 2026-12-17 UTC
 
 906/2238 original driver acceptances, including 861 with simulation. Net +53 vs G, with 54 newly accepted simulations and one loss. 1331 failures and one skip. No retry or semantic qualification credit. Frozen C# 8a9ec669602a1bfec83ad4b8be7ec12268f5379d, VeloSim e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d. See verification/m10/csharp-inventory-h.json and csharp-inventory-h.tsv.

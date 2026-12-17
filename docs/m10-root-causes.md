@@ -1660,3 +1660,7 @@ Field widths were absent from untyped pattern concatenation. Declaration-order b
 ## Inventory H | Frozen QUAL-288, 2026-12-17 UTC
 
 Of 1331 failures, 639 were unsupported driver contracts, 303 generation, 171 elaboration, 173 simulation, 4 native, 29 expectation or driver and 12 driver failures. These are phase counts. See the TSV for first signals. 37 transitions into VFE_INTERFACE_TYPE include the one lost acceptance. Compare against QUAL-292 before attributing any of these to missing types.
+
+## QUAL-293 | Constant declaration defaults in unpacked records
+
+Unpacked scalar record field initializers were discarded at type construction. Width-aware storage restores the 94-bit ones mask and parameter field. The mixed pattern parser rejection in t_struct_init is separate.

@@ -1150,3 +1150,7 @@ Signed and dynamic subscript arithmetic beyond the tested cases remains open. t_
 ## QUAL-292 | Context-sized packed record assignments
 
 The new packed record path handles flat integral fields. Type keys, nested aggregates and variable initializers require additional work. t_struct_pat now diagnoses the unsupported type keys instead of reaching generation.
+
+## QUAL-293 | Constant declaration defaults in unpacked records
+
+The compatibility fallback for omitted named constants is rejected by Slang. t_struct_unpacked_init checks fields but not the aggregate formatting. Decimal %p output is insufficient. Nested default layouts, nonconstant expressions and four-state initialization are unqualified.
