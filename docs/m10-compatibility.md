@@ -311,3 +311,9 @@ December 17 UTC. Independent Windows clones on codex/m10-completion. VeloSim 330
 ## December 17 | C# pin474 continuation
 
 VeloSim 849deb04fdd6ca9996f3ef1e7598ae6508141179 with frontend 7acbbbc6c8338c192acd38bdb47c777fec4f0602. Windows .NET 11.0.101 Release pin474 Vfe.dll 77e760961aaa1566e0d2cfee3523b8924fd970cc8beaea96bb15af09e83f8905 and Linux build422 reader as QUAL-356. CTest 427 on pin471 and CTest 428 on pin474 were active at 11:10 UTC. Verify exit, completion timestamps, CLI and input manifests before claiming results. Q is the independent pin472 inventory. Do not mix focused or later test results into it.
+
+## QUAL-356 | Inventory Q reconciled
+
+December 17 UTC. Independent Windows clones on codex/m10-completion. VeloSim cd89157462e6adb755b06c12a5cf0b1301194abe and frontend 24afea19e34a437032628ce365e9fc1b90a04b6b. Windows .NET SDK 11.0.101 Release, pin472 Vfe.dll 57888288fd4927cfc1118a1eaa1b9718c3b84c13a4feed03bdf8915189e82ac8. WSL Ubuntu-24.04 build422 reader e4a9cb3bba03096c9a177aecce43bc7802b2972e1288104fea77bb322b4a1d35. clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. The original Verilator v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c simulator and simulator_st drivers use the same adapter and limits as P. Three workers, phase limits 300/300/900/120 seconds and 28800 overall.
+
+The 2,238 original two-state C# drivers accepted 1,084 first attempts including 1,037 simulations (+2 vs P, no losses), 44 compile only, 2 positive lint and 1 diagnostic. 1,153 failed and t_array_pattern_enum skipped. No retries. t_foreach_const and t_foreach_nested now simulated successfully. t_foreach advanced to a generated-source check and still failed. No other category transitions.

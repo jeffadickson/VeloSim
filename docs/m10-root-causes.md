@@ -1966,3 +1966,7 @@ Named function return assignments lost text inside constant evaluation. The resu
 ## QUAL-359 | Independent sparse record member traversal
 
 Inner foreach previously needed the live cursor of an enclosing traversal. A saved lower bound now handles independent literal and integer owners without altering allocation.
+
+## QUAL-356 | Inventory Q reconciled
+
+639 unsupported contracts, 252 generation, 156 simulation, 63 elaboration, 28 expectation or driver, 13 driver and 2 native failures. These are stage counts. The generated-source contract for t_foreach requires actual constant propagation through calls. Preserve its failure until that behavior is implemented and observed.
