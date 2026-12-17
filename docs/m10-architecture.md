@@ -1669,3 +1669,7 @@ Evaluate a parameter expression with the caller's source manager. Follow the ali
 ## QUAL-325 | Forward class layouts and render the dynamic integral object
 
 Forward value formals before selecting the base. Evaluate package-qualified class actuals in the caller. Materialize simple alias bodies on demand. For an integral class family, retain a numeric handle and render the dynamic object through a virtual writer, derived fields before base fields. This is a shared consumer change exercised with C# graphs.
+
+## QUAL-326 | Bind multiple class type ports in declaration order
+
+Reused the existing argument resolver for ordered type lists. Defaults see an incremental declaration scope. Normalize named arguments to declaration order before building the specialization and serialize each binding as a separate parameter.

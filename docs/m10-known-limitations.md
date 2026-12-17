@@ -1274,3 +1274,7 @@ Static constant getters require a single return of an owned integral parameter a
 ## QUAL-325 | Forward class layouts and render the dynamic integral object
 
 Dynamic class %p support is bounded to integral and enum instance fields across the family. Mixed layouts, static fields, interfaces, arrays and nested handles are outside this extension. Late class constants follow Verilator where Slang diagnoses use before declaration. Other frontend campaigns and four-state behavior were not tested.
+
+## QUAL-326 | Bind multiple class type ports in declaration order
+
+Multiple type formals share the supported single-type domain. Arbitrary mixed type and value lists remain open. Verilator rejected one spelling of a base assignment that Slang accepted. Graph identity tests cover equivalent reversed named arguments separately from the portable simulation.

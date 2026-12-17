@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-326 | Bind multiple class type ports in declaration order
+
+Frontend 2e40b20b5d1e921676c525bb93e63ba908d6317f and VeloSim commit introducing verification/m10/csharp-type-pairs.json. The 24-driver type group retained the selected prior successes. Seven new simulation acceptances postdate the pin439/build415 M freeze. Continue with t_class_param_type and t_class_param_extends3. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-321 | Frozen C# inventory L
 
 VeloSim 9c421a7c73a484c2fdd7ca3a0a960ae5369bf231 and frontend 970d5bd91c037088312719c69d769a6e90e0aafa, pin433/build412. L closed 2026-12-17 07:00:48 UTC at 1,032/2,238 with 986 simulations. See csharp-inventory-l.json and .tsv under verification/m10. No losses. QUAL-322 onward is outside L.

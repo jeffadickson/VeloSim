@@ -3533,3 +3533,11 @@ TITLE: Forward class layouts and render the dynamic integral object
 STATEMENT: >>>
 Verify csharp_classforward.sv and csharp_classpattern.sv through the C# graph. In the shared two-state generator, render supported integral class families through the dynamic object in derived-to-base order. Keep the numeric handle and null behavior distinct. Verify upper bits, signed bit patterns, inherited fields and base handles. See VFE-M10-INTERVAL-165.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-326
+STATUS: Draft
+TITLE: Bind multiple class type ports in declaration order
+STATEMENT: >>>
+Verify csharp_classpair.sv through packed C# UHDM with an inherited specialization and reversed named arguments. Require the correct static owners to compute 42 and print CLASS_PAIR_OK. See VFE-M10-INTERVAL-166.
+<<<

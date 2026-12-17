@@ -1766,3 +1766,7 @@ Five additional focused simulation gains. Frozen M uses pin439/build415, includi
 All 2,238 original v5.050 driver IDs and hashes matched K. L recorded 1,032 framework acceptances, including 986 simulations, 43 compile-only successes, two lint successes and one diagnostic contract. The remaining 1,205 failed and t_array_pattern_enum skipped. Driver runtime 3,073 s, exit 10. Net gain of 26 simulations, no lost simulation or acceptance. No forced results, timeout or kill signatures. This is one run, with no retry credit or independent semantic certification.
 
 All 117 historical driver hashes matched. Of those, 110 were accepted and 106 ran simulations. The seven remaining contracts are unchanged from QUAL-239. Among 165 rand|constr drivers, 158 accepted and 154 simulated. Only t_randomize_std_static changed its status sequence from K. It recovered in L.
+
+## QUAL-326 | Bind multiple class type ports in declaration order
+
+The 24-driver type group retained the selected prior successes. Seven new simulation acceptances postdate the pin439/build415 M freeze. Continue with t_class_param_type and t_class_param_extends3.

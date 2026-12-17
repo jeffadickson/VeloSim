@@ -1822,3 +1822,7 @@ Ten focused simulations recovered from K's 37 class template first errors across
 ## QUAL-321 | Frozen C# inventory L
 
 The 26 gains comprise two earlier elaboration failures, sixteen generation failures and eight simulation failures. The L first failures include 639 unsupported contracts, 115 elaborations, 250 generations, two native builds, 158 simulations, 29 expectation or driver mismatches and 12 other driver failures. These are phase counts. Map them to causes using the exact driver scripts and first diagnostics in csharp-inventory-l.tsv.
+
+## QUAL-326 | Bind multiple class type ports in declaration order
+
+17 of the 37 L class-template first failures now have focused simulation acceptances. This includes t_param_resolve_args, t_class_default_type_param, t_class_extends_param_scope, t_class_param_static, t_class_param_comparator and both t_iface_param_class_type variants. The latter two share a source.
