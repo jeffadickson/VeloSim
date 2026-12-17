@@ -175,3 +175,19 @@ All pairs below use v5.050 at 848d926ebd4addacacd294dc84e35d9d4ae8078c. Linux bu
 | 299 | 20f3816 | 4fff2fa190 | 23/36 | csharp-class-config.json |
 
 Latest pair 20f3816e2b8bc5aedcfb7d78f1fe9c4d994735c0 with 4fff2fa190cbc8d03d37a27646b7c651fa5c4761. The final JSON includes a join of the seven groups against H. Overlapping selections and changed revisions preclude adding these counts to any full inventory.
+
+## QUAL-306 checkpoint | C# classes and typed associative keys
+
+Latest tested pair VeloSim 465e858358c3571bd229261f8e75266a2d0f547b with frontend 03c3b23752fba68d13ac5e04dbebb987ec471abe. Original v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c, C# two-state only. Windows .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize. Shared reader SHA256 e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53. Deferred frontend ports are tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7794795615).
+
+| QUAL | VeloSim | C# frontend | Accepted / selected | Simulated and accepted | Evidence in verification/m10 |
+| --- | --- | --- | --- | --- | --- |
+| 300 | 017466a64 | 9c0adaf6f5 | 9/19 | 9 | csharp-static-owner.json |
+| 301 | dc831f3be | 5f411591e3 | 11/19 | 11 | csharp-qualified-static.json |
+| 302 | f8f755751 | aa95f20337 | 16/23 | 16 | csharp-concrete-classes.json |
+| 303 | 539c08b8c | 57906eb644 | 20/29 | 19 | csharp-required-bases.json |
+| 304 | 26e1f638b | 219c57d891 | 35/52 | 34 | csharp-class-key-types.json |
+| 305 | 9c6e5b9a9 | 0f1c147c7f | 38/56 | 37 | csharp-enum-actuals.json |
+| 306 | 465e85835 | 03c3b23752 | 9/13 | 9 | csharp-enum-order.json |
+
+Full revisions and a per-driver comparison are in verification/m10/csharp-classes-vs-i.json. Inventory J uses QUAL-302, before the last four groups. Compiler flags do not imply measured vectorization or throughput gains.

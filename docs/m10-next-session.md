@@ -1,5 +1,23 @@
 # Continue M10
 
+## QUAL-306 checkpoint | C# classes and typed associative keys
+
+Latest tested pair VeloSim 465e858358c3571bd229261f8e75266a2d0f547b with frontend 03c3b23752fba68d13ac5e04dbebb987ec471abe. Original v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c, C# two-state only. Windows .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize. Shared reader SHA256 e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53. Deferred frontend ports are tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7794795615).
+
+Work only on codex/m10-completion in the independent clones. Preserve running work. Read the final compatibility section, QUAL-303 through 306 in m10-qualification.md and verification/m10/csharp-classes-vs-i.json. Keep the original 2,238 driver contracts unchanged. No C++ or Rust frontend work. No change to the four-state claims.
+
+Full two-state inventory I passed 957/2238 original v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c simulator and simulator_st drivers including 912 simulations, +51 vs H zero losses, QUAL-292. No retry or semantic qualification credit. See verification/m10/csharp-inventory-i.json and TSV. 158/165 rand|constr accepted including 154 simulated. Historical 117 from csharp-recovery.json still 110/117 recovered, 106 simulated. QUAL-239 seven unresolved exact contracts, two invalid inputs, four diagnostic/driver mode conflicts and a signed division mismatch in t_constraint_operators:105. Preserve original tests, diagnostics, seed and 2238 IDs. Build400 pin409 and build401 pin412 full compiler_csharp_packed CTests passed separately 1/1 (1353.64s and 1377.10s). Three SHA256 manifests per build checked clean.
+Inventory J running cs2238j412 at /tmp/m10dev1212 Ubuntu-24.04 started 03:35:08 UTC PID1742533. Frozen QUAL-302 C# aa95f2033745ee8cdf439462ad3dc23688f3fa99 VeloSim f8f75575190ffa9f1538bae21eb4ddd5cc955707 pinned412/net with build398 reader e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53. Inspect campaign.log, exit, drivers.jsonl, reconcile.log, baseline.json, summary.json, complete.utc, Windows pinned412/gate.stderr. After completion from checked cs2238j412/test_regress verify sha256sum -c --quiet ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238i398 ../../cs2238j412 and reconcile. Publish J JSON and TSV as for I, compare all 165 and historical 117 and changed IDs; investigate losses before launching K. Do not add focused gains.
+
+Windows artifacts are under CODEX_ARTIFACT_ROOT/VeloSim/m10-port222. WSL native scratch is /tmp/m10dev1212 in Ubuntu-24.04. From that verified directory use the following checks.
+
+```bash
+test -d build402 && (cd build402 && tail -5 ct402.log && cat ct402.exit ct402.done && sha256sum -c --quiet inputs.sha256 cli.sha256 ct402.sha256)
+test -d cs2238j412/test_regress && (cd cs2238j412/test_regress && test -s ../complete.utc && sha256sum -c --quiet ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238i398 ../../cs2238j412)
+```
+
+Build402 started 04:11:04 UTC on 2026-12-17, PID 1852219, pin 417, QUAL-306. Check pinned417/ct402.err on Windows. Neither active job has a final result in this handoff. Use fresh pinned418, scope264/state491 and build403 or higher. Continue with typed constant-function frames and sequence formal binding. Preserve the seven unresolved contracts and do not tune seeds, fabricate zero values or weaken diagnostics.
+
 ## QUAL-306 | Enum order and names across class specializations
 
 Frontend 03c3b23752fba68d13ac5e04dbebb987ec471abe and VeloSim commit introducing verification/m10/csharp-enum-order.json. Pin 417 accepted and simulated 9/13 focused enum and class drivers. t_class_param_rewrite recovered. The two-state gate remains the original 2,238. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

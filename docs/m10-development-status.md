@@ -1651,3 +1651,11 @@ Pin 416 accepted 38/56 including 37 simulations. The seven historical contracts 
 ## QUAL-306 | Enum order and names across class specializations
 
 Pin 417 accepted and simulated 9/13 focused enum and class drivers. t_class_param_rewrite recovered. The two-state gate remains the original 2,238.
+
+## QUAL-306 checkpoint | C# classes and typed associative keys
+
+Latest tested pair VeloSim 465e858358c3571bd229261f8e75266a2d0f547b with frontend 03c3b23752fba68d13ac5e04dbebb987ec471abe. Original v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c, C# two-state only. Windows .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize. Shared reader SHA256 e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53. Deferred frontend ports are tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7794795615).
+
+957/2238 original driver acceptances, 912 with simulation. Net +51 versus H and no losses. 1,280 failed and one skipped. Frozen C# d883b7a050780e684127013a41db65b9ff007e1a and VeloSim 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6. See verification/m10/csharp-inventory-i.json and csharp-inventory-i.tsv. No retries or semantic qualification credit. Of the 165 rand|constr cases, 158 accepted including 154 simulated. The historical 117 still have 110 recovered including 106 simulated. Four driver contracts require incompatible scenario and diagnostic behavior, two inputs fail independent language checks and one draw exposes a difference between a constrained expression and its check. See QUAL-239 through QUAL-241. Subsequent wildcard and dynamic-array improvements do not change those driver contracts.
+
+Compare the most recent selection per ID across QUAL-300 through QUAL-306 with I. The 61 shared names and driver hashes account for 23 acceptances in I and 41 in the focused observations, including 40 simulations. Eighteen I failures now accepted on focused runs, 17 with simulation and one compile-only. One of the 18, t_class_param_typedef6, already appeared in the QUAL-293 through 299 comparison. No I acceptances lost in these selections. This comparison spans multiple revisions. Full J and the latest packed CTest were in progress at handoff.
