@@ -1685,3 +1685,7 @@ Convert each value actual once at its declared width. Resolve defaults using the
 ## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
 
 Resolve the element and index types together before import. Use the same canonical integral descriptor for explicit class types and declaration-site aliases. Preserve nominal class and enum identity.
+
+## QUAL-330 | Executable reachability through class helper types
+
+Conditional publication covers applied classes too. The factory retains all declarations. A default body creating a specialization no longer anchors an otherwise dead cycle in AllClasses.

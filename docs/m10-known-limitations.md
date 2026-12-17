@@ -1290,3 +1290,7 @@ String, real and arbitrary aggregate class arguments remain outside this binder.
 ## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
 
 Failure to equate Store#() and Store#(bit [7:0]) on standalone Verilator is a reference disagreement. The directed alias check is a separate contract. No four-state claim.
+
+## QUAL-330 | Executable reachability through class helper types
+
+The native unresolved reference diagnostic in livehelper lacks a source coordinate. Static graph reachability does not establish execution of all methods.

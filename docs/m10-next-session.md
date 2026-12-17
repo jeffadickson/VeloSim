@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-330 | Executable reachability through class helper types
+
+Frontend 42804335b2a4582a6b3996eef8c9ecfaa8238331 and VeloSim commit introducing verification/m10/csharp-class-application-reach.json. 26/37 original driver simulations accepted on pin446 with build415. Five gains from QUAL-327 including t_class_param_typedef. Does not change frozen inventory M. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
 
 Frontend 20b82234a8c8d12f7536bed06e7d7d252dec36f5 and VeloSim commit introducing verification/m10/csharp-key-alias-scope.json. Pin445, reader build415. 24/27 original simulations accepted in cs445mapalias, including all 14 selected associative drivers. Two directed typed array probes passed. Inventory M remains separate. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

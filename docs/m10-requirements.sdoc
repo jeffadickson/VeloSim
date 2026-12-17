@@ -3565,3 +3565,11 @@ TITLE: Declaration scope for associative aliases and integral class defaults
 STATEMENT: >>>
 Exercise compilation-unit and imported associative arrays with shadowed key aliases and high-bit differences via the packed C# reader. Check specialization storage and class map lookups with both declaration and caller aliases. See VFE-M10-INTERVAL-169.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-330
+STATUS: Draft
+TITLE: Reachable class applications through helper typedefs
+STATEMENT: >>>
+Check both sides of the C# executable class graph with an unused invalid helper, a statically called valid specialization and a reachable invalid helper. Reject the live error without generating a simulator. See VFE-M10-INTERVAL-170.
+<<<

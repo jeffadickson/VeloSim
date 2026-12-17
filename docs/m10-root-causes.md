@@ -1842,3 +1842,7 @@ Class template cohort now has eight elaboration and four generation failures. t_
 ## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
 
 Previously the compilation unit dropped non-class unpacked dimensions and packages used a second partial shape decoder. Both now share ResolveAlias. Next distinguish helper specializations created by defaults from reachable bodies, then resolve qualified package applications.
+
+## QUAL-330 | Executable reachability through class helper types
+
+Initializing the unused Bar#(int) default created a Foo helper. Treating that helper as a simulation root pulled an unresolved S::x into generation. Following concrete class, storage, inheritance and static-call edges preserves the two valid targets and rejects reachable invalid helpers.

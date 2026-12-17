@@ -1786,3 +1786,7 @@ Two additional focused class successes outside inventory M. Full packed CTest fo
 ## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
 
 Pin445, reader build415. 24/27 original simulations accepted in cs445mapalias, including all 14 selected associative drivers. Two directed typed array probes passed. Inventory M remains separate.
+
+## QUAL-330 | Executable reachability through class helper types
+
+26/37 original driver simulations accepted on pin446 with build415. Five gains from QUAL-327 including t_class_param_typedef. Does not change frozen inventory M.
