@@ -1760,3 +1760,9 @@ Two further focused simulation gains in the class template family. Full packed C
 ## QUAL-325 | Forward class layouts and render the dynamic integral object
 
 Five additional focused simulation gains. Frozen M uses pin439/build415, including QUAL-322 instrumentation. Full packed CTest started at 06:54 UTC on pin439/build416. Inspect ct416.log and manifests.
+
+## QUAL-321 | Frozen C# inventory L
+
+All 2,238 original v5.050 driver IDs and hashes matched K. L recorded 1,032 framework acceptances, including 986 simulations, 43 compile-only successes, two lint successes and one diagnostic contract. The remaining 1,205 failed and t_array_pattern_enum skipped. Driver runtime 3,073 s, exit 10. Net gain of 26 simulations, no lost simulation or acceptance. No forced results, timeout or kill signatures. This is one run, with no retry credit or independent semantic certification.
+
+All 117 historical driver hashes matched. Of those, 110 were accepted and 106 ran simulations. The seven remaining contracts are unchanged from QUAL-239. Among 165 rand|constr drivers, 158 accepted and 154 simulated. Only t_randomize_std_static changed its status sequence from K. It recovered in L.

@@ -1818,3 +1818,7 @@ A declaration-time rejection masked a second issue. Alias qualification was sear
 ## QUAL-325 | Forward class layouts and render the dynamic integral object
 
 Ten focused simulations recovered from K's 37 class template first errors across QUAL-323 through 325. Three of the ten exposed a second failure when %p rendered the handle address. Next prioritize multiple class type formals and nested defaults.
+
+## QUAL-321 | Frozen C# inventory L
+
+The 26 gains comprise two earlier elaboration failures, sixteen generation failures and eight simulation failures. The L first failures include 639 unsupported contracts, 115 elaborations, 250 generations, two native builds, 158 simulations, 29 expectation or driver mismatches and 12 other driver failures. These are phase counts. Map them to causes using the exact driver scripts and first diagnostics in csharp-inventory-l.tsv.

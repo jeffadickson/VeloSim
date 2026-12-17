@@ -1,5 +1,11 @@
 # Continue M10
 
+## QUAL-321 | Frozen C# inventory L
+
+VeloSim 9c421a7c73a484c2fdd7ca3a0a960ae5369bf231 and frontend 970d5bd91c037088312719c69d769a6e90e0aafa, pin433/build412. L closed 2026-12-17 07:00:48 UTC at 1,032/2,238 with 986 simulations. See csharp-inventory-l.json and .tsv under verification/m10. No losses. QUAL-322 onward is outside L.
+
+Inventory M (cs2238m439) began 07:01:47 UTC, PID 2302356. VeloSim a51e686cd28be8c21077596d85dd3ac357e0652c and frontend 9b8c520ca2c5fe59edb747dd4d106cc0a81efcde, pin439/build415. CLI Vfe.dll SHA256 28916f77c0c7e1d9f21b5dce9e4d91bc3abe2593c81ff70071d977006aec01a7. Reader SHA256 9810b68b03a05f8450cad1b08dec5001eae3e5eb8394c53b997d9ba2b03c52ba. Same pinned drivers and limits, three workers. Only adapter change is QUAL-322 evidence. Compare all hashes and phase transitions with L, then join against csharp-recovery.json. Check build416/ct416 for the same pair, started 06:54:54 UTC PID 2281266. Earlier 411, 413 and 414 passed. No C++ or Rust frontend campaign.
+
 ## QUAL-325 | Forward class layouts and render the dynamic integral object
 
 Frontend 9b8c520ca2c5fe59edb747dd4d106cc0a81efcde and VeloSim commit introducing verification/m10/csharp-class-forwarding.json. Five additional focused simulation gains. Frozen M uses pin439/build415, including QUAL-322 instrumentation. Full packed CTest started at 06:54 UTC on pin439/build416. Inspect ct416.log and manifests. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
