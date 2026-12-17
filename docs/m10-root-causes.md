@@ -1652,3 +1652,7 @@ Four modport paths treated the view as a sub-instance. Two bare generate regions
 ## QUAL-291 | Unpacked record slices and signed storage bounds
 
 t_array_in_struct wrote one bit per 32-bit element. A further defect read masked negative bounds as positive integers, turning a four-element field into a maximum-width store and overwriting neighboring storage.
+
+## QUAL-292 | Context-sized packed record assignments
+
+Field widths were absent from untyped pattern concatenation. Declaration-order binding and per-field casts fixed t_struct_pat_width and t_struct_packed_value_list. Next separate type-key precedence from initialization of omitted unpacked fields.

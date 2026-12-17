@@ -1541,3 +1541,7 @@ Collect data declarations through transparent generate regions in both module el
 ## QUAL-291 | Unpacked record slices and signed storage bounds
 
 Project storage through the existing multidimensional select lowering while retaining array ranges in the graph. Apply typed constant patterns at the assignment boundary. The native type width computation now shares array_bound with storage allocation, measures distances without signed overflow, and rejects illegal widths before multiplication.
+
+## QUAL-292 | Context-sized packed record assignments
+
+Use one field-to-cast conversion for packed array patterns and flat record patterns. Match explicit keys to the declared order, fill defaults only for omitted fields and keep runtime operands live under continuous assignment.

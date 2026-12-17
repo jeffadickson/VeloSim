@@ -1575,3 +1575,7 @@ QUAL-289 C# 30/31 original drivers accepted including all 17 t_lparam_dep_iface,
 ## QUAL-291 | Unpacked record slices and signed storage bounds
 
 Pinned397 passed 243 units and 116 properties. t_array_in_struct recovered with 16 reached guards on build386. The strengthened recordslice probe exposed an independent negative-bound defect, fixed and tested in build398.
+
+## QUAL-292 | Context-sized packed record assignments
+
+Two more original drivers recovered for packed record patterns. 13/15 accepted, including a rerun of the array slice driver with the updated reader. Full CTest build399 uses this checkpoint. Inventory H predates these changes.

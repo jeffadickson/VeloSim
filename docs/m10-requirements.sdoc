@@ -3261,3 +3261,11 @@ TITLE: Element and slice widths of unpacked record fields
 STATEMENT: >>>
 The C# reader shall interpret signed range bounds before computing the packed storage footprint and reject over-limit types with source context. The adjacent fields shall survive whole-array and slice writes. Trace cpp_codegen.cpp dimension_width, csharp_recordslice.sv and csharp_badextent.sv to verification/m10/csharp-record-slices.json. See VFE-M10-INTERVAL-131.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-292
+STATUS: Draft
+TITLE: Size packed struct patterns before concatenation
+STATEMENT: >>>
+The packed C# path shall preserve declaration order, field widths and subsequent changes to a continuous pattern input. Verify csharp_packedrecord.sv, t_struct_pat_width and t_struct_packed_value_list in verification/m10/csharp-packed-record.json. See VFE-M10-INTERVAL-132.
+<<<

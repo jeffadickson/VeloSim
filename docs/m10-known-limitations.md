@@ -1146,3 +1146,7 @@ Explicit modport expression aliases are outside named storage views. Counter rep
 ## QUAL-291 | Unpacked record slices and signed storage bounds
 
 Signed and dynamic subscript arithmetic beyond the tested cases remains open. t_array_pattern_packed stops in its initial block via $finish before 14 clock-dependent guards. Keep the original verdict separate from reach evidence.
+
+## QUAL-292 | Context-sized packed record assignments
+
+The new packed record path handles flat integral fields. Type keys, nested aggregates and variable initializers require additional work. t_struct_pat now diagnoses the unsupported type keys instead of reaching generation.

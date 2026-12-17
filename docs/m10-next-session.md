@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-292 | Context-sized packed record assignments
+
+Frontend d883b7a050780e684127013a41db65b9ff007e1a and VeloSim commit introducing verification/m10/csharp-packed-record.json. Two more original drivers recovered for packed record patterns. 13/15 accepted, including a rerun of the array slice driver with the updated reader. Full CTest build399 uses this checkpoint. Inventory H predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-291 | Unpacked record slices and signed storage bounds
 
 Frontend c02ca89ca0241cdff117e271b5fdee3ebffe7841 and VeloSim commit introducing verification/m10/csharp-record-slices.json. Pinned397 passed 243 units and 116 properties. t_array_in_struct recovered with 16 reached guards on build386. The strengthened recordslice probe exposed an independent negative-bound defect, fixed and tested in build398. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
