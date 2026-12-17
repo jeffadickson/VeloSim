@@ -1,5 +1,13 @@
 # Continue M10
 
+## QUAL-288 | Associative arrays and open contracts, 2026-12-17 UTC
+
+C# only. Verified frontend 8a9ec669602a1bfec83ad4b8be7ec12268f5379d and VeloSim e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d. See verification/m10/csharp-associative-recheck.json and csharp-cast-mask.json. C++ and Rust parity remains on [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7791347367).
+
+Inventory H is active. Check Ubuntu-24.04 /tmp/m10dev1212/cs2238h392 shell.pid 1399863 started 01:10:49 UTC, campaign.log, exit, complete.utc and reconcile.log. Check pinned392/gate.stderr under CODEX_ARTIFACT_ROOT/VeloSim/m10-port222. Keep the run isolated. From the checked H test_regress directory run `sha256sum -c ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238g382 ../../cs2238h392` on completion. Verify identities and hashes for all 2238, reconcile the 165 focus and 117 historical IDs, investigate losses, publish TSV and JSON as for G. Never add focused results. G at QUAL-280 has 853 accepts, 808 simulated. H uses pinned392 plus build386. Full packed CTest on build389 passed, predating QUAL-286 through 288. Use fresh state465 and pinned393 onward.
+
+Next isolate the two operand contexts at t_constraint_operators:105 with signed and unsigned witnesses, retaining the original seed. Keep three legal source successes separate from the golden diagnostic contracts. Check t_interface_array_parameter_aggregate:36 and t_queue_slice:131 from the live source and packed graph. Preserve no-stop and split-class limitations.
+
 ## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
 
 Inventory G independently reconciled with F. 853 accepts, 808 simulated. See verification/m10/csharp-inventory-g.json and csharp-inventory-g.tsv. Current source is newer than this campaign.

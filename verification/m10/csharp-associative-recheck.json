@@ -1,0 +1,426 @@
+{
+  "frontend": "8a9ec669602a1bfec83ad4b8be7ec12268f5379d",
+  "requirement": "VSIM-M10-QUAL-288",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "ffc5b55bb58a7f4c51b99ce2b40fb828cfb1bf43f6e723e4f78cf15ef39ccdba",
+  "eligible": 2238,
+  "run": "cs392focus",
+  "selected": 20,
+  "accepted": 13,
+  "failed": 7,
+  "acceptedSimulations": 13,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 13  Failed 7  Time 0:55",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_assoc",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      15.969,
+      true
+    ],
+    [
+      "t_assoc2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.737,
+      true
+    ],
+    [
+      "t_assoc_compare",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.972,
+      true
+    ],
+    [
+      "t_assoc_enum",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.713,
+      true
+    ],
+    [
+      "t_assoc_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      27.801,
+      true
+    ],
+    [
+      "t_assoc_ref_type",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.312,
+      true
+    ],
+    [
+      "t_assoc_wildcard",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.409,
+      true
+    ],
+    [
+      "t_assoc_wildcard_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      15.032,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_basic",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.065,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_others",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.531,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_wide",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.513,
+      true
+    ],
+    [
+      "t_constraint_global_cls_arr",
+      "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      [
+        0,
+        4
+      ],
+      0.66,
+      false
+    ],
+    [
+      "t_constraint_operators",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      8.184,
+      false
+    ],
+    [
+      "t_randomize_assoc_size",
+      "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.216,
+      true
+    ],
+    [
+      "t_randomize_inline_var_ctl_unsup_1",
+      "db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707",
+      [],
+      0.002,
+      false
+    ],
+    [
+      "t_randomize_inline_var_ctl_unsup_2",
+      "db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707",
+      [],
+      0.004,
+      false
+    ],
+    [
+      "t_randomize_method_types_unsup",
+      "37222ba47b901e37811fedf4886c6c199f0a5403f8e1872b35486a8adcdbcaf7",
+      [],
+      0.005,
+      false
+    ],
+    [
+      "t_randomize_null_unsup",
+      "2d338ecec76c30bdd836379573cd6b00cbe631545396444623d3f0a1b3d6be16",
+      [],
+      0.002,
+      false
+    ],
+    [
+      "t_randsequence_svtests",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      0.54,
+      false
+    ],
+    [
+      "t_std_randomize_assoc",
+      "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.673,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_assoc2",
+      "observed",
+      true,
+      2,
+      0,
+      "a6fa87ad44e1ffbf7ccf01567d4ceabb0f80573675d977a38a03b03de7623ed9"
+    ],
+    [
+      "t_assoc",
+      "observed",
+      true,
+      61,
+      0,
+      "5d780ead5e44fe186702792e44c5e356bc1478f502cbe815a405301478117a71"
+    ],
+    [
+      "t_assoc_compare",
+      "observed",
+      true,
+      20,
+      0,
+      "d784ba04e34f0fe4b3e951d82a70e4810ac87ef8710b37e2f00118f6bd7f761c"
+    ],
+    [
+      "t_assoc_enum",
+      "observed",
+      true,
+      2,
+      0,
+      "01c5f81a99b6bd12e0253adb04465c6873d735cf3742c1937c6634919944ce5f"
+    ],
+    [
+      "t_assoc_ref_type",
+      "observed",
+      true,
+      4,
+      0,
+      "f5571c10d9e1a92dfdbe330191d70f8f64182f44836ba99d2edac66fd622cd80"
+    ],
+    [
+      "t_assoc_wildcard",
+      "observed",
+      true,
+      12,
+      0,
+      "b60e9a67a0e1d6302e9e2cec39582daada8d1ee7fb2ac4967f08a030efa1d859"
+    ],
+    [
+      "t_randomize_assoc_size",
+      "observed",
+      true,
+      4,
+      0,
+      "644cb11b78fcc20264e3101f867d37537f3bf91ec7cafcc3b367327b5ace53b8"
+    ],
+    [
+      "t_assoc_wildcard_method",
+      "observed",
+      true,
+      48,
+      0,
+      "1329b8b732d781b8ded03d66aaf4d4c68f43b5c4e7ca060130a8bae7edb9cf33"
+    ],
+    [
+      "t_std_randomize_assoc",
+      "observed",
+      true,
+      4,
+      0,
+      "9daade14c06aa55aae0f7027ce34dedfacc150ad9054fea0d0e5976b185da4fc"
+    ],
+    [
+      "t_assoc_method",
+      "observed",
+      true,
+      101,
+      0,
+      "ce515401c421af22572680a8c1dbcfbb3f1fed3aee9f37ff6a2b6104bfa60514"
+    ],
+    [
+      "t_constraint_assoc_arr_others",
+      "observed",
+      true,
+      6,
+      0,
+      "4fc690a009227379b2b0eefcb08d7eeba114c7a27989c0376b4258871f5745d8"
+    ],
+    [
+      "t_constraint_assoc_arr_basic",
+      "observed",
+      true,
+      24,
+      2,
+      "10c16946bf99d746257cdaf7c884e4f5f6aefb61161ceda6643bf7aad2185fe9"
+    ],
+    [
+      "t_constraint_assoc_arr_wide",
+      "observed",
+      true,
+      12,
+      0,
+      "1e40923d22e9c665dfd9781b22201e8a1d39483a417995a18451492a56cfa367"
+    ]
+  ],
+  "identified": 300,
+  "notObserved": 2,
+  "velosim": "e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d",
+  "supplementalColumns": [
+    "driver",
+    "svSha256",
+    "goldenSha256",
+    "slang12_2",
+    "elaboration",
+    "generation",
+    "clang19SyntaxOnly"
+  ],
+  "supplemental": [
+    [
+      "t_randomize_inline_var_ctl_unsup_1",
+      "947c9a9edf2295d514e8a5732162fd984e32c945c5e650b9cf220a900e3a1daf",
+      "e7a9b86d3de8d2e6f1e1cc17b6ba412c21e1157655e73060bfa4469b567346ad",
+      1,
+      0,
+      4,
+      null
+    ],
+    [
+      "t_randomize_inline_var_ctl_unsup_2",
+      "d1586c98e23c6e5524281279a448483a71380da5570cbde1ac3f5e3c7757fbf7",
+      "a681bf377e4c87c1ff60fc28f12e49db534df24cd526fc9840ff0f8f74d54846",
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "t_randomize_method_types_unsup",
+      "361f1f64a0e95a74c587c5e5591563f47e3c8006d410e1338f322d5f3b8f10ef",
+      "cf087dfe09d0af38f19169f69d0327659f0af093a2e2e43ab9949a3a02b90e54",
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "t_randomize_null_unsup",
+      "b67527ff4655b3f0f9fd0fef1c470c792739b9a90bb6be3c09a0aa7cced766cd",
+      "3a9e65d6ef77f70f18bac185d80a66a43699f84f2cc957101b31411906029427",
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "openContracts": {
+    "t_constraint_global_cls_arr": "CLASS_HANDLE_ORDER line 32",
+    "t_constraint_operators": "$stop line 105",
+    "t_randsequence_svtests": "VFE_UNSUPPORTED_RANDSEQUENCE line 167",
+    "t_randomize_inline_var_ctl_unsup_1": "unsupported positive lint contract",
+    "t_randomize_inline_var_ctl_unsup_2": "unsupported positive lint contract",
+    "t_randomize_null_unsup": "unsupported positive lint contract",
+    "t_randomize_method_types_unsup": "C# standalone driver contract"
+  },
+  "supplementalScope": "Separate direct compilation only. No golden matches or semantic credit. null means not run.",
+  "replayCaveat": "t_constraint_assoc_arr_basic.v lines 175 and 176 belong to an uncalled self_check method. The upstream stimulus checks randomization success twice without invoking that method.",
+  "packedCTest": {
+    "build": "build389",
+    "frontend": "9a89b98243ace656f90296305c8c2b6157471a55",
+    "velosim": "0cffbd4039da8e49ed39fb24d1a982478f564276",
+    "test": "compiler_csharp_packed",
+    "passed": 1,
+    "failed": 0,
+    "testSeconds": 1287.27,
+    "manifestChecks": true
+  }
+}

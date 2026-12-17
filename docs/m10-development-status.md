@@ -1559,3 +1559,7 @@ cs392castmask accepted all 17 including four previously failing nested interface
 ## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
 
 853/2238 accepted including 808 simulations. Eight more than F without losses. 1384 failures and one skip. QUAL-281 through 288 are outside this frozen run.
+
+## QUAL-288 | Associative arrays and open contracts, 2026-12-17 UTC
+
+At QUAL-288 all 13 focused associative drivers accepted. Seven historical failures reproduced. Full H remains active. Earlier QUAL-285 packed CTest passed 1/1.
