@@ -1597,3 +1597,7 @@ Use the caller source manager for override dimensions. Keep state domain, signed
 ## QUAL-305 | Enum class identity, static map storage and inherited constants
 
 Use the enum typespec object ID within a single elaboration. Walk Extends for class enum labels and stop at a hiding declaration. Fold simple receivers only.
+
+## QUAL-306 | Enum order and names across class specializations
+
+Restrict early enum queries to an enum variable without receiver effects or arguments. Preserve enum label spelling on direct endpoint name queries. Use the numeric path only for declaration endpoints up to 64 bits.

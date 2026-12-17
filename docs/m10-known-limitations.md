@@ -1202,3 +1202,7 @@ Key conversion here concerns single-axis literal keys of int-valued maps. A patt
 ## QUAL-305 | Enum class identity, static map storage and inherited constants
 
 A graph-local ordinal is not an identity across builds. t_class_enum now reports a numeric handle instead of member formatting for %p. No four-state or dynamic receiver qualification.
+
+## QUAL-306 | Enum order and names across class specializations
+
+The default inner class still generates an uncalled method. Do not infer its coverage from the two executed specializations. Constant-function frames and value-dependent next, prev and name require independent qualification.

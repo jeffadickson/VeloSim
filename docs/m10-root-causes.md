@@ -1718,3 +1718,7 @@ Class actual domain previously depended on the default. Explicit scalar, vector 
 ## QUAL-305 | Enum class identity, static map storage and inherited constants
 
 An enum is identified by its declaration. Replacing that identity with width merged two maps in the mutation run. Inherited constants also require both member-access and scoped-name syntax to look up the concrete base.
+
+## QUAL-306 | Enum order and names across class specializations
+
+Bind first, last and num using declaration order in the same helper for simple enum variables. The remaining navigation failures require typed constant-function locals, runtime values or packed member identity.

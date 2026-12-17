@@ -1647,3 +1647,7 @@ Pin 414 accepted 35/52 focused drivers including 34 simulations. Typed associati
 ## QUAL-305 | Enum class identity, static map storage and inherited constants
 
 Pin 416 accepted 38/56 including 37 simulations. The seven historical contracts stayed open. Three new class and enum simulations passed.
+
+## QUAL-306 | Enum order and names across class specializations
+
+Pin 417 accepted and simulated 9/13 focused enum and class drivers. t_class_param_rewrite recovered. The two-state gate remains the original 2,238.

@@ -3373,3 +3373,11 @@ TITLE: Nominal enum specialization and inherited labels
 STATEMENT: >>>
 Two-state C# models shall distinguish static maps indexed by distinct same-layout enum types. Parameter-dependent and inherited class labels shall retain their values for simple dot and scoped references. See VFE-M10-INTERVAL-145.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-306
+STATUS: Draft
+TITLE: Enum declaration order for simple variables
+STATEMENT: >>>
+The two-state C# packed model shall preserve declaration order and label names across enum type actuals. Use the same count for an array dimension and a value expression. See VFE-M10-INTERVAL-146.
+<<<

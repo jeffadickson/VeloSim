@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-306 | Enum order and names across class specializations
+
+Frontend 03c3b23752fba68d13ac5e04dbebb987ec471abe and VeloSim commit introducing verification/m10/csharp-enum-order.json. Pin 417 accepted and simulated 9/13 focused enum and class drivers. t_class_param_rewrite recovered. The two-state gate remains the original 2,238. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-305 | Enum class identity, static map storage and inherited constants
 
 Frontend 0f1c147c7ff5370f69492cb0290b4205378d82ad and VeloSim commit introducing verification/m10/csharp-enum-actuals.json. Pin 416 accepted 38/56 including 37 simulations. The seven historical contracts stayed open. Three new class and enum simulations passed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
