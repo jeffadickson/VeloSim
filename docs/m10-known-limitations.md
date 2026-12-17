@@ -1102,3 +1102,7 @@ The packed lane subset covers bit and logic with explicit ranges up to 4096 bits
 ## QUAL-281 | Portless array constant functions
 
 No general non-ANSI argument binding, implicit function lifetime inference or comparison of arbitrary array types. No new evidence for other ports or four-state simulation. Active full runs must finish and reconcile separately.
+
+## QUAL-282 | Instance-specific int array parameters
+
+Typed strings, structs, multidimensional parameters and keyed array actuals are outside this checkpoint. Mixed-direction binding matches Slang on the recorded example and disagrees with Verilator.

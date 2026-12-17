@@ -3181,3 +3181,11 @@ TITLE: Portless constant functions returning fixed int arrays
 STATEMENT: >>>
 Verify two invocations of an explicit static function with a descending int array result. Check equality against opposite-direction arrays and inequality when one element differs. Trace tests/native/csharp_staticrows.sv to verification/m10/csharp-static-rows.json. See VFE-M10-INTERVAL-121.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-282
+STATUS: Draft
+TITLE: Instance-specific int array parameters
+STATEMENT: >>>
+Check an explicit named array, a positional pattern followed by a scalar and an unmodified sibling through ports and hierarchical reads. Trace tests/native/csharp_arrayslots.sv and verification/m10/csharp-array-bind.sv to verification/m10/csharp-array-slots.json. See VFE-M10-INTERVAL-122.
+<<<

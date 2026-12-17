@@ -1501,3 +1501,7 @@ Bind the packed declaration before generic concat lowering. Expand numeric keys 
 ## QUAL-281 | Portless array constant functions
 
 Absence of an ANSI port list requires inspecting the function body for ports. Check the argument count before evaluating any calls. Maintain one result-written bitmap per invocation. Compare fixed, one-dimensional constant int arrays in declaration order, using element type metadata and matching signedness.
+
+## QUAL-282 | Instance-specific int array parameters
+
+Defer array binding until the formal's shape is known. Preserve every positional slot, including array expressions that have no scalar projection. Bind the value before consulting defaults and retain declaration order. Reuse the instance scope for hierarchical parameter lookup.

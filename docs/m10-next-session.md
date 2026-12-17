@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-282 | Instance-specific int array parameters
+
+Frontend 5b636538655833a16cc5a4f0add7c398c2f8d129 and VeloSim commit introducing verification/m10/csharp-array-slots.json. cs385arrays recovered t_param_array2 and t_param_array8. G excludes both changes. Next handle typed text and packed struct array overrides. See QUAL-281 for the active run revisions and paths. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-281 | Portless array constant functions
 
 Use C# 89e2f30392c5107b0a0c58b4e8136b3896928aee and VeloSim commit introducing verification/m10/csharp-static-rows.json. Reader c51f957b3172386f0ea413471e0dae6840562fa5. No other frontend campaigns. Defer parity to [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). Verify branch, Git status and live jobs before work. Use pinned384 and state453 or newer.

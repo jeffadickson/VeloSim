@@ -1527,3 +1527,7 @@ Two more focused acceptances in cs382packed. No updated full number until invent
 ## QUAL-281 | Portless array constant functions
 
 cs383static accepted 10/14. t_param_array3 recovered in this selection. The frozen full result remains 845/2238 accepted including 800 simulated. Inventory G and full packed CTest are running on separate revisions.
+
+## QUAL-282 | Instance-specific int array parameters
+
+cs385arrays recovered t_param_array2 and t_param_array8. G excludes both changes. Next handle typed text and packed struct array overrides.
