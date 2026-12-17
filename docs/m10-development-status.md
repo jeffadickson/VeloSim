@@ -1756,3 +1756,7 @@ Focused three simulation gains. No K losses in this group. L was frozen before t
 ## QUAL-324 | Resolve dependent class constants through concrete owners
 
 Two further focused simulation gains in the class template family. Full packed CTest 414 covers through QUAL-323. Keep the later constant changes separate.
+
+## QUAL-325 | Forward class layouts and render the dynamic integral object
+
+Five additional focused simulation gains. Frozen M uses pin439/build415, including QUAL-322 instrumentation. Full packed CTest started at 06:54 UTC on pin439/build416. Inspect ct416.log and manifests.

@@ -3525,3 +3525,11 @@ TITLE: Resolve dependent class constants through concrete owners
 STATEMENT: >>>
 Require csharp_classconst.sv to print CLASS_CONSTANTS_OK after validating nested class defaults, aliased getter calls, enum casts and a derived 57-bit packed layout. See VFE-M10-INTERVAL-164.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-325
+STATUS: Draft
+TITLE: Forward class layouts and render the dynamic integral object
+STATEMENT: >>>
+Verify csharp_classforward.sv and csharp_classpattern.sv through the C# graph. In the shared two-state generator, render supported integral class families through the dynamic object in derived-to-base order. Keep the numeric handle and null behavior distinct. Verify upper bits, signed bit patterns, inherited fields and base handles. See VFE-M10-INTERVAL-165.
+<<<

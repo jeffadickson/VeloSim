@@ -1814,3 +1814,7 @@ Of 37 K class template first errors, 15 reported scoped class and 22 rejected a 
 ## QUAL-324 | Resolve dependent class constants through concrete owners
 
 A declaration-time rejection masked a second issue. Alias qualification was searched as a package. Both direct and typedef-based accesses now resolve concrete value class constants in the tested cases. The two new drivers reach all 22 guards.
+
+## QUAL-325 | Forward class layouts and render the dynamic integral object
+
+Ten focused simulations recovered from K's 37 class template first errors across QUAL-323 through 325. Three of the ten exposed a second failure when %p rendered the handle address. Next prioritize multiple class type formals and nested defaults.

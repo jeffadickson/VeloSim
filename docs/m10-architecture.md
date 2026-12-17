@@ -1665,3 +1665,7 @@ Key a value template by its declaring class node. Resolve actuals in the caller 
 ## QUAL-324 | Resolve dependent class constants through concrete owners
 
 Evaluate a parameter expression with the caller's source manager. Follow the alias to its owner, read only that body's members, and pass a checked static getter to the existing constant function evaluator. Keep nested argument resolution bounded.
+
+## QUAL-325 | Forward class layouts and render the dynamic integral object
+
+Forward value formals before selecting the base. Evaluate package-qualified class actuals in the caller. Materialize simple alias bodies on demand. For an integral class family, retain a numeric handle and render the dynamic object through a virtual writer, derived fields before base fields. This is a shared consumer change exercised with C# graphs.

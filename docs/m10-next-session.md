@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-325 | Forward class layouts and render the dynamic integral object
+
+Frontend 9b8c520ca2c5fe59edb747dd4d106cc0a81efcde and VeloSim commit introducing verification/m10/csharp-class-forwarding.json. Five additional focused simulation gains. Frozen M uses pin439/build415, including QUAL-322 instrumentation. Full packed CTest started at 06:54 UTC on pin439/build416. Inspect ct416.log and manifests. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-324 | Resolve dependent class constants through concrete owners
 
 Frontend f5b78089914303168cfbb51734b53db497ca8129 and VeloSim commit introducing verification/m10/csharp-class-constants.json. Two further focused simulation gains in the class template family. Full packed CTest 414 covers through QUAL-323. Keep the later constant changes separate. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

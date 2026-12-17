@@ -4816,26 +4816,54 @@ protected:
             (sig->sgn ? ",true" : ",false")+"); _arg.r=\"'{\"; "+fields+"_arg.r+=\"}\"; return _arg; }()";
     }
 
-    // The class field storage is separate. Bind the object once, including
-    // for null handles and for expressions that return a new object.
-    std::string enum_object_format(Node* value,Cls* cls) {
-        if (cls->base || cls->fields.empty() || !cls->arr_fields.empty()) return {};
-        for (auto* field:cls->fields) {
-            // Class members have no module-level enum value cache.
-            auto* type=unwrap_ts(ref1(field->node,"Typespec"));
-            if (field->static_prop || !type || type->object_type()!=OT::EnumTypespec) return {};
+    // %p visits the dynamic class first, then its bases. Generate a virtual
+    // writer only for referenced families whose complete layout is known.
+    // Keep the handle value for ordinary numeric conversions.
+    std::unordered_set<Cls*> pattern_roots_;
+    std::string integral_object_format(Node* value,Cls* cls) {
+        if (cls->is_interface) return {};
+        auto* root=cls;
+        while (root->base) root=root->base;
+        std::vector<Sig*> reads;
+        for (const auto& candidate:classes_) {
+            auto* family=candidate.get();
+            while (family->base) family=family->base;
+            if (family!=root) continue;
+            if (!candidate->arr_fields.empty()) return {};
+            for (auto* field:candidate->fields) {
+                auto* type=unwrap_ts(ref1(field->node,"Typespec"));
+                if (field->static_prop || field->vkind || !type) return {};
+                switch (type->object_type()) {
+                    case OT::EnumTypespec: case OT::BitTypespec: case OT::LogicTypespec:
+                    case OT::ByteTypespec: case OT::ShortIntTypespec: case OT::LongIntTypespec:
+                    case OT::IntegerTypespec: case OT::IntTypespec: break;
+                    default: return {};
+                }
+                reads.push_back(field);
+            }
         }
-        std::string code="[&]{ const auto _obj="+gen_cls_expr(value,cls)+
+        if (cur_rw_) for (auto* f:reads) cur_rw_->reads.insert(f->id);
+        pattern_roots_.insert(root);
+        return "[&]{ const auto _obj="+gen_cls_expr(value,cls)+
             "; auto _arg=vsim_rt::FmtArg::u64(reinterpret_cast<uintptr_t>(_obj.get()),64,false); "
-            "if (!_obj) { _arg.r=\"null\"; return _arg; } _arg.r=\"'{\"; ";
+            "if (!_obj) { _arg.r=\"null\"; return _arg; } _arg.r=\"'{\"; "
+            "_obj->__sv_pattern(_arg.r); _arg.r+=\"}\"; return _arg; }()";
+    }
+
+    std::string integral_pattern_writer(Cls* cls) {
+        std::string code="    virtual void __sv_pattern(std::string& _out) const";
+        if (cls->base) code+=" override";
+        code+=" {\n";
         for (auto* field:cls->fields) {
-            if (cur_rw_) cur_rw_->reads.insert(field->id);
-            auto access="_obj->"+field->cpp;
+            auto access="this->"+field->cpp;
             auto payload=field->w>64 ? "wide("+access+".w" : "u64("+access;
-            code+="_arg.r+=\""+std::string(field==cls->fields.front() ? "" : ", ")+cstr(field->sv_name)+
-                ":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(field->w)+",false)); ";
+            code+="      if (_out.size()>2) _out+=\", \";\n";
+            code+="      _out+=\""+cstr(field->sv_name)+
+                ":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(field->w)+",false));\n";
         }
-        return code+"_arg.r+=\"}\"; return _arg; }()";
+        // Qualified dispatch also preserves shadowed base fields.
+        if (cls->base) code+="      "+cls->base->cpp+"::__sv_pattern(_out);\n";
+        return code+"    }\n";
     }
 
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
@@ -4970,7 +4998,7 @@ protected:
                 if (all_str) { list += "vsim_rt::FmtArg::raw_str(" + gen_str_expr(a) + ")"; continue; }
             }
             if (Cls* ac = infer_cls(a)) {
-                if (auto pattern=enum_object_format(a,ac); !pattern.empty()) {
+                if (auto pattern=integral_object_format(a,ac); !pattern.empty()) {
                     list+=pattern;
                     continue;
                 }
@@ -10385,6 +10413,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 }
                 auto* root = c;
                 while (root->base) root = root->base;
+                if (pattern_roots_.contains(root)) o += integral_pattern_writer(c);
                 if (copy_roots_.contains(root)) {
                     // C++ memberwise copy gives separate data and shared
                     // nested handles. Do not execute SV initializers or new.

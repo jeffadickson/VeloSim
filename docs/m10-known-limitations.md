@@ -1270,3 +1270,7 @@ One integral parameter with supported literals, names or a packed record. No gen
 ## QUAL-324 | Resolve dependent class constants through concrete owners
 
 Static constant getters require a single return of an owned integral parameter and no arguments. Class actual arithmetic covers addition and subtraction of supported decimal literals. This does not resolve every fallback in general parameter evaluation.
+
+## QUAL-325 | Forward class layouts and render the dynamic integral object
+
+Dynamic class %p support is bounded to integral and enum instance fields across the family. Mixed layouts, static fields, interfaces, arrays and nested handles are outside this extension. Late class constants follow Verilator where Slang diagnoses use before declaration. Other frontend campaigns and four-state behavior were not tested.
