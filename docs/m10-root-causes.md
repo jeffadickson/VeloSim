@@ -2050,3 +2050,7 @@ The signature lost the map domain, the scalar folder could replace a call with a
 ## QUAL-380 | Array result shape on loop entry
 
 Omitted dynamic and fixed initializers left model defaults in place. Carry the dimension on the function return and the call on the automatic declaration.
+
+## QUAL-381 | Automatic scalar re-entry and static locals
+
+Automatic scalar calls were hoisted to function entry and explicit static counters were either folded or freshly allocated per call. Preserve the call and keep persistent state inside the model.

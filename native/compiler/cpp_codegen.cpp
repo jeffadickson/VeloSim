@@ -1288,6 +1288,13 @@ protected:
             err("signal '" + name + "' is too wide");
             sz = kMaxWidth;
         }
+        // Static declarations in module subroutines use model storage.
+        // A marker distinguishes explicit storage from an older graph
+        // that left automatic metadata unset for every scalar.
+        if (local && fn && !fn->owner_cls && !v->get_field_bool("VpiAutomatic")) {
+            for (auto* attr:lst(v,"Attributes"))
+                if (attr->name()=="vfe.static_local.1") local=false;
+        }
         // Method receivers and data lifetime are independent. Only newer
         // frontends distinguish an implicit automatic local from a static.
         if (local && fn && scope == fn->node && !v->get_field_bool("VpiAutomatic")) {
@@ -1302,7 +1309,7 @@ protected:
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
         Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
         s->init = ref1(v, "Expr");
-        s->blk_init = local && s->init && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin) && v->get_field_bool("VpiAutomatic");
+        s->blk_init = local && (s->init || fn) && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin) && v->get_field_bool("VpiAutomatic");
         s->sv_name = name;
         s->scope_idx = std::max(cur_scope_idx_, 0);
         s->is_2state = is_2state_var(v);
@@ -7805,7 +7812,10 @@ protected:
                     Sig* l = bit->second;
                     Node* saved_scope=cur_scope_;
                     cur_scope_=s;
-                    if (l->vkind == 3 && l->cls) o += I + "  " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
+                    // A block can be entered many times within one activation.
+                    // Uninitialized two-state values and handles start afresh.
+                    if (!l->init) o += I + "  " + l->cpp + " = {};\n";
+                    else if (l->vkind == 3 && l->cls) o += I + "  " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
                     else if (l->vkind == 2) o += I + "  " + l->cpp + " = " + gen_str_expr(l->init) + ";\n";
                     else {
                         SW sw = self(l->init);

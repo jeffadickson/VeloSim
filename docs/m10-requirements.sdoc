@@ -3973,3 +3973,11 @@ TITLE: Array result shape on loop entry
 STATEMENT: >>>
 Invoke a compatible array result exactly once per automatic block entry preserving dynamic length and fixed element order. Trace cpp_codegen.cpp emit_array_call to csharp_arrayinitcall.sv and verification/m10/csharp-array-init-call.json. See VFE-M10-INTERVAL-220.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-381
+STATUS: Draft
+TITLE: Automatic scalar re-entry and static locals
+STATEMENT: >>>
+Use model-owned static storage and reinitialize automatic scalar declarations on block entry in two-state functions. Trace cpp_codegen.cpp to csharp_looplifetime.sv and verification/m10/csharp-loop-lifetime.json. See VFE-M10-INTERVAL-221.
+<<<

@@ -2010,3 +2010,7 @@ Nine focused simulations accepted. The t_func_automatic_clear map diagnostics ar
 ## QUAL-380 | Array result shape on loop entry
 
 Five focused simulations accepted. The independent automatic string and fixed-array reproducer now passes. Scalar loop lifetime remains the first stop in t_func_automatic_clear.
+
+## QUAL-381 | Automatic scalar re-entry and static locals
+
+Two more original simulations recovered in the focused group, t_func_automatic_clear and t_mod_automatic. All 33 expected visits to the former’s eleven checks observed.

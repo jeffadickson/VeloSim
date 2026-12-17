@@ -1466,3 +1466,7 @@ Requires a matching recognized scalar value and key type or wildcard and a popul
 ## QUAL-380 | Array result shape on loop entry
 
 No broad fixed-array assignment expansion. Pure table constructors keep their existing checks. Initializers require a matching resolved module function and supported one-dimensional type.
+
+## QUAL-381 | Automatic scalar re-entry and static locals
+
+Static result storage, named forks, static nested block locals and broader four-state initialization remain separate issues. t_class_static_order has no identified stop sites.

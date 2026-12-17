@@ -1861,3 +1861,7 @@ Attach the associative array typespec to a scalar return variable, match element
 ## QUAL-380 | Array result shape on loop entry
 
 Preserve the element variable kind, fixed bounds and sequence kind through ArrayTypespec. Separate table constant construction from automatic declaration calls.
+
+## QUAL-381 | Automatic scalar re-entry and static locals
+
+VpiAutomatic on routine and declaration records inherited and overridden lifetime. A vfe.static_local.1 attribute identifies module routine statics even when inherited flags are absent in older graphs. Scalar automatic initialization executes at each sequential block entry.

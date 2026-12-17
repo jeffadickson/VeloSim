@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-381 | Automatic scalar re-entry and static locals
+
+Frontend b546f904900c7523dfc6cc4215968f7fe0ecd866 and VeloSim commit introducing verification/m10/csharp-loop-lifetime.json. Two more original simulations recovered in the focused group, t_func_automatic_clear and t_mod_automatic. All 33 expected visits to the former’s eleven checks observed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-380 | Array result shape on loop entry
 
 Frontend 7b98a34cc523f4867adfd7fd535b0939fae9e639 and VeloSim commit introducing verification/m10/csharp-array-init-call.json. Five focused simulations accepted. The independent automatic string and fixed-array reproducer now passes. Scalar loop lifetime remains the first stop in t_func_automatic_clear. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
