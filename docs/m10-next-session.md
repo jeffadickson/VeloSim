@@ -1,5 +1,15 @@
 # Continue M10
 
+## QUAL-368 | Frozen C# inventory S
+
+December 17 UTC. Frozen VeloSim 524240bddf94190e81a37cd91e55c936a4bc3a3c, frontend 14d00a12dd944388a379635b90f3c42fc79422e1. Windows .NET 11.0.101 Release pin486 Vfe.dll 6fc09ae5062fa02ee031e8938a906105e72f4b4f5af966090c4fd77d3d4d8372, WSL Ubuntu-24.04 build438 reader 22d2a752e6d990549c1ebf0629cdba23e5ff76e55786d2af5438959e17097c4a from build437, clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. All 2238 original Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c with identical adapter and limits to R, three workers, 300/300/900/120 second phases and 28800 overall. No retries. Includes QUAL-367.
+
+WSL /tmp/m10dev1212/cs2238s486 started 13:13:16 UTC PID 3426640. Verify directories and campaign.log, start.utc, complete.utc, exit, reconcile.log, summary.json and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinned486/gate.stderr. From cs2238s486/test_regress check sha256sum -c --quiet ../inputs.sha256 and only after complete.utc run python3 -B velosim_compare.py ../../cs2238r480 ../../cs2238s486. Reconcile all IDs, hashes, 165 rand|constr outcomes and historical 117 failures. Baseline scope264/inventory480. R remains latest reconciled at 1091 accepted (1044 simulations), 1146 failed, one skipped. Historical 110/117 including 106 simulated. Keep the seven QUAL-239 conflicts open. Do not count focused results in the inventory.
+
+Full compiler_csharp_packed CTests pending on build435 pin483 (287 probes PID 3363663 from 12:48:15 UTC) and build438 pin486 (290 probes PID 3424853 from 13:10:27 UTC). Inspect respective ct435.log, ct435.exit, ct435.done, pinned483/ct435.err and equivalent ct438 files in build438 and pinned486. Verify sha256sum -c --quiet inputs.sha256 cli.sha256 ct435.sha256 and corresponding ct438 files in their build directories. Full packed 434 pin481 passed 286 probes in 1961.87 seconds.
+
+Next inspect lost elaboration in t_display_p_elab and t_unroll_nested_param, generic map default signaling and typed selection. Keep tests and acceptance intact. C# only, issue 58 updated through INTERVAL-207.
+
 ## QUAL-367 | Typed map selection, enum values and format arguments
 
 Frontend 14d00a12dd944388a379635b90f3c42fc79422e1 and VeloSim commit introducing verification/m10/csharp-enum-selection.json. t_bitsel_enum and t_display_enum_format recovered in focused C# simulation alongside t_string_size. All 17 selected drivers simulated. Inventory R excludes these three recoveries. Build435 and build438 CTests pending. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
