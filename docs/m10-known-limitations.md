@@ -1330,3 +1330,7 @@ Early module type binding applies to classes containing only data and typedefs w
 ## QUAL-339 | Nested external functions and tasks
 
 Integral inputs with matching syntax only, without defaults or lifetime changes. External class type-parameter references, specialized return types and constructors require more work. Slang rejected the nested external definitions accepted by Verilator.
+
+## QUAL-340 | External constructor and result specialization
+
+Qualified direct type references work for the tested specialization forms. t_class_extern2 requires unsigned defaults and applied return types. No claim for general factories, every type qualifier or cross-port behavior.

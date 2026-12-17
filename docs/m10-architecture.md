@@ -1725,3 +1725,7 @@ Look up qualified types through the declared base links and stop at a nearer non
 ## QUAL-339 | Nested external functions and tasks
 
 Use the existing syntax printer with trivia disabled to check individual formal spellings after comparing kinds, directions and names. Treat absent and empty input lists equally. Preserve ownership of out-of-block implementations when populating methods.
+
+## QUAL-340 | External constructor and result specialization
+
+Keep a reusable set of out-of-block syntax definitions and a separate record of matched prototypes. Each class method owns its resolved signature. Resolve prototype types under the specialized class and elaborate body syntax with its own source manager.

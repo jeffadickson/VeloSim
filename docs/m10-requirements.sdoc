@@ -3645,3 +3645,19 @@ TITLE: Out-of-block integral class methods
 STATEMENT: >>>
 Execute separate outer and inner tasks, verify receiver state and check a nested static return value. Preserve prototype matching failures. See VFE-M10-INTERVAL-179.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-340
+STATUS: Draft
+TITLE: External constructor and result specialization
+STATEMENT: >>>
+Exercise object identity, a non-default packed width and signed defaults through constructors and accessor methods in the same elaboration. Require real execution beyond an upstream construction-only driver. See VFE-M10-INTERVAL-180.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-341
+STATUS: Draft
+TITLE: Frozen C# inventory O
+STATEMENT: >>>
+Run all 2238 original Verilator v5.050 simulator and simulator_st drivers against the frozen pin456 frontend and build422 reader. Verify manifests, timing, exact ID and driver hashes and ledger completeness. Compare all phase outcomes with N, including the 165 randomized or constraint cases and 117 historical failures. Report every lost acceptance, skip and non-executed result separately. Keep focused retries and later revisions outside the inventory.
+<<<

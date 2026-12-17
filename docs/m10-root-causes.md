@@ -1890,3 +1890,7 @@ The intermediate and final :: selectors ignored inherited types. Module data cou
 ## QUAL-339 | Nested external functions and tasks
 
 Out-of-block methods lost enclosing names or were restricted to void zero-input functions. Bind the complete class path and compare each supported prototype with its implementation before creating a task or function.
+
+## QUAL-340 | External constructor and result specialization
+
+A definition scoped by Box::T must bind in the current specialization. Resolving the implementation signature against the default class produced 32-bit results even for a two-bit specialization in a mutation. Verify the constructor formal and function result separately.
