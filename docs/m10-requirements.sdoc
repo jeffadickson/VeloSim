@@ -3877,3 +3877,11 @@ TITLE: Frozen two-state C# inventory S
 STATEMENT: >>>
 Freeze the C# producer and reader through QUAL-367. Run the unchanged 2238 simulator drivers on the same pinned revision and adapter as R. Reconcile every ID, hash, verdict and execution phase. Report losses and compare all 165 constrained and randomization drivers and the original 117 failures independently. Never add focused replays to the inventory.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-369
+STATUS: Draft
+TITLE: Text locator results and conditional iterator keys
+STATEMENT: >>>
+C# graph consumption shall retain string keys and string values without conversion to positions or integers. Stage the result before replacing an aliased input. Verify csharp_textlocator.sv with long text, duplicate matches, sparse keys, empty results, aliasing, shadowing and a signed sort expression. See VFE-M10-INTERVAL-209.
+<<<

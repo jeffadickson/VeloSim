@@ -1817,3 +1817,7 @@ Stabilize a member selector before the cursor store. Reuse typed lvalue emission
 ## QUAL-367 | Typed map selection, enum values and format arguments
 
 Carry ConstBits alongside legacy scalar lookup. Require shared declaration identity on both conditional arms. Bind the selected element domain independently of the index type. Format typed numeric enum expressions once and preserve their numeric representation.
+
+## QUAL-369 | Text locators and pure sort keys
+
+The packed call keeps the value iterator separate from the map domain. The consumer collects string values or complete keys before writing the result so aliases remain readable during traversal.

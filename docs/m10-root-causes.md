@@ -2002,3 +2002,7 @@ New simulations t_const_string_func, t_display_string, t_for_local, t_foreach_si
 ## QUAL-367 | Typed map selection, enum values and format arguments
 
 The C# producer lost enum declaration identity on selections and conditional arms, and narrowed labels to 64 bits. The consumer lost minimal-pattern intent on an unnamed encoding, read the wrong storage for wide characters and failed to consume %t arguments.
+
+## QUAL-369 | Text locators and pure sort keys
+
+t_array_query_with previously failed on text results and conditional sort keys. Resolving those exposed missing bare class function calls and lost array initializers. t_with also requires projected calls used as statements, casts and nested reductions.

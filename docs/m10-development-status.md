@@ -1956,3 +1956,7 @@ Frozen two-state C# run cs2238r480 on a2ee92dd778a5fbef63580831876da3c237402f4 w
 ## QUAL-367 | Typed map selection, enum values and format arguments
 
 t_bitsel_enum and t_display_enum_format recovered in focused C# simulation alongside t_string_size. All 17 selected drivers simulated. Inventory R excludes these three recoveries. Build435 and build438 CTests pending.
+
+## QUAL-369 | Text locators and pure sort keys
+
+C# pin487 build439 retained 17/17 associative controls and t_array_method. Full packed 435 and 438 passed. Frozen S uses 438. Next repair function-local sequence initializers and predicate binding.

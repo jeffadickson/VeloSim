@@ -3675,6 +3675,51 @@ protected:
         return true;
     }
 
+    // The projection is numeric, but the output of a locator can be a
+    // whole string value or the string key of a sparse entry. Stage the
+    // result until all reads finish so q=q.find(...) is safe.
+    bool emit_text_locator(Arr* dst, const std::string& target, Node* call,
+                           bool blocking, std::string& out, const std::string& indent) {
+        if (!call || call->object_type()!=OT::MethodFuncCall || !ref1(call,"With")) return false;
+        const auto method=call->name();
+        const bool index=method=="find_index" || method=="find_first_index" || method=="find_last_index";
+        if (!index && method!="find" && method!="find_first" && method!="find_last") return false;
+        Node* prefix=ref1(call,"Prefix");
+        auto* src=resolve_arr_expr(prefix);
+        if (!src) return false;
+        const bool text_key=index && src->akind==3 && src->assoc_str_key;
+        const bool text_value=!index && src->akind!=3 && src->elem_is_str;
+        if (!text_value && !text_key && !dst->elem_is_str) return false;
+        if (!(text_value || text_key) || !dst->elem_is_str || !blocking || dst->bounded_queue ||
+            (dst->akind!=1 && dst->akind!=2) || !src->axes.empty() || !lst(call,"Tf_call_args").empty() ||
+            (text_key && (src->elem_is_str || src->elem_cls || src->ew>64))) {
+            unsupported(call,"expected an unbounded string locator destination and compatible source");
+            return true;
+        }
+        std::string predicate;
+        uint32_t width=0;
+        bool sign=false, indexed=false;
+        if (!with_iter_expr(call,predicate,width,sign,&indexed) || width>64 || indexed) {
+            unsupported(call,"expected a scalar predicate over the locator value");
+            return true;
+        }
+        if (cur_rw_) {
+            cur_rw_->reads.insert(src->id);
+            cur_rw_->writes.insert(dst->id);
+        }
+        const bool first=method=="find_first" || method=="find_first_index";
+        const bool last=method=="find_last" || method=="find_last_index";
+        out+=indent+"{ const auto& _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+target+")> _found; ";
+        out+="for (const auto& _entry : _source) { ";
+        out+=text_key ? "const uint64_t _wi=vsim_seq_val(_entry); " : "const auto& _wi=_entry; ";
+        out+="(void)_wi; if ("+predicate+") { ";
+        if (last) out+="_found.clear(); ";
+        out+=text_key ? "_found.push_back(_entry.first); " : "_found.push_back(_wi); ";
+        if (first) out+="break; ";
+        out+="} } "+target+"=std::move(_found); }\n";
+        return true;
+    }
+
     // Seek using open or closed bounds on the composite key. A failed
     // search cannot publish a cursor from a neighboring row. Snapshot
     // the selector before storing since it can alias the cursor.
@@ -7088,6 +7133,10 @@ protected:
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
                     o += I + ac + ".clear(); " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
                     cur_scope_ = save;
+                    return;
+                }
+                if (emit_text_locator(la,ac,rhs,blocking,o,I)) {
+                    cur_scope_=save;
                     return;
                 }
                 // value-returning unique/unique_index on a queue: r = q.unique

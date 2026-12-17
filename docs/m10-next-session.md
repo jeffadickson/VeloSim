@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-369 | Text locators and pure sort keys
+
+Frontend 1bee9c7a8cb623627909087dcfe237a38fdad3f6 and VeloSim commit introducing verification/m10/csharp-text-locator.json. C# pin487 build439 retained 17/17 associative controls and t_array_method. Full packed 435 and 438 passed. Frozen S uses 438. Next repair function-local sequence initializers and predicate binding. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-368 | Frozen C# inventory S
 
 December 17 UTC. Frozen VeloSim 524240bddf94190e81a37cd91e55c936a4bc3a3c, frontend 14d00a12dd944388a379635b90f3c42fc79422e1. Windows .NET 11.0.101 Release pin486 Vfe.dll 6fc09ae5062fa02ee031e8938a906105e72f4b4f5af966090c4fd77d3d4d8372, WSL Ubuntu-24.04 build438 reader 22d2a752e6d990549c1ebf0629cdba23e5ff76e55786d2af5438959e17097c4a from build437, clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. All 2238 original Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c with identical adapter and limits to R, three workers, 300/300/900/120 second phases and 28800 overall. No retries. Includes QUAL-367.

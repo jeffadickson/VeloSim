@@ -1422,3 +1422,7 @@ Explicit sparse navigation requires writable int unsigned cursors. Generic map w
 ## QUAL-367 | Typed map selection, enum values and format arguments
 
 Only canonical constant label selections are folded. Dynamic and ascending enum indexing, implicit overflow diagnostics, wide enum randomization, real time conversion and nondefault timescale combinations remain unqualified. Nonintegral string-format %t reports unsupported.
+
+## QUAL-369 | Text locators and pure sort keys
+
+Text locators cover sequence string values and string keys for integral maps. No general string sort, arbitrary side effects in comparisons or four-state qualification.
