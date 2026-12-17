@@ -1,5 +1,18 @@
 # Continue M10
 
+## QUAL-321 | C# continuation after inventory K
+
+Frontend 970d5bd91c037088312719c69d769a6e90e0aafa and VeloSim 9c421a7c73a484c2fdd7ca3a0a960ae5369bf231 on codex/m10-completion. QUAL-320 pairs this frontend with 61637dee500e932656add9621e2baec6dc3458c5 and build410. QUAL-321 keeps that producer and corrects enum scope draws with build412. Evidence in csharp-generated-banks.json and csharp-enum-scope-draw.json under verification/m10. Parity deferred in issue 58 through comment 7796947153. No C++ or Rust frontend campaign.
+
+K completed at 06:03:33 UTC with 1006/2238 framework acceptances including 960 simulations, 1231 failures and one skip. Relative to J, 17 new simulations, one compile-only gain and one lost simulation. The sole loss t_randomize_std_static passed in the QUAL-321 focused run. Preserve the historical 117 denominator. K recovered 109/117 with 105 simulated. The seven older contracts are described in QUAL-239 and QUAL-309. Do not add the focused gain to the inventory.
+
+Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222 and Ubuntu-24.04 /tmp/m10dev1212. Check directories and active jobs before changes. Times UTC 2026-12-17. Pin433 Windows .NET SDK 11.0.101 Release Vfe.dll SHA256 dfa17ed207ebbaab3a060efbf43987eb2879d68f97bb81c00dacfe5d66ffd294. Frozen build412 reader 46073c7016e55c633575c8d0db14a6f80301e746af63226510961b8b11544a47. Use new pin435, state509, build414 or later. Pin434 was not needed. State508 uses pin433.
+
+* cs2238l433 began 06:09:32 PID 2125463. Three workers, two-state, original v5.050 simulator and simulator_st Python drivers at 848d926ebd4addacacd294dc84e35d9d4ae8078c. clang++-19 -O3 -fvectorize -fslp-vectorize. Check campaign.log, exit, complete.utc, reconcile.log, drivers.jsonl, summary.json, baseline.json and pinned433/gate.stderr. The earlier cs2238l430 directory was prepared but never launched. From L test_regress run sha256sum -c --quiet ../inputs.sha256 and python3 -B velosim_compare.py ../../cs2238k421 ../../cs2238l433 once complete. Compare all 2238 hashes, phase transitions, simulation and acceptance losses, 165 rand|constr and original 117. No retry credit.
+* build411/ct411 pin430 QUAL-319 PID 2098387 began 05:56:42. build413/ct413 pin433 QUAL-321 PID 2127895 began 06:10:11. Both run compiler_csharp_packed with 6800s timeout. Inspect ctNNN.log, .exit, .done and pinned430/ct411.err or pinned433/ct413.err. From the respective build directory run sha256sum -c --quiet inputs.sha256 cli.sha256 ctNNN.sha256 substituting its number. Neither had finished by 06:12.
+
+Next split the 438 generic standalone adapter rejections using the actual driver arguments at tools/M10Qualification/velosim_backend.py lines 258–261. Preserve diagnostics, mode, oracles and upstream sources. Keep work on C# graphs and their shared consumer. 37 K failures first report VFE_UNSUPPORTED_CLASS_TEMPLATE. Classify by the rejected shape and compare with accepted siblings. Check any L losses first.
+
 ## QUAL-321 | Restore scope randomization with enum targets
 
 Frontend 970d5bd91c037088312719c69d769a6e90e0aafa and VeloSim commit introducing verification/m10/csharp-enum-scope-draw.json. The sole K regression t_randomize_std_static passes in the focused check. 13/20 accepted including 11 simulations. Await independent L reconciliation before changing inventory counts. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

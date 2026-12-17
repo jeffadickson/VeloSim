@@ -1738,3 +1738,9 @@ Both t_var_dotted2 drivers and t_gen_for recovered in the focused generated-scop
 ## QUAL-321 | Restore scope randomization with enum targets
 
 The sole K regression t_randomize_std_static passes in the focused check. 13/20 accepted including 11 simulations. Await independent L reconciliation before changing inventory counts.
+
+## QUAL-321 | C# continuation after inventory K
+
+K completed at 06:03:33 UTC with 1006/2238 framework acceptances including 960 simulations, 1231 failures and one skip. Relative to J, 17 new simulations, one compile-only gain and one lost simulation. The sole loss t_randomize_std_static passed in the QUAL-321 focused run. Preserve the historical 117 denominator. K recovered 109/117 with 105 simulated. The seven older contracts are described in QUAL-239 and QUAL-309. Do not add the focused gain to the inventory.
+
+Next split the 438 generic standalone adapter rejections using the actual driver arguments at tools/M10Qualification/velosim_backend.py lines 258–261. Preserve diagnostics, mode, oracles and upstream sources. Keep work on C# graphs and their shared consumer. 37 K failures first report VFE_UNSUPPORTED_CLASS_TEMPLATE. Classify by the rejected shape and compare with accepted siblings. Check any L losses first.

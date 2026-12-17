@@ -1794,3 +1794,7 @@ An initial block could precede declaration of the receiver, and generated scopes
 ## QUAL-321 | Restore scope randomization with enum targets
 
 Scope draws encode the writable destination in Prefix. Treating the destination as an enum method receiver routed a valid randomization request to the wrong emitter.
+
+## QUAL-321 | C# continuation after inventory K
+
+Corrected K first_signal to retain the full adapter diagnostic instead of truncating at punctuation. 522 labels changed. All other TSV columns compare byte-identically. Of 639 unsupported cases, 438 have the generic C# standalone driver contract message and five have specific C# option messages. Among the 438, 59 driver files literally mention expect_filename, 335 have no matching named .out, 25 have an .out with an error line and 78 have other .out content. Those are independent source observations. They do not establish which runtime condition fired.
