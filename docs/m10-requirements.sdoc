@@ -4005,3 +4005,12 @@ TITLE: Force/release live soundness, MinTypMax typical selection and silent drop
 STATEMENT: >>>
 Enforce ``unsupported_live_force_`` unconditionally in cpp_codegen.cpp across non-delayed designs while allowing constant-RHS slice and concatenation force targets and disconnecting live links per leaf on constant force/release. Verify with csharp_forcerelease.sv, csharp_badforce.sv, csharp_badprocstmt.sv, compiler_tests.cpp and verification/m10/csharp-force-release.json. See VFE-M10-INTERVAL-223.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-385
+STATUS: Draft
+TITLE: Named block scopes, synchronous forks/disables and non-delayed lifetime reinitialization
+STATEMENT: >>>
+Extend cpp_codegen.cpp to initialize NamedFork/ForkStmt variables before child branch emission in synchronous contexts, reinitialize automatic locals across Begin/NamedBegin/ForkStmt/NamedFork entries using model-owned static storage for ``vfe.static_local.1``, lower synchronous OT::Disable targets (named blocks, enclosing tasks and inactive same-process no-ops) via goto/return control flow, and reject delayed/cross-process/fork-child disable forms honestly with DISABLE_TARGET/FORK_FRAME. Trace cpp_codegen.cpp to tests/native/csharp_namedfork_sync.sv, tests/native/csharp_baddisable.sv and verification/m10/csharp-named-fork-sync.json. See VFE-M10-INTERVAL-224.
+<<<
+

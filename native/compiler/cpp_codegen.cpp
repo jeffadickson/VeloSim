@@ -1248,8 +1248,9 @@ protected:
             arr_by_node_[v] = p;
             const bool call_init = ref1(v, "Expr") && ref1(v, "Expr")->object_type() == OT::FuncCall &&
                                    ref1(v, "Expr")->name().rfind("__", 0) != 0;
-            if ((p->akind == 3 || call_init || (fn && (p->akind == 1 || p->akind == 2))) && v->get_field_bool("VpiAutomatic") && scope &&
-                (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin)) {
+            if ((p->akind == 3 || call_init || p->akind == 1 || p->akind == 2) && v->get_field_bool("VpiAutomatic") && scope &&
+                (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin ||
+                 scope->object_type() == OT::ForkStmt || scope->object_type() == OT::NamedFork)) {
                 p->block_array = true;
                 p->init = ref1(v, "Expr");
                 if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
@@ -1265,11 +1266,11 @@ protected:
                         fn->local_arr_inits.push_back(p);
                     else unsupported(v, "automatic sequence initializer");
                 }
-            } else if (ref1(v, "Expr") && (!local ||
+            } else if (ref1(v, "Expr") && (!local || !v->get_field_bool("VpiAutomatic") ||
                        (fn && scope == fn->node && (p->akind == 1 || p->akind == 2) &&
                         (ref1(v, "Expr")->object_type() == OT::Operation ||
                          ref1(v, "Expr")->object_type() == OT::MethodFuncCall)))) {
-                // A static function-local sequence belongs to the model and
+                // A static function-local or block-local sequence belongs to the model and
                 // initializes once at startup, in declaration order.
                 p->init = ref1(v, "Expr");
                 if (p->akind == 3 && v->get_field_bool("VpiAutomatic"))
@@ -1288,10 +1289,8 @@ protected:
             err("signal '" + name + "' is too wide");
             sz = kMaxWidth;
         }
-        // Static declarations in module subroutines use model storage.
-        // A marker distinguishes explicit storage from an older graph
-        // that left automatic metadata unset for every scalar.
-        if (local && fn && !fn->owner_cls && !v->get_field_bool("VpiAutomatic")) {
+        // Explicit static block/method declarations use persistent model storage.
+        if (local && !v->get_field_bool("VpiAutomatic")) {
             for (auto* attr:lst(v,"Attributes"))
                 if (attr->name()=="vfe.static_local.1") local=false;
         }
@@ -1309,7 +1308,7 @@ protected:
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
         Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
         s->init = ref1(v, "Expr");
-        s->blk_init = local && (s->init || fn) && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin) && v->get_field_bool("VpiAutomatic");
+        s->blk_init = local && (s->init || fn) && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin || scope->object_type() == OT::ForkStmt || scope->object_type() == OT::NamedFork) && v->get_field_bool("VpiAutomatic");
         s->sv_name = name;
         s->scope_idx = std::max(cur_scope_idx_, 0);
         s->is_2state = is_2state_var(v);
@@ -1364,19 +1363,16 @@ protected:
         if (!st) return;
         switch (st->object_type()) {
             case OT::ForkStmt:
-                // Sibling blocks can reuse local names. Register each
-                // declaration in its own scope before resolving handles.
-                for (Node* child:lst(st,"Stmts")) collect_block_vars(child,st,local,fn,startup_root);
-                break;
+            case OT::NamedFork:
             case OT::Begin:
             case OT::NamedBegin:
                 for (Node* v : lst(st, "Variables")) {
                     register_var(v,st,local,fn);
-                    // A nested sequential block can be skipped or re-entered.
-                    // Only its root initial process uses startup_inits_.
-                    if (startup_root && st!=startup_root && v->get_field_bool("VpiAutomatic")) {
+                    // A nested sequential or fork block can be re-entered in a loop
+                    // or bypassed; re-initialize every automatic block declaration on entry.
+                    if (st!=startup_root && v->get_field_bool("VpiAutomatic")) {
                         auto it=sig_by_node_.find(v);
-                        if (it!=sig_by_node_.end() && it->second->init) it->second->blk_init=true;
+                        if (it!=sig_by_node_.end()) it->second->blk_init=true;
                     }
                 }
                 for (Node* c : lst(st, "Stmts")) collect_block_vars(c, st, local, fn, startup_root);
@@ -7613,6 +7609,7 @@ protected:
                 case OT::WhileStmt: case OT::DoWhile: add("while"); break;
                 case OT::Repeat: add("repeat"); break;
                 case OT::ForkStmt: add("fork"); break;
+                case OT::NamedFork: add("named_fork"); break;
                 case OT::EventControl: add("event"); break;
                 case OT::DelayControl: add("delay"); break;
                 case OT::Task: add("task"); return path;
@@ -7680,6 +7677,224 @@ protected:
     }
 
     unsigned synchronous_forever_depth_=0;
+    Node* cur_root_stmt_ = nullptr;
+
+    static bool contains_disable_of(Node* root, Node* target, unsigned depth = 0) {
+        if (!root || !target || depth > 128) return false;
+        switch (root->object_type()) {
+            case OT::Disable: {
+                auto* ref = ref1(root, "VpiExpr");
+                return ref && ref->object_type() == OT::RefObj && ref1(ref, "Actual_group") == target;
+            }
+            case OT::Begin:
+            case OT::NamedBegin:
+            case OT::ForkStmt:
+            case OT::NamedFork:
+                for (Node* c : lst(root, "Stmts"))
+                    if (contains_disable_of(c, target, depth + 1)) return true;
+                return false;
+            case OT::IfStmt:
+            case OT::IfElse:
+                return contains_disable_of(ref1(root, "VpiStmt"), target, depth + 1) ||
+                       contains_disable_of(ref1(root, "VpiElseStmt"), target, depth + 1);
+            case OT::CaseStmt:
+                for (Node* ci : lst(root, "Case_items"))
+                    if (contains_disable_of(ref1(ci, "Stmt"), target, depth + 1)) return true;
+                return false;
+            case OT::ForStmt:
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+            case OT::ForeverStmt:
+                return contains_disable_of(ref1(root, "VpiStmt"), target, depth + 1);
+            case OT::DelayControl:
+            case OT::EventControl:
+            case OT::WaitStmt:
+                return contains_disable_of(ref1(root, "Stmt"), target, depth + 1);
+            default:
+                return contains_disable_of(ref1(root, "Stmt"), target, depth + 1) ||
+                       contains_disable_of(ref1(root, "Else_stmt"), target, depth + 1);
+        }
+    }
+
+    static bool stmt_contains_node(Node* root, Node* target, unsigned depth = 0) {
+        if (!root || !target || depth > 128) return false;
+        if (root == target) return true;
+        switch (root->object_type()) {
+            case OT::Begin:
+            case OT::NamedBegin:
+            case OT::ForkStmt:
+            case OT::NamedFork:
+                for (Node* c : lst(root, "Stmts"))
+                    if (stmt_contains_node(c, target, depth + 1)) return true;
+                return false;
+            case OT::IfStmt:
+            case OT::IfElse:
+                return stmt_contains_node(ref1(root, "VpiStmt"), target, depth + 1) ||
+                       stmt_contains_node(ref1(root, "VpiElseStmt"), target, depth + 1);
+            case OT::CaseStmt:
+                for (Node* ci : lst(root, "Case_items"))
+                    if (stmt_contains_node(ref1(ci, "Stmt"), target, depth + 1)) return true;
+                return false;
+            case OT::ForStmt:
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+            case OT::ForeverStmt:
+                return stmt_contains_node(ref1(root, "VpiStmt"), target, depth + 1);
+            case OT::DelayControl:
+            case OT::EventControl:
+            case OT::WaitStmt:
+                return stmt_contains_node(ref1(root, "Stmt"), target, depth + 1);
+            default:
+                return stmt_contains_node(ref1(root, "Stmt"), target, depth + 1) ||
+                       stmt_contains_node(ref1(root, "Else_stmt"), target, depth + 1);
+        }
+    }
+
+    bool has_async_fork_impl(Node* root, std::unordered_set<const Node*>& visited, unsigned depth = 0) {
+        if (!root || depth > 128) return false;
+        switch (root->object_type()) {
+            case OT::ForkStmt:
+            case OT::NamedFork:
+                if (!is_synchronous_fork_impl(root, visited)) return true;
+                for (Node* c : lst(root, "Stmts"))
+                    if (has_async_fork_impl(c, visited, depth + 1)) return true;
+                return false;
+            case OT::Begin:
+            case OT::NamedBegin:
+                for (Node* c : lst(root, "Stmts"))
+                    if (has_async_fork_impl(c, visited, depth + 1)) return true;
+                return false;
+            case OT::IfStmt:
+            case OT::IfElse:
+                return has_async_fork_impl(ref1(root, "VpiStmt"), visited, depth + 1) ||
+                       has_async_fork_impl(ref1(root, "VpiElseStmt"), visited, depth + 1);
+            case OT::CaseStmt:
+                for (Node* ci : lst(root, "Case_items"))
+                    if (has_async_fork_impl(ref1(ci, "Stmt"), visited, depth + 1)) return true;
+                return false;
+            case OT::ForStmt:
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+            case OT::ForeverStmt:
+                return has_async_fork_impl(ref1(root, "VpiStmt"), visited, depth + 1);
+            case OT::DelayControl:
+            case OT::EventControl:
+            case OT::WaitStmt:
+                return has_async_fork_impl(ref1(root, "Stmt"), visited, depth + 1);
+            default:
+                return has_async_fork_impl(ref1(root, "Stmt"), visited, depth + 1) ||
+                       has_async_fork_impl(ref1(root, "Else_stmt"), visited, depth + 1);
+        }
+    }
+
+    bool has_async_fork(Node* root) {
+        std::unordered_set<const Node*> visited;
+        return has_async_fork_impl(root, visited);
+    }
+
+    bool stmt_is_sync_fork_child(Node* s, Node* child_root, Node* fork_node, bool multi_child,
+                                 std::unordered_set<const Node*>& visited, unsigned depth = 0) {
+        if (!s) return true;
+        if (depth > 64) return false;
+        switch (s->object_type()) {
+            case OT::NullStmt:
+            case OT::Assignment:
+            case OT::BreakStmt:
+            case OT::ContinueStmt:
+            case OT::ReturnStmt:
+            case OT::SysTaskCall:
+            case OT::FuncCall:
+            case OT::MethodFuncCall:
+                return true;
+            case OT::DelayControl:
+            case OT::EventControl:
+            case OT::WaitStmt:
+            case OT::WaitFork:
+            case OT::DisableFork:
+                return false;
+            case OT::ForkStmt:
+            case OT::NamedFork:
+                if (!is_synchronous_fork_impl(s, visited)) return false;
+                if (multi_child) {
+                    for (Node* c : lst(s, "Stmts"))
+                        if (!stmt_is_sync_fork_child(c, child_root, fork_node, true, visited, depth + 1)) return false;
+                }
+                return true;
+            case OT::Disable: {
+                auto* ref = ref1(s, "VpiExpr");
+                auto* target = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                if (!target) return false;
+                if (multi_child) return stmt_contains_node(child_root, target);
+                return true;
+            }
+            case OT::Begin:
+            case OT::NamedBegin:
+                for (Node* c : lst(s, "Stmts"))
+                    if (!stmt_is_sync_fork_child(c, child_root, fork_node, multi_child, visited, depth + 1)) return false;
+                return true;
+            case OT::IfStmt:
+            case OT::IfElse:
+                return stmt_is_sync_fork_child(ref1(s, "VpiStmt"), child_root, fork_node, multi_child, visited, depth + 1) &&
+                       stmt_is_sync_fork_child(ref1(s, "VpiElseStmt"), child_root, fork_node, multi_child, visited, depth + 1);
+            case OT::CaseStmt:
+                for (Node* ci : lst(s, "Case_items"))
+                    if (!stmt_is_sync_fork_child(ref1(ci, "Stmt"), child_root, fork_node, multi_child, visited, depth + 1))
+                        return false;
+                return true;
+            case OT::ForStmt:
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+            case OT::ForeverStmt:
+                return stmt_is_sync_fork_child(ref1(s, "VpiStmt"), child_root, fork_node, multi_child, visited, depth + 1);
+            case OT::TaskCall:
+            case OT::MethodTaskCall: {
+                if (s->object_type() == OT::TaskCall &&
+                    (implicit_random(s) || super_new(s) || s->name() == "constraint_mode"))
+                    return true;
+                Fn* f = nullptr;
+                if (s->object_type() == OT::TaskCall || resolve_scope_fn(s)) {
+                    f = resolve_fn(s);
+                } else {
+                    Node* pfx = ref1(s, "Prefix");
+                    if (pfx && (resolve_arr_expr(pfx) || is_str_expr(pfx))) return true;
+                    Cls* c = pfx ? infer_cls(pfx) : nullptr;
+                    if (!c) return false;
+                    f = c->find_method(s->name());
+                    if (f && f->is_virtual) return false;
+                }
+                if (!f || !f->node) return false;
+                if (!visited.insert(f->node).second) return true;
+                Node* body = ref1(f->node, "Stmt");
+                bool ok = stmt_is_sync_fork_child(body, body, fork_node, multi_child, visited, depth + 1);
+                visited.erase(f->node);
+                return ok;
+            }
+            default:
+                if (ref1(s, "VpiStmt")) return false;
+                return stmt_is_sync_fork_child(ref1(s, "Stmt"), child_root, fork_node, multi_child, visited, depth + 1) &&
+                       stmt_is_sync_fork_child(ref1(s, "Else_stmt"), child_root, fork_node, multi_child, visited, depth + 1);
+        }
+    }
+
+    bool is_synchronous_fork_impl(Node* s, std::unordered_set<const Node*>& visited) {
+        if (!s || (s->object_type() != OT::ForkStmt && s->object_type() != OT::NamedFork)) return false;
+        const auto& stmts = lst(s, "Stmts");
+        if (stmts.empty()) return true;
+        if (s->get_field_int("VpiJoinType") != V::VpiJoin) return false;
+        const bool multi_child = stmts.size() > 1;
+        for (Node* c : stmts)
+            if (!stmt_is_sync_fork_child(c, c, s, multi_child, visited)) return false;
+        return true;
+    }
+
+    bool is_synchronous_fork(Node* s) {
+        std::unordered_set<const Node*> visited;
+        return is_synchronous_fork_impl(s, visited);
+    }
 
     // A terminal fork in a class method can outlive the method frame.
     // Admit only a call through a by-value input handle (optionally
@@ -7773,22 +7988,31 @@ protected:
     // Non-null only while emitting a validated unconditional fork site.
     Node* detached_site_=nullptr;
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
-        if (s && s->object_type()==OT::ForkStmt && s!=detached_site_) {
-            if (emit_method_child(s,o,in)) return;
-            unsupported(s,"FORK_FRAME: expected a supported detached activation or a single deferred randcase");
-            return;
-        }
-        if (s && s==detached_site_) {
-            o+=ind_s(in)+"_fork_seeds.push_back(vsim_rt::sv_rand());\n";
-            return;
-        }
         if (!s) return;
+        struct RootScopeGuard {
+            Node*& slot;
+            Node* prev;
+            ~RootScopeGuard() { slot = prev; }
+        } root_guard{cur_root_stmt_, cur_root_stmt_};
+        if (!cur_root_stmt_) cur_root_stmt_ = s;
+        if (s == detached_site_) {
+            o += ind_s(in) + "_fork_seeds.push_back(vsim_rt::sv_rand());\n";
+            return;
+        }
+        if ((s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) && !is_synchronous_fork(s)) {
+            if (s->object_type() == OT::ForkStmt && emit_method_child(s, o, in)) return;
+            unsupported(s, "FORK_FRAME: expected a supported detached activation or a single deferred randcase");
+            return;
+        }
         const std::string I = ind_s(in);
         switch (s->object_type()) {
             case OT::NullStmt:
                 return;
+            case OT::ForkStmt:
+            case OT::NamedFork:
             case OT::Begin:
             case OT::NamedBegin: {
+                const bool is_fork = s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork;
                 const auto outer_arrays = active_block_arrays_;
                 o += I + "{\n";
                 for (Node* bv : lst(s, "Variables")) {
@@ -7800,8 +8024,20 @@ protected:
                         Node* saved = cur_scope_;
                         cur_scope_ = s;
                         if (map->akind != 3) {
-                            if (map->init && !emit_array_call(map, map->init, map->cpp, o, I + "  "))
-                                unsupported(map->init, "automatic array initializer");
+                            if (map->init) {
+                                bool emitted = false;
+                                if (map->akind == 1 && map->init->object_type() == OT::FuncCall &&
+                                    map->init->name() == "__new_array__") {
+                                    emit_dynamic_allocation(map, map->init, map->cpp, o, I + "  ");
+                                    emitted = true;
+                                } else {
+                                    emitted = emit_array_call(map, map->init, map->cpp, o, I + "  ") ||
+                                              emit_sequence_pattern(map, map->init, map->cpp, o, I + "  ") ||
+                                              emit_text_locator(map, map->cpp, map->init, true, o, I + "  ") ||
+                                              emit_projection(map->init, map->cpp, o, I + "  ");
+                                }
+                                if (!emitted) unsupported(map->init, "automatic array initializer");
+                            }
                         } else if (map->init && !emit_map_value(map, map->init, map->cpp, o, I + "  "))
                             unsupported(map->init, "automatic map requires an assignment pattern");
                         cur_scope_ = saved;
@@ -7810,29 +8046,40 @@ protected:
                     auto bit = sig_by_node_.find(bv);
                     if (bit == sig_by_node_.end() || !bit->second->blk_init) continue;
                     Sig* l = bit->second;
-                    Node* saved_scope=cur_scope_;
-                    cur_scope_=s;
+                    const std::string lcpp = (cur_cls_ && !l->local) ? ("_g_top->" + l->cpp) : l->cpp;
+                    Node* saved_scope = cur_scope_;
+                    cur_scope_ = s;
                     // A block can be entered many times within one activation.
                     // Uninitialized two-state values and handles start afresh.
-                    if (!l->init) o += I + "  " + l->cpp + " = {};\n";
-                    else if (l->vkind == 3 && l->cls) o += I + "  " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
-                    else if (l->vkind == 2) o += I + "  " + l->cpp + " = " + gen_str_expr(l->init) + ";\n";
+                    if (!l->init) o += I + "  " + lcpp + " = {};\n";
+                    else if (l->vkind == 3 && l->cls) o += I + "  " + lcpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
+                    else if (l->vkind == 2) o += I + "  " + lcpp + " = " + gen_str_expr(l->init) + ";\n";
                     else {
                         SW sw = self(l->init);
                         uint32_t W = std::max(l->w, sw.w);
                         std::string val = gen(l->init, W, sw.s);
                         if (W > l->w) val = fit(val, W, false, l->w);
-                        o += I + "  " + l->cpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
+                        o += I + "  " + lcpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
                     }
-                    cur_scope_=saved_scope;
+                    cur_scope_ = saved_scope;
                 }
-                const bool target=s->object_type()==OT::NamedBegin && s->name()=="$vfe$randsequence";
-                if (target) block_exits_.emplace(s,"_exit_sequence_"+std::to_string(next_tmp_++));
-                for (Node* c : lst(s, "Stmts")) gen_stmt(c, o, in + 1, comb);
+                const bool target = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
+                                    ((s->object_type() == OT::NamedBegin && s->name() == "$vfe$randsequence") ||
+                                     contains_disable_of(s, s));
+                if (target) block_exits_.emplace(s, "_exit_blk_" + std::to_string(next_tmp_++));
+                for (Node* c : lst(s, "Stmts")) {
+                    if (is_fork) {
+                        o += I + "  {\n";
+                        gen_stmt(c, o, in + 2, comb);
+                        o += I + "  }\n";
+                    } else {
+                        gen_stmt(c, o, in + 1, comb);
+                    }
+                }
                 active_block_arrays_ = outer_arrays;
                 o += I + "}\n";
                 if (target) {
-                    o+=I+block_exits_.at(s)+":;\n";
+                    o += I + block_exits_.at(s) + ":;\n";
                     block_exits_.erase(s);
                 }
                 return;
@@ -8065,13 +8312,26 @@ protected:
                 return;
             }
             case OT::Disable: {
-                auto* ref=ref1(s,"VpiExpr");
-                auto* target=ref && ref->object_type()==OT::RefObj ? ref1(ref,"Actual_group") : nullptr;
-                if (!target || !block_exits_.contains(target) || ref->name()!=target->name()) {
-                    unsupported(s,"DISABLE_TARGET: expected enclosing sequence block");
+                auto* ref = ref1(s, "VpiExpr");
+                auto* target = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                if (target && block_exits_.contains(target) &&
+                    (ref->name() == target->name() || target->name().empty())) {
+                    o += I + "goto " + block_exits_.at(target) + ";\n";
                     return;
                 }
-                o+=I+"goto "+block_exits_.at(target)+";\n";
+                if (target && cur_fn_ && cur_fn_->is_task && target == cur_fn_->node) {
+                    o += I + "return;\n";
+                    return;
+                }
+                if (target &&
+                    (target->object_type() == OT::NamedBegin ||
+                     (target->object_type() == OT::NamedFork && is_synchronous_fork(target))) &&
+                    cur_root_stmt_ && stmt_contains_node(cur_root_stmt_, target) &&
+                    !has_async_fork(cur_root_stmt_)) {
+                    o += I + "/* inactive synchronous block disable */ ;\n";
+                    return;
+                }
+                unsupported(s, "DISABLE_TARGET: expected enclosing synchronous block or task");
                 return;
             }
             case OT::BreakStmt:
@@ -9091,9 +9351,13 @@ protected:
         cur_cls_ = f->owner_cls;
         cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
         cur_scope_ = f->node;
+        Node* save_root = cur_root_stmt_;
+        Node* fn_body = ref1(f->node, "Stmt");
+        cur_root_stmt_ = fn_body;
         const auto prologue = f->is_ctor ? constructor_prologue(cur_cls_) : std::string{};
         std::string body;
-        gen_stmt(ref1(f->node, "Stmt"), body, 1, false);
+        gen_stmt(fn_body, body, 1, false);
+        cur_root_stmt_ = save_root;
         std::string rtype = f->is_task ? std::string("void")
                           : f->fixed_result ? local_storage(f->fixed_result)
                           : f->return_map ? map_storage(f->return_map)
@@ -9269,6 +9533,9 @@ protected:
         cur_part_ = it.part < 0 ? 0 : it.part;
         chg_ = "_chg" + std::to_string(cur_part_);
         loop_labels_.clear();
+        Node* save_root = cur_root_stmt_;
+        cur_root_stmt_ = it.body;
+        auto restore_root = [&]() { cur_root_stmt_ = save_root; };
         switch (it.k) {
             case IK::Cont:
                 if (lower_inertial(it)) break;
@@ -9325,6 +9592,7 @@ protected:
                 gen_stmt(it.body, it.code, 2, false);
                 break;
         }
+        restore_root();
         cur_rw_ = nullptr;
     }
 
@@ -9994,8 +10262,15 @@ protected:
                 }
             }
 #endif
-            if (kind==OT::ForkStmt) direct_fork_=true;
-            if (kind == OT::ForkStmt || kind == OT::WaitFork) {
+            if (kind == OT::ForkStmt || kind == OT::NamedFork) {
+                if (is_synchronous_fork(stmt)) {
+                    if (stmt->get_field_int("VpiJoinType") != V::VpiJoinNone) release();
+                    append(stmt, false);
+                    return;
+                }
+                if (kind == OT::ForkStmt) direct_fork_ = true;
+            }
+            if (kind == OT::ForkStmt || kind == OT::NamedFork || kind == OT::WaitFork) {
                 saw_fork = true;
                 if (stages) {
                     unsupported(stmt, "fork control after conditional wait");
@@ -10012,9 +10287,13 @@ protected:
                 slot = std::max(slot, children_done);
                 return;
             }
-            if (kind != OT::ForkStmt) {
+            if (kind != OT::ForkStmt && kind != OT::NamedFork) {
                 if (kind == OT::DelayControl) release();
                 append(stmt, false);
+                return;
+            }
+            if (kind == OT::NamedFork && contains_disable_of(stmt, stmt)) {
+                unsupported(stmt, "FORK_FRAME: timed named fork disable requires cancellable runtime");
                 return;
             }
 #if defined(VFE_UHDM_FORK_JOIN_MODES) && defined(VFE_UHDM_FORK_CONTROLS)
@@ -10039,7 +10318,7 @@ protected:
                     has_delay_ = true;
                     if (!advance_startup(stmt, slot) || slot.second)
                         unsupported(stmt, "edge wait prefix requires a positive constant delay");
-                } else if (stmt->object_type() == OT::WaitStmt || stmt->object_type() == OT::ForkStmt) {
+                } else if (stmt->object_type() == OT::WaitStmt || stmt->object_type() == OT::ForkStmt || stmt->object_type() == OT::NamedFork) {
                     unsupported(stmt, "conditional or fork prefix before event control");
                 } else append(stmt, false);
             }

@@ -1482,3 +1482,8 @@ Confirmed false-positive acceptance paths in Inventory U: t_alias_simple accepte
 ## QUAL-384 | Force/release, MinTypMax and remaining limits
 
 At frontend b0b3e2f6b28dfc8b19fc31625230370e108362f6 / QUAL-384, procedural force/release and MinTypMaxExpressionSyntax.Typ are lowered and assign/deassign, event trigger (->/->>), wait_order and malformed force reject honestly at elaboration. Unsupported dynamic-RHS slice/expression live forces (such as t_force_struct_partial) and four-state force/release now reject honestly at codegen rather than silently snapshotting or substituting two-state mode. NetAliasSyntax (blocking t_force_release_net and responsible for t_alias_simple's cycle-0 pass) and DisableStatementSyntax remain to be lowered in Intervals 224-225; general expression/slice live-force re-evaluation and four-state force remain open.
+
+## QUAL-385 | Synchronous named forks/disables and open dynamic runtime limits
+
+`DisableStatementSyntax` is now lowered to `OT::Disable` and synchronous `NamedFork`/`ForkStmt`, block-level automatic vs `static` lifetimes, dotted `block.var` resolution, and synchronous `disable <block|task>` control flow are supported. Asynchronous/delayed `fork`/`join_any`/`join_none` child lifetime cancellation, cross-process `disable`, `disable fork`, and unrolled automatic-task fork frames (the 8 retained controls in `cs501fork`) continue to reject honestly with `FORK_FRAME` / `DISABLE_TARGET` until the coroutine/`VDynScope` cancellation runtime in Interval 226. Full 308-probe `compiler_csharp_packed` execution is scheduled in `QUAL-386`.
+

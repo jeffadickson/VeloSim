@@ -72,7 +72,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal bitlimit coupled
   sequence ordered unsigned impure stop quiescent
-  forcerelease badforce badprocstmt
+  forcerelease badforce badprocstmt namedfork_sync baddisable
 )
 
 function(check_probe_list variable)

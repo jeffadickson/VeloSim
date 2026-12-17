@@ -353,3 +353,8 @@ Ubuntu 24.04 Linux x86_64 reproduction of VeloSim 878d4125bc23de8a74343bfb20337f
 ## QUAL-384 | Force/release soundness, MinTypMax and procedural drop removal
 
 Frontend b0b3e2f6b28dfc8b19fc31625230370e108362f6 (pin500) + build447 Clang 19.1.1 Release: 306-probe compiler_csharp_packed passed 1/1 in 1437.40 s, 56/56 non-paused CTests passed, ASan/UBSan clean on csharp_forcerelease, and 4-state mode confirmed to reject unsupported force statements rather than silently falling back to two-state. Focused cs500force achieved 7 genuine Verilator v5.050 gains (t_clocked_release_combo, t_force_cond, t_force_multi, t_force_release_var, t_force_subnet, t_force_subvar, t_param_mintypmax) and closed the non-delayed dynamic slice force snapshot bug on t_force_struct_partial. See verification/m10/csharp-force-release.json.
+
+## QUAL-385 | Named block scopes, synchronous forks/disables and non-delayed lifetimes
+
+Frontend `a76cb5d35f82712dc83ec76b5ceebdd64288423a` (`pin501` `Vfe.dll` SHA-256 `3fd76446b6126d17367150004f711e6ca121599b3068eaf93383fffc212cd5c4`) + `build448` Clang 19.1.1 Release (`velosim_csharp_uhdm` SHA-256 `20e61b48c58abe3fe03986461205755311b4b84ab7621256bcbf485e30317bcc`): 9/9 focused `csharp_packed.cmake` probes passed (`namedfork_sync`, `baddisable`, `badfork`, `badmethodfork`, etc.; full 308-probe suite deferred to `QUAL-386`), 56/56 non-paused CTests passed, ASan/UBSan + LLVM coverage clean on both reader and `Vt.h`. Focused `cs501fork` achieved 7 genuine Verilator v5.050 gains (`t_disable_empty`, `t_disable_genfor2`, `t_for_break`, `t_for_disable_dot`, `t_fork_label_timing`, `t_func_recurse_param`, `t_var_init_static_automatic`) with 8 retained async controls. See `verification/m10/csharp-named-fork-sync.json`.
+
