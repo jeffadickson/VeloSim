@@ -1,5 +1,16 @@
 # Continue M10
 
+## QUAL-292 | Typed arrays, interface views and record assignment, 2026-12-17 UTC
+
+C# only. Verified pushes d883b7a050780e684127013a41db65b9ff007e1a frontend and 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6 VeloSim. Keep C++ and Rust ports deferred on [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). Use the packed reader and C# two-state driver only for this inventory. Reports in verification/m10/csharp-{record-constants,interface-views,record-slices,packed-record,typed-arrays-292}.json. The 23 distinct matched focused recoveries are across successive builds. No full campaign includes them yet.
+
+Two independent jobs were active at handoff. Preserve both. Use Ubuntu-24.04 and verify /tmp/m10dev1212 and each subdirectory before entering it. On Windows check CODEX_ARTIFACT_ROOT/VeloSim/m10-port222 and the individual pinned directories before reading logs.
+
+1. Inventory H in cs2238h392 started 01:10:49 UTC, shell.pid 1399863, frozen QUAL-288 pinned392 and build386. Check campaign.log, exit, complete.utc, reconcile.log, drivers.jsonl, summary.json, baseline.json and Windows pinned392/gate.stderr. From its verified test_regress path run `sha256sum -c --quiet ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238g382 ../../cs2238h392` once complete. Publish JSON and TSV as for G. Confirm ID and hash vectors, compare the 165 rand|constr verdicts and phases, join the original 117 from csharp-recovery.json, investigate losses. G remains 853/2238 accepted, 808 with simulation. Never add focused recoveries.
+2. Full compiler_csharp_packed on build399, PID 1544278 started 02:09:24 UTC, pinned398 with build398 reader. Check ct399.log, ct399.exit and ct399.done plus pinned398/ct399.err. In that build directory verify ct399.sha256, cli.sha256 and inputs.sha256. Prior build392 passed in 1725.38 s. Use fresh state472 and pinned399 or higher for new work. Do not reuse build399 for mutable development. After H reconciliation prepare one new full two-state inventory I on pinned398 and frozen build398 reader or later verified fixes.
+
+Continue with declaration initializers and type-key precedence. t_struct_unpacked_init_param expects the omitted m_lo to retain P. t_struct_unpacked_init needs the 94-bit all-ones default. t_struct_pat uses int and byte type keys, then nested array replication. Inspect the actual packed graph and emitted stores against existing positive cases. Keep t_constraint_operators:105 unresolved under the original seed. QUAL-236 and csharp_wordcast.sv already isolate the signed/unsigned disagreement.
+
 ## QUAL-292 | Context-sized packed record assignments
 
 Frontend d883b7a050780e684127013a41db65b9ff007e1a and VeloSim commit introducing verification/m10/csharp-packed-record.json. Two more original drivers recovered for packed record patterns. 13/15 accepted, including a rerun of the array slice driver with the updated reader. Full CTest build399 uses this checkpoint. Inventory H predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

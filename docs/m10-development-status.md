@@ -1579,3 +1579,7 @@ Pinned397 passed 243 units and 116 properties. t_array_in_struct recovered with 
 ## QUAL-292 | Context-sized packed record assignments
 
 Two more original drivers recovered for packed record patterns. 13/15 accepted, including a rerun of the array slice driver with the updated reader. Full CTest build399 uses this checkpoint. Inventory H predates these changes.
+
+## QUAL-292 | Typed associative array recheck and matched driver outcomes
+
+The independent cs398maps run accepted all eight t_assoc drivers and all five selected associative randomization drivers. The seven historical open contracts still fail. All 20 driver hashes, phase status vectors and verdicts match QUAL-288. The earlier full recovery count stays at 110/117, including 106 simulations. No new full-suite result is claimed. Across four successive changes 23 distinct original drivers changed from failure to acceptance in matched groups. See verification/m10/csharp-typed-arrays-292.json.
