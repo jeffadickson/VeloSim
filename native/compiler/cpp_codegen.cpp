@@ -3657,6 +3657,11 @@ protected:
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
                     s->cpp = is_ix ? "_wp" : "_wi";
                     if (ag->object_type() == OT::StringVar) s->vkind = 2;
+                    if (ag->object_type() == OT::ClassVar) {
+                        s->vkind = 3;
+                        s->cls = resolve_class_of_var(ag);
+                        if (!s->cls) unsupported(ag, "unknown iterator class");
+                    }
                 }
             }
             if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) bind_all(y, d + 1);
@@ -6369,6 +6374,34 @@ protected:
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
         switch (t) {
             case V::VpiInsideOp:
+                // A signed method may mutate its receiver. Materialize its
+                // value once, including for both ends of a closed interval.
+                if (op(0) && op(0)->object_type()==OT::MethodFuncCall && ops.size()>1 &&
+                    (op(1)->object_type()==OT::Range || op(1)->object_type()==OT::Constant)) {
+                    const auto type=self(op(0));
+                    auto bound=[](Node* x) {
+                        return x && x->object_type()==OT::Constant && x->get_field_int("VpiSize")==32;
+                    };
+                    if (type.w!=32 || !type.s) {
+                        unsupported(n,"expected signed int method in literal membership");
+                        return "0ULL";
+                    }
+                    auto number=[&](Node* x) { return "vsim_sext("+gen(x,32,false)+",32)"; };
+                    std::string code="[&]() -> uint64_t { const auto _subject="+number(op(0))+"; return false";
+                    for (size_t i=1;i<ops.size();++i) {
+                        Node* entry=ops[i];
+                        if (bound(entry)) code+=" || _subject == "+number(entry);
+                        else if (entry && entry->object_type()==OT::Range &&
+                                 bound(ref1(entry,"Left_expr")) && bound(ref1(entry,"Right_expr")))
+                            code+=" || (_subject >= "+number(ref1(entry,"Left_expr"))+
+                                  " && _subject <= "+number(ref1(entry,"Right_expr"))+")";
+                        else {
+                            unsupported(n,"expected int constant or interval in method membership");
+                            return "0ULL";
+                        }
+                    }
+                    return code+"; }()";
+                }
                 // Literal sets on int projections carry one subject followed
                 // by int constants. Evaluate the subject exactly once per row.
                 if (op(0) && op(0)->object_type()==OT::FuncCall && self(op(0)).w==32 &&
@@ -7201,6 +7234,32 @@ protected:
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
                     o += I + ac + ".clear(); " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
                     cur_scope_ = save;
+                    return;
+                }
+                // Retain handles, including across an assignment back into
+                // the source. User callbacks execute once per visited object.
+                if (rhs && rhs->object_type()==OT::MethodFuncCall && rhs->name()=="find" &&
+                    ref1(rhs,"With") && la->elem_cls) {
+                    auto* prefix=ref1(rhs,"Prefix");
+                    auto* src=resolve_arr_expr(prefix);
+                    std::string predicate;
+                    uint32_t width=0;
+                    bool sign=false, indexed=false;
+                    if (!blocking || !src || src->elem_cls!=la->elem_cls || src->akind==3 ||
+                        !src->axes.empty() || !src->fixed_axes.empty() || la->bounded_queue ||
+                        (la->akind!=1 && la->akind!=2) || !lst(rhs,"Tf_call_args").empty() ||
+                        !with_iter_expr(rhs,predicate,width,sign,&indexed) || width!=1 || indexed) {
+                        unsupported(rhs,"expected same-class unbounded sequence and scalar handle predicate");
+                    } else {
+                        if (cur_rw_) {
+                            cur_rw_->reads.insert(src->id);
+                            cur_rw_->writes.insert(la->id);
+                        }
+                        o+=I+"{ const auto _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+ac+")> _matches; ";
+                        o+="for (const auto& _wi : _source) if ("+predicate+") _matches.push_back(_wi); ";
+                        o+=ac+"=std::move(_matches); }\n";
+                    }
+                    cur_scope_=save;
                     return;
                 }
                 if (emit_text_locator(la,ac,rhs,blocking,o,I)) {

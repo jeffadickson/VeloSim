@@ -1434,3 +1434,7 @@ No general scalar/container initialization interleaving or arbitrary side-effect
 ## QUAL-371 | Projected scalar casts and fixed-axis folds
 
 No mixed fold operators or side effects across nested axes. Integral sequence statement locators only. t_queue_method requires additional text, class, record and map operations.
+
+## QUAL-372 | Single evaluation of class membership subjects
+
+Handle find uses matching class types and a signed int no-argument method with decimal set or closed interval. No general class unique, sort, or mutable-source traversal claim.

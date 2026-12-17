@@ -3901,3 +3901,11 @@ TITLE: Projected scalar casts and fixed-axis folds
 STATEMENT: >>>
 Evaluate discarded locator predicates and respect cast width, element signedness and modular reduction in cpp_codegen.cpp. Verify csharp_projectfold.sv and t_with in verification/m10/csharp-project-fold.json. See VFE-M10-INTERVAL-211.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-372
+STATUS: Draft
+TITLE: Single evaluation of class membership subjects
+STATEMENT: >>>
+Bind the handle iterator, evaluate the checked method once per visited handle and preserve identity through a self-assigned find. Test direct negative intervals and side effects in csharp_handlefind.sv and t_inside3. See verification/m10/csharp-handle-find.json. See VFE-M10-INTERVAL-212.
+<<<

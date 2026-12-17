@@ -1968,3 +1968,7 @@ Pin488 build440 recovered t_array_query_with. 13/14 simulated, 8/8 packed. Conti
 ## QUAL-371 | Projected scalar casts and fixed-axis folds
 
 Pin489 build441 t_with now passes alongside t_array_query_with. Focused 10/12 simulations. Frozen S uses pin486. Full packed 441 running. Next handle membership, then typed sequence membership.
+
+## QUAL-372 | Single evaluation of class membership subjects
+
+Pin490 build442 t_inside3 now passes with t_with and t_array_query_with. Ordinary function range evaluation remains incorrect in t_inside_impure_unsized. Treat this historical acceptance as suspect until the stronger counter probe passes.

@@ -2014,3 +2014,7 @@ C# dropped local sequence patterns and index projections. Unqualified class gett
 ## QUAL-371 | Projected scalar casts and fixed-axis folds
 
 Projected reductions lacked cast binding and nested fixed-array handling. Module-only positional stores rejected a block-local matrix. Discarded locators also require iterator evaluation.
+
+## QUAL-372 | Single evaluation of class membership subjects
+
+Expanding a membership test to repeated comparisons duplicated side-effecting subjects. Handle projection binding lacked the iterator class. Ordinary functions still repeated at this checkpoint.

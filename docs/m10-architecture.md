@@ -1829,3 +1829,7 @@ Carry inherited activation lifetime separately from class receiver type. Emit de
 ## QUAL-371 | Projected scalar casts and fixed-axis folds
 
 Fixed integer fold chains with identical associative operators and identity leaf projections preserve width under regrouping. Validate rank and operator identity before flattening. Retain projected casts and bind their arguments to the iterator.
+
+## QUAL-372 | Single evaluation of class membership subjects
+
+Retain one method subject under VpiInsideOp. Bind a ClassVar iterator to the existing checked call path. Snapshot source handles and stage output before replacing an aliased queue.
