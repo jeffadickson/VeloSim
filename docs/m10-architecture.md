@@ -1753,3 +1753,7 @@ The prototype owns constructor input defaults. Verify repeated literals before r
 ## QUAL-348 | Mixed declaration axes in procedural foreach
 
 Bind sparse procedural iterator lists against the full declared shape before filtering omissions. Preserve zero-iteration bodies under a false condition for downstream validation.
+
+## QUAL-350 | Nested packed member foreach
+
+Store axes by TypespecMember identity while emitting the record. Walk the selected declaration and consume simple fixed indices before mapping remaining positions to loop variables. No header or graph format change.

@@ -1870,3 +1870,7 @@ Pin466 passed mixedforeach with omitted and mixed packed/unpacked axes. 13/18 or
 ## QUAL-349 | Packed C# probe registry
 
 272 packed sources registered. Full CTest 426 and inventory P running. See m10-compatibility.md for independent frozen inputs.
+
+## QUAL-350 | Nested packed member foreach
+
+cs467memberaxis simulated 3/6 with 31/31 identified sites observed. t_foreach advances from code generation at 118 to a real stop at 142. Inventory P remains frozen on pin464.

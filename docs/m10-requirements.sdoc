@@ -3725,3 +3725,11 @@ TITLE: Validate C# packed probe registration
 STATEMENT: >>>
 The packed qualification runner shall validate source inventory before simulation. Reject missing, duplicate and unregistered probes even in focused mode. Explicitly distinguish a strict subset run from the default complete CTest selection. Exclude only the separate Icarus power reference.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-350
+STATUS: Draft
+TITLE: Declared axes of nested packed members
+STATEMENT: >>>
+The two-state C# path shall visit nested packed lanes in declared order and select the corresponding values, independently checked by csharp_memberaxis.sv. See VFE-M10-INTERVAL-190.
+<<<

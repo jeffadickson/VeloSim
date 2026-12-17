@@ -1358,3 +1358,7 @@ External constructor defaults in this path are integer or string literals. No ge
 ## QUAL-348 | Mixed declaration axes in procedural foreach
 
 Mixed-axis support tested on fixed identifiers. Nested record members, constant-function execution, multi-axis break and strings still need separate evidence. CTest 425 does not include badtypednew. Do not credit the focused check to that snapshot.
+
+## QUAL-350 | Nested packed member foreach
+
+This member traversal covers fixed record selectors with simple indices. Side-effecting selectors, class receiver arrays and constant functions require separate checks.

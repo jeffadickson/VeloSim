@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-350 | Nested packed member foreach
+
+Frontend 69c0103c86a13fcbb62295cf9913556f988d3e5c and VeloSim commit introducing verification/m10/csharp-member-axis.json. cs467memberaxis simulated 3/6 with 31/31 identified sites observed. t_foreach advances from code generation at 118 to a real stop at 142. Inventory P remains frozen on pin464. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-349 | Packed C# probe registry
 
 Full CTest 426 PID 2912502 started 10:11:58 UTC on pin466 Vfe.dll fb0f08bbcf2fc99d083fd2ecee844c4454379afe5eb33b90ef979d357bda193a, frontend cf668e5f3689bf432d2bf766fc31c69f84258e87, build422 reader and the new registry snapshot. The startup log confirmed 272 probes. Verify build426/ct426.log, ct426.exit, ct426.done and pinned466/ct426.err. Run sha256sum -c --quiet inputs.sha256 cli.sha256 ct426.sha256 inside build426. CTest reports an inner 3200 second timeout. The outer launcher allows 6800 seconds. Earlier CTest 425 remains separate and excludes badtypednew. Both are separate from inventory P. Use fresh pin467, state541 and build427 or later. For focused runs pass VELOSIM_CSHARP_PROBES as a semicolon-separated CMake variable. Keep the default CTest selection complete. Next investigate t_foreach member ranges and the separate constant evaluator.

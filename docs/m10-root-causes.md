@@ -1922,3 +1922,7 @@ O had 639 unsupported, 256 generate, 156 simulation, 71 elaboration, 28 expectat
 ## QUAL-348 | Mixed declaration axes in procedural foreach
 
 Two drivers passed the prior rank rejection. t_foreach reaches an unresolved size call on a packed record field. t_foreach_const returns zero for a nonzero checksum. Three other foreach drivers remain blocked before simulation.
+
+## QUAL-350 | Nested packed member foreach
+
+Record field width loses the declaration sequence. Preserve each packed dimension so a three-lane field is traversed three times instead of six. t_foreach now visits three outer positions despite break. t_foreach_const stops at 185 and t_foreach_nested still has unresolved size.
