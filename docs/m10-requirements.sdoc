@@ -3995,5 +3995,5 @@ UID: VSIM-M10-QUAL-383
 STATUS: Draft
 TITLE: C# inventory U
 STATEMENT: >>>
-Reconcile each of the unchanged 2238 simulator drivers at the frozen two-state revisions after QUAL-376 through QUAL-382. Compare phase outcomes to T, retain original negatives and non-simulated contracts separately, and audit the historical 117 and all 165 rand or constraint cases. Trace tools/M10Qualification to the pending inventory U evidence.
+Reconcile each of the unchanged 2238 simulator drivers at the frozen two-state revisions after QUAL-376 through QUAL-382. Compare phase outcomes to T, retain original negatives and non-simulated contracts separately, and audit the historical 117 and all 165 rand or constraint cases. Trace tools/M10Qualification to verification/m10/csharp-inventory-u.json and csharp-inventory-u.tsv.
 <<<

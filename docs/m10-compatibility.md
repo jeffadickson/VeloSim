@@ -345,3 +345,7 @@ Five simulation gains, zero losses. t_array_query_with, t_inside3 and t_with for
 ## QUAL-383 | Inventory U running
 
 878d4125bc23de8a74343bfb20337f14541b6200 with frontend 7c8fa269c13551145aac33fded67935dfad4c6d6. Release build446 reader bcc7652578fb849fc636a5c4a982afd209104f6c14eca05d4ea66d7c945bf50f, pin499 as above. WSL cs2238u499 started 15:13:58 UTC PID 3784915. Initial manifest verified, stderr empty on check. Full compiler_csharp_packed CTest in build446 started 15:13:40 PID 3793593, 303 probes. Also check build444. Verify both completions and compare U against T, including any lost acceptances and the four focused gains after T. No credit from in-flight work.
+
+## QUAL-383 | Inventory U reconciled
+
+Ubuntu 24.04 Linux x86_64 reproduction of VeloSim 878d4125bc23de8a74343bfb20337f14541b6200 and C# frontend 7c8fa269c13551145aac33fded67935dfad4c6d6 (.NET SDK 11.0.101 Release pin499, build446 Clang 19.1.1 Release). 303-probe compiler_csharp_packed passed 1/1 in 1389.03 s. cs2238u499 reconciled all 2238 original Verilator v5.050 drivers in 2590 s: 1106 accepted including 1059 simulated (+6 vs T, 0 losses), 47 non-simulated, 1131 failed and 1 skip. Rand|constr (158/165 accepted, 154 simulated) and historical 117 (110/117) unchanged. See verification/m10/csharp-inventory-u.json and csharp-inventory-u.tsv.

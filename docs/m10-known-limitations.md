@@ -1474,3 +1474,7 @@ Static result storage, named forks, static nested block locals and broader four-
 ## QUAL-382 | Explicit static function result identity
 
 The distinct-site test disagrees with both Verilator and Icarus. Default lifetime, explicit return statements updating persistent storage, class and container results and static constant contexts need separate verification.
+
+## QUAL-383 | Inventory U audit notes
+
+Confirmed false-positive acceptance paths in Inventory U: t_alias_simple accepted at cycle 0 because NetAliasSyntax is silently skipped during C# elaboration; t_disable_empty accepted because DisableStatementSyntax is silently lowered to NullStmt. Procedural force/release, event trigger (->/->>), wait_order, assign/deassign and MinTypMaxExpressionSyntax (defaulting to 0) are likewise missing explicit lowering/diagnostics in the C# elaborator at 7c8fa269c13551145aac33fded67935dfad4c6d6.
