@@ -1696,3 +1696,9 @@ Lost receiver in static method invocation | three H failures | t_class_param_typ
 ## QUAL-301 | Select the declaring class through nested scopes
 
 Nested static owner resolution | two H failures | t_class_static_member and t_class_static_member_pkg | package and class type dictionaries | medium | follow declaring namespace to canonical class | focused passes.
+
+## Inventory I | Frozen QUAL-292, 2026-12-17 UTC
+
+957/2238 original driver acceptances, 912 with simulation. Net +51 versus H and no losses. 1,280 failed and one skipped. Frozen C# d883b7a050780e684127013a41db65b9ff007e1a and VeloSim 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6. See verification/m10/csharp-inventory-i.json and csharp-inventory-i.tsv. No retries or semantic qualification credit.
+
+Of the 51 new simulations, 32 previously failed elaboration, 14 generation and 5 simulation. One previously failing test moved earlier. t_struct_pat now rejects an unbound type key at elaboration. QUAL-295 later restored elaboration, but nested array writes remain unsupported. I has 639 unsupported contracts, 290 generation failures, 171 simulation failures, 135 elaboration failures, 4 native failures and 41 driver or expectation failures. Treat these as phases until traced. The TSV first_signal column now preserves the # in C# adapter errors.

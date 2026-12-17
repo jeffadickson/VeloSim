@@ -1627,3 +1627,7 @@ Build400 and cs2238i398 remain in progress. See m10-next-session.md for revision
 ## QUAL-301 | Select the declaring class through nested scopes
 
 11/19 class and static drivers accepted, two gains from qualified static access with all 19 new guards observed.
+
+## Inventory I | Frozen QUAL-292, 2026-12-17 UTC
+
+957/2238 original driver acceptances, 912 with simulation. Net +51 versus H and no losses. 1,280 failed and one skipped. Frozen C# d883b7a050780e684127013a41db65b9ff007e1a and VeloSim 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6. See verification/m10/csharp-inventory-i.json and csharp-inventory-i.tsv. No retries or semantic qualification credit.
