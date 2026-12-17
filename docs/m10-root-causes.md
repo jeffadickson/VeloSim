@@ -1986,3 +1986,7 @@ Width-one empty literals and packed parameter widths lost to text storage broke 
 ## QUAL-364 | Packed fields and dynamic string formatting
 
 Both format paths dropped packed NUL bytes. Dynamic string parameters also lost their domain. Distinguish counted literal text, packed fields, and dynamic strings at emission.
+
+## QUAL-365 | Typed associative owner and member queries
+
+Counting physical entries conflates rows with cells. Read the axis from the call and require a distinct sparse shape on the 64-bit unsigned backing map.

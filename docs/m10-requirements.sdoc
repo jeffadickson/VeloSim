@@ -3845,3 +3845,11 @@ TITLE: Packed byte fields and dynamic string formatting
 STATEMENT: >>>
 The two-state C# path shall render embedded zeros in packed %s fields as spaces. Check field width and alignment, leading zero removal under %0s, dynamic empty strings and counted literals. Differential tests shall distinguish folded and runtime zero in Verilator compatibility mode for both display and sformatf. See VFE-M10-INTERVAL-204.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-365
+STATUS: Draft
+TITLE: Sparse associative owner and cell queries
+STATEMENT: >>>
+The C# graph reader shall validate the sparse shape and query arity. Count distinct owner keys and selected cells independently, retaining zero and maximal indices and leaving missing rows absent. Verify csharp_sparsequery.sv. See VFE-M10-INTERVAL-205.
+<<<

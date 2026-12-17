@@ -1410,3 +1410,7 @@ Packed %s zero-byte spacing remains open. Distinctions for aliases, packages, co
 ## QUAL-364 | Packed fields and dynamic string formatting
 
 Format templates still use C strings. Live zero %0s behavior is a compatibility convention. t_string_byte and conditional enum formatting remain open.
+
+## QUAL-365 | Typed associative owner and member queries
+
+Only single-member unsigned int indexed module record maps with int cells. No independently empty rows or deletes. Missing value warnings and explicit navigation remain pending.

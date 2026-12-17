@@ -1805,3 +1805,7 @@ Module text parameters preserve destination type during binding. Constant evalua
 ## QUAL-364 | Packed fields and dynamic string formatting
 
 Share append_string_field between display and sformatf. Preserve field size and dynamic StringTypespec through the C# graph, without changing casts to strings.
+
+## QUAL-365 | Typed associative owner and member queries
+
+Use a vfe.sparse_rows.1 split marker and vfe.sparse.1 query family. Seek to the next owner with upper_bound on its largest key, so UINT_MAX is safe. Read-only access never uses operator[].

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-365 | Typed associative owner and member queries
+
+Frontend 98cd0d9ba79ebdc1b92ebabb61ea3945cf44a268 and VeloSim commit introducing verification/m10/csharp-sparse-query.json. Typed sparse size, num and exists now distinguish rows from cells, with 17/17 focused map simulations retained. Inventory R excludes this feature. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-364 | Packed fields and dynamic string formatting
 
 Frontend 402cfd6b965c050ac13985274debcb69a27ea735 and VeloSim commit introducing verification/m10/csharp-format-fields.json. Packed %s fields recovered t_string_size with t_string_dyn_num retained. 20/22 focused simulations passed. Frozen R excludes this fix. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

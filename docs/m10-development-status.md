@@ -1940,3 +1940,7 @@ Q remains the latest reconciled inventory. R is pending. The 17 selected map sim
 ## QUAL-364 | Packed fields and dynamic string formatting
 
 Packed %s fields recovered t_string_size with t_string_dyn_num retained. 20/22 focused simulations passed. Frozen R excludes this fix.
+
+## QUAL-365 | Typed associative owner and member queries
+
+Typed sparse size, num and exists now distinguish rows from cells, with 17/17 focused map simulations retained. Inventory R excludes this feature.

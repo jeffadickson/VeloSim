@@ -91,6 +91,7 @@ struct Arr {
     bool bounded_queue = false; // Legacy marker for unresolved or nested bounds.
     uint32_t queue_limit = 0; // Capacity for flat queues. Zero means unbounded.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
+    bool sparse_rows = false; // Only explicit unsigned owner/cell projections.
     std::string record_owner; // Projected columns share one sparse outer key set.
     bool assoc_str_key = false;
     bool integral_key = false; // Plain packed integer, excluding nominal enum and record keys.
@@ -1083,6 +1084,7 @@ protected:
                 if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
             for (auto* attr:lst(v,"Attributes"))
                 if (attr->name()=="vfe.record_columns.1") a->record_owner=attr->get_field_string("VpiValue");
+                else if (attr->name()=="vfe.sparse_rows.1" && attr->get_field_string("VpiValue")=="32,32") a->sparse_rows=true;
             Node* leaf = elems[0];
             if (leaf->object_type() == OT::ArrayVar) {
                 const bool queue_rows = ((atype==V::VpiStaticArray || atype==V::VpiAssocArray) &&
@@ -4018,6 +4020,31 @@ protected:
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
             std::string ac = arr_expr_cpp(pfx);
+            if (mname.starts_with("vfe.sparse.1.")) {
+                // The C# producer flattens a single uint-indexed member of
+                // each uint-indexed record into one ordered 64-bit map.
+                const bool owners = mname == "vfe.sparse.1.owners.count";
+                const bool present = mname == "vfe.sparse.1.owners.exists";
+                const bool cells = mname == "vfe.sparse.1.cells.count";
+                const bool selected = mname == "vfe.sparse.1.cells.exists";
+                if (!(owners || present || cells || selected) || ref1(n,"With") ||
+                    a->akind != 3 || !a->sparse_rows || !a->integral_key ||
+                    a->key_width != 64 || a->key_signed || !a->axes.empty() ||
+                    args.size() != (owners ? 0u : selected ? 2u : 1u) ||
+                    std::any_of(args.begin(),args.end(),[&](Node* x) { return !x || self(x).w != 32; })) {
+                    unsupported(n,"invalid typed sparse record query");
+                    return "0ULL";
+                }
+                if (cur_rw_) cur_rw_->reads.insert(a->id);
+                if (owners) return "vsim_owner_count(" + ac + ")";
+                auto owner = "static_cast<uint32_t>(" + gen(args[0],32,false) + ")";
+                if (selected) {
+                    auto key = "static_cast<uint32_t>(" + gen(args[1],32,false) + ")";
+                    return "static_cast<uint64_t>(" + ac + ".count((static_cast<uint64_t>(" +
+                           owner + ") << 32) | " + key + "))";
+                }
+                return std::string("vsim_cell_count<") + (present ? "true" : "false") + ">(" + ac + ", " + owner + ")";
+            }
             if (a->string_record) {
                 if ((mname=="push_front" || mname=="push_back") && args.size()==1 && !ref1(n,"With")) {
                     if (cur_rw_) cur_rw_->writes.insert(a->id);
@@ -4282,6 +4309,7 @@ protected:
                     std::string m = n->name();
                     if (a->akind == 3 && (m == "first" || m == "last" || m == "next" || m == "prev"))
                         return {32, true}; // signed int status includes -1 for a truncated key
+                    if (a->akind == 3 && m.starts_with("vfe.sparse.1.")) return {32, true};
                     if (a->akind == 2 && m == "size") return {32, true};
                     if (m == "pop_back" || m == "pop_front") return {a->ew, a->esgn};
                     if (m=="sum" || m=="product" || m=="and" || m=="or" || m=="xor") {
@@ -10502,6 +10530,24 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
       else result.push_back(static_cast<E>(value));
     }
     dst = std::move(result);
+  }
+  // Entries are sorted by the concatenation of two unsigned keys.
+  // Seek past each owner without incrementing a maximal key. Reads
+  // never use operator[] because a missing row must remain absent.
+  template <class M> static uint32_t vsim_owner_count(const M& map) {
+    uint32_t count = 0;
+    for (auto it = map.begin(); it != map.end(); it = map.upper_bound(it->first | 0xffffffffULL))
+      ++count;
+    return count;
+  }
+  template <bool Exists, class M> static uint32_t vsim_cell_count(const M& map, uint32_t owner) {
+    uint32_t count = 0;
+    auto it = map.lower_bound(static_cast<uint64_t>(owner) << 32);
+    for (; it != map.end() && (it->first >> 32) == owner; ++it) {
+      if constexpr (Exists) return 1;
+      ++count;
+    }
+    return count;
   }
   template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) {
     auto it = m.find(k);
