@@ -1246,3 +1246,7 @@ Dynamic offsets and lanes split between separate concatenation operands remain u
 ## QUAL-317 | Unpacked parameter slices in local constants and overrides
 
 Constant array slice copies cover a single axis with compatible elements. No general dynamic or strided slice support claimed. Fourteen t_array_pattern_packed guard sites need review.
+
+## QUAL-318 | Packed words in fixed unpacked arrays
+
+Literal concatenation initializers require known sized operands, bounded to 65536 bits and 64 nesting levels. t_struct_nest_uarray and t_struct_unpacked_array still fail. The upstream packed-pattern early finish leaves 14 checks unexecuted.

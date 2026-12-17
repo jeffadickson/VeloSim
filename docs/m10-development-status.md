@@ -1716,3 +1716,7 @@ t_inst_array_partial recovered through distributed selected connections. Focused
 ## QUAL-317 | Unpacked parameter slices in local constants and overrides
 
 t_inst_array_slice accepted on pin427. 26/30 focused, 25 simulations, 3 failed, 1 skipped. Reference disagreement on a separate opposite-range probe documented in qualification.
+
+## QUAL-318 | Packed words in fixed unpacked arrays
+
+All six original t_inst_array drivers simulated and reached all 18 identified checks. The broader focused set accepted 21/24. No additions to inventory K.

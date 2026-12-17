@@ -1772,3 +1772,7 @@ A sliced aggregate needs its own base index before distribution. Concatenated de
 ## QUAL-317 | Unpacked parameter slices in local constants and overrides
 
 A slice is an array value. The caller previously lost that value before an instance override could specialize. Local declarations and overrides now copy validated source offsets in declaration order.
+
+## QUAL-318 | Packed words in fixed unpacked arrays
+
+Packed leaves were rejected during declaration binding or flattened during procedural assignment. Fixed-array handling now retains one word per array slot, including packed struct values.

@@ -3469,3 +3469,11 @@ TITLE: Evaluate unpacked array parameter slices in declaration order
 STATEMENT: >>>
 Check opposite index directions, indexed and ordinary slices, direct overrides and forwarded local parameters in the packed paramslice model and run the original t_inst_array_slice driver. See VFE-M10-INTERVAL-157.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-318
+STATUS: Draft
+TITLE: Preserve packed word boundaries under unpacked braces
+STATEMENT: >>>
+The C# reader shall initialize fixed arrays of packed words and stage a self-referencing assignment before replacing any slot. Compare whole array and individual word values and run the six original t_inst_array drivers. See VFE-M10-INTERVAL-158.
+<<<

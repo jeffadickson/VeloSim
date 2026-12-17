@@ -1641,3 +1641,7 @@ PackedPortRange validates constant endpoints. BindSelectedLane locates the left-
 ## QUAL-317 | Unpacked parameter slices in local constants and overrides
 
 CopyArraySlice resolves simple and indexed ranges with widened endpoint arithmetic and copies a bounded sequence. Pattern splicing retains its separate low-to-high extension semantics.
+
+## QUAL-318 | Packed words in fixed unpacked arrays
+
+BindFixedInitializer consumes unpacked dimensions before interpreting a packed word. LowerExprAsStmt retains top-level element boundaries and feeds the existing whole-RHS staging path.
