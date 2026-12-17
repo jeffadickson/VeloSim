@@ -3669,3 +3669,11 @@ TITLE: Unsigned class keys and external factories
 STATEMENT: >>>
 The two-state C# path shall preserve signed and unsigned map ordering and class storage identity through inherited unsigned keys, and bind string and word factory results to their own specialization. Verify csharp_wordkey, csharp_externfactory and original t_class_extern2. See VFE-M10-INTERVAL-182.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-343
+STATUS: Draft
+TITLE: Compilation-unit package types in modules
+STATEMENT: >>>
+Exercise import visibility, local shadowing, qualified class actuals and inherited static calls with csharp_unitimports and the original t_uvm_static_func1. See VFE-M10-INTERVAL-183.
+<<<

@@ -1338,3 +1338,7 @@ Qualified direct type references work for the tested specialization forms. t_cla
 ## QUAL-342 | Unsigned class keys and external factories
 
 Single positional self-type factory signatures only. Verilator 5.050 disagrees on signed associative key order in wordkey. The upstream wide-key self_check is never invoked by t_constraint_assoc_arr_basic.
+
+## QUAL-343 | Compilation-unit package types in modules
+
+Only direct package classes and typedefs in compilation-unit imports preceding modules. General symbol imports, package exports and other consumers remain unverified. Verilator 5.050 disagrees on same-name local and qualified class arguments.

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-343 | Compilation-unit package types in modules
+
+Frontend 3062fb8e28953e797df044e97386c2dd5ef3905e and VeloSim commit introducing verification/m10/csharp-unit-imports.json. Pin461 accepted 18/20 class and import simulations with both t_uvm_static_func1 checks observed. Next fix qualified bases and external package tasks. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-342 | Unsigned class keys and external factories
 
 Frontend 2cabe558601e8df357a63c641e073a3cf58b7187 and VeloSim commit introducing verification/m10/csharp-word-key-factory.json. Pin460 accepted 28/28 original class and associative simulations, including both t_class_extern2 guards. CTest 424 passed on earlier pin458. Next check compilation-unit imports in t_uvm_static_func1 and qualified actuals in t_class_extends_dot. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

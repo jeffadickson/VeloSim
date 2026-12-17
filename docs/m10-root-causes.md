@@ -1898,3 +1898,7 @@ A definition scoped by Box::T must bind in the current specialization. Resolving
 ## QUAL-342 | Unsigned class keys and external factories
 
 t_class_extern2 needed distinct signed and unsigned specialization keys and a symbolic owner comparison for externally defined factories. The type argument and unsigned base rejection also blocked typed associative maps.
+
+## QUAL-343 | Compilation-unit package types in modules
+
+A missing lexical scope between module and compilation unit hid imported classes from t_uvm_static_func1 and two related tests. The other two expose deeper package-specific elaboration errors.

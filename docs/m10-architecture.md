@@ -1733,3 +1733,7 @@ Keep a reusable set of out-of-block syntax definitions and a separate record of 
 ## QUAL-342 | Unsigned class keys and external factories
 
 Use a single canonical word identity for explicit, alias and default type arguments. Preserve the int or integer state domain and sign. Match an external self-application symbolically before binding the class declaration in each concrete specialization.
+
+## QUAL-343 | Compilation-unit package types in modules
+
+Capture import prefixes by source tree. Resolve candidate types lazily through a lexical parent outside the module table. Avoid copying synthetic or privately imported aliases. Qualified actuals consult declared package members.

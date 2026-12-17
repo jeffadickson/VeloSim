@@ -1842,3 +1842,7 @@ Pin458 and reader build422 recovered t_class_extern_typeref, now 15/16 in the ex
 ## QUAL-342 | Unsigned class keys and external factories
 
 Pin460 accepted 28/28 original class and associative simulations, including both t_class_extern2 guards. CTest 424 passed on earlier pin458. Next check compilation-unit imports in t_uvm_static_func1 and qualified actuals in t_class_extends_dot.
+
+## QUAL-343 | Compilation-unit package types in modules
+
+Pin461 accepted 18/20 class and import simulations with both t_uvm_static_func1 checks observed. Next fix qualified bases and external package tasks.
