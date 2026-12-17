@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-332 | Inventory N results
+
+C# two-state only. VeloSim cf4912990880c98353085291007d54c42e230e61, frontend 3e930036a7b2b3a6876a809a32b273a96f7adb8d, upstream 848d926ebd4addacacd294dc84e35d9d4ae8078c. Pin448 CLI with build420 reader. Frozen before QUAL-333. All 2238 original driver IDs and hashes matched M. N accepted 1063 including 1017 simulated, 46 without simulation, 1174 failed and one skipped. Twenty more accepted simulations, none lost. No retries. Verification of every accepted result remains open. See verification/m10/csharp-inventory-n.json and its TSV matrix. QUAL-335 addresses the only lost compile-only acceptance separately.
+
 ## QUAL-337 | Detached class input handles
 
 Frontend b151d4d9eb55f051c90fa4416a1fd1f489bc09f6 and VeloSim commit introducing verification/m10/csharp-method-fork.json. Frontend pin452, reader build422. t_class_class_extends now executes successfully. Independent probes verify retained inputs, deferred guards, virtual dispatch, distinct child identities and release at wait fork or parent exit. Full packed CTest 423 and inventory N are separate runs. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

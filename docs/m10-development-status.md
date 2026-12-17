@@ -1822,3 +1822,7 @@ C# pin452 and build420 passed 20/21 focused simulations. Forward static dispatch
 ## QUAL-337 | Detached class input handles
 
 Frontend pin452, reader build422. t_class_class_extends now executes successfully. Independent probes verify retained inputs, deferred guards, virtual dispatch, distinct child identities and release at wait fork or parent exit. Full packed CTest 423 and inventory N are separate runs.
+
+## QUAL-332 | Inventory N results
+
+All 2238 original driver IDs and hashes matched M. N accepted 1063 including 1017 simulated, 46 without simulation, 1174 failed and one skipped. Twenty more accepted simulations, none lost. No retries. Verification of every accepted result remains open.

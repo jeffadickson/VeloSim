@@ -273,3 +273,7 @@ Inventory N cs2238n448 PID 2490879 started 08:02:22. VeloSim cf4912990880c983530
 Full compiler_csharp_packed CTest 420 PID 2489677 started 08:00:06 with the same inputs as N. In build420 inspect ct420.log, ct420.exit, ct420.done and pinned448/ct420.err. Verify sha256sum -c --quiet inputs.sha256 cli.sha256 ct420.sha256. Timeout 6800 seconds. The isolated feature tests in QUAL-333 and later postdate N.
 
 Full packed CTest 421 PID 2521294 started at 08:11:58 UTC on pin450 with the same build420 reader and new probes. Vfe.dll 77e249828c16e5ed50f4168a906554270a20e94423c1631459b3c177ee9833ce. Check build421/ct421.log, ct421.exit, ct421.done and pinned450/ct421.err with the corresponding manifests. Use fresh pin451, state525 and build422 or later. All three runs were still active when recorded. No later focused pass should be added to frozen inventory N.
+
+## QUAL-332 | Inventory N results
+
+C# two-state only. VeloSim cf4912990880c98353085291007d54c42e230e61, frontend 3e930036a7b2b3a6876a809a32b273a96f7adb8d, upstream 848d926ebd4addacacd294dc84e35d9d4ae8078c. Pin448 CLI with build420 reader. Frozen before QUAL-333. All 2238 original driver IDs and hashes matched M. N accepted 1063 including 1017 simulated, 46 without simulation, 1174 failed and one skipped. Twenty more accepted simulations, none lost. No retries. Verification of every accepted result remains open. See verification/m10/csharp-inventory-n.json and its TSV matrix. QUAL-335 addresses the only lost compile-only acceptance separately.

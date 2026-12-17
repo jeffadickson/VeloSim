@@ -1878,3 +1878,7 @@ Late class groups used to bind an earlier method before registering later method
 ## QUAL-337 | Detached class input handles
 
 A detached child could outlive its enclosing method. Accept only a complete method containing one join_none branch calling a zero-argument method through a by-value class input. Check receiver identity on the packed graph. Other captures, event waits and delays stay rejected.
+
+## QUAL-332 | Inventory N results
+
+The 28 changed phase outcomes include 20 additional simulations, one new compile-only acceptance, one lost compile-only acceptance, four changes from elaboration to generation failure, and two earlier failures in conditional slices. Inspect the first_signal and M_kind fields of csharp-inventory-n.tsv. First diagnostic counts are triage data.
