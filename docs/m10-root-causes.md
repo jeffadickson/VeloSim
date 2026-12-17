@@ -1684,3 +1684,7 @@ Class member typedefs | 8 H failures | t_mod_param_class_typedef2 | specialized 
 ## QUAL-298 | Canonicalize caller class arguments
 
 Caller parameter and vector identity | two more H failures | t_param_pattern3 and t_class_param_typedef6 | explicit value and layout keys | medium | resolve before entering the body | focused passes.
+
+## QUAL-299 | Keep full packed record values in class specialization identity
+
+Record-valued class argument | one H template failure | t_mod_param_class_typedef7 | class and module parameter binding | medium | full width key plus field extraction | simulated, failed due to finish before guard. The independent classconfig probe passes.

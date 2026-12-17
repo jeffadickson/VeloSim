@@ -1569,3 +1569,7 @@ The same ClassMemberType path serves direct declarations and parameter type expr
 ## QUAL-298 | Canonicalize caller class arguments
 
 Normalize integer parameter references before lookup. For a scalar logic default, key a vector specialization by state, sign and both declared bounds. Keep scalar and one-bit packed vector identities separate.
+
+## QUAL-299 | Keep full packed record values in class specialization identity
+
+ValueTemplate separates integer defaults from required packed record parameters. The cache includes every configuration bit. Use EmitParameter to populate specialized fields with the same width and signedness conventions as a module. Retain the strict host check for a finish that preempts another ready process.

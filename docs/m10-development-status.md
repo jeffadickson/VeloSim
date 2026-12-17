@@ -1611,3 +1611,7 @@ Two array driver gains vs H. 21/24 accepted including 20 simulations on the sele
 ## QUAL-298 | Canonicalize caller class arguments
 
 10/16 class group accepted with 24/24 recognized guards reached. Two gains since QUAL-297. t_param_pattern3 has no stop sites, so the independent classactuals probe checks handle identity.
+
+## QUAL-299 | Keep full packed record values in class specialization identity
+
+23/36 accepted with simulation. All 13 earlier associative successes retained, seven historical randomization contracts open. Class record width fixed, same-time finish still blocks t_mod_param_class_typedef7.

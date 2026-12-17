@@ -3317,3 +3317,11 @@ TITLE: Canonicalize caller class arguments
 STATEMENT: >>>
 Exercise class handle identity, widths, named actuals and independent vector layouts through tests/native/csharp_classactuals.sv and verification/m10/csharp-class-actuals.json. See VFE-M10-INTERVAL-138.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-299
+STATUS: Draft
+TITLE: Keep full packed record values in class specialization identity
+STATEMENT: >>>
+Exercise 96-bit parameterized record layouts through tests/native/csharp_classconfig.sv and verification/m10/csharp-class-config.json. Recheck associative driver outcomes and the seven remaining randomization contracts separately. See VFE-M10-INTERVAL-139.
+<<<

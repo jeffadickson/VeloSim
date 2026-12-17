@@ -1174,3 +1174,7 @@ Dependent local type follows a single integer parameter. Literal use and aliased
 ## QUAL-298 | Canonicalize caller class arguments
 
 Single nonnegative integer literals and caller parameter identifiers only. The vector type argument extension targets a single scalar logic default and at most one packed dimension. Multi-parameter forwarding, general expressions and static calls are separate.
+
+## QUAL-299 | Keep full packed record values in class specialization identity
+
+A single required packed record on a typedef-only class accepts a named constant of the declared type. Same-time finish in t_mod_param_class_typedef7 preempts the actual comparison. Guard coverage is distinct from a driver pass. No evidence of general scheduler equivalence or four-state compatibility.

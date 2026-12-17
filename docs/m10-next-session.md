@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-299 | Keep full packed record values in class specialization identity
+
+Frontend 4fff2fa190cbc8d03d37a27646b7c651fa5c4761 and VeloSim commit introducing verification/m10/csharp-class-config.json. 23/36 accepted with simulation. All 13 earlier associative successes retained, seven historical randomization contracts open. Class record width fixed, same-time finish still blocks t_mod_param_class_typedef7. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-298 | Canonicalize caller class arguments
 
 Frontend 3bd904124fa24c082974f87b73182a432e063e58 and VeloSim commit introducing verification/m10/csharp-class-actuals.json. 10/16 class group accepted with 24/24 recognized guards reached. Two gains since QUAL-297. t_param_pattern3 has no stop sites, so the independent classactuals probe checks handle identity. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
