@@ -4870,6 +4870,17 @@ protected:
         return "std::string(\"" + name + suffix + "\")";
     }
 
+    // Materialize the numeric expression once. Member lookup must neither
+    // repeat a map index side effect nor change the value for radix formats.
+    std::string enum_value_format(const std::string& bits, SW sw,
+                                  const std::vector<std::pair<uint64_t,std::string>>& labels) {
+        std::string arg = "[&]() { auto _enum = vsim_rt::FmtArg::u64(" + bits + ", " +
+            std::to_string(sw.w) + ", " + (sw.s ? "true" : "false") + "); switch (_enum.u) { ";
+        for (const auto& [value,name] : labels)
+            arg += "case " + lit(value & maskv(sw.w)) + ": _enum.enum_name = \"" + cstr(name) + "\"; break; ";
+        return arg + "default: _enum.enum_name = \"\"; } return _enum; }()";
+    }
+
     // A format argument can carry both its ordinary numeric value and an
     // assignment pattern. Use the declared enum and keep the numeric view
     // intact for %d, %x, etc. No reverse lookup across unrelated types.
@@ -4966,6 +4977,21 @@ protected:
         for (size_t i = first; i < args.size(); ++i) {
             Node* a = args[i];
             if (!list.empty()) list += ", ";
+            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect) {
+                auto* domain=unwrap_ts(ref1(a,"Typespec"));
+                if (domain && domain->object_type()==OT::EnumTypespec && ts_width(domain)<=64) {
+                    auto sw=self(a);
+                    if (sw.w!=ts_width(domain)) unsupported(a,"inconsistent enum format width");
+                    std::vector<std::pair<uint64_t,std::string>> labels;
+                    for (auto* member:lst(domain,"Enum_consts")) {
+                        auto value=parse_const(member);
+                        if (!value.ok) unsupported(member,"unresolved enum format label");
+                        else labels.emplace_back(value.v(),member->name());
+                    }
+                    list+=enum_value_format(gen(a,sw.w,sw.s),sw,labels);
+                    continue;
+                }
+            }
             if (a->object_type() == OT::Constant) {
                 if (auto literal=enum_literal_format(a); !literal.empty()) {
                     list+=literal;
@@ -5032,12 +5058,7 @@ protected:
                     continue;
                 }
                 if (ar.sig && ar.sig->w <= 64 && !ar.sig->enum_vals.empty()) {
-                    const auto width = std::to_string(ar.sig->w);
-                    list += "[&]() { auto _enum = vsim_rt::FmtArg::u64(" + rd(ar.sig) + ", " +
-                            width + ", " + (ar.sig->sgn ? "true" : "false") + "); switch (_enum.u) { ";
-                    for (const auto& [value, name] : ar.sig->enum_vals)
-                        list += "case " + lit(value & maskv(ar.sig->w)) + ": _enum.enum_name = \"" + cstr(name) + "\"; break; ";
-                    list += "default: _enum.enum_name = \"\"; } return _enum; }()";
+                    list += enum_value_format(rd(ar.sig),{ar.sig->w,ar.sig->sgn},ar.sig->enum_vals);
                     continue;
                 }
                 if (ar.arr && ar.arr->akind == 3) {

@@ -3861,3 +3861,19 @@ TITLE: Sparse associative cursors and missing values
 STATEMENT: >>>
 The C# graph consumer shall seek the strict predecessor and successor of a supplied index even when absent. Preserve failed cursors, isolate rows and warn once with source and both indices on each missing sparse int value read without insertion. Verify csharp_sparsecursor.sv and csharp_sparseseek.sv. See VFE-M10-INTERVAL-206.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-367
+STATUS: Draft
+TITLE: Nominal enum selections and full-width label values
+STATEMENT: >>>
+Preserve the numeric argument and enum name for typed map selections and conditional values. Use minimal hexadecimal %0p for unnamed encodings. Integral %t shall consume one string-format argument and %c shall read the low byte of a wide value. Verify csharp_enummapfmt.sv and csharp_enumbits.sv. See VFE-M10-INTERVAL-207.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-368
+STATUS: Draft
+TITLE: Frozen two-state C# inventory S
+STATEMENT: >>>
+Freeze the C# producer and reader through QUAL-367. Run the unchanged 2238 simulator drivers on the same pinned revision and adapter as R. Reconcile every ID, hash, verdict and execution phase. Report losses and compare all 165 constrained and randomization drivers and the original 117 failures independently. Never add focused replays to the inventory.
+<<<

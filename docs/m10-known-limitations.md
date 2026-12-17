@@ -1418,3 +1418,7 @@ Only single-member unsigned int indexed module record maps with int cells. No in
 ## QUAL-366 | Typed sparse navigation and missing-value warnings
 
 Explicit sparse navigation requires writable int unsigned cursors. Generic map warnings, narrow cursors and owner lifetime after deletes remain open.
+
+## QUAL-367 | Typed map selection, enum values and format arguments
+
+Only canonical constant label selections are folded. Dynamic and ascending enum indexing, implicit overflow diagnostics, wide enum randomization, real time conversion and nondefault timescale combinations remain unqualified. Nonintegral string-format %t reports unsupported.

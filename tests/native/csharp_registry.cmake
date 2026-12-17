@@ -2,6 +2,8 @@
 # Use cmake -P on this file alone to validate registration and selection.
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
+  enumbits
+  enummapfmt
   sparsecursor
   sparsequery
   fmtzero

@@ -1813,3 +1813,7 @@ Use a vfe.sparse_rows.1 split marker and vfe.sparse.1 query family. Seek to the 
 ## QUAL-366 | Typed sparse navigation and missing-value warnings
 
 Stabilize a member selector before the cursor store. Reuse typed lvalue emission for successful seeks. Report VSIM_ASSOC_MISSING on sparse value reads only. Explicit defaults are outside this projection.
+
+## QUAL-367 | Typed map selection, enum values and format arguments
+
+Carry ConstBits alongside legacy scalar lookup. Require shared declaration identity on both conditional arms. Bind the selected element domain independently of the index type. Format typed numeric enum expressions once and preserve their numeric representation.

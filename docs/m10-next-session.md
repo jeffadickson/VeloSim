@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-367 | Typed map selection, enum values and format arguments
+
+Frontend 14d00a12dd944388a379635b90f3c42fc79422e1 and VeloSim commit introducing verification/m10/csharp-enum-selection.json. t_bitsel_enum and t_display_enum_format recovered in focused C# simulation alongside t_string_size. All 17 selected drivers simulated. Inventory R excludes these three recoveries. Build435 and build438 CTests pending. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-363 | Inventory R reconciled
 
 Frozen two-state C# run cs2238r480 on a2ee92dd778a5fbef63580831876da3c237402f4 with frontend c37c102df285f762351965621aaf277f05545646 (pin480 build431), Verilator 848d926ebd4addacacd294dc84e35d9d4ae8078c. See the frozen launch procedure above. December 17, 12:09:43–13:09:50 UTC, driver 3604 s, exit 10. All 2238 IDs and driver hashes matched Q. Inputs verified, gate.stderr empty, 2238 validated rows. First attempts only. 1091 accepted including 1044 simulations (+7, zero losses), 44 compile-only, two lint and one diagnostic. 1146 failed and t_array_pattern_enum skipped. No forced or timeout/kill statuses. Flakiness and semantic failure totals unmeasured. No automatic qualification credit. All 165 rand|constr vectors matched Q. 110/117 historical failures recovered including 106 simulated, same seven unresolved as QUAL-239. No later focused results included. See verification/m10/csharp-inventory-r.json and csharp-inventory-r.tsv.

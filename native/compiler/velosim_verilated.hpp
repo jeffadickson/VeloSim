@@ -438,6 +438,9 @@ struct FmtArg {
     static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
     static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
     static FmtArg wide(const uint64_t* p, uint32_t w, bool sg) { FmtArg a; a.k = W; a.p = p; a.w = w; a.sg = sg; return a; }
+    // Wide payloads store the least significant word first. The scalar
+    // slot is unused for them, including for %c and time conversions.
+    uint64_t low_word() const { return k == W ? p[0] : u; }
     // Owning wide value (copies the words) for expressions that cannot hold a temporary.
     std::vector<uint64_t> own;
     static FmtArg wide_own(const uint64_t* p, uint32_t w, bool sg) {
@@ -628,8 +631,11 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
 }
 // Verilator pattern output uses unpadded hexadecimal integral entries
 // and quoted string entries. The original value is never a format string.
-inline std::string enum_text(const FmtArg& a, char spec, int width, bool left) {
-    std::string result = *a.enum_name ? a.enum_name : fmt_digits(a, 'd', true, 0);
+inline std::string enum_text(const FmtArg& a, char spec, int width, bool left, bool minimal) {
+    // %0p keeps a valid mnemonic. An unnamed encoding instead uses
+    // the same minimal hexadecimal pattern as an ordinary integer.
+    std::string result = *a.enum_name ? a.enum_name :
+        spec == 'p' && minimal ? "'h" + fmt_digits(a, 'h', true, 0) : fmt_digits(a, 'd', true, 0);
     if (spec == 's' && width > static_cast<int>(result.size()))
         result.insert(left ? result.size() : 0, static_cast<size_t>(width) - result.size(), ' ');
     return result;
@@ -703,7 +709,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
             if (a.enum_name && (sp == 's' || sp == 'p')) {
-                out += enum_text(a, sp, width, left);
+                out += enum_text(a, sp, width, left, minw);
                 continue;
             }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
@@ -721,12 +727,12 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
                     break;
                 case 't': {
-                    const uint64_t ticks = a.k == FmtArg::S ? now : a.u * scale;
+                    const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
                     if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
                     else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', minw, width);
                     break;
                 }
-                case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xff)); break;
+                case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.low_word() & 0xff)); break;
                 case 's':
                     append_string_field(out, a, minw && width == 0, width, left);
                     break;
@@ -1550,7 +1556,7 @@ inline uint64_t sv_str_tolower(uint64_t v) { return sv_str_to_u64(sv_str_tolower
 inline uint64_t sv_str_substr(uint64_t v, int64_t i, int64_t j) { return sv_str_to_u64(sv_str_substr_s(sv_u64_to_str(v), i, j)); }
 inline int64_t sv_str_compare(uint64_t a, uint64_t b) { return sv_str_compare(sv_u64_to_str(a), sv_u64_to_str(b)); }
 inline int64_t sv_str_icompare(uint64_t a, uint64_t b) { return sv_str_icompare(sv_u64_to_str(a), sv_u64_to_str(b)); }
-inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t now = 0) {
+inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unused]] uint64_t now = 0) {
     std::vector<FmtArg> args(list);
     std::string out;
     size_t i = 0;
@@ -1571,21 +1577,34 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = prec * 10 + (f[++c] - '0'); }
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
-            if (sp == 't') { out += sv_timefmt().set ? sv_fmt_time(now, zpad ? 0 : minw) : std::format("{}", now); continue; }
             if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
             if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
             if (a.enum_name && (sp == 's' || sp == 'p')) {
-                out += enum_text(a, sp, minw, left);
+                out += enum_text(a, sp, minw, left, zpad);
+                continue;
+            }
+            if (sp == 't') {
+                // Like a numeric conversion, %t consumes its own argument.
+                // Only an explicit time format needs conversion into ticks.
+                if (a.k==FmtArg::S || a.k==FmtArg::R || a.real_value) {
+                    std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
+                    std::exit(1);
+                }
+                if (sv_timefmt().set) {
+                    uint64_t ticks = a.low_word();
+                    for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
+                    out += sv_fmt_time(ticks, zpad ? 0 : minw);
+                } else out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
                 continue;
             }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
             if (sp == 's') {
                 append_string_field(out, a, zpad && minw == 0, minw, left);
             } else if (sp == 'c') {
-                out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xffu));
+                out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.low_word() & 0xffu));
             } else if (sp == 'p' || sp == 'd' || sp == 'u' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
                 if (a.k == FmtArg::R && (sp == 'x' || sp == 'h' || sp == 'o' || sp == 'b')) {
                     // string argument in a numeric radix: the bytes as a packed value

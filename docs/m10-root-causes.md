@@ -1998,3 +1998,7 @@ A flat next can visit the same owner repeatedly. Form composite keys at the firs
 ## QUAL-363 | Inventory R reconciled
 
 New simulations t_const_string_func, t_display_string, t_for_local, t_foreach_sideeff_uvm, t_param_implicit_string, t_string and t_string_to_bit. Two earlier failures now stop during elaboration (t_display_p_elab and t_unroll_nested_param). t_string_size reached golden comparison and still failed in R. 639 unsupported, 251 generation, 149 simulation, 65 elaboration, 27 expectation or driver, 13 driver and two native failures. These are phase classifications.
+
+## QUAL-367 | Typed map selection, enum values and format arguments
+
+The C# producer lost enum declaration identity on selections and conditional arms, and narrowed labels to 64 bits. The consumer lost minimal-pattern intent on an unnamed encoding, read the wrong storage for wide characters and failed to consume %t arguments.
