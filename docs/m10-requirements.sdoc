@@ -3461,3 +3461,11 @@ TITLE: Distribute aligned part-selects and concatenated output ports
 STATEMENT: >>>
 Generate parent slice writes to the proper underlying signal for each instance. Check opposite range directions, both indexed operators, lane contents and the original t_inst_array_partial checksum. See VFE-M10-INTERVAL-156.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-317
+STATUS: Draft
+TITLE: Evaluate unpacked array parameter slices in declaration order
+STATEMENT: >>>
+Check opposite index directions, indexed and ordinary slices, direct overrides and forwarded local parameters in the packed paramslice model and run the original t_inst_array_slice driver. See VFE-M10-INTERVAL-157.
+<<<

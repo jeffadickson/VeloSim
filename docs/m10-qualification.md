@@ -4314,3 +4314,11 @@ cs425instances accepted 22 simulations in 32 cases. Relative to J, six gains wit
 Pin426 7a68d2dfa3407cef70627d941cbe56db1e8880d0 with build409. Pin425 rejected both actuals of csharp_instanceparts. Now Slang 12.2.0 accepts, Verilator 5.050 prints INSTANCEPARTS_OK and the generated ASan/UBSan probe agrees. LLVM line/branch coverage on generated Vt.h 83.95/56.67%. Focused packed instanceparts, modulelanes, ifacelanes, ifacesplit and portslice passed. No native production edit.
 
 cs426sliced accepted 11/17 simulations, six failures, no losses vs J. t_inst_array_partial has both guards observed with the exact cycle 99 crc c77bb9b3784ea091 and sum a1da9ff8082a4ff6. Replay matched outputs in eight cases covering 46/46 identified sites. Two split models and one without sites have no reach assertion. See verification/m10/csharp-instance-parts.json and QUAL-270.
+
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+Pin427 c616ba298011489701267e2de9dcd3e67d1e46c5 with build409. Pin426 rejected both P actuals. The paramslice probe now prints PARAMSLICE_OK under ASan/UBSan. LLVM generated Vt.h line/branch coverage 77.31/54.17%. Packed paramslice, typedparams, fixedpatterns, arrayfold, instanceparts and modulelanes passed. See QUAL-270 for the procedure.
+
+A reference discrepancy remains. Verilator 5.050 stops at line 18. In a separate display-only copy of this directed probe it printed c=3 2 and x=302. Slang 12.2.0 --ast-json ast.json --top t reports c and the first P in order 2,3. The source declares down[7:3] with 1 through 5, so down[6:5] copies 2 then 3 into ascending indices, as does forwarding a[1:0]. Keep the independent 203 expectation. No change to upstream sources.
+
+cs427paramslice accepted 26/30, 25 simulated, three failed and t_array_pattern_enum skipped by its driver. t_inst_array_slice newly accepted with both guards observed. No losses against J. Of 210 identified guards in 24 replayed cases, 14 in t_array_pattern_packed were unobserved. One case without stop sites and t_param_array9 without simulation. See verification/m10/csharp-parameter-slices.json.

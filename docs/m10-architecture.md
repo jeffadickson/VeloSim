@@ -1637,3 +1637,7 @@ Keep module-array names separate from interface types. Reuse the bounded constan
 ## QUAL-316 | Packed slices and concatenated destinations
 
 PackedPortRange validates constant endpoints. BindSelectedLane locates the left-to-right connection fragment and reuses SetPackedLane for reads and writes.
+
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+CopyArraySlice resolves simple and indexed ranges with widened endpoint arithmetic and copies a bounded sequence. Pattern splicing retains its separate low-to-high extension semantics.

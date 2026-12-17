@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+Frontend c616ba298011489701267e2de9dcd3e67d1e46c5 and VeloSim commit introducing verification/m10/csharp-parameter-slices.json. t_inst_array_slice accepted on pin427. 26/30 focused, 25 simulations, 3 failed, 1 skipped. Reference disagreement on a separate opposite-range probe documented in qualification. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-316 | Packed slices and concatenated destinations
 
 Frontend 7a68d2dfa3407cef70627d941cbe56db1e8880d0 and VeloSim commit introducing verification/m10/csharp-instance-parts.json. t_inst_array_partial recovered through distributed selected connections. Focused 11/17 simulated. The frozen K run excludes these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

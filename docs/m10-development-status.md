@@ -1712,3 +1712,7 @@ Four further instance-array drivers accepted, 22/32 focused simulations. K exclu
 ## QUAL-316 | Packed slices and concatenated destinations
 
 t_inst_array_partial recovered through distributed selected connections. Focused 11/17 simulated. The frozen K run excludes these changes.
+
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+t_inst_array_slice accepted on pin427. 26/30 focused, 25 simulations, 3 failed, 1 skipped. Reference disagreement on a separate opposite-range probe documented in qualification.

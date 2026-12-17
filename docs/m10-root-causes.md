@@ -1768,3 +1768,7 @@ A module array was built as a single unindexed child. Hierarchical accesses disc
 ## QUAL-316 | Packed slices and concatenated destinations
 
 A sliced aggregate needs its own base index before distribution. Concatenated destinations must retain distinct parent storage. Indexed direction chooses endpoints while declaration direction chooses ordering.
+
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+A slice is an array value. The caller previously lost that value before an instance override could specialize. Local declarations and overrides now copy validated source offsets in declaration order.

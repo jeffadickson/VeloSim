@@ -1242,3 +1242,7 @@ Module arrays requiring interface port specialization and replicated connections
 ## QUAL-316 | Packed slices and concatenated destinations
 
 Dynamic offsets and lanes split between separate concatenation operands remain unsupported. Success on matching overlapping drivers does not establish general net resolution.
+
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+Constant array slice copies cover a single axis with compatible elements. No general dynamic or strided slice support claimed. Fourteen t_array_pattern_packed guard sites need review.
