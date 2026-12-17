@@ -1414,3 +1414,7 @@ Format templates still use C strings. Live zero %0s behavior is a compatibility 
 ## QUAL-365 | Typed associative owner and member queries
 
 Only single-member unsigned int indexed module record maps with int cells. No independently empty rows or deletes. Missing value warnings and explicit navigation remain pending.
+
+## QUAL-366 | Typed sparse navigation and missing-value warnings
+
+Explicit sparse navigation requires writable int unsigned cursors. Generic map warnings, narrow cursors and owner lifetime after deletes remain open.

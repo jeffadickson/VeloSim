@@ -3675,6 +3675,36 @@ protected:
         return true;
     }
 
+    // Seek using open or closed bounds on the composite key. A failed
+    // search cannot publish a cursor from a neighboring row. Snapshot
+    // the selector before storing since it can alias the cursor.
+    std::string gen_sparse_step(Node* call, const std::string& map, bool outer, const std::string& op) {
+        auto args = lst(call,"Tf_call_args");
+        Node* cursor = args.back();
+        auto* key = cursor->object_type()==OT::RefObj ? resolve_ref(cursor).sig : nullptr;
+        if (!key || !key->node || key->node->get_field_bool("VpiConstantVariable") ||
+            key->parr || key->vkind!=0 || key->w!=32 || key->sgn) {
+            unsupported(call,"typed sparse navigation requires a writable int unsigned cursor");
+            return "0ULL";
+        }
+        std::string code = "[&]() -> uint64_t { const auto& _map = "+map+"; ";
+        if (!outer) code += "const uint64_t _base = static_cast<uint64_t>(static_cast<uint32_t>("+
+                            gen(args[0],32,false)+")) << 32; ";
+        if (op=="first") code += outer ? "auto _it=_map.begin(); " : "auto _it=_map.lower_bound(_base); ";
+        else if (op=="last") code += outer ? "auto _it=_map.end(); " : "auto _it=_map.upper_bound(_base | 0xffffffffULL); ";
+        else {
+            auto word = "static_cast<uint64_t>(static_cast<uint32_t>("+gen(cursor,32,false)+"))";
+            auto limit = outer ? "("+word+" << 32)" : "(_base | "+word+")";
+            if (outer && op=="next") limit += " | 0xffffffffULL";
+            code += std::string("auto _it=_map.")+(op=="next" ? "upper_bound(" : "lower_bound(")+limit+"); ";
+        }
+        if (op=="last" || op=="prev") code += "if (_it==_map.begin()) return 0; --_it; ";
+        else code += "if (_it==_map.end()) return 0; ";
+        if (!outer) code += "if ((_it->first >> 32)!=(_base >> 32)) return 0; ";
+        emit_store(parse_lv(cursor),outer ? "(_it->first >> 32)" : "(_it->first & 0xffffffffULL)",false,false,code,0);
+        return code+"return 1; }()";
+    }
+
     // IEEE 1800 associative traversal. Bind the map once and update the
     // caller's cursor only on success. Bounds work even for an absent key.
     std::string gen_assoc_step(Node* call, Arr* array, const std::string& map) {
@@ -4027,15 +4057,20 @@ protected:
                 const bool present = mname == "vfe.sparse.1.owners.exists";
                 const bool cells = mname == "vfe.sparse.1.cells.count";
                 const bool selected = mname == "vfe.sparse.1.cells.exists";
-                if (!(owners || present || cells || selected) || ref1(n,"With") ||
+                const bool outer = mname.starts_with("vfe.sparse.1.owners.");
+                const auto op = mname.substr(mname.rfind('.')+1);
+                const bool step = (mname=="vfe.sparse.1.owners."+op || mname=="vfe.sparse.1.cells."+op) &&
+                    (op=="first" || op=="last" || op=="prev" || op=="next");
+                if (!(owners || present || cells || selected || step) || ref1(n,"With") ||
                     a->akind != 3 || !a->sparse_rows || !a->integral_key ||
                     a->key_width != 64 || a->key_signed || !a->axes.empty() ||
-                    args.size() != (owners ? 0u : selected ? 2u : 1u) ||
+                    args.size() != (owners ? 0u : (selected || (step && !outer)) ? 2u : 1u) ||
                     std::any_of(args.begin(),args.end(),[&](Node* x) { return !x || self(x).w != 32; })) {
                     unsupported(n,"invalid typed sparse record query");
                     return "0ULL";
                 }
                 if (cur_rw_) cur_rw_->reads.insert(a->id);
+                if (step) return gen_sparse_step(n,ac,outer,op);
                 if (owners) return "vsim_owner_count(" + ac + ")";
                 auto owner = "static_cast<uint32_t>(" + gen(args[0],32,false) + ")";
                 if (selected) {
@@ -5792,6 +5827,11 @@ protected:
                     }
                     if (b.arr->akind == 1 || b.arr->akind == 2)
                         return b.arr->ew > 64 ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + "))");
+                    // Sparse record maps have no user default. A missing value
+                    // warns at the source selection, unlike a membership query.
+                    if (b.arr->sparse_rows)
+                        return "static_cast<uint64_t>(vsim_sparse_rd(" + acc_arr(b.arr) + ", " + k + ", \"" +
+                               cstr(n->file) + "\", " + std::to_string(n->line_no) + "))";
                     if (b.arr->akind == 3)
                         return b.arr->ew > 64 ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))");
                     return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
@@ -10548,6 +10588,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
       ++count;
     }
     return count;
+  }
+  template <class M> static inline typename M::mapped_type vsim_sparse_rd(
+      const M& map, uint64_t key, const char* file, unsigned line) {
+    auto it = map.find(key);
+    if (it != map.end()) return it->second;
+    std::fprintf(stderr, "%%Warning-VSIM_ASSOC_MISSING: %s:%u: owner=%u cell=%u\n",
+                 file, line, static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xffffffffULL));
+    return map.fallback;
   }
   template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) {
     auto it = m.find(k);

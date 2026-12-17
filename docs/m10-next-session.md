@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-366 | Typed sparse navigation and missing-value warnings
+
+Frontend 4acde71540b00e098029728ce459d39980d53469 and VeloSim commit introducing verification/m10/csharp-sparse-cursor.json. C# sparse first, last, next and prev passed with aliasing, holes and both extrema. Missing sparse value reads now issue source-located warnings. All 17 map drivers simulated successfully. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-365 | Typed associative owner and member queries
 
 Frontend 98cd0d9ba79ebdc1b92ebabb61ea3945cf44a268 and VeloSim commit introducing verification/m10/csharp-sparse-query.json. Typed sparse size, num and exists now distinguish rows from cells, with 17/17 focused map simulations retained. Inventory R excludes this feature. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

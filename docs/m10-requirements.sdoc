@@ -3853,3 +3853,11 @@ TITLE: Sparse associative owner and cell queries
 STATEMENT: >>>
 The C# graph reader shall validate the sparse shape and query arity. Count distinct owner keys and selected cells independently, retaining zero and maximal indices and leaving missing rows absent. Verify csharp_sparsequery.sv. See VFE-M10-INTERVAL-205.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-366
+STATUS: Draft
+TITLE: Sparse associative cursors and missing values
+STATEMENT: >>>
+The C# graph consumer shall seek the strict predecessor and successor of a supplied index even when absent. Preserve failed cursors, isolate rows and warn once with source and both indices on each missing sparse int value read without insertion. Verify csharp_sparsecursor.sv and csharp_sparseseek.sv. See VFE-M10-INTERVAL-206.
+<<<

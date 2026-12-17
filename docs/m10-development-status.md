@@ -1944,3 +1944,7 @@ Packed %s fields recovered t_string_size with t_string_dyn_num retained. 20/22 f
 ## QUAL-365 | Typed associative owner and member queries
 
 Typed sparse size, num and exists now distinguish rows from cells, with 17/17 focused map simulations retained. Inventory R excludes this feature.
+
+## QUAL-366 | Typed sparse navigation and missing-value warnings
+
+C# sparse first, last, next and prev passed with aliasing, holes and both extrema. Missing sparse value reads now issue source-located warnings. All 17 map drivers simulated successfully.

@@ -1990,3 +1990,7 @@ Both format paths dropped packed NUL bytes. Dynamic string parameters also lost 
 ## QUAL-365 | Typed associative owner and member queries
 
 Counting physical entries conflates rows with cells. Read the axis from the call and require a distinct sparse shape on the 64-bit unsigned backing map.
+
+## QUAL-366 | Typed sparse navigation and missing-value warnings
+
+A flat next can visit the same owner repeatedly. Form composite keys at the first and last cell of each row. Reject neighbors from other rows before writing the caller cursor.
