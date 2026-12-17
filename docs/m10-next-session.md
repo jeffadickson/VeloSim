@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-371 | Projected scalar casts and fixed-axis folds
+
+Frontend 5b221f5393f00288ca74c57202e5192f2db22d5b and VeloSim commit introducing verification/m10/csharp-project-fold.json. Pin489 build441 t_with now passes alongside t_array_query_with. Focused 10/12 simulations. Frozen S uses pin486. Full packed 441 running. Next handle membership, then typed sequence membership. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-370 | Local query initialization and iterator predicates
 
 Frontend 0a12d483f5fc53848c944c513b47e83f618d7a24 and VeloSim commit introducing verification/m10/csharp-query-init.json. Pin488 build440 recovered t_array_query_with. 13/14 simulated, 8/8 packed. Continue with nested fixed reductions, typed projections and class method predicates. S still uses pin486. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

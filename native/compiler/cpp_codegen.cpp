@@ -4175,6 +4175,17 @@ protected:
                     const std::string kt = ks ? "int64_t" : "uint64_t";
                     const std::string params = indexed ? "uint64_t _wi, uint64_t _wp" : "uint64_t _wi";
                     auto keyfn = "[&](" + params + ") -> " + kt + " { (void)_wi; return " + key + "; }";
+                    if (n->object_type() == OT::MethodTaskCall && a->akind != 3 &&
+                        (mname == "find" || mname == "find_first" || mname == "find_last")) {
+                        // Preserve predicate evaluations without allocating
+                        // a queue the statement cannot observe.
+                        if (cur_rw_) cur_rw_->reads.insert(a->id);
+                        const std::string index = indexed ? ", _pos++" : "";
+                        const std::string stop = mname == "find_first" ? "break;" : "";
+                        return "[&]{ auto _kf = " + keyfn + "; " + (indexed ? "uint64_t _pos = 0; " : "") +
+                               "for (const auto& _x : " + ac + ") { if (_kf(vsim_seq_val(_x)" + index +
+                               ")) { " + stop + " } } return 0ULL; }()";
+                    }
                     if (mname == "sort" || mname == "rsort") {
                         const std::string cmp = mname == "sort" ? "<" : ">";
                         return "[&]{ auto _kf = " + keyfn + "; std::stable_sort(" + ac + ".begin(), " + ac +

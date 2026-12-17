@@ -1964,3 +1964,7 @@ C# pin487 build439 retained 17/17 associative controls and t_array_method. Full 
 ## QUAL-370 | Local query initialization and iterator predicates
 
 Pin488 build440 recovered t_array_query_with. 13/14 simulated, 8/8 packed. Continue with nested fixed reductions, typed projections and class method predicates. S still uses pin486.
+
+## QUAL-371 | Projected scalar casts and fixed-axis folds
+
+Pin489 build441 t_with now passes alongside t_array_query_with. Focused 10/12 simulations. Frozen S uses pin486. Full packed 441 running. Next handle membership, then typed sequence membership.

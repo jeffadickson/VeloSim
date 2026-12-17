@@ -1825,3 +1825,7 @@ The packed call keeps the value iterator separate from the map domain. The consu
 ## QUAL-370 | Local query initialization and iterator predicates
 
 Carry inherited activation lifetime separately from class receiver type. Emit declaration-order patterns and locator projections through the same native routines as explicit assignments. Place static function storage at startup and automatic block storage in its C++ scope.
+
+## QUAL-371 | Projected scalar casts and fixed-axis folds
+
+Fixed integer fold chains with identical associative operators and identity leaf projections preserve width under regrouping. Validate rank and operator identity before flattening. Retain projected casts and bind their arguments to the iterator.

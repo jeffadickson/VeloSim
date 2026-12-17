@@ -1430,3 +1430,7 @@ Text locators cover sequence string values and string keys for integral maps. No
 ## QUAL-370 | Local query initialization and iterator predicates
 
 No general scalar/container initialization interleaving or arbitrary side-effecting predicate support. Only tested automatic sequence and static function examples. Four-state not run.
+
+## QUAL-371 | Projected scalar casts and fixed-axis folds
+
+No mixed fold operators or side effects across nested axes. Integral sequence statement locators only. t_queue_method requires additional text, class, record and map operations.

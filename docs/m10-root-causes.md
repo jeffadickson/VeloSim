@@ -2010,3 +2010,7 @@ t_array_query_with previously failed on text results and conditional sort keys. 
 ## QUAL-370 | Local query initialization and iterator predicates
 
 C# dropped local sequence patterns and index projections. Unqualified class getters lost the call edge. Static method dispatch also concealed automatic block storage. Returning typed maps by value still fails in t_func_automatic_clear.
+
+## QUAL-371 | Projected scalar casts and fixed-axis folds
+
+Projected reductions lacked cast binding and nested fixed-array handling. Module-only positional stores rejected a block-local matrix. Discarded locators also require iterator evaluation.
