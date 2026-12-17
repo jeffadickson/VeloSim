@@ -212,3 +212,18 @@ Inventory J pairs aa95f2033745ee8cdf439462ad3dc23688f3fa99 with f8f75575190ffa9f
 These groups overlap. The full campaign K uses QUAL-311 pin421 with build407 reader 63e6e37ea60603dd97efdb72f7401c8a14383f0db733ef3b866349199a99d71b. It predates modport expression aliases. Reuse the verified reader with the updated CLI only in an independent run. C++ and Rust frontend parity remains deferred under frontend issue 58.
 
 QUAL-313 pairs aa4d2f61204af7933cfb125c2a7a447a30492b1d with 6c69472914d4df9b0495c3e40ef8cd9c495480e7. See csharp-modport-aliases.json, 15/17 with 14 simulations. Pinned423 and build408 reuse the build407 reader. Pinned419/build403 completed compiler_csharp_packed 1/1. Builds407 and 408 were in progress at handoff.
+
+## Inventory K | Frozen QUAL-311, 2026-12-17 UTC
+
+Frontend cda6503fe53dbd696a4016801b027abd0d36f774, VeloSim 8c93610ce02262c0f450cbe3c89671098c4f7e2c and Verilator 848d926ebd4addacacd294dc84e35d9d4ae8078c. The following C# groups use the same upstream revision. They overlap and must not be added to K.
+
+| QUAL | Frontend | VeloSim | Focused accepted | Evidence |
+| --- | --- | --- | --- | --- |
+| 314 | 3097add12 | 247630591 | 42/53 on prior reader | csharp-interface-lanes.json |
+| 315 | 0b7ef2bfe | a53401ed9 | 22/32 | csharp-module-lanes.json |
+| 316 | 7a68d2dfa | 23ab25660 | 11/17 | csharp-instance-parts.json |
+| 317 | c616ba298 | 970f50a5a | 26/30 | csharp-parameter-slices.json |
+| 318 | 74eb27a6b | b3f5b34fd | 21/24 | csharp-word-assignment.json |
+| 319 | 74eb27a6b | 0587506f1 | 13/25 | csharp-rooted-hierarchy.json |
+
+Verified compiler_csharp_packed CTest 1/1 each on pin421/build407 (1274.50s), pin423/build408 (1443.42s) and pin424/build409 (1566.02s). All had exit 0 and empty launch stderr. Verified inputs.sha256, cli.sha256 and ctNNN.sha256 after completion. These results are specific to their frozen sources.

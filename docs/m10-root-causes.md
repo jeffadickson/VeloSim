@@ -1780,3 +1780,9 @@ Packed leaves were rejected during declaration binding or flattened during proce
 ## QUAL-319 | Rooted and enclosing module references
 
 The reader walked instance names but omitted $root and enclosing module definitions. It now validates absolute paths and resolves a definition only against its enclosing instance.
+
+## Inventory K | Frozen QUAL-311, 2026-12-17 UTC
+
+The sole lost acceptance, t_randomize_std_static, failed generation on the scope draw at line 37. Its writable enum target was mistaken for an enum method receiver. All 165 randomization/constraint identities matched J and 164 phase vectors and verdicts matched. K accepted 157/165, 153 simulated. Of the 117 historical failures, 109 recovered including 105 simulations and four compile-only cases. The original seven and the new regression remain failures in K.
+
+K phases include 639 unsupported contracts, 117 elaboration failures, 266 generation failures, two native failures, 166 simulation failures and 41 driver or expectation failures. The TSV records all 25 phase changes. The new compile-only result is t_class_param_upcast.
