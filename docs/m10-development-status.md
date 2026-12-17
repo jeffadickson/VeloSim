@@ -2002,3 +2002,7 @@ Five accepted of six focused simulations, no inventory credit. t_queue_method no
 ## QUAL-378 | Nested packed record locators
 
 All six focused simulations accepted. The three projection changes together recover t_queue_method with its original 82 identified checks observed. Inventory T predates these changes.
+
+## QUAL-379 | Typed associative results at automatic declarations
+
+Nine focused simulations accepted. The t_func_automatic_clear map diagnostics are gone. A separate block-entry lifetime error stops the driver at line 101.

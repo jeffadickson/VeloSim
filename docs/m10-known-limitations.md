@@ -1458,3 +1458,7 @@ Only integral class fields in supported projections. Two t_queue_class sites not
 ## QUAL-378 | Nested packed record locators
 
 Scalar leaves through 64 bits, packed paths through 32 components and matching result types. Two-state verification only.
+
+## QUAL-379 | Typed associative results at automatic declarations
+
+Requires a matching recognized scalar value and key type or wildcard and a populated function signature. No broad static initialization or class method return guarantee.

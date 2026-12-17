@@ -3957,3 +3957,11 @@ TITLE: Nested packed record locators
 STATEMENT: >>>
 Preserve full packed record storage when matching a scalar leaf above bit 63 and assigning original values to a matching sequence including an aliased destination. Trace cpp_codegen.cpp to csharp_recordfind.sv and verification/m10/csharp-record-find.json. See VFE-M10-INTERVAL-218.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-379
+STATUS: Draft
+TITLE: Typed associative results at automatic declarations
+STATEMENT: >>>
+Evaluate a matching associative return initializer once per automatic block activation and replace the destination map by value. Trace cpp_codegen.cpp emit_map_value and note_container_return to csharp_mapinitcall.sv and verification/m10/csharp-map-init-call.json. See VFE-M10-INTERVAL-219.
+<<<

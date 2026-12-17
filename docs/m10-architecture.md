@@ -1853,3 +1853,7 @@ Resolve a HierPath with independent receiver and member identity. Bind the path 
 ## QUAL-378 | Nested packed record locators
 
 Compute the absolute slice from nested relative ranges. Preserve wide iterator storage and use a source snapshot to select intact values. No schema extension.
+
+## QUAL-379 | Typed associative results at automatic declarations
+
+Attach the associative array typespec to a scalar return variable, match element and key domains independently and preserve the declaration call into the block. Inherit default lifetime across loop scopes.

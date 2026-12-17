@@ -2042,3 +2042,7 @@ Class fields need both a call-local receiver and a class-owned declaration. A pr
 ## QUAL-378 | Nested packed record locators
 
 A 96-bit packed record locator needs both the original element width and the enclosing low offset when addressing p.x. The source queue can also be the destination.
+
+## QUAL-379 | Typed associative results at automatic declarations
+
+The signature lost the map domain, the scalar folder could replace a call with a scalar and the loop scope dropped automatic lifetime. Inspecting generated C++ also exposed scalar declaration calls hoisted before the loop.

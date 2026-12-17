@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-379 | Typed associative results at automatic declarations
+
+Frontend 4b5bdec1ae0658b24912cb8d0549e5a7484ba2f4 and VeloSim commit introducing verification/m10/csharp-map-init-call.json. Nine focused simulations accepted. The t_func_automatic_clear map diagnostics are gone. A separate block-entry lifetime error stops the driver at line 101. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-378 | Nested packed record locators
 
 Frontend 55b180d0157f22b164465c78ebb19607c1c2e0da and VeloSim commit introducing verification/m10/csharp-record-find.json. All six focused simulations accepted. The three projection changes together recover t_queue_method with its original 82 identified checks observed. Inventory T predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
