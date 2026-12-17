@@ -3647,7 +3647,7 @@ protected:
         // bind every hidden var of this call: `<it>.index` -> _wp (position), the iterator -> _wi (value)
         std::function<void(Node*, int)> bind_all = [&](Node* x, int d) {
             if (!x || d > 64) return;
-            if (x->object_type() == OT::RefObj) {
+            if (x->object_type() == OT::RefObj || x->object_type() == OT::BitSelect) {
                 if (Node* ag = x->get_field_ref("Actual_group"); ag && ag->parent == call) {
                     const bool is_ix = ag->name().size() > 6 && ag->name().ends_with(".index");
                     if (is_ix && uses_index) *uses_index = true;
@@ -3695,7 +3695,8 @@ protected:
         if (!call || call->object_type()!=OT::MethodFuncCall || !ref1(call,"With")) return false;
         const auto method=call->name();
         const bool index=method=="find_index" || method=="find_first_index" || method=="find_last_index";
-        if (!index && method!="find" && method!="find_first" && method!="find_last") return false;
+        const bool unique=method=="unique";
+        if (!index && !unique && method!="find" && method!="find_first" && method!="find_last") return false;
         Node* prefix=ref1(call,"Prefix");
         auto* src=resolve_arr_expr(prefix);
         if (!src) return false;
@@ -3711,7 +3712,17 @@ protected:
         std::string predicate;
         uint32_t width=0;
         bool sign=false, indexed=false;
-        if (!with_iter_expr(call,predicate,width,sign,&indexed) || width>64 || indexed) {
+        // Projected unique compares the complete string, retaining the
+        // first original value of each distinct key, even on self-assignment.
+        if (unique) {
+            auto* projection=ref1(call,"With");
+            bind_iterators(call,projection,&indexed);
+            if (!is_str_expr(projection) || indexed) {
+                unsupported(call,"expected a string uniqueness key");
+                return true;
+            }
+            predicate="_seen.insert("+gen_str_expr(projection)+").second";
+        } else if (!with_iter_expr(call,predicate,width,sign,&indexed) || width>64 || indexed) {
             unsupported(call,"expected a scalar predicate over the locator value");
             return true;
         }
@@ -3722,6 +3733,7 @@ protected:
         const bool first=method=="find_first" || method=="find_first_index";
         const bool last=method=="find_last" || method=="find_last_index";
         out+=indent+"{ const auto& _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+target+")> _found; ";
+        if (unique) out+="std::set<std::string> _seen; ";
         out+="for (const auto& _entry : _source) { ";
         out+=text_key ? "const uint64_t _wi=vsim_seq_val(_entry); " : "const auto& _wi=_entry; ";
         out+="(void)_wi; if ("+predicate+") { ";
@@ -4164,7 +4176,9 @@ protected:
             if (a->akind == 3 && (mname == "first" || mname == "last" || mname == "next" || mname == "prev"))
                 return gen_assoc_step(n, a, ac);
             // `with` forms (IEEE 1800 7.12): sort/rsort by key, reductions over the key
-            if (ref1(n, "With") && !a->elem_is_str && !a->elem_cls) {
+            const bool text_fold = a->elem_is_str && a->akind != 3 &&
+                (mname == "sum" || mname == "product" || mname == "and" || mname == "or" || mname == "xor");
+            if (ref1(n, "With") && (!a->elem_is_str || text_fold) && !a->elem_cls) {
                 std::string kx; uint32_t kw = 64; bool ks = false;
                 bool indexed = false;
                 if (with_iter_expr(n, kx, kw, ks, &indexed)) {
@@ -4178,7 +4192,8 @@ protected:
                     const std::string key = ks && kw < 64 ? "vsim_sext(static_cast<uint64_t>(" + kx + "), " + std::to_string(kw) + ")"
                                           : ks ? "static_cast<int64_t>(" + kx + ")" : "static_cast<uint64_t>(" + kx + ")";
                     const std::string kt = ks ? "int64_t" : "uint64_t";
-                    const std::string params = indexed ? "uint64_t _wi, uint64_t _wp" : "uint64_t _wi";
+                    const std::string params = std::string(text_fold ? "const std::string& _wi" : "uint64_t _wi") +
+                                               (indexed ? ", uint64_t _wp" : "");
                     auto keyfn = "[&](" + params + ") -> " + kt + " { (void)_wi; return " + key + "; }";
                     if (n->object_type() == OT::MethodTaskCall && a->akind != 3 &&
                         (mname == "find" || mname == "find_first" || mname == "find_last")) {
@@ -4202,8 +4217,10 @@ protected:
                         const std::string counter = indexed && a->akind != 3 ? "uint64_t _pos = 0; " : "";
                         const std::string index = !indexed ? "" : a->akind == 3
                             ? ", static_cast<uint32_t>(_x.first)" : ", _pos++";
+                        // Length and equality must observe the full string.
+                        const std::string item = text_fold ? "_x" : "vsim_seq_val(_x)";
                         return "[&]{ auto _kf = " + keyfn + "; uint64_t _r = " + init + "; " + counter + "for (const auto& _x : " + ac +
-                               ") { const uint64_t _k = static_cast<uint64_t>(_kf(vsim_seq_val(_x)" + index + ")); _r = " + op + "; } return _r & " + ms + "; }()";
+                               ") { const uint64_t _k = static_cast<uint64_t>(_kf(" + item + index + ")); _r = " + op + "; } return _r & " + ms + "; }()";
                     };
                     if (mname == "sum") return red("0ULL", "_r + _k");
                     if (mname == "product") return "(" + ac + ".empty() ? 0ULL : " + red("1ULL", "_r * _k") + ")";

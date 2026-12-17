@@ -2030,3 +2030,7 @@ t_inside_dyn and t_inside_queue_elem needed whole strings in declarations and me
 ## QUAL-368 | Inventory S reconciled
 
 First reported stages for 1142 failures include 639 unsupported, 250 generation, 148 simulation, 65 elaboration, 25 expectation or driver, 13 driver and two native. These are observations, not independent root causes. See csharp-inventory-s.tsv. Five later focused recoveries span initializer lifetime, projection binding and membership. Next inspect t_queue_method and associative return types in t_func_automatic_clear. Keep the seven contract conflicts separate.
+
+## QUAL-376 | Full text projection keys and integral iterator selections
+
+Converting string iterators to numeric operands loses bytes beyond 64 bits. Preserve the value while computing text keys. t_queue_method still rejects 5 class or packed record expressions.

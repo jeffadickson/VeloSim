@@ -1446,3 +1446,7 @@ Only no-argument integral functions up to 32 bits against decimal alternatives c
 ## QUAL-374 | Text and unequal-width sequence membership
 
 Two-state plain sequences with integral elements up to 32 bits and subjects up to 64 bits or dynamic and queue strings. No equivalence claim for unknowns, nested sequences or other domains. Original Verilator v5.050 failed the independent narrowing probe.
+
+## QUAL-376 | Full text projection keys and integral iterator selections
+
+No arbitrary string operations in projections. Literal text sets limited to 32 members, static bit offsets only for implicit ranges. No four-state evidence.

@@ -1990,3 +1990,7 @@ Four new simulations vs R, zero losses. t_bitsel_enum, t_display_enum_format, t_
 ## QUAL-375 | Frozen C# inventory T
 
 December 17 UTC. VeloSim 2fe9bfec738eb79a3e20960bb0e22d3e0afda56a and C# frontend d26664633152e6efd65f96e8b23f523c651f6016. Windows SDK 11.0.101 Release pin492 Vfe.dll SHA-256 e1074884df45dd60c874a460fc1492207ac31c9e5448e8bcb93d65b0d36daaed, WSL Ubuntu 24.04 build443 reader e3303d7447c8ebc7dcc43908a7a478100641dceb124de5ee99fe7df09530a5fa, clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state. Unchanged original 2238 Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c, three workers, 300/300/900/120 seconds and overall 28800, no retries. Includes QUAL-369 through QUAL-374. No C++ or Rust frontend campaigns. Port work tracked under issue 58 through comment 7808623517.
+
+## QUAL-376 | Full text projection keys and integral iterator selections
+
+C# pin493 exercised 5/6 focused drivers and full-length projections in textfold. Continue class keys and packed records for t_queue_method. Build441 full packed passed. T and build443 remain on pin492.

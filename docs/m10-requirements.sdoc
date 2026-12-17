@@ -3933,3 +3933,11 @@ TITLE: Original C# driver inventory T
 STATEMENT: >>>
 Replay all 2238 pinned simulator and simulator_st Python contracts on the two-state C# graph after QUAL-374. Compare every ID and driver SHA-256 with inventory S. Separate execution, diagnostic acceptance and skips. Preserve first attempts and the 117 historical failure cohort. Trace tools/M10Qualification/velosim_backend.py and velosim_results.py to the run manifest and the inventory T evidence specified in m10-qualification.md.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-376
+STATUS: Draft
+TITLE: Full text projection keys and integral iterator selections
+STATEMENT: >>>
+Preserve full strings when reducing and comparing projected uniqueness keys. Retain original values in order, handle aliases and honor reduction width. Verify cpp_codegen.cpp using csharp_textfold.sv and verification/m10/csharp-text-fold.json. See VFE-M10-INTERVAL-216.
+<<<

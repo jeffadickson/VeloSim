@@ -1841,3 +1841,7 @@ Reference implementation review used [Verilator v5.050 V3Width.cpp](https://gith
 ## QUAL-374 | Text and unequal-width sequence membership
 
 Use context to distinguish string literals from packed bit strings. Compare integral elements in the common width with sign extension only for two signed operands. Do not change candidate sampling or constrained-random key domains to accommodate membership expressions.
+
+## QUAL-376 | Full text projection keys and integral iterator selections
+
+Compare complete projected text keys while retaining source values. A numeric reduction receives the original string and masks the projected result at its computed width. Source review used V3Width.cpp array clauses, Surelog CompileExpression.cpp built-in methods and Slang source/ast/builtins/ArrayMethods.cpp ArrayUniqueMethod and ArrayReductionMethod at the QUAL-373 revisions.
