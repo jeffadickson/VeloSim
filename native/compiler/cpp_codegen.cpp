@@ -4576,6 +4576,7 @@ protected:
             case V::VpiLeOp:
             case V::VpiLogAndOp:
             case V::VpiLogOrOp:
+            case V::VpiImplyOp:
             case V::VpiIffOp:
                 return {1, false};
             case V::VpiSubOp:
@@ -4826,6 +4827,7 @@ protected:
             case V::VpiLtOp: cmp = "<"; break;
             case V::VpiLeOp: cmp = "<="; break;
             case V::VpiNotOp: return "static_cast<uint64_t>(" + gen_real(op(0)) + " == 0.0)";
+            case V::VpiImplyOp: return "static_cast<uint64_t>(!(" + gen_real(op(0)) + " != 0.0) || (" + gen_real(op(1)) + " != 0.0))";
             case V::VpiIffOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) == (" + gen_real(op(1)) + " != 0.0))";
             case V::VpiLogAndOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) && (" + gen_real(op(1)) + " != 0.0))";
             case V::VpiLogOrOp: return "static_cast<uint64_t>((" + gen_real(op(0)) + " != 0.0) || (" + gen_real(op(1)) + " != 0.0))";
@@ -4948,7 +4950,8 @@ protected:
             if (type == OT::Design) break;
             if (type == OT::ModuleInst || type == OT::Package) rooted = true;
             else if (type != OT::Function && type != OT::Task && type != OT::ClassDefn && type != OT::GenScope) continue;
-            const auto name = tail_name(p->name());
+            auto name = tail_name(p->name());
+            if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
             if (!name.empty()) suffix = "." + name + suffix;
         }
         if (!rooted && suffix.empty()) return "top." + top_def_name_;
@@ -6606,6 +6609,12 @@ protected:
                            std::to_string(Wc) + "))";
                 }
                 return "static_cast<uint64_t>(" + x + " " + cmp + " " + y + ")";
+            }
+            case V::VpiImplyOp: {
+                // Logical implication short-circuits when LHS is false.
+                SW a = self(op(0)), b = self(op(1));
+                return "static_cast<uint64_t>(!" + nz(gen(op(0), a.w, false), a.w) + " || " +
+                       nz(gen(op(1), b.w, false), b.w) + ")";
             }
             case V::VpiIffOp: {
                 // Logical equivalence compares truth values, not bit patterns.
@@ -11849,7 +11858,13 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 cur_scope_=saved;
                 continue;
             }
-            if (la->akind != 3 && emit_array_call(la, rhs, acc_arr(la), o, "    ")) continue;
+            if (la->akind != 3) {
+                Node* saved = cur_scope_;
+                cur_scope_ = scope;
+                const bool acall = emit_array_call(la, rhs, acc_arr(la), o, "    ");
+                cur_scope_ = saved;
+                if (acall) continue;
+            }
             if (la->akind == 1 || la->akind == 2) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
@@ -11963,9 +11978,57 @@ EmitResult Gen::run() {
         std::string pn = tail_name(pkg->name());
         if (pn.empty()) continue;
         const int saved = cur_scope_idx_;
+        const size_t init_mark = init_exprs_.size();
+        const size_t arr_mark = arr_inits_.size();
         scope_meta_.push_back({pn, pn, -1, true});
         cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
         for (Node* v : lst(pkg, "Variables")) register_var(v, pkg, false, nullptr);
+        for (Node* n : lst(pkg, "Nets")) {
+            register_var(n, pkg, false, nullptr);
+            if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) nit->second->is_net = true;
+        }
+        if (pkg->get_field_bool("VpiUnit")) {
+            if (init_mark < init_exprs_.size())
+                std::rotate(init_exprs_.begin(), init_exprs_.begin() + init_mark, init_exprs_.end());
+            if (arr_mark < arr_inits_.size())
+                std::rotate(arr_inits_.begin(), arr_inits_.begin() + arr_mark, arr_inits_.end());
+        }
+        for (Node* ca : lst(pkg, "Instance_items")) {
+            if (ca->object_type() != OT::ContAssign || ca->get_field_string("VpiValue") != "alias") continue;
+            Node* l = ref1(ca, "Lhs");
+            Node* r = ref1(ca, "Rhs");
+            Node* la = l && l->object_type() == OT::RefObj ? ref1(l, "Actual_group") : nullptr;
+            Node* ra = r && r->object_type() == OT::RefObj ? ref1(r, "Actual_group") : nullptr;
+            auto li = la ? sig_by_node_.find(la) : sig_by_node_.end();
+            auto ri = ra ? sig_by_node_.find(ra) : sig_by_node_.end();
+            if (li == sig_by_node_.end() || ri == sig_by_node_.end() || li->second == ri->second) continue;
+            Sig* keep = li->second;
+            Sig* drop = ri->second;
+            if (keep->w != drop->w || keep->vkind != 0 || drop->vkind != 0) {
+                err("unsupported alias of nets with different types");
+                continue;
+            }
+            for (auto& [n, s] : sig_by_node_)
+                if (s == drop) s = keep;
+            for (auto& [sc, names] : scope_names_)
+                for (auto& [nm, ref] : names)
+                    if (ref.sig == drop) ref.sig = keep;
+        }
+        for (Node* ca : lst(pkg, "Instance_items")) {
+            if (ca->object_type() != OT::ContAssign || ca->get_field_string("VpiValue") == "alias") continue;
+            auto it = std::make_unique<Item>();
+            it->k = IK::Cont;
+            it->continuous = ca;
+            if (opts_.four_state && ref1(ca, "Delay"))
+                unsupported(ref1(ca, "Delay"), "four-state inertial assignment delay");
+            if (ca->get_field_bool("VpiNetDeclAssign"))
+                if (auto* lhs = ref1(ca, "Lhs")) initialized_nets_.insert(ref1(lhs, "Actual_group"));
+            it->lhs = ref1(ca, "Lhs");
+            it->rhs = ref1(ca, "Rhs");
+            it->lscope = it->rscope = pkg;
+            items_.push_back(std::move(it));
+            res_.stats.cont_assigns++;
+        }
         for (Node* pa : lst(pkg, "Param_assigns")) {
             Node* l = ref1(pa, "Lhs");
             if (!l || l->name().empty()) continue;

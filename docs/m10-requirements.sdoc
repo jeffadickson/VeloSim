@@ -4014,3 +4014,12 @@ STATEMENT: >>>
 Extend cpp_codegen.cpp to initialize NamedFork/ForkStmt variables before child branch emission in synchronous contexts, reinitialize automatic locals across Begin/NamedBegin/ForkStmt/NamedFork entries using model-owned static storage for ``vfe.static_local.1``, lower synchronous OT::Disable targets (named blocks, enclosing tasks and inactive same-process no-ops) via goto/return control flow, and reject delayed/cross-process/fork-child disable forms honestly with DISABLE_TARGET/FORK_FRAME. Trace cpp_codegen.cpp to tests/native/csharp_namedfork_sync.sv, tests/native/csharp_baddisable.sv and verification/m10/csharp-named-fork-sync.json. See VFE-M10-INTERVAL-224.
 <<<
 
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-386
+STATUS: Draft
+TITLE: Priority B forward calls, live net aliases, supply nets, $unit storage, implication/equivalence and full 311-probe qualification
+STATEMENT: >>>
+Preserve/restore ``cur_scope_`` across ``emit_array_call`` so module, package and fork block array-return initializers resolve declarations cleanly, lower compilation-unit Package (``VpiUnit``) variables, nets, and ``Instance_items`` (including continuous assigns and chained ``alias`` union-find equivalence links plus supply0/supply1 constant drivers) inside the native ``AllPackages`` loop, fix ``lv_x1()`` and ``lv_iff`` unknown propagation in velosim_lv.hpp and cpp_codegen_4state.inc, and qualify the 311-probe ``compiler_csharp_packed`` suite together with ASan/UBSan and Verilator v5.050 Priority B drivers. Trace cpp_codegen.cpp, cpp_codegen_4state.inc and velosim_lv.hpp to tests/native/csharp_alias_live.sv, tests/native/csharp_priorityb.sv, tests/native/csharp_badargs.sv, tests/native/four_state_tests.cpp and verification/m10/csharp-priority-b.json. See VFE-M10-INTERVAL-225.
+<<<
+
+

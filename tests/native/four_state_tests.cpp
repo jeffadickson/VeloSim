@@ -77,6 +77,51 @@ int main() {
     if (lv_countbits(data, {scalar(0)}).a[0] != 126 ||
         lv_countbits(data, {scalar(3), scalar(2), scalar(3)}).a[0] != 2 ||
         lv_countbits(data, {scalar(1)}).a[0] != 1) ++failures;
+    const Lv<1> atoms[4] = {lv_false(), lv_true(), lv_x1(), lv_bit1(0, 1)};
+    // IEEE 1800 §11.4.7 truth tables across {0, 1, X, Z} x {0, 1, X, Z}:
+    // Implication (a -> b) == (!a || b): rows a in {0, 1, X, Z}, cols b in {0, 1, X, Z}
+    const int implyExp[4][4] = {
+        {1, 1, 1, 1},   // 0 -> b == 1
+        {0, 1, -1, -1}, // 1 -> b == b (Z maps to X)
+        {-1, 1, -1, -1},// X -> 1 == 1, else X
+        {-1, 1, -1, -1},// Z -> 1 == 1, else X
+    };
+    // Equivalence (a <-> b) == ((a -> b) && (b -> a)):
+    const int iffExp[4][4] = {
+        {1, 0, -1, -1},
+        {0, 1, -1, -1},
+        {-1, -1, -1, -1},
+        {-1, -1, -1, -1},
+    };
+    for (int ai = 0; ai < 4; ++ai) {
+        for (int bi = 0; bi < 4; ++bi) {
+            int rhsCalls = 0;
+            const auto imp = lv_imply_lazy(atoms[ai], [&]() { ++rhsCalls; return atoms[bi]; });
+            const int impTri = imp.has_unknown() ? -1 : static_cast<int>(imp.a[0] & 1ULL);
+            if (impTri != implyExp[ai][bi]) ++failures;
+            if (imp.has_unknown() && (imp.bit_b(0) != 1 || imp.bit_a(0) != 1)) ++failures;
+            if ((ai == 0 && rhsCalls != 0) || (ai != 0 && rhsCalls != 1)) ++failures;
+
+            const auto eqv = lv_iff(atoms[ai], atoms[bi]);
+            const int eqvTri = eqv.has_unknown() ? -1 : static_cast<int>(eqv.a[0] & 1ULL);
+            if (eqvTri != iffExp[ai][bi]) ++failures;
+            if (eqv.has_unknown() && (eqv.bit_b(0) != 1 || eqv.bit_a(0) != 1)) ++failures;
+        }
+    }
+    // Multi-bit logical truth reductions: 2'b1x is known-true (any bit == 1),
+    // 2'b0x is unknown (no bit == 1, some bit unknown), 2'b00 is known-false.
+    Lv<2> two1x{}, two0x{}, two01{}, two00{};
+    two1x.set_bit(1, 1, 0); two1x.set_bit(0, 1, 1);
+    two0x.set_bit(1, 0, 0); two0x.set_bit(0, 1, 1);
+    two01.set_bit(1, 0, 0); two01.set_bit(0, 1, 0);
+    two00.set_bit(1, 0, 0); two00.set_bit(0, 0, 0);
+    if (lv_tri(lv_imply_lazy(two1x, [&]() { return lv_false(); })) != 0) ++failures;
+    if (lv_tri(lv_imply_lazy(two0x, [&]() { return lv_true(); })) != 1) ++failures;
+    if (lv_tri(lv_imply_lazy(two0x, [&]() { return lv_false(); })) != 2) ++failures;
+    if (lv_tri(lv_imply_lazy(two00, [&]() { ++failures; return lv_false(); })) != 1) ++failures;
+    if (lv_tri(lv_iff(two1x, two01)) != 1) ++failures;
+    if (lv_tri(lv_iff(two1x, two00)) != 0) ++failures;
+    if (lv_tri(lv_iff(two0x, two01)) != 2) ++failures;
     if (failures) std::fprintf(stderr, "%u four-state failures\n", failures);
     return failures ? 1 : 0;
 }

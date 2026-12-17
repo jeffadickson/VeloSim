@@ -359,6 +359,15 @@ private:
                 return std::string("vsim_rt::lv_logic_lazy<") + (t == V::VpiLogAndOp ? "true" : "false")
                     + ">(" + gen4(op(0), a.w, false) + ", [&]() { return " + gen4(op(1), b.w, false) + "; })";
             }
+            case V::VpiImplyOp: {
+                SW a = self(op(0)), b = self(op(1));
+                return "vsim_rt::lv_imply_lazy(" + gen4(op(0), a.w, false) +
+                       ", [&]() { return " + gen4(op(1), b.w, false) + "; })";
+            }
+            case V::VpiIffOp: {
+                SW a = self(op(0)), b = self(op(1));
+                return "vsim_rt::lv_iff(" + gen4(op(0), a.w, false) + ", " + gen4(op(1), b.w, false) + ")";
+            }
             case V::VpiConcatOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;
                 uint64_t total = 0;

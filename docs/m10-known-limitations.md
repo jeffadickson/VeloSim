@@ -1487,3 +1487,8 @@ At frontend b0b3e2f6b28dfc8b19fc31625230370e108362f6 / QUAL-384, procedural forc
 
 `DisableStatementSyntax` is now lowered to `OT::Disable` and synchronous `NamedFork`/`ForkStmt`, block-level automatic vs `static` lifetimes, dotted `block.var` resolution, and synchronous `disable <block|task>` control flow are supported. Asynchronous/delayed `fork`/`join_any`/`join_none` child lifetime cancellation, cross-process `disable`, `disable fork`, and unrolled automatic-task fork frames (the 8 retained controls in `cs501fork`) continue to reject honestly with `FORK_FRAME` / `DISABLE_TARGET` until the coroutine/`VDynScope` cancellation runtime in Interval 226. Full 308-probe `compiler_csharp_packed` execution is scheduled in `QUAL-386`.
 
+## QUAL-386 | Priority B closure and remaining non-coroutine limits
+
+Priority B forward signatures, named/empty/dynamic-default calls, live `NetAliasSyntax` union-find equivalence, `supply0`/`supply1` drivers, `$unit` `VpiUnit` package globals/aliases, `for` comma-type inheritance, `$isunbounded`/`[$:hi]`/`[lo:$]`/`[$:$]`, expression `->`/`<->`, IEEE 1800 §11.6.1 `ConstEval` context widths, and the full 311-probe `compiler_csharp_packed` suite are now qualified, closing the `t_alias_simple` cycle-0 false positive. Remaining open items from `cs502prib` (`-Wno-INSIDETRUE` adapter option on `t_inside_unbounded_both`, event-control `@(d iff enable)` on `t_iff`, and 4-state `1'bx` checks in 2-state mode on `t_math_arith`) plus asynchronous/delayed `fork`/`join_any`/`join_none`/`disable`/`VDynScope` coroutine runtime cancellation carry forward into Interval 226 (`QUAL-387`).
+
+

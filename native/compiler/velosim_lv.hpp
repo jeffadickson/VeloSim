@@ -316,6 +316,23 @@ Lv<1> lv_logic_lazy(Lv<W> lhs, Eval rhs) {
     }
 }
 
+template <unsigned W, class Eval>
+Lv<1> lv_imply_lazy(Lv<W> lhs, Eval rhs) {
+    const int state = lv_tri(lhs);
+    if (state == 0) return lv_true();
+    const int r = lv_tri(rhs());
+    if (r == 1) return lv_true();
+    if (state == 1 && r == 0) return lv_false();
+    return lv_x1();
+}
+
+template <unsigned Wa, unsigned Wb>
+Lv<1> lv_iff(const Lv<Wa>& lhs, const Lv<Wb>& rhs) {
+    const int a = lv_tri(lhs), b = lv_tri(rhs);
+    if (a == 2 || b == 2) return lv_x1();
+    return (a == b) ? lv_true() : lv_false();
+}
+
 // A known condition selects one arm. For an ambiguous condition, capture
 // both values exactly once before applying the bitwise conditional merge.
 template <unsigned C, class Yes, class No>

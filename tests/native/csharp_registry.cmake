@@ -73,6 +73,7 @@ set(registered_probes
   forkstate detached badfork proctimed procfinal bitlimit coupled
   sequence ordered unsigned impure stop quiescent
   forcerelease badforce badprocstmt namedfork_sync baddisable
+  alias_live priorityb badargs
 )
 
 function(check_probe_list variable)
