@@ -1774,3 +1774,7 @@ The 24-driver type group retained the selected prior successes. Seven new simula
 ## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
 
 Two additional focused class successes outside inventory M. Full packed CTest for pin441/build417 began at 07:08:28 UTC. Verify before claiming a pass.
+
+## QUAL-327 | Class template replay
+
+21/37 accepted in one focused run. The next full inventory after M must include both later frontend revisions. The last completed full run remains L with 986 accepted simulations and 46 contracts without simulation.

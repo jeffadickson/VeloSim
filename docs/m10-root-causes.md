@@ -1830,3 +1830,7 @@ The 26 gains comprise two earlier elaboration failures, sixteen generation failu
 ## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
 
 Both remaining elaboration failures in the QUAL-326 group now simulate successfully. A missing extends edge and incomplete static lookup were independent faults. The separate 37-driver replay provides the full class-template cohort denominator.
+
+## QUAL-327 | Residual class template shapes
+
+Ten of the original 37 still issue VFE_UNSUPPORTED_CLASS_TEMPLATE. Two others stop on a member or an argument. Four expose reader issues with unit storage, mailbox methods, fork frames or factory calls. See the per-driver table under remaining in csharp-class-template-cohort.json. Prioritize multiple integral arguments and dependent defaults. Keep type and value arguments distinct and do not change solver seeds or diagnostic contracts.

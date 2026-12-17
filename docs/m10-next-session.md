@@ -1,5 +1,20 @@
 # Continue M10
 
+## QUAL-327 | Replay of all 37 class template failures
+
+Current implementation VeloSim 0b437c67fa675d75c0f4b917967657feb241bd91, frontend 1bc31911fe16250dd188937287885dc59026cfdb. Both on codex/m10-completion. See verification/m10/csharp-class-template-cohort.json. All 37 L driver IDs and hashes matched. The fresh cs441templates37 replay passed 21 simulations and failed 16. Of the remaining failures, 12 stop at elaboration and four at generation. Keep this separate from the 117 historical cases and the 2,238-driver gate. Frontend parity deferred through issue 58 comment 7798208821.
+
+C# only. In Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222 and WSL Ubuntu-24.04 /tmp/m10dev1212 check existing paths before use and keep new outputs isolated. Times UTC on 2026-12-17.
+
+L complete 07:00:48. Original v5.050 SHA 848d926ebd4addacacd294dc84e35d9d4ae8078c, 2238/2238 IDs and driver hashes matched K. 1032 accepted including 986 simulations and 46 without execution, 1205 failures and one skip. 26 new simulations and no losses. All 117 historical IDs matched. 110 recovered with 106 simulated. Seven QUAL-239/309 contracts open. No forced result or timeout, no retry credit. See verification/m10/csharp-inventory-l.json and .tsv. Packed CTests 411, 413 and 414 passed.
+
+* Inventory M cs2238m439 PID 2302356 began 07:01:47. Pin439/build415 VeloSim a51e686cd28be8c21077596d85dd3ac357e0652c, frontend 9b8c520ca2c5fe59edb747dd4d106cc0a81efcde. Vfe.dll 28916f77c0c7e1d9f21b5dce9e4d91bc3abe2593c81ff70071d977006aec01a7. Reader 9810b68b03a05f8450cad1b08dec5001eae3e5eb8394c53b997d9ba2b03c52ba. Windows .NET 11.0.101 Release. Three two-state workers, Linux clang++-19 -O3 -fvectorize -fslp-vectorize. Only qualification adapter change from L is QUAL-322 evidence. Inspect campaign.log, exit, complete.utc, reconcile.log, drivers.jsonl, summary.json, baseline.json, pinned439/gate.stderr. From M test_regress verify sha256sum -c --quiet ../inputs.sha256 and run python3 -B velosim_compare.py ../../cs2238l433 ../../cs2238m439 once complete. Compare all hashes and phase transitions, 165 rand|constr and 117 historical cases. L comparison material in scope264/inventory433. Address any new losses first.
+* Full compiler_csharp_packed CTest build416/ct416 pin439 PID 2281266 began 06:54:54. Inspect ct416.log, .exit, .done, pinned439/ct416.err. In build416 verify sha256sum -c --quiet inputs.sha256 cli.sha256 ct416.sha256. Timeout 6800 s.
+
+* Full compiler_csharp_packed CTest build417/ct417 pin441 PID 2323107 started 07:08:28 UTC. Read logs, manifests and .exit as for build416. Same native reader build415. Vfe.dll 0bc80279e5ec5c1822a4235adff6c8b5f93a78bf4d9129de65bdfae8b7e813fd. This is the latest pair. Pin440 and pin441 postdate M. Use fresh pin442, state517, build418 or later. Only the first ten focused recoveries through QUAL-325 were included in M's inputs.
+
+Next implement multiple integral class value ports, then mixed type and value arguments. Use t_class_param_noinit, t_param_order, t_typedef_fwd_nested and t_param_cast_default, plus passing t_class_param_type, t_class_localparam_dotref and the directed classforward and classpair probes. Preserve bounds and conversions in declaration order. Avoid treating every int parameter as a positive extent. Keep the existing zero-width negative and use unrelated zero values as controls. The 417 option rejections and 21 compile goldens are separate from this group. See csharp-standalone-options.json.
+
 ## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
 
 Frontend 1bc31911fe16250dd188937287885dc59026cfdb and VeloSim commit introducing verification/m10/csharp-formal-base.json. Two additional focused class successes outside inventory M. Full packed CTest for pin441/build417 began at 07:08:28 UTC. Verify before claiming a pass. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
