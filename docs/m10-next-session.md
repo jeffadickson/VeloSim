@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-364 | Packed fields and dynamic string formatting
+
+Frontend 402cfd6b965c050ac13985274debcb69a27ea735 and VeloSim commit introducing verification/m10/csharp-format-fields.json. Packed %s fields recovered t_string_size with t_string_dyn_num retained. 20/22 focused simulations passed. Frozen R excludes this fix. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-363 | Frozen C# inventory R
 
 December 17 UTC. Independent Windows clones on codex/m10-completion. VeloSim a2ee92dd778a5fbef63580831876da3c237402f4 and frontend c37c102df285f762351965621aaf277f05545646. Windows .NET SDK 11.0.101 Release, pin480 Vfe.dll 7b79e0646f5d62184c98bedc1d527a5c5ef9a53f97f57dc8d01beb1caf0d69dd. WSL Ubuntu-24.04 build431 reader b04b47b0b33d092991c58bcce2e4fa555ab901591e6bd5d645c11aff95d2345a. clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. The original Verilator v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c simulator and simulator_st drivers use the same adapter and limits as Q. Three workers, phase limits 300/300/900/120 seconds and 28800 overall.

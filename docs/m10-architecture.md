@@ -1801,3 +1801,7 @@ Use the existing string-to-words conversion directly at the integral cast width 
 ## QUAL-362 | Separate literal and dynamic text widths
 
 Module text parameters preserve destination type during binding. Constant evaluation and expression lowering now share direct literal equality. Plain dynamic string assignment removes zero bytes independently from unpacked byte array handling.
+
+## QUAL-364 | Packed fields and dynamic string formatting
+
+Share append_string_field between display and sformatf. Preserve field size and dynamic StringTypespec through the C# graph, without changing casts to strings.

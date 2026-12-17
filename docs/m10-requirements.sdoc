@@ -3837,3 +3837,11 @@ TITLE: Frozen C# inventory R
 STATEMENT: >>>
 Hold all 2238 original IDs and hashes fixed. Compare inventory Q to pin480 and build431 without retries, reporting nonexecuting acceptances and lost simulations separately. Recheck the original 117 failures and all 165 randomization and constraint phase vectors.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-364
+STATUS: Draft
+TITLE: Packed byte fields and dynamic string formatting
+STATEMENT: >>>
+The two-state C# path shall render embedded zeros in packed %s fields as spaces. Check field width and alignment, leading zero removal under %0s, dynamic empty strings and counted literals. Differential tests shall distinguish folded and runtime zero in Verilator compatibility mode for both display and sformatf. See VFE-M10-INTERVAL-204.
+<<<

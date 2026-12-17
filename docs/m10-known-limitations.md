@@ -1406,3 +1406,7 @@ Only the C# two-state path was exercised. The runtime sweep checks the selected 
 ## QUAL-362 | Separate literal and dynamic text widths
 
 Packed %s zero-byte spacing remains open. Distinctions for aliases, packages, compound string expressions and multibyte source text need more verification.
+
+## QUAL-364 | Packed fields and dynamic string formatting
+
+Format templates still use C strings. Live zero %0s behavior is a compatibility convention. t_string_byte and conditional enum formatting remain open.

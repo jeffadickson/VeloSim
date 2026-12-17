@@ -4723,6 +4723,7 @@ protected:
                 else if (c == '\n') r += "\\n";
                 else if (c == '\t') r += "\\t";
                 else if (c == '\r') r += "\\r";
+                else if (c == '\0') r += "\\000"; // Do not consume a following digit.
                 else r += c;
             }
             return r;
@@ -4909,6 +4910,15 @@ protected:
                 }
                 std::string v = a->get_field_string("VpiValue");
                 if (v.rfind("STRING:", 0) == 0) {
+                    if (i != first) {
+                        // Quoted data has a packed extent. A typed parameter
+                        // retains dynamic string semantics after folding.
+                        if (is_str_expr(a))
+                            list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(a) + ")";
+                        else
+                            list += "vsim_rt::FmtArg::literal(\"" + clit(v.substr(7)) + "\")";
+                        continue;
+                    }
                     list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\"";
                     if (i == first && v.find('%') != std::string::npos && v.find_first_of("mM") != std::string::npos)
                         list += ", \"" + cstr(format_scope()) + "\"";
@@ -5057,6 +5067,7 @@ protected:
             } else {
                 list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(" + e + "), " + std::to_string(W) + ", " + sg + ")";
             }
+            if (compat() && a->object_type() != OT::Constant) list += ".live_number()";
         }
         return list;
     }

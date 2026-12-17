@@ -413,6 +413,13 @@ struct FmtArg {
     const char* scope = nullptr;
     const char* enum_name = nullptr; // Static literal, empty for an unnamed enum value.
     bool real_value = false; // %p needs the source type as well as its bit pattern.
+    // Verilator's live packed formatter retains a final blank for a
+    // zero-valued %0s. Its constant formatter emits the empty string.
+    bool runtime_packed = false;
+    FmtArg live_number() && {
+        runtime_packed = true;
+        return std::move(*this);
+    }
     static FmtArg real_bits(uint64_t bits) {
         auto arg = u64(bits, 64, true);
         arg.real_value = true;
@@ -420,6 +427,13 @@ struct FmtArg {
     }
     static FmtArg str(const char* x, const char* path = nullptr) {
         FmtArg a; a.k = S; a.s = x; a.scope = path; return a;
+    }
+    // Literal data already passed through the SV lexer. Keep its byte
+    // extent, including embedded zeros. Format templates use str() instead.
+    template<size_t N> static FmtArg literal(const char (&bytes)[N]) {
+        auto arg = str(bytes);
+        arg.w = static_cast<uint32_t>((N == 1 ? 1 : N - 1) * 8);
+        return arg;
     }
     static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
     static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
@@ -430,10 +444,10 @@ struct FmtArg {
         FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
     }
     FmtArg() = default;
-    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), own(o.own) { if (!own.empty()) p = own.data(); }
-    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
-    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
-    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(o.own) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
 // Keep the logic type dependent so two-state users need no Lv header.
 // Copy unknown planes only when needed. Known data keeps the ordinary path.
@@ -458,6 +472,31 @@ inline std::string fmt_unescape(const char* s) {
         } else o += *s;
     }
     return o;
+}
+// %s renders packed bytes most significant first. Only an explicit
+// minimal width skips leading zero bytes. Internal zeros occupy spaces.
+// Keep this separate from the packed-to-string cast, which discards zeros.
+inline void append_string_field(std::string& out, const FmtArg& a, bool minimal, int width, bool left) {
+    const size_t start = out.size();
+    if (a.k == FmtArg::R) {
+        out += a.r;
+    } else if (a.k == FmtArg::S && !a.w) {
+        // Older generated models used str() for both template and data.
+        out += fmt_unescape(a.s);
+    } else {
+        const bool literal = a.k == FmtArg::S;
+        const size_t bytes = (a.w + 7) / 8;
+        for (size_t i = bytes; i-- > 0;) {
+            const char ch = literal ? a.s[bytes - 1 - i] :
+                static_cast<char>(((a.k == FmtArg::U ? a.u : a.p[i / 8]) >> (8 * (i % 8))) & 255);
+            if (!ch && minimal && out.size() == start) continue;
+            out += ch ? ch : ' ';
+        }
+    }
+    if (minimal && a.runtime_packed && out.size() == start) out += ' ';
+    const size_t used = out.size() - start;
+    if (width > 0 && static_cast<size_t>(width) > used)
+        out.insert(left ? out.size() : start, static_cast<size_t>(width) - used, ' ');
 }
 struct SvDesignTime { int unit = -9, prec = -12; };
 inline SvDesignTime& sv_design_time() { static SvDesignTime d; return d; }
@@ -689,9 +728,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                 }
                 case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xff)); break;
                 case 's':
-                    if (a.k == FmtArg::S) out += fmt_unescape(a.s);
-                    else if (a.k == FmtArg::R) out += a.r;
-                    else { const uint32_t nb = (a.w + 7) / 8; for (uint32_t bI = nb; bI-- > 0;) { uint64_t word = a.k == FmtArg::U ? a.u : a.p[bI / 8]; char ch = static_cast<char>((word >> ((bI % 8) * 8)) & 0xff); if (ch) out += ch; } }
+                    append_string_field(out, a, minw && width == 0, width, left);
                     break;
                 case 'f': case 'g': case 'e': {
                     out += fmt_real(std::bit_cast<double>(a.u), sp, width, prec);
@@ -1546,9 +1583,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, uint64_t no
             }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
             if (sp == 's') {
-                if (a.k == FmtArg::S) out += fmt_unescape(a.s);
-                else if (a.k == FmtArg::R) out += a.r;
-                else if (a.k == FmtArg::W) out += sv_words_to_str(a.p, a.w); else out += sv_u64_to_str(a.u);
+                append_string_field(out, a, zpad && minw == 0, minw, left);
             } else if (sp == 'c') {
                 out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.u & 0xffu));
             } else if (sp == 'p' || sp == 'd' || sp == 'u' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {

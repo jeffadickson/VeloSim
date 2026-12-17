@@ -1982,3 +1982,7 @@ Dynamic string conversion first lost bytes above 64 bits. The existing runtime h
 ## QUAL-362 | Separate literal and dynamic text widths
 
 Width-one empty literals and packed parameter widths lost to text storage broke $bits. Direct equality also used host string equality before integral extension. t_string_size now reaches finish, then fails its golden.
+
+## QUAL-364 | Packed fields and dynamic string formatting
+
+Both format paths dropped packed NUL bytes. Dynamic string parameters also lost their domain. Distinguish counted literal text, packed fields, and dynamic strings at emission.
