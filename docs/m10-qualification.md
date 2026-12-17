@@ -4482,3 +4482,11 @@ Reproduce with QUAL-270 and the 25 IDs in csharp-nested-class-bases.json. 24 ori
 The earlier pin449 rejected csharp_appliedbase.sv with VFE_UNSUPPORTED_NESTED_CLASS. Slang 12.2.0 accepted the probe. Verilator 5.050 and pin450 with build420 printed APPLIED_BASE_OK. ASan/UBSan clean, LLVM 19 Vt.h 56.20% lines and 30.56% branches. The packed CMake subset appliedbase nestedbase classreach puredispatch purewidth qualifiedports passed. See VFE-M10-INTERVAL-174 for mutation, malformed inputs and .NET coverage. Both StrictDoc exports passed.
 
 Use QUAL-270 with the 15 original IDs in csharp-nested-applied-base.json, three workers. Fourteen original simulations passed. All fourteen instrumented replays matched, with 125/125 identified generated stop sites observed, including 16 in t_class_local. This measures generated sites only. t_class_class_extends remains a failure at generation. See the compatibility manifest for running CTests 420 and 421 and gate N.
+
+## QUAL-335 | Continuous constant unpacked arrays
+
+Follow QUAL-270 with pin451 and reader build420. Pin450 rejected MASK during generation. Slang 12.2.0 accepted csharp_arraydrive.sv. Verilator 5.050 and the ASan/UBSan VeloSim host both printed ARRAY_DRIVE_OK. LLVM 19 generated Vt.h coverage 83.04% lines, 52.00% branches. Packed arraydrive, arrayslots, fixedpatterns, arrayfold, aliasrows, aliaskey, typedmap and objectarray passed. See VFE-M10-INTERVAL-175 for managed verification and mutation. Both StrictDoc exports passed.
+
+cs451arraydrive ran 16 original positive drivers and observed all 195 identified guard sites on separate output-matching replays. cs451compileonly additionally accepted t_initarray_nonarray and t_param_array9 without executing them. Original t_initarray_nonarray in M assigned zero to a scalar byte. N rejected IMP_MASK. Pin451 emits an eight-byte array with eight writes. Frozen counts stay unchanged.
+
+Prior full compiler_csharp_packed CTests 420 on pin448 and 421 on pin450 passed 1/1 in 1380.74 and 1346.95 seconds respectively. Verified three manifests per run, exit 0 and empty Windows stderr.

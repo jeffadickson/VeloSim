@@ -3605,3 +3605,11 @@ TITLE: Applied bases under an enclosing class
 STATEMENT: >>>
 Verify base storage, inherited calls, independent child field widths and handle identity through a nested base application in packed C# simulation. See VFE-M10-INTERVAL-174.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-335
+STATUS: Draft
+TITLE: Whole constant array drivers
+STATEMENT: >>>
+Verify actual assigned values on ascending and descending arrays, including a compilation-unit typedef. Record compile-only framework results separately from simulated results. See VFE-M10-INTERVAL-175.
+<<<

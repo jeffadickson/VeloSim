@@ -1810,3 +1810,7 @@ Pin448 and build420. 17/18 original simulation acceptances in cs448pureproto. t_
 ## QUAL-334 | Nested classes extending a specialization
 
 Pin450 with build420 accepted 14/15 original simulations in cs450appliedbase. Next isolate the two remaining generation errors for t_class_class_extends. Pin449 rejected transaction_sequence at elaboration. Pin450 now resolves its applied base and reports unresolved uvm_root::m_uvm_get_root and an unsupported nested fork at line 50. Inspect deferred package method body binding and static calls through forward declarations. Keep the fork diagnostic until activation lifetime and join_none scheduling are represented. Cross-check t_timing_at_class and existing passing fork cases. t_mod_param_class_typedef7 is a separate simultaneous #1 finish and ready-process issue, explicitly rejected by the oracle. Keep that rejection until the check is exercised. See docs/m10-compatibility.md for the three active runs and exact pinned inputs. Do not add focused gains to frozen inventory M or N.
+
+## QUAL-335 | Continuous constant unpacked arrays
+
+Pin451 fixed the first compile-only loss observed in N. Sixteen related simulations passed and two additional compile-only contracts passed in separate focused runs. Inventory N remains frozen on pin448. Full CTests 420 and 421 passed on their respective earlier inputs.

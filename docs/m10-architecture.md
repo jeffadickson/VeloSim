@@ -1705,3 +1705,7 @@ Use the declared base's member environment and the derived enclosing class's lex
 ## QUAL-334 | Nested classes extending a specialization
 
 Keep the nested declaration's registry key independent of lexical lookup. Both qualified and applied base member views now walk the same declaration edges and retain the derived type environment.
+
+## QUAL-335 | Continuous constant unpacked arrays
+
+Resolve a constant array after checking for nearer runtime declarations. Preserve source declaration order and use the destination left bound and direction to form each BitSelect. Share the cell builder with procedural fixed patterns. Preserve delay and source metadata.
