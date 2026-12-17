@@ -1846,3 +1846,7 @@ Pin460 accepted 28/28 original class and associative simulations, including both
 ## QUAL-343 | Compilation-unit package types in modules
 
 Pin461 accepted 18/20 class and import simulations with both t_uvm_static_func1 checks observed. Next fix qualified bases and external package tasks.
+
+## QUAL-344 | Package bases and external methods
+
+Pin462 accepted 20/20 focused simulations including t_class_type_param_upcast_chain and t_class_extends_dot. Next check typed constructors and arguments attached to extends.

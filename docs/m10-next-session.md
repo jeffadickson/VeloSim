@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-344 | Package bases and external methods
+
+Frontend d2eb3b0b48fe06f9cdb57314a05497e35ac01972 and VeloSim commit introducing verification/m10/csharp-package-extern.json. Pin462 accepted 20/20 focused simulations including t_class_type_param_upcast_chain and t_class_extends_dot. Next check typed constructors and arguments attached to extends. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-343 | Compilation-unit package types in modules
 
 Frontend 3062fb8e28953e797df044e97386c2dd5ef3905e and VeloSim commit introducing verification/m10/csharp-unit-imports.json. Pin461 accepted 18/20 class and import simulations with both t_uvm_static_func1 checks observed. Next fix qualified bases and external package tasks. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

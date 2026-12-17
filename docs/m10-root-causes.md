@@ -1902,3 +1902,7 @@ t_class_extern2 needed distinct signed and unsigned specialization keys and a sy
 ## QUAL-343 | Compilation-unit package types in modules
 
 A missing lexical scope between module and compilation unit hid imported classes from t_uvm_static_func1 and two related tests. The other two expose deeper package-specific elaboration errors.
+
+## QUAL-344 | Package bases and external methods
+
+Qualified lexical package types did not enter the extends resolver. Package external task bodies were treated as unrelated free tasks. Both blocks now resolved in the C# 20-test selection.

@@ -3677,3 +3677,11 @@ TITLE: Compilation-unit package types in modules
 STATEMENT: >>>
 Exercise import visibility, local shadowing, qualified class actuals and inherited static calls with csharp_unitimports and the original t_uvm_static_func1. See VFE-M10-INTERVAL-183.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-344
+STATUS: Draft
+TITLE: Package bases and external methods
+STATEMENT: >>>
+Verify inherited writes in two same-named classes through csharp_pkgextern. Replay t_class_extends_dot and t_class_type_param_upcast_chain with the package methods bound to their own class. See VFE-M10-INTERVAL-184.
+<<<

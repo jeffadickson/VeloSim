@@ -1737,3 +1737,7 @@ Use a single canonical word identity for explicit, alias and default type argume
 ## QUAL-343 | Compilation-unit package types in modules
 
 Capture import prefixes by source tree. Resolve candidate types lazily through a lexical parent outside the module table. Avoid copying synthetic or privately imported aliases. Qualified actuals consult declared package members.
+
+## QUAL-344 | Package bases and external methods
+
+Use a shared external-definition registry keyed by complete owner path. Resolve package members before aliases can request a specialization. Check orphan declarations after modules have forced package loading.

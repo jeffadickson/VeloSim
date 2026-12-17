@@ -1342,3 +1342,7 @@ Single positional self-type factory signatures only. Verilator 5.050 disagrees o
 ## QUAL-343 | Compilation-unit package types in modules
 
 Only direct package classes and typedefs in compilation-unit imports preceding modules. General symbol imports, package exports and other consumers remain unverified. Verilator 5.050 disagrees on same-name local and qualified class arguments.
+
+## QUAL-344 | Package bases and external methods
+
+Package external methods use the existing prototype rules. Package-scoped external constraints and complete package import/export semantics remain outside this check.
