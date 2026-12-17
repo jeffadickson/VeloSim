@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-284 | Return fixed arrays by position
+
+Frontend e3d80fa52844eb8a212d64684c577eb139e4eca6 and VeloSim commit introducing verification/m10/csharp-array-return.json. cs387return accepted 20/20, including all eight t_param_array drivers. Unchanged build386 with pinned387. These focused results are separate from frozen inventory G. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-283 | Typed string, wide and packed record parameters
 
 Frontend c9c62454c3284b572d792cd71097e5327f258df6 and VeloSim commit introducing verification/m10/csharp-typed-params.json. cs386typed recovered t_param_array7. Seven of eight selected t_param_array through t_param_array8 drivers accepted. Investigate the remaining array-valued function in t_param_array5. G predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

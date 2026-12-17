@@ -1509,3 +1509,7 @@ Defer array binding until the formal's shape is known. Preserve every positional
 ## QUAL-283 | Typed string, wide and packed record parameters
 
 Keep variable-length text separate from constant numeric storage. Attach a string typespec to an elaborated text leaf so native comparisons are lexical. Leave ordinary source literals context-sensitive. Packed records bind only with a shared nominal layout.
+
+## QUAL-284 | Return fixed arrays by position
+
+Lower proven whole-array returns as assignment patterns using the existing constant interpreter and a completeness check. Require matching leaf type, sign, width and cardinality. Unsupported runtime calls get VFE_ARRAY_RETURN.

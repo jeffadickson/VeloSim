@@ -1535,3 +1535,7 @@ cs385arrays recovered t_param_array2 and t_param_array8. G excludes both changes
 ## QUAL-283 | Typed string, wide and packed record parameters
 
 cs386typed recovered t_param_array7. Seven of eight selected t_param_array through t_param_array8 drivers accepted. Investigate the remaining array-valued function in t_param_array5. G predates these changes.
+
+## QUAL-284 | Return fixed arrays by position
+
+cs387return accepted 20/20, including all eight t_param_array drivers. Unchanged build386 with pinned387. These focused results are separate from frozen inventory G.

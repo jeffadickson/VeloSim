@@ -1110,3 +1110,7 @@ Typed strings, structs, multidimensional parameters and keyed array actuals are 
 ## QUAL-283 | Typed string, wide and packed record parameters
 
 Simple runtime string selectors are bounded to 1024 elements. Out-of-range string selection in the directed check disagrees with Verilator 5.050. Arbitrary string expressions, alternate record layouts and four-state behavior are unqualified.
+
+## QUAL-284 | Return fixed arrays by position
+
+Bounded pure constructor calls only. No generic aggregate call ABI or arbitrary control flow. Four-state not exercised. The packed pattern driver still misses 14 checks.

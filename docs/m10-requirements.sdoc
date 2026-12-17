@@ -3197,3 +3197,11 @@ TITLE: Typed constant array leaves across module parameters
 STATEMENT: >>>
 Use typed string constants in conditional selections for lexical comparisons. Verify string suffix collisions, invalid reads, 256-bit data and three longint fields. Trace cpp_codegen.cpp to tests/native/csharp_typedparams.sv and verification/m10/csharp-typed-params.json. See VFE-M10-INTERVAL-123.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-284
+STATUS: Draft
+TITLE: Fixed-array function results in declaration order
+STATEMENT: >>>
+The C# path shall preserve individual element values and left-to-left assignment across compatible bounds without scalar broadcast. See tests/native/csharp_aliasreturn.sv and verification/m10/csharp-array-return.json. See VFE-M10-INTERVAL-124.
+<<<

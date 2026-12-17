@@ -1612,3 +1612,7 @@ Two cs383static failures recovered. The lack of a value channel caused the defau
 ## QUAL-283 | Typed string, wide and packed record parameters
 
 Packing declared strings into integers made ordering depend on byte count. Explicit typing is necessary even where equality happens to pass. Static array inputs with nominal packed struct elements need identity checks before copying.
+
+## QUAL-284 | Return fixed arrays by position
+
+The scalar call evaluator collapsed fixed-array function results to one leaf. Preserve every write in declaration order and reject partial, effectful or incompatible constructors.
