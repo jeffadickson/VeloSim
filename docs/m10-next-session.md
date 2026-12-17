@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-296 | Place constant array keys and spliced ranges
+
+Frontend 7185a6515ad7f8f6de9ecca0909db648a6f7c73a and VeloSim commit introducing verification/m10/csharp-array-placement.json. Two array driver gains vs H. 21/24 accepted including 20 simulations on the selected group. Keep these separate from inventory I and the historical randomization cohort. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-295 | Resolve integral record pattern type keys
 
 Frontend cded4f0bdfe2543903125583905a318399e1e66c and VeloSim commit introducing verification/m10/csharp-record-keys.json. 16/18 original drivers accepted. Type-key probe passed end to end. No new driver gain claimed. Nested records remain open. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

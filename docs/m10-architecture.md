@@ -1557,3 +1557,7 @@ Unwind post-dot selections when demanding a localparam dependency. InterfaceRece
 ## QUAL-295 | Resolve integral record pattern type keys
 
 Share BindAtomKeys between constant evaluation and contextual record assignment. Resolve repeated types separately from explicit fields, then bind by integer atom and signedness. Replication counts expressions only. SeparatedSyntaxList.Count also counts comma tokens.
+
+## QUAL-296 | Place constant array keys and spliced ranges
+
+Stage a new LocalConstArray until placement succeeds. LinearIndex1D translates explicit keys and source indices separately. Occupancy disambiguates zero from missing and rejects overlap. Delay default fill until all explicit spans have been placed. Scalar selects use the usual constant coercion.

@@ -1672,3 +1672,7 @@ Receiver type query confused with data access | 7 unresolved direct graphs and o
 ## QUAL-295 | Resolve integral record pattern type keys
 
 Typed assignment keys | t_struct_pat plus one directed differential | integer atom resolution and scoped aliases | medium | explicit fields then last compatible type then default | flat keys pass. Nested array stores still block the driver.
+
+## QUAL-296 | Place constant array keys and spliced ranges
+
+Constant array placement | two H simulation failures | t_array_pattern_concat, t_param_pattern_init | parameter and package lookup | medium | splice array elements and route scalar values by declared index | 75/75 guards reached on these two.

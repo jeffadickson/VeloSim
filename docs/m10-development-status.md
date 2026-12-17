@@ -1599,3 +1599,7 @@ The independent cs398maps run accepted all eight t_assoc drivers and all five se
 ## QUAL-295 | Resolve integral record pattern type keys
 
 16/18 original drivers accepted. Type-key probe passed end to end. No new driver gain claimed. Nested records remain open.
+
+## QUAL-296 | Place constant array keys and spliced ranges
+
+Two array driver gains vs H. 21/24 accepted including 20 simulations on the selected group. Keep these separate from inventory I and the historical randomization cohort.

@@ -3293,3 +3293,11 @@ TITLE: Resolve integral record pattern type keys
 STATEMENT: >>>
 Exercise packed and unpacked C# patterns with heterogeneous fields, repeated type keys, constants and multi-item replication via tests/native/csharp_typekeys.sv and verification/m10/csharp-record-keys.json. See VFE-M10-INTERVAL-135.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-296
+STATUS: Draft
+TITLE: Place constant array keys and spliced ranges
+STATEMENT: >>>
+Verify scalar, array, package and slice values through tests/native/csharp_placement.sv and verification/m10/csharp-array-placement.json. Preserve ordinary assignment order outside this compatibility extension. See VFE-M10-INTERVAL-136.
+<<<

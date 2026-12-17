@@ -1162,3 +1162,7 @@ Hierarchical $bits compatibility extension. Slang rejects the fixture. Verilator
 ## QUAL-295 | Resolve integral record pattern type keys
 
 Record type keys cover integer atom types and aliases in the flat subset. Nested aggregate, real and vector type keys remain separate. The partial reach of t_array_pattern_packed excludes full semantic credit.
+
+## QUAL-296 | Place constant array keys and spliced ranges
+
+Only the Verilator-style splice in a one-dimensional constant pattern enumerates numeric source indices in ascending order. Slang rejects this extension. Mixed widths, multidimensional splicing and general array expressions are outside this result.
