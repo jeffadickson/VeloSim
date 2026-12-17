@@ -1250,3 +1250,7 @@ Constant array slice copies cover a single axis with compatible elements. No gen
 ## QUAL-318 | Packed words in fixed unpacked arrays
 
 Literal concatenation initializers require known sized operands, bounded to 65536 bits and 64 nesting levels. t_struct_nest_uarray and t_struct_unpacked_array still fail. The upstream packed-pattern early finish leaves 14 checks unexecuted.
+
+## QUAL-319 | Rooted and enclosing module references
+
+Generated memory paths in t_var_dotted2 still fail. Explicit root resolution assumes the single selected top. No four-state campaign run.

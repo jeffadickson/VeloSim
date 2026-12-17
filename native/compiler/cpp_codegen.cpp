@@ -2355,7 +2355,8 @@ protected:
     // A failed speculative class lookup must not diagnose a valid struct.
     Ref hierarchy_root(std::span<Node* const> elems, size_t& start_i) {
         start_i = 1;
-        Ref root = resolve_ref(elems[0]);
+        const bool absolute = elems[0]->name() == "$root";
+        Ref root = absolute ? Ref{} : resolve_ref(elems[0]);
         if (cur_fn_ && root.sig && cur_fn_->bindings.contains(root.sig) && elems.size() >= 2) {
             auto* instance = cur_fn_->bindings.at(root.sig);
             auto& names = scope_names_[instance];
@@ -2406,9 +2407,24 @@ protected:
                 }
                 return false;
             };
+            // An explicit root must select the elaborated top. Never
+            // retry a miss as a relative path in a same-named child.
+            if (absolute) {
+                if (!top_node_ || elems.size() < 3 ||
+                    (elems[1]->name() != tail_name(top_node_->name()) &&
+                     elems[1]->name() != tail_name(top_node_->def_name()))) return {};
+                return try_walk(top_node_, 2) ? root : Ref{};
+            }
             bool ok = false;
             if (top_node_ && elems.size() >= 2 && elems[0]->name() == tail_name(top_node_->name())) ok = try_walk(top_node_, 1);
-            for (Node* p = cur_scope_; p && !ok; p = p->parent) ok = try_walk(p, 0);
+            for (Node* p = cur_scope_; p && !ok; p = p->parent) {
+                ok = try_walk(p, 0);
+                // An upward module identifier denotes the nearest enclosing
+                // instance of that definition. Resolve the suffix there only.
+                if (!ok && elems.size() >= 2 && p->object_type() == OT::ModuleInst &&
+                    tail_name(p->def_name()) == elems[0]->name())
+                    return try_walk(p, 1) ? root : Ref{};
+            }
             if (!ok && top_node_) {
                 if (tail_name(top_node_->name()) == elems[0]->name() || tail_name(top_node_->def_name()) == elems[0]->name())
                     ok = try_walk(top_node_, 1);

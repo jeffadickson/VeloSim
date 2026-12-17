@@ -1645,3 +1645,7 @@ CopyArraySlice resolves simple and indexed ranges with widened endpoint arithmet
 ## QUAL-318 | Packed words in fixed unpacked arrays
 
 BindFixedInitializer consumes unpacked dimensions before interpreting a packed word. LowerExprAsStmt retains top-level element boundaries and feeds the existing whole-RHS staging path.
+
+## QUAL-319 | Rooted and enclosing module references
+
+Keep the lexical path in packed UHDM. The shared hierarchy_root walk distinguishes absolute and enclosing module paths before selecting any member or slice.

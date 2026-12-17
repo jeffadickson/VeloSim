@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-319 | Rooted and enclosing module references
+
+Frontend 74eb27a6b89ee53023674a3766c6abd3beecad61 and VeloSim commit introducing verification/m10/csharp-rooted-hierarchy.json. Recovered the three t_var_dotted1 driver variants with the same C# writer and an updated shared reader. Focused 13/25. No gate extrapolation. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-318 | Packed words in fixed unpacked arrays
 
 Frontend 74eb27a6b89ee53023674a3766c6abd3beecad61 and VeloSim commit introducing verification/m10/csharp-word-assignment.json. All six original t_inst_array drivers simulated and reached all 18 identified checks. The broader focused set accepted 21/24. No additions to inventory K. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

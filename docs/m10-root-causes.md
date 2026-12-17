@@ -1776,3 +1776,7 @@ A slice is an array value. The caller previously lost that value before an insta
 ## QUAL-318 | Packed words in fixed unpacked arrays
 
 Packed leaves were rejected during declaration binding or flattened during procedural assignment. Fixed-array handling now retains one word per array slot, including packed struct values.
+
+## QUAL-319 | Rooted and enclosing module references
+
+The reader walked instance names but omitted $root and enclosing module definitions. It now validates absolute paths and resolves a definition only against its enclosing instance.
