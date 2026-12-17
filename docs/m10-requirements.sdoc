@@ -3941,3 +3941,11 @@ TITLE: Full text projection keys and integral iterator selections
 STATEMENT: >>>
 Preserve full strings when reducing and comparing projected uniqueness keys. Retain original values in order, handle aliases and honor reduction width. Verify cpp_codegen.cpp using csharp_textfold.sv and verification/m10/csharp-text-fold.json. See VFE-M10-INTERVAL-216.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-377
+STATUS: Draft
+TITLE: Class key projection and index identity
+STATEMENT: >>>
+Project keys once per element and retain the original handle or position for the first representative of each distinct key, including self assignment. Trace cpp_codegen.cpp to csharp_objectkey.sv and verification/m10/csharp-object-key.json. See VFE-M10-INTERVAL-217.
+<<<

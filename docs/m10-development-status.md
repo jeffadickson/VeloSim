@@ -1994,3 +1994,7 @@ December 17 UTC. VeloSim 2fe9bfec738eb79a3e20960bb0e22d3e0afda56a and C# fronten
 ## QUAL-376 | Full text projection keys and integral iterator selections
 
 C# pin493 exercised 5/6 focused drivers and full-length projections in textfold. Continue class keys and packed records for t_queue_method. Build441 full packed passed. T and build443 remain on pin492.
+
+## QUAL-377 | Class key projection and index identity
+
+Five accepted of six focused simulations, no inventory credit. t_queue_method now reaches the two remaining record predicates.

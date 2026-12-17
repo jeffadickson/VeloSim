@@ -1845,3 +1845,7 @@ Use context to distinguish string literals from packed bit strings. Compare inte
 ## QUAL-376 | Full text projection keys and integral iterator selections
 
 Compare complete projected text keys while retaining source values. A numeric reduction receives the original string and masks the projected result at its computed width. Source review used V3Width.cpp array clauses, Surelog CompileExpression.cpp built-in methods and Slang source/ast/builtins/ArrayMethods.cpp ArrayUniqueMethod and ArrayReductionMethod at the QUAL-373 revisions.
+
+## QUAL-377 | Class key projection and index identity
+
+Resolve a HierPath with independent receiver and member identity. Bind the path prefix to the iterator, snapshot the source and append original handles or indices on first key insertion.

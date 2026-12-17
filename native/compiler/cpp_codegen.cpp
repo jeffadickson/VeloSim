@@ -3665,6 +3665,12 @@ protected:
                 }
             }
             if (x->object_type() == OT::Operation) for (Node* y : lst(x, "Operands")) bind_all(y, d + 1);
+            // A member projection's first path element owns the iterator
+            // binding. Later segments refer to fields on that receiver.
+            if (x->object_type()==OT::HierPath) {
+                const auto path=lst(x,"Path_elems");
+                if (!path.empty()) bind_all(path.front(),d+1);
+            }
             // A lowered record field is a slice whose base is the iterator
             // reference. Never follow arbitrary declaration back-references.
             if (x->object_type() == OT::PartSelect && x->get_field_bool("VpiStructMember"))
@@ -3684,6 +3690,46 @@ protected:
         key_w = sw.w;
         key_s = sw.s;
         code = gen(we, sw.w, sw.s);
+        return true;
+    }
+
+    // Capture the handle list before any callbacks, including when the
+    // destination aliases it. Distinct keys select original handles or
+    // source positions, never the projected value itself.
+    bool emit_handle_projection(Arr* dst, const std::string& target, Node* call,
+                                bool blocking, std::string& out, const std::string& indent) {
+        if (!call || call->object_type()!=OT::MethodFuncCall || !ref1(call,"With")) return false;
+        const auto method=call->name();
+        const bool index=method=="unique_index";
+        const bool unique=index || method=="unique";
+        if (!unique && method!="find") return false;
+        auto* prefix=ref1(call,"Prefix");
+        auto* src=resolve_arr_expr(prefix);
+        if (!src || !src->elem_cls) return false;
+        const bool domain=index ? !dst->elem_is_str && !dst->elem_cls && !dst->elem_is_real && dst->ew==32
+                                : dst->elem_cls==src->elem_cls;
+        std::string key;
+        uint32_t width=0;
+        bool sign=false, indexed=false;
+        if (!blocking || !domain || src->akind==3 || !src->axes.empty() || !src->fixed_axes.empty() ||
+            !dst->axes.empty() || dst->bounded_queue || (dst->akind!=1 && dst->akind!=2) ||
+            !lst(call,"Tf_call_args").empty() || !with_iter_expr(call,key,width,sign,&indexed) ||
+            indexed || !width || width>64 || (!unique && width!=1)) {
+            unsupported(call,"expected matching handle or int index sequence and scalar projection");
+            return true;
+        }
+        if (cur_rw_) {
+            cur_rw_->reads.insert(src->id);
+            cur_rw_->writes.insert(dst->id);
+        }
+        out+=indent+"{ const auto _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+target+")> _matches; ";
+        if (unique) out+="std::set<uint64_t> _seen; ";
+        if (index) out+="uint32_t _pos=0; ";
+        out+="for (const auto& _wi : _source) { ";
+        const auto predicate=unique ? "_seen.insert(static_cast<uint64_t>("+key+")).second" : key;
+        out+="if ("+predicate+") _matches.push_back("+std::string(index ? "_pos" : "_wi")+"); ";
+        if (index) out+="++_pos; ";
+        out+="} "+target+"=std::move(_matches); }\n";
         return true;
     }
 
@@ -7247,29 +7293,7 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
-                // Retain handles, including across an assignment back into
-                // the source. User callbacks execute once per visited object.
-                if (rhs && rhs->object_type()==OT::MethodFuncCall && rhs->name()=="find" &&
-                    ref1(rhs,"With") && la->elem_cls) {
-                    auto* prefix=ref1(rhs,"Prefix");
-                    auto* src=resolve_arr_expr(prefix);
-                    std::string predicate;
-                    uint32_t width=0;
-                    bool sign=false, indexed=false;
-                    if (!blocking || !src || src->elem_cls!=la->elem_cls || src->akind==3 ||
-                        !src->axes.empty() || !src->fixed_axes.empty() || la->bounded_queue ||
-                        (la->akind!=1 && la->akind!=2) || !lst(rhs,"Tf_call_args").empty() ||
-                        !with_iter_expr(rhs,predicate,width,sign,&indexed) || width!=1 || indexed) {
-                        unsupported(rhs,"expected same-class unbounded sequence and scalar handle predicate");
-                    } else {
-                        if (cur_rw_) {
-                            cur_rw_->reads.insert(src->id);
-                            cur_rw_->writes.insert(la->id);
-                        }
-                        o+=I+"{ const auto _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+ac+")> _matches; ";
-                        o+="for (const auto& _wi : _source) if ("+predicate+") _matches.push_back(_wi); ";
-                        o+=ac+"=std::move(_matches); }\n";
-                    }
+                if (emit_handle_projection(la,ac,rhs,blocking,o,I)) {
                     cur_scope_=save;
                     return;
                 }

@@ -1450,3 +1450,7 @@ Two-state plain sequences with integral elements up to 32 bits and subjects up t
 ## QUAL-376 | Full text projection keys and integral iterator selections
 
 No arbitrary string operations in projections. Literal text sets limited to 32 members, static bit offsets only for implicit ranges. No four-state evidence.
+
+## QUAL-377 | Class key projection and index identity
+
+Only integral class fields in supported projections. Two t_queue_class sites not observed. No four-state measurement.

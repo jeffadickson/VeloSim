@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-377 | Class key projection and index identity
+
+Frontend e466837925603530b3f2fa8ef7d6276561ea4b0d and VeloSim commit introducing verification/m10/csharp-object-key.json. Five accepted of six focused simulations, no inventory credit. t_queue_method now reaches the two remaining record predicates. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-376 | Full text projection keys and integral iterator selections
 
 Frontend b1ae118bf5357a5fe565175126d038a927370c5e and VeloSim commit introducing verification/m10/csharp-text-fold.json. C# pin493 exercised 5/6 focused drivers and full-length projections in textfold. Continue class keys and packed records for t_queue_method. Build441 full packed passed. T and build443 remain on pin492. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

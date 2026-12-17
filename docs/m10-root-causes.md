@@ -2034,3 +2034,7 @@ First reported stages for 1142 failures include 639 unsupported, 250 generation,
 ## QUAL-376 | Full text projection keys and integral iterator selections
 
 Converting string iterators to numeric operands loses bytes beyond 64 bits. Preserve the value while computing text keys. t_queue_method still rejects 5 class or packed record expressions.
+
+## QUAL-377 | Class key projection and index identity
+
+Class fields need both a call-local receiver and a class-owned declaration. A projected value must not replace a handle or source index.
