@@ -1366,3 +1366,7 @@ This member traversal covers fixed record selectors with simple indices. Side-ef
 ## QUAL-351 | Whole-loop breaks and string bounds
 
 This change does not unroll loops. Source inspection in the upstream driver still detects live indices. No four-state claim.
+
+## QUAL-352 | Constant function fixed foreach
+
+Nonlocal array shape queries are a Verilator extension. The VFE_CONST_FOREACH fallback guard covers direct module body parameter calls with top-level foreach. Indirect and compound expressions still require review.

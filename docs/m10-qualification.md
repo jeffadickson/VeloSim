@@ -4590,3 +4590,7 @@ Pin467, build422, two-state. Follow QUAL-270 and QUAL-349 with memberaxis;mixedf
 ## QUAL-351 | Whole-loop breaks and string bounds
 
 Pin468, build422, two-state. QUAL-270 and QUAL-349 with foreachflow;memberaxis;mixedforeach;grid;badgrid;columns;liverows;tuples;tuplemap;wordkey (10 passed). Pin467 failed escape at 25. Slang 12.2.0 accepted csharp_foreachflow.sv. Verilator 5.050 and sanitized C# printed FOREACH_FLOW_OK. LLVM 19 Vt.h lines/branches 67.53/52.27 percent. See VFE-M10-INTERVAL-191 for managed coverage. CTest 426 on pin466 passed 1/1 including 272 registered probes in 1439.30 s at 10:35:58 UTC. Rechecked inputs, CLI and launcher manifests, empty stderr. Log SHA256 aa705fc8a602f556e3786cbf429c31cb35a7edde7f5d239c14e195948d07cde3.
+
+## QUAL-352 | Constant function fixed foreach
+
+Pin469, build422, two-state. QUAL-270 and QUAL-349 with constaxes;foreachflow;memberaxis;mixedforeach;grid;badgrid;columns;liverows;tuples;tuplemap;wordkey;arrayfold (12 passed). Pin468 silently emitted two zero parameters. Verilator 5.050 and ASan/UBSan C# printed FOREACH_CONST_OK after checking 3231 and 9. Slang 12.2.0 rejected the nonlocal shape reference at line 8 and accepted the variant moving the declaration at line 3 inside fold. LLVM 19 Vt.h line/branch 45.12/27.27 percent. See VFE-M10-INTERVAL-192. Verilator 5.050 compiled t_foreach_const with two Info messages for 7 and 8 and simulated through finish. Slang rejected it with 15 errors.

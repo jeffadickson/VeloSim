@@ -1930,3 +1930,7 @@ Record field width loses the declaration sequence. Preserve each packed dimensio
 ## QUAL-351 | Whole-loop breaks and string bounds
 
 Each generated loop previously consumed break locally. A scalar string traversed its storage width. Both paths now simulate correctly. t_foreach requires compile-time unrolling and constant propagation through calls, verified by inspecting the actual split startup fragment. Both unexecuted sites belong to t_constraint_assoc_arr_basic.
+
+## QUAL-352 | Constant function fixed foreach
+
+Constant interpreter previously aborted every foreach, then the module parameter fallback silently used zero. PAR6 requires elaboration-time display, PAR11 needs assignment patterns across nested records, PAR16 iterates an empty string. t_const_string_func and t_foreach_noivar also failed on O.

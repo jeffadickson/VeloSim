@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-352 | Constant function fixed foreach
+
+Frontend f8a5c83027521a2d75bf9adecefd701c7ac3fc1b and VeloSim commit introducing verification/m10/csharp-const-axes.json. cs469constaxes 5/8 simulated, all 142 identified sites observed. No new credit. Three direct parameters in t_foreach_const are now diagnosed instead of receiving zero. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-351 | Whole-loop breaks and string bounds
 
 Frontend ee4b93f6b5f6bb654a9cfafeee69e67648717e76 and VeloSim commit introducing verification/m10/csharp-foreach-flow.json. cs468foreachflow 13/18 simulated, 221/223 identified sites observed. t_foreach now prints All Finished but fails its generated-source contract. No additional pass counted. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

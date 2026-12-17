@@ -1878,3 +1878,7 @@ cs467memberaxis simulated 3/6 with 31/31 identified sites observed. t_foreach ad
 ## QUAL-351 | Whole-loop breaks and string bounds
 
 cs468foreachflow 13/18 simulated, 221/223 identified sites observed. t_foreach now prints All Finished but fails its generated-source contract. No additional pass counted.
+
+## QUAL-352 | Constant function fixed foreach
+
+cs469constaxes 5/8 simulated, all 142 identified sites observed. No new credit. Three direct parameters in t_foreach_const are now diagnosed instead of receiving zero.

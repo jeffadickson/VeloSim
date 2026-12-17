@@ -1761,3 +1761,7 @@ Store axes by TypespecMember identity while emitting the record. Walk the select
 ## QUAL-351 | Whole-loop breaks and string bounds
 
 Map each active multi-axis foreach to its innermost loop while lowering the body. Allocate the escape flag only if a break targets that loop. Initialize on entry and check after each child before any increment. Explicit nested loops own their jumps.
+
+## QUAL-352 | Constant function fixed foreach
+
+Constant iteration shares the statement budget, visits named dimensions only, restores shadowed indices on every exit and propagates break through the entire foreach. The rank bound is 64. Only declaration bounds are read from runtime module storage.
