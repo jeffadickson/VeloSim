@@ -3709,3 +3709,11 @@ TITLE: Frozen C# inventory P
 STATEMENT: >>>
 Run the unchanged 2238 original Verilator v5.050 simulator and simulator_st Python drivers on frozen pin464 and build422. Verify manifests, exact ID and driver hashes, phase outcomes and ledger completeness against O. Report changes in all 165 rand or constraint statuses and all 117 historical failures. Record skips, lost acceptances, non-executed outcomes and infrastructure interruptions separately. Do not mix later focused results or retries into P.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-348
+STATUS: Draft
+TITLE: Mixed declaration axes in procedural foreach
+STATEMENT: >>>
+Run csharp_mixedforeach through the C# two-state consumer and check counts, order, empty and sparse lists, and a partial packed prefix. Retain existing associative and dynamic traversal probes. See VFE-M10-INTERVAL-188.
+<<<

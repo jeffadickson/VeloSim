@@ -1354,3 +1354,7 @@ Named base arguments, argument holes and defaulted extends clauses remain unsupp
 ## QUAL-346 | External constructor defaults and real type arguments
 
 External constructor defaults in this path are integer or string literals. No general constant-expression equivalence, binary32 support or real arithmetic qualification inferred.
+
+## QUAL-348 | Mixed declaration axes in procedural foreach
+
+Mixed-axis support tested on fixed identifiers. Nested record members, constant-function execution, multi-axis break and strings still need separate evidence. CTest 425 does not include badtypednew. Do not credit the focused check to that snapshot.

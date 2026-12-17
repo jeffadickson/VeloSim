@@ -1918,3 +1918,7 @@ The class type argument resolver lacked real. The external signature checker rej
 ## QUAL-341 | Frozen C# inventory O
 
 O had 639 unsupported, 256 generate, 156 simulation, 71 elaboration, 28 expectation or driver, 12 driver and two native failures. These are first failure categories. The unresolved semantic and infrastructure totals require individual evidence. See the immutable TSV for all rows.
+
+## QUAL-348 | Mixed declaration axes in procedural foreach
+
+Two drivers passed the prior rank rejection. t_foreach reaches an unresolved size call on a packed record field. t_foreach_const returns zero for a nonzero checksum. Three other foreach drivers remain blocked before simulation.

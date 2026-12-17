@@ -1749,3 +1749,7 @@ Preserve the selected constructor as a method function call with a class-linked 
 ## QUAL-346 | External constructor defaults and real type arguments
 
 The prototype owns constructor input defaults. Verify repeated literals before resolving the declaration in the concrete scope. Keep real distinct from all integral specialization keys.
+
+## QUAL-348 | Mixed declaration axes in procedural foreach
+
+Bind sparse procedural iterator lists against the full declared shape before filtering omissions. Preserve zero-iteration bodies under a false condition for downstream validation.

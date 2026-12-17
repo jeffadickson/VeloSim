@@ -1862,3 +1862,7 @@ Pin464 accepted 23/23 focused simulations including t_class_new_noparen. Freeze 
 ## QUAL-341 | Frozen C# inventory O
 
 VeloSim 3f34e0bbbf06bd0aa92c0015dae99749c80d0e28, frontend 0324c68081dad576d1737b5ac0c1e73e19c17273, upstream 848d926ebd4addacacd294dc84e35d9d4ae8078c. Pin456 and build422 two-state. The first run from 09:05:15 to 09:58:25 UTC on December 17 returned exit 10. All 2238 original IDs and hashes matched N. 1073 framework acceptances including 1026 simulated, 1164 failed and one skipped. Nine new simulations, no lost acceptances. The compile-only t_initarray_nonarray recovered. No retries. See verification/m10/csharp-inventory-o.json and the per-driver TSV. Later focused passes are separate.
+
+## QUAL-348 | Mixed declaration axes in procedural foreach
+
+Pin466 passed mixedforeach with omitted and mixed packed/unpacked axes. 13/18 original simulations accepted. Next inspect member dimensions in t_foreach:118 and t_foreach_nested:13. Verify the separate constant evaluator in t_foreach_const:185.
