@@ -1,5 +1,15 @@
 # Continue M10
 
+## QUAL-299 | C# only, 2026-12-17 UTC
+
+Frontend 4fff2fa190cbc8d03d37a27646b7c651fa5c4761 and the VeloSim commit introducing verification/m10/csharp-class-config.json. C++ and Rust parity tracked on frontend issue 58, including INTERVAL-133 through 139. No changes to either of those frontends. Keep two-state evidence separate from four-state.
+
+Inventory I started 02:19:34 UTC PID 1567922, Ubuntu-24.04 /tmp/m10dev1212/cs2238i398, frozen QUAL-292 C# d883b7a050780e684127013a41db65b9ff007e1a and VeloSim 4271dc37b7f0ec0aae860f5c740ed2bc635e98c6 (build398 reader e0159e10). Inspect campaign.log, exit, summary.json, drivers.jsonl, baseline.json, complete.utc and reconcile.log plus Windows pinned398/gate.stderr. From its checked test_regress path verify `sha256sum -c --quiet ../inputs.sha256 && python3 -B velosim_compare.py ../../cs2238h392 ../../cs2238i398` after completion. Reconcile as for H. The QUAL-292 build399 full packed CTest passed 1/1 in 1608.67s with three clean manifests. H is the last completed two-state inventory, 906/2238 accepted including 861 simulated. 110/117 recovered on the original randomization cohort, 106 simulated. Do not sum focused gains into inventory results.
+
+Independent compiler_csharp_packed CTest build400 started 03:09:50 UTC, PID 1677455, frozen pin409 CLI and build398 reader. Check ct400.log, ct400.exit, ct400.done and pinned409/ct400.err. In that build directory verify ct400.sha256, cli.sha256, inputs.sha256. Use fresh pinned410, scope264/state483 and build401 onward. On the verified I result, resolve losses before launching inventory J. Keep the original 2,238 IDs and verify all input hashes. Read the QUAL-293 to 299 JSONs and compare corresponding I results first.
+
+Investigate scoped static calls next. t_class_param_typedef5 reaches generation after the width parameter fix but the call loses its class receiver and becomes ::func. Trace ClassNameSyntax, actual substitution and method binding in Classes.cs and Expressions.cs. Also inspect the new narrower type argument path for unsupported shapes. t_mod_param_class_typedef7 now emits a seven-bit comparison but the parent finish and child guard are ready at time 1. Strict host exit 5 is correct for a preempted check. Preserve tools/M10Qualification/upstream_host.cpp and test both process orders independently. Do not retune the seed or suppress negatives in the seven open QUAL-239 contracts.
+
 ## QUAL-299 | Keep full packed record values in class specialization identity
 
 Frontend 4fff2fa190cbc8d03d37a27646b7c651fa5c4761 and VeloSim commit introducing verification/m10/csharp-class-config.json. 23/36 accepted with simulation. All 13 earlier associative successes retained, seven historical randomization contracts open. Class record width fixed, same-time finish still blocks t_mod_param_class_typedef7. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
@@ -22,7 +32,7 @@ Frontend cded4f0bdfe2543903125583905a318399e1e66c and VeloSim commit introducing
 
 ## QUAL-294 | Specialized interface widths through nested receivers
 
-Frontend undefined and VeloSim commit introducing verification/m10/csharp-interface-bits.json. 27/29 original interface drivers accepted with simulation, 72/72 recognized guards reached. Frozen QUAL-292 CTest passed in 1608.67 s. Inventory I still uses QUAL-292. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+Frontend d5828a17b2d48f0f737cea889775631b1ccd6fc8 and VeloSim commit introducing verification/m10/csharp-interface-bits.json. 27/29 original interface drivers accepted with simulation, 72/72 recognized guards reached. Frozen QUAL-292 CTest passed in 1608.67 s. Inventory I still uses QUAL-292. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
 
 ## QUAL-293 | Constant declaration defaults in unpacked records
 

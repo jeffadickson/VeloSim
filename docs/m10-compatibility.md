@@ -159,3 +159,19 @@ AN used 01d170d with 7e152d3. AO used a53ae81 with fc53a36.
 The separate default build used afd0040 with 3ec77bb. Real element
 verification used 8bfb6ce with 3ec77bb. Only the first two pairs have
 full 2,238-driver results.
+
+## C# two-state qualification, 2026-12-17 UTC
+
+All pairs below use v5.050 at 848d926ebd4addacacd294dc84e35d9d4ae8078c. Linux build398 reader SHA-256 e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53, Windows .NET 11.0.101 Release CLI, clang++-19 -O3 -fvectorize -fslp-vectorize, three workers. No retries or four-state runs.
+
+| QUAL | VeloSim | C# frontend | Accepted / selected | Evidence under verification/m10 |
+| --- | --- | --- | --- | --- |
+| 293 | 38ca593 | aa3e0fed60 | 11/12 | csharp-record-defaults.json |
+| 294 | bc82b80 | d5828a17b2 | 27/29 | csharp-interface-bits.json |
+| 295 | 9afccc7 | cded4f0bdf | 16/18 | csharp-record-keys.json |
+| 296 | d652d4e | 7185a6515a | 21/24 | csharp-array-placement.json |
+| 297 | bfc1af1 | 471e0436eb | 8/16 | csharp-class-schema.json |
+| 298 | c1d3f81 | 3bd904124f | 10/16 | csharp-class-actuals.json |
+| 299 | 20f3816 | 4fff2fa190 | 23/36 | csharp-class-config.json |
+
+Latest pair 20f3816e2b8bc5aedcfb7d78f1fe9c4d994735c0 with 4fff2fa190cbc8d03d37a27646b7c651fa5c4761. The final JSON includes a join of the seven groups against H. Overlapping selections and changed revisions preclude adding these counts to any full inventory.
