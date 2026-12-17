@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-332 | Abstract class methods with specialized signatures
+
+Frontend 3e930036a7b2b3a6876a809a32b273a96f7adb8d and VeloSim commit introducing verification/m10/csharp-pure-class-methods.json. Pin448 and build420. 17/18 original simulation acceptances in cs448pureproto. t_class_vparam and t_class_virtual_pure recovered. No credit added to M. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-325 | Full C# inventory M after the class forwarding changes
 
 Pin439, VeloSim a51e686cd28be8c21077596d85dd3ac357e0652c, frontend 9b8c520ca2c5fe59edb747dd4d106cc0a81efcde, upstream 848d926ebd4addacacd294dc84e35d9d4ae8078c. December 17, 2026 from 07:01:47 to 07:57:16 UTC. Three two-state workers. Windows .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize. See verification/m10/csharp-inventory-m.json and .tsv. The framework accepted 1043/2238 including 997 simulations. 46 accepted without simulation, 1194 failed and one skipped. Eleven more simulations than L and no lost acceptances. No retries. All 117 original failure identities matched, 110 recovered, 106 simulated. Keep the seven open. Focused results after QUAL-325 are outside M.

@@ -1693,3 +1693,7 @@ Conditional publication covers applied classes too. The factory retains all decl
 ## QUAL-331 | Qualified class specialization with caller arguments
 
 Use a pre-resolved declaration for package-qualified vectors, keeping the same type and value conversion, interning and recursion controls used for ordinary applications.
+
+## QUAL-332 | Abstract class methods with specialized signatures
+
+The versioned vfe.pure_method.1 class attribute names a pure method. Preserve the specialized IO signature. Traverse the existing deduplicated base and interface graph to validate concrete implementations. Emit the prototype with = 0 rather than an executable default.

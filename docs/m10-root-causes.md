@@ -1854,3 +1854,7 @@ Qualified classes previously entered a single value parameter path. The shared c
 ## Inventory M
 
 Of 1194 failures, 639 were unsupported, 104 elaboration, 251 generation, two native compilation, 158 simulation, 12 driver and 28 expectation or driver failures. Five failures changed phase. t_class_class and t_class_param_typedef8 now stopped during elaboration. t_class_nested_link, t_mailbox_struct_param and t_virtual_interface_method reached generation. QUAL-331 subsequently recovered t_class_param_typedef8 in isolation. Use csharp-inventory-m.tsv for every first signal and prior kind.
+
+## QUAL-332 | Abstract class methods with specialized signatures
+
+Pure virtual signatures were only represented on interface classes. A missing body by itself cannot distinguish an empty implementation from a pure declaration. t_class_virtual is a separate scoped nested base problem.

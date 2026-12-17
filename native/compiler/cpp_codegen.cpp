@@ -124,6 +124,7 @@ struct Fn {
     bool rsgn = false;
     bool is_task = false;
     bool is_virtual = false;
+    bool pure_method = false; // explicit abstract method marker on a C# class
     bool is_static = false;
     bool is_ctor = false;
     Cls* owner_cls = nullptr;
@@ -885,7 +886,10 @@ protected:
                 Cls* next = pending.back();
                 pending.pop_back();
                 if (!seen.insert(next).second) continue;
-                if (next != c.get() && next->is_interface) c->contracts.push_back(next);
+                // Use the existing visited set for abstract base chains too.
+                // Only interfaces affect assignability outside the base chain.
+                if (next != c.get() && (next->is_interface || next->node->get_field_bool("VpiVirtual")))
+                    c->contracts.push_back(next);
                 if (next->base) pending.push_back(next->base);
                 for (auto* parent : next->interfaces) pending.push_back(parent);
             }
@@ -945,6 +949,13 @@ protected:
                 cp->fields.push_back(s);
                 cp->field_map[vn] = s;
             }
+            // An empty method body is legal. Only an explicit declaration
+            // marker can turn it into a pure virtual obligation.
+            std::unordered_set<std::string> prototypes;
+            for (Node* tag : lst(cp->node, "Attributes")) {
+                if (tag->name() == "vfe.pure_method.1")
+                    prototypes.insert(tag->get_field_string("VpiValue"));
+            }
             for (Node* f : lst(cp->node, "Task_funcs")) {
                 register_fn(f, cp->node, false, cp);
                 if (auto it = fn_by_node_.find(f); it != fn_by_node_.end()) {
@@ -952,6 +963,10 @@ protected:
                     fp->is_virtual = f->get_field_bool("VpiVirtual");
                     fp->is_static = !f->get_field_bool("VpiAutomatic") && (f->name() != "new");
                     fp->is_ctor = (f->name() == "new");
+                    fp->pure_method = prototypes.erase(f->name()) != 0;
+                    if (fp->pure_method && (!cp->node->get_field_bool("VpiVirtual") ||
+                        !fp->is_virtual || fp->is_static || fp->is_ctor || ref1(f, "Stmt")))
+                        unsupported(f, "invalid pure method declaration");
                     // IEEE 1800 §18.6.2: pre_randomize/post_randomize are void; the base class declares them void.
                     if (f->name() == "pre_randomize" || f->name() == "post_randomize") fp->is_task = true;
                     if (fp->is_ctor) {
@@ -979,12 +994,14 @@ protected:
                     }
                 }
             }
+            if (!prototypes.empty()) unsupported(cp->node, "pure method marker has no prototype");
         }
         // Check SV widths before lowering erases them to the same C++ type.
         for (auto& c : classes_) {
             if (c->is_interface || c->node->get_field_bool("VpiVirtual")) continue;
             for (auto* contract : c->contracts) {
                 for (auto* proto : contract->methods) {
+                    if (!contract->is_interface && !proto->pure_method) continue;
                     auto* impl = c->find_method(proto->node->name());
                     // A normal base method cannot override an unrelated C++
                     // interface introduced later without a forwarding adapter.
@@ -1004,6 +1021,12 @@ protected:
                         Sig* b = proto->params[i];
                         valid = a->w == b->w && a->sgn == b->sgn && a->vkind == b->vkind &&
                                 a->cls == b->cls && !a->parr && !b->parr;
+                        if (valid && proto->pure_method) {
+                            // Native reference passing erases both argument
+                            // names and the distinction between ref and inout.
+                            valid = a->node && b->node && a->node->name() == b->node->name() &&
+                                    a->node->get_field_int("VpiDirection") == b->node->get_field_int("VpiDirection");
+                        }
                     }
                     if (!valid)
                         unsupported(c->node, "missing or incompatible implementation of " +
@@ -8695,8 +8718,8 @@ protected:
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + f->params[i]->cpp;
         }
-        // Interface prototypes cannot execute or produce default values.
-        const bool pure = f->owner_cls && f->owner_cls->is_interface;
+        // Prototypes never execute or produce default values.
+        const bool pure = f->pure_method || (f->owner_cls && f->owner_cls->is_interface);
         if (pure) f->code = c + ") = 0;\n";
         c += ") {\n";
         if (!f->is_task && f->ret_akind) c += "    " + rtype + " f_retarr{}; " + rtype + "& _ret = f_retarr;\n";

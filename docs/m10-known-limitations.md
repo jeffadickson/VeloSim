@@ -1298,3 +1298,7 @@ The native unresolved reference diagnostic in livehelper lacks a source coordina
 ## QUAL-331 | Qualified class specialization with caller arguments
 
 The module parameter case t_mod_param_class_typedef7 still exits 5. The standalone Verilator named order disagreement also affects nested package applications.
+
+## QUAL-332 | Abstract class methods with specialized signatures
+
+Require the paired VSIM-M10-QUAL-332 reader for VFE-M10-INTERVAL-172 signatures. Old readers may generate an ordinary method body. Aggregate returns, default arguments and complete SV override type equivalence remain unqualified.
