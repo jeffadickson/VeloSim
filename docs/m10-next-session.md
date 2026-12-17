@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-300 | Bind static members to concrete class specializations
+
+Frontend 9c0adaf6f51b2567fdaa353597046e1107f44c43 and VeloSim commit introducing verification/m10/csharp-static-owner.json. 9/19 selected static class drivers accepted. Three static function cases gained versus H and all five recognized guards ran. Independent width disagreement with Verilator retained. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-299 | C# only, 2026-12-17 UTC
 
 Frontend 4fff2fa190cbc8d03d37a27646b7c651fa5c4761 and the VeloSim commit introducing verification/m10/csharp-class-config.json. C++ and Rust parity tracked on frontend issue 58, including INTERVAL-133 through 139. No changes to either of those frontends. Keep two-state evidence separate from four-state.

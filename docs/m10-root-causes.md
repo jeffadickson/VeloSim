@@ -1688,3 +1688,7 @@ Caller parameter and vector identity | two more H failures | t_param_pattern3 an
 ## QUAL-299 | Keep full packed record values in class specialization identity
 
 Record-valued class argument | one H template failure | t_mod_param_class_typedef7 | class and module parameter binding | medium | full width key plus field extraction | simulated, failed due to finish before guard. The independent classconfig probe passes.
+
+## QUAL-300 | Bind static members to concrete class specializations
+
+Lost receiver in static method invocation | three H failures | t_class_param_typedef5 | canonical class identity and return type | medium | share ClassReceiver with scoped type lookup | t_class_param_typedef3,4,5 accepted.

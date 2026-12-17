@@ -1619,3 +1619,7 @@ Two array driver gains vs H. 21/24 accepted including 20 simulations on the sele
 ## QUAL-299 | Active runs
 
 Build400 and cs2238i398 remain in progress. See m10-next-session.md for revisions and commands. QUAL-294 source revision metadata restored in the handoff and JSON. Driver results unchanged.
+
+## QUAL-300 | Bind static members to concrete class specializations
+
+9/19 selected static class drivers accepted. Three static function cases gained versus H and all five recognized guards ran. Independent width disagreement with Verilator retained.

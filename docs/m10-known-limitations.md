@@ -1178,3 +1178,7 @@ Single nonnegative integer literals and caller parameter identifiers only. The v
 ## QUAL-299 | Keep full packed record values in class specialization identity
 
 A single required packed record on a typedef-only class accepts a named constant of the declared type. Same-time finish in t_mod_param_class_typedef7 preempts the actual comparison. Guard coverage is distinct from a driver pass. No evidence of general scheduler equivalence or four-state compatibility.
+
+## QUAL-300 | Bind static members to concrete class specializations
+
+Static class calls using direct value specializations and their aliases have focused coverage. Package and nested owners, unused defaults and static default arguments require separate checks.

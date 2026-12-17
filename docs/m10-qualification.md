@@ -4186,3 +4186,11 @@ t_mod_param_class_typedef7 now reaches simulation. The generated guard compares 
 The 96-bit classconfig probe failed to elaborate on pin408. Pin409 passed CMake classconfig classactuals schema and clang++-19 ASan/UBSan, generated Vt.h 39.82/35.29% LLVM line/branch. Slang 12.2.0 AST widths 7 and 11. Verilator 5.050 --binary --timing -Wno-fatal --top t passed. .NET Release 251/251 units, 124/124 ClassConstraintTests, VFE_FUZZ_ITER=256 PCG(1,482001). Mutating the key from ToHexString to ToI64 failed ClassRecord_HighBits, seed 5OEU-qcmruW1 at width 3. Directed mutation only. Coverlet Vfe 58.44/45.69%, Classes Impl 93.34/77.01, Types 90.94/84.49. Both StrictDoc exports passed.
 
 The JSON also joins QUAL-293 through 299 to the ID and driver hash in csharp-inventory-h.tsv. Among 105 distinct focused IDs, 44 failures from H were accepted in a later focused run with simulation. Two had no recognized guards. The join spans several revisions and includes fixes predating QUAL-293. Never add this count to H or I.
+
+## QUAL-300 | Bind static members to concrete class specializations
+
+Repeat QUAL-270 with pinned410, state483, build398, cs410staticowner and verification/m10/csharp-static-owner.json. 9/19 original driver acceptances in 48s. t_class_param_typedef3 through 5 gained versus H, 5/5 recognized guards reached on these three, 43/43 across the set. t_class_static_order has no recognized guards. No new acceptance on the historical seven.
+
+Pin409 failed generation of csharp_staticowner.sv with unresolved ::pack, ::bump and ::count. Pin410 passed generated ASan+UBSan and CMake staticowner classconfig classactuals. LLVM 19 Vt.h line/branch 45.41/33.33%. Slang 12.2.0 --std 1800-2023 --top t --ast-json confirms separate logic[4:0] and logic[8:0] fields. Verilator 5.050 --binary --timing -Wno-fatal --top t stopped at line 21. A display-only variant showed 31 and 1, widths 5 and 5. Preserve 31 and 257 for the independent specializations.
+
+Release .NET 11.0.101 252/252 units and 125/125 ClassConstraintTests with VFE_FUZZ_ITER=256 and PCG(1,483001). Forcing ClassReceiver to use the default class failed StaticClass_Receiver at width 2, seed eRTkZqB1kTP1. Directed mutation only. Coverlet Vfe 58.46/45.73%, Classes Impl 93.35/77.16 and Expressions 85.06/72.83. Both StrictDoc exports passed.

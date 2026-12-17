@@ -1573,3 +1573,7 @@ Normalize integer parameter references before lookup. For a scalar logic default
 ## QUAL-299 | Keep full packed record values in class specialization identity
 
 ValueTemplate separates integer defaults from required packed record parameters. The cache includes every configuration bit. Use EmitParameter to populate specialized fields with the same width and signedness conventions as a module. Retain the strict host check for a finish that preempts another ready process.
+
+## QUAL-300 | Bind static members to concrete class specializations
+
+Resolve the selected class definition before binding a method or storage. Write the declaration edge on FuncCall, TaskCall or RefObj and use the resolved name for explicit specializations. Reject an absent member instead of falling through to a same-named free function.

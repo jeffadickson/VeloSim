@@ -3325,3 +3325,11 @@ TITLE: Keep full packed record values in class specialization identity
 STATEMENT: >>>
 Exercise 96-bit parameterized record layouts through tests/native/csharp_classconfig.sv and verification/m10/csharp-class-config.json. Recheck associative driver outcomes and the seven remaining randomization contracts separately. See VFE-M10-INTERVAL-139.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-300
+STATUS: Draft
+TITLE: Bind static members to concrete class specializations
+STATEMENT: >>>
+Check member identity, packed result width and state isolation using tests/native/csharp_staticowner.sv and verification/m10/csharp-static-owner.json. See VFE-M10-INTERVAL-140.
+<<<
