@@ -1687,3 +1687,7 @@ t_class_static_default_arg and t_queue_empty_pin both passed in a 40-driver samp
 ## QUAL-312 | Group the first packed reader diagnostic
 
 The previous tool grouped 265 of J's 273 generation failures by the reader's class, call and task counts. The corrected tool accounts for all 273 IDs exactly once across 67 groups in csharp-diagnostics-j.json. These are initial diagnostics, not verified causes. The largest groups include 30 hierarchical references, 25 unresolved references, 21 nested fork frames and 15 unresolved functions. Six of the first 30 use modport expressions. Compare simple identity aliases, forwarded interfaces and nested views before attempting general expression ports.
+
+## QUAL-313 | Bind explicit scalar modport views
+
+All six expression modport drivers passed. The 17-driver group has two remaining failures at t_interface_modport_hier.v:127 with and without inlining. Inventory K predates this fix.

@@ -3429,3 +3429,11 @@ TITLE: Generation diagnostics for packed reader logs
 STATEMENT: >>>
 When grouping failed generation logs distinguish packed reader count headers from the first diagnostic. Preserve method and operator distinctions, driver IDs and the evidence ledger. Do not modify contracts or confer simulation credit.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-313
+STATUS: Draft
+TITLE: Modport aliases for scalar paths
+STATEMENT: >>>
+Exercise a forwarded parameterized view in csharp_modportalias. Run the unmodified direct, hierarchical and nested expression drivers with and without inlining and preserve outputs. See VFE-M10-INTERVAL-153.
+<<<

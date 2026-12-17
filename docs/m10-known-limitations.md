@@ -1226,3 +1226,7 @@ Formatting covered directly bound literals up to 64 bits, flattened unpacked enu
 ## QUAL-311 | Synchronous forever with a loop-local break
 
 A lexical break is necessary for the synchronous lowering, and cannot prove progress or termination. Keep the external simulation timeout. Timed generators use separate scheduling. No four-state qualification.
+
+## QUAL-313 | Bind explicit scalar modport views
+
+Explicit modport aliases support simple and nested signal paths. Computed expressions, arbitrary selected lvalues and remapping between different restricted views are unqualified. The array modport clock failures remain.

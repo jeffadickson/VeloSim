@@ -1621,3 +1621,7 @@ Preserve the literal Typespec through the packed graph. Use typed FmtArg metadat
 ## QUAL-311 | Synchronous forever with a loop-local break
 
 Reuse the loop-label stack for continue. A structural scan stops at nested loops and forks, so their breaks cannot authorize an endless outer loop. Reject delay inside this lowering with FOREVER_TIMING.
+
+## QUAL-313 | Bind explicit scalar modport views
+
+Keep the external member on the flattened formal and path components on its high connection. Specialization provides the element width, while the declared modport direction still controls write checks.
