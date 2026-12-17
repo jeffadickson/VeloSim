@@ -1697,3 +1697,7 @@ Use a pre-resolved declaration for package-qualified vectors, keeping the same t
 ## QUAL-332 | Abstract class methods with specialized signatures
 
 The versioned vfe.pure_method.1 class attribute names a pure method. Preserve the specialized IO signature. Traverse the existing deduplicated base and interface graph to validate concrete implementations. Emit the prototype with = 0 rather than an executable default.
+
+## QUAL-333 | Qualified bases in nested classes
+
+Use the declared base's member environment and the derived enclosing class's lexical bindings. Bind and intern string types without treating their nominal handle width as arithmetic width.

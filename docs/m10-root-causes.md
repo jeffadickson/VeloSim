@@ -1858,3 +1858,7 @@ Of 1194 failures, 639 were unsupported, 104 elaboration, 251 generation, two nat
 ## QUAL-332 | Abstract class methods with specialized signatures
 
 Pure virtual signatures were only represented on interface classes. A missing body by itself cannot distinguish an empty implementation from a pure declaration. t_class_virtual is a separate scoped nested base problem.
+
+## QUAL-333 | Qualified bases in nested classes
+
+A nested class declaration previously rejected every extends clause. Scoped selectors now resolve the owning class first. t_class_class_extends requires a class application rather than a qualified inner type.

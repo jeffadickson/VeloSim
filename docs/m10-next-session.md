@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-333 | Qualified bases in nested classes
+
+Frontend 38c6d6bf32b6646d763e3115a07dfbc91b0e62c6 and VeloSim commit introducing verification/m10/csharp-nested-class-bases.json. 24/25 accepted simulations in cs449nestedbase. t_class_class, t_class_virtual and t_class_extends_this now simulate with all 36 generated guard sites reached. Independent of frozen N. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-332 | Abstract class methods with specialized signatures
 
 Frontend 3e930036a7b2b3a6876a809a32b273a96f7adb8d and VeloSim commit introducing verification/m10/csharp-pure-class-methods.json. Pin448 and build420. 17/18 original simulation acceptances in cs448pureproto. t_class_vparam and t_class_virtual_pure recovered. No credit added to M. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

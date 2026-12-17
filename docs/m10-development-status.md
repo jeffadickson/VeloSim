@@ -1802,3 +1802,7 @@ Pin439, VeloSim a51e686cd28be8c21077596d85dd3ac357e0652c, frontend 9b8c520ca2c5f
 ## QUAL-332 | Abstract class methods with specialized signatures
 
 Pin448 and build420. 17/18 original simulation acceptances in cs448pureproto. t_class_vparam and t_class_virtual_pure recovered. No credit added to M.
+
+## QUAL-333 | Qualified bases in nested classes
+
+24/25 accepted simulations in cs449nestedbase. t_class_class, t_class_virtual and t_class_extends_this now simulate with all 36 generated guard sites reached. Independent of frozen N.
