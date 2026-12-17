@@ -1598,3 +1598,9 @@ Numeric keys collapsed to the last value, and unsized elements took 32 bits per 
 ## QUAL-281 | Portless array constant functions
 
 Recovered t_param_array3 after separating body ports from zero arguments and supporting comparison of two int array constants. Of the four open cs383static failures, t_param_array2 and t_param_array7 use whole parameter overrides. The latter also requires strings, structs, wide leaves and runtime indices. t_param_array8 requires hierarchical parameter access and a positional override. t_param_array5 uses a logic array typedef return at elaboration and runtime.
+
+## QUAL-281 follow-up | Open instance binding counterexample
+
+Run verification/m10/csharp-array-bind.sv as a separate diagnostic using pinned383 and build380, never as inventory credit. The sanitized model stopped at line 14. All three generated digest expressions used the default {3,5,7}. In cs383static the original t_param_array2 generated comparisons 1!=5 and 2!=6. At UhdmElaborator.Modules.cs lines 1548–1604 no array value channel accompanies string, type and scalar overrides. Inspect both declaration paths at 86 and 362. Preserve positional argument slots even when a value cannot be lowered. t_param_array8 also fails hierarchical access to sub12.VAL and sub34.VAL.
+
+Slang 12.2.0 --std 1800-2023 --top t --ast-json gave {11,13,17}, {23,29,31} and {3,5,7}. Verilator 5.050 --binary --timing -j 2 --top t stopped at line 14 too. A disposable display just after the delay showed 171311, 232931 and 30507, reversing the first source. Investigate opposite-direction assignment independently before claiming compatibility. Add same-direction controls. Keep the declared-order expectation pending review. No upstream edits.
