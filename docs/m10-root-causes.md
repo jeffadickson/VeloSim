@@ -1628,3 +1628,7 @@ The guard introduced while binding one-dimensional arrays also rejected valid ma
 ## QUAL-287 | Inherit interface port headers and resolve concatenation widths
 
 Binding discarded the second headerless interface port. Width queries fell back to a default parameter for nonconstant concatenations. Direct local constant references ran before the interface was created. The three fixes recover t_interface_typedef2, t_interface_hierparam_bits and t_interface_param_dependency.
+
+## QUAL-288 | Context-size integral masks and check delayed interface outcomes
+
+The constant folder resized an unbased fill literal as an ordinary unsigned bit. That made the input XOR mask one regardless of interface depth. Applying destination sizing recovers the nested port and nested port type families including no-inline variants.

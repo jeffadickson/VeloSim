@@ -1126,3 +1126,7 @@ No-stop t_interface_derived_type provides no value oracle. Verilator rejects the
 ## QUAL-287 | Inherit interface port headers and resolve concatenation widths
 
 Generic iface, mod and modport parameter drivers missed all five guards on replay. The direct q.N constant is a compatibility extension. t_interface_nested_port_type, nested_struct_param, param2 and parameter_access remain red at this pin.
+
+## QUAL-288 | Context-size integral masks and check delayed interface outcomes
+
+No guard counts in split no-inline outputs. The original generic parameter drivers finish at time zero before time-one checks. csharp_delayedif.sv provides a separate oracle. X and Z behavior remains outside this campaign.

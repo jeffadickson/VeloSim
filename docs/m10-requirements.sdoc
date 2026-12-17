@@ -3229,3 +3229,11 @@ TITLE: Inherit interface headers and size concatenations
 STATEMENT: >>>
 The C# simulation path shall preserve independent interface argument types, widths and dependent local constants for Verilator-compatible hierarchical references. See tests/native/csharp_inheritedif.sv and verification/m10/csharp-inherited-interfaces.json. See VFE-M10-INTERVAL-127.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-288
+STATUS: Draft
+TITLE: Preserve fill literals in explicit integral contexts
+STATEMENT: >>>
+C# simulations shall preserve mask values across nested parameterized interface connections. Delayed interface checks shall have an independent completion witness from the checking process. Trace tests/native/csharp_castmask.sv and csharp_delayedif.sv to verification/m10/csharp-cast-mask.json. See VFE-M10-INTERVAL-128.
+<<<

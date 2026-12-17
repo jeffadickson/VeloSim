@@ -1551,3 +1551,7 @@ cs390rowbind accepted 13/13. Recovered t_interface_derived_type and separately t
 ## QUAL-287 | Inherit interface port headers and resolve concatenation widths
 
 cs391ifwidth accepted 19/23 including the three new recoveries since cs389iftypes. Separate from the frozen gate. All 17 guards reached across t_interface_hierparam_bits and t_interface_param_dependency.
+
+## QUAL-288 | Context-size integral masks and check delayed interface outcomes
+
+cs392castmask accepted all 17 including four previously failing nested interface drivers. Separate delayed checks passed and rejected a wrong expected value. No four-state run.

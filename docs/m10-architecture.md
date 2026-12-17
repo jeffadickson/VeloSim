@@ -1525,3 +1525,7 @@ Reuse the constant-pattern walker with exact extents at each depth for overrides
 ## QUAL-287 | Inherit interface port headers and resolve concatenation widths
 
 Share header classification between caller binding and formal expansion. Stop inheritance at explicit directions, preserve modport restrictions and compute concatenation widths recursively without evaluating live values.
+
+## QUAL-288 | Context-size integral masks and check delayed interface outcomes
+
+Share the existing explicit-parameter coercion rule with numeric casts, typed casts and fixed-pattern leaves. Inspect the original expression before resizing so a fill literal and a sized bit remain distinct.

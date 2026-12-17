@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-288 | Context-size integral masks and check delayed interface outcomes
+
+Frontend 8a9ec669602a1bfec83ad4b8be7ec12268f5379d and VeloSim commit introducing verification/m10/csharp-cast-mask.json. cs392castmask accepted all 17 including four previously failing nested interface drivers. Separate delayed checks passed and rejected a wrong expected value. No four-state run. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-287 | Inherit interface port headers and resolve concatenation widths
 
 Frontend a951af8ad09d15a84be54e501f443e6cfe342d3a and VeloSim commit introducing verification/m10/csharp-inherited-interfaces.json. cs391ifwidth accepted 19/23 including the three new recoveries since cs389iftypes. Separate from the frozen gate. All 17 guards reached across t_interface_hierparam_bits and t_interface_param_dependency. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
