@@ -1874,3 +1874,7 @@ Pin466 passed mixedforeach with omitted and mixed packed/unpacked axes. 13/18 or
 ## QUAL-350 | Nested packed member foreach
 
 cs467memberaxis simulated 3/6 with 31/31 identified sites observed. t_foreach advances from code generation at 118 to a real stop at 142. Inventory P remains frozen on pin464.
+
+## QUAL-351 | Whole-loop breaks and string bounds
+
+cs468foreachflow 13/18 simulated, 221/223 identified sites observed. t_foreach now prints All Finished but fails its generated-source contract. No additional pass counted.

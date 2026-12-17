@@ -4586,3 +4586,7 @@ Full CTest 426 PID 2912502 started 10:11:58 UTC on pin466 Vfe.dll fb0f08bbcf2fc9
 ## QUAL-350 | Nested packed member foreach
 
 Pin467, build422, two-state. Follow QUAL-270 and QUAL-349 with memberaxis;mixedforeach;grid;badgrid;columns;liverows;tuples;tuplemap;wordkey (9 passed). Pin466 failed to resolve size at line 15. Slang 12.2.0 accepted csharp_memberaxis.sv. Verilator 5.050 and sanitized C# execution printed MEMBER_AXIS_OK, trace 210210 and sum 14. LLVM 19 Vt.h lines/branches 67.94/42.50 percent. See VFE-M10-INTERVAL-190 for managed verification. Focused cs467memberaxis results in verification/m10/csharp-member-axis.json. CTest 425 on the earlier pin464 passed 1/1 in 1424.59 s at 10:20:15 UTC with clean manifests and empty stderr, log SHA256 a233f3db57c5ee2a5cb6adb23910ba30ddc53f3aaa8b55b819eced6edc245d93. That snapshot excludes badtypednew.
+
+## QUAL-351 | Whole-loop breaks and string bounds
+
+Pin468, build422, two-state. QUAL-270 and QUAL-349 with foreachflow;memberaxis;mixedforeach;grid;badgrid;columns;liverows;tuples;tuplemap;wordkey (10 passed). Pin467 failed escape at 25. Slang 12.2.0 accepted csharp_foreachflow.sv. Verilator 5.050 and sanitized C# printed FOREACH_FLOW_OK. LLVM 19 Vt.h lines/branches 67.53/52.27 percent. See VFE-M10-INTERVAL-191 for managed coverage. CTest 426 on pin466 passed 1/1 including 272 registered probes in 1439.30 s at 10:35:58 UTC. Rechecked inputs, CLI and launcher manifests, empty stderr. Log SHA256 aa705fc8a602f556e3786cbf429c31cb35a7edde7f5d239c14e195948d07cde3.

@@ -3733,3 +3733,11 @@ TITLE: Declared axes of nested packed members
 STATEMENT: >>>
 The two-state C# path shall visit nested packed lanes in declared order and select the corresponding values, independently checked by csharp_memberaxis.sv. See VFE-M10-INTERVAL-190.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-351
+STATUS: Draft
+TITLE: Whole-loop foreach break and string iteration
+STATEMENT: >>>
+C# packed simulation shall reproduce nested repeat, break and continue across multiple entries into a three-axis foreach, copy string bytes and skip the empty string. Verify with csharp_foreachflow.sv. See VFE-M10-INTERVAL-191.
+<<<

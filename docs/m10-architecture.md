@@ -1757,3 +1757,7 @@ Bind sparse procedural iterator lists against the full declared shape before fil
 ## QUAL-350 | Nested packed member foreach
 
 Store axes by TypespecMember identity while emitting the record. Walk the selected declaration and consume simple fixed indices before mapping remaining positions to loop variables. No header or graph format change.
+
+## QUAL-351 | Whole-loop breaks and string bounds
+
+Map each active multi-axis foreach to its innermost loop while lowering the body. Allocate the escape flag only if a break targets that loop. Initialize on entry and check after each child before any increment. Explicit nested loops own their jumps.

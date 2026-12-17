@@ -1926,3 +1926,7 @@ Two drivers passed the prior rank rejection. t_foreach reaches an unresolved siz
 ## QUAL-350 | Nested packed member foreach
 
 Record field width loses the declaration sequence. Preserve each packed dimension so a three-lane field is traversed three times instead of six. t_foreach now visits three outer positions despite break. t_foreach_const stops at 185 and t_foreach_nested still has unresolved size.
+
+## QUAL-351 | Whole-loop breaks and string bounds
+
+Each generated loop previously consumed break locally. A scalar string traversed its storage width. Both paths now simulate correctly. t_foreach requires compile-time unrolling and constant propagation through calls, verified by inspecting the actual split startup fragment. Both unexecuted sites belong to t_constraint_assoc_arr_basic.

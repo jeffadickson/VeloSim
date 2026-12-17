@@ -2,6 +2,7 @@
 # Use cmake -P on this file alone to validate registration and selection.
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
+  foreachflow
   memberaxis
   filtered caller graph alignment tuple scoped associative
   widemap entries iterator handles state corrupt sets

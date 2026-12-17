@@ -1362,3 +1362,7 @@ Mixed-axis support tested on fixed identifiers. Nested record members, constant-
 ## QUAL-350 | Nested packed member foreach
 
 This member traversal covers fixed record selectors with simple indices. Side-effecting selectors, class receiver arrays and constant functions require separate checks.
+
+## QUAL-351 | Whole-loop breaks and string bounds
+
+This change does not unroll loops. Source inspection in the upstream driver still detects live indices. No four-state claim.

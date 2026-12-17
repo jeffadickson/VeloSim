@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-351 | Whole-loop breaks and string bounds
+
+Frontend ee4b93f6b5f6bb654a9cfafeee69e67648717e76 and VeloSim commit introducing verification/m10/csharp-foreach-flow.json. cs468foreachflow 13/18 simulated, 221/223 identified sites observed. t_foreach now prints All Finished but fails its generated-source contract. No additional pass counted. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-350 | Nested packed member foreach
 
 Frontend 69c0103c86a13fcbb62295cf9913556f988d3e5c and VeloSim commit introducing verification/m10/csharp-member-axis.json. cs467memberaxis simulated 3/6 with 31/31 identified sites observed. t_foreach advances from code generation at 118 to a real stop at 142. Inventory P remains frozen on pin464. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
