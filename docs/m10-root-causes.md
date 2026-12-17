@@ -1838,3 +1838,7 @@ Ten of the original 37 still issue VFE_UNSUPPORTED_CLASS_TEMPLATE. Two others st
 ## QUAL-328 | Mixed and multiple integral class parameters
 
 Class template cohort now has eight elaboration and four generation failures. t_class_typedef now reaches class members and t_class_vparam reaches a pure virtual prototype. Investigate nominal typedef defaults and abstract method contracts next.
+
+## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
+
+Previously the compilation unit dropped non-class unpacked dimensions and packages used a second partial shape decoder. Both now share ResolveAlias. Next distinguish helper specializations created by defaults from reachable bodies, then resolve qualified package applications.

@@ -1286,3 +1286,7 @@ t_class_param_extends3 instantiates a callback but does not invoke add. Do not i
 ## QUAL-328 | Mixed and multiple integral class parameters
 
 String, real and arbitrary aggregate class arguments remain outside this binder. Verilator 5.050 distinguishes some equivalent named vs positional specializations in csharp_mixed.sv. This standalone disagreement is separate from the original gate.
+
+## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
+
+Failure to equate Store#() and Store#(bit [7:0]) on standalone Verilator is a reference disagreement. The directed alias check is a separate contract. No four-state claim.

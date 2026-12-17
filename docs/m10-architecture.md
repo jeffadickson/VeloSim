@@ -1681,3 +1681,7 @@ Resolve unqualified bases in the new class's formal bindings before the lexical 
 ## QUAL-328 | Mixed and multiple integral class parameters
 
 Convert each value actual once at its declared width. Resolve defaults using the preceding type and converted value environment. Use the same ordered record to intern the class and emit packed parameters. The existing mask bound applies to direct [W-1:0] field and method dimensions.
+
+## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
+
+Resolve the element and index types together before import. Use the same canonical integral descriptor for explicit class types and declaration-site aliases. Preserve nominal class and enum identity.

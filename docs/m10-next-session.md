@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
+
+Frontend 20b82234a8c8d12f7536bed06e7d7d252dec36f5 and VeloSim commit introducing verification/m10/csharp-key-alias-scope.json. Pin445, reader build415. 24/27 original simulations accepted in cs445mapalias, including all 14 selected associative drivers. Two directed typed array probes passed. Inventory M remains separate. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-328 | Mixed and multiple integral class parameters
 
 Frontend 2c252692540e6bdd17b570111d73da5a7affd70b and VeloSim commit introducing verification/m10/csharp-mixed-class-ports.json. 25/37 simulations accepted on cs443mixed, up from 21/37. Seven historical cases remain open on inventory L. Inventory M is independent. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

@@ -1782,3 +1782,7 @@ Two additional focused class successes outside inventory M. Full packed CTest fo
 ## QUAL-328 | Mixed and multiple integral class parameters
 
 25/37 simulations accepted on cs443mixed, up from 21/37. Seven historical cases remain open on inventory L. Inventory M is independent.
+
+## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
+
+Pin445, reader build415. 24/27 original simulations accepted in cs445mapalias, including all 14 selected associative drivers. Two directed typed array probes passed. Inventory M remains separate.
