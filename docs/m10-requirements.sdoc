@@ -3365,3 +3365,11 @@ TITLE: Vector class actuals as typed associative keys
 STATEMENT: >>>
 The C# packed two-state path shall keep distinct associative entries whose indices differ above bit 63 for both 65-bit logic and 79-bit bit type actuals. Check membership, count and values after every successful solve. See VFE-M10-INTERVAL-144.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-305
+STATUS: Draft
+TITLE: Nominal enum specialization and inherited labels
+STATEMENT: >>>
+Two-state C# models shall distinguish static maps indexed by distinct same-layout enum types. Parameter-dependent and inherited class labels shall retain their values for simple dot and scoped references. See VFE-M10-INTERVAL-145.
+<<<

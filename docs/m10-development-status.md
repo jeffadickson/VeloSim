@@ -1643,3 +1643,7 @@ Build400 and cs2238i398 remain in progress. See m10-next-session.md for revision
 ## QUAL-304 | Typed associative keys supplied as class type parameters
 
 Pin 414 accepted 35/52 focused drivers including 34 simulations. Typed associative subgroup 13/13 with two unreached guards. The other seven QUAL-239 contracts remain open.
+
+## QUAL-305 | Enum class identity, static map storage and inherited constants
+
+Pin 416 accepted 38/56 including 37 simulations. The seven historical contracts stayed open. Three new class and enum simulations passed.

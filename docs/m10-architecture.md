@@ -1593,3 +1593,7 @@ Defer required class bodies. Resolve the base after binding formal types and fol
 ## QUAL-304 | Typed associative keys supplied as class type parameters
 
 Use the caller source manager for override dimensions. Keep state domain, signedness, explicit ranges and direction in the specialization key. Reuse ConstBits.ResizeWithExt for typed literal indices of int-valued maps.
+
+## QUAL-305 | Enum class identity, static map storage and inherited constants
+
+Use the enum typespec object ID within a single elaboration. Walk Extends for class enum labels and stop at a hiding declaration. Fold simple receivers only.

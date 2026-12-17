@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-305 | Enum class identity, static map storage and inherited constants
+
+Frontend 0f1c147c7ff5370f69492cb0290b4205378d82ad and VeloSim commit introducing verification/m10/csharp-enum-actuals.json. Pin 416 accepted 38/56 including 37 simulations. The seven historical contracts stayed open. Three new class and enum simulations passed. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-304 | Typed associative keys supplied as class type parameters
 
 Frontend 219c57d8919ccee4a240e8a146e2461059fa232f and VeloSim commit introducing verification/m10/csharp-class-key-types.json. Pin 414 accepted 35/52 focused drivers including 34 simulations. Typed associative subgroup 13/13 with two unreached guards. The other seven QUAL-239 contracts remain open. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

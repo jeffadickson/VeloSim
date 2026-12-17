@@ -1198,3 +1198,7 @@ No general multiple type parameter inference. The directed 64-level recursion gu
 ## QUAL-304 | Typed associative keys supplied as class type parameters
 
 Key conversion here concerns single-axis literal keys of int-valued maps. A pattern or constraint expression does not imply variable-width runtime axis support. No X/Z qualification in this two-state run.
+
+## QUAL-305 | Enum class identity, static map storage and inherited constants
+
+A graph-local ordinal is not an identity across builds. t_class_enum now reports a numeric handle instead of member formatting for %p. No four-state or dynamic receiver qualification.

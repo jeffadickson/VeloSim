@@ -1714,3 +1714,7 @@ Missing type defaults previously rejected two static forwarding examples during 
 ## QUAL-304 | Typed associative keys supplied as class type parameters
 
 Class actual domain previously depended on the default. Explicit scalar, vector and forwarded handle layouts now determine identity. Exact-width constraints on sized key literals incorrectly rejected widening. Two class drivers recovered.
+
+## QUAL-305 | Enum class identity, static map storage and inherited constants
+
+An enum is identified by its declaration. Replacing that identity with width merged two maps in the mutation run. Inherited constants also require both member-access and scoped-name syntax to look up the concrete base.
