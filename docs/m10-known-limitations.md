@@ -1278,3 +1278,7 @@ Dynamic class %p support is bounded to integral and enum instance fields across 
 ## QUAL-326 | Bind multiple class type ports in declaration order
 
 Multiple type formals share the supported single-type domain. Arbitrary mixed type and value lists remain open. Verilator rejected one spelling of a base assignment that Slang accepted. Graph identity tests cover equivalent reversed named arguments separately from the portable simulation.
+
+## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
+
+t_class_param_extends3 instantiates a callback but does not invoke add. Do not infer execution of the queue access from its acceptance. Use csharp_formalbase.sv to verify dynamic instance values and inherited static storage.

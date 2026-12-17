@@ -1826,3 +1826,7 @@ The 26 gains comprise two earlier elaboration failures, sixteen generation failu
 ## QUAL-326 | Bind multiple class type ports in declaration order
 
 17 of the 37 L class-template first failures now have focused simulation acceptances. This includes t_param_resolve_args, t_class_default_type_param, t_class_extends_param_scope, t_class_param_static, t_class_param_comparator and both t_iface_param_class_type variants. The latter two share a source.
+
+## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
+
+Both remaining elaboration failures in the QUAL-326 group now simulate successfully. A missing extends edge and incomplete static lookup were independent faults. The separate 37-driver replay provides the full class-template cohort denominator.

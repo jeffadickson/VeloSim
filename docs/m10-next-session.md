@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
+
+Frontend 1bc31911fe16250dd188937287885dc59026cfdb and VeloSim commit introducing verification/m10/csharp-formal-base.json. Two additional focused class successes outside inventory M. Full packed CTest for pin441/build417 began at 07:08:28 UTC. Verify before claiming a pass. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-326 | Bind multiple class type ports in declaration order
 
 Frontend 2e40b20b5d1e921676c525bb93e63ba908d6317f and VeloSim commit introducing verification/m10/csharp-type-pairs.json. The 24-driver type group retained the selected prior successes. Seven new simulation acceptances postdate the pin439/build415 M freeze. Continue with t_class_param_type and t_class_param_extends3. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

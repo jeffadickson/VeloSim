@@ -1673,3 +1673,7 @@ Forward value formals before selecting the base. Evaluate package-qualified clas
 ## QUAL-326 | Bind multiple class type ports in declaration order
 
 Reused the existing argument resolver for ordered type lists. Defaults see an incremental declaration scope. Normalize named arguments to declaration order before building the specialization and serialize each binding as a separate parameter.
+
+## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
+
+Resolve unqualified bases in the new class's formal bindings before the lexical namespace. Keep inherited static storage in the declaring class. Walk nearest ancestors first and stop when another declaration hides the member.

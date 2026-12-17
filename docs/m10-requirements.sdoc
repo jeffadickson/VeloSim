@@ -3541,3 +3541,11 @@ TITLE: Bind multiple class type ports in declaration order
 STATEMENT: >>>
 Verify csharp_classpair.sv through packed C# UHDM with an inherited specialization and reversed named arguments. Require the correct static owners to compute 42 and print CLASS_PAIR_OK. See VFE-M10-INTERVAL-166.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-327
+STATUS: Draft
+TITLE: Resolve bases supplied by a formal class type and inherited static slots
+STATEMENT: >>>
+Run csharp_formalbase.sv through the packed reader and require FORMAL_BASE_OK after checking inherited instance values, distinct static slots and updates visible through both class qualifiers. See VFE-M10-INTERVAL-167.
+<<<

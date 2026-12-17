@@ -1770,3 +1770,7 @@ All 117 historical driver hashes matched. Of those, 110 were accepted and 106 ra
 ## QUAL-326 | Bind multiple class type ports in declaration order
 
 The 24-driver type group retained the selected prior successes. Seven new simulation acceptances postdate the pin439/build415 M freeze. Continue with t_class_param_type and t_class_param_extends3.
+
+## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
+
+Two additional focused class successes outside inventory M. Full packed CTest for pin441/build417 began at 07:08:28 UTC. Verify before claiming a pass.
