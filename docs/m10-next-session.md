@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-346 | External constructor defaults and real type arguments
+
+Frontend 1182f8bbacb78d22d3eea7de5f210b447cbf517f and VeloSim commit introducing verification/m10/csharp-external-defaults.json. Pin464 accepted 23/23 focused simulations including t_class_new_noparen. Freeze this set of changes for the full inventory. CTest 425 started at 09:56:30 UTC on pin464. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-345 | Typed allocation and extends inputs
 
 Frontend 7b9c635edf86c4cb1ae56fb9a707ce9128fa7b6a and VeloSim commit introducing verification/m10/csharp-typed-new.json. Pin463 accepted 22/22 class simulations, adding t_class_new_typed and t_class_extends_arg to the previous selection. Check t_class_new_noparen for real class arguments and repeated external defaults. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

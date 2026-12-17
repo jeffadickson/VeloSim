@@ -1854,3 +1854,7 @@ Pin462 accepted 20/20 focused simulations including t_class_type_param_upcast_ch
 ## QUAL-345 | Typed allocation and extends inputs
 
 Pin463 accepted 22/22 class simulations, adding t_class_new_typed and t_class_extends_arg to the previous selection. Check t_class_new_noparen for real class arguments and repeated external defaults.
+
+## QUAL-346 | External constructor defaults and real type arguments
+
+Pin464 accepted 23/23 focused simulations including t_class_new_noparen. Freeze this set of changes for the full inventory. CTest 425 started at 09:56:30 UTC on pin464.

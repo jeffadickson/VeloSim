@@ -1910,3 +1910,7 @@ Qualified lexical package types did not enter the extends resolver. Package exte
 ## QUAL-345 | Typed allocation and extends inputs
 
 The C# path rejected scoped new and dropped support for positional extends inputs already understood by the generator. Both new original cases exercise the existing constructor prologue.
+
+## QUAL-346 | External constructor defaults and real type arguments
+
+The class type argument resolver lacked real. The external signature checker rejected all constructor defaults even when the declaration and definition matched. Both affected t_class_new_noparen.

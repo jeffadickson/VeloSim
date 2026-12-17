@@ -3693,3 +3693,11 @@ TITLE: Typed allocation and extends inputs
 STATEMENT: >>>
 The C# two-state consumer shall allocate the selected subtype, call each constructor once with its own positional inputs and reject conflicting explicit super.new and extends inputs without emitting a header. Verify csharp_typednew and csharp_badtypednew. See VFE-M10-INTERVAL-185.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-346
+STATUS: Draft
+TITLE: External constructor defaults and real type arguments
+STATEMENT: >>>
+Verify omitted and overridden constructor defaults through C# specializations in csharp_externdefault and the upstream t_class_new_noparen driver. See VFE-M10-INTERVAL-186.
+<<<

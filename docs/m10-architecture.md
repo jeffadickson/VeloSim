@@ -1745,3 +1745,7 @@ Use a shared external-definition registry keyed by complete owner path. Resolve 
 ## QUAL-345 | Typed allocation and extends inputs
 
 Preserve the selected constructor as a method function call with a class-linked prefix. The receiving base handle does not determine allocation. Store base inputs on each inheritance edge so they cannot shift derived formals.
+
+## QUAL-346 | External constructor defaults and real type arguments
+
+The prototype owns constructor input defaults. Verify repeated literals before resolving the declaration in the concrete scope. Keep real distinct from all integral specialization keys.

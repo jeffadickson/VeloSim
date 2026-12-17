@@ -4554,3 +4554,9 @@ cs462pkgextern accepted all 20 original simulations against 18 in cs461unitimpor
 QUAL-270 pin463 build422. Pin462 rejected both the extends arguments and typed constructors. Slang 12.2.0 accepted the positive probe. Verilator 5.050 and ASan/UBSan VeloSim returned TYPED_NEW_OK. LLVM 19 generated header 60.16% lines and 35.29% branches. Packed typednew pkgextern unitimports wordkey externfactory externtype externmethod appliedbase inheritedtype nestedbase staticowner and separate badtypednew passed. The double base call at 8:9 returned reader exit 4 with no header. Both StrictDoc exports passed. See VFE-M10-INTERVAL-185 for managed metrics.
 
 cs463typednew accepted all 22 original simulations. All 122 identified counter sites observed with matching output in 20 replays, including four in t_class_extends_arg and one in t_class_new_typed. No stop sites in t_class_extends_dot and t_class_extern_typeref. No changes to frozen O.
+
+## QUAL-346 | External constructor defaults and real type arguments
+
+QUAL-270 pin464 build422. Pin463 rejected csharp_externdefault. Slang 12.2.0 accepted the original and a variant omitting defaults in the external definition. Changing the repeated count to 75 instead of 73 produced an error at 14:61. Verilator 5.050 and sanitized VeloSim both returned EXTERN_DEFAULT_OK. LLVM 19 generated header 57.66% lines and 32.50% branches. Packed externdefault badtypednew typednew pkgextern unitimports wordkey externfactory externtype externmethod and both StrictDoc exports passed. Managed metrics under VFE-M10-INTERVAL-186.
+
+cs464externdefault accepted all 23 original simulations. 21 output-matched replays observed all 124 identified sites including two in t_class_new_noparen. t_class_extends_dot and t_class_extern_typeref have no identified guards. No additions to earlier frozen runs.

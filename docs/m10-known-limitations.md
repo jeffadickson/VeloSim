@@ -1350,3 +1350,7 @@ Package external methods use the existing prototype rules. Package-scoped extern
 ## QUAL-345 | Typed allocation and extends inputs
 
 Named base arguments, argument holes and defaulted extends clauses remain unsupported. No claim for arbitrary constructor argument expressions.
+
+## QUAL-346 | External constructor defaults and real type arguments
+
+External constructor defaults in this path are integer or string literals. No general constant-expression equivalence, binary32 support or real arithmetic qualification inferred.
