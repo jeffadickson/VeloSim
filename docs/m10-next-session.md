@@ -1,5 +1,17 @@
 # Continue M10
 
+## QUAL-375 | Inventory T reconciled
+
+Frozen VeloSim 2fe9bfec738eb79a3e20960bb0e22d3e0afda56a, frontend d26664633152e6efd65f96e8b23f523c651f6016, pin492 build443 as above. Dec 17 15:13:54 UTC. Original Python framework exit 10 in 3706 seconds. All 2238 IDs and hashes matched S. 1100 accepted including 1053 simulated (1030 without a file golden, 19 golden, four negative). 47 without simulation (44 compile-only, two lint and one diagnostic), 1137 failed and one skip t_array_pattern_enum. No forced outcomes, retries, timeouts or kills. Flakiness and total semantic failures unmeasured. See verification/m10/csharp-inventory-t.json and csharp-inventory-t.tsv (LF SHA256 0da9eeab72e526c0ea289355d7c755c4208b76594348c3835db15cca922e66a8).
+
+Five simulation gains, zero losses. t_array_query_with, t_inside3 and t_with formerly failed elaboration, t_inside_dyn and t_inside_queue_elem failed generation. The split t_inside_impure_unsized fragment contains two get_val calls versus four in S. All 165 rand|constr phase status vectors unchanged with 158 accepted including 154 simulated. Historical 117 failures unchanged with 110 accepted including 106 simulated and seven conflicts outstanding.
+
+## QUAL-383 | Inventory U running
+
+878d4125bc23de8a74343bfb20337f14541b6200 with frontend 7c8fa269c13551145aac33fded67935dfad4c6d6. Release build446 reader bcc7652578fb849fc636a5c4a982afd209104f6c14eca05d4ea66d7c945bf50f, pin499 as above. WSL cs2238u499 started 15:13:58 UTC PID 3784915. Initial manifest verified, stderr empty on check. Full compiler_csharp_packed CTest in build446 started 15:13:40 PID 3793593, 303 probes. Also check build444. Verify both completions and compare U against T, including any lost acceptances and the four focused gains after T. No credit from in-flight work.
+
+Continue C# only. Investigate the ten named_fork errors seen in S. Check t_disable variants and t_fork_label_timing alongside t_var_init_static_automatic. Preserve join semantics and lifetime. Verify the actual first failure per driver.
+
 ## QUAL-383 | C# inventory U queued
 
 December 17 UTC. VeloSim 878d4125bc23de8a74343bfb20337f14541b6200 and C# frontend 7c8fa269c13551145aac33fded67935dfad4c6d6, SDK 11.0.101 Release pin499 Vfe.dll SHA-256 688b166999d4628e08c6ccd9f7381dca16c3a419f456227549f4a2d346bc5290. WSL Ubuntu 24.04 build446 Release clang++-19 -O3 -fvectorize -fslp-vectorize -march=native, two-state. Frozen inputs for all 2238 original Verilator v5.050 drivers 848d926ebd4addacacd294dc84e35d9d4ae8078c. Three workers, 300/300/900/120 s and 28800 s overall. No retries. C++ and Rust frontend parity pending under frontend issue 58 through comment 7810432039. No new inventory credit.
