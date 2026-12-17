@@ -1849,3 +1849,7 @@ Compare complete projected text keys while retaining source values. A numeric re
 ## QUAL-377 | Class key projection and index identity
 
 Resolve a HierPath with independent receiver and member identity. Bind the path prefix to the iterator, snapshot the source and append original handles or indices on first key insertion.
+
+## QUAL-378 | Nested packed record locators
+
+Compute the absolute slice from nested relative ranges. Preserve wide iterator storage and use a source snapshot to select intact values. No schema extension.

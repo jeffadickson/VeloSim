@@ -1454,3 +1454,7 @@ No arbitrary string operations in projections. Literal text sets limited to 32 m
 ## QUAL-377 | Class key projection and index identity
 
 Only integral class fields in supported projections. Two t_queue_class sites not observed. No four-state measurement.
+
+## QUAL-378 | Nested packed record locators
+
+Scalar leaves through 64 bits, packed paths through 32 components and matching result types. Two-state verification only.

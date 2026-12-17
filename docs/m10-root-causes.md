@@ -2038,3 +2038,7 @@ Converting string iterators to numeric operands loses bytes beyond 64 bits. Pres
 ## QUAL-377 | Class key projection and index identity
 
 Class fields need both a call-local receiver and a class-owned declaration. A projected value must not replace a handle or source index.
+
+## QUAL-378 | Nested packed record locators
+
+A 96-bit packed record locator needs both the original element width and the enclosing low offset when addressing p.x. The source queue can also be the destination.

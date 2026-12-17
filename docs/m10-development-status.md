@@ -1998,3 +1998,7 @@ C# pin493 exercised 5/6 focused drivers and full-length projections in textfold.
 ## QUAL-377 | Class key projection and index identity
 
 Five accepted of six focused simulations, no inventory credit. t_queue_method now reaches the two remaining record predicates.
+
+## QUAL-378 | Nested packed record locators
+
+All six focused simulations accepted. The three projection changes together recover t_queue_method with its original 82 identified checks observed. Inventory T predates these changes.

@@ -3653,7 +3653,9 @@ protected:
                     if (is_ix && uses_index) *uses_index = true;
                     if (sig_by_node_.count(ag)) return;
                     int64_t sz = ag->get_field_int("VpiSize");
-                    if (sz <= 0 || sz > 64) sz = 64;
+                    // A packed record iterator references the complete stored
+                    // value. Its field slice may start above the low word.
+                    if (sz <= 0 || sz > kMaxWidth || (sz > 64 && ag->object_type()!=OT::StructVar)) sz = 64;
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
                     s->cpp = is_ix ? "_wp" : "_wi";
                     if (ag->object_type() == OT::StringVar) s->vkind = 2;
@@ -3693,20 +3695,25 @@ protected:
         return true;
     }
 
-    // Capture the handle list before any callbacks, including when the
+    // Capture object or wide record values before any callbacks, including when the
     // destination aliases it. Distinct keys select original handles or
     // source positions, never the projected value itself.
-    bool emit_handle_projection(Arr* dst, const std::string& target, Node* call,
+    bool emit_object_projection(Arr* dst, const std::string& target, Node* call,
                                 bool blocking, std::string& out, const std::string& indent) {
         if (!call || call->object_type()!=OT::MethodFuncCall || !ref1(call,"With")) return false;
         const auto method=call->name();
         const bool index=method=="unique_index";
         const bool unique=index || method=="unique";
-        if (!unique && method!="find") return false;
+        const bool first=method=="find_first", last=method=="find_last";
+        if (!unique && !first && !last && method!="find") return false;
         auto* prefix=ref1(call,"Prefix");
         auto* src=resolve_arr_expr(prefix);
-        if (!src || !src->elem_cls) return false;
-        const bool domain=index ? !dst->elem_is_str && !dst->elem_cls && !dst->elem_is_real && dst->ew==32
+        if (!src) return false;
+        const bool wide=!unique && src->ew>64 && src->ets && src->ets->object_type()==OT::StructTypespec &&
+                        src->ets->get_field_bool("VpiPacked");
+        if (!wide && !src->elem_cls) return false;
+        const bool domain=wide ? dst->ew==src->ew && dst->ets==src->ets :
+                          index ? !dst->elem_is_str && !dst->elem_cls && !dst->elem_is_real && dst->ew==32
                                 : dst->elem_cls==src->elem_cls;
         std::string key;
         uint32_t width=0;
@@ -3715,7 +3722,7 @@ protected:
             !dst->axes.empty() || dst->bounded_queue || (dst->akind!=1 && dst->akind!=2) ||
             !lst(call,"Tf_call_args").empty() || !with_iter_expr(call,key,width,sign,&indexed) ||
             indexed || !width || width>64 || (!unique && width!=1)) {
-            unsupported(call,"expected matching handle or int index sequence and scalar projection");
+            unsupported(call,"expected matching sequence element or int index and scalar projection");
             return true;
         }
         if (cur_rw_) {
@@ -3727,7 +3734,11 @@ protected:
         if (index) out+="uint32_t _pos=0; ";
         out+="for (const auto& _wi : _source) { ";
         const auto predicate=unique ? "_seen.insert(static_cast<uint64_t>("+key+")).second" : key;
-        out+="if ("+predicate+") _matches.push_back("+std::string(index ? "_pos" : "_wi")+"); ";
+        out+="if ("+predicate+") { ";
+        if (last) out+="_matches.clear(); ";
+        out+="_matches.push_back("+std::string(index ? "_pos" : "_wi")+"); ";
+        if (first) out+="break; ";
+        out+="} ";
         if (index) out+="++_pos; ";
         out+="} "+target+"=std::move(_matches); }\n";
         return true;
@@ -7293,7 +7304,7 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
-                if (emit_handle_projection(la,ac,rhs,blocking,o,I)) {
+                if (emit_object_projection(la,ac,rhs,blocking,o,I)) {
                     cur_scope_=save;
                     return;
                 }

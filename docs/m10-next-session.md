@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-378 | Nested packed record locators
+
+Frontend 55b180d0157f22b164465c78ebb19607c1c2e0da and VeloSim commit introducing verification/m10/csharp-record-find.json. All six focused simulations accepted. The three projection changes together recover t_queue_method with its original 82 identified checks observed. Inventory T predates these changes. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-377 | Class key projection and index identity
 
 Frontend e466837925603530b3f2fa8ef7d6276561ea4b0d and VeloSim commit introducing verification/m10/csharp-object-key.json. Five accepted of six focused simulations, no inventory credit. t_queue_method now reaches the two remaining record predicates. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
