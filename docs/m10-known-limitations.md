@@ -1190,3 +1190,7 @@ Direct class names in package and nested scopes are covered. This does not estab
 ## QUAL-302 | Distinguish type template declarations from executable defaults
 
 Class root selection covers type templates. It relies on declaration edges in the packed graph. Purely textual references remain a risk. It does not suppress frontend diagnostics or defer syntax and type checks.
+
+## QUAL-303 | Required type parameters and concrete bases
+
+No general multiple type parameter inference. The directed 64-level recursion guard is an implementation limit. See csharp-required-bases.json for remaining driver failures.

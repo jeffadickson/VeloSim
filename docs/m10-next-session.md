@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-303 | Required type parameters and concrete bases
+
+Frontend 57906eb64427ca8975d680b8cc2e3c56cb2fa202 and VeloSim commit introducing verification/m10/csharp-required-bases.json. 20/29 accepted including 19 simulations on pin 413. Keep J frozen on 412. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-302 | Distinguish type template declarations from executable defaults
 
 Frontend aa95f2033745ee8cdf439462ad3dc23688f3fa99 and VeloSim commit introducing verification/m10/csharp-concrete-classes.json. 16/23 focused class acceptances with 76/76 recognized guards. Both concrete-only requests gained. Directly used invalid defaults still reject. Full packed CTest on QUAL-299 passed in 1353.64s. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

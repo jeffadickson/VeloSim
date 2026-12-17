@@ -1635,3 +1635,7 @@ Build400 and cs2238i398 remain in progress. See m10-next-session.md for revision
 ## QUAL-302 | Distinguish type template declarations from executable defaults
 
 16/23 focused class acceptances with 76/76 recognized guards. Both concrete-only requests gained. Directly used invalid defaults still reject. Full packed CTest on QUAL-299 passed in 1353.64s.
+
+## QUAL-303 | Required type parameters and concrete bases
+
+20/29 accepted including 19 simulations on pin 413. Keep J frozen on 412.

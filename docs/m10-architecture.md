@@ -1585,3 +1585,7 @@ Resolve a qualified receiver using only the enclosing class body or elaborated p
 ## QUAL-302 | Distinguish type template declarations from executable defaults
 
 Publish the executable class list after elaboration. Traverse existing packed edges iteratively from design and concrete classes, including parent links for static references. A default with no path remains visible in the declaration factory, outside the executable roots. Avoid a graph walk when there are no type templates.
+
+## QUAL-303 | Required type parameters and concrete bases
+
+Defer required class bodies. Resolve the base after binding formal types and follow concrete extends edges to detect cycles. Limit recursive class application to 64 active resolutions.

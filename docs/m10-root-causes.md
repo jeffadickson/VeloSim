@@ -1706,3 +1706,7 @@ Of the 51 new simulations, 32 previously failed elaboration, 14 generation and 5
 ## QUAL-302 | Distinguish type template declarations from executable defaults
 
 Unrequested generic defaults compiled as concrete code | two I failures | t_class_param_typedef2 and t_class_param_unused_default | bound graph references | medium | select executable roots after elaboration | both passed along with invalid live-default control.
+
+## QUAL-303 | Required type parameters and concrete bases
+
+Missing type defaults previously rejected two static forwarding examples during declaration. Resolve nested actuals before entering the derived lexical environment. t_class_param_upcast remains compile-only by contract.

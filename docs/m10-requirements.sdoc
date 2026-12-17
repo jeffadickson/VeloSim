@@ -3349,3 +3349,11 @@ TITLE: Distinguish type template declarations from executable defaults
 STATEMENT: >>>
 Verify concrete specializations with unused non-constructible defaults and reject the same invalid construction in a live default. See tests/native/csharp_concreteclasses.sv, csharp_baddefault.sv and verification/m10/csharp-concrete-classes.json. See VFE-M10-INTERVAL-142.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-303
+STATUS: Draft
+TITLE: Required type actuals across specialized class bases
+STATEMENT: >>>
+The two-state C# packed path shall preserve construction and static calls through a required class type passed to a parameterized base. Verify concrete receiver identity and inherited storage. See VFE-M10-INTERVAL-143.
+<<<
