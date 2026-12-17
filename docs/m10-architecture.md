@@ -1677,3 +1677,7 @@ Reused the existing argument resolver for ordered type lists. Defaults see an in
 ## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
 
 Resolve unqualified bases in the new class's formal bindings before the lexical namespace. Keep inherited static storage in the declaring class. Walk nearest ancestors first and stop when another declaration hides the member.
+
+## QUAL-328 | Mixed and multiple integral class parameters
+
+Convert each value actual once at its declared width. Resolve defaults using the preceding type and converted value environment. Use the same ordered record to intern the class and emit packed parameters. The existing mask bound applies to direct [W-1:0] field and method dimensions.

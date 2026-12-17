@@ -1282,3 +1282,7 @@ Multiple type formals share the supported single-type domain. Arbitrary mixed ty
 ## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
 
 t_class_param_extends3 instantiates a callback but does not invoke add. Do not infer execution of the queue access from its acceptance. Use csharp_formalbase.sv to verify dynamic instance values and inherited static storage.
+
+## QUAL-328 | Mixed and multiple integral class parameters
+
+String, real and arbitrary aggregate class arguments remain outside this binder. Verilator 5.050 distinguishes some equivalent named vs positional specializations in csharp_mixed.sv. This standalone disagreement is separate from the original gate.

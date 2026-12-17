@@ -1834,3 +1834,7 @@ Both remaining elaboration failures in the QUAL-326 group now simulate successfu
 ## QUAL-327 | Residual class template shapes
 
 Ten of the original 37 still issue VFE_UNSUPPORTED_CLASS_TEMPLATE. Two others stop on a member or an argument. Four expose reader issues with unit storage, mailbox methods, fork frames or factory calls. See the per-driver table under remaining in csharp-class-template-cohort.json. Prioritize multiple integral arguments and dependent defaults. Keep type and value arguments distinct and do not change solver seeds or diagnostic contracts.
+
+## QUAL-328 | Mixed and multiple integral class parameters
+
+Class template cohort now has eight elaboration and four generation failures. t_class_typedef now reaches class members and t_class_vparam reaches a pure virtual prototype. Investigate nominal typedef defaults and abstract method contracts next.

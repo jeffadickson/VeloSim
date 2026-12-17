@@ -4426,3 +4426,11 @@ Independent cross-check of QUAL-326 with pin441/build415, outside the 37. In a s
 ## QUAL-327 | Independent reference checks for deferred class values
 
 The four candidate sources listed in csharp-class-value-references.json passed Slang with zero errors or warnings, Verilator lint and standalone Verilator simulation through $finish. Pin441 rejected all four during elaboration. t_class_param_noinit declares an unused template and cannot establish instance behavior. Retain the full upstream driver contract on replay. These reference runs grant no gate credit.
+
+## QUAL-328 | Mixed and multiple integral class parameters
+
+C# pin443 with build415 reused from a51e686cd28be8c21077596d85dd3ac357e0652c. See verification/m10/csharp-mixed-class-ports.json. All 37 QUAL-327 driver IDs and hashes matched. The original harness accepted 25 simulations and failed 12, four gains and no losses. The gains were t_class_param_noinit, t_param_cast_default, t_param_order, t_typedef_fwd_nested. The unused template test has no behavioral check. The other three exercised 25 generated stop guards. Across the 25 simulations 19 instrumented replays matched, five had no stop sites and one used split classes. Five of 167 identified sites remain unobserved in two existing cases. No closure inferred. Inventory M predates this change.
+
+Pin441 rejected csharp_mixed.sv with VFE_UNSUPPORTED_CLASS_TEMPLATE. Pin443 printed MIXED_OK under ASan/UBSan and LLVM 19 coverage (Vt.h 54.00% lines and 32.00% branches). Slang 12.2.0 accepted the file. Standalone Verilator 5.050 rejected b=a as distinct types, also with Mirror omitted on both sides. Keeping Mirror omitted and writing a's named arguments in declaration order printed MIXED_OK. The committed test retains the stronger out-of-order spelling. Original drivers were untouched.
+
+Follow QUAL-270 for the CLI, packed CTest and framework workflow, filtering the original test_regress drivers by cases[][0], three workers. CMake probes mixed, formalbase, classpair and classforward passed. See VFE-M10-INTERVAL-168 for .NET coverage and mutation replay. Both StrictDoc exports succeeded. Previous complete compiler_csharp_packed tests 416 and 417 passed in 1382.74 and 1306.73 seconds with input manifests verified. Test 418 started at 07:31:21 UTC on December 17 using pin443 and the same reader.

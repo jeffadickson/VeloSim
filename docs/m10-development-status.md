@@ -1778,3 +1778,7 @@ Two additional focused class successes outside inventory M. Full packed CTest fo
 ## QUAL-327 | Class template replay
 
 21/37 accepted in one focused run. The next full inventory after M must include both later frontend revisions. The last completed full run remains L with 986 accepted simulations and 46 contracts without simulation.
+
+## QUAL-328 | Mixed and multiple integral class parameters
+
+25/37 simulations accepted on cs443mixed, up from 21/37. Seven historical cases remain open on inventory L. Inventory M is independent.

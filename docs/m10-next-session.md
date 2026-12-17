@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-328 | Mixed and multiple integral class parameters
+
+Frontend 2c252692540e6bdd17b570111d73da5a7affd70b and VeloSim commit introducing verification/m10/csharp-mixed-class-ports.json. 25/37 simulations accepted on cs443mixed, up from 21/37. Seven historical cases remain open on inventory L. Inventory M is independent. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-327 | Replay of all 37 class template failures
 
 Current implementation VeloSim 0b437c67fa675d75c0f4b917967657feb241bd91, frontend 1bc31911fe16250dd188937287885dc59026cfdb. Both on codex/m10-completion. See verification/m10/csharp-class-template-cohort.json. All 37 L driver IDs and hashes matched. The fresh cs441templates37 replay passed 21 simulations and failed 16. Of the remaining failures, 12 stop at elaboration and four at generation. Keep this separate from the 117 historical cases and the 2,238-driver gate. Frontend parity deferred through issue 58 comment 7798208821.

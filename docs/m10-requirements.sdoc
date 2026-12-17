@@ -3549,3 +3549,11 @@ TITLE: Resolve bases supplied by a formal class type and inherited static slots
 STATEMENT: >>>
 Run csharp_formalbase.sv through the packed reader and require FORMAL_BASE_OK after checking inherited instance values, distinct static slots and updates visible through both class qualifiers. See VFE-M10-INTERVAL-167.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-328
+STATUS: Draft
+TITLE: Ordered type and integral class formals
+STATEMENT: >>>
+Verify named and positional mixed class applications agree in the C# packed reader and generated simulation. Check distinct specializations have independent storage. Compare original class drivers against QUAL-327 with unchanged source and driver acceptance. See VFE-M10-INTERVAL-168.
+<<<
