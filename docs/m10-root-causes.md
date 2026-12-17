@@ -1798,3 +1798,7 @@ Scope draws encode the writable destination in Prefix. Treating the destination 
 ## QUAL-321 | C# continuation after inventory K
 
 Corrected K first_signal to retain the full adapter diagnostic instead of truncating at punctuation. 522 labels changed. All other TSV columns compare byte-identically. Of 639 unsupported cases, 438 have the generic C# standalone driver contract message and five have specific C# option messages. Among the 438, 59 driver files literally mention expect_filename, 335 have no matching named .out, 25 have an .out with an error line and 78 have other .out content. Those are independent source observations. They do not establish which runtime condition fired.
+
+## K | Standalone driver rejection split
+
+The same message has two producers. The 438 zero-event rows in csharp-adapter-k.json split into 417 option rejections and 21 later checks. Join drivers.jsonl on the exact generic adapter error and empty events. Check for an existing obj_velosim/<id>/build0 before cleanup. Lines 226–230 return before its creation and lines 258–261 after. This distinguishes branches in the fresh isolated run, without identifying exact rejected flags. t_randomize_method_types_unsup reached the later check. Preserve input hashes and diagnostic goldens.
