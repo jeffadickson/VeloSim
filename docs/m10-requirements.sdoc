@@ -3397,3 +3397,11 @@ TITLE: Typed runtime enum paths
 STATEMENT: >>>
 Read the C# graph's actual enum declaration from selected fields and navigation results. In two-state mode evaluate each receiver and step once and apply declaration order, wrapping and label lookup. Verify with csharp_enumpath and original drivers. See VFE-M10-INTERVAL-148.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-309
+STATUS: Draft
+TITLE: Integral sequence input formals and defaults
+STATEMENT: >>>
+Use the C# formal to pass a fresh sequence value for each input, with a declared default only when omitted. Reject a missing required input. Verify csharp_queueinput and csharp_missingqueue through the packed reader. See VFE-M10-INTERVAL-149.
+<<<

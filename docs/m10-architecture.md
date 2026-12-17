@@ -1609,3 +1609,7 @@ Retain the declared enum alongside each constant-function slot. Resolve chained 
 ## QUAL-308 | Runtime enum method chains and packed fields
 
 C# emits a typed PartSelect or method result as Prefix. The shared generator reads the enum declaration and base width and evaluates each receiver and scalar step once. Lookup uses declaration order with unsigned 32-bit steps and returns an empty name for a nonmember.
+
+## QUAL-309 | Queue and dynamic input defaults
+
+ANSI and body ports use the same BindFormalType. Preserve singleton braces via QueueValues. Native sequence_argument shares sequence assignment staging and copies compatible actuals by value, including across queue and dynamic storage.

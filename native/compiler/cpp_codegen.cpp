@@ -3064,6 +3064,11 @@ protected:
         for (size_t i = 0; ctor && i < ctor->params.size(); ++i) {
             Sig* p = ctor->params[i];
             Node* arg = i < args.size() ? args[i] : ref1(p->node, "Expr");
+            if (sequence_input(ctor,i)) {
+                if (i) al += ", ";
+                al += sequence_argument(n,p,i<args.size() ? arg : nullptr);
+                continue;
+            }
             if (!arg || (i >= args.size() && arg->object_type() != OT::Constant)) {
                 unsupported(n, std::string(arg ? "nonliteral constructor default for " : "missing constructor argument for ") +
                                type->sv_name + "." + p->node->name());
@@ -3245,6 +3250,10 @@ protected:
                     std::string call = ((f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp) + "(";
                     for (size_t i = 0; i < f->params.size(); ++i) {
                         if (i) call += ", ";
+                        if (sequence_input(f,i)) {
+                            call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
+                            continue;
+                        }
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
                         else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
@@ -3507,6 +3516,47 @@ protected:
         return std::string("static_cast<uint64_t>(") + (ne ? "!" : "") +
                "([](const auto& _a, const auto& _b){ return std::equal(_a.begin(), _a.end(), " +
                end + "); })" + args + ")";
+    }
+
+    // All call paths need the same unpacked input binding. Copy a supplied
+    // sequence by value, or construct a fresh default at each call site.
+    // Missing inputs and scalar arguments must never turn into empty arrays.
+    static bool sequence_input(Fn* fn,size_t i) {
+        auto* a=fn->params[i]->parr;
+        return fn->param_dirs[i]==1 && a && (a->akind==1 || a->akind==2);
+    }
+
+    std::string sequence_argument(Node* call,Sig* param,Node* supplied) {
+        auto* dst=param->parr;
+        auto* arg=supplied ? supplied : ref1(param->node,"Expr");
+        auto fail=[&](const std::string& issue) {
+            unsupported(arg ? arg : call,"sequence input "+param->node->name()+": "+issue);
+            return std::string("{}");
+        };
+        if (!arg) return fail("missing actual and default");
+        auto type=std::string(dst->akind==2 ? "std::deque<" : "std::vector<")+arr_elem_cpp_type(dst)+">";
+        if (arg->object_type()==OT::FuncCall && arg->name()=="__empty_queue__")
+            return type+"{}";
+        if (auto* src=resolve_arr_expr(arg)) {
+            if (!supplied) return fail("nonliteral default requires declaration scope");
+            auto value=arr_expr_cpp(arg);
+            if (value.empty() || !src->axes.empty() || (src->akind!=1 && src->akind!=2) ||
+                src->elem_cls || src->elem_is_str || src->elem_is_real ||
+                src->ew!=dst->ew || src->esgn!=dst->esgn)
+                return fail("incompatible element type or shape");
+            if (cur_rw_) cur_rw_->reads.insert(src->id);
+            if (src->akind==dst->akind) return value;
+            return "[&]{ const auto& _seq = "+value+"; return "+type+"(_seq.begin(), _seq.end()); }()";
+        }
+        if (!supplied) {
+            for (auto* item:lst(arg,"Operands"))
+                if (!item || item->object_type()!=OT::Constant)
+                    return fail("expected literal elements in a formal default");
+        }
+        std::string init;
+        if (!emit_sequence_pattern(dst,arg,"_arg",init,""))
+            return fail("expected a queue, dynamic array or positional pattern");
+        return "[&]{ "+type+" _arg; "+init+"return _arg; }()";
     }
 
     std::string arr_expr_cpp(Node* n) {
@@ -3809,6 +3859,10 @@ protected:
                     for (size_t i = 0; i < m->params.size(); ++i) {
                         if (i) call += ", ";
                         const int dir = i < m->param_dirs.size() ? m->param_dirs[i] : 1;
+                        if (sequence_input(m,i)) {
+                            call += sequence_argument(n,m->params[i],i<args.size() ? args[i] : nullptr);
+                            continue;
+                        }
                         if (m->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
                         else if (dir == 1 || i >= args.size()) {
                             if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
@@ -3861,6 +3915,10 @@ protected:
                 }
                 for (size_t i = 0; i < m->params.size(); ++i) {
                     if (i) call += ", ";
+                    if (sequence_input(m,i)) {
+                        call += sequence_argument(n,m->params[i],i<args.size() ? args[i] : nullptr);
+                        continue;
+                    }
                     if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
                     else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
                     else if (m->params[i]->string_record) call += string_record_value(m->params[i]->string_record,args[i]);
@@ -5610,6 +5668,10 @@ protected:
                         if (i) call += ", ";
                         const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                         const std::string pt = sig_cpp_type(f->params[i], false);
+                        if (sequence_input(f,i)) {
+                            call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
+                            continue;
+                        }
                         if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
                         else if (dir == 1) {
                             if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
@@ -5662,6 +5724,10 @@ protected:
                 for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
                     if (f->bindings.contains(f->params[i])) continue;
                     if (emitted++) call += ", ";
+                    if (sequence_input(f,i)) {
+                        call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
+                        continue;
+                    }
                     if (i >= args.size()) {
                         call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
                         continue;
@@ -7528,6 +7594,10 @@ protected:
                     if (emitted++) call += ", ";
                     const uint32_t pw = f->params[i]->w;
                     const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+                    if (sequence_input(f,i)) {
+                        call += sequence_argument(s,f->params[i],i<args.size() ? args[i] : nullptr);
+                        continue;
+                    }
                     if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
                     else if (dir == 1) {
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));

@@ -1214,3 +1214,7 @@ The upstream enum syntax in t_enum_const_methods was rejected by Slang. Use the 
 ## QUAL-308 | Runtime enum method chains and packed fields
 
 Runtime typed paths tested only in two-state mode up to 64 bits, on simple enum variables and direct packed fields. No four-state claim. Dynamic step rejected by the Verilator reference.
+
+## QUAL-309 | Queue and dynamic input defaults
+
+Integral one-dimensional inputs only. Class array covariance, bounded or nested formals and defaults needing declaration-time name resolution remain unsupported. t_queue_class missed two recognized guards.

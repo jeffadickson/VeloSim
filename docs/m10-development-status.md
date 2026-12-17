@@ -1671,3 +1671,7 @@ t_enum_const_methods passed its original driver after the line 49 enum_last fail
 ## QUAL-308 | Runtime enum method chains and packed fields
 
 t_enum_name3 passed and t_enum_type_methods reached the enum literal formatting check at 69. t_class_enum still formats a handle numerically.
+
+## QUAL-309 | Queue and dynamic input defaults
+
+t_class_static_default_arg and t_queue_empty_pin both passed in a 40-driver sample. Direct seven-source recheck shows all three syntactically valid unsupported diagnostic probes now compile, still zero new driver acceptances for that set.

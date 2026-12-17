@@ -1736,3 +1736,7 @@ A frame retained numeric locals without their nominal enum. This lost sparse dec
 ## QUAL-308 | Runtime enum method chains and packed fields
 
 Chained methods and selected fields had no enum signal to look up. Resolve the actual declaration from the graph prefix. Numeric literal formatting still needs nominal identity.
+
+## QUAL-309 | Queue and dynamic input defaults
+
+The frontend had discarded unpacked formal dimensions and the static call path emitted 0ULL. Preserve an ArrayTypespec and share typed input binding across calls. 33/40 accepted, two gains from J.
