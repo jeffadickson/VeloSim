@@ -1326,3 +1326,7 @@ Immediate startup only. No mixed direct forks, delayed children, captures of mut
 ## QUAL-338 | Inherited nested types and local enums
 
 Early module type binding applies to classes containing only data and typedefs without inheritance or parameters. Verilator 5.050 rejects the direct multiple-scope declaration in the probe. The alias-equivalent variant was checked separately.
+
+## QUAL-339 | Nested external functions and tasks
+
+Integral inputs with matching syntax only, without defaults or lifetime changes. External class type-parameter references, specialized return types and constructors require more work. Slang rejected the nested external definitions accepted by Verilator.

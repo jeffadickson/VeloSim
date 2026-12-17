@@ -1830,3 +1830,7 @@ All 2238 original driver IDs and hashes matched M. N accepted 1063 including 101
 ## QUAL-338 | Inherited nested types and local enums
 
 Pin455 with reader build422 passed the 18-driver class group including t_class2 and t_class_compare. All 162 identified stop sites observed. These results postdate N.
+
+## QUAL-339 | Nested external functions and tasks
+
+Two more original class drivers simulated on pin456 and build422. Fourteen of sixteen focused drivers passed. No focused gains added to N.

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-339 | Nested external functions and tasks
+
+Frontend 0324c68081dad576d1737b5ac0c1e73e19c17273 and VeloSim commit introducing verification/m10/csharp-external-methods.json. Two more original class drivers simulated on pin456 and build422. Fourteen of sixteen focused drivers passed. No focused gains added to N. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-338 | Inherited nested types and local enums
 
 Frontend ebe2033b7b5d82b1693a93cf016a42042ee8c14b and VeloSim commit introducing verification/m10/csharp-inherited-types.json. Pin455 with reader build422 passed the 18-driver class group including t_class2 and t_class_compare. All 162 identified stop sites observed. These results postdate N. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

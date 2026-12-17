@@ -1886,3 +1886,7 @@ The 28 changed phase outcomes include 20 additional simulations, one new compile
 ## QUAL-338 | Inherited nested types and local enums
 
 The intermediate and final :: selectors ignored inherited types. Module data could demand an enum before its declaring local class was populated. A missing intermediate name could result in one-bit storage. All three cases now have permanent tests.
+
+## QUAL-339 | Nested external functions and tasks
+
+Out-of-block methods lost enclosing names or were restricted to void zero-input functions. Bind the complete class path and compare each supported prototype with its implementation before creating a task or function.

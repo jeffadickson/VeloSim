@@ -1721,3 +1721,7 @@ Create a child list local to each immediate initial only when the design needs m
 ## QUAL-338 | Inherited nested types and local enums
 
 Look up qualified types through the declared base links and stop at a nearer non-type. Never borrow a lexical parent's symbols. Populate early data-only class bodies once and reuse the existing class environment in the normal pass.
+
+## QUAL-339 | Nested external functions and tasks
+
+Use the existing syntax printer with trivia disabled to check individual formal spellings after comparing kinds, directions and names. Treat absent and empty input lists equally. Preserve ownership of out-of-block implementations when populating methods.

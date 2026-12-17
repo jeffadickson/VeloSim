@@ -3637,3 +3637,11 @@ TITLE: Inherited class type lookup
 STATEMENT: >>>
 Exercise packed declaration identity and width on an inherited nested class and a module-local enum. Verify handle aliasing and reject missing intermediate types. See VFE-M10-INTERVAL-178.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-339
+STATUS: Draft
+TITLE: Out-of-block integral class methods
+STATEMENT: >>>
+Execute separate outer and inner tasks, verify receiver state and check a nested static return value. Preserve prototype matching failures. See VFE-M10-INTERVAL-179.
+<<<
