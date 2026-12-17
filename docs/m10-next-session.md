@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-345 | Typed allocation and extends inputs
+
+Frontend 7b9c635edf86c4cb1ae56fb9a707ce9128fa7b6a and VeloSim commit introducing verification/m10/csharp-typed-new.json. Pin463 accepted 22/22 class simulations, adding t_class_new_typed and t_class_extends_arg to the previous selection. Check t_class_new_noparen for real class arguments and repeated external defaults. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-344 | Package bases and external methods
 
 Frontend d2eb3b0b48fe06f9cdb57314a05497e35ac01972 and VeloSim commit introducing verification/m10/csharp-package-extern.json. Pin462 accepted 20/20 focused simulations including t_class_type_param_upcast_chain and t_class_extends_dot. Next check typed constructors and arguments attached to extends. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

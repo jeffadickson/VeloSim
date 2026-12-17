@@ -1741,3 +1741,7 @@ Capture import prefixes by source tree. Resolve candidate types lazily through a
 ## QUAL-344 | Package bases and external methods
 
 Use a shared external-definition registry keyed by complete owner path. Resolve package members before aliases can request a specialization. Check orphan declarations after modules have forced package loading.
+
+## QUAL-345 | Typed allocation and extends inputs
+
+Preserve the selected constructor as a method function call with a class-linked prefix. The receiving base handle does not determine allocation. Store base inputs on each inheritance edge so they cannot shift derived formals.

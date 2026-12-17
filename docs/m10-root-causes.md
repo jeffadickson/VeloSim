@@ -1906,3 +1906,7 @@ A missing lexical scope between module and compilation unit hid imported classes
 ## QUAL-344 | Package bases and external methods
 
 Qualified lexical package types did not enter the extends resolver. Package external task bodies were treated as unrelated free tasks. Both blocks now resolved in the C# 20-test selection.
+
+## QUAL-345 | Typed allocation and extends inputs
+
+The C# path rejected scoped new and dropped support for positional extends inputs already understood by the generator. Both new original cases exercise the existing constructor prologue.

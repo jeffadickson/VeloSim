@@ -4548,3 +4548,9 @@ cs461unitimports accepted 18/20 simulations. Counter replays matched output and 
 Pin461 rejected lib::Base and the class bodies in csharp_pkgextern. QUAL-270 commands with pin462 build422. Slang 12.2.0 accepted. Verilator 5.050 and ASan/UBSan VeloSim returned PACKAGE_EXTERN_OK, LLVM 19 generated header coverage 61.36% lines and 33.33% branches. Packed pkgextern unitimports wordkey externfactory externtype externmethod appliedbase inheritedtype nestedbase staticowner and both StrictDoc exports passed. See VFE-M10-INTERVAL-184 for coverage and mutation.
 
 cs462pkgextern accepted all 20 original simulations against 18 in cs461unitimports on the identical selection. Output matched and all 117 identified sites were observed across 18 counter replays including both t_class_type_param_upcast_chain checks. t_class_extends_dot and t_class_extern_typeref have no stop sites. The same-named class probe checks the inherited storage independently. No credit added to O.
+
+## QUAL-345 | Typed allocation and extends inputs
+
+QUAL-270 pin463 build422. Pin462 rejected both the extends arguments and typed constructors. Slang 12.2.0 accepted the positive probe. Verilator 5.050 and ASan/UBSan VeloSim returned TYPED_NEW_OK. LLVM 19 generated header 60.16% lines and 35.29% branches. Packed typednew pkgextern unitimports wordkey externfactory externtype externmethod appliedbase inheritedtype nestedbase staticowner and separate badtypednew passed. The double base call at 8:9 returned reader exit 4 with no header. Both StrictDoc exports passed. See VFE-M10-INTERVAL-185 for managed metrics.
+
+cs463typednew accepted all 22 original simulations. All 122 identified counter sites observed with matching output in 20 replays, including four in t_class_extends_arg and one in t_class_new_typed. No stop sites in t_class_extends_dot and t_class_extern_typeref. No changes to frozen O.

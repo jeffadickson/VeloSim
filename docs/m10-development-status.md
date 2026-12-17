@@ -1850,3 +1850,7 @@ Pin461 accepted 18/20 class and import simulations with both t_uvm_static_func1 
 ## QUAL-344 | Package bases and external methods
 
 Pin462 accepted 20/20 focused simulations including t_class_type_param_upcast_chain and t_class_extends_dot. Next check typed constructors and arguments attached to extends.
+
+## QUAL-345 | Typed allocation and extends inputs
+
+Pin463 accepted 22/22 class simulations, adding t_class_new_typed and t_class_extends_arg to the previous selection. Check t_class_new_noparen for real class arguments and repeated external defaults.

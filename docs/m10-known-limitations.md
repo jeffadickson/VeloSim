@@ -1346,3 +1346,7 @@ Only direct package classes and typedefs in compilation-unit imports preceding m
 ## QUAL-344 | Package bases and external methods
 
 Package external methods use the existing prototype rules. Package-scoped external constraints and complete package import/export semantics remain outside this check.
+
+## QUAL-345 | Typed allocation and extends inputs
+
+Named base arguments, argument holes and defaulted extends clauses remain unsupported. No claim for arbitrary constructor argument expressions.
