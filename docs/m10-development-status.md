@@ -1555,3 +1555,7 @@ cs391ifwidth accepted 19/23 including the three new recoveries since cs389iftype
 ## QUAL-288 | Context-size integral masks and check delayed interface outcomes
 
 cs392castmask accepted all 17 including four previously failing nested interface drivers. Separate delayed checks passed and rejected a wrong expected value. No four-state run.
+
+## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
+
+853/2238 accepted including 808 simulations. Eight more than F without losses. 1384 failures and one skip. QUAL-281 through 288 are outside this frozen run.

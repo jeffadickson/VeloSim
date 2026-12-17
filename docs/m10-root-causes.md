@@ -1632,3 +1632,7 @@ Binding discarded the second headerless interface port. Width queries fell back 
 ## QUAL-288 | Context-size integral masks and check delayed interface outcomes
 
 The constant folder resized an unbased fill literal as an ordinary unsigned bit. That made the input XOR mask one regardless of interface depth. Applying destination sizing recovers the nested port and nested port type families including no-inline variants.
+
+## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
+
+Five array-pattern cases, one scoped parameter pattern and two queue cases reached driver acceptance. The full failure distribution has 639 unsupported, 322 generation, 219 simulation, 158 elaboration, 30 expectation or driver, 12 driver and four native failures. See verification/m10/csharp-inventory-g.tsv for identities.

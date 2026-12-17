@@ -1130,3 +1130,7 @@ Generic iface, mod and modport parameter drivers missed all five guards on repla
 ## QUAL-288 | Context-size integral masks and check delayed interface outcomes
 
 No guard counts in split no-inline outputs. The original generic parameter drivers finish at time zero before time-one checks. csharp_delayedif.sv provides a separate oracle. X and Z behavior remains outside this campaign.
+
+## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
+
+The 117 historical failures now split into 106 recovered simulation contracts, four recovered non-simulation contracts and seven open contracts. Across all 2238 drivers semantic qualification and flaky counts remain unestablished.

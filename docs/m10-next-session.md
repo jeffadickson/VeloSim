@@ -1,5 +1,9 @@
 # Continue M10
 
+## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
+
+Inventory G independently reconciled with F. 853 accepts, 808 simulated. See verification/m10/csharp-inventory-g.json and csharp-inventory-g.tsv. Current source is newer than this campaign.
+
 ## QUAL-288 | Context-size integral masks and check delayed interface outcomes
 
 Frontend 8a9ec669602a1bfec83ad4b8be7ec12268f5379d and VeloSim commit introducing verification/m10/csharp-cast-mask.json. cs392castmask accepted all 17 including four previously failing nested interface drivers. Separate delayed checks passed and rejected a wrong expected value. No four-state run. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
