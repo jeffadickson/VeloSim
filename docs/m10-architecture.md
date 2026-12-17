@@ -1521,3 +1521,7 @@ Elaborate a requested interface once per enclosing scope before consuming its ty
 ## QUAL-286 | Check multidimensional override shape
 
 Reuse the constant-pattern walker with exact extents at each depth for overrides. Check the dimension product before growing the stride, then match actuals by each axis and copy the declaration-order elements.
+
+## QUAL-287 | Inherit interface port headers and resolve concatenation widths
+
+Share header classification between caller binding and formal expansion. Stop inheritance at explicit directions, preserve modport restrictions and compute concatenation widths recursively without evaluating live values.

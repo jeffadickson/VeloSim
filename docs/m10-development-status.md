@@ -1547,3 +1547,7 @@ All 24 original t_lparam_assign_iface drivers accepted in cs389iftypes (34/40 ov
 ## QUAL-286 | Check multidimensional override shape
 
 cs390rowbind accepted 13/13. Recovered t_interface_derived_type and separately tested nontrivial matrix values in csharp_rowbind.sv. No updates to frozen G.
+
+## QUAL-287 | Inherit interface port headers and resolve concatenation widths
+
+cs391ifwidth accepted 19/23 including the three new recoveries since cs389iftypes. Separate from the frozen gate. All 17 guards reached across t_interface_hierparam_bits and t_interface_param_dependency.

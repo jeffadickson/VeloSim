@@ -1122,3 +1122,7 @@ Direct instance type references follow the Verilator dialect. Slang rejects two 
 ## QUAL-286 | Check multidimensional override shape
 
 No-stop t_interface_derived_type provides no value oracle. Verilator rejects the stronger selected constant expression. Slang agrees with the directed probe. The strict count path covers overrides only.
+
+## QUAL-287 | Inherit interface port headers and resolve concatenation widths
+
+Generic iface, mod and modport parameter drivers missed all five guards on replay. The direct q.N constant is a compatibility extension. t_interface_nested_port_type, nested_struct_param, param2 and parameter_access remain red at this pin.

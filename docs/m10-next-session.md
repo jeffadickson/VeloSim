@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-287 | Inherit interface port headers and resolve concatenation widths
+
+Frontend a951af8ad09d15a84be54e501f443e6cfe342d3a and VeloSim commit introducing verification/m10/csharp-inherited-interfaces.json. cs391ifwidth accepted 19/23 including the three new recoveries since cs389iftypes. Separate from the frozen gate. All 17 guards reached across t_interface_hierparam_bits and t_interface_param_dependency. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-286 | Check multidimensional override shape
 
 Frontend 2151a25c95bdbd67078a2c747b5af767d8a09834 and VeloSim commit introducing verification/m10/csharp-row-binding.json. cs390rowbind accepted 13/13. Recovered t_interface_derived_type and separately tested nontrivial matrix values in csharp_rowbind.sv. No updates to frozen G. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

@@ -3221,3 +3221,11 @@ TITLE: Shape-checked multidimensional parameter overrides
 STATEMENT: >>>
 The C# simulation path shall retain all row positions across actual forwarding and reversed bounds. See tests/native/csharp_rowbind.sv and verification/m10/csharp-row-binding.json. See VFE-M10-INTERVAL-126.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-287
+STATUS: Draft
+TITLE: Inherit interface headers and size concatenations
+STATEMENT: >>>
+The C# simulation path shall preserve independent interface argument types, widths and dependent local constants for Verilator-compatible hierarchical references. See tests/native/csharp_inheritedif.sv and verification/m10/csharp-inherited-interfaces.json. See VFE-M10-INTERVAL-127.
+<<<

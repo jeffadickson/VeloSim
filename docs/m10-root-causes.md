@@ -1624,3 +1624,7 @@ Local interface type aliases were rejected before the owning instance existed. B
 ## QUAL-286 | Check multidimensional override shape
 
 The guard introduced while binding one-dimensional arrays also rejected valid matrices forwarded to interface parameters. Preserve all extents and strides, including nested replications. Reject transposed shapes even if the total element count matches.
+
+## QUAL-287 | Inherit interface port headers and resolve concatenation widths
+
+Binding discarded the second headerless interface port. Width queries fell back to a default parameter for nonconstant concatenations. Direct local constant references ran before the interface was created. The three fixes recover t_interface_typedef2, t_interface_hierparam_bits and t_interface_param_dependency.
