@@ -1617,3 +1617,7 @@ ANSI and body ports use the same BindFormalType. Preserve singleton braces via Q
 ## QUAL-310 | Nominal literals and aggregate enum presentation
 
 Preserve the literal Typespec through the packed graph. Use typed FmtArg metadata for enum labels and object snapshots while retaining ordinary numeric conversions. Inspect the class field declaration directly.
+
+## QUAL-311 | Synchronous forever with a loop-local break
+
+Reuse the loop-label stack for continue. A structural scan stops at nested loops and forks, so their breaks cannot authorize an endless outer loop. Reject delay inside this lowering with FOREVER_TIMING.

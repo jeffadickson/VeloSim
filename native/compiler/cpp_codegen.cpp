@@ -7287,6 +7287,32 @@ protected:
         return true;
     }
 
+    // Find a break owned by this loop. Do not count an exit from a nested
+    // loop or fork. This is a structural admission check, not a termination
+    // proof. Dynamic execution is still bounded by the driver timeout.
+    static bool has_local_break(Node* body,unsigned depth=0) {
+        if (!body || depth>128) return false;
+        switch (body->object_type()) {
+            case OT::BreakStmt: return true;
+            case OT::Begin:
+            case OT::NamedBegin:
+                for (auto* stmt:lst(body,"Stmts"))
+                    if (has_local_break(stmt,depth+1)) return true;
+                return false;
+            case OT::IfStmt:
+            case OT::IfElse:
+                return has_local_break(ref1(body,"VpiStmt"),depth+1) ||
+                       has_local_break(ref1(body,"VpiElseStmt"),depth+1);
+            case OT::CaseStmt:
+                for (auto* item:lst(body,"Case_items"))
+                    if (has_local_break(ref1(item,"Stmt"),depth+1)) return true;
+                return false;
+            default: return false;
+        }
+    }
+
+    unsigned synchronous_forever_depth_=0;
+
     // Non-null only while emitting a validated unconditional fork site.
     Node* detached_site_=nullptr;
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
@@ -7523,6 +7549,23 @@ protected:
                 o += I + "    " + label + ":;\n";
                 for (Node* i1 : lst(s, "VpiForIncStmts")) gen_stmt(i1, o, in + 2, comb);
                 o += I + "  }\n" + I + "}\n";
+                return;
+            }
+            case OT::ForeverStmt: {
+                auto* body=ref1(s,"VpiStmt");
+                if (opts_.four_state || !has_local_break(body)) {
+                    unsupported(s,"FOREVER_EXIT: expected a two-state procedural loop with a local break");
+                    return;
+                }
+                // A nested continue belongs to this loop, even when the
+                // enclosing for statement uses a separate increment label.
+                o+=I+"for (;;) {\n";
+                ++synchronous_forever_depth_;
+                loop_labels_.push_back("");
+                gen_stmt(body,o,in+1,comb);
+                loop_labels_.pop_back();
+                --synchronous_forever_depth_;
+                o+=I+"}\n";
                 return;
             }
             case OT::WhileStmt: {
@@ -7857,6 +7900,10 @@ protected:
                 unsupported(s, "conditional wait requires a straight-line timed initial process");
                 return;
             case OT::DelayControl:
+                if (synchronous_forever_depth_) {
+                    unsupported(s,"FOREVER_TIMING: cannot suspend a synchronous forever loop");
+                    return;
+                }
                 if (active_block_arrays_) {
                     unsupported(s, "delay across automatic map lifetime or sequence lifetime");
                     return;

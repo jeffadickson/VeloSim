@@ -3413,3 +3413,11 @@ TITLE: Enum labels and assignment patterns
 STATEMENT: >>>
 In two-state compatibility mode render the declared label for enum literals under %p and %s and retain numeric conversions. Format complete enum-only records and plain enum-only class objects in declaration order. Verify csharp_enumpattern and the original enum drivers. See VFE-M10-INTERVAL-150.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-311
+STATUS: Draft
+TITLE: Procedural forever loops with local break
+STATEMENT: >>>
+Execute a synchronous C# ForeverStmt with an explicit local break so continue targets the innermost loop and an outer for still runs its increment. Reject loops whose only break belongs to a nested loop, and reject unsupported suspension in the synchronous path. Exercise csharp_foreverexit and csharp_forevernested. Retain the independent clock scheduling path.
+<<<

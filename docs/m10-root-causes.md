@@ -1744,3 +1744,7 @@ The frontend had discarded unpacked formal dimensions and the static call path e
 ## QUAL-310 | Nominal literals and aggregate enum presentation
 
 A folded literal lost its declaring enum. Record fields shared a scalar signal and handles used numeric conversion. Preserve the label or a complete assignment pattern alongside numeric formatting.
+
+## QUAL-311 | Synchronous forever with a loop-local break
+
+The packed graph already contained ForeverStmt and a correctly nested BreakStmt. The shared consumer lacked a synchronous branch. Timing-dependent loops require a suspendable process.

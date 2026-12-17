@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-311 | Synchronous forever with a loop-local break
+
+Frontend cda6503fe53dbd696a4016801b027abd0d36f774 and VeloSim commit introducing verification/m10/csharp-forever-exit.json. 31/31 of the QUAL-310 group accepted on build407. In the combined sample with 28 additional forever users, 35/59 accepted. Inventory K and full CTest build407 started separately. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-310 | Nominal literals and aggregate enum presentation
 
 Frontend cda6503fe53dbd696a4016801b027abd0d36f774 and VeloSim commit introducing verification/m10/csharp-enum-patterns.json. 30/31 enum, class and associative drivers passed. Both formatting failures now pass and t_enum_type_pins remains blocked on forever_stmt. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

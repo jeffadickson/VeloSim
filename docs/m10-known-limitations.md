@@ -1222,3 +1222,7 @@ Integral one-dimensional inputs only. Class array covariance, bounded or nested 
 ## QUAL-310 | Nominal literals and aggregate enum presentation
 
 Formatting covered directly bound literals up to 64 bits, flattened unpacked enum-only structs through 64 bits and plain enum-only class objects, including a 96-bit field. Mixed layouts, inheritance and four-state values need separate work.
+
+## QUAL-311 | Synchronous forever with a loop-local break
+
+A lexical break is necessary for the synchronous lowering, and cannot prove progress or termination. Keep the external simulation timeout. Timed generators use separate scheduling. No four-state qualification.

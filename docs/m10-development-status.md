@@ -1679,3 +1679,7 @@ t_class_static_default_arg and t_queue_empty_pin both passed in a 40-driver samp
 ## QUAL-310 | Nominal literals and aggregate enum presentation
 
 30/31 enum, class and associative drivers passed. Both formatting failures now pass and t_enum_type_pins remains blocked on forever_stmt.
+
+## QUAL-311 | Synchronous forever with a loop-local break
+
+31/31 of the QUAL-310 group accepted on build407. In the combined sample with 28 additional forever users, 35/59 accepted. Inventory K and full CTest build407 started separately.
