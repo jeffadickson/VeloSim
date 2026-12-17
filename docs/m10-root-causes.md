@@ -1950,3 +1950,7 @@ Failures by first observed phase include 639 unsupported, 65 elaboration, 253 ge
 ## QUAL-355 | Class record matrix iteration
 
 An explicit this receiver failed column lookup and treating selected rows as runtime containers generated unresolved size. Reuse static declaration bounds for the unselected suffix. t_foreach_sideeff_uvm needs a separate typed sparse representation, t_foreach_iface still fails generation and t_foreach fails its unrolling contract.
+
+## QUAL-357 | Unsigned sparse record owners
+
+Iteration over an associative field of an associative record used unresolved size. Project both unsigned int keys into a single 64-bit key and traverse distinct high words, then entries for one owner. t_foreach_iface still needs top-level unpacked ports and t_foreach requires actual loop unrolling and constant propagation.

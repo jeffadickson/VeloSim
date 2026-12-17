@@ -1777,3 +1777,7 @@ Bind the element typespec and array axes in the constant call scope. Fill a temp
 ## QUAL-355 | Class record matrix iteration
 
 Recognize nonrandom matrix layouts separately from randomized column aliases. Resolve explicit this from class scope. Preserve the original strides and drop already selected dimensions only for loop bounds.
+
+## QUAL-357 | Unsigned sparse record owners
+
+The high word identifies a record and the low word its member key. Outer next seeks past the maximum low word. Copy the outer cursor for inner traversal and compare the upper word before exposing each entry. Existing ordered map first/next and packed graph operations suffice.

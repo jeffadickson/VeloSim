@@ -1898,3 +1898,7 @@ Original Verilator v5.050 two-state run cs2238p464 finished 2026-12-17 10:52:32 
 ## QUAL-355 | Class record matrix iteration
 
 cs472classmatrix simulated 17/20 with 247/249 identified sites observed. t_foreach_nested and t_foreach_const gained against cs468foreachflow. Two additional class controls passed. The two missed sites remain in t_constraint_assoc_arr_basic.
+
+## QUAL-357 | Unsigned sparse record owners
+
+cs474sparserows simulated all 10 selected drivers with 192/194 identified sites observed. Recovered t_foreach_sideeff_uvm including all three guards. Two sites remain unobserved in t_constraint_assoc_arr_basic. Inventory Q stays on pin472. CTest 428 runs on pin474.

@@ -1382,3 +1382,7 @@ This covers whole-array constant assignment to nested records and outer packed l
 ## QUAL-355 | Class record matrix iteration
 
 Nonrandom class instance records of fixed int matrices only. Static fields, aggregate copies, randomization and side-effecting row selectors remain outside this result.
+
+## QUAL-357 | Unsigned sparse record owners
+
+Only module maps with one int-valued associative member and two unsigned int domains. Independent empty owners, deletion, key insertion during iteration, arbitrary side-effecting subscripts, standalone inner iteration and whole-row copies are outside the verified contract. Two-state only.

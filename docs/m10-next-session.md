@@ -1,5 +1,17 @@
 # Continue M10
 
+## QUAL-357 | Unsigned sparse record owners
+
+Frontend 7acbbbc6c8338c192acd38bdb47c777fec4f0602 and VeloSim commit introducing verification/m10/csharp-sparse-rows.json. cs474sparserows simulated all 10 selected drivers with 192/194 identified sites observed. Recovered t_foreach_sideeff_uvm including all three guards. Two sites remain unobserved in t_constraint_assoc_arr_basic. Inventory Q stays on pin472. CTest 428 runs on pin474. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
+## QUAL-356 | Frozen C# inventory Q
+
+December 17 UTC. Independent Windows clones on codex/m10-completion. VeloSim cd89157462e6adb755b06c12a5cf0b1301194abe and frontend 24afea19e34a437032628ce365e9fc1b90a04b6b. Windows .NET SDK 11.0.101 Release, pin472 Vfe.dll 57888288fd4927cfc1118a1eaa1b9718c3b84c13a4feed03bdf8915189e82ac8. WSL Ubuntu-24.04 build422 reader e4a9cb3bba03096c9a177aecce43bc7802b2972e1288104fea77bb322b4a1d35. clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. The original Verilator v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c simulator and simulator_st drivers use the same adapter and limits as P. Three workers, phase limits 300/300/900/120 seconds and 28800 overall.
+
+WSL /tmp/m10dev1212/cs2238q472 PID 3051942 started 11:00:57 UTC. Verify all directories first. Check campaign.log, start.utc, complete.utc, exit, reconcile.log, summary.json and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinned472/gate.stderr. From cs2238q472/test_regress verify sha256sum -c --quiet ../inputs.sha256 and run python3 -B velosim_compare.py ../../cs2238p464 ../../cs2238q472 after completion. Compare all IDs, driver hashes, 165 rand|constr status vectors and 117 historical failures. Baseline in scope264/inventory464. Q includes QUAL-355 and excludes later work.
+
+CTest 427 on pin471 excludes classmatrix and later changes. Verify its archived manifests and stderr separately. No retries or additions from focused runs.
+
 ## QUAL-355 | Class record matrix iteration
 
 Frontend 24afea19e34a437032628ce365e9fc1b90a04b6b and VeloSim commit introducing verification/m10/csharp-class-matrix.json. cs472classmatrix simulated 17/20 with 247/249 identified sites observed. t_foreach_nested and t_foreach_const gained against cs468foreachflow. Two additional class controls passed. The two missed sites remain in t_constraint_assoc_arr_basic. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

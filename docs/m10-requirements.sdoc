@@ -3773,3 +3773,19 @@ TITLE: Fixed class record matrices and explicit receivers
 STATEMENT: >>>
 Verify nested foreach writes with ordinary for-loop reads of a nonsquare class matrix, including a local hiding the record name. Run the original t_foreach_nested driver. See VFE-M10-INTERVAL-195.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-356
+STATUS: Draft
+TITLE: Reconcile inventory Q against P
+STATEMENT: >>>
+Freeze the C# two-state adapter, reader, runtime and CLI and account for every original v5.050 simulator and simulator_st driver once. Compare all 2238 IDs and hashes, 165 focused status vectors and 117 historical failures. Report simulations separately from diagnostic and compile-only acceptances. See docs/m10-qualification.md and tools/M10Qualification.
+<<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-357
+STATUS: Draft
+TITLE: Unsigned associative record row traversal
+STATEMENT: >>>
+Verify zero, high-bit and maximal unsigned keys, independent owner and entry counts, overwrite, break and continue against csharp_sparserows.sv and the original t_foreach_sideeff_uvm driver. See VFE-M10-INTERVAL-197.
+<<<
