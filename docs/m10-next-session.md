@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-322 | Explain standalone C# driver rejections
+
+Inventory L remains pinned to QUAL-321. See verification/m10/csharp-standalone-options.json for the 438 adapter exclusions reproduced separately with exact options. Preserve the original driver contracts. Continue with scoped parameterized classes and review L losses.
+
 ## QUAL-321 | C# continuation after inventory K
 
 Frontend 970d5bd91c037088312719c69d769a6e90e0aafa and VeloSim 9c421a7c73a484c2fdd7ca3a0a960ae5369bf231 on codex/m10-completion. QUAL-320 pairs this frontend with 61637dee500e932656add9621e2baec6dc3458c5 and build410. QUAL-321 keeps that producer and corrects enum scope draws with build412. Evidence in csharp-generated-banks.json and csharp-enum-scope-draw.json under verification/m10. Parity deferred in issue 58 through comment 7796947153. No C++ or Rust frontend campaign.

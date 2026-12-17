@@ -3501,3 +3501,11 @@ TITLE: Keep enum scope draws distinct from enum methods
 STATEMENT: >>>
 A C# scope randomization expression targeting an enum shall use the scope solver and return integer success. Empty membership shall fail without changing the prior value. Singleton membership shall succeed and assign that value. Ordinary enum methods must retain their independent semantics. Check enumdraw and the unmodified t_randomize_std_static.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-322
+STATUS: Draft
+TITLE: Diagnose standalone C# driver exclusions
+STATEMENT: >>>
+The Python adapter shall distinguish rejected option lists, manifest failures, compile goldens and missing identities without granting execution credit. Preserve effective token order, repetitions and operands after protection processing, reset evidence on each compile, and keep rejected options out of the build. Trace tools/M10Qualification/velosim_backend.py to velosim_contracts.py and verification/m10/csharp-standalone-options.json.
+<<<

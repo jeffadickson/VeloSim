@@ -36,6 +36,7 @@ def install(namespace):
     class Simulator(base):
         def _read(self):
             self.events = []
+            self.standalone_rejection = None
             self.trace_format = "vcd-c"
             self.binary = None
             self.phase = "driver"
@@ -52,6 +53,8 @@ def install(namespace):
                        events=self.events, phase=self.phase, error=self.errors,
                        skip=self._skips, forced=self._force_pass,
                        driver_ok=bool(self.ok), qualified=False)
+            if self.standalone_rejection is not None:
+                row["standalone_rejection"] = self.standalone_rejection
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
             super()._write_status()
 
@@ -91,6 +94,7 @@ def install(namespace):
             self.error("VSIM-ADAPTER: " + reason)
 
         def compile(self, **kwargs):
+            self.standalone_rejection = None
             p = {**vars(self), **kwargs}
             self.binary = None
             # Only the dedicated scalar C# export accepts the complete keyed
@@ -223,11 +227,20 @@ def install(namespace):
             # an invalid request must not collide with an abandoned directory.
             # CONSTRAINTIGN is Verilator-specific. Keep every unsupported
             # predicate fatal in C# and record this policy on the event.
-            if csharp and not limit_check and any(option not in ("--binary", "--timing", "--assert", "-fno-inline",
-                                             "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
-                                             "--public-flat-rw", "-Wno-CONSTRAINTIGN") for option in options):
-                self.unsupported("C# standalone driver contract")
-                return
+            if csharp and not limit_check:
+                # Keep the exact token order, duplicates and operands on the
+                # local rejection record. Protected key pairs were removed
+                # above. Do not copy the raw driver kwargs or environment.
+                supported = ("--binary", "--timing", "--assert", "-fno-inline",
+                             "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
+                             "--public-flat-rw", "-Wno-CONSTRAINTIGN")
+                rejected = [option for option in options if option not in supported]
+                if rejected:
+                    self.standalone_rejection = dict(reason="unsupported-options",
+                                                     options=options, unsupported=rejected,
+                                                     flags=flags, expect_filename=p.get("expect_filename"))
+                    self.unsupported("C# standalone driver contract")
+                    return
             if csharp:
                 # SV methods already use separate functions. Keep native
                 # calls without requesting split process/class fragments.
@@ -255,9 +268,18 @@ def install(namespace):
                                                        timeout=30).strip()
                     return path
 
-                if (flags[:2] != ["-f", "input.vc"] or
-                        digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00" or
-                        (p.get("expect_filename") and not limit_check) or not self.name):
+                reason = None
+                if flags[:2] != ["-f", "input.vc"]:
+                    reason = "input-prefix"
+                elif digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00":
+                    reason = "input-digest"
+                elif p.get("expect_filename") and not limit_check:
+                    reason = "compile-golden"
+                elif not self.name:
+                    reason = "driver-name"
+                if reason:
+                    self.standalone_rejection = dict(reason=reason, options=options, unsupported=[],
+                                                     flags=flags, expect_filename=p.get("expect_filename"))
                     self.unsupported("C# standalone driver contract")
                     return
                 graph = out / "source.uhdm"

@@ -1802,3 +1802,7 @@ Corrected K first_signal to retain the full adapter diagnostic instead of trunca
 ## K | Standalone driver rejection split
 
 The same message has two producers. The 438 zero-event rows in csharp-adapter-k.json split into 417 option rejections and 21 later checks. Join drivers.jsonl on the exact generic adapter error and empty events. Check for an existing obj_velosim/<id>/build0 before cleanup. Lines 226–230 return before its creation and lines 258–261 after. This distinguishes branches in the fresh isolated run, without identifying exact rejected flags. t_randomize_method_types_unsup reached the later check. Preserve input hashes and diagnostic goldens.
+
+## QUAL-322 | Explain standalone C# driver rejections
+
+The source language cannot explain these 438 failures. Exact rejected lists include 30 --stats, 22 -trace, 15 --trace-vcd and 6 --cc. Check what the original scripts inspect before implementing any option. Compiler-specific counters and compile-time goldens require genuine output. Counting rejected tokens separately can double-count drivers.

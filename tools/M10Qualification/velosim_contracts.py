@@ -59,6 +59,46 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_standalone_rejection_evidence(self):
+        # Rejected compiles have no phase events. Reconstruct the exact token
+        # sequence without converting any unsupported operation into a pass.
+        rng = random.Random(509001)
+        t = self.test
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            for _ in range(40):
+                value = "".join(rng.choices("xy Z-:01", k=13))
+                with self.assertRaisesRegex(RuntimeError, "standalone driver contract"):
+                    t.compile(verilator_flags2=["--assert --bad", "'" + value + "'", "--bad"])
+                t._write_status()
+                req = json.loads(Path(t.obj_dir, "velosim.json").read_text())["standalone_rejection"]
+                self.assertEqual(req["options"], ["--assert", "--bad", value, "--bad"])
+                self.assertEqual(req["unsupported"], ["--bad", value, "--bad"])
+                self.assertEqual(req["reason"], "unsupported-options")
+                self.assertEqual(t.events, [])
+                self.assertIsNone(t.binary)
+                self.assertFalse(Path(t.obj_dir, "build0").exists())
+            # Attempting a different compile must clear earlier evidence.
+            with self.assertRaisesRegex(RuntimeError, "identifier protection"):
+                t.compile(verilator_flags2=["--protect-key placeholder"])
+            t._write_status()
+            self.assertNotIn("standalone_rejection", json.loads(Path(t.obj_dir, "velosim.json").read_text()))
+            with self.assertRaisesRegex(RuntimeError, "standalone driver contract"):
+                t.compile(expect_filename="t/sample.out")
+            t._write_status()
+            req = json.loads(Path(t.obj_dir, "velosim.json").read_text())["standalone_rejection"]
+            self.assertEqual(req["reason"], "compile-golden")
+            self.assertEqual(req["expect_filename"], "t/sample.out")
+            self.assertEqual(req["flags"][:2], ["-f", "input.vc"])
+            self.assertEqual(t.events, [])
+
+    def test_standalone_manifest_mismatch(self):
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"), patch.object(
+                backend, "digest", return_value="bad"):
+            with self.assertRaisesRegex(RuntimeError, "standalone driver contract"):
+                self.test.compile()
+            self.assertEqual(self.test.standalone_rejection["reason"], "input-digest")
+            self.assertIsNone(self.test.binary)
+
     def test_csharp_source_spelling(self):
         # Source identity is observable in diagnostics and __FILE__. An
         # absolute Linux path still needs conversion for Windows dotnet.
