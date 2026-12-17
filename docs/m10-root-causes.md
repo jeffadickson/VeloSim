@@ -1722,3 +1722,7 @@ An enum is identified by its declaration. Replacing that identity with width mer
 ## QUAL-306 | Enum order and names across class specializations
 
 Bind first, last and num using declaration order in the same helper for simple enum variables. The remaining navigation failures require typed constant-function locals, runtime values or packed member identity.
+
+## QUAL-307 | Enum navigation inside constant functions
+
+A frame retained numeric locals without their nominal enum. This lost sparse declaration order even where module-level endpoints worked.

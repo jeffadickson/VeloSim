@@ -1206,3 +1206,7 @@ A graph-local ordinal is not an identity across builds. t_class_enum now reports
 ## QUAL-306 | Enum order and names across class specializations
 
 The default inner class still generates an uncalled method. Do not infer its coverage from the two executed specializations. Constant-function frames and value-dependent next, prev and name require independent qualification.
+
+## QUAL-307 | Enum navigation inside constant functions
+
+The upstream enum syntax in t_enum_const_methods was rejected by Slang. Use the portable enumframe fixture for reference values. Runtime receiver paths remain separate.

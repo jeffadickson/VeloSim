@@ -1601,3 +1601,7 @@ Use the enum typespec object ID within a single elaboration. Walk Extends for cl
 ## QUAL-306 | Enum order and names across class specializations
 
 Restrict early enum queries to an enum variable without receiver effects or arguments. Preserve enum label spelling on direct endpoint name queries. Use the numeric path only for declaration endpoints up to 64 bits.
+
+## QUAL-307 | Enum navigation inside constant functions
+
+Retain the declared enum alongside each constant-function slot. Resolve chained methods against that declaration and use a separate string result for name.

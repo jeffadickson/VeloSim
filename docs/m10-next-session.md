@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-307 | Enum navigation inside constant functions
+
+Frontend b5a032d1c01fb365219a21bc2f399933e01b1288 and VeloSim commit introducing verification/m10/csharp-enum-frames.json. t_enum_const_methods passed its original driver after the line 49 enum_last failure. Next inspect member and runtime chains in t_enum_name3 and t_enum_type_methods. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-306 checkpoint | C# classes and typed associative keys
 
 Latest tested pair VeloSim 465e858358c3571bd229261f8e75266a2d0f547b with frontend 03c3b23752fba68d13ac5e04dbebb987ec471abe. Original v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c, C# two-state only. Windows .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize. Shared reader SHA256 e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53. Deferred frontend ports are tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7794795615).
