@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-294 | Specialized interface widths through nested receivers
+
+Frontend undefined and VeloSim commit introducing verification/m10/csharp-interface-bits.json. 27/29 original interface drivers accepted with simulation, 72/72 recognized guards reached. Frozen QUAL-292 CTest passed in 1608.67 s. Inventory I still uses QUAL-292. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-293 | Constant declaration defaults in unpacked records
 
 Frontend aa3e0fed60bc3f628657a71b6163e9949da9d930 and VeloSim commit introducing verification/m10/csharp-record-defaults.json. 11/12 focused original drivers accepted. t_struct_unpacked_init and its parameter variant gained, with 86/86 observed guards across all accepted cases. The %p rendering gap remains. Inventory I and CTest build399 are on QUAL-292. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

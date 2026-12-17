@@ -1549,3 +1549,7 @@ Use one field-to-cast conversion for packed array patterns and flat record patte
 ## QUAL-293 | Constant declaration defaults in unpacked records
 
 Evaluate supported integral member defaults at the definition in the specialized scope. Index them by member identity. A variable without a declaration initializer receives the complete initial value. An explicit pattern default takes precedence over an omitted field fallback.
+
+## QUAL-294 | Specialized interface widths through nested receivers
+
+Unwind post-dot selections when demanding a localparam dependency. InterfaceReceiver follows lexical lookup only at the root, then traverses concrete bindings. Resolve typedefs and signal declarations in separate direct dictionaries and multiply only a known fixed extent.

@@ -3277,3 +3277,11 @@ TITLE: Bind integral unpacked struct defaults in the declaring instance
 STATEMENT: >>>
 Two specializations of an unpacked record with an all-ones 94-bit mask shall retain independent values through emission and simulation. Verify csharp_recordinit.sv, t_struct_unpacked_init and t_struct_unpacked_init_param in verification/m10/csharp-record-defaults.json. Check output formatting independently of guard reach. See VFE-M10-INTERVAL-133.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-294
+STATUS: Draft
+TITLE: Specialized interface widths through nested receivers
+STATEMENT: >>>
+On C# packed input, retain the actual nested interface width in both localparams and inline checks. Verify with tests/native/csharp_ifacebits.sv and verification/m10/csharp-interface-bits.json. See VFE-M10-INTERVAL-134.
+<<<

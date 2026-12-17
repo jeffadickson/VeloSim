@@ -1154,3 +1154,7 @@ The new packed record path handles flat integral fields. Type keys, nested aggre
 ## QUAL-293 | Constant declaration defaults in unpacked records
 
 The compatibility fallback for omitted named constants is rejected by Slang. t_struct_unpacked_init checks fields but not the aggregate formatting. Decimal %p output is insufficient. Nested default layouts, nonconstant expressions and four-state initialization are unqualified.
+
+## QUAL-294 | Specialized interface widths through nested receivers
+
+Hierarchical $bits compatibility extension. Slang rejects the fixture. Verilator 5.050 reports a default width for the nested signal localparam but a specialized inline width. Separate arrays bridged through an interface formal still encounter an unresolved assignment target. No four-state result.

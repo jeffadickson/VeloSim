@@ -1664,3 +1664,7 @@ Of 1331 failures, 639 were unsupported driver contracts, 303 generation, 171 ela
 ## QUAL-293 | Constant declaration defaults in unpacked records
 
 Unpacked scalar record field initializers were discarded at type construction. Width-aware storage restores the 94-bit ones mask and parameter field. The mixed pattern parser rejection in t_struct_init is separate.
+
+## QUAL-294 | Specialized interface widths through nested receivers
+
+Receiver type query confused with data access | 7 unresolved direct graphs and one wrong signal width | t_paramgraph_nested_iface_typedef | bound types and declaration axes | medium | walk actual receivers for both | focused pass. Module parameter and selected output chains in t_iface_nested_width2 and t_iface_param_type_derived_range remain open.

@@ -1591,3 +1591,7 @@ The independent cs398maps run accepted all eight t_assoc drivers and all five se
 ## QUAL-293 | Constant declaration defaults in unpacked records
 
 11/12 focused original drivers accepted. t_struct_unpacked_init and its parameter variant gained, with 86/86 observed guards across all accepted cases. The %p rendering gap remains. Inventory I and CTest build399 are on QUAL-292.
+
+## QUAL-294 | Specialized interface widths through nested receivers
+
+27/29 original interface drivers accepted with simulation, 72/72 recognized guards reached. Frozen QUAL-292 CTest passed in 1608.67 s. Inventory I still uses QUAL-292.
