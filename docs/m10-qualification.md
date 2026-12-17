@@ -4594,3 +4594,7 @@ Pin468, build422, two-state. QUAL-270 and QUAL-349 with foreachflow;memberaxis;m
 ## QUAL-352 | Constant function fixed foreach
 
 Pin469, build422, two-state. QUAL-270 and QUAL-349 with constaxes;foreachflow;memberaxis;mixedforeach;grid;badgrid;columns;liverows;tuples;tuplemap;wordkey;arrayfold (12 passed). Pin468 silently emitted two zero parameters. Verilator 5.050 and ASan/UBSan C# printed FOREACH_CONST_OK after checking 3231 and 9. Slang 12.2.0 rejected the nonlocal shape reference at line 8 and accepted the variant moving the declaration at line 3 inside fold. LLVM 19 Vt.h line/branch 45.12/27.27 percent. See VFE-M10-INTERVAL-192. Verilator 5.050 compiled t_foreach_const with two Info messages for 7 and 8 and simulated through finish. Slang rejected it with 15 errors.
+
+## QUAL-353 | String bounds and elaboration output
+
+Pin470 build422 two-state. QUAL-270 and QUAL-349 with consttext;constaxes;foreachflow;arrayfold;memberaxis (5 passed). Pin469 rejected both constant calls. Slang 12.2.0 accepted. Verilator 5.050 and C# both emitted Info for 5 and 4 padded to eleven columns during compilation. Verilator and sanitized C# simulation printed CONST_TEXT_OK. LLVM 19 Vt.h lines/branches 45.12/27.27 percent. See VFE-M10-INTERVAL-193.

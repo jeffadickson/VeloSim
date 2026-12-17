@@ -3749,3 +3749,11 @@ TITLE: Fixed axes in constant functions
 STATEMENT: >>>
 Check C# folded local and module-shape checksums through packed simulation and reject duplicated or excess indices. Module shape access is a Verilator extension. See VFE-M10-INTERVAL-192.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-353
+STATUS: Draft
+TITLE: Local string bounds and elaboration observations
+STATEMENT: >>>
+C# packed verification shall separately check the CLI elaboration messages in order and the simulation checksum of csharp_consttext.sv. See VFE-M10-INTERVAL-193.
+<<<

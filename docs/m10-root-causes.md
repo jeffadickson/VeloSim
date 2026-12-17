@@ -1934,3 +1934,7 @@ Each generated loop previously consumed break locally. A scalar string traversed
 ## QUAL-352 | Constant function fixed foreach
 
 Constant interpreter previously aborted every foreach, then the module parameter fallback silently used zero. PAR6 requires elaboration-time display, PAR11 needs assignment patterns across nested records, PAR16 iterates an empty string. t_const_string_func and t_foreach_noivar also failed on O.
+
+## QUAL-353 | String bounds and elaboration output
+
+Two formerly unresolved calls required byte lengths independent of packed width and observable elaboration displays. t_const_string_func stops at 18 and needs string-return assignment with formatted concatenation.

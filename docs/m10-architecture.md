@@ -1765,3 +1765,7 @@ Map each active multi-axis foreach to its innermost loop while lowering the body
 ## QUAL-352 | Constant function fixed foreach
 
 Constant iteration shares the statement budget, visits named dimensions only, restores shadowed indices on every exit and propagates break through the entire foreach. The rank bound is 64. Only declaration bounds are read from runtime module storage.
+
+## QUAL-353 | String bounds and elaboration output
+
+Buffer displays for a direct parameter evaluation. Expose completed events through UhdmDatabase.ConstantDisplays, outside packed persistence. The CLI renders them to stderr after successful elaboration.

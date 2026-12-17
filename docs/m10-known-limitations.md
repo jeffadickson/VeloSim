@@ -1370,3 +1370,7 @@ This change does not unroll loops. Source inspection in the upstream driver stil
 ## QUAL-352 | Constant function fixed foreach
 
 Nonlocal array shape queries are a Verilator extension. The VFE_CONST_FOREACH fallback guard covers direct module body parameter calls with top-level foreach. Indirect and compound expressions still require review.
+
+## QUAL-353 | String bounds and elaboration output
+
+Single signed 32-bit elaboration display only, checked through the CLI. No general formatting claim. Only literal local string lengths and literal reassignments exercised.

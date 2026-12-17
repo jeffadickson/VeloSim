@@ -1882,3 +1882,7 @@ cs468foreachflow 13/18 simulated, 221/223 identified sites observed. t_foreach n
 ## QUAL-352 | Constant function fixed foreach
 
 cs469constaxes 5/8 simulated, all 142 identified sites observed. No new credit. Three direct parameters in t_foreach_const are now diagnosed instead of receiving zero.
+
+## QUAL-353 | String bounds and elaboration output
+
+cs470consttext simulated 3/5 with 21/21 identified sites observed. Only PAR11 still fails to evaluate in t_foreach_const.

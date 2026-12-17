@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-353 | String bounds and elaboration output
+
+Frontend 3bab6fb5e5b7ac674a7dadf4a559b014ea2d1d9d and VeloSim commit introducing verification/m10/csharp-const-text.json. cs470consttext simulated 3/5 with 21/21 identified sites observed. Only PAR11 still fails to evaluate in t_foreach_const. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-352 | Constant function fixed foreach
 
 Frontend f8a5c83027521a2d75bf9adecefd701c7ac3fc1b and VeloSim commit introducing verification/m10/csharp-const-axes.json. cs469constaxes 5/8 simulated, all 142 identified sites observed. No new credit. Three direct parameters in t_foreach_const are now diagnosed instead of receiving zero. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
