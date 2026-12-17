@@ -1,5 +1,17 @@
 # Continue M10
 
+## QUAL-363 | Frozen C# inventory R
+
+December 17 UTC. Independent Windows clones on codex/m10-completion. VeloSim a2ee92dd778a5fbef63580831876da3c237402f4 and frontend c37c102df285f762351965621aaf277f05545646. Windows .NET SDK 11.0.101 Release, pin480 Vfe.dll 7b79e0646f5d62184c98bedc1d527a5c5ef9a53f97f57dc8d01beb1caf0d69dd. WSL Ubuntu-24.04 build431 reader b04b47b0b33d092991c58bcce2e4fa555ab901591e6bd5d645c11aff95d2345a. clang++-19 -O3 -fvectorize -fslp-vectorize -march=native. Two-state only. The original Verilator v5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c simulator and simulator_st drivers use the same adapter and limits as Q. Three workers, phase limits 300/300/900/120 seconds and 28800 overall.
+
+WSL /tmp/m10dev1212/cs2238r480 PID 3240949 started 12:09:43 UTC. Verify all directories first. Check campaign.log, start.utc, complete.utc, exit, reconcile.log, summary.json and Windows CODEX_ARTIFACT_ROOT/VeloSim/m10-port222/pinned480/gate.stderr. From cs2238r480/test_regress verify sha256sum -c --quiet ../inputs.sha256 and run python3 -B velosim_compare.py ../../cs2238q472 ../../cs2238r480 after completion. Compare all IDs, driver hashes, 165 rand|constr status vectors and 117 historical failures. Baseline in scope264/inventory472. R includes QUAL-362 and excludes later work.
+
+Full CTest build429 pin476 281 probes passed 1/1, 1506.41 seconds. Exit 0 December 17 12:09:40 UTC, ct429.log SHA256 0a1ac380901f0948226d51fb604c39e6940be8c8d0841ce746e9c3c70ce60478. Input, CLI and CTest manifests verified, empty stderr.
+
+WSL /tmp/m10dev1212 full compiler_csharp_packed build430 pin477 PID 3231267 started 11:54:34 UTC, 283 probes. Build432 pin480 PID 3239694 started 12:07:49 UTC, 285 probes, using the build431 reader. Check build430/ct430.log ct430.exit ct430.done and pinned477/ct430.err and sha256sum -c --quiet inputs.sha256 cli.sha256 ct430.sha256 from build430. Likewise build432, ct432, pinned480. CTest limit 3200s outer 6800. Both active at 12:09:54 UTC, manifests verified.
+
+Q remains the latest reconciled inventory. R is pending. The 17 selected map simulations passed on build430. Post-Q focused recoveries include t_foreach_sideeff_uvm, t_const_string_func, t_param_implicit_string, t_string and t_string_to_bit. No additions to Q. t_string_size finishes but still fails five %s zero padding fields. Distinguish integral zeros and quoted literals from dynamic empty strings in the formatter. Keep t_string_byte failed. Continue with sparse map warnings and typed associative member methods. No four-state or other frontend campaigns.
+
 ## QUAL-362 | Separate literal and dynamic text widths
 
 Frontend c37c102df285f762351965621aaf277f05545646 and VeloSim commit introducing verification/m10/csharp-text-width.json. Pin480 passed 11/13 original string drivers with the two failure contracts preserved. Full packed 432 active. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

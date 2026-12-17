@@ -1928,3 +1928,11 @@ Build431 on pin477 recovered t_string_to_bit with all 26 guards hit, outside fro
 ## QUAL-362 | Separate literal and dynamic text widths
 
 Pin480 passed 11/13 original string drivers with the two failure contracts preserved. Full packed 432 active.
+
+## QUAL-363 | Frozen C# inventory R
+
+Full CTest build429 pin476 281 probes passed 1/1, 1506.41 seconds. Exit 0 December 17 12:09:40 UTC, ct429.log SHA256 0a1ac380901f0948226d51fb604c39e6940be8c8d0841ce746e9c3c70ce60478. Input, CLI and CTest manifests verified, empty stderr.
+
+WSL /tmp/m10dev1212 full compiler_csharp_packed build430 pin477 PID 3231267 started 11:54:34 UTC, 283 probes. Build432 pin480 PID 3239694 started 12:07:49 UTC, 285 probes, using the build431 reader. Check build430/ct430.log ct430.exit ct430.done and pinned477/ct430.err and sha256sum -c --quiet inputs.sha256 cli.sha256 ct430.sha256 from build430. Likewise build432, ct432, pinned480. CTest limit 3200s outer 6800. Both active at 12:09:54 UTC, manifests verified.
+
+Q remains the latest reconciled inventory. R is pending. The 17 selected map simulations passed on build430. Post-Q focused recoveries include t_foreach_sideeff_uvm, t_const_string_func, t_param_implicit_string, t_string and t_string_to_bit. No additions to Q. t_string_size finishes but still fails five %s zero padding fields. Distinguish integral zeros and quoted literals from dynamic empty strings in the formatter. Keep t_string_byte failed. Continue with sparse map warnings and typed associative member methods. No four-state or other frontend campaigns.

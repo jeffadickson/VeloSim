@@ -3829,3 +3829,11 @@ TITLE: Separate literal and dynamic text widths
 STATEMENT: >>>
 Check declaration and assignment paths, embedded zero bytes, overflowing packed initializers, empty strings and integral equality. Preserve original driver file comparisons. See VFE-M10-INTERVAL-202.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-363
+STATUS: Draft
+TITLE: Frozen C# inventory R
+STATEMENT: >>>
+Hold all 2238 original IDs and hashes fixed. Compare inventory Q to pin480 and build431 without retries, reporting nonexecuting acceptances and lost simulations separately. Recheck the original 117 failures and all 165 randomization and constraint phase vectors.
+<<<
