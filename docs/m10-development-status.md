@@ -1563,3 +1563,7 @@ cs392castmask accepted all 17 including four previously failing nested interface
 ## QUAL-288 | Associative arrays and open contracts, 2026-12-17 UTC
 
 At QUAL-288 all 13 focused associative drivers accepted. Seven historical failures reproduced. Full H remains active. Earlier QUAL-285 packed CTest passed 1/1.
+
+## QUAL-289 | Fixed array fields in constants and nested type aliases
+
+QUAL-289 C# 30/31 original drivers accepted including all 17 t_lparam_dep_iface, with 95/95 observed guards. Full inventory H and packed 392 started earlier on QUAL-288.

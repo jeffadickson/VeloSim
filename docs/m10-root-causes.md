@@ -1640,3 +1640,7 @@ Five array-pattern cases, one scoped parameter pattern and two queue cases reach
 ## QUAL-288 | Associative arrays and open contracts, 2026-12-17 UTC
 
 Four adapter contract conflicts, two source or generation rejections and one simulation stop remain in cs392focus. See the exact source and golden hashes and supplemental outcome columns in verification/m10/csharp-associative-recheck.json.
+
+## QUAL-289 | Fixed array fields in constants and nested type aliases
+
+Ten nested aliases used a receiver before its interface existed. Typed aggregate fields also consumed the width of one element, losing three bytes in a 65-bit record. External clock absence is an independent failure after correcting the layout.

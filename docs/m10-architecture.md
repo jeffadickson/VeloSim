@@ -1529,3 +1529,7 @@ Share header classification between caller binding and formal expansion. Stop in
 ## QUAL-288 | Context-size integral masks and check delayed interface outcomes
 
 Share the existing explicit-parameter coercion rule with numeric casts, typed casts and fixed-pattern leaves. Inspect the original expression before resizing so a fill literal and a sized bit remain distinct.
+
+## QUAL-289 | Fixed array fields in constants and nested type aliases
+
+Materialize the actual interface once before resolving a dependent typedef. Preserve its original identity across re-exports. Record array types keep declaration bounds and element signedness. Use declaration-order high lanes for constant projection and preserve the unpacked range in UHDM.

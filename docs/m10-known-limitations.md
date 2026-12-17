@@ -1134,3 +1134,7 @@ No guard counts in split no-inline outputs. The original generic parameter drive
 ## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
 
 The 117 historical failures now split into 106 recovered simulation contracts, four recovered non-simulation contracts and seven open contracts. Across all 2238 drivers semantic qualification and flaky counts remain unestablished.
+
+## QUAL-289 | Fixed array fields in constants and nested type aliases
+
+One fixed array dimension in supported constant integral record fields. This does not establish general variable record slices. A supplemental clock is outside a --binary driver. Separately, t_queue_slice:131 expects only five entries after an oversized copy to [$:5]. Pinned Verilator 5.050 reproduces that expectation with resize(N_MaxSize - 1) in verilated_types.h, while VeloSim preserves six. Keep open for reference adjudication.

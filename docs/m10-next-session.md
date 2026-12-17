@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-289 | Fixed array fields in constants and nested type aliases
+
+Frontend 0687bea19cb434cd641663a5dcdfc7b88e5a80a6 and VeloSim commit introducing verification/m10/csharp-record-constants.json. QUAL-289 C# 30/31 original drivers accepted including all 17 t_lparam_dep_iface, with 95/95 observed guards. Full inventory H and packed 392 started earlier on QUAL-288. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.
+
 ## QUAL-288 | Associative arrays and open contracts, 2026-12-17 UTC
 
 C# only. Verified frontend 8a9ec669602a1bfec83ad4b8be7ec12268f5379d and VeloSim e436b1d3efb933c7fd0ce6b1fdc1bcaef176a60d. See verification/m10/csharp-associative-recheck.json and csharp-cast-mask.json. C++ and Rust parity remains on [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7791347367).

@@ -3237,3 +3237,11 @@ TITLE: Preserve fill literals in explicit integral contexts
 STATEMENT: >>>
 C# simulations shall preserve mask values across nested parameterized interface connections. Delayed interface checks shall have an independent completion witness from the checking process. Trace tests/native/csharp_castmask.sv and csharp_delayedif.sv to verification/m10/csharp-cast-mask.json. See VFE-M10-INTERVAL-128.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-289
+STATUS: Draft
+TITLE: Fixed array members in record constants and transitive interface types
+STATEMENT: >>>
+The C# packed path shall check unequal and equal 65-bit records, signed subscripts and specialization-dependent alias widths through csharp_recordarray.sv and csharp_typechain.sv. Record original driver outcomes separately from supplemental external-clock runs in verification/m10/csharp-record-constants.json. See VFE-M10-INTERVAL-129.
+<<<
