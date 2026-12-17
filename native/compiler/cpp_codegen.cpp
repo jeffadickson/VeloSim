@@ -487,11 +487,18 @@ protected:
 
     static bool is_signed_var(Node* n) {
         if (n->get_field_bool("VpiSigned")) return true;
-        // An int defaults to signed only without explicit type information.
-        // The packed graph preserves int unsigned in both type and variable.
-        if (n->object_type()==OT::IntVar) {
-            auto* type=unwrap_ts(ref1(n,"Typespec"));
-            if (type && type->object_type()==OT::IntTypespec) return type->get_field_bool("VpiSigned");
+        // C# records an explicit unsigned atom in its matching typespec.
+        // Consult it for scalar and array leaves before applying the default
+        // for legacy graphs that carry only the variable kind.
+        if (auto* type = unwrap_ts(ref1(n, "Typespec"))) {
+            const auto var = n->object_type();
+            const auto ts = type->object_type();
+            if ((var == OT::ByteVar && ts == OT::ByteTypespec) ||
+                (var == OT::ShortIntVar && ts == OT::ShortIntTypespec) ||
+                (var == OT::IntVar && ts == OT::IntTypespec) ||
+                (var == OT::LongIntVar && ts == OT::LongIntTypespec) ||
+                (var == OT::IntegerVar && ts == OT::IntegerTypespec))
+                return type->get_field_bool("VpiSigned");
         }
         switch (n->object_type()) {
             case OT::IntegerVar:

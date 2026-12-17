@@ -1394,3 +1394,7 @@ Only %s, %0s, %d, %0d and %% in the new constant formatter, decimal operands thr
 ## QUAL-359 | Independent sparse record member traversal
 
 Only one int-valued sparse member, both axes unsigned int. No missing-entry warning, whole owner deletion or storage for independently created empty owners. Original coverage-expression driver needs instrumentation and is outside the 17 selected drivers.
+
+## QUAL-360 | Fixed byte literals and integer atom signedness
+
+Literal conversion bounded at 65,536 fixed unpacked byte elements, one dimension and 8-bit characters. Covers module declarations and simple assignments. t_string_byte expects a leading zero unlike section 5.9 and t_string. No dialect switching.

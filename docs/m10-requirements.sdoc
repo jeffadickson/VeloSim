@@ -3805,3 +3805,11 @@ TITLE: Independent sparse record member traversal
 STATEMENT: >>>
 Exercise sparse owner lookup, first key zero, empty rows, missed probes, variable mutation and maximal key values. Check that reads do not insert entries. Keep differential warning and storage observations separate. See VFE-M10-INTERVAL-199.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-360
+STATUS: Draft
+TITLE: Literal conversion for fixed unpacked bytes
+STATEMENT: >>>
+Preserve signedness from matching integer atom typespecs in C# graphs, including array elements. Exercise both declaration directions, nonzero bounds, packed versus unpacked padding and high-bit signed and unsigned comparisons. See VFE-M10-INTERVAL-200.
+<<<

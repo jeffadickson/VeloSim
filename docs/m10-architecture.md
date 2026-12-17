@@ -1789,3 +1789,7 @@ Per-call string storage carries named function results through assignments and e
 ## QUAL-359 | Independent sparse record member traversal
 
 Save the owner in the high half of a 64-bit lower bound. Short-circuit exists before next to preserve zero. Check high words at each iteration. Retain the enclosing cursor fast path.
+
+## QUAL-360 | Fixed byte literals and integer atom signedness
+
+Emit declaration-order positional patterns for byte literals. The shared generator checks the matching atom typespec before falling back to signed defaults. Only C# graphs were tested.

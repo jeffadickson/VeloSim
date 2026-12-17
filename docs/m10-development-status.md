@@ -1916,3 +1916,7 @@ Pin476 simulated 17/17 associative and sparse member drivers. Complete packed bu
 The 2,238 original two-state C# drivers accepted 1,084 first attempts including 1,037 simulations (+2 vs P, no losses), 44 compile only, 2 positive lint and 1 diagnostic. 1,153 failed and t_array_pattern_enum skipped. No retries. t_foreach_const and t_foreach_nested now simulated successfully. t_foreach advanced to a generated-source check and still failed. No other category transitions.
 
 All IDs and driver hashes matched P. Unchanged rand|constr verdicts and phase vectors across 165 drivers, 158 accepted including 154 simulations. Matched the original 117 by hash with 110 accepted, 106 simulated, and the same seven blocked per QUAL-239. Do not add focused results. No forced or detected timeout or kill results. Flakiness and true semantic failure counts remain unmeasured. Zero independent qualification credits inferred.
+
+## QUAL-360 | Fixed byte literals and integer atom signedness
+
+Build430 pin477 simulated 30 successful drivers of 32 selected, one compile-only acceptance, t_string_byte remains incompatible. t_string recovered outside Q. Packed build429 and 430 running.
