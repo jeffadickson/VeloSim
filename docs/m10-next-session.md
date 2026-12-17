@@ -1,5 +1,11 @@
 # Continue M10
 
+## December 17 | C# pin474 continuation
+
+VeloSim 849deb04fdd6ca9996f3ef1e7598ae6508141179 with frontend 7acbbbc6c8338c192acd38bdb47c777fec4f0602. Windows .NET 11.0.101 Release pin474 Vfe.dll 77e760961aaa1566e0d2cfee3523b8924fd970cc8beaea96bb15af09e83f8905 and Linux build422 reader as QUAL-356. CTest 427 on pin471 and CTest 428 on pin474 were active at 11:10 UTC. Verify exit, completion timestamps, CLI and input manifests before claiming results. Q is the independent pin472 inventory. Do not mix focused or later test results into it.
+
+Next investigate t_const_string_func on pin474. The original source passed Slang 12.2.0 and completed in Verilator 5.050 with --binary -Wno-fatal --top-module t. The QUAL-270 sanitized C# path stopped at line 18. Its generated startup comparison has 80-bit zero on the left and FOOBAR0123 on the right. Check TryFoldStringResult, named function result assignments, $sformatf and the module parameter fallback together. Preserve validation of unsupported formats and partial execution. Inventory P has 40 driver names matching string|sformat|format. Ten simulated successfully, nine failed simulation, one each failed generation and elaboration, two failed driver expectations and 17 reported unsupported contracts. This is a search group, not a shared diagnosis.
+
 ## QUAL-357 | Unsigned sparse record owners
 
 Frontend 7acbbbc6c8338c192acd38bdb47c777fec4f0602 and VeloSim commit introducing verification/m10/csharp-sparse-rows.json. cs474sparserows simulated all 10 selected drivers with 192/194 identified sites observed. Recovered t_foreach_sideeff_uvm including all three guards. Two sites remain unobserved in t_constraint_assoc_arr_basic. Inventory Q stays on pin472. CTest 428 runs on pin474. See the latest handoff for frozen inventory and CTest revisions. C# only. Port parity deferred under frontend issue 58.

@@ -1954,3 +1954,7 @@ An explicit this receiver failed column lookup and treating selected rows as run
 ## QUAL-357 | Unsigned sparse record owners
 
 Iteration over an associative field of an associative record used unresolved size. Project both unsigned int keys into a single 64-bit key and traverse distinct high words, then entries for one owner. t_foreach_iface still needs top-level unpacked ports and t_foreach requires actual loop unrolling and constant propagation.
+
+## December 17 | C# pin474 continuation
+
+Next investigate t_const_string_func on pin474. The original source passed Slang 12.2.0 and completed in Verilator 5.050 with --binary -Wno-fatal --top-module t. The QUAL-270 sanitized C# path stopped at line 18. Its generated startup comparison has 80-bit zero on the left and FOOBAR0123 on the right. Check TryFoldStringResult, named function result assignments, $sformatf and the module parameter fallback together. Preserve validation of unsupported formats and partial execution. Inventory P has 40 driver names matching string|sformat|format. Ten simulated successfully, nine failed simulation, one each failed generation and elaboration, two failed driver expectations and 17 reported unsupported contracts. This is a search group, not a shared diagnosis.
