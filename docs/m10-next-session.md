@@ -58,6 +58,8 @@ Paired C# frontend `c647185b29bf6dd584f7959b04905a714ceb8f17` (`VFE-M10-INTERVAL
    ```
 5. **Remaining Semantic Closure**:
    - Inspect any regressions or remaining failure clusters from Inventory W, add permanent failing-first regression tests before fixing, update StrictDoc (`VFE-M10-INTERVAL-230+` / `VSIM-M10-QUAL-392+`) and GitHub issue `#58`, and reproduce a clean second pass.
+6. **Deferred C++ and Rust Frontend Parity**:
+   - When C++ and Rust frontend parity work reopens after C# M10 closure, execute the phased roadmap in `velosim-frontend/CPP-RUST-PARITY-PLAN.md` (tracked in `jeffadickson/velosim-frontend#58` and issues `#1`–`#57`) to align `vfe_cpp` (`velosim_cc` direct compiler integration via `VELOSIM_BUILD_COMPILER` / `VELOSIM_VFE_CPP_DIR`), `vfe-cpp`, and `vfe-rs` with `vfe-cs`.
 
 ## QUAL-390 | Wave 228 full gap-closure implementation (build verified, tests deferred)
 
