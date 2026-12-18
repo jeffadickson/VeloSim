@@ -10,9 +10,10 @@ int main(int argc, char** argv) {
     using namespace vfe::uhdm;
     const bool split=argc==6 && std::string(argv[3])=="--no-inline" && argv[4][0];
     const bool public_flat=argc==4 && std::string(argv[3])=="--public-flat-rw";
+    const bool four_state=argc==4 && std::string(argv[3])=="--four-state";
     const bool startup=argc==6 && std::string(argv[3])=="--split-initial" && argv[4][0];
-    if (argc != 3 && !split && !public_flat && !startup) {
-        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h [--no-inline prefix existing-class-dir | --public-flat-rw | --split-initial basename existing-dir]\n";
+    if (argc != 3 && !split && !public_flat && !four_state && !startup) {
+        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h [--no-inline prefix existing-class-dir | --public-flat-rw | --four-state | --split-initial basename existing-dir]\n";
         return 2;
     }
     try {
@@ -34,6 +35,8 @@ int main(int argc, char** argv) {
         // Keep module data live and register its original SV names for
         // flat VPI access. This is independent of process inlining.
         opts.emit_vpi=public_flat;
+        opts.four_state=four_state;
+        opts.enable_coroutines=!four_state;
         if (startup) {
             if (!std::filesystem::is_directory(argv[5])) return 2;
             opts.initial_source_filename=argv[4];

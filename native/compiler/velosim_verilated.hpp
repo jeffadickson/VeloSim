@@ -23,6 +23,7 @@
 #include <initializer_list>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -30,7 +31,12 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#if defined(__cplusplus) && __cplusplus >= 202002L
+#include <coroutine>
+#endif
 
 #if defined(_WIN32)
 #define VS_VPI_EXPORT __declspec(dllexport)
@@ -2076,6 +2082,570 @@ inline void invoke_cb(H* h) {
     if (d.value) d.value = &h->cbv;
     if (d.cb_rtn) d.cb_rtn(&d);
 }
+
+#if defined(__cplusplus) && __cplusplus >= 202002L
+struct VModelExit {};
+
+struct VDelaySched;
+struct VForkSyncState;
+struct VCoroSlot;
+
+struct VProc : std::enable_shared_from_this<VProc> {
+    enum State : int { FINISHED = 0, RUNNING = 1, WAITING = 2, SUSPENDED = 3, KILLED = 4 };
+    int state = RUNNING;
+    bool is_scope_wrapper = false;
+    VDelaySched* sched = nullptr;
+    std::weak_ptr<VProc> parent;
+    std::vector<std::shared_ptr<VProc>> children;
+    std::vector<std::shared_ptr<VForkSyncState>> on_done_syncs;
+    std::weak_ptr<VCoroSlot> suspended_slot;
+    bool done_notified = false;
+
+    bool is_dead() const { return state == KILLED || state == FINISHED; }
+
+    bool has_live_descendant() const {
+        for (const auto& c : children) {
+            if (c && (!c->is_dead() || c->has_live_descendant())) return true;
+        }
+        return false;
+    }
+
+    static std::shared_ptr<VProc> spawn(const std::shared_ptr<VProc>& par, VDelaySched* s = nullptr) {
+        auto p = std::make_shared<VProc>();
+        p->sched = s ? s : (par ? par->sched : nullptr);
+        if (par) {
+            p->parent = par;
+            std::erase_if(par->children, [](const std::shared_ptr<VProc>& c) {
+                return !c || (c->is_dead() && !c->has_live_descendant());
+            });
+            par->children.push_back(p);
+        }
+        return p;
+    }
+
+    std::shared_ptr<VProc> process_owner() {
+        auto cur = shared_from_this();
+        while (cur && cur->is_scope_wrapper) {
+            auto par = cur->parent.lock();
+            if (!par) break;
+            cur = std::move(par);
+        }
+        return cur;
+    }
+
+    static bool is_ancestor_or_eq(const VProc* anc, const VProc* desc) {
+        if (!anc || !desc) return false;
+        std::shared_ptr<const VProc> holder;
+        const VProc* cur = desc;
+        while (cur) {
+            if (cur == anc) return true;
+            holder = cur->parent.lock();
+            cur = holder.get();
+        }
+        return false;
+    }
+
+    inline void notify_done();
+    inline void finish();
+    inline void kill_tree();
+
+    void kill_children() {
+        auto subs = std::move(children);
+        children.clear();
+        for (auto& c : subs) {
+            if (c) c->kill_tree();
+        }
+    }
+
+    void kill_fork_children_except(const VProc* active_leaf) {
+        auto subs = std::move(children);
+        children.clear();
+        for (auto& c : subs) {
+            if (!c) continue;
+            if (c->is_scope_wrapper && is_ancestor_or_eq(c.get(), active_leaf)) {
+                children.push_back(c);
+                c->kill_fork_children_except(active_leaf);
+            } else {
+                c->kill_tree();
+            }
+        }
+    }
+
+    void collect_fork_children_except(const VProc* active_leaf,
+                                      std::vector<std::shared_ptr<VProc>>& out) const {
+        (void)active_leaf;
+        for (const auto& c : children) {
+            if (!c) continue;
+            if (c->is_scope_wrapper) {
+                c->collect_fork_children_except(active_leaf, out);
+            } else if (!c->is_dead()) {
+                out.push_back(c);
+            }
+        }
+    }
+};
+
+struct VProcFinishGuard {
+    std::shared_ptr<VProc> proc;
+    ~VProcFinishGuard() { if (proc) proc->finish(); }
+};
+
+struct VCoroSlot {
+    std::coroutine_handle<> coro{};
+    std::shared_ptr<VProc> proc;
+    VCoroSlot(std::coroutine_handle<> c, std::shared_ptr<VProc> p) : coro(c), proc(std::move(p)) {}
+    ~VCoroSlot() { if (coro) coro.destroy(); }
+};
+
+struct VCoroHandle {
+    std::shared_ptr<VCoroSlot> slot;
+
+    VCoroHandle() = default;
+    VCoroHandle(std::coroutine_handle<> c, std::shared_ptr<VProc> p) {
+        if (c) {
+            slot = std::make_shared<VCoroSlot>(c, p);
+            if (p) {
+                p->suspended_slot = slot;
+                if (p->state != VProc::KILLED) p->state = VProc::WAITING;
+            }
+        }
+    }
+    VCoroHandle(VCoroHandle&&) noexcept = default;
+    VCoroHandle& operator=(VCoroHandle&&) noexcept = default;
+    VCoroHandle(const VCoroHandle&) = delete;
+    VCoroHandle& operator=(const VCoroHandle&) = delete;
+    ~VCoroHandle() = default;
+
+    bool empty() const {
+        return !slot || !slot->coro;
+    }
+    bool dead() const {
+        return !slot || !slot->coro || (slot->proc && slot->proc->state == VProc::KILLED);
+    }
+    bool resume() {
+        auto s = std::move(slot);
+        if (!s || !s->coro) return false;
+        auto c = std::exchange(s->coro, nullptr);
+        auto p = std::move(s->proc);
+        if (p) {
+            if (auto cur = p->suspended_slot.lock(); cur.get() == s.get()) {
+                p->suspended_slot.reset();
+            }
+            if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
+        }
+        s.reset();
+        c.resume();
+        return true;
+    }
+};
+
+struct VCoro {
+    struct promise_type {
+        std::coroutine_handle<> continuation{};
+        VCoro* owner = nullptr;
+        bool aborted = false;
+
+        VCoro get_return_object() { return VCoro{this}; }
+        std::suspend_never initial_suspend() noexcept { return {}; }
+
+        struct FinalAwaiter {
+            bool await_ready() noexcept { return false; }
+            std::coroutine_handle<> await_suspend(std::coroutine_handle<promise_type> h) noexcept {
+                auto& p = h.promise();
+                auto cont = std::exchange(p.continuation, nullptr);
+                const bool ab = p.aborted;
+                if (p.owner) {
+                    p.owner->was_aborted = ab;
+                    p.owner->promise = nullptr;
+                    p.owner = nullptr;
+                }
+                h.destroy();
+                if (ab) {
+                    if (cont) cont.destroy();
+                    return std::noop_coroutine();
+                }
+                return cont ? cont : std::noop_coroutine();
+            }
+            void await_resume() noexcept {}
+        };
+        FinalAwaiter final_suspend() noexcept { return {}; }
+
+        void unhandled_exception() {
+            try { throw; }
+            catch (const VModelExit&) { aborted = true; }
+        }
+        void return_void() noexcept {}
+
+        ~promise_type() {
+            if (owner) {
+                owner->was_aborted = aborted;
+                owner->promise = nullptr;
+                owner = nullptr;
+            }
+            if (continuation) continuation.destroy();
+        }
+    };
+
+    promise_type* promise = nullptr;
+    bool was_aborted = false;
+
+    explicit VCoro(promise_type* p) : promise(p) {
+        if (promise) promise->owner = this;
+    }
+    VCoro(VCoro&& other) noexcept
+        : promise(std::exchange(other.promise, nullptr)), was_aborted(other.was_aborted) {
+        if (promise) promise->owner = this;
+    }
+    VCoro(const VCoro&) = delete;
+    VCoro& operator=(const VCoro&) = delete;
+    VCoro& operator=(VCoro&&) = delete;
+    ~VCoro() {
+        if (promise) promise->owner = nullptr;
+    }
+
+    bool await_ready() const noexcept { return !promise; }
+    void await_suspend(std::coroutine_handle<> h) noexcept {
+        if (promise) promise->continuation = h;
+    }
+    void await_resume() const {
+        if (was_aborted) throw VModelExit{};
+    }
+};
+
+struct VDelaySched {
+    std::multimap<uint64_t, VCoroHandle> timed;
+    std::vector<VCoroHandle> deferred;
+    std::vector<VCoroHandle> zero_delay;
+    bool clearing = false;
+
+    struct ActiveAwaitable {
+        VDelaySched& sched;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
+                return false;
+            }
+            sched.deferred.emplace_back(h, std::move(proc));
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    struct DelayAwaitable {
+        VDelaySched& sched;
+        uint64_t deadline;
+        bool is_zero;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
+                return false;
+            }
+            if (is_zero) sched.zero_delay.emplace_back(h, std::move(proc));
+            else sched.timed.emplace(deadline, VCoroHandle{h, std::move(proc)});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    ActiveAwaitable defer_active(std::shared_ptr<VProc> p) {
+        return ActiveAwaitable{*this, std::move(p)};
+    }
+
+    DelayAwaitable delay(uint64_t now, uint64_t ticks, std::shared_ptr<VProc> p) {
+        if (ticks == 0) return DelayAwaitable{*this, now, true, std::move(p)};
+        return DelayAwaitable{*this, now + ticks, false, std::move(p)};
+    }
+
+    void defer_handle(VCoroHandle&& h) {
+        if (clearing || h.dead()) return;
+        deferred.emplace_back(std::move(h));
+    }
+
+    void enqueue_kill_unwind(std::coroutine_handle<> c, std::shared_ptr<VProc> p) {
+        if (clearing || !c) {
+            if (c) c.destroy();
+            return;
+        }
+        VCoroHandle h;
+        h.slot = std::make_shared<VCoroSlot>(c, std::move(p));
+        deferred.emplace_back(std::move(h));
+    }
+
+    void prune_killed() {
+        while (!timed.empty() && timed.begin()->second.dead()) {
+            timed.erase(timed.begin());
+        }
+    }
+
+    bool resume_deferred() {
+        if (deferred.empty()) return false;
+        auto batch = std::move(deferred);
+        deferred.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    bool resume_zero() {
+        if (zero_delay.empty()) return false;
+        auto batch = std::move(zero_delay);
+        zero_delay.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    bool has_timed_at(uint64_t now) {
+        prune_killed();
+        return !timed.empty() && timed.begin()->first <= now;
+    }
+
+    bool resume_timed(uint64_t now) {
+        prune_killed();
+        bool any = false;
+        while (!timed.empty() && timed.begin()->first <= now) {
+            auto it = timed.begin();
+            VCoroHandle h = std::move(it->second);
+            timed.erase(it);
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    bool has_active() const {
+        for (const auto& h : deferred) if (!h.empty()) return true;
+        return false;
+    }
+
+    bool has_zero() const {
+        for (const auto& h : zero_delay) if (!h.dead()) return true;
+        return false;
+    }
+
+    uint64_t next_time(uint64_t now) const {
+        if (has_active() || has_zero()) return now;
+        for (const auto& kv : timed) {
+            if (!kv.second.dead()) return kv.first;
+        }
+        return ~0ULL;
+    }
+
+    void clear() {
+        clearing = true;
+        for (;;) {
+            if (deferred.empty() && zero_delay.empty() && timed.empty()) break;
+            auto d = std::move(deferred); deferred.clear();
+            auto z = std::move(zero_delay); zero_delay.clear();
+            auto t = std::move(timed); timed.clear();
+        }
+        clearing = false;
+    }
+};
+
+struct VTriggerSched {
+    std::vector<VCoroHandle> waiting;
+    std::vector<VCoroHandle> ready_q;
+
+    struct TriggerAwaitable {
+        VTriggerSched& s;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (proc && proc->state == VProc::KILLED) {
+                return false;
+            }
+            s.waiting.emplace_back(h, std::move(proc));
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    TriggerAwaitable await_trigger(std::shared_ptr<VProc> p) {
+        return TriggerAwaitable{*this, std::move(p)};
+    }
+
+    void fire() {
+        if (waiting.empty()) return;
+        auto batch = std::move(waiting);
+        waiting.clear();
+        for (auto& h : batch) {
+            if (!h.dead()) ready_q.emplace_back(std::move(h));
+        }
+    }
+
+    bool resume_ready() {
+        if (ready_q.empty()) return false;
+        auto batch = std::move(ready_q);
+        ready_q.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    void clear() {
+        auto w = std::move(waiting); waiting.clear();
+        auto r = std::move(ready_q); ready_q.clear();
+    }
+};
+
+struct VWaitSched {
+    std::vector<VCoroHandle> waiting;
+
+    struct WaitAwaitable {
+        VWaitSched& s;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (proc && proc->state == VProc::KILLED) {
+                return false;
+            }
+            s.waiting.emplace_back(h, std::move(proc));
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    WaitAwaitable await_poll(std::shared_ptr<VProc> p) {
+        return WaitAwaitable{*this, std::move(p)};
+    }
+
+    bool resume_all() {
+        if (waiting.empty()) return false;
+        auto batch = std::move(waiting);
+        waiting.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    void clear() {
+        auto w = std::move(waiting); waiting.clear();
+    }
+};
+
+struct VForkSyncState {
+    size_t counter = 0;
+    VCoroHandle susp;
+    VDelaySched* sched = nullptr;
+    bool inited = false;
+
+    void done() {
+        if (!inited || counter == 0) return;
+        --counter;
+        if (counter == 0 && !susp.empty()) {
+            VCoroHandle h = std::move(susp);
+            if (sched) sched->defer_handle(std::move(h));
+        }
+    }
+};
+
+inline void VProc::notify_done() {
+    if (done_notified) return;
+    done_notified = true;
+    auto syncs = std::move(on_done_syncs);
+    on_done_syncs.clear();
+    for (auto& st : syncs) {
+        if (st) st->done();
+    }
+}
+
+inline void VProc::finish() {
+    if (state != KILLED && state != FINISHED) state = FINISHED;
+    notify_done();
+}
+
+inline void VProc::kill_tree() {
+    auto subs = std::move(children);
+    children.clear();
+    for (auto& c : subs) {
+        if (c) c->kill_tree();
+    }
+    if (state != KILLED && state != FINISHED) state = KILLED;
+    notify_done();
+    if (auto sl = suspended_slot.lock()) {
+        suspended_slot.reset();
+        if (sl->coro) {
+            auto c = std::exchange(sl->coro, nullptr);
+            if (sched && !sched->clearing) {
+                sched->enqueue_kill_unwind(c, shared_from_this());
+            } else {
+                c.destroy();
+            }
+        }
+    }
+}
+
+struct VForkSync {
+    std::shared_ptr<VForkSyncState> state{std::make_shared<VForkSyncState>()};
+
+    void init(size_t count, std::shared_ptr<VProc> parent, VDelaySched* sched) {
+        (void)parent;
+        state->counter = count;
+        state->sched = sched;
+        state->inited = true;
+        state->susp = VCoroHandle{};
+    }
+
+    void watch(const std::shared_ptr<VProc>& child) {
+        if (!child || child->is_dead()) {
+            state->done();
+            return;
+        }
+        child->on_done_syncs.push_back(state);
+    }
+
+    struct JoinAwaitable {
+        std::shared_ptr<VForkSyncState> state;
+        std::shared_ptr<VProc> parent;
+        bool await_ready() const noexcept { return !state || state->counter == 0; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (!state || state->counter == 0 ||
+                (state->sched && state->sched->clearing) ||
+                (parent && parent->state == VProc::KILLED)) {
+                return false;
+            }
+            state->susp = VCoroHandle{h, std::move(parent)};
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    JoinAwaitable join(std::shared_ptr<VProc> parent) {
+        return JoinAwaitable{state, std::move(parent)};
+    }
+};
+
+struct VDisableQueue {
+    std::vector<std::shared_ptr<VProc>> procs;
+
+    void add(const std::shared_ptr<VProc>& p) {
+        std::erase_if(procs, [](const std::shared_ptr<VProc>& sp) {
+            return !sp || (sp->is_dead() && !sp->has_live_descendant());
+        });
+        if (p) procs.push_back(p);
+    }
+
+    void disable_all() {
+        auto batch = std::move(procs);
+        procs.clear();
+        for (const auto& sp : batch) {
+            if (sp && (!sp->is_dead() || sp->has_live_descendant())) sp->kill_tree();
+        }
+    }
+
+    void clear() { procs.clear(); }
+};
+#endif
 
 } // namespace vsim_rt
 

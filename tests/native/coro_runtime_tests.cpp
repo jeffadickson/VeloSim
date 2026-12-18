@@ -1,0 +1,345 @@
+#include "velosim_verilated.hpp"
+#include <cassert>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace vsim_rt;
+
+struct RuntimeHarness {
+    VDelaySched sched;
+    VTriggerSched trig;
+    VWaitSched wait_sched;
+    VDisableQueue dq;
+    uint64_t now = 0;
+
+    void settle() {
+        for (;;) {
+            bool prog = false;
+            while (sched.resume_deferred() || trig.resume_ready() || wait_sched.resume_all()) prog = true;
+            if (sched.resume_zero()) {
+                prog = true;
+                continue;
+            }
+            if (!prog) break;
+        }
+    }
+};
+
+VCoro inner_task(RuntimeHarness& h, std::shared_ptr<VProc> p, std::vector<std::string>& log, bool throw_exit) {
+    VProcFinishGuard fg{p};
+    log.push_back("inner_start");
+    co_await h.sched.delay(h.now, 5, p);
+    if (p->state == VProc::KILLED) co_return;
+    log.push_back("inner_t5");
+    if (throw_exit) throw VModelExit{};
+    log.push_back("inner_end");
+}
+
+VCoro outer_task(RuntimeHarness& h, std::shared_ptr<VProc> p, std::vector<std::string>& log, bool throw_exit) {
+    VProcFinishGuard fg{p};
+    log.push_back("outer_start");
+    co_await inner_task(h, p, log, throw_exit);
+    if (p->state == VProc::KILLED) co_return;
+    log.push_back("outer_after_inner");
+}
+
+void test_coro_nesting_and_modelexit() {
+    {
+        RuntimeHarness h;
+        std::vector<std::string> log;
+        auto root = VProc::spawn(nullptr);
+        (void)outer_task(h, root, log, false);
+        assert(log.size() == 2 && log[0] == "outer_start" && log[1] == "inner_start");
+        assert(h.sched.next_time(0) == 5);
+        h.now = 5;
+        h.sched.resume_timed(5);
+        h.settle();
+        assert(log.size() == 5);
+        assert(log[2] == "inner_t5" && log[3] == "inner_end" && log[4] == "outer_after_inner");
+        assert(root->state == VProc::FINISHED);
+    }
+    // Async VModelExit unwinding must cleanly tear down caller + callee frames with 0 leaks.
+    {
+        RuntimeHarness h;
+        std::vector<std::string> log;
+        auto root = VProc::spawn(nullptr);
+        (void)outer_task(h, root, log, true);
+        h.now = 5;
+        h.sched.resume_timed(5);
+        h.settle();
+        assert(log.size() == 3);
+        assert(log[2] == "inner_t5");
+        assert(root->state == VProc::FINISHED);
+    }
+}
+
+void test_active_zero_timed_ordering_and_prune() {
+    RuntimeHarness h;
+    std::vector<int> order;
+    auto root = VProc::spawn(nullptr);
+
+    auto p_zero = VProc::spawn(root);
+    auto fn_zero = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.sched.delay(0, 0, p);
+        order.push_back(20);
+    };
+    auto p_act = VProc::spawn(root);
+    auto fn_act = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.sched.defer_active(p);
+        order.push_back(10);
+    };
+    auto p_t3 = VProc::spawn(root);
+    auto fn_t3 = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.sched.delay(0, 3, p);
+        order.push_back(30);
+    };
+    auto p_t1 = VProc::spawn(root);
+    auto fn_t1 = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.sched.delay(0, 1, p);
+        if (p->state == VProc::KILLED) co_return;
+        order.push_back(999);
+    };
+
+    (void)fn_zero(p_zero);
+    (void)fn_act(p_act);
+    (void)fn_t3(p_t3);
+    (void)fn_t1(p_t1);
+
+    // Kill earlier timed process; next_time must skip t=1 and report t=0 (#0 / deferred).
+    p_t1->kill_tree();
+    assert(h.sched.next_time(0) == 0);
+    h.settle();
+    assert(order.size() == 2 && order[0] == 10 && order[1] == 20);
+    // Prune killed timed entries so next_time skips t=1 -> t=3.
+    assert(h.sched.next_time(0) == 3);
+    h.now = 3;
+    h.sched.resume_timed(3);
+    h.settle();
+    assert(order.size() == 3 && order[2] == 30);
+}
+
+VCoro fork_grandchild(RuntimeHarness& h, std::shared_ptr<VProc> p, int& bad) {
+    VProcFinishGuard fg{p};
+    co_await h.sched.delay(h.now, 3, p);
+    if (p->state == VProc::KILLED) co_return;
+    bad = 1;
+}
+
+VCoro finished_middle_fork_owner(RuntimeHarness& h, std::shared_ptr<VProc> p, int& bad) {
+    VProcFinishGuard fg{p};
+    auto gc = VProc::spawn(p);
+    (void)fork_grandchild(h, gc, bad);
+    co_await h.sched.delay(h.now, 1, p);
+    // Middle finishes at t=1 while grandchild waits until t=3!
+}
+
+void test_disable_finished_parent_live_grandchild_and_join_any() {
+    RuntimeHarness h;
+    int bad = 0;
+    auto root = VProc::spawn(nullptr);
+    auto mid = VProc::spawn(root);
+    h.dq.add(mid);
+    (void)finished_middle_fork_owner(h, mid, bad);
+
+    h.now = 1;
+    h.sched.resume_timed(1);
+    h.settle();
+    assert(mid->state == VProc::FINISHED);
+    assert(mid->has_live_descendant());
+    assert(h.sched.next_time(1) == 3);
+
+    // Disabling mid after mid finished MUST kill its live grandchild!
+    h.now = 2;
+    h.dq.disable_all();
+    assert(h.sched.next_time(2) == ~0ULL);
+    assert(bad == 0);
+
+    // join_any + double-kill idempotency + VTriggerSched
+    auto b1 = VProc::spawn(root);
+    auto b2 = VProc::spawn(root);
+    VForkSync sync;
+    sync.init(1, root, &h.sched);
+    sync.watch(b1);
+    sync.watch(b2);
+    int woken = 0;
+    auto run_joiner = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await sync.join(p);
+        woken++;
+    };
+    auto run_b1 = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.trig.await_trigger(p);
+        if (p->state == VProc::KILLED) co_return;
+    };
+    auto run_b2 = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.sched.delay(h.now, 4, p);
+        if (p->state == VProc::KILLED) co_return;
+    };
+    (void)run_b1(b1);
+    (void)run_b2(b2);
+    (void)run_joiner(root);
+    h.trig.fire();
+    h.settle();
+    assert(woken == 1);
+    b2->kill_tree();
+    b2->kill_tree();
+    assert(h.sched.next_time(2) == ~0ULL);
+}
+
+void test_clear_while_suspended() {
+    RuntimeHarness h;
+    auto root = VProc::spawn(nullptr);
+    auto fn = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await h.sched.delay(0, 10, p);
+    };
+    (void)fn(root);
+    h.sched.clear();
+    h.trig.clear();
+    h.wait_sched.clear();
+    h.dq.clear();
+    assert(h.sched.next_time(0) == ~0ULL);
+}
+
+void test_already_killed_await() {
+    RuntimeHarness h;
+    int ran = 0;
+    auto p = VProc::spawn(nullptr);
+    p->kill_tree();
+    VForkSync sync;
+    sync.init(1, p, &h.sched);
+    auto fn = [&](std::shared_ptr<VProc> proc) -> VCoro {
+        VProcFinishGuard fg{proc};
+        co_await h.sched.delay(0, 10, proc);
+        if (proc->state == VProc::KILLED) {
+            co_await h.sched.defer_active(proc);
+            co_await sync.join(proc);
+            if (proc->state == VProc::KILLED) co_return;
+        }
+        ran = 1;
+    };
+    (void)fn(p);
+    assert(ran == 0);
+    assert(p->state == VProc::KILLED);
+    assert(h.sched.next_time(0) == ~0ULL);
+}
+
+VCoro inner_timed_task(RuntimeHarness& h, std::shared_ptr<VProc> p, std::vector<uint64_t>& events) {
+    VProcFinishGuard fg{p};
+    co_await h.sched.delay(h.now, 5, p);
+    if (p->state == VProc::KILLED) co_return;
+    events.push_back(999);
+}
+
+VCoro caller_with_disabled_task(RuntimeHarness& h, std::shared_ptr<VProc> p, std::vector<uint64_t>& events) {
+    VProcFinishGuard fg{p};
+    auto tp = VProc::spawn(p);
+    tp->is_scope_wrapper = true;
+    h.dq.add(tp);
+    co_await inner_timed_task(h, tp, events);
+    if (p->state == VProc::KILLED) co_return;
+    // Must resume at t=1 right after tp is disabled, while caller p stays alive.
+    events.push_back(h.now);
+}
+
+VCoro short_lived_wrapper_spawn(RuntimeHarness& h, std::shared_ptr<VProc> owner, int& bad) {
+    auto wr = VProc::spawn(owner);
+    wr->is_scope_wrapper = true;
+    VProcFinishGuard fg{wr};
+    h.dq.add(wr);
+    auto child = VProc::spawn(wr);
+    auto child_fn = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard cfg{p};
+        co_await h.sched.delay(h.now, 10, p);
+        if (p->state == VProc::KILLED) co_return;
+        bad = 1;
+    };
+    (void)child_fn(child);
+    co_return;
+}
+
+void test_immediate_kill_unwind_and_scope_wrapper() {
+    // 1. Immediate kill-unwind resumes live caller at t=1, not at t=5.
+    {
+        RuntimeHarness h;
+        std::vector<uint64_t> events;
+        auto root = VProc::spawn(nullptr, &h.sched);
+        (void)caller_with_disabled_task(h, root, events);
+        assert(events.empty());
+        assert(h.sched.next_time(0) == 5);
+        h.now = 1;
+        h.dq.disable_all();
+        h.settle();
+        assert(events.size() == 1 && events[0] == 1);
+        assert(root->state == VProc::FINISHED);
+        assert(h.sched.next_time(1) == ~0ULL);
+    }
+
+    // 2. VDisableQueue retains finished is_scope_wrapper until its join_none child is killed or finishes.
+    {
+        RuntimeHarness h;
+        int bad = 0;
+        auto root = VProc::spawn(nullptr, &h.sched);
+        {
+            auto tmp_parent = VProc::spawn(root);
+            (void)short_lived_wrapper_spawn(h, tmp_parent, bad);
+            tmp_parent->finish();
+        }
+        // Drop outer child ref while wr remains in root->children & dq.
+        root->children.clear();
+        assert(h.dq.procs.size() == 1);
+        h.now = 2;
+        h.dq.disable_all();
+        h.settle();
+        assert(bad == 0);
+        assert(h.sched.next_time(2) == ~0ULL);
+    }
+
+    // 3. kill_fork_children_except & collect_fork_children_except keep active wrapper chain alive.
+    {
+        RuntimeHarness h;
+        auto root = VProc::spawn(nullptr, &h.sched);
+        auto sibling_fork = VProc::spawn(root);
+        auto w1 = VProc::spawn(root);
+        w1->is_scope_wrapper = true;
+        auto nested_fork = VProc::spawn(w1);
+        auto w2 = VProc::spawn(w1);
+        w2->is_scope_wrapper = true;
+        auto inner_fork = VProc::spawn(w2);
+
+        std::vector<std::shared_ptr<VProc>> collected;
+        w2->process_owner()->collect_fork_children_except(w2.get(), collected);
+        assert(collected.size() == 3);
+
+        w2->process_owner()->kill_fork_children_except(w2.get());
+        assert(sibling_fork->state == VProc::KILLED);
+        assert(nested_fork->state == VProc::KILLED);
+        assert(inner_fork->state == VProc::KILLED);
+        assert(w1->state == VProc::RUNNING);
+        assert(w2->state == VProc::RUNNING);
+        assert(root->state == VProc::RUNNING);
+    }
+}
+
+} // namespace
+
+int main() {
+    test_coro_nesting_and_modelexit();
+    test_active_zero_timed_ordering_and_prune();
+    test_disable_finished_parent_live_grandchild_and_join_any();
+    test_clear_while_suspended();
+    test_already_killed_await();
+    test_immediate_kill_unwind_and_scope_wrapper();
+    std::puts("CORO_RUNTIME_TESTS_OK");
+    return 0;
+}
+

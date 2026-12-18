@@ -4022,4 +4022,12 @@ STATEMENT: >>>
 Preserve/restore ``cur_scope_`` across ``emit_array_call`` so module, package and fork block array-return initializers resolve declarations cleanly, lower compilation-unit Package (``VpiUnit``) variables, nets, and ``Instance_items`` (including continuous assigns and chained ``alias`` union-find equivalence links plus supply0/supply1 constant drivers) inside the native ``AllPackages`` loop, fix ``lv_x1()`` and ``lv_iff`` unknown propagation in velosim_lv.hpp and cpp_codegen_4state.inc, and qualify the 311-probe ``compiler_csharp_packed`` suite together with ASan/UBSan and Verilator v5.050 Priority B drivers. Trace cpp_codegen.cpp, cpp_codegen_4state.inc and velosim_lv.hpp to tests/native/csharp_alias_live.sv, tests/native/csharp_priorityb.sv, tests/native/csharp_badargs.sv, tests/native/four_state_tests.cpp and verification/m10/csharp-priority-b.json. See VFE-M10-INTERVAL-225.
 <<<
 
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-387
+STATUS: Draft
+TITLE: Opt-in two-state C++20 coroutine runtime for asynchronous fork/join/disable and VDynScope dynamic lifetimes
+STATEMENT: >>>
+Add an opt-in two-state C++20 coroutine runtime (``EmitOptions::enable_coroutines``, ``VCoro``, ``VDelaySched``, ``VTriggerSched`` and ``VDynScope`` in velosim_verilated.hpp), gating ``detect_coro_mode()`` on ``enable_coroutines`` and non-synchronous ``NamedFork``, collecting ``CoroDynScope`` captures across ``ForkStmt``/``NamedFork`` child coroutines and disabled ``NamedBegin`` scopes with ``vkind == 1`` ``real`` init, emitting explicit trailing ``co_return;`` across generated coroutines, checking ``_coro_check_triggers()`` and cancellation before ``await_trigger``, ordering ``snap0()``/``commit0()`` around ``_coro_sched.resume_timed(_now)``, ``_coro_start()``, ``_coro_settle()`` and ``eval_p0()``, rejecting four-state coroutine designs honestly with exit 4 (never silently falling back to two-state mode), and qualifying ``coro_runtime_tests``, ASan/UBSan + LLVM coverage, FULL 313-probe ``compiler_csharp_packed``, ``host_contracts.py`` and Verilator v5.050 ``cs503coro`` + ``velosim_reach.py``. Trace cpp_codegen.cpp, cpp_codegen.hpp, velosim_verilated.hpp and tests/native/csharp_uhdm.cpp to tests/native/coro_runtime_tests.cpp, tests/native/csharp_coro_fork_disable.sv, tests/native/csharp_coro_4state_reject.sv, tests/native/csharp_baddisable.sv and verification/m10/csharp-coro-fork-disable.json. See VFE-M10-INTERVAL-226.
+<<<
+
 

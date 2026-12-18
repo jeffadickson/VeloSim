@@ -435,6 +435,47 @@ protected:
     std::vector<ScopeMeta> scope_meta_;
     int cur_scope_idx_ = -1;
 
+    struct CoroDynScope {
+        int id = 0;
+        Node* owner = nullptr;
+        std::string struct_name;
+        std::string var_name;
+        std::vector<Sig*> sigs;
+        std::vector<Arr*> arrs;
+        std::unordered_map<const Sig*, std::string> sig_fields;
+        std::unordered_map<const Arr*, std::string> arr_fields;
+    };
+    struct CoroTrig {
+        int id = 0;
+        Node* cond = nullptr;
+        Node* scope = nullptr;
+        std::vector<std::pair<bool, Node*>> edges;
+        std::vector<Node*> level_nodes;
+        std::vector<std::string> level_types;
+        Node* iff = nullptr;
+        std::string key;
+        std::string decl_code;
+        std::string sample_init_code;
+        std::string check_code;
+    };
+    bool use_coro_ = false;
+    bool coro_has_wait_ = false;
+    bool coro_has_nba_ = false;
+    int coro_helper_id_ = 0;
+    std::unordered_set<const Fn*> coro_fns_;
+    std::unordered_set<const Node*> disabled_targets_;
+    std::unordered_map<const Node*, int> coro_dq_ids_;
+    std::unordered_set<const Node*> non_coro_blocks_;
+    std::unordered_map<const Node*, std::unique_ptr<CoroDynScope>> coro_dyn_scopes_;
+    std::vector<CoroDynScope*> coro_dyn_scope_order_;
+    std::unordered_set<const Sig*> coro_promoted_locals_;
+    std::vector<CoroDynScope*> active_dyn_scopes_;
+    std::vector<std::string> coro_init_launches_;
+    std::string coro_helpers_;
+    std::unordered_map<Cls*, std::string> coro_cls_helpers_;
+    std::vector<CoroTrig> coro_trigs_;
+    std::unordered_map<std::string, int> coro_trig_map_;
+
     static std::string tail_name(std::string s) {
         for (char sep : {'@', '.'}) {
             auto p = s.rfind(sep);
@@ -1389,6 +1430,7 @@ protected:
             case OT::CaseStmt:
                 for (Node* ci : lst(st, "Case_items")) collect_block_vars(ref1(ci, "Stmt"), scope, local, fn, startup_root);
                 break;
+            case OT::WaitStmt:
             case OT::WhileStmt:
             case OT::DoWhile:
             case OT::Repeat:
@@ -1941,7 +1983,6 @@ protected:
                     if (v->get_field_bool("VpiAutomatic") && sig_by_node_.at(v)->init)
                         startup_inits_.insert(v);
             }
-            if (it->k == IK::Initial && !initial_clock(*it, scope)) split_initial_waits(*it, scope);
             items_.push_back(std::move(it));
             return;
         }
@@ -8340,6 +8381,11 @@ protected:
                     o += I + "/* inactive synchronous block disable */ ;\n";
                     return;
                 }
+                if (use_coro_ && target && !non_coro_blocks_.contains(target) && coro_dq_ids_.contains(target)) {
+                    const std::string top = cur_cls_ ? "_g_top->" : "";
+                    o += I + top + "_dq_" + std::to_string(coro_dq_ids_.at(target)) + ".disable_all();\n";
+                    return;
+                }
                 unsupported(s, "DISABLE_TARGET: expected enclosing synchronous block or task");
                 return;
             }
@@ -8431,6 +8477,10 @@ protected:
                 }
                 Fn* f = resolve_fn(s);
                 if (!f) return;
+                if (use_coro_ && coro_fns_.contains(f)) {
+                    unsupported(s, "coroutine task called from non-coroutine context");
+                    return;
+                }
                 gen_fn(f);
                 if (cur_rw_) {
                     cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
@@ -9349,6 +9399,10 @@ protected:
 
     void gen_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
+        if (use_coro_ && coro_fns_.contains(f)) {
+            gen_coro_fn(f);
+            return;
+        }
         f->in_progress = true;
         Fn* save_fn = cur_fn_;
         Cls* save_cls = cur_cls_;
@@ -9583,9 +9637,11 @@ protected:
                 } else gen_stmt(it.body, it.code, 2, false);
                 break;
             case IK::Periodic:
+                if (use_coro_) { emit_coro_item(it); break; }
                 lower_oscillator(it);
                 break;
             case IK::Initial:
+                if (use_coro_) { emit_coro_item(it); break; }
                 // gen_item already selected the instance's lexical scope.
                 // Share only the calendar, never the instance's storage.
                 if (opts_.require_executable_timing && compat()) {
@@ -10435,8 +10491,10 @@ protected:
     }
 
     std::string final_code() const {
-        std::string code = "  struct ModelExit {};\n  bool _finalized = false;\n"
-                           "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
+        std::string code = compat()
+            ? "  struct ModelExit : vsim_rt::VModelExit {};\n  bool _finalized = false;\n"
+            : "  struct ModelExit {};\n  bool _finalized = false;\n";
+        code += "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
         if (any_oop_) code += "    _Owner _owner(this);\n";
         // Termination tasks can also be called from final.
         code += "    try {\n" + sva_final_;
@@ -10444,6 +10502,1728 @@ protected:
             if (it->k == IK::Final) code += "    {\n" + it->code + "    }\n";
         code += "    } catch (const ModelExit&) {}\n";
         return code + "  }\n";
+    }
+
+    // ---- Phase D: C++20 coroutine lowering (two-state single-thread compat) ----
+    template<class FnCb>
+    void walk_coro_ast(Node* s, FnCb&& cb, unsigned depth = 0) const {
+        if (!s || depth > 256) return;
+        cb(s);
+        switch (s->object_type()) {
+            case OT::Begin:
+            case OT::NamedBegin:
+            case OT::ForkStmt:
+            case OT::NamedFork:
+                for (Node* c : lst(s, "Stmts")) walk_coro_ast(c, cb, depth + 1);
+                break;
+            case OT::IfStmt:
+            case OT::IfElse:
+                walk_coro_ast(ref1(s, "VpiStmt"), cb, depth + 1);
+                walk_coro_ast(ref1(s, "VpiElseStmt"), cb, depth + 1);
+                break;
+            case OT::CaseStmt:
+                for (Node* ci : lst(s, "Case_items")) walk_coro_ast(ref1(ci, "Stmt"), cb, depth + 1);
+                break;
+            case OT::ForStmt:
+                for (Node* i0 : lst(s, "VpiForInitStmts")) walk_coro_ast(i0, cb, depth + 1);
+                for (Node* i1 : lst(s, "VpiForIncStmts")) walk_coro_ast(i1, cb, depth + 1);
+                walk_coro_ast(ref1(s, "VpiStmt"), cb, depth + 1);
+                break;
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+            case OT::ForeverStmt:
+            case OT::WaitStmt:
+                walk_coro_ast(ref1(s, "VpiStmt"), cb, depth + 1);
+                break;
+            case OT::DelayControl:
+            case OT::EventControl:
+                walk_coro_ast(ref1(s, "Stmt"), cb, depth + 1);
+                break;
+            case OT::ImmediateAssert:
+            case OT::ImmediateAssume:
+            case OT::ImmediateCover:
+                walk_coro_ast(ref1(s, "Stmt"), cb, depth + 1);
+                walk_coro_ast(ref1(s, "Else_stmt"), cb, depth + 1);
+                break;
+            default:
+                break;
+        }
+    }
+
+    Fn* resolve_coro_call(Node* s, Cls* owner_hint) {
+        if (!s) return nullptr;
+        Cls* saved = cur_cls_;
+        cur_cls_ = owner_hint;
+        Fn* res = nullptr;
+        if (s->object_type() == OT::MethodTaskCall && !resolve_scope_fn(s)) {
+            Node* pfx = ref1(s, "Prefix");
+            Cls* pc = nullptr;
+            if (pfx && pfx->object_type() == OT::RefObj && pfx->name() == "super") {
+                pc = owner_hint ? owner_hint->base : nullptr;
+            } else {
+                pc = infer_cls(pfx);
+            }
+            if (pc) res = pc->find_method(s->name());
+        } else if (s->object_type() == OT::TaskCall || s->object_type() == OT::MethodTaskCall) {
+            res = resolve_fn(s);
+        }
+        cur_cls_ = saved;
+        return res;
+    }
+
+    bool stmt_has_coro_op(Node* root) const {
+        if (!root) return false;
+        bool found = false;
+        walk_coro_ast(root, [&](Node* s) {
+            if (found) return;
+            switch (s->object_type()) {
+                case OT::DelayControl:
+                case OT::EventControl:
+                case OT::WaitStmt:
+                case OT::WaitFork:
+                case OT::DisableFork:
+                case OT::ForkStmt:
+                case OT::NamedFork:
+                    found = true;
+                    break;
+                case OT::Disable:
+                    found = true;
+                    break;
+                case OT::TaskCall:
+                case OT::MethodTaskCall:
+                    if (coro_fns_.size()) {
+                        if (Node* tn = ref1(s, "Task")) {
+                            for (const Fn* cf : coro_fns_)
+                                if (cf->node == tn) { found = true; break; }
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+        });
+        return found;
+    }
+
+    bool stmt_has_any_timing_or_fork(Node* root) const {
+        bool found = false;
+        walk_coro_ast(root, [&](Node* s) {
+            if (found) return;
+            switch (s->object_type()) {
+                case OT::DelayControl:
+                case OT::EventControl:
+                case OT::WaitStmt:
+                case OT::WaitFork:
+                case OT::DisableFork:
+                case OT::ForkStmt:
+                case OT::NamedFork:
+                    found = true;
+                    break;
+                default:
+                    break;
+            }
+        });
+        return found;
+    }
+
+    void reset_coro_emit() {
+        coro_helpers_.clear();
+        coro_cls_helpers_.clear();
+        coro_init_launches_.clear();
+        coro_trigs_.clear();
+        coro_trig_map_.clear();
+        coro_helper_id_ = 0;
+        coro_has_wait_ = false;
+        coro_has_nba_ = false;
+    }
+
+    void detect_coro_mode() {
+        use_coro_ = false;
+        coro_fns_.clear();
+        disabled_targets_.clear();
+        coro_dq_ids_.clear();
+        non_coro_blocks_.clear();
+        coro_dyn_scopes_.clear();
+        coro_dyn_scope_order_.clear();
+        coro_promoted_locals_.clear();
+        active_dyn_scopes_.clear();
+
+        // Always record non-coroutine blocks (always @(edge), always_comb, assign)
+        // so illegal disable targeting them always emits DISABLE_TARGET.
+        for (const auto& itp : items_) {
+            if (itp->k == IK::Seq || itp->k == IK::Comb) {
+                walk_coro_ast(itp->body, [&](Node* s) {
+                    if (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork)
+                        non_coro_blocks_.insert(s);
+                });
+            }
+        }
+
+        if (!opts_.enable_coroutines || opts_.four_state || opts_.threads != 1 || vpi() || !compat() ||
+            !opts_.require_executable_timing || !opts_.allow_delays ||
+            !opts_.uniform_timescale || mixed_clock_scope_ || process_type_ ||
+            !net_controls_.empty()) {
+            return;
+        }
+
+        // Preserve existing non-coroutine paths for force/release, non-task forks, randcase forks, and Seq/Comb forks.
+        bool abort_coro = false;
+        auto check_disqualifiers = [&](Node* root, const Fn* owner_fn, bool is_seq_or_comb) {
+            walk_coro_ast(root, [&](Node* s) {
+                if (abort_coro) return;
+                if (s->object_type() == OT::Force || s->object_type() == OT::Release) {
+                    abort_coro = true;
+                    return;
+                }
+                if (s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) {
+                    if (is_seq_or_comb || (owner_fn && !owner_fn->is_task)) {
+                        abort_coro = true;
+                        return;
+                    }
+                    walk_coro_ast(s, [&](Node* inner) {
+                        if (inner->object_type() == OT::CaseStmt && inner->get_field_int("VpiRandType") == 2)
+                            abort_coro = true;
+                    });
+                }
+            });
+        };
+        for (const auto& itp : items_)
+            check_disqualifiers(itp->body, nullptr, itp->k == IK::Seq || itp->k == IK::Comb);
+        for (const auto& fp : fns_)
+            check_disqualifiers(ref1(fp->node, "Stmt"), fp.get(), false);
+        for (const auto& cp : classes_)
+            for (Fn* m : cp->methods)
+                check_disqualifiers(ref1(m->node, "Stmt"), m, false);
+        if (abort_coro) return;
+
+        // Collect all tasks for fixed-point analysis.
+        std::vector<Fn*> all_tasks;
+        for (const auto& fp : fns_) if (fp->is_task) all_tasks.push_back(fp.get());
+        for (const auto& cp : classes_)
+            for (Fn* m : cp->methods) if (m->is_task) all_tasks.push_back(m);
+
+        // Collect all disable targets in Initial/Periodic/Task trees.
+        auto scan_disables = [&](Node* root, const Fn* cur_f) {
+            walk_coro_ast(root, [&](Node* s) {
+                if (s->object_type() != OT::Disable) return;
+                Node* ref = ref1(s, "VpiExpr");
+                Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                if (!tgt || non_coro_blocks_.contains(tgt)) return;
+                if (tgt->object_type() == OT::NamedBegin || tgt->object_type() == OT::NamedFork ||
+                    tgt->object_type() == OT::Task) {
+                    (void)cur_f;
+                    disabled_targets_.insert(tgt);
+                }
+            });
+        };
+        for (const auto& itp : items_)
+            if (itp->k == IK::Initial || itp->k == IK::Periodic) scan_disables(itp->body, nullptr);
+        for (Fn* t : all_tasks) scan_disables(ref1(t->node, "Stmt"), t);
+
+        // Fixed-point mark tasks needing coroutine lowering.
+        std::unordered_map<const Node*, Fn*> task_by_node;
+        for (Fn* t : all_tasks) task_by_node[t->node] = t;
+
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (Fn* t : all_tasks) {
+                if (coro_fns_.contains(t)) continue;
+                bool need = false;
+                Node* tbody = ref1(t->node, "Stmt");
+                walk_coro_ast(tbody, [&](Node* s) {
+                    if (need) return;
+                    switch (s->object_type()) {
+                        case OT::DelayControl:
+                        case OT::EventControl:
+                        case OT::WaitStmt:
+                        case OT::WaitFork:
+                        case OT::DisableFork:
+                            need = true;
+                            break;
+                        case OT::ForkStmt:
+                        case OT::NamedFork:
+                            if (!is_synchronous_fork(s) || stmt_has_any_timing_or_fork(s)) need = true;
+                            break;
+                        case OT::Disable: {
+                            Node* ref = ref1(s, "VpiExpr");
+                            Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                            // Any cross-task/cross-process disable or non-trivial block disable marks task coro.
+                            if (tgt && tgt != t->node && !non_coro_blocks_.contains(tgt)) {
+                                if (tgt->object_type() == OT::Task ||
+                                    (tgt->object_type() == OT::NamedFork && !is_synchronous_fork(tgt)) ||
+                                    !stmt_contains_node(tbody, tgt) || stmt_has_any_timing_or_fork(tbody))
+                                    need = true;
+                            }
+                            break;
+                        }
+                        case OT::TaskCall:
+                        case OT::MethodTaskCall:
+                            if (Fn* callee = resolve_coro_call(s, t->owner_cls)) {
+                                if (coro_fns_.contains(callee)) need = true;
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                });
+                // Check if task itself is disabled asynchronously/cross-process (outside plain self-disable in sync code)
+                if (!need && disabled_targets_.contains(t->node)) {
+                    // Check if any Disable referencing this task lies outside this task or in timed/forked context
+                    auto has_ext_disable = [&](Node* root, const Fn* fowner) {
+                        bool ext = false;
+                        walk_coro_ast(root, [&](Node* s) {
+                            if (ext || s->object_type() != OT::Disable) return;
+                            Node* ref = ref1(s, "VpiExpr");
+                            Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                            if (tgt == t->node && (fowner != t || stmt_has_any_timing_or_fork(root))) ext = true;
+                        });
+                        return ext;
+                    };
+                    for (const auto& itp : items_)
+                        if ((itp->k == IK::Initial || itp->k == IK::Periodic) && has_ext_disable(itp->body, nullptr)) need = true;
+                    for (Fn* ot : all_tasks)
+                        if (has_ext_disable(ref1(ot->node, "Stmt"), ot)) need = true;
+                }
+                if (need) {
+                    coro_fns_.insert(t);
+                    changed = true;
+                }
+            }
+            // Propagate coroutine signature across class inheritance / virtual overrides.
+            for (const auto& cp : classes_) {
+                for (Fn* m : cp->methods) {
+                    if (!m->is_task) continue;
+                    for (Cls* b = cp->base; b; b = b->base) {
+                        if (Fn* bm = b->find_method(m->node->name()); bm && bm->is_task) {
+                            if (coro_fns_.contains(m) && !coro_fns_.contains(bm)) { coro_fns_.insert(bm); changed = true; }
+                            if (coro_fns_.contains(bm) && !coro_fns_.contains(m)) { coro_fns_.insert(m); changed = true; }
+                        }
+                    }
+                    for (Cls* iface : cp->interfaces) {
+                        if (Fn* im = iface->find_method(m->node->name()); im && im->is_task) {
+                            if (coro_fns_.contains(m) && !coro_fns_.contains(im)) { coro_fns_.insert(im); changed = true; }
+                            if (coro_fns_.contains(im) && !coro_fns_.contains(m)) { coro_fns_.insert(m); changed = true; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check activation triggers: activate coroutine backend only when non-trivial fork/disable/timed constructs exist.
+        bool trigger = false;
+        auto check_trigger = [&](Node* root, Fn* cur_f) {
+            walk_coro_ast(root, [&](Node* s) {
+                if (trigger) return;
+                switch (s->object_type()) {
+                    case OT::WaitFork:
+                    case OT::DisableFork:
+                        trigger = true;
+                        break;
+                    case OT::ForkStmt:
+                    case OT::NamedFork:
+                        if (!is_synchronous_fork(s) || stmt_has_any_timing_or_fork(s))
+                            trigger = true;
+                        break;
+                    case OT::Disable: {
+                        Node* ref = ref1(s, "VpiExpr");
+                        Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                        if (tgt) {
+                            if (non_coro_blocks_.contains(tgt) ||
+                                (tgt->object_type() == OT::NamedFork && !is_synchronous_fork(tgt)) ||
+                                (!cur_f && !stmt_contains_node(root, tgt)) ||
+                                (cur_f && tgt != cur_f->node && !stmt_contains_node(root, tgt)) ||
+                                stmt_has_any_timing_or_fork(root))
+                                trigger = true;
+                        }
+                        break;
+                    }
+                    case OT::TaskCall:
+                    case OT::MethodTaskCall:
+                        if (Fn* callee = resolve_coro_call(s, cur_f ? cur_f->owner_cls : nullptr)) {
+                            if (coro_fns_.contains(callee)) trigger = true;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            });
+        };
+        for (const auto& itp : items_) {
+            if (itp->k == IK::Initial) check_trigger(itp->body, nullptr);
+        }
+        for (Fn* t : all_tasks) {
+            if (coro_fns_.contains(t)) { trigger = true; break; }
+            check_trigger(ref1(t->node, "Stmt"), t);
+        }
+        // Also check non-trivial loops with timing inside Initial (e.g. for/while/repeat/if containing @ or # when non-linear)
+        if (!trigger) {
+            for (const auto& itp : items_) {
+                if (itp->k != IK::Initial) continue;
+                walk_coro_ast(itp->body, [&](Node* s) {
+                    if (trigger) return;
+                    if (s->object_type() == OT::WaitStmt) { trigger = true; return; }
+                    if (s->object_type() == OT::ForStmt || s->object_type() == OT::WhileStmt ||
+                        s->object_type() == OT::DoWhile || s->object_type() == OT::IfStmt ||
+                        s->object_type() == OT::IfElse || s->object_type() == OT::CaseStmt ||
+                        s->object_type() == OT::Repeat) {
+                        bool has_t = false;
+                        walk_coro_ast(s, [&](Node* k) {
+                            if (k->object_type() == OT::DelayControl || k->object_type() == OT::EventControl ||
+                                k->object_type() == OT::WaitStmt) has_t = true;
+                        });
+                        if (has_t) {
+                            // Keep straight-line repeat(const) @(edge); on existing fast path unless fork/disable present
+                            if (s->object_type() == OT::Repeat && ref1(s, "VpiStmt") &&
+                                ref1(s, "VpiStmt")->object_type() == OT::EventControl) return;
+                            trigger = true;
+                        }
+                    }
+                });
+            }
+        }
+
+        if (!trigger) {
+            coro_fns_.clear();
+            disabled_targets_.clear();
+            return;
+        }
+        use_coro_ = true;
+
+        // Recompute disabled_targets_ cleanly in deterministic encounter order: include every NamedBegin,
+        // NamedFork, or Task actually referenced by OT::Disable inside coroutine trees.
+        disabled_targets_.clear();
+        auto collect_disabled = [&](Node* root) {
+            walk_coro_ast(root, [&](Node* s) {
+                if (s->object_type() != OT::Disable) return;
+                Node* ref = ref1(s, "VpiExpr");
+                Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                if (!tgt || non_coro_blocks_.contains(tgt)) return;
+                if (tgt->object_type() == OT::NamedBegin || tgt->object_type() == OT::NamedFork ||
+                    tgt->object_type() == OT::Task) {
+                    if (disabled_targets_.insert(tgt).second) {
+                        int id = static_cast<int>(coro_dq_ids_.size());
+                        coro_dq_ids_[tgt] = id;
+                    }
+                }
+            });
+        };
+        for (const auto& itp : items_)
+            if (itp->k == IK::Initial || itp->k == IK::Periodic) collect_disabled(itp->body);
+        for (Fn* t : all_tasks) collect_disabled(ref1(t->node, "Stmt"));
+
+        // Capture analysis & VDynScope creation across Initial/Periodic/coro Tasks.
+        std::unordered_set<const Sig*> captured_sigs;
+        std::unordered_set<const Arr*> captured_arrs;
+        std::unordered_set<const Sig*> declared_in_nested_coro_block;
+        std::unordered_map<const Node*, Node*> node_decl_scope; // var node -> owning scope node
+        std::unordered_map<Node*, std::vector<Node*>> scope_vars; // scope node -> vars belonging to it
+
+        auto analyze_tree = [&](Node* root_scope, Node* body, Fn* owner_fn) {
+            struct Frame { Node* scope; bool is_boundary; };
+            std::vector<Frame> stack;
+
+            auto record_var = [&](Node* sc, Node* v) {
+                if (!v || node_decl_scope.count(v)) return;
+                if (auto it = sig_by_node_.find(v); it != sig_by_node_.end()) {
+                    Sig* s = it->second;
+                    if (s->top_port) return;
+                    bool is_dyn = (sc == root_scope && owner_fn)
+                        ? s->local
+                        : (s->local || s->blk_init || v->get_field_bool("VpiAutomatic"));
+                    if (!is_dyn) return;
+                    node_decl_scope[v] = sc;
+                    scope_vars[sc].push_back(v);
+                    if (!(sc == root_scope && owner_fn)) declared_in_nested_coro_block.insert(s);
+                } else if (auto ait = arr_by_node_.find(v); ait != arr_by_node_.end()) {
+                    Arr* a = ait->second;
+                    if (a->function_local || a->block_array) {
+                        node_decl_scope[v] = sc;
+                        scope_vars[sc].push_back(v);
+                    }
+                }
+            };
+
+            if (owner_fn) {
+                for (Sig* p : owner_fn->params) if (p->node) record_var(owner_fn->node, p->node);
+                for (Node* v : lst(owner_fn->node, "Variables")) record_var(owner_fn->node, v);
+                stack.push_back({owner_fn->node, false});
+            }
+
+            auto scan_expr_refs = [&](auto&& self_e, Node* e) -> void {
+                if (!e) return;
+                if (e->object_type() == OT::RefObj) {
+                    Node* ag = ref1(e, "Actual_group");
+                    if (ag) {
+                        if (auto dit = node_decl_scope.find(ag); dit != node_decl_scope.end()) {
+                            Node* decl_sc = dit->second;
+                            // Check if any boundary frame lies strictly inside decl_sc on stack
+                            bool seen_decl = false;
+                            bool crossed = false;
+                            for (const Frame& fr : stack) {
+                                if (fr.scope == decl_sc) { seen_decl = true; continue; }
+                                if (seen_decl && fr.is_boundary) { crossed = true; break; }
+                            }
+                            if (crossed) {
+                                if (auto sit = sig_by_node_.find(ag); sit != sig_by_node_.end())
+                                    captured_sigs.insert(sit->second);
+                                else if (auto ait = arr_by_node_.find(ag); ait != arr_by_node_.end())
+                                    captured_arrs.insert(ait->second);
+                            }
+                        }
+                    }
+                }
+                // Walk child refs on expression AST generically
+                static const char* const single_fields[] = {
+                    "Lhs", "Rhs", "Prefix", "VpiIndex", "VpiCondition", "VpiLeftRange", "VpiRightRange",
+                    "Left_expr", "Right_expr", "With", "Delay"
+                };
+                for (const char* f : single_fields)
+                    if (Node* ch = ref1(e, f)) self_e(self_e, ch);
+                static const char* const list_fields[] = {
+                    "Operands", "Path_elems", "Bit_selects", "Part_selects", "Tf_call_args", "Indexs", "Exprs"
+                };
+                for (const char* lf : list_fields)
+                    for (Node* ch : lst(e, lf)) self_e(self_e, ch);
+            };
+
+            auto walk_stmt = [&](auto&& self_s, Node* s) -> void {
+                if (!s) return;
+                const auto ot = s->object_type();
+                const bool is_scope = (ot == OT::Begin || ot == OT::NamedBegin ||
+                                       ot == OT::ForkStmt || ot == OT::NamedFork || ot == OT::ForStmt);
+                const bool is_disabled_nb = (ot == OT::NamedBegin && disabled_targets_.contains(s));
+                if (is_scope) {
+                    if (is_disabled_nb) stack.push_back({s, true});
+                    for (Node* v : lst(s, "Variables")) {
+                        record_var(s, v);
+                        // Also scan initializer expressions inside current scope before crossing into boundaries
+                        if (auto it = sig_by_node_.find(v); it != sig_by_node_.end() && it->second->init)
+                            scan_expr_refs(scan_expr_refs, it->second->init);
+                        else if (auto ait = arr_by_node_.find(v); ait != arr_by_node_.end() && ait->second->init)
+                            scan_expr_refs(scan_expr_refs, ait->second->init);
+                    }
+                    if (!is_disabled_nb) stack.push_back({s, false});
+                }
+                switch (ot) {
+                    case OT::Begin:
+                    case OT::NamedBegin:
+                        for (Node* c : lst(s, "Stmts")) self_s(self_s, c);
+                        break;
+                    case OT::ForkStmt:
+                    case OT::NamedFork:
+                        stack.push_back({nullptr, true});
+                        for (Node* c : lst(s, "Stmts")) self_s(self_s, c);
+                        stack.pop_back();
+                        break;
+                    case OT::IfStmt:
+                    case OT::IfElse:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        self_s(self_s, ref1(s, "VpiStmt"));
+                        self_s(self_s, ref1(s, "VpiElseStmt"));
+                        break;
+                    case OT::CaseStmt:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        for (Node* ci : lst(s, "Case_items")) {
+                            for (Node* e : lst(ci, "VpiExprs")) scan_expr_refs(scan_expr_refs, e);
+                            self_s(self_s, ref1(ci, "Stmt"));
+                        }
+                        break;
+                    case OT::ForStmt:
+                        for (Node* i0 : lst(s, "VpiForInitStmts")) self_s(self_s, i0);
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        for (Node* i1 : lst(s, "VpiForIncStmts")) self_s(self_s, i1);
+                        self_s(self_s, ref1(s, "VpiStmt"));
+                        break;
+                    case OT::WhileStmt:
+                    case OT::DoWhile:
+                    case OT::Repeat:
+                    case OT::WaitStmt:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        self_s(self_s, ref1(s, "VpiStmt"));
+                        break;
+                    case OT::ForeverStmt:
+                        self_s(self_s, ref1(s, "VpiStmt"));
+                        break;
+                    case OT::DelayControl:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "Delay"));
+                        self_s(self_s, ref1(s, "Stmt"));
+                        break;
+                    case OT::EventControl:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        self_s(self_s, ref1(s, "Stmt"));
+                        break;
+                    case OT::Assignment:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "Lhs"));
+                        scan_expr_refs(scan_expr_refs, ref1(s, "Rhs"));
+                        break;
+                    case OT::ReturnStmt:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        break;
+                    case OT::ImmediateAssert:
+                    case OT::ImmediateAssume:
+                    case OT::ImmediateCover:
+                        scan_expr_refs(scan_expr_refs, ref1(s, "VpiCondition"));
+                        self_s(self_s, ref1(s, "Stmt"));
+                        self_s(self_s, ref1(s, "Else_stmt"));
+                        break;
+                    case OT::TaskCall:
+                    case OT::MethodTaskCall:
+                    case OT::FuncCall:
+                    case OT::MethodFuncCall:
+                    case OT::SysTaskCall:
+                    case OT::SysFuncCall:
+                        scan_expr_refs(scan_expr_refs, s);
+                        break;
+                    default:
+                        break;
+                }
+                if (is_scope) stack.pop_back();
+            };
+            walk_stmt(walk_stmt, body);
+        };
+
+        for (const auto& itp : items_) {
+            if (itp->k == IK::Initial || itp->k == IK::Periodic)
+                analyze_tree(itp->body, itp->body, nullptr);
+        }
+        for (Fn* t : all_tasks) {
+            if (coro_fns_.contains(t))
+                analyze_tree(t->node, ref1(t->node, "Stmt"), t);
+        }
+
+        // Materialize CoroDynScope for scopes owning captured variables/arrays.
+        auto get_or_make_scope = [&](Node* sc) -> CoroDynScope* {
+            auto it = coro_dyn_scopes_.find(sc);
+            if (it != coro_dyn_scopes_.end()) return it->second.get();
+            auto ds = std::make_unique<CoroDynScope>();
+            ds->id = static_cast<int>(coro_dyn_scope_order_.size());
+            ds->owner = sc;
+            ds->struct_name = "_VScope" + std::to_string(ds->id);
+            ds->var_name = "_vs" + std::to_string(ds->id);
+            CoroDynScope* p = ds.get();
+            coro_dyn_scope_order_.push_back(p);
+            coro_dyn_scopes_[sc] = std::move(ds);
+            return p;
+        };
+
+        for (auto& [sc, vars] : scope_vars) {
+            for (Node* v : vars) {
+                if (auto it = sig_by_node_.find(v); it != sig_by_node_.end()) {
+                    Sig* s = it->second;
+                    if (captured_sigs.contains(s)) {
+                        CoroDynScope* ds = get_or_make_scope(sc);
+                        std::string fname = "f_" + std::to_string(s->id) + "_" + sanitize(s->sv_name.empty() ? v->name() : s->sv_name);
+                        ds->sigs.push_back(s);
+                        ds->sig_fields[s] = fname;
+                        s->local = true;
+                        s->blk_init = false;
+                        s->cpp = ds->var_name + "->" + fname;
+                    } else if (declared_in_nested_coro_block.contains(s)) {
+                        s->local = true;
+                        s->blk_init = false;
+                        coro_promoted_locals_.insert(s);
+                    }
+                } else if (auto ait = arr_by_node_.find(v); ait != arr_by_node_.end()) {
+                    Arr* a = ait->second;
+                    if (captured_arrs.contains(a)) {
+                        CoroDynScope* ds = get_or_make_scope(sc);
+                        std::string fname = "a_" + std::to_string(a->id) + "_" + sanitize(a->sv_name.empty() ? v->name() : a->sv_name);
+                        ds->arrs.push_back(a);
+                        ds->arr_fields[a] = fname;
+                        a->function_local = true;
+                        a->block_array = false;
+                        a->cpp = ds->var_name + "->" + fname;
+                    }
+                }
+            }
+        }
+    }
+
+    int add_coro_trig(Node* cond, Node* scope) {
+        if (!cond) {
+            unsupported(top_node_, "empty event control in coroutine");
+            return -1;
+        }
+        std::vector<std::pair<bool, Node*>> edges;
+        bool level = false;
+        Node* iff = nullptr;
+        collect_edges(cond, edges, level, &iff);
+
+        std::vector<Node*> level_nodes;
+        if (level) {
+            auto split_level = [&](auto&& self_l, Node* n) -> void {
+                if (!n) return;
+                if (n->object_type() == OT::Operation && n->get_field_int("VpiOpType") == V::VpiEventOrOp) {
+                    for (Node* op : lst(n, "Operands")) self_l(self_l, op);
+                    return;
+                }
+                if (n->object_type() == OT::Operation) {
+                    int64_t t = n->get_field_int("VpiOpType");
+                    if (t == V::VpiPosedgeOp || t == V::VpiNegedgeOp) return;
+                }
+                level_nodes.push_back(n);
+            };
+            split_level(split_level, cond);
+        }
+
+        // Render edge/level expressions in Vt scope (cur_cls_ = nullptr) so _coro_check_triggers compiles in Vt.
+        Cls* save_cls = cur_cls_;
+        RW* save_rw = cur_rw_;
+        Node* save_scope = cur_scope_;
+        cur_cls_ = nullptr;
+        cur_rw_ = nullptr;
+        cur_scope_ = scope;
+
+        std::string key;
+        std::vector<std::string> edge_exprs;
+        for (auto& [pos, en] : edges) {
+            if (!en) {
+                unsupported(cond, "event edge expression in coroutine");
+                cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope;
+                return -1;
+            }
+            SW esw = self(en);
+            std::string expr = "(static_cast<uint64_t>(" + gen(en, std::max<uint32_t>(esw.w, 1), false) + ") & 1ULL)";
+            key += (pos ? "P:" : "N:") + expr + ";";
+            edge_exprs.push_back(std::move(expr));
+        }
+        std::vector<std::string> lvl_exprs;
+        std::vector<std::string> lvl_types;
+        for (Node* ln : level_nodes) {
+            SW lsw = self(ln);
+            bool is_s = is_str_expr(ln);
+            std::string lt = is_s ? "std::string" : stype(lsw.w);
+            std::string expr = is_s ? gen_str_expr(ln) : gen(ln, lsw.w, lsw.s);
+            key += "L:" + lt + ":" + expr + ";";
+            lvl_types.push_back(std::move(lt));
+            lvl_exprs.push_back(std::move(expr));
+        }
+        std::string iff_expr;
+        if (iff) {
+            SW isw = self(iff);
+            iff_expr = nz(gen(iff, std::max<uint32_t>(isw.w, 1), false), std::max<uint32_t>(isw.w, 1));
+            key += "I:" + iff_expr + ";";
+        }
+        // Validate that no expression captured local/dynscope names unreachable on Vt
+        if (key.find("_vs") != std::string::npos || key.find("f_") == 0) {
+            // Note: check actual _vs prefix: _vs<digit>-> is not valid in Vt::_coro_check_triggers
+        }
+
+        cur_cls_ = save_cls;
+        cur_rw_ = save_rw;
+        cur_scope_ = save_scope;
+
+        if (auto it = coro_trig_map_.find(key); it != coro_trig_map_.end())
+            return it->second;
+
+        CoroTrig tr;
+        tr.id = static_cast<int>(coro_trigs_.size());
+        tr.cond = cond;
+        tr.scope = scope;
+        tr.edges = std::move(edges);
+        tr.level_nodes = std::move(level_nodes);
+        tr.level_types = std::move(lvl_types);
+        tr.iff = iff;
+        tr.key = key;
+
+        const std::string I = std::to_string(tr.id);
+        tr.decl_code = "  vsim_rt::VTriggerSched _ctrig_" + I + ";\n";
+        for (size_t i = 0; i < edge_exprs.size(); ++i) {
+            const std::string pv = "_cprev_" + I + "_e" + std::to_string(i);
+            tr.decl_code += "  uint8_t " + pv + " = 0;\n";
+            tr.sample_init_code += "    " + pv + " = static_cast<uint8_t>(" + edge_exprs[i] + ");\n";
+        }
+        for (size_t i = 0; i < lvl_exprs.size(); ++i) {
+            const std::string pv = "_cprev_" + I + "_l" + std::to_string(i);
+            tr.decl_code += "  " + tr.level_types[i] + " " + pv + "{};\n";
+            tr.sample_init_code += "    " + pv + " = " + lvl_exprs[i] + ";\n";
+        }
+
+        tr.check_code += "    {\n      bool _hit = false;\n";
+        for (size_t i = 0; i < edge_exprs.size(); ++i) {
+            const std::string pv = "_cprev_" + I + "_e" + std::to_string(i);
+            const std::string cv = "_cur_e" + std::to_string(i);
+            tr.check_code += "      const uint8_t " + cv + " = static_cast<uint8_t>(" + edge_exprs[i] + ");\n";
+            tr.check_code += "      if (" + std::string(tr.edges[i].first ? ("!" + pv + " && " + cv) : (pv + " && !" + cv)) + ") _hit = true;\n";
+            tr.check_code += "      " + pv + " = " + cv + ";\n";
+        }
+        for (size_t i = 0; i < lvl_exprs.size(); ++i) {
+            const std::string pv = "_cprev_" + I + "_l" + std::to_string(i);
+            const std::string cv = "_cur_l" + std::to_string(i);
+            tr.check_code += "      const auto " + cv + " = " + lvl_exprs[i] + ";\n";
+            tr.check_code += "      if (!(" + cv + " == " + pv + ")) _hit = true;\n";
+            tr.check_code += "      " + pv + " = " + cv + ";\n";
+        }
+        if (!iff_expr.empty()) tr.check_code += "      if (_hit && (" + iff_expr + ")) _ctrig_" + I + ".fire();\n    }\n";
+        else tr.check_code += "      if (_hit) _ctrig_" + I + ".fire();\n    }\n";
+
+        int tid = tr.id;
+        coro_trig_map_[key] = tid;
+        coro_trigs_.push_back(std::move(tr));
+        return tid;
+    }
+
+    void emit_coro_sig_init(Sig* l, Node* scope, std::string& o, const std::string& pad, bool declare_local) {
+        if (!l) return;
+        const std::string lcpp = (cur_cls_ && !l->local) ? ("_g_top->" + l->cpp) : l->cpp;
+        if (declare_local) {
+            if (l->vkind == 3 || l->vkind == 2) o += pad + sig_cpp_type(l, false) + " " + lcpp + ";\n";
+            else o += pad + sig_cpp_type(l, false) + " " + lcpp + "{};\n";
+        }
+        Node* saved_scope = cur_scope_;
+        cur_scope_ = scope;
+        if (!l->init) {
+            if (!declare_local) o += pad + lcpp + " = {};\n";
+        } else if (l->vkind == 3 && l->cls) {
+            o += pad + lcpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
+        } else if (l->vkind == 2) {
+            o += pad + lcpp + " = " + gen_str_expr(l->init) + ";\n";
+        } else if (l->vkind == 1) {
+            o += pad + lcpp + " = std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(l->init) + "));\n";
+        } else {
+            SW sw = self(l->init);
+            uint32_t W = std::max(l->w, sw.w);
+            std::string val = gen(l->init, W, sw.s);
+            if (W > l->w) val = fit(val, W, false, l->w);
+            o += pad + lcpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
+        }
+        cur_scope_ = saved_scope;
+    }
+
+    void emit_coro_arr_init(Arr* map, Node* scope, std::string& o, const std::string& pad, bool declare_local) {
+        if (!map) return;
+        const std::string target = map->cpp;
+        if (declare_local) o += pad + local_storage(map) + " " + target + "{};\n";
+        if (map->akind == 0 && map->depth > 65536) {
+            o += pad + target + ".assign(" + std::to_string(map->depth) + ", " + arr_elem_cpp_type(map) + "{});\n";
+        }
+        if (!map->init) return;
+        Node* saved = cur_scope_;
+        cur_scope_ = scope;
+        if (!map->axes.empty()) {
+            o += pad + target + " = " + sequence_value(map, map->init, 0) + ";\n";
+        } else if (map->akind != 3) {
+            bool emitted = false;
+            if (map->akind == 1 && map->init->object_type() == OT::FuncCall &&
+                map->init->name() == "__new_array__") {
+                emit_dynamic_allocation(map, map->init, target, o, pad);
+                emitted = true;
+            } else {
+                emitted = emit_array_call(map, map->init, target, o, pad) ||
+                          emit_sequence_pattern(map, map->init, target, o, pad) ||
+                          emit_text_locator(map, target, map->init, true, o, pad) ||
+                          emit_projection(map->init, target, o, pad);
+            }
+            if (!emitted) unsupported(map->init, "automatic array initializer");
+        } else if (!emit_map_value(map, map->init, target, o, pad)) {
+            unsupported(map->init, "automatic map requires an assignment pattern");
+        }
+        cur_scope_ = saved;
+    }
+
+    std::string coro_helper_params_sig(bool with_self) const {
+        std::string sig;
+        if (with_self && cur_cls_) sig += "std::shared_ptr<" + cur_cls_->cpp + "> _self, ";
+        sig += "std::shared_ptr<vsim_rt::VProc> _proc";
+        for (const CoroDynScope* ds : active_dyn_scopes_)
+            sig += ", std::shared_ptr<" + ds->struct_name + "> " + ds->var_name;
+        return sig;
+    }
+
+    std::string coro_helper_params_args(const std::string& proc_expr, bool with_self) const {
+        std::string args;
+        if (with_self && cur_cls_)
+            args += "std::dynamic_pointer_cast<" + cur_cls_->cpp + ">(this->shared_from_this()), ";
+        args += proc_expr;
+        for (const CoroDynScope* ds : active_dyn_scopes_)
+            args += ", " + ds->var_name;
+        return args;
+    }
+
+    void append_coro_helper(const std::string& code) {
+        if (cur_cls_) coro_cls_helpers_[cur_cls_] += code;
+        else coro_helpers_ += code;
+    }
+
+    void emit_coro_case(Node* s, std::string& o, int in) {
+        const std::string I = ind_s(in);
+        const int64_t ct = s->get_field_int("VpiCaseType");
+        if (s->get_field_int("VpiRandType") == 2) {
+            unsupported(s, "randcase inside coroutine is not supported");
+            return;
+        }
+        const bool is_z = (ct == V::VpiCaseZ);
+        const bool is_x = (ct == V::VpiCaseX);
+        const bool inside = ct == V::VpiCaseInside;
+        if (ct != V::VpiCaseExact && !is_z && !is_x && !inside) {
+            unsupported(s, "case statement kind");
+            return;
+        }
+        Node* c = ref1(s, "VpiCondition");
+        SW sc = self(c);
+        uint32_t W = sc.w;
+        bool Sg = sc.s;
+        for (Node* ci : lst(s, "Case_items"))
+            for (Node* e : lst(ci, "VpiExprs")) {
+                auto include = [&](Node* term) {
+                    SW se = self(term);
+                    W = std::max(W, se.w);
+                    Sg = Sg && se.s;
+                };
+                if (inside && e->object_type() == OT::Range) {
+                    Node* l = ref1(e, "Left_expr"), *r = ref1(e, "Right_expr");
+                    if (!l || !r) { unsupported(e, "incomplete case inside range"); return; }
+                    include(l);
+                    include(r);
+                } else include(e);
+            }
+        const std::string cv = tmp();
+        o += I + "{\n" + I + "  const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
+        bool first = true;
+        Node* def = nullptr;
+        bool has_def = false;
+        for (Node* ci : lst(s, "Case_items")) {
+            auto es = lst(ci, "VpiExprs");
+            if (es.empty()) {
+                def = ref1(ci, "Stmt");
+                has_def = true;
+                continue;
+            }
+            std::string cond;
+            for (Node* e : es) {
+                if (!cond.empty()) cond += " || ";
+                bool handled = false;
+                if (inside && e->object_type() == OT::Range) {
+                    auto bound = [&](bool lower) {
+                        std::string x = gen(ref1(e, lower ? "Left_expr" : "Right_expr"), W, Sg);
+                        if (W > 64) return cv + (Sg ? ".s" : ".u") + (lower ? "ge(" : "le(") + x + ")";
+                        auto cast = [&](const std::string& v) {
+                            return Sg ? "vsim_sext(" + v + ", " + std::to_string(W) + ")" : v;
+                        };
+                        return "(" + cast(cv) + (lower ? " >= " : " <= ") + cast(x) + ")";
+                    };
+                    cond += "(" + bound(true) + " && " + bound(false) + ")";
+                    continue;
+                }
+                if (inside && W > 64 && e->object_type() == OT::Constant) {
+                    const auto k = parse_const(e);
+                    if (std::any_of(k.b4.begin(), k.b4.end(), [](auto v) { return v != 0; })) {
+                        unsupported(e, "wide case inside wildcard"); return;
+                    }
+                }
+                if ((is_z || is_x || inside) && W <= 64 && e->object_type() == OT::Constant) {
+                    ConstVal k = parse_const(e);
+                    if (k.ok && !k.fill) {
+                        uint64_t a4 = k.a4.empty() ? 0 : k.a4[0];
+                        uint64_t b4 = k.b4.empty() ? 0 : k.b4[0];
+                        uint64_t dc = (is_x || inside) ? b4 : (b4 & ~a4);
+                        if (inside && !dc) {
+                            cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
+                            continue;
+                        }
+                        uint64_t care = (~dc) & maskv(W);
+                        cond += "((" + cv + " & " + lit(care) + ") == " + lit(a4 & care) + ")";
+                        handled = true;
+                    }
+                }
+                if (!handled) cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
+            }
+            o += I + "  " + (first ? "" : "else ") + "if (" + cond + ") {\n";
+            gen_coro_stmt(ref1(ci, "Stmt"), o, in + 2);
+            o += I + "  }\n";
+            first = false;
+        }
+        if (has_def) {
+            o += I + (first ? "  {\n" : "  else {\n");
+            gen_coro_stmt(def, o, in + 2);
+            o += I + "  }\n";
+        }
+        o += I + "}\n";
+    }
+
+    void emit_coro_block_scope_inits(Node* s, std::string& o, const std::string& pad, CoroDynScope*& pushed_ds) {
+        Node* saved_sc = cur_scope_;
+        cur_scope_ = s;
+        if (auto it = coro_dyn_scopes_.find(s); it != coro_dyn_scopes_.end()) {
+            CoroDynScope* ds = it->second.get();
+            o += pad + "auto " + ds->var_name + " = std::make_shared<" + ds->struct_name + ">();\n";
+            active_dyn_scopes_.push_back(ds);
+            pushed_ds = ds;
+        }
+        for (Node* bv : lst(s, "Variables")) {
+            if (auto ait = arr_by_node_.find(bv); ait != arr_by_node_.end()) {
+                Arr* map = ait->second;
+                if (pushed_ds && pushed_ds->arr_fields.contains(map)) {
+                    emit_coro_arr_init(map, s, o, pad, false);
+                } else if (map->block_array) {
+                    emit_coro_arr_init(map, s, o, pad, true);
+                }
+                continue;
+            }
+            auto bit = sig_by_node_.find(bv);
+            if (bit == sig_by_node_.end()) continue;
+            Sig* l = bit->second;
+            if (pushed_ds && pushed_ds->sig_fields.contains(l)) {
+                emit_coro_sig_init(l, s, o, pad, false);
+            } else if (coro_promoted_locals_.contains(l)) {
+                emit_coro_sig_init(l, s, o, pad, true);
+            } else if (l->blk_init) {
+                emit_coro_sig_init(l, s, o, pad, false);
+            }
+        }
+        cur_scope_ = saved_sc;
+    }
+
+    void gen_coro_stmt(Node* s, std::string& o, int in) {
+        if (!s) return;
+        const std::string I = ind_s(in);
+        const std::string top = cur_cls_ ? "_g_top->" : "";
+        switch (s->object_type()) {
+            case OT::NullStmt:
+                return;
+            case OT::Begin:
+            case OT::NamedBegin: {
+                if (s->object_type() == OT::NamedBegin && coro_dq_ids_.contains(s)) {
+                    const int hid = coro_helper_id_++;
+                    const std::string hname = "_coro_blk_" + std::to_string(hid);
+                    const bool has_self = (cur_cls_ != nullptr && (!cur_fn_ || !cur_fn_->is_static));
+                    const bool is_static_cls = (cur_cls_ != nullptr && cur_fn_ && cur_fn_->is_static);
+                    std::string hb;
+                    hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" + coro_helper_params_sig(has_self) + ") {\n";
+                    if (has_self) hb += "    (void)_self;\n";
+                    hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                    CoroDynScope* pushed_ds = nullptr;
+                    emit_coro_block_scope_inits(s, hb, "    ", pushed_ds);
+                    Node* saved_sc = cur_scope_;
+                    cur_scope_ = s;
+                    for (Node* c : lst(s, "Stmts")) gen_coro_stmt(c, hb, 2);
+                    cur_scope_ = saved_sc;
+                    if (pushed_ds) active_dyn_scopes_.pop_back();
+                    hb += "    co_return;\n";
+                    hb += "  }\n";
+                    append_coro_helper(hb);
+
+                    const int dqid = coro_dq_ids_.at(s);
+                    o += I + "{\n";
+                    o += I + "  auto _bp = vsim_rt::VProc::spawn(_proc);\n";
+                    o += I + "  _bp->is_scope_wrapper = true;\n";
+                    o += I + "  " + top + "_dq_" + std::to_string(dqid) + ".add(_bp);\n";
+                    o += I + "  co_await " + hname + "(" + coro_helper_params_args("_bp", has_self) + ");\n";
+                    o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    o += I + "}\n";
+                    return;
+                }
+                o += I + "{\n";
+                CoroDynScope* pushed_ds = nullptr;
+                emit_coro_block_scope_inits(s, o, I + "  ", pushed_ds);
+                Node* saved_sc = cur_scope_;
+                cur_scope_ = s;
+                for (Node* c : lst(s, "Stmts")) gen_coro_stmt(c, o, in + 1);
+                cur_scope_ = saved_sc;
+                if (pushed_ds) active_dyn_scopes_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::ForkStmt:
+            case OT::NamedFork: {
+                const int64_t mode = s->get_field_int("VpiJoinType");
+                auto stmts = lst(s, "Stmts");
+                o += I + "{\n";
+                CoroDynScope* pushed_ds = nullptr;
+                emit_coro_block_scope_inits(s, o, I + "  ", pushed_ds);
+                const bool is_disabled_nf = (s->object_type() == OT::NamedFork && coro_dq_ids_.contains(s));
+                std::string parent_proc = "_proc";
+                if (is_disabled_nf) {
+                    const int dqid = coro_dq_ids_.at(s);
+                    o += I + "  auto _fp = vsim_rt::VProc::spawn(_proc);\n";
+                    o += I + "  _fp->is_scope_wrapper = true;\n";
+                    o += I + "  vsim_rt::VProcFinishGuard _ffg{_fp};\n";
+                    o += I + "  " + top + "_dq_" + std::to_string(dqid) + ".add(_fp);\n";
+                    parent_proc = "_fp";
+                }
+                if (!stmts.empty()) {
+                    const bool has_self = (cur_cls_ != nullptr && (!cur_fn_ || !cur_fn_->is_static));
+                    const bool is_static_cls = (cur_cls_ != nullptr && cur_fn_ && cur_fn_->is_static);
+                    std::vector<std::string> bnames;
+                    std::vector<std::string> cprocs;
+                    Node* saved_sc = cur_scope_;
+                    cur_scope_ = s;
+                    for (size_t bi = 0; bi < stmts.size(); ++bi) {
+                        const int hid = coro_helper_id_++;
+                        const std::string hname = "_coro_fork_" + std::to_string(hid);
+                        bnames.push_back(hname);
+                        cprocs.push_back("_fc" + std::to_string(bi));
+                        std::string hb;
+                        hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" + coro_helper_params_sig(has_self) + ") {\n";
+                        if (has_self) hb += "    (void)_self;\n";
+                        hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                        hb += "    co_await " + top + "_coro_sched.defer_active(_proc);\n";
+                        hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                        gen_coro_stmt(stmts[bi], hb, 2);
+                        hb += "    co_return;\n";
+                        hb += "  }\n";
+                        append_coro_helper(hb);
+                    }
+                    cur_scope_ = saved_sc;
+                    const bool wait_join = (mode == V::VpiJoin || mode == V::VpiJoinAny);
+                    if (wait_join) {
+                        const size_t need = (mode == V::VpiJoin) ? stmts.size() : 1u;
+                        o += I + "  vsim_rt::VForkSync _sync;\n";
+                        o += I + "  _sync.init(" + std::to_string(need) + "u, _proc, &" + top + "_coro_sched);\n";
+                    }
+                    for (size_t bi = 0; bi < stmts.size(); ++bi) {
+                        o += I + "  auto " + cprocs[bi] + " = vsim_rt::VProc::spawn(" + parent_proc + ");\n";
+                        if (wait_join) o += I + "  _sync.watch(" + cprocs[bi] + ");\n";
+                    }
+                    for (size_t bi = 0; bi < stmts.size(); ++bi) {
+                        o += I + "  (void)" + bnames[bi] + "(" + coro_helper_params_args(cprocs[bi], has_self) + ");\n";
+                    }
+                    if (wait_join) {
+                        o += I + "  co_await _sync.join(_proc);\n";
+                        o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    }
+                }
+                if (pushed_ds) active_dyn_scopes_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::DelayControl: {
+                uint64_t ticks = 0;
+                if (literal_ticks(s, ticks)) {
+                    o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
+                         std::to_string(ticks) + "ULL, _proc);\n";
+                } else if (Node* de = ref1(s, "Delay")) {
+                    SW dsw = self(de);
+                    std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
+                    std::string tick_expr = (dsw.s && dsw.w <= 64)
+                        ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
+                        : ("static_cast<uint64_t>(" + dv + ")");
+                    o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), (" + tick_expr + ") * " +
+                         std::to_string(ticks_per_unit()) + "ULL, _proc);\n";
+                } else {
+                    unsupported(s, "procedural delay in coroutine");
+                    return;
+                }
+                o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                gen_coro_stmt(ref1(s, "Stmt"), o, in);
+                return;
+            }
+            case OT::EventControl: {
+                int tid = add_coro_trig(ref1(s, "VpiCondition"), cur_scope_);
+                if (tid < 0) return;
+                o += I + top + "_coro_check_triggers();\n";
+                o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                o += I + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                gen_coro_stmt(ref1(s, "Stmt"), o, in);
+                return;
+            }
+            case OT::WaitStmt: {
+                coro_has_wait_ = true;
+                Node* cond = ref1(s, "VpiCondition");
+                SW csw = self(cond);
+                std::string ce = nz(gen(cond, std::max<uint32_t>(csw.w, 1), false), std::max<uint32_t>(csw.w, 1));
+                o += I + "{\n";
+                o += I + "  bool _waited = false;\n";
+                o += I + "  while (!(" + ce + ")) {\n";
+                o += I + "    _waited = true;\n";
+                o += I + "    co_await " + top + "_coro_wait_sched.await_poll(_proc);\n";
+                o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                o += I + "  }\n";
+                o += I + "  if (_waited) " + top + "_coro_wait_advanced = true;\n";
+                o += I + "}\n";
+                gen_coro_stmt(ref1(s, "VpiStmt"), o, in);
+                return;
+            }
+            case OT::WaitFork: {
+                o += I + "{\n";
+                o += I + "  std::vector<std::shared_ptr<vsim_rt::VProc>> _wf;\n";
+                o += I + "  _proc->process_owner()->collect_fork_children_except(_proc.get(), _wf);\n";
+                o += I + "  if (!_wf.empty()) {\n";
+                o += I + "    vsim_rt::VForkSync _wsync;\n";
+                o += I + "    _wsync.init(_wf.size(), _proc, &" + top + "_coro_sched);\n";
+                o += I + "    for (auto& _c : _wf) _wsync.watch(_c);\n";
+                o += I + "    co_await _wsync.join(_proc);\n";
+                o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                o += I + "  }\n";
+                o += I + "}\n";
+                return;
+            }
+            case OT::DisableFork: {
+                o += I + "_proc->process_owner()->kill_fork_children_except(_proc.get());\n";
+                o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                return;
+            }
+            case OT::Disable: {
+                Node* ref = ref1(s, "VpiExpr");
+                Node* target = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
+                if (!target || non_coro_blocks_.contains(target) || !coro_dq_ids_.contains(target)) {
+                    unsupported(s, "DISABLE_TARGET: expected enclosing synchronous block or task");
+                    return;
+                }
+                const int dqid = coro_dq_ids_.at(target);
+                o += I + top + "_dq_" + std::to_string(dqid) + ".disable_all();\n";
+                o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                return;
+            }
+            case OT::IfStmt:
+            case OT::IfElse: {
+                Node* c = ref1(s, "VpiCondition");
+                SW sc = self(c);
+                o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
+                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                o += I + "}";
+                if (Node* e = ref1(s, "VpiElseStmt")) {
+                    o += " else {\n";
+                    gen_coro_stmt(e, o, in + 1);
+                    o += I + "}";
+                }
+                o += "\n";
+                return;
+            }
+            case OT::CaseStmt:
+                emit_coro_case(s, o, in);
+                return;
+            case OT::ForStmt: {
+                const std::string label = "_cont" + std::to_string(next_tmp_++);
+                o += I + "{\n";
+                CoroDynScope* pushed_ds = nullptr;
+                if (auto it = coro_dyn_scopes_.find(s); it != coro_dyn_scopes_.end()) {
+                    CoroDynScope* ds = it->second.get();
+                    o += I + "  auto " + ds->var_name + " = std::make_shared<" + ds->struct_name + ">();\n";
+                    active_dyn_scopes_.push_back(ds);
+                    pushed_ds = ds;
+                }
+                for (Node* bv : lst(s, "Variables")) {
+                    if (auto bit = sig_by_node_.find(bv); bit != sig_by_node_.end() && coro_promoted_locals_.contains(bit->second)) {
+                        o += I + "  " + sig_cpp_type(bit->second, false) + " " + bit->second->cpp + "{};\n";
+                    }
+                }
+                for (Node* i0 : lst(s, "VpiForInitStmts")) gen_coro_stmt(i0, o, in + 1);
+                Node* c = ref1(s, "VpiCondition");
+                o += I + "  for (;;) {\n";
+                o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                if (c) {
+                    SW sc = self(c);
+                    o += I + "    if (!" + nz(gen(c, sc.w, false), sc.w) + ") break;\n";
+                }
+                loop_labels_.push_back(label);
+                o += I + "    {\n";
+                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 3);
+                o += I + "    }\n";
+                loop_labels_.pop_back();
+                o += I + "    " + label + ":;\n";
+                for (Node* i1 : lst(s, "VpiForIncStmts")) gen_coro_stmt(i1, o, in + 2);
+                o += I + "  }\n";
+                if (pushed_ds) active_dyn_scopes_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::WhileStmt: {
+                Node* c = ref1(s, "VpiCondition");
+                SW sc = self(c);
+                o += I + "while (!(" + top + "_finished) && _proc->state != vsim_rt::VProc::KILLED && (" + nz(gen(c, sc.w, false), sc.w) + ")) {\n";
+                loop_labels_.push_back("");
+                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                loop_labels_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::DoWhile: {
+                Node* c = ref1(s, "VpiCondition");
+                SW sc = self(c);
+                o += I + "do {\n";
+                o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                loop_labels_.push_back("");
+                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                loop_labels_.pop_back();
+                o += I + "} while (!(" + top + "_finished) && _proc->state != vsim_rt::VProc::KILLED && (" + nz(gen(c, sc.w, false), sc.w) + "));\n";
+                return;
+            }
+            case OT::Repeat: {
+                Node* c = ref1(s, "VpiCondition");
+                SW sc = self(c);
+                const std::string r = tmp(), n = tmp();
+                const std::string cnt = (sc.s && sc.w <= 64)
+                    ? "static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(c) + "))"
+                    : to64(gen(c, sc.w, false), sc.w);
+                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + cnt + "; " + r + " < " + n + "; ++" + r + ") {\n";
+                o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                loop_labels_.push_back("");
+                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                loop_labels_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::ForeverStmt: {
+                Node* body = ref1(s, "VpiStmt");
+                if (!has_local_break(body) && !stmt_has_coro_op(body)) {
+                    unsupported(s, "FOREVER_EXIT: expected a two-state procedural loop with a local break");
+                    return;
+                }
+                o += I + "for (;;) {\n";
+                o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                loop_labels_.push_back("");
+                gen_coro_stmt(body, o, in + 1);
+                loop_labels_.pop_back();
+                o += I + "}\n";
+                return;
+            }
+            case OT::BreakStmt:
+                o += I + "break;\n";
+                return;
+            case OT::ContinueStmt:
+                if (!loop_labels_.empty() && !loop_labels_.back().empty()) o += I + "goto " + loop_labels_.back() + ";\n";
+                else o += I + "continue;\n";
+                return;
+            case OT::ReturnStmt:
+                o += I + "goto _coro_task_ret;\n";
+                return;
+            case OT::MethodTaskCall: {
+                if (!super_new(s) && !resolve_scope_fn(s)) {
+                    Node* pfx = ref1(s, "Prefix");
+                    const bool is_super = pfx && pfx->object_type() == OT::RefObj && pfx->name() == "super";
+                    Cls* pc = is_super ? (cur_cls_ ? cur_cls_->base : nullptr) : infer_cls(pfx);
+                    Fn* m = pc ? pc->find_method(s->name()) : nullptr;
+                    if (m && coro_fns_.contains(m)) {
+                        gen_fn(m);
+                        auto args = lst(s, "Tf_call_args");
+                        std::string pre, post, call;
+                        if (is_super) {
+                            call = "co_await " + pc->cpp + "::" + m->cpp + "(_proc";
+                        } else if (m->is_static) {
+                            call = "co_await " + pc->cpp + "::" + m->cpp + "(_proc";
+                        } else {
+                            const std::string recv = tmp();
+                            pre += I + "  auto " + recv + " = " + checked_instance(s, gen_cls_expr(pfx)) + ";\n";
+                            call = "co_await " + recv + "->" + m->cpp + "(_proc";
+                        }
+                        for (size_t i = 0; i < m->params.size(); ++i) {
+                            if (m->bindings.contains(m->params[i])) continue;
+                            call += ", ";
+                            const uint32_t pw = m->params[i]->w;
+                            const int dir = i < m->param_dirs.size() ? m->param_dirs[i] : 1;
+                            if (sequence_input(m, i)) {
+                                call += sequence_argument(s, m->params[i], i < args.size() ? args[i] : nullptr);
+                                continue;
+                            }
+                            if (m->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                            else if (dir == 1) {
+                                if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
+                                else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
+                                else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
+                                else if (m->params[i]->vkind == 1) call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
+                                else {
+                                    SW a = self(args[i]);
+                                    uint32_t W = std::max(a.w, pw);
+                                    call += fit(gen(args[i], W, a.s), W, false, pw);
+                                }
+                            } else if (m->params[i]->vkind == 3) {
+                                const std::string tv = tmp();
+                                pre += I + "  " + sig_cpp_type(m->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], m->params[i]->cls)) : "") + ";\n";
+                                call += tv;
+                                if (i < args.size()) post += I + "  " + copy_object_output(args[i], m->params[i], tv) + "\n";
+                            } else if (m->params[i]->vkind == 2) {
+                                const std::string tv = tmp();
+                                pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
+                                call += tv;
+                                if (i < args.size()) post += I + "  " + copy_object_output(args[i], m->params[i], tv) + "\n";
+                            } else {
+                                const std::string tv = tmp();
+                                if (dir == 3 && i < args.size()) {
+                                    SW a = self(args[i]);
+                                    uint32_t W = std::max(a.w, pw);
+                                    pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, pw) + ";\n";
+                                } else {
+                                    pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
+                                }
+                                call += tv;
+                                if (i < args.size()) {
+                                    LV lv = parse_lv(args[i]);
+                                    emit_store(lv, fit(tv, pw, m->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                }
+                            }
+                        }
+                        o += I + "{\n" + pre + I + "  " + call + ");\n";
+                        o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                        o += post + I + "}\n";
+                        return;
+                    }
+                }
+                [[fallthrough]];
+            }
+            case OT::TaskCall: {
+                if (s->object_type() == OT::TaskCall || resolve_scope_fn(s)) {
+                    Fn* f = resolve_fn(s);
+                    if (f && coro_fns_.contains(f)) {
+                        gen_fn(f);
+                        auto args = lst(s, "Tf_call_args");
+                        std::string fcpp = (f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp;
+                        std::string pre, post, call = "co_await " + fcpp + "(_proc";
+                        for (size_t i = 0; i < f->params.size(); ++i) {
+                            if (f->bindings.contains(f->params[i])) continue;
+                            call += ", ";
+                            const uint32_t pw = f->params[i]->w;
+                            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+                            if (sequence_input(f, i)) {
+                                call += sequence_argument(s, f->params[i], i < args.size() ? args[i] : nullptr);
+                                continue;
+                            }
+                            if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                            else if (dir == 1) {
+                                if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
+                                else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
+                                else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
+                                else if (f->params[i]->vkind == 1) call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
+                                else {
+                                    SW a = self(args[i]);
+                                    uint32_t W = std::max(a.w, pw);
+                                    call += fit(gen(args[i], W, a.s), W, false, pw);
+                                }
+                            } else if (f->params[i]->vkind == 3) {
+                                const std::string tv = tmp();
+                                pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + ";\n";
+                                call += tv;
+                                if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
+                            } else if (f->params[i]->vkind == 2) {
+                                const std::string tv = tmp();
+                                pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
+                                call += tv;
+                                if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
+                            } else {
+                                const std::string tv = tmp();
+                                if (dir == 3 && i < args.size()) {
+                                    SW a = self(args[i]);
+                                    uint32_t W = std::max(a.w, pw);
+                                    pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, pw) + ";\n";
+                                } else {
+                                    pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
+                                }
+                                call += tv;
+                                if (i < args.size()) {
+                                    LV lv = parse_lv(args[i]);
+                                    emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                }
+                            }
+                        }
+                        o += I + "{\n" + pre + I + "  " + call + ");\n";
+                        o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                        o += post + I + "}\n";
+                        return;
+                    }
+                }
+                gen_stmt(s, o, in, false);
+                return;
+            }
+            case OT::Assignment:
+                if (!s->get_field_bool("VpiBlocking")) coro_has_nba_ = true;
+                gen_stmt(s, o, in, false);
+                if (!s->get_field_bool("VpiBlocking")) o += I + top + "_coro_nba_pending = true;\n";
+                return;
+            default:
+                gen_stmt(s, o, in, false);
+                return;
+        }
+    }
+
+    void gen_coro_fn(Fn* f) {
+        if (f->generated || f->in_progress) return;
+        f->in_progress = true;
+        Fn* save_fn = cur_fn_;
+        Cls* save_cls = cur_cls_;
+        RW* save_rw = cur_rw_;
+        Node* save_scope = cur_scope_;
+        auto save_labels = std::move(loop_labels_);
+        auto save_dyn = std::move(active_dyn_scopes_);
+        Node* save_root = cur_root_stmt_;
+        loop_labels_.clear();
+        active_dyn_scopes_.clear();
+        cur_fn_ = f;
+        cur_cls_ = f->owner_cls;
+        cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
+        cur_scope_ = f->node;
+        Node* fn_body = ref1(f->node, "Stmt");
+        cur_root_stmt_ = fn_body;
+
+        std::string vkw;
+        if (f->owner_cls && !f->is_ctor) {
+            if (f->is_static) vkw = "static ";
+            else if (f->is_virtual || f->owner_cls->is_interface) vkw = "virtual ";
+        }
+        const std::string top = cur_cls_ ? "_g_top->" : "";
+        CoroDynScope* fn_ds = nullptr;
+        if (auto dit = coro_dyn_scopes_.find(f->node); dit != coro_dyn_scopes_.end()) fn_ds = dit->second.get();
+
+        // Parameter list: pass all input params BY VALUE (never const&) across co_await boundaries!
+        std::vector<std::string> arg_names;
+        std::string sig = "  " + vkw + "vsim_rt::VCoro " + f->cpp + "(";
+        const bool is_disabled_task = coro_dq_ids_.contains(f->node);
+        sig += std::string("std::shared_ptr<vsim_rt::VProc> ") + (is_disabled_task ? "_caller_proc" : "_proc");
+        for (size_t i = 0; i < f->params.size(); ++i) {
+            Sig* p = f->params[i];
+            if (f->bindings.contains(p)) {
+                arg_names.push_back({});
+                continue;
+            }
+            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            std::string aname = (fn_ds && fn_ds->sig_fields.contains(p)) ? ("_arg_" + std::to_string(i)) : p->cpp;
+            arg_names.push_back(aname);
+            sig += ", ";
+            const std::string pt = sig_cpp_type(p, false);
+            if (Arr* pa = p->parr) {
+                const std::string et = arr_elem_cpp_type(pa);
+                sig += (pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
+                        map_storage(pa)) + (dir != 1 ? "& " : " ") + aname;
+            } else if (dir != 1) {
+                sig += pt + "& " + aname;
+            } else {
+                sig += pt + " " + aname;
+            }
+        }
+        const bool pure = f->pure_method || (f->owner_cls && f->owner_cls->is_interface);
+        if (pure) {
+            f->code = sig + ") = 0;\n";
+            f->generated = true;
+            f->in_progress = false;
+            cur_fn_ = save_fn; cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope;
+            cur_root_stmt_ = save_root; loop_labels_ = std::move(save_labels);
+            active_dyn_scopes_ = std::move(save_dyn);
+            return;
+        }
+
+        std::string c = sig + ") {\n";
+        if (f->owner_cls && !f->is_static) {
+            c += "    auto _self = std::dynamic_pointer_cast<" + f->owner_cls->cpp + ">(this->shared_from_this());\n";
+            c += "    (void)_self;\n";
+        }
+        if (is_disabled_task) {
+            const int dqid = coro_dq_ids_.at(f->node);
+            c += "    auto _proc = vsim_rt::VProc::spawn(_caller_proc);\n";
+            c += "    _proc->is_scope_wrapper = true;\n";
+            c += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+            c += "    " + top + "_dq_" + std::to_string(dqid) + ".add(_proc);\n";
+        }
+        if (fn_ds) {
+            c += "    auto " + fn_ds->var_name + " = std::make_shared<" + fn_ds->struct_name + ">();\n";
+            active_dyn_scopes_.push_back(fn_ds);
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                Sig* p = f->params[i];
+                if (!fn_ds->sig_fields.contains(p) || arg_names[i].empty()) continue;
+                const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+                if (dir == 1 || dir == 3) {
+                    c += "    " + p->cpp + " = " + arg_names[i] + ";\n";
+                }
+            }
+            for (Sig* l : f->locals) {
+                if (!fn_ds->sig_fields.contains(l)) continue;
+                emit_coro_sig_init(l, f->node, c, "    ", false);
+            }
+            for (Arr* a : fn_ds->arrs) {
+                emit_coro_arr_init(a, f->node, c, "    ", false);
+            }
+        }
+        for (Arr* a : f->automatic_containers) {
+            if (a->block_array || (fn_ds && fn_ds->arr_fields.contains(a))) continue;
+            c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
+            if (!a->axes.empty() && a->init)
+                c += "    " + a->cpp + " = " + sequence_value(a, a->init, 0) + ";\n";
+            else if (a->akind == 3 && a->init && !emit_map_value(a, a->init, a->cpp, c, "    "))
+                unsupported(a->init, "automatic map initializer");
+        }
+        for (Arr* la : f->local_arr_inits) {
+            if (la->block_array) continue;
+            if (fn_ds && fn_ds->arr_fields.contains(la)) continue;
+            if (!emit_sequence_pattern(la, la->init, acc_arr(la), c, "    ") &&
+                !emit_text_locator(la, acc_arr(la), la->init, true, c, "    ") &&
+                !emit_projection(la->init, acc_arr(la), c, "    ") &&
+                !emit_array_call(la, la->init, acc_arr(la), c, "    "))
+                unsupported(la->init, "automatic array initializer");
+        }
+        // Only declare top-of-task locals owned directly by f->node (not nested block/for vars).
+        for (Sig* l : f->locals) {
+            if (fn_ds && fn_ds->sig_fields.contains(l)) continue;
+            if (coro_promoted_locals_.contains(l)) continue;
+            // Check if l belongs to an inner dyn scope
+            bool in_inner_ds = false;
+            for (const CoroDynScope* ods : coro_dyn_scope_order_)
+                if (ods != fn_ds && ods->sig_fields.contains(l)) { in_inner_ds = true; break; }
+            if (in_inner_ds) continue;
+            emit_coro_sig_init(l, f->node, c, "    ", true);
+        }
+
+        std::string body;
+        gen_coro_stmt(fn_body, body, 2);
+        c += body;
+        c += "  _coro_task_ret:;\n";
+        c += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+        if (fn_ds) {
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                Sig* p = f->params[i];
+                if (!fn_ds->sig_fields.contains(p) || arg_names[i].empty()) continue;
+                const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+                if (dir != 1) {
+                    c += "    " + arg_names[i] + " = " + p->cpp + ";\n";
+                }
+            }
+        }
+        c += "    co_return;\n";
+        c += "  }\n";
+        f->code = std::move(c);
+        f->generated = true;
+        f->in_progress = false;
+        cur_fn_ = save_fn;
+        cur_cls_ = save_cls;
+        cur_rw_ = save_rw;
+        cur_scope_ = save_scope;
+        cur_root_stmt_ = save_root;
+        loop_labels_ = std::move(save_labels);
+        active_dyn_scopes_ = std::move(save_dyn);
+    }
+
+    void emit_coro_item(Item& it) {
+        const int hid = coro_helper_id_++;
+        const bool is_per = (it.k == IK::Periodic);
+        const std::string hname = (is_per ? "_coro_per_" : "_coro_init_") + std::to_string(hid);
+        auto save_dyn = std::move(active_dyn_scopes_);
+        active_dyn_scopes_.clear();
+        std::string h;
+        h += "  vsim_rt::VCoro " + hname + "(std::shared_ptr<vsim_rt::VProc> _proc) {\n";
+        h += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+        if (is_per) {
+            h += "    for (;;) {\n";
+            h += "      if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
+            gen_coro_stmt(it.body, h, 3);
+            h += "    }\n";
+        } else {
+            gen_coro_stmt(it.body, h, 2);
+        }
+        h += "    co_return;\n";
+        h += "  }\n";
+        coro_helpers_ += h;
+        active_dyn_scopes_ = std::move(save_dyn);
+        coro_init_launches_.push_back(hname);
+    }
+
+    std::string coro_dyn_scope_defs() const {
+        std::string o;
+        for (const CoroDynScope* ds : coro_dyn_scope_order_) {
+            o += "  struct " + ds->struct_name + " {\n";
+            for (const Sig* s : ds->sigs) {
+                const auto& fn = ds->sig_fields.at(s);
+                if (s->vkind == 3 && s->cls) o += "    std::shared_ptr<" + s->cls->cpp + "> " + fn + ";\n";
+                else if (s->vkind == 2) o += "    std::string " + fn + ";\n";
+                else o += "    " + sig_cpp_type(s, false) + " " + fn + "{};\n";
+            }
+            for (const Arr* a : ds->arrs) {
+                const auto& fn = ds->arr_fields.at(a);
+                if (a->akind == 0 && a->depth > 65536)
+                    o += "    std::vector<" + arr_elem_cpp_type(a) + "> " + fn + ";\n";
+                else
+                    o += "    " + local_storage(a) + " " + fn + "{};\n";
+            }
+            o += "  };\n";
+        }
+        return o;
+    }
+
+    std::string coro_members() const {
+        std::string o;
+        o += "  // ---- C++20 coroutine scheduler state ----\n";
+        o += "  vsim_rt::VDelaySched _coro_sched;\n";
+        if (coro_has_wait_) {
+            o += "  vsim_rt::VWaitSched _coro_wait_sched;\n";
+            o += "  bool _coro_wait_advanced = false;\n";
+        }
+        if (coro_has_nba_) {
+            o += "  bool _coro_nba_pending = false;\n";
+        }
+        for (const auto& tr : coro_trigs_) o += tr.decl_code;
+        for (size_t i = 0; i < coro_dq_ids_.size(); ++i)
+            o += "  vsim_rt::VDisableQueue _dq_" + std::to_string(i) + ";\n";
+        o += "  std::vector<std::shared_ptr<vsim_rt::VProc>> _coro_roots;\n";
+        o += "  uint64_t _coro_now() const { return _ctx ? _ctx->time() : 0ULL; }\n";
+        o += "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n";
+        o += "  uint64_t nextTimeSlot() const { return _finished ? ~0ULL : _coro_sched.next_time(_coro_now()); }\n";
+        o += "  void _coro_sample_init() {\n";
+        for (const auto& tr : coro_trigs_) o += tr.sample_init_code;
+        o += "  }\n";
+        o += "  void _coro_check_triggers() {\n";
+        o += "    if (_finished) return;\n";
+        o += "    eval_comb0();\n";
+        if (!coro_trigs_.empty()) {
+            for (const auto& tr : coro_trigs_) o += tr.check_code;
+        }
+        o += "  }\n";
+        o += "  bool _coro_resume_triggers() {\n";
+        o += "    bool any = false;\n";
+        for (const auto& tr : coro_trigs_)
+            o += "    any |= _ctrig_" + std::to_string(tr.id) + ".resume_ready();\n";
+        o += "    return any;\n  }\n";
+        o += "  void _coro_settle() {\n";
+        o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
+        o += "      bool _zero_or_wait = false;\n";
+        o += "      for (unsigned _act = 0; _act < 1000000u && !_finished; ++_act) {\n";
+        o += "        bool _s = false;\n";
+        o += "        if (_coro_sched.resume_deferred()) _s = true;\n";
+        o += "        _coro_check_triggers();\n";
+        o += "        if (_coro_resume_triggers()) _s = true;\n";
+        o += "        if (!_finished) { eval_p0(); eval_comb0(); }\n";
+        o += "        _coro_check_triggers();\n";
+        o += "        if (_coro_resume_triggers()) _s = true;\n";
+        o += "        if (!_s) break;\n";
+        o += "      }\n";
+        o += "      if (_finished) break;\n";
+        if (coro_has_wait_) {
+            o += "      if (!_coro_wait_sched.waiting.empty()) {\n";
+            o += "        _coro_wait_advanced = false;\n";
+            o += "        _coro_wait_sched.resume_all();\n";
+            o += "        if (_coro_wait_advanced) { _zero_or_wait = true; }\n";
+            o += "      }\n";
+            o += "      if (_zero_or_wait) continue;\n";
+        }
+        o += "      if (_coro_sched.resume_zero()) { _zero_or_wait = true; }\n";
+        o += "      if (_zero_or_wait) continue;\n";
+        if (coro_has_nba_) {
+            o += "      if (_coro_nba_pending) {\n";
+            o += "        _coro_nba_pending = false;\n";
+            o += "        commit0();\n";
+            o += "        snap0();\n";
+            o += "        eval_comb0();\n";
+            o += "        continue;\n";
+            o += "      }\n";
+        }
+        o += "      break;\n";
+        o += "    }\n";
+        o += "    if (_finished) _coro_clear();\n";
+        o += "  }\n";
+        o += "  void _coro_start() {\n";
+        o += "    _coro_sample_init();\n";
+        if (coro_has_nba_) o += "    snap0();\n";
+        for (const std::string& hn : coro_init_launches_) {
+            o += "    if (!_finished) {\n";
+            o += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
+            o += "      _coro_roots.push_back(_rp);\n";
+            o += "      (void)" + hn + "(std::move(_rp));\n";
+            o += "      _coro_check_triggers();\n";
+            o += "    }\n";
+        }
+        o += "    _coro_settle();\n";
+        o += "    if (_finished) _coro_clear();\n";
+        o += "  }\n";
+        o += "  void _coro_clear() {\n";
+        if (any_oop_) o += "    _Owner _own(this);\n";
+        o += "    for (auto& _rp : _coro_roots) if (_rp) _rp->kill_tree();\n";
+        o += "    _coro_roots.clear();\n";
+        for (size_t i = 0; i < coro_dq_ids_.size(); ++i)
+            o += "    _dq_" + std::to_string(i) + ".clear();\n";
+        for (const auto& tr : coro_trigs_)
+            o += "    _ctrig_" + std::to_string(tr.id) + ".clear();\n";
+        if (coro_has_wait_) o += "    _coro_wait_sched.clear();\n";
+        o += "    _coro_sched.clear();\n";
+        o += "  }\n";
+        return o;
     }
 
     void topo_order() {
@@ -10861,7 +12641,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
-        if (any_oop_ || any_container_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n";
+        if (any_oop_ || any_container_ || use_coro_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n#include <utility>\n";
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
         if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
@@ -11154,6 +12934,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             };
             for (auto& c : classes_) emit_ord(c.get());
             for (Cls* c : sorted) o += "  struct " + c->cpp + ";\n";
+            if (use_coro_) o += coro_dyn_scope_defs();
             for (Cls* c : sorted) {
                 const auto begin_class=o.size();
                 o += "  struct " + c->cpp;
@@ -11203,6 +12984,9 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                 for (Fn* m : c->methods) {
                     if (m->generated) o += m->code;
                 }
+                if (use_coro_) {
+                    if (auto ch = coro_cls_helpers_.find(c); ch != coro_cls_helpers_.end()) o += ch->second;
+                }
                 o += "    void __sv_finit() {\n";
                 o += c->finit_code + "    }\n";
                 if (!c->ctor) o += "    void __sv_new() {\n" + c->implicit_ctor + "    }\n";
@@ -11221,6 +13005,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     o+="#include \""+filename+"\"\n";
                 }
             }
+        } else if (use_coro_) {
+            o += coro_dyn_scope_defs();
         }
         o += "\n";
         if (method_fork_site_) {
@@ -11392,6 +13178,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         if (compat()) o += compat_members();
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
+        if (use_coro_) o += coro_helpers_;
         int sid = 0;
         std::unordered_map<int, int> seq_id;
         for (size_t i = 0; i < items_.size(); ++i)
@@ -11478,7 +13265,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  " + cls + "() {\n" + bind_owner;
         }
         for (auto& a : arrs_)
-            if (a->akind == 0 && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
+            if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
         o += "    try {\n    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
@@ -11490,7 +13277,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t i = 0; i < parts_[0].edge_code.size(); ++i)
                 o += "    prev_e0_" + std::to_string(i) + " = " + parts_[0].edge_code[i] + ";\n";
         }
-        if (has_delay_) o+="    resume_initial();\n";
+        if (use_coro_) o += "    _coro_start();\n";
+        else if (has_delay_) o+="    resume_initial();\n";
         else if (!opts_.initial_source_filename.empty() &&
                  std::any_of(items_.begin(),items_.end(),[](const auto& it){return it->k==IK::Initial;})) {
             const auto& name=opts_.initial_source_filename;
@@ -11511,10 +13299,11 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
                 o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
         o += "    }\n    } catch (const ModelExit&) {}\n";
+        if (use_coro_) o += "    if (_finished) _coro_clear();\n";
         if (mt) o += "    if (!_finished) start_workers();\n";
         if (vpi()) o += "    _register_vpi();\n";
         o += "  }\n";
-        if (vpi() && !mt) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
+        if ((vpi() || use_coro_) && !mt) o += "  ~" + cls + "() { " + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
         o += "  void init_var_values() {\n" + init_code_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
@@ -11614,7 +13403,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     // NBAs. Commit once, then sample any NBA-generated edge.
                     o += "      if (!active_slot && !(" + triggered + ")) break;\n"
                          "      if (!active_slot) snap0();\n      active_slot = false;\n";
-                } else o += "      if (!(" + triggered + ")) break;\n      snap" + K + "();\n";
+                } else {
+                    const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
+                    o += "      if (!(" + triggered + ")) break;\n      " + snp + "\n";
+                }
                 if (wait_processes_)
                     o += "      if (_i >= " + std::to_string(P.seq.size() + 8) +
                          "u) { std::fputs(\"VSIM_EDGE_NONCONVERGENCE\\n\", stderr); _record_task(true, true); }\n";
@@ -11632,7 +13424,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     o += "seq" + std::to_string(sq) + "(); }\n";
                 }
                 if (calendar) o += "      if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
-                o += "      commit" + K + "();\n      eval_comb" + K + "();\n    }\n";
+                const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();" : ("commit" + K + "();");
+                o += "      " + cmt + "\n      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
         }
@@ -11650,8 +13443,15 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
-            if (has_delay_ && (oscillators_.empty() || parts_[0].edge_code.empty())) o += "resume_initial(); ";
-            o += "if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
+            if (use_coro_) {
+                o += "const uint64_t _now = _coro_now();\n      _coro_check_triggers();\n"
+                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
+                     "      if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
+                o += "    if (_finished) _coro_clear();\n";
+            } else {
+                if (has_delay_ && (oscillators_.empty() || parts_[0].edge_code.empty())) o += "resume_initial(); ";
+                o += "if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
+            }
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
             o += "  }\n";
         } else {
@@ -11710,11 +13510,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
-        if (has_delay_) o += startup_members();
-        if (!oscillators_.empty() || !inertial_.empty()) o += oscillator_members();
-        else if (!has_delay_) {
-            o += "  bool eventsPending() const { return false; }\n";
-            o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        if (use_coro_) o += coro_members();
+        else {
+            if (has_delay_) o += startup_members();
+            if (!oscillators_.empty() || !inertial_.empty()) o += oscillator_members();
+            else if (!has_delay_) {
+                o += "  bool eventsPending() const { return false; }\n";
+                o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+            }
         }
         o += "  void eval_step() { eval(); }\n";
         if (!vpi()) return o;
@@ -11803,7 +13606,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         }
         for (Node* v : init_exprs_) {
             auto it=sig_by_node_.find(v);
-            if (!startup_inits_.contains(v) && it!=sig_by_node_.end() && !it->second->blk_init)
+            if (!startup_inits_.contains(v) && it!=sig_by_node_.end() && !it->second->blk_init && !it->second->local)
                 emit_scalar_init(v,o);
         }
         // Unpacked-struct member default values (struct { bit [3:0] lo = 5; }): applied to every declared struct variable.
@@ -11835,6 +13638,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             }
         }
         for (auto [la, scope] : arr_inits_) {
+            if (la->function_local || la->block_array) continue;
             Node* rhs = la->init;
             if (!la->axes.empty()) {
                 Node* saved = cur_scope_;
@@ -12063,7 +13867,19 @@ EmitResult Gen::run() {
         }
     res_.stats.arrays = arrs_.size();
 
+    detect_coro_mode();
+    if (!use_coro_) {
+        auto orig_items = std::move(items_);
+        items_.clear();
+        for (auto& it : orig_items) {
+            if (it->k == IK::Initial && !initial_clock(*it, it->lscope))
+                split_initial_waits(*it, it->lscope);
+            items_.push_back(std::move(it));
+        }
+    }
+
     // Pass A: discover NBA targets and read/write sets; derive evaluation order and partitions.
+    reset_coro_emit();
     parts_.assign(1, PartInfo{});
     gen_all();
     discover_sva_writes();
@@ -12079,6 +13895,7 @@ EmitResult Gen::run() {
                 if (sig->w > 64 || sig->vkind != 0)
                     unsupported(top_node_, "timed NBA to wide or nonintegral variable");
     // Final pass: emit code with the final names and partition-local edge tables.
+    reset_coro_emit();
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);

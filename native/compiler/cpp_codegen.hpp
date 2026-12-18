@@ -22,6 +22,8 @@ struct EmitOptions {
     bool emit_trace = false;
     /// IEEE 1800 four-state (0/1/X/Z) simulation (slower than the default two-state model).
     bool four_state = false;
+    /// Enable C++20 coroutine lowering for timed forks, wait/disable fork, and named block disable.
+    bool enable_coroutines = false;
     /// Require an executable schedule. The CLI always enables this check.
     /// Legacy structural emission can still inspect models with delay nodes.
     bool require_executable_timing = false;
