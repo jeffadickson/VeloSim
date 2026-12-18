@@ -4030,4 +4030,12 @@ STATEMENT: >>>
 Add an opt-in two-state C++20 coroutine runtime (``EmitOptions::enable_coroutines``, ``VCoro``, ``VDelaySched``, ``VTriggerSched`` and ``VDynScope`` in velosim_verilated.hpp), gating ``detect_coro_mode()`` on ``enable_coroutines`` and non-synchronous ``NamedFork``, collecting ``CoroDynScope`` captures across ``ForkStmt``/``NamedFork`` child coroutines and disabled ``NamedBegin`` scopes with ``vkind == 1`` ``real`` init, emitting explicit trailing ``co_return;`` across generated coroutines, checking ``_coro_check_triggers()`` and cancellation before ``await_trigger``, ordering ``snap0()``/``commit0()`` around ``_coro_sched.resume_timed(_now)``, ``_coro_start()``, ``_coro_settle()`` and ``eval_p0()``, rejecting four-state coroutine designs honestly with exit 4 (never silently falling back to two-state mode), and qualifying ``coro_runtime_tests``, ASan/UBSan + LLVM coverage, FULL 313-probe ``compiler_csharp_packed``, ``host_contracts.py`` and Verilator v5.050 ``cs503coro`` + ``velosim_reach.py``. Trace cpp_codegen.cpp, cpp_codegen.hpp, velosim_verilated.hpp and tests/native/csharp_uhdm.cpp to tests/native/coro_runtime_tests.cpp, tests/native/csharp_coro_fork_disable.sv, tests/native/csharp_coro_4state_reject.sv, tests/native/csharp_baddisable.sv and verification/m10/csharp-coro-fork-disable.json. See VFE-M10-INTERVAL-226.
 <<<
 
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-388
+STATUS: Draft
+TITLE: C# inventory V
+STATEMENT: >>>
+Reconcile each of the unchanged 2238 simulator drivers at the frozen two-state revisions after QUAL-384 through QUAL-387 (``56e8f9172d620d8fc75bd448e683f23a11289d58`` and ``db4a5448113fe28837405b865c40774d0278619b``), compare phase outcomes to inventory U (``cs2238u499``), verify ``velosim_reach.py`` across all 59 newly recovered simulations, retain original negatives and non-simulated contracts separately, and audit the historical 117 and all 165 rand or constraint cases. Trace tools/M10Qualification to verification/m10/csharp-inventory-v.json and verification/m10/csharp-inventory-v.tsv.
+<<<
+
 
