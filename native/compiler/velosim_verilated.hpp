@@ -172,6 +172,8 @@ using CData = uint8_t;
 using SData = uint16_t;
 using IData = uint32_t;
 using QData = uint64_t;
+using WData = uint32_t;
+using EData = uint32_t;
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -3416,6 +3418,16 @@ inline uint64_t vsim_stream_rl(uint64_t src, uint32_t slice_w) {
         src_lo += chunk;
     }
     return out;
+}
+
+inline bool sv_udp_match_2state(uint8_t bit, char sym) {
+    const uint8_t b = bit & 1u;
+    switch (sym) {
+        case '0': return b == 0u;
+        case '1': return b == 1u;
+        case '?': case 'b': case 'B': return true;
+        default: return false;
+    }
 }
 
 } // namespace vsim_rt

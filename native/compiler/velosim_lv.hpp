@@ -434,4 +434,105 @@ template <unsigned W> Lv<W> lv_stream_rl(const Lv<W>& src, uint32_t slice_w) {
     }
     return out;
 }
+
+inline void lv_resolve_wire_bit(unsigned a0, unsigned b0, unsigned a1, unsigned b1, unsigned& oa, unsigned& ob) {
+    if (!a0 && b0) { oa = a1; ob = b1; return; }
+    if (!a1 && b1) { oa = a0; ob = b0; return; }
+    if (a0 == a1 && b0 == b1) { oa = a0; ob = b0; return; }
+    oa = 1u; ob = 1u;
+}
+
+template <unsigned W> Lv<W> lv_resolve_wire(std::initializer_list<Lv<W>> ds) {
+    Lv<W> acc = Lv<W>::allz();
+    for (const Lv<W>& d : ds) {
+        for (unsigned i = 0; i < W; ++i) {
+            unsigned oa = 0, ob = 0;
+            lv_resolve_wire_bit(acc.bit_a(i), acc.bit_b(i), d.bit_a(i), d.bit_b(i), oa, ob);
+            acc.set_bit(i, oa, ob);
+        }
+    }
+    acc.norm();
+    return acc;
+}
+
+template <unsigned W> Lv<W> lv_resolve_wor(std::initializer_list<Lv<W>> ds) {
+    Lv<W> acc = Lv<W>::allz();
+    for (const Lv<W>& d : ds) {
+        for (unsigned i = 0; i < W; ++i) {
+            const unsigned a0 = acc.bit_a(i), b0 = acc.bit_b(i);
+            const unsigned a1 = d.bit_a(i), b1 = d.bit_b(i);
+            unsigned oa = 0, ob = 0;
+            if (!a0 && b0) { oa = a1; ob = b1; }
+            else if (!a1 && b1) { oa = a0; ob = b0; }
+            else if ((a0 && !b0) || (a1 && !b1)) { oa = 1u; ob = 0u; }
+            else if (b0 || b1) { oa = 1u; ob = 1u; }
+            else { oa = 0u; ob = 0u; }
+            acc.set_bit(i, oa, ob);
+        }
+    }
+    acc.norm();
+    return acc;
+}
+
+template <unsigned W> Lv<W> lv_resolve_wand(std::initializer_list<Lv<W>> ds) {
+    Lv<W> acc = Lv<W>::allz();
+    for (const Lv<W>& d : ds) {
+        for (unsigned i = 0; i < W; ++i) {
+            const unsigned a0 = acc.bit_a(i), b0 = acc.bit_b(i);
+            const unsigned a1 = d.bit_a(i), b1 = d.bit_b(i);
+            unsigned oa = 0, ob = 0;
+            if (!a0 && b0) { oa = a1; ob = b1; }
+            else if (!a1 && b1) { oa = a0; ob = b0; }
+            else if ((!a0 && !b0) || (!a1 && !b1)) { oa = 0u; ob = 0u; }
+            else if (b0 || b1) { oa = 1u; ob = 1u; }
+            else { oa = 1u; ob = 0u; }
+            acc.set_bit(i, oa, ob);
+        }
+    }
+    acc.norm();
+    return acc;
+}
+
+template <unsigned W> Lv<W> lv_resolve_tri0(std::initializer_list<Lv<W>> ds) {
+    Lv<W> acc = lv_resolve_wire<W>(ds);
+    for (unsigned i = 0; i < W; ++i)
+        if (!acc.bit_a(i) && acc.bit_b(i)) acc.set_bit(i, 0u, 0u);
+    acc.norm();
+    return acc;
+}
+
+template <unsigned W> Lv<W> lv_resolve_tri1(std::initializer_list<Lv<W>> ds) {
+    Lv<W> acc = lv_resolve_wire<W>(ds);
+    for (unsigned i = 0; i < W; ++i)
+        if (!acc.bit_a(i) && acc.bit_b(i)) acc.set_bit(i, 1u, 0u);
+    acc.norm();
+    return acc;
+}
+
+inline Lv<1> lv_buf1(const Lv<1>& d) {
+    return d.bit_b(0) ? Lv<1>::allx() : d;
+}
+
+inline Lv<1> lv_bufif_impl(const Lv<1>& data, const Lv<1>& en, bool inv, unsigned active_bit) {
+    if (en.bit_b(0)) return Lv<1>::allx();
+    if (en.bit_a(0) != active_bit) return Lv<1>::allz();
+    return inv ? lv_not(data) : lv_buf1(data);
+}
+inline Lv<1> lv_bufif1(const Lv<1>& data, const Lv<1>& en) { return lv_bufif_impl(data, en, false, 1u); }
+inline Lv<1> lv_bufif0(const Lv<1>& data, const Lv<1>& en) { return lv_bufif_impl(data, en, false, 0u); }
+inline Lv<1> lv_notif1(const Lv<1>& data, const Lv<1>& en) { return lv_bufif_impl(data, en, true, 1u); }
+inline Lv<1> lv_notif0(const Lv<1>& data, const Lv<1>& en) { return lv_bufif_impl(data, en, true, 0u); }
+
+inline bool lv_udp_match_sym(const Lv<1>& bit, char sym) {
+    const unsigned a = bit.bit_a(0), b = bit.bit_b(0);
+    switch (sym) {
+        case '0': return a == 0u && b == 0u;
+        case '1': return a == 1u && b == 0u;
+        case 'x': case 'X': return b != 0u;
+        case 'b': case 'B': return b == 0u;
+        case '?': return true;
+        default: return false;
+    }
+}
+
 } // namespace vsim_rt

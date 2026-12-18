@@ -127,8 +127,9 @@ def install(namespace):
                     self.unsupported("duplicate binary schedule")
                 options.extend(binary_flags)
             # Parse supported standalone options cleanly (including multi-token
-            # --top-module, --timescale, --x-assign 0) without losing exact
-            # token rejection records for unimplemented Verilator switches.
+            # --top-module, --timescale, --timescale-override, --x-assign,
+            # --x-initial, -D/-I/-y/-v/+libext+/+incdir+/+define+ and language ext flags)
+            # without losing exact rejection records for unimplemented Verilator switches.
             range_preference = (csharp and len(options) == 2 and "--binary" in options
                                 and "-Wno-ASCRANGE" in options)
             if range_preference:
@@ -137,12 +138,21 @@ def install(namespace):
             has_main = False
             has_trace = False
             no_timing_opt = False
+            no_assert_case = False
+            x_assign_mode = None
+            x_initial_mode = None
             top_module = None
+            timescale_override = None
+            extra_frontend_flags = []
+            lang_ext_prefixes = (
+                "+1800-2009ext+", "+1800-2012ext+", "+1800-2017ext+", "+1800-2023ext+",
+                "+systemverilogext+", "+verilog2001ext+", "+1364-2005ext+",
+            )
             rejected_opts = []
             simple_supported = {
                 "--binary", "--cc", "--timing", "--no-timing", "--assert",
                 "-fno-inline", "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
-                "--public-flat-rw", "-Wno-CONSTRAINTIGN",
+                "--public-flat-rw", "-Wno-CONSTRAINTIGN", "--no-assert-case",
             }
             trace_opts = {"--trace", "-trace", "--trace-vcd", "-trace-vcd"}
             model_main_ok = True
@@ -151,11 +161,15 @@ def install(namespace):
                 opt = options[oi]
                 oi += 1
                 base_opt, eq, eq_val = opt.partition("=")
-                if opt in simple_supported:
+                if opt == "--no-assert-case":
+                    if csharp:
+                        no_assert_case = True
+                    else:
+                        rejected_opts.append(opt)
+                        model_main_ok = False
+                elif opt in simple_supported:
                     if opt == "--no-timing":
                         no_timing_opt = True
-                    if opt not in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline", "--cc", "--no-timing"):
-                        model_main_ok = False
                 elif opt in trace_opts:
                     has_trace = True
                 elif opt == "--exe":
@@ -163,29 +177,51 @@ def install(namespace):
                 elif opt == "--main":
                     has_main = True
                 elif base_opt in ("--timescale", "-timescale"):
-                    model_main_ok = False
                     if not eq:
                         if oi >= len(options):
                             rejected_opts.append(opt)
                         else:
                             oi += 1
-                elif base_opt in ("--top-module", "--top"):
-                    model_main_ok = False
+                elif csharp and base_opt in ("--timescale-override", "-timescale-override"):
                     val = eq_val if eq else (options[oi] if oi < len(options) else "")
-                    if not eq:
-                        if oi < len(options):
-                            oi += 1
-                    if not val or val.startswith("-") or top_module is not None:
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if not val or val.startswith("-") or (timescale_override is not None and timescale_override != val):
+                        rejected_opts.append(opt)
+                    else:
+                        timescale_override = val
+                elif base_opt in ("--top-module", "--top"):
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if not val or val.startswith("-") or (top_module is not None and top_module != val):
                         rejected_opts.append(opt)
                     else:
                         top_module = val
                 elif base_opt in ("--x-assign", "-x-assign"):
-                    model_main_ok = False
                     val = eq_val if eq else (options[oi] if oi < len(options) else "")
                     if not eq and oi < len(options):
                         oi += 1
-                    if val != "0":
+                    if (not csharp and val != "0") or val not in ("0", "1", "fast", "unique") or (x_assign_mode is not None and x_assign_mode != val):
                         rejected_opts.append(opt)
+                    else:
+                        x_assign_mode = val
+                elif csharp and base_opt in ("--x-initial", "-x-initial"):
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if val not in ("0", "fast", "unique") or (x_initial_mode is not None and x_initial_mode != val):
+                        rejected_opts.append(opt)
+                    else:
+                        x_initial_mode = val
+                elif csharp and opt in ("-D", "-U", "-I", "-y", "-v"):
+                    if oi >= len(options) or options[oi].startswith(("-", "+")):
+                        rejected_opts.append(opt)
+                    else:
+                        extra_frontend_flags.extend([opt, options[oi]])
+                        oi += 1
+                elif csharp and (opt.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", "-v", *lang_ext_prefixes))):
+                    extra_frontend_flags.append(opt)
                 else:
                     rejected_opts.append(opt)
                     model_main_ok = False
@@ -240,7 +276,7 @@ def install(namespace):
             remaining = iter(flags)
             for arg in remaining:
                 base_arg, eq, eq_val = arg.partition("=")
-                if arg in ("-f", "-v", "-y"):
+                if arg in ("-f", "-v", "-y", "-I", "-D", "-U"):
                     operand = next(remaining, "")
                     if not operand or operand.startswith(("-", "+")) or (
                             arg == "-f" and operand != "input.vc"):
@@ -255,6 +291,9 @@ def install(namespace):
                     if arg == "--no-timing":
                         no_timing_opt = True
                     continue
+                elif csharp and arg == "--no-assert-case":
+                    no_assert_case = True
+                    continue
                 elif arg == "--exe":
                     flag_exe = True
                     continue
@@ -267,6 +306,12 @@ def install(namespace):
                         if not operand or operand.startswith("-"):
                             self.unsupported("compile argument " + arg + " " + operand)
                     continue
+                elif csharp and base_arg in ("--timescale-override", "-timescale-override"):
+                    val = eq_val if eq else next(remaining, "")
+                    if not val or val.startswith("-") or (timescale_override is not None and timescale_override != val):
+                        self.unsupported("compile argument " + arg + " " + val)
+                    timescale_override = val
+                    continue
                 elif base_arg in ("--top-module", "--top"):
                     val = eq_val if eq else next(remaining, "")
                     if not val or val.startswith("-") or (top_module is not None and top_module != val):
@@ -275,12 +320,19 @@ def install(namespace):
                     continue
                 elif base_arg in ("--x-assign", "-x-assign"):
                     val = eq_val if eq else next(remaining, "")
-                    if val != "0":
+                    if (not csharp and val != "0") or val not in ("0", "1", "fast", "unique") or (x_assign_mode is not None and x_assign_mode != val):
                         self.unsupported("compile argument " + arg + " " + val)
+                    x_assign_mode = val
+                    continue
+                elif csharp and base_arg in ("--x-initial", "-x-initial"):
+                    val = eq_val if eq else next(remaining, "")
+                    if val not in ("0", "fast", "unique") or (x_initial_mode is not None and x_initial_mode != val):
+                        self.unsupported("compile argument " + arg + " " + val)
+                    x_initial_mode = val
                     continue
                 elif csharp and arg in ("-fno-inline-funcs", "--fno-inline-funcs"):
                     continue
-                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y")) and not arg.endswith((".v", ".sv", ".vh", ".svh")):
+                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh")):
                     self.unsupported("compile argument " + arg)
             if flag_exe != flag_main:
                 self.unsupported("unpaired --exe/--main")
@@ -295,7 +347,7 @@ def install(namespace):
             timescale = None
             all_ts = options + flags
             for index, option in enumerate(all_ts):
-                if option.partition("=")[0] in ("--timescale-override", "-timescale-override"):
+                if not csharp and option.partition("=")[0] in ("--timescale-override", "-timescale-override"):
                     self.unsupported("timescale override")
                 if option.partition("=")[0] not in ("--timescale", "-timescale"):
                     continue
@@ -349,7 +401,7 @@ def install(namespace):
             runtime = []
             if "VELOSIM_CSHARP_CLI" in os.environ:
                 # Forward pinned driver flags (-y, +libext+, +incdir+, -I,
-                # +define+, -D, -U, -v, --top-module, and extra source files)
+                # +define+, -D, -U, -v, --top-module, language exts, and extra source files)
                 # to vfe-cs while keeping honest unsupported rejection for unknown flags.
                 dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
                 def managed(path):
@@ -379,17 +431,17 @@ def install(namespace):
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
-                rest = flags[2:]
+                rest = [*extra_frontend_flags, *flags[2:]]
                 idx = 0
                 while idx < len(rest):
                     flag = rest[idx]
                     idx += 1
                     base_flag, feq, fval = flag.partition("=")
-                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", *trace_opts):
+                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", "--no-assert-case", *trace_opts):
                         continue  # Handled at process emission and native compilation below.
                     if flag in ("--binary", "--timing", "--no-timing"):
                         continue  # Implemented by reader/host timing flags below.
-                    if base_flag in ("--timescale", "-timescale"):
+                    if base_flag in ("--timescale", "-timescale", "--timescale-override", "-timescale-override"):
                         if not feq and idx < len(rest):
                             idx += 1
                         continue
@@ -397,7 +449,7 @@ def install(namespace):
                         if not feq and idx < len(rest):
                             idx += 1
                         continue
-                    if base_flag in ("--x-assign", "-x-assign"):
+                    if base_flag in ("--x-assign", "-x-assign", "--x-initial", "-x-initial"):
                         if not feq and idx < len(rest):
                             idx += 1
                         continue
@@ -417,7 +469,7 @@ def install(namespace):
                         idx += 1
                     elif flag.startswith("-y") and len(flag) > 2:
                         args.extend(["-y", managed(flag[2:])])
-                    elif flag.startswith("+libext+"):
+                    elif flag.startswith("+libext+") or flag.startswith(lang_ext_prefixes):
                         args.append(flag)
                     elif flag.startswith("+incdir+"):
                         dirs = [d for d in flag[8:].split("+") if d]
@@ -512,6 +564,14 @@ def install(namespace):
                     generate.append("--no-timing")
                 if timescale is not None:
                     generate.extend(["--timescale", timescale])
+                if timescale_override is not None:
+                    generate.extend(["--timescale-override", timescale_override])
+                if no_assert_case:
+                    generate.append("--no-assert-case")
+                if x_assign_mode is not None:
+                    generate.extend(["--x-assign", x_assign_mode])
+                if x_initial_mode is not None:
+                    generate.extend(["--x-initial", x_initial_mode])
                 if keep_calls and not no_inline:
                     runtime.append("-fno-inline")
                 if no_inline:

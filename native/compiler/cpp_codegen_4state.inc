@@ -32,17 +32,21 @@ public:
             if (at != std::string::npos) nm = nm.substr(at + 1);
             cls = "V" + sanitize(nm);
         }
+        {
+            std::string dn = top->def_name();
+            if (dn.empty()) dn = top->name();
+            if (auto at = dn.rfind('@'); at != std::string::npos) dn = dn.substr(at + 1);
+            top_def_name_ = dn;
+        }
         res_.class_name = cls;
         if (!set_time_scale(top)) return std::move(res_);
-        for (Node* pkg : lst(designs[0], "AllPackages")) {
-            for (Node* pa : lst(pkg, "Param_assigns"))
-                if (Node* l = ref1(pa, "Lhs")) param_rhs_[l] = ref1(pa, "Rhs");
-            for (Node* f : lst(pkg, "Task_funcs")) register_fn(f, pkg, true);
-        }
+        collect_udps(designs[0]);
+        register_packages_prewalk(designs[0]);
         for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
         walk_scope(top, nullptr);
         for (size_t ti = 1; ti < tops.size(); ++ti)
             if (tops[ti]) walk_scope(tops[ti], nullptr, true);
+        finalize_package_scopes(designs[0]);
         std::unordered_set<Sig*> seen_top_ports;
         std::unordered_set<std::string> used_port_cpp;
         auto reg_top_port4 = [&](Sig* s, const std::string& pnm, int64_t pd) {
@@ -93,6 +97,70 @@ public:
                 if (s->w > 64) res_.stats.wide_signals++;
             }
         res_.stats.arrays = arrs_.size();
+
+        {
+            auto is_resolvable_net = [](int nt) {
+                return nt == 0 || nt == V::VpiWire || nt == V::VpiTri || nt == V::VpiWor ||
+                       nt == V::VpiTriOr || nt == V::VpiWand || nt == V::VpiTriAnd ||
+                       nt == V::VpiTri0 || nt == V::VpiTri1;
+            };
+            std::unordered_map<Sig*, Item*> merged_cont;
+            std::vector<std::unique_ptr<Item>> kept;
+            kept.reserve(items_.size());
+            Node* saved_sc = cur_scope_;
+            for (auto& it : items_) {
+                bool drop = false;
+                if (it->k == IK::Cont) {
+                    cur_scope_ = it->lscope;
+                    Node* drv_lhs = nullptr;
+                    Node* drv_node = nullptr;
+                    if (it->prim) {
+                        auto terms = ordered_prim_terms(it->prim);
+                        bool single_out = false;
+                        if (it->prim->object_type() == OT::Udp) {
+                            single_out = (terms.size() >= 2);
+                        } else if (it->prim->object_type() == OT::Gate) {
+                            std::string kind = tail_name(it->prim->def_name());
+                            for (char& ch : kind) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                            if (kind == "buf" || kind == "not") single_out = (terms.size() == 2);
+                            else if (kind == "pullup" || kind == "pulldown") single_out = (terms.size() == 1);
+                            else single_out = (terms.size() >= 2);
+                        }
+                        if (single_out && !terms.empty()) {
+                            Node* oe = ref1(terms[0], "Expr");
+                            if (oe && oe->object_type() == OT::RefObj) {
+                                drv_lhs = oe;
+                                drv_node = it->prim;
+                            }
+                        }
+                    } else if (it->lhs && it->lhs->object_type() == OT::RefObj &&
+                               (!it->continuous || !ref1(it->continuous, "Delay"))) {
+                        drv_lhs = it->lhs;
+                        drv_node = it->rhs;
+                    }
+                    if (drv_lhs) {
+                        Ref lr = resolve_ref(drv_lhs);
+                        if (lr.sig && lr.sig->is_net && !lr.sig->local && lr.sig->vkind == 0) {
+                            driven_cont_sigs_.insert(lr.sig->id);
+                            if (is_resolvable_net(lr.sig->net_type)) {
+                                auto mit = merged_cont.find(lr.sig);
+                                if (mit != merged_cont.end()) {
+                                    mit->second->extra_drivers.emplace_back(drv_node, it->rscope);
+                                    drop = true;
+                                } else {
+                                    if (it->prim) it->lhs = drv_lhs;
+                                    merged_cont[lr.sig] = it.get();
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!drop) kept.push_back(std::move(it));
+            }
+            cur_scope_ = saved_sc;
+            items_ = std::move(kept);
+        }
+
         // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
         gen_all4();
         gen_all4();
@@ -756,9 +824,10 @@ private:
                         W = std::max(W, se.w);
                         Sg = Sg && se.s;
                     }
+                const int qual = get_stmt_qual(s);
                 const std::string cv = tmp();
                 o += I + "{ const auto " + cv + " = " + gen4(c, W, Sg) + ";\n";
-                bool first = true;
+                std::vector<std::pair<std::string, Node*>> arms;
                 Node* def = nullptr;
                 bool has_def = false;
                 for (Node* ci : lst(s, "Case_items")) {
@@ -769,15 +838,69 @@ private:
                         if (!cond.empty()) cond += " || ";
                         cond += "vsim_rt::lv_case_match(" + cv + ", " + gen4(e, W, Sg) + ", " + std::to_string(kind) + ")";
                     }
-                    o += I + "  " + (first ? "" : "else ") + "if (" + cond + ") {\n";
-                    gen_stmt4(ref1(ci, "Stmt"), o, in + 2, comb);
-                    o += I + "  }\n";
-                    first = false;
+                    arms.emplace_back(std::move(cond), ref1(ci, "Stmt"));
                 }
-                if (has_def) {
-                    o += I + (first ? "  {\n" : "  else {\n");
-                    gen_stmt4(def, o, in + 2, comb);
-                    o += I + "  }\n";
+                if (qual != 0 && opts_.assertions && opts_.assert_case) {
+                    const char* qkind = qual == 2 ? "priority" : "unique";
+                    auto emit_case_violation4 = [&](std::string& dst, int d) {
+                        const std::string D = ind_s(d);
+                        if (compat4()) {
+                            dst += D + "if (_ctx->assertOn()) {\n";
+                            dst += D + "  _ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
+                                   cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                            dst += D + "  _aborted = true;\n" + D + "  _ctx->recordError();\n";
+                            dst += D + "}\n";
+                        } else {
+                            dst += D + "_aborted = true;\n";
+                        }
+                    };
+                    if (qual == 2) {
+                        for (size_t ai = 0; ai < arms.size(); ++ai) {
+                            o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
+                            gen_stmt4(arms[ai].second, o, in + 2, comb);
+                            o += I + "  }\n";
+                        }
+                        if (has_def) {
+                            o += I + (arms.empty() ? "  {\n" : "  else {\n");
+                            gen_stmt4(def, o, in + 2, comb);
+                            o += I + "  }\n";
+                        } else {
+                            if (!arms.empty()) o += I + "  else {\n";
+                            emit_case_violation4(o, in + (arms.empty() ? 1 : 2));
+                            if (!arms.empty()) o += I + "  }\n";
+                        }
+                    } else {
+                        const std::string qm = tmp(), qpick = tmp();
+                        o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
+                        for (size_t ai = 0; ai < arms.size(); ++ai)
+                            o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
+                        const std::string vcond = (qual == 3 || has_def) ? (qm + " > 1") : (qm + " != 1");
+                        o += I + "  if (" + vcond + ") {\n";
+                        emit_case_violation4(o, in + 2);
+                        o += I + "  }\n";
+                        for (size_t ai = 0; ai < arms.size(); ++ai) {
+                            o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
+                            gen_stmt4(arms[ai].second, o, in + 2, comb);
+                            o += I + "  }";
+                        }
+                        if (has_def) {
+                            o += arms.empty() ? (I + "  {\n") : " else {\n";
+                            gen_stmt4(def, o, in + 2, comb);
+                            o += I + "  }";
+                        }
+                        if (!arms.empty() || has_def) o += "\n";
+                    }
+                } else {
+                    for (size_t ai = 0; ai < arms.size(); ++ai) {
+                        o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
+                        gen_stmt4(arms[ai].second, o, in + 2, comb);
+                        o += I + "  }\n";
+                    }
+                    if (has_def) {
+                        o += I + (arms.empty() ? "  {\n" : "  else {\n");
+                        gen_stmt4(def, o, in + 2, comb);
+                        o += I + "  }\n";
+                    }
                 }
                 o += I + "}\n";
                 return;
@@ -883,8 +1006,27 @@ private:
             case OT::SysTaskCall: {
                 if (trace_task(s, o, I)) return;
                 std::string nm = s->name();
+                if (nm == "$printtimescale" && compat4()) {
+                    Node* scope = cur_scope_;
+                    while (scope && scope->object_type() != OT::ModuleInst) scope = scope->parent;
+                    if (!scope) scope = top_node_;
+                    std::string name = scope == top_node_ ? top_def_name_ : tail_name(scope->name());
+                    const auto args = lst(s, "Tf_call_args");
+                    if (!args.empty() && args[0] && args[0]->name() != name) {
+                        unsupported(args[0], "nonlocal $printtimescale target");
+                        return;
+                    }
+                    int unit = top_tunit_;
+                    int precision = top_tprec_;
+                    if (!opts_.timescale_override) read_node_timescale(scope, unit, precision);
+                    o += I + "vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(std::string(\"Time scale of " +
+                         cstr(name) + " is \") + vsim_rt::sv_timescale_str(" + std::to_string(unit) +
+                         ") + \" / \" + vsim_rt::sv_timescale_str(" + std::to_string(precision) + "))});\n";
+                    return;
+                }
                 const bool diagnostic = nm == "$error" || nm == "$fatal" || nm == "$stop";
-                if ((nm == "$display" || nm == "$write" || diagnostic) && compat4()) {
+                const bool info_msg = nm == "$info" || nm == "$warning";
+                if ((nm == "$display" || nm == "$write" || diagnostic || info_msg) && compat4()) {
                     std::string list;
                     const auto args = lst(s, "Tf_call_args");
                     // The finish number is not a format argument. $stop has
@@ -982,6 +1124,169 @@ private:
         return id;
     }
 
+    std::string gen_prim_rhs4(Node* pr, Node* rscope) {
+        if (!pr) return "vsim_rt::Lv<1>::allx()";
+        Node* save_sc = cur_scope_;
+        cur_scope_ = rscope;
+        const auto terms = ordered_prim_terms(pr);
+        auto term_lv1 = [&](Node* t) -> std::string {
+            Node* e = t ? ref1(t, "Expr") : nullptr;
+            if (!e) return "vsim_rt::Lv<1>::allz()";
+            SW sw = self(e);
+            const uint32_t w = std::max<uint32_t>(sw.w, 1);
+            return fit4(gen4(e, w, sw.s), w, false, 1);
+        };
+        if (pr->object_type() == OT::Gate) {
+            std::string kind = tail_name(pr->def_name());
+            for (char& ch : kind) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (kind == "and" || kind == "nand" || kind == "or" || kind == "nor" || kind == "xor" || kind == "xnor") {
+                if (terms.size() < 2) {
+                    unsupported(pr, "four-state gate primitive requires output and inputs");
+                    cur_scope_ = save_sc;
+                    return "vsim_rt::Lv<1>::allx()";
+                }
+                const char* fn = (kind == "and" || kind == "nand") ? "vsim_rt::lv_and"
+                               : (kind == "or" || kind == "nor")   ? "vsim_rt::lv_or"
+                                                                   : "vsim_rt::lv_xor";
+                const bool inv = (kind == "nand" || kind == "nor" || kind == "xnor");
+                std::string expr = term_lv1(terms[1]);
+                for (size_t i = 2; i < terms.size(); ++i)
+                    expr = std::string(fn) + "(" + expr + ", " + term_lv1(terms[i]) + ")";
+                if (inv) expr = "vsim_rt::lv_not(" + expr + ")";
+                else if (terms.size() == 2) expr = "vsim_rt::lv_buf1(" + expr + ")";
+                cur_scope_ = save_sc;
+                return expr;
+            }
+            if (kind == "buf" || kind == "not") {
+                if (terms.size() < 2) {
+                    unsupported(pr, "four-state buf/not primitive requires at least two terminals");
+                    cur_scope_ = save_sc;
+                    return "vsim_rt::Lv<1>::allx()";
+                }
+                std::string expr = kind == "not"
+                    ? ("vsim_rt::lv_not(" + term_lv1(terms.back()) + ")")
+                    : ("vsim_rt::lv_buf1(" + term_lv1(terms.back()) + ")");
+                cur_scope_ = save_sc;
+                return expr;
+            }
+            if (kind == "bufif0" || kind == "bufif1" || kind == "notif0" || kind == "notif1") {
+                if (terms.size() != 3) {
+                    unsupported(pr, "four-state tristate gate requires 3 terminals");
+                    cur_scope_ = save_sc;
+                    return "vsim_rt::Lv<1>::allx()";
+                }
+                std::string expr = "vsim_rt::lv_" + kind + "(" + term_lv1(terms[1]) + ", " + term_lv1(terms[2]) + ")";
+                cur_scope_ = save_sc;
+                return expr;
+            }
+            if (kind == "pullup" || kind == "pulldown") {
+                cur_scope_ = save_sc;
+                return kind == "pullup" ? "vsim_rt::Lv<1>(1ULL)" : "vsim_rt::Lv<1>::zero()";
+            }
+            unsupported(pr, "four-state gate primitive " + kind);
+            cur_scope_ = save_sc;
+            return "vsim_rt::Lv<1>::allx()";
+        }
+        if (pr->object_type() == OT::Udp) {
+            Node* def = ref1(pr, "Udp_defn");
+            if (!def) {
+                if (auto dit = udp_defns_.find(tail_name(pr->def_name())); dit != udp_defns_.end()) def = dit->second;
+            }
+            if (!def) {
+                unsupported(pr, "unresolved four-state UDP " + pr->def_name());
+                cur_scope_ = save_sc;
+                return "vsim_rt::Lv<1>::allx()";
+            }
+            if (def->get_field_int("VpiPrimType") != 1) {
+                unsupported(pr, "four-state sequential UDP " + def->def_name());
+                cur_scope_ = save_sc;
+                return "vsim_rt::Lv<1>::allx()";
+            }
+            if (terms.size() < 2) {
+                unsupported(pr, "four-state UDP requires output and input terminals");
+                cur_scope_ = save_sc;
+                return "vsim_rt::Lv<1>::allx()";
+            }
+            const size_t nin = terms.size() - 1;
+            std::string lam = "[&]() -> vsim_rt::Lv<1> { ";
+            for (size_t i = 0; i < nin; ++i)
+                lam += "const vsim_rt::Lv<1> _u" + std::to_string(i) + " = " + term_lv1(terms[i + 1]) + "; ";
+            for (Node* row : lst(def, "Table_entrys")) {
+                const std::string v = row->get_field_string("VpiValue");
+                const size_t colon = v.find(':');
+                const size_t colon2 = (colon == std::string::npos) ? std::string::npos : v.find(':', colon + 1);
+                if (colon == std::string::npos || colon2 != std::string::npos) {
+                    unsupported(row, "four-state combinational UDP table row syntax");
+                    cur_scope_ = save_sc;
+                    return "vsim_rt::Lv<1>::allx()";
+                }
+                const std::string lhs_part = v.substr(0, colon);
+                const std::string rhs_part = v.substr(colon + 1);
+                std::vector<char> syms;
+                size_t p = 0;
+                while (p <= lhs_part.size()) {
+                    const size_t comma = lhs_part.find(',', p);
+                    const std::string tok = comma == std::string::npos ? lhs_part.substr(p) : lhs_part.substr(p, comma - p);
+                    if (tok.empty()) {
+                        unsupported(row, "invalid four-state UDP table input symbol");
+                        cur_scope_ = save_sc;
+                        return "vsim_rt::Lv<1>::allx()";
+                    }
+                    syms.push_back(tok[0]);
+                    if (comma == std::string::npos) break;
+                    p = comma + 1;
+                }
+                if (syms.size() != nin || rhs_part.empty()) {
+                    unsupported(row, "four-state UDP table terminal count mismatch");
+                    cur_scope_ = save_sc;
+                    return "vsim_rt::Lv<1>::allx()";
+                }
+                const char outc = rhs_part[0];
+                const std::string out_val = (outc == '1') ? "vsim_rt::Lv<1>(1ULL)"
+                    : (outc == '0') ? "vsim_rt::Lv<1>::zero()"
+                                    : "vsim_rt::Lv<1>::allx()";
+                lam += "if (";
+                for (size_t i = 0; i < nin; ++i) {
+                    if (i) lam += " && ";
+                    lam += "vsim_rt::lv_udp_match_sym(_u" + std::to_string(i) + ", '" + std::string(1, syms[i]) + "')";
+                }
+                lam += ") return " + out_val + "; ";
+            }
+            lam += "return vsim_rt::Lv<1>::allx(); }()";
+            cur_scope_ = save_sc;
+            return lam;
+        }
+        cur_scope_ = save_sc;
+        return "vsim_rt::Lv<1>::allx()";
+    }
+
+    void emit_prim_item4(Item& it) {
+        Node* pr = it.prim;
+        if (!pr) return;
+        const auto terms = ordered_prim_terms(pr);
+        const std::string rhs = gen_prim_rhs4(pr, it.rscope);
+        std::string kind = tail_name(pr->def_name());
+        for (char& ch : kind) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const bool multi_out = (pr->object_type() == OT::Gate) && (kind == "buf" || kind == "not" || kind == "pullup" || kind == "pulldown");
+        const size_t n_out = !multi_out ? 1 : (kind == "pullup" || kind == "pulldown") ? terms.size() : (terms.size() > 1 ? terms.size() - 1 : 0);
+        if (n_out == 0 || terms.size() < n_out) {
+            unsupported(pr, "primitive missing output terminal");
+            return;
+        }
+        Node* save_sc = cur_scope_;
+        cur_scope_ = it.lscope;
+        for (size_t i = 0; i < n_out; ++i) {
+            Node* lhs = terms[i] ? ref1(terms[i], "Expr") : nullptr;
+            if (!lhs) {
+                unsupported(pr, "missing four-state primitive output terminal");
+                continue;
+            }
+            LV4 lv = parse_lv4(lhs);
+            emit_store4(lv, fit4(rhs, 1, false, lv.w), false, true, it.code, 2);
+        }
+        cur_scope_ = save_sc;
+    }
+
     void gen_item4(Item& it) {
         it.code.clear();
         it.edge_use.clear();
@@ -991,6 +1296,55 @@ private:
         loop_labels_.clear();
         switch (it.k) {
             case IK::Cont:
+                if (it.prim && it.extra_drivers.empty() && !it.lhs) {
+                    emit_prim_item4(it);
+                    break;
+                }
+                if (it.lhs && it.lhs->object_type() == OT::RefObj) {
+                    LV4 lv = parse_lv4(it.lhs);
+                    if (!lv.concat && lv.sig && lv.sig->is_net && !lv.sig->local && lv.sig->vkind == 0) {
+                        const int nt = lv.sig->net_type;
+                        const bool is_tri = (nt == V::VpiTri0 || nt == V::VpiTri1);
+                        if (!it.extra_drivers.empty() || is_tri) {
+                            std::vector<std::pair<Node*, Node*>> drivers;
+                            drivers.emplace_back(it.prim ? it.prim : it.rhs, it.rscope);
+                            for (const auto& ed : it.extra_drivers) drivers.push_back(ed);
+                            Node* save_sc = cur_scope_;
+                            std::string list;
+                            for (size_t di = 0; di < drivers.size(); ++di) {
+                                Node* dn = drivers[di].first;
+                                Node* ds = drivers[di].second ? drivers[di].second : it.rscope;
+                                std::string dv;
+                                if (dn && (dn->object_type() == OT::Gate || dn->object_type() == OT::Udp)) {
+                                    dv = fit4(gen_prim_rhs4(dn, ds), 1, false, lv.w);
+                                } else {
+                                    cur_scope_ = ds;
+                                    SW rs = self(dn);
+                                    uint32_t W = std::max(lv.w, rs.w);
+                                    dv = gen4(dn, W, rs.s);
+                                    if (W > lv.w) dv = fit4(dv, W, false, lv.w);
+                                }
+                                if (di) list += ", ";
+                                list += dv;
+                            }
+                            cur_scope_ = save_sc;
+                            const char* fn = (nt == V::VpiWor || nt == V::VpiTriOr)  ? "lv_resolve_wor"
+                                           : (nt == V::VpiWand || nt == V::VpiTriAnd) ? "lv_resolve_wand"
+                                           : (nt == V::VpiTri0)                       ? "lv_resolve_tri0"
+                                           : (nt == V::VpiTri1)                       ? "lv_resolve_tri1"
+                                                                                      : "lv_resolve_wire";
+                            emit_store4(lv, std::string("vsim_rt::") + fn + "<" + std::to_string(lv.w) + ">({" + list + "})",
+                                        false, true, it.code, 2);
+                            break;
+                        }
+                    }
+                }
+                if (it.prim) {
+                    LV4 lv = parse_lv4(it.lhs);
+                    emit_store4(lv, fit4(gen_prim_rhs4(it.prim, it.rscope), 1, false, lv.w), false, true, it.code, 2);
+                    break;
+                }
+                [[fallthrough]];
             case IK::Bind:
                 gen_assign4(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 break;
@@ -1061,6 +1415,14 @@ private:
             std::string val = gen4(s->init, W, sw.s);
             if (W > s->w) val = fit4(val, W, false, s->w);
             o += "    " + s->cpp + " = " + val + ";\n";
+        }
+        for (const auto& sp : sigs_) {
+            if (!sp->local && sp->is_net && !sp->init && sp->vkind == 0 && !driven_cont_sigs_.contains(sp->id)) {
+                if (sp->net_type == V::VpiTri0)
+                    o += "    " + sp->cpp + " = " + LT(sp->w) + "::zero();\n";
+                else if (sp->net_type == V::VpiTri1)
+                    o += "    " + sp->cpp + " = " + LT(sp->w) + "::ones();\n";
+            }
         }
         init_code4_ = o;
     }

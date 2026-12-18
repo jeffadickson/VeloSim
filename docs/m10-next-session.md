@@ -1,5 +1,59 @@
 # Continue M10
 
+## QUAL-392 | Wave 230 full implementation (build/syntax verified, ALL tests deferred)
+
+Paired C# frontend `1a0404eb432b8ea7d79c395762cdd1a67471431a` (`VFE-M10-INTERVAL-230`, `pin507` at `/home/antigravity/work/pins/pin507`: `Vfe.dll` SHA-256 `54dc91120b77c819fdeaea34e79ce075af9c633467b165ba084363aef3a40aad`, `vfe-cs.dll` SHA-256 `ac8ceaf8a6cdc17983e3379f23bb571af7b838ede530954c05bc243c96759ea0`, `RailwayForge.dll` SHA-256 `3a5e6d71d41915188c5ef47af6250fd30ce58692d38414f8ff67f538f6eff1b`, Release publish + `Vfe.Tests` + `Vfe.FuzzTests` builds `0 Warning(s), 0 Error(s)`, tracked in [velosim-frontend issue #58](https://github.com/jeffadickson/velosim-frontend/issues/58)) with native Release `/home/antigravity/work/build451` (`velosim_csharp_uhdm` SHA-256 `ab7da7bfdffca901bda2fc284a3976639bf9646e48ebd2d3e09e8a93d4c60d39`, `velosim_cc` SHA-256 `4ce2dab9b01981fc5d5a29107eb4e19acd7391be206668d4f81075d50f10f748`), ASan/UBSan+coverage `/home/antigravity/work/asan451` (`velosim_csharp_uhdm` SHA-256 `7cdcf36fc507705c798dd8b7c61893475a5d9e2eadce04c76f7731059dc85b5`, `velosim_cc` SHA-256 `744985da4f49cc9979969d00d8c8d4ea19ce077b0b4c305d1447fdc2a23b2309`, `velosim_coro_runtime_tests` SHA-256 `d21ec2c219ffaa5a34e8460409c6c0b05e8c31bb27a99543247b9566a71bb232`, `velosim_four_state_tests` SHA-256 `feed3588aa921e0db611609d16a36a96ba09e1cdc9323fa24bc82822a0657ad9`), and headers (`velosim_verilated.hpp` SHA-256 `ec213e20bf0ca96183b21c62c380503db53f2f49e8037de47cbf1ae1656233f0`, `velosim_lv.hpp` SHA-256 `62ad1f017706ef9e0fcac4ce5b28383b0a4ee4f49ee1147dacadca554f1bcae6`).
+
+**Verification Run This Session (Build & Syntax ONLY — NO TESTS RUN per user instruction)**:
+- `/home/antigravity/.dotnet/dotnet publish` -> `/home/antigravity/work/pins/pin507` (`0 Warning(s), 0 Error(s)`), plus `dotnet build -c Release --no-restore` of `Vfe.Tests` and `Vfe.FuzzTests` (`0 Warning(s), 0 Error(s)`).
+- `python3 -m py_compile tools/M10Qualification/velosim_backend.py` (exit `0`).
+- `clang++-19 -std=c++20 -Wall -Wextra -fsyntax-only` on `native/compiler/velosim_verilated.hpp`, `native/compiler/velosim_lv.hpp`, and `tools/M10Qualification/upstream_host.cpp` (default & `-DVS_TIMING_LOOP=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL -DVS_SELF_DRIVEN=1 -DVS_TRACE=1 -DVS_TRACE_FILE='"test.vcd"'` with temporary `Vt.h`, exit `0`).
+- `cmake -P tests/native/csharp_registry.cmake` (`-- Full C# selection 318 probes`, exit `0`).
+- `cmake --build /home/antigravity/work/build451 -j$(nproc)` and `cmake --build /home/antigravity/work/asan451 -j$(nproc)` (exit `0`, zero warnings/errors on all VeloSim targets).
+- `strictdoc export` on both `velosim-frontend/M10-requirements.sdoc` and `VeloSim/docs/m10-requirements.sdoc` (exit `0`).
+
+### Implemented Wave 230 Changes
+
+- **Frontend (`velosim-frontend`, `1a0404eb432b8ea7d79c395762cdd1a67471431a`)**:
+  - `Vfe.Cli/Program.cs`, `Syntax/{SyntaxPrinter.cs,SyntaxTree.cs}`, `Parsing/Preprocessor.cs`, `Uhdm/UhdmBuildCache.cs`: Verilator/Verilog `+...ext+` per-file `LanguageVersion`/`KeywordVersion` mapping (`ForFile`, `InitialKeywordVersion`, cache key `ExtensionLanguages`); macro recursion guard (`_activeMacros`), pre-paste defined macro expansion (`ExpandMacroTokensPass`), and `` `"..."` ``/`` `"""..."""` `` stringify evaluation.
+  - `UhdmElaborator.cs` & `UhdmElaborator.{ConstEval,Expressions,Modules,Statements,Types}.cs`: file `timescale`/`resetall` scanning (`SyntaxPrinter.VisitTokens`) and CU/local `timeunit`/`timeprecision` emission (`VpiTimeUnit`, `VpiTimePrecision`, `vfe.timescale.1`, IEEE 1800 precision error `VFE_TIMESCALE`, `EvalTimeLiteral`); package variable/net elaboration and `$unit::` variable/selector/typedef/routine resolution (`pkgDecls`, `pkgDeclTypes`, `pkgArrayDims`); unpacked mixed string+integral struct `HierPath` preservation (`StructHasStringMember`, `FindStructMemberTypespec`, `UnwrapRefTypespec`) + `TryInferExprType` string assignment detection; built-in gates and UDPs (`LowerPrimitiveInstantiation`, `LowerUdpInstances`, `ForwardTypedefDeclarationSyntax`); and constant `%p` packed struct formatting.
+  - Updated `Vfe.Tests/Program.cs` and `Vfe.FuzzTests/UhdmInteropTests.cs` (`Wave230ParityTests`).
+- **Native Runtime, Compiler & Driver (`VeloSim`)**:
+  - `native/compiler/velosim_verilated.hpp` & `native/compiler/velosim_lv.hpp`: `WData`/`EData`, `vsim_rt::sv_udp_match_2state`; 4-state `lv_resolve_{wire_bit,wire,wor,wand,tri0,tri1}`, `lv_buf1`, `lv_bufif{0,1}`, `lv_notif{0,1}`, and `lv_udp_match_sym`.
+  - `native/compiler/cpp_codegen.{hpp,cpp}`: `timescale_override`, `assert_case`, `x_assign_mode`, and `x_initial_mode` in `EmitOptions`; `collect_udps`, `register_packages_prewalk`, `finalize_package_scopes`, and `pkg::item` / `$unit::item` resolution; per-scope `read_node_timescale` (`$printtimescale`, `set_time_scale`, `vfe.timescale.1`); mixed string+integral unpacked structs (`Sig::mixed_record`, `_VRec_<id>`, `unpacked_ts_has_string`, `MixedRecDef`, `MixedRecAccess`, formatting/copy/init); `Item::prim` + `ordered_prim_terms` + `gen_prim_item` for `OT::Gate` and combinational `OT::Udp`; runtime `unique`/`unique0`/`priority` `CaseStmt` checks (`get_stmt_qual`, `assert_case`) across synchronous and coroutine codegen; and `--x-assign`/`--x-initial` support.
+  - `native/compiler/cpp_codegen_4state.inc`: `Gen4::run4` package prewalk/finalization, `collect_udps`, multi-driver `ContAssign` + primitive net resolution (`wor`/`wand`/`tri0`/`tri1`/`wire`), undriven `tri0`/`tri1` initialization, `gen_prim_rhs4`/`emit_prim_item4`, `CaseStmt` qualifiers, `$printtimescale`, `$info`, and `$warning`.
+  - `tests/native/`: `--timescale-override`, `--no-assert-case`, `--x-assign`, `--x-initial` in `csharp_uhdm.cpp`; updated `csharp_badprocstmt.sv`; registered new `csharp_wave230_2state.sv` and `csharp_wave230_4state.sv` in `csharp_registry.cmake` (`318` probes) and `csharp_packed.cmake`.
+  - `tools/M10Qualification/velosim_backend.py`: forwarded `--timescale-override`, `--no-assert-case`, `--x-assign`, `--x-initial`, `-I`/`-D`/`-U`, and `+...ext+` language switches cleanly while preserving honest rejection of unimplemented flags.
+
+### Next-Session Verification Plan (Run ALL Tests + Inventory W)
+
+1. **C# Frontend Unit, Fuzz, Coverlet Coverage & Mutation Checks (`velosim-frontend`, `pin507`)**:
+   ```bash
+   export PATH="/home/antigravity/.dotnet:$PATH"
+   dotnet test /home/antigravity/jeffadickson/velosim-frontend/csharp/tests/Vfe.Tests/Vfe.Tests.csproj -c Release --no-build
+   VFE_FUZZ_ITER=256 dotnet test /home/antigravity/jeffadickson/velosim-frontend/csharp/tests/Vfe.FuzzTests/Vfe.FuzzTests.csproj -c Release --no-build
+   # Collect Coverlet line/branch/method metrics ([Vfe]*) and targeted mutant kills across Wave 228-230 paths.
+   ```
+2. **Native `build451` Fast CTests, Host Contracts, Full 318-Probe `compiler_csharp_packed`, & `asan451`**:
+   ```bash
+   ctest --test-dir /home/antigravity/work/build451 -E '^compiler_csharp_packed$' --output-on-failure -j4
+   python3 -B /home/antigravity/jeffadickson/VeloSim/tools/M10Qualification/host_contracts.py
+   ctest --test-dir /home/antigravity/work/build451 -R '^compiler_csharp_packed$' --output-on-failure -V
+   ctest --test-dir /home/antigravity/work/asan451 -R '^(coro_runtime_tests|four_state_tests|compiler_tests)$' --output-on-failure -V
+   # Plus ASan/UBSan/LSan + llvm-cov-19 direct execution of wave227/228/229/230 2-state and 4-state probes.
+   ```
+3. **Focused Verilator v5.050 Driver Waves (`pin507` + `build451`) & Full 2,238-Driver Inventory W (`cs2238w507`)**:
+   ```bash
+   # Point VELOSIM_CSHARP_CLI=/home/antigravity/work/pins/pin507/vfe-cs.dll
+   # Point VELOSIM_CSHARP_READER=/home/antigravity/work/build451/bin/velosim_csharp_uhdm
+   # Re-run focused Wave 227-230 Verilator drivers, then run full 2,238-driver velosim_driver.py --velosim
+   # (300/300/900/120 s per-stage, 28800 s campaign, zero retries), summarize with velosim_results.py,
+   # compare against Inventory V (1,169 accepted / 1,118 simulated) via velosim_compare.py, verify reachability
+   # with velosim_reach.py, and archive verification/m10/csharp-inventory-w.{json,tsv}.
+   ```
+4. **Deferred C++ and Rust Frontend Parity**:
+   - Execute [`CPP-RUST-PARITY-PLAN.md`](https://github.com/jeffadickson/velosim-frontend/blob/codex/m10-completion/CPP-RUST-PARITY-PLAN.md) (tracked in `velosim-frontend#58`) once C# M10 closure completes.
+
 ## QUAL-391 | Wave 229 full implementation (build/syntax verified, ALL tests deferred)
 
 Paired C# frontend `c647185b29bf6dd584f7959b04905a714ceb8f17` (`VFE-M10-INTERVAL-229`, `pin506` at `/home/antigravity/work/pins/pin506`: `Vfe.dll` SHA-256 `4f27f5f7b21fc196563c009d98d018720b2fcbaf91098f38cd227a6db5b7bda7`, `vfe-cs.dll` SHA-256 `5d85875e02ac1d3949f2c727721fc5115c1dca8c2445e399783e6653d2c3ce54`, `RailwayForge.dll` SHA-256 `3a5e6d71d41915188c5ef47af6250fd30ce58692d38414f8ff67f538f6eff1b`, Release build `0 Warning(s), 0 Error(s)`, [issue #58 comment 7831451095](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7831451095)) with native `/home/antigravity/work/build451` (`velosim_csharp_uhdm` SHA-256 `3d70419bd46f916c597ef7c53d5a1127b6604de076ad5f1d1948952742ac4494`, `velosim_cc` SHA-256 `4c36329bd78a237a8ee010426fa1f8fa688cc91279ecc30aeabf3a67e86bfbb5`, `velosim_verilated.hpp` SHA-256 `ec2b90aa453ef52b448eb559c6dca0a0a35cc7ed3368e336bc425007a08be35b`, `velosim_lv.hpp` SHA-256 `d5521615239e7207200ee5a0562cf25c12a3dede8fdb74bb1ec0bce3fd438efb`).

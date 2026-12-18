@@ -31,11 +31,17 @@ struct EmitOptions {
     int time_unit_exponent = -9;
     int time_precision_exponent = -12;
     bool uniform_timescale = true;
+    bool timescale_override = false;
     bool allow_delays = true;
     /// Keep per-instance process boundaries in native two-state code.
     bool inline_processes = true;
     /// Explicit compile-time assertion selection. Enabled by default.
     bool assertions = true;
+    /// Enable runtime unique/unique0/priority case checks (--no-assert-case disables).
+    bool assert_case = true;
+    /// 2-state X-assignment/initial mode (0 = 0/fast, 1 = 1, 2 = unique).
+    int x_assign_mode = 0;
+    int x_initial_mode = 0;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
     /// Optional portable basename prefix for separately inspectable SV class definitions.

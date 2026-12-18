@@ -49,10 +49,8 @@ foreach(probe IN LISTS selected_probes)
     execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 RESULT_VARIABLE cli_rc ERROR_VARIABLE cli_err)
     if(cli_rc STREQUAL "0" OR
-       NOT cli_err MATCHES "VFE_UNSUPPORTED_PROCEDURAL_ASSIGN" OR
-       NOT cli_err MATCHES "VFE_UNSUPPORTED_EVENT_TRIGGER" OR
-       NOT cli_err MATCHES "VFE_UNSUPPORTED_WAIT_ORDER")
-      message(FATAL_ERROR "Unsupported procedural statements accepted or misreported ${cli_rc} ${cli_err}")
+       NOT cli_err MATCHES "VFE_UNSUPPORTED_PROCEDURAL_ASSIGN")
+      message(FATAL_ERROR "Unsupported procedural assign/deassign accepted or misreported ${cli_rc} ${cli_err}")
     endif()
     message(STATUS "C# badprocstmt rejected at elaboration with exit ${cli_rc}")
     continue()
@@ -614,7 +612,7 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "unsigned")
     set(emission --no-inline Vcase "${dir}")
     set(native_flags -fno-inline)
-  elseif(probe STREQUAL "wave227_4state")
+  elseif(probe STREQUAL "wave227_4state" OR probe STREQUAL "wave230_4state")
     set(emission --four-state)
   endif()
   execute_process(COMMAND "${READER}" "${dir}/input.uhdm" "${dir}/Vt.h" ${emission}
@@ -1779,6 +1777,17 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "wave227_4state")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WAVE227_4STATE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wave 227 4-state probe mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "wave230_2state")
+    if(NOT rc STREQUAL "0" OR NOT "${out}" MATCHES "Time scale of (top[.])?t is 1s / 1ms" OR
+       NOT "${out}" MATCHES "WAVE230_2STATE_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wave 230 2-state probe mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "wave230_4state")
+    if(NOT rc STREQUAL "0" OR NOT "${out}" MATCHES "Time scale of (top[.])?t is 1s / 1ms" OR
+       NOT "${out}" MATCHES "wave230 4-state info" OR NOT "${out}" MATCHES "wave230 4-state warn" OR
+       NOT "${out}" MATCHES "WAVE230_4STATE_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wave 230 4-state probe mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "uniqueif_fail")
     if(NOT rc STREQUAL "1" OR NOT "${out}" MATCHES "BEFORE_FAIL" OR

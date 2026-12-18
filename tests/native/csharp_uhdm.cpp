@@ -43,7 +43,8 @@ bool parse_timescale_arg(std::string_view spec, int& unit_exp, int& prec_exp) {
 int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
-                 "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec]\n";
+                 "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
+                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode]\n";
     return 2;
 }
 
@@ -55,6 +56,7 @@ int main(int argc, char** argv) {
     velosim::compiler::EmitOptions opts;
     opts.class_name = "Vt";
     opts.verilator_compat = true;
+    opts.enable_coroutines = true;
     opts.require_executable_timing = true;
     opts.threads = 1;
     std::string split_dir;
@@ -66,6 +68,12 @@ int main(int argc, char** argv) {
     bool seen_trace = false;
     bool seen_no_timing = false;
     bool seen_timescale = false;
+    bool seen_timescale_override = false;
+    bool seen_no_assert_case = false;
+    bool seen_x_assign = false;
+    bool seen_x_initial = false;
+    int ts_unit = -9, ts_prec = -12;
+    int tso_unit = -9, tso_prec = -12;
     for (int i = 3; i < argc; ) {
         const std::string_view arg = argv[i];
         if (arg == "--no-inline") {
@@ -108,11 +116,50 @@ int main(int argc, char** argv) {
         } else if (arg == "--timescale") {
             if (seen_timescale || i + 1 >= argc) return usage();
             seen_timescale = true;
-            if (!parse_timescale_arg(argv[i + 1], opts.time_unit_exponent, opts.time_precision_exponent)) return usage();
+            if (!parse_timescale_arg(argv[i + 1], ts_unit, ts_prec)) return usage();
+            i += 2;
+        } else if (arg == "--timescale-override") {
+            if (seen_timescale_override || i + 1 >= argc) return usage();
+            seen_timescale_override = true;
+            opts.timescale_override = true;
+            if (!parse_timescale_arg(argv[i + 1], tso_unit, tso_prec)) return usage();
+            i += 2;
+        } else if (arg == "--no-assert-case") {
+            if (seen_no_assert_case) return usage();
+            seen_no_assert_case = true;
+            opts.assert_case = false;
+            ++i;
+        } else if (arg == "--x-assign") {
+            if (seen_x_assign || i + 1 >= argc) return usage();
+            seen_x_assign = true;
+            const std::string_view m = argv[i + 1];
+            if (m == "0" || m == "fast") opts.x_assign_mode = 0;
+            else if (m == "1") opts.x_assign_mode = 1;
+            else if (m == "unique") opts.x_assign_mode = 2;
+            else return usage();
+            i += 2;
+        } else if (arg == "--x-initial") {
+            if (seen_x_initial || i + 1 >= argc) return usage();
+            seen_x_initial = true;
+            const std::string_view m = argv[i + 1];
+            if (m == "0" || m == "fast") opts.x_initial_mode = 0;
+            else if (m == "unique") opts.x_initial_mode = 1;
+            else return usage();
             i += 2;
         } else {
             return usage();
         }
+    }
+    if (seen_timescale_override) {
+        opts.time_unit_exponent = tso_unit;
+        opts.time_precision_exponent = tso_prec;
+    } else if (seen_timescale) {
+        opts.time_unit_exponent = ts_unit;
+        opts.time_precision_exponent = ts_prec;
+    } else if (!seen_four_state) {
+        // Match Verilator compat / main.cpp reference_time default (1ps/1ps).
+        opts.time_unit_exponent = -12;
+        opts.time_precision_exponent = -12;
     }
     try {
         auto db = UhdmDatabase::load(std::string(argv[1]));
