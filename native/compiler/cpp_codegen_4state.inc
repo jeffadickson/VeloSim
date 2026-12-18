@@ -9,13 +9,20 @@ public:
     EmitResult run4() {
         auto designs = db_.designs();
         Node* top = nullptr;
+        std::vector<Node*> tops;
         if (!designs.empty()) {
-            auto tops = designs[0]->get_field_list("TopModules");
+            auto tl = designs[0]->get_field_list("TopModules");
+            tops.assign(tl.begin(), tl.end());
             if (!tops.empty()) top = tops[0];
         }
         if (!top) {
             err("no top module in the elaborated design");
             return std::move(res_);
+        }
+        for (Node* tm : tops) {
+            if (!tm) continue;
+            if (!tm->name().empty()) top_by_name_[tail_name(tm->name())] = tm;
+            if (!tm->def_name().empty()) top_by_name_[tail_name(tm->def_name())] = tm;
         }
         std::string cls = opts_.class_name;
         if (cls.empty()) {
@@ -34,6 +41,8 @@ public:
         }
         for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
         walk_scope(top, nullptr);
+        for (size_t ti = 1; ti < tops.size(); ++ti)
+            if (tops[ti]) walk_scope(tops[ti], nullptr, true);
         for (Node* port : lst(top, "Ports")) {
             Node* low = ref1(port, "Low_conn");
             Ref r = low ? resolve_actual(low, port->name(), top) : lookup_name(port->name(), top);
@@ -1038,6 +1047,11 @@ private:
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
+        o += "  struct _VlSymsp {\n"
+             "    VerilatedContext* _ctx = nullptr;\n"
+             "    VerilatedContext* contextp() const { return _ctx; }\n"
+             "  } _vlSymsp_obj;\n"
+             "  _VlSymsp* vlSymsp = &_vlSymsp_obj;\n";
         if (has_delay_) o += startup_members();
         else o += "  bool eventsPending() const { return false; }\n"
                   "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
@@ -1118,7 +1132,7 @@ private:
         o += "  }\n";
         if (compat4()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    _vlSymsp_obj._ctx = _ctx;\n";
             o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n";

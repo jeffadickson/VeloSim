@@ -187,7 +187,7 @@ def install(namespace):
                     continue
                 elif csharp and arg in ("-fno-inline-funcs", "--fno-inline-funcs"):
                     continue
-                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U")) and not arg.endswith((".v", ".sv")):
+                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y")) and not arg.endswith((".v", ".sv", ".vh", ".svh")):
                     self.unsupported("compile argument " + arg)
             # A generated binary owns its deadlines. Unlike the Python
             # wrapper it never toggles an input just because it is named clk.
@@ -256,10 +256,9 @@ def install(namespace):
             out.mkdir()  # Refuse stale artifacts, including after a failed compile.
             runtime = []
             if "VELOSIM_CSHARP_CLI" in os.environ:
-                # Opt-in diagnostic route for self-contained single-source
-                # fixtures. The pinned defaults use t for include and library
-                # search. There is no -y autoload or timing-check emulation
-                # in this route, so these runs cannot qualify a full gate.
+                # Forward pinned driver flags (-y, +libext+, +incdir+, -I,
+                # +define+, -D, -U, and extra source files) to vfe-cs while
+                # keeping honest unsupported rejection for unknown flags.
                 dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
                 def managed(path):
                     path = str(Path(path).resolve())
@@ -286,17 +285,70 @@ def install(namespace):
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t")]
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
-                for flag in flags[2:]:
+                rest = flags[2:]
+                idx = 0
+                while idx < len(rest):
+                    flag = rest[idx]
+                    idx += 1
                     if flag in ("-fno-inline", "--fno-inline", *function_flags):
                         continue  # Handled at process emission and native compilation below.
                     if flag == "--binary" and self_driven:
                         continue  # Implemented by VS_SELF_DRIVEN in the host.
                     if flag == "--timing":
                         continue  # The packed reader enables executable delays.
-                    if not flag.startswith("+define+") or "+" in flag[8:]:
+                    if flag == "-y":
+                        if idx >= len(rest):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["-y", managed(rest[idx])])
+                        idx += 1
+                    elif flag.startswith("-y") and len(flag) > 2:
+                        args.extend(["-y", managed(flag[2:])])
+                    elif flag.startswith("+libext+"):
+                        args.append(flag)
+                    elif flag.startswith("+incdir+"):
+                        dirs = [d for d in flag[8:].split("+") if d]
+                        if not dirs:
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        for d in dirs:
+                            args.extend(["-I", managed(d)])
+                    elif flag == "-I":
+                        if idx >= len(rest):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["-I", managed(rest[idx])])
+                        idx += 1
+                    elif flag.startswith("-I") and len(flag) > 2:
+                        args.extend(["-I", managed(flag[2:])])
+                    elif flag.startswith("+define+"):
+                        defs = [d for d in flag[8:].split("+") if d]
+                        if not defs:
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        for d in defs:
+                            args.extend(["-D", d])
+                    elif flag == "-D":
+                        if idx >= len(rest):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["-D", rest[idx]])
+                        idx += 1
+                    elif flag.startswith("-D") and len(flag) > 2:
+                        args.extend(["-D", flag[2:]])
+                    elif flag == "-U":
+                        if idx >= len(rest):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["-U", rest[idx]])
+                        idx += 1
+                    elif flag.startswith("-U") and len(flag) > 2:
+                        args.extend(["-U", flag[2:]])
+                    elif flag.endswith((".v", ".sv", ".vh", ".svh")):
+                        args.append(managed(flag) if os.path.isabs(flag) else flag)
+                    else:
                         self.unsupported("C# standalone option " + flag)
                         return
-                    args.extend(["-D", flag[8:]])
                 # The worker and CLI share a working directory, including
                 # Windows dotnet under WSL. SourceManager keeps the spelling
                 # passed here for diagnostics and canonicalizes I/O separately.

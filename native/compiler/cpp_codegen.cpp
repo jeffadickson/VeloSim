@@ -60,7 +60,8 @@ struct Sig {
     int32_t left_range = 0, right_range = 0;
     bool has_range = false;
     std::vector<std::pair<int32_t, int32_t>> packed_ranges;
-    int vkind = 0; // 1 = real (IEEE double bits), 2 = string (std::string), 3 = class handle
+    int vkind = 0; // 1 = real/shortreal (IEEE bits), 2 = string (std::string), 3 = class handle, 5 = named event
+    bool is_shortreal = false;
     Cls* cls = nullptr; // non-null when vkind == 3
     struct Arr* parr = nullptr; // container-typed input formal (queue/dynamic/assoc)
     std::vector<std::pair<uint64_t, std::string>> enum_vals; // populated for EnumVar
@@ -103,7 +104,9 @@ struct Arr {
     bool key_signed = false;
     Cls* key_cls = nullptr; // strong handle keys retain identity until erased
     bool elem_is_str = false;
-    bool elem_is_real = false; // Stored IEEE double bits must survive element selection.
+    bool elem_is_real = false; // Stored IEEE double/float bits must survive element selection.
+    bool elem_is_shortreal = false;
+    bool elem_is_event = false;
     Cls* elem_cls = nullptr;
     Node* ets = nullptr; // element typespec (struct/union members of `a[i].f`)
     bool nba = false;
@@ -157,6 +160,14 @@ struct Cls {
     Node* node = nullptr;
     Cls* base = nullptr;
     bool is_interface = false;
+    bool is_process = false;
+    bool is_semaphore = false;
+    bool is_mailbox = false;
+    std::string mb_elem_cpp = "vsim_rt::VAnyVal";
+    uint32_t mb_elem_w = 64;
+    int mb_elem_vkind = -1;
+    bool mb_elem_is_shortreal = false;
+    Cls* mb_elem_cls = nullptr;
     std::vector<Cls*> interfaces; // direct edges, independent of the concrete base
     std::vector<Cls*> contracts;  // transitive, deduplicated across diamonds
     std::vector<Sig*> fields;
@@ -245,6 +256,7 @@ struct Item {
     std::string code;
     RW rw;
     bool is_static = false;
+    bool is_event_init = false;
     int part = 0; // partition index, -1 = epilogue
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
@@ -390,13 +402,29 @@ protected:
     std::unordered_map<std::string, Fn*> pkg_fns_;
     Cls* cur_cls_ = nullptr;
     bool any_oop_ = false;
+    bool has_named_events_ = false;
+    bool has_ipc_ = false;
     Cls* process_type_ = nullptr;
     Node* process_site_ = nullptr;
     bool str_ret_raw_ = false;
     bool any_container_ = false;
     std::unordered_map<const Node*, std::unordered_map<std::string, Ref>> scope_names_;
     std::unordered_map<const Node*, std::unordered_map<std::string, Node*>> child_scopes_;
+    std::unordered_map<std::string, Node*> top_by_name_;
     Node* top_node_ = nullptr;
+
+    static bool has_attr(const Node* n, const char* nm) {
+        if (!n) return false;
+        for (Node* a : lst(n, "Attributes"))
+            if (a && a->name() == nm) return true;
+        return false;
+    }
+    static std::string attr_val(const Node* n, const char* nm) {
+        if (!n) return {};
+        for (Node* a : lst(n, "Attributes"))
+            if (a && a->name() == nm) return a->get_field_string("VpiValue");
+        return {};
+    }
     std::vector<std::unique_ptr<Item>> items_;
     std::vector<Node*> init_exprs_;
     std::unordered_set<Node*> startup_inits_;
@@ -590,7 +618,7 @@ protected:
     static bool is_2state_var(Node* n) {
         switch (n->object_type()) {
             case OT::BitVar: case OT::IntVar: case OT::ShortIntVar: case OT::LongIntVar: case OT::ByteVar:
-            case OT::ChandleVar: return true;
+            case OT::ChandleVar: case OT::ShortRealVar: case OT::RealVar: case OT::NamedEvent: return true;
             default: return false;
         }
     }
@@ -612,6 +640,7 @@ protected:
 
     std::string sig_cpp_type(const Sig* s, bool storage = false) const {
         if (s && s->string_record) return string_record_type(s->string_record);
+        if (s && s->vkind == 5) return "vsim_rt::VEvent";
         if (s && s->vkind == 3 && s->cls) return "std::shared_ptr<" + s->cls->cpp + ">";
         if (s && s->vkind == 2) return "std::string";
         return storage ? stype(s ? s->w : 1) : ty(s ? s->w : 1);
@@ -877,6 +906,7 @@ protected:
     std::string arr_elem_cpp_type(const Arr* a) const {
         if (a && a->string_record) return string_record_type(a->string_record);
         if (a && !a->axes.empty()) return sequence_type(a, 1);
+        if (a && a->elem_is_event) return "vsim_rt::VEvent";
         if (a && a->elem_cls) return "std::shared_ptr<" + a->elem_cls->cpp + ">";
         if (a && a->elem_is_str) return "std::string";
         return stype(a ? a->ew : 1);
@@ -901,11 +931,19 @@ protected:
             classes_.push_back(std::move(c));
             cls_by_node_[cd] = p;
             cls_by_name_[p->sv_name] = p;
-            for (auto* tag:lst(cd,"Attributes"))
-                if (tag->name()=="vfe.process.1" && tag->get_field_string("VpiValue")=="1") {
-                    process_type_=p;
+            for (auto* tag : lst(cd, "Attributes")) {
+                if (tag->name() == "vfe.process.1" && tag->get_field_string("VpiValue") == "1") {
+                    p->is_process = true;
+                    process_type_ = p;
                     random_classes_.insert(p);
+                } else if (tag->name() == "vfe.semaphore.1" && tag->get_field_string("VpiValue") == "1") {
+                    p->is_semaphore = true;
+                    has_ipc_ = true;
+                } else if (tag->name() == "vfe.mailbox.1") {
+                    p->is_mailbox = true;
+                    has_ipc_ = true;
                 }
+            }
         }
         // Pass 2: link base classes
         for (auto& c : classes_) {
@@ -956,9 +994,68 @@ protected:
                 ConstVal cv = parse_const(p);
                 cp->param_map[p->name()] = cv.ok ? cv.v() : 0ULL;
             }
+            auto add_cls_event = [&](Node* ev) {
+                if (!ev) return;
+                const std::string vn = ev->name();
+                if (cp->is_mailbox && vn == "vfe_elem") {
+                    cp->mb_elem_vkind = 5;
+                    cp->mb_elem_cpp = "vsim_rt::VEvent";
+                    has_named_events_ = true;
+                    return;
+                }
+                if (cp->field_map.count(vn) || cp->arr_field_map.count(vn)) return;
+                const bool shared = !ev->get_field_bool("VpiAutomatic");
+                const auto storage = (shared ? "cs" + std::to_string(cp->id) + "_" : "f_") + sanitize(vn);
+                Sig* s = new_sig(ev, storage, 64u, false, !shared);
+                s->sv_name = vn;
+                s->static_prop = shared;
+                s->is_2state = true;
+                s->vkind = 5;
+                has_named_events_ = true;
+                Ref rf;
+                rf.sig = s;
+                scope_names_[cp->node][vn] = rf;
+                cp->fields.push_back(s);
+                cp->field_map[vn] = s;
+            };
+            for (Node* ev : lst(cp->node, "Named_events")) add_cls_event(ev);
+            for (Node* cts : lst(cp->node, "Class_typespecs"))
+                for (Node* ev : lst(cts, "Named_events")) add_cls_event(ev);
             for (Node* v : lst(cp->node, "Variables")) {
                 if (!v) continue;
                 const std::string vn = v->name();
+                if (cp->is_mailbox && vn == "vfe_elem") {
+                    if (v->object_type() == OT::ClassVar) {
+                        cp->mb_elem_vkind = 3;
+                        cp->mb_elem_cls = resolve_class_of_var(v);
+                        if (cp->mb_elem_cls) cp->mb_elem_cpp = "std::shared_ptr<" + cp->mb_elem_cls->cpp + ">";
+                    } else if (v->object_type() == OT::StringVar) {
+                        cp->mb_elem_vkind = 2;
+                        cp->mb_elem_cpp = "std::string";
+                    } else if (v->object_type() == OT::ShortRealVar) {
+                        cp->mb_elem_vkind = 1;
+                        cp->mb_elem_is_shortreal = true;
+                        cp->mb_elem_w = 32;
+                        cp->mb_elem_cpp = "uint64_t";
+                    } else if (v->object_type() == OT::RealVar) {
+                        cp->mb_elem_vkind = 1;
+                        cp->mb_elem_w = 64;
+                        cp->mb_elem_cpp = "uint64_t";
+                    } else if (v->object_type() == OT::NamedEvent) {
+                        cp->mb_elem_vkind = 5;
+                        cp->mb_elem_cpp = "vsim_rt::VEvent";
+                        has_named_events_ = true;
+                    } else {
+                        int64_t msz = v->get_field_int("VpiSize");
+                        if (msz <= 0) msz = 1;
+                        if (msz > static_cast<int64_t>(kMaxWidth)) msz = kMaxWidth;
+                        cp->mb_elem_vkind = 0;
+                        cp->mb_elem_w = static_cast<uint32_t>(msz);
+                        if (cp->mb_elem_w > 64) any_wide_ = true;
+                        cp->mb_elem_cpp = ty(cp->mb_elem_w);
+                    }
+                    continue;
+                }
                 if (cp->field_map.count(vn) || cp->arr_field_map.count(vn)) continue;
                 if (v->object_type() == OT::ArrayVar) {
                     register_var(v, cp->node, true, nullptr);
@@ -979,6 +1076,7 @@ protected:
                 int64_t sz = v->get_field_int("VpiSize");
                 if (sz <= 0) sz = 1;
                 if (sz > static_cast<int64_t>(kMaxWidth)) sz = kMaxWidth;
+                if (v->object_type() == OT::ShortRealVar) sz = 32;
                 // The declaring specialization owns one slot per simulation.
                 // Derived objects share that slot, independent models do not.
                 const bool shared = !v->get_field_bool("VpiAutomatic");
@@ -989,11 +1087,15 @@ protected:
                 s->static_prop = shared;
                 if (shared && s->init) init_exprs_.push_back(v);
                 s->is_2state = is_2state_var(v);
-                if (v->object_type() == OT::RealVar) s->vkind = 1;
+                if (v->object_type() == OT::ShortRealVar) { s->vkind = 1; s->is_shortreal = true; s->sgn = true; }
+                else if (v->object_type() == OT::RealVar) s->vkind = 1;
                 else if (v->object_type() == OT::StringVar) s->vkind = 2;
                 else if (v->object_type() == OT::ClassVar) {
                     s->vkind = 3;
                     s->cls = resolve_class_of_var(v);
+                } else if (v->object_type() == OT::NamedEvent) {
+                    s->vkind = 5;
+                    has_named_events_ = true;
                 }
                 if (extract_range(v, s->left_range, s->right_range)) s->has_range = true;
                 else if (s->w > 1) { s->left_range = static_cast<int32_t>(s->w) - 1; s->right_range = 0; s->has_range = true; }
@@ -1128,6 +1230,10 @@ protected:
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
             for (auto* attr : lst(v,"Attributes"))
                 if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
+            if (has_attr(v, "vfe.net_delay.1") && opts_.four_state) {
+                unsupported(v, "four-state unpacked net delay");
+                return;
+            }
             for (auto* attr:lst(v,"Attributes"))
                 if (attr->name()=="vfe.record_columns.1") a->record_owner=attr->get_field_string("VpiValue");
                 else if (attr->name()=="vfe.sparse_rows.1" && attr->get_field_string("VpiValue")=="32,32") a->sparse_rows=true;
@@ -1186,18 +1292,29 @@ protected:
                 const auto width=leaf->get_field_int("VpiSize");
                 if (leaf->object_type()==OT::StringVar ? !fixed_queue :
                     (width<=0 || width>(fixed_queue ? kMaxWidth : 64) ||
-                     leaf->object_type()==OT::ClassVar || leaf->object_type()==OT::RealVar)) {
+                     leaf->object_type()==OT::ClassVar || leaf->object_type()==OT::RealVar ||
+                     leaf->object_type()==OT::ShortRealVar || leaf->object_type()==OT::NamedEvent)) {
                     unsupported(leaf, "unsupported nested sequence leaf type or width"); return;
                 }
             }
             int64_t ew = leaf->get_field_int("VpiSize");
+            a->ets = unwrap_ts(ref1(leaf, "Typespec"));
+            const bool leaf_shortreal = leaf->object_type() == OT::ShortRealVar ||
+                (a->ets && a->ets->object_type() == OT::ShortRealTypespec);
+            const bool leaf_event = leaf->object_type() == OT::NamedEvent ||
+                (a->ets && a->ets->object_type() == OT::EventTypespec);
+            if (leaf_shortreal) ew = 32;
+            else if (leaf_event) ew = 64;
             a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew <= 0 ? 1 : ew, 1, kMaxWidth));
             if (a->ew > 64) any_wide_ = true;
-            a->esgn = is_signed_var(leaf);
-            a->ets = unwrap_ts(ref1(leaf, "Typespec"));
-            a->elem_is_real = a->ew == 64 && (leaf->object_type() == OT::RealVar ||
-                (a->ets && a->ets->object_type() == OT::RealTypespec));
-            if (elems[0]->object_type() == OT::ClassVar) {
+            a->esgn = is_signed_var(leaf) || leaf_shortreal;
+            a->elem_is_shortreal = leaf_shortreal;
+            a->elem_is_real = leaf_shortreal || (a->ew == 64 && (leaf->object_type() == OT::RealVar ||
+                (a->ets && a->ets->object_type() == OT::RealTypespec)));
+            if (leaf_event) {
+                a->elem_is_event = true;
+                has_named_events_ = true;
+            } else if (elems[0]->object_type() == OT::ClassVar) {
                 a->elem_cls = resolve_class_of_var(elems[0]);
                 any_oop_ = true;
             } else if (leaf->object_type() == OT::StringVar) {
@@ -1330,6 +1447,13 @@ protected:
             return;
         }
         int64_t sz = v->get_field_int("VpiSize");
+        Node* vts = unwrap_ts(ref1(v, "Typespec"));
+        const bool is_shortreal = v->object_type() == OT::ShortRealVar ||
+            (vts && vts->object_type() == OT::ShortRealTypespec);
+        const bool is_event = v->object_type() == OT::NamedEvent ||
+            (vts && vts->object_type() == OT::EventTypespec);
+        if (is_shortreal) sz = 32;
+        else if (is_event) sz = 64;
         if (sz <= 0) sz = 1;
         if (sz > static_cast<int64_t>(kMaxWidth)) {
             err("signal '" + name + "' is too wide");
@@ -1352,14 +1476,21 @@ protected:
         }
         std::string cpp = local ? ("lv" + std::to_string(next_name_++) + "_" + sanitize(name))
                                 : ("s" + std::to_string(next_name_++) + "_" + sanitize(name));
-        Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v), local);
+        Sig* s = new_sig(v, cpp, static_cast<uint32_t>(sz), is_signed_var(v) || is_shortreal, local);
         s->init = ref1(v, "Expr");
-        s->blk_init = local && (s->init || fn) && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin || scope->object_type() == OT::ForkStmt || scope->object_type() == OT::NamedFork) && v->get_field_bool("VpiAutomatic");
+        s->blk_init = local && (s->init || fn || is_event) && scope && (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin || scope->object_type() == OT::ForkStmt || scope->object_type() == OT::NamedFork) && v->get_field_bool("VpiAutomatic");
         s->sv_name = name;
         s->scope_idx = std::max(cur_scope_idx_, 0);
         s->is_2state = is_2state_var(v);
-        if (v->object_type() == OT::RealVar) s->vkind = 1;
-        else if (v->object_type() == OT::StringVar) s->vkind = 2;
+        if (is_shortreal) {
+            s->vkind = 1;
+            s->is_shortreal = true;
+        } else if (v->object_type() == OT::RealVar || (vts && vts->object_type() == OT::RealTypespec)) {
+            s->vkind = 1;
+        } else if (is_event) {
+            s->vkind = 5;
+            has_named_events_ = true;
+        } else if (v->object_type() == OT::StringVar) s->vkind = 2;
         else if (v->object_type() == OT::ClassVar) {
             s->vkind = 3;
             s->cls = resolve_class_of_var(v);
@@ -1421,10 +1552,18 @@ protected:
                         if (it!=sig_by_node_.end()) it->second->blk_init=true;
                     }
                 }
+                for (Node* ev : lst(st, "Named_events")) {
+                    register_var(ev, st, local, fn);
+                    if (st != startup_root && ev->get_field_bool("VpiAutomatic")) {
+                        auto it = sig_by_node_.find(ev);
+                        if (it != sig_by_node_.end()) it->second->blk_init = true;
+                    }
+                }
                 for (Node* c : lst(st, "Stmts")) collect_block_vars(c, st, local, fn, startup_root);
                 break;
             case OT::ForStmt:
                 for (Node* v : lst(st, "Variables")) register_var(v, st, local, fn);
+                for (Node* ev : lst(st, "Named_events")) register_var(ev, st, local, fn);
                 collect_block_vars(ref1(st, "VpiStmt"), st, local, fn, startup_root);
                 break;
             case OT::IfStmt:
@@ -1501,7 +1640,8 @@ protected:
                 note_container_return(p, rv);
                 if (p->ret_akind) {
                     // A string element does not make the function a scalar string.
-                    if (rv->object_type() == OT::ClassVar || rv->object_type() == OT::RealVar)
+                    if (rv->object_type() == OT::ClassVar || rv->object_type() == OT::RealVar ||
+                        rv->object_type() == OT::ShortRealVar || rv->object_type() == OT::NamedEvent)
                         unsupported(rv, "unsupported container return element");
                 } else if (rv->object_type() == OT::ClassVar) {
                     p->ret->vkind = 3;
@@ -1512,8 +1652,20 @@ protected:
                     p->ret->vkind = 2;
                     p->ret_str = true;
                 } else if (Node* rts = unwrap_ts(ref1(rv, "Typespec")); rv->object_type() == OT::RealVar ||
+                           rv->object_type() == OT::ShortRealVar ||
                            (rts && (rts->object_type() == OT::RealTypespec || rts->object_type() == OT::ShortRealTypespec))) {
                     p->ret->vkind = 1;
+                    if (rv->object_type() == OT::ShortRealVar || (rts && rts->object_type() == OT::ShortRealTypespec)) {
+                        p->ret->is_shortreal = true;
+                        p->ret->w = 32;
+                        p->ret->sgn = true;
+                        p->rw = 32;
+                        p->rsgn = true;
+                    }
+                } else if (rv->object_type() == OT::NamedEvent || (rts && rts->object_type() == OT::EventTypespec)) {
+                    p->ret->vkind = 5;
+                    p->ret->w = 64;
+                    has_named_events_ = true;
                 }
                 Ref r2;
                 r2.sig = p->ret;
@@ -1572,6 +1724,15 @@ protected:
                 s->vkind = 2;
             } else if (its && (its->object_type() == OT::RealTypespec || its->object_type() == OT::ShortRealTypespec)) {
                 s->vkind = 1;
+                if (its->object_type() == OT::ShortRealTypespec) {
+                    s->is_shortreal = true;
+                    s->w = 32;
+                    s->sgn = true;
+                }
+            } else if (its && its->object_type() == OT::EventTypespec) {
+                s->vkind = 5;
+                s->w = 64;
+                has_named_events_ = true;
             }
             if (owner && dcode==1) {
                 auto* type=unwrap_ts(ref1(io,"Typespec"));
@@ -1585,7 +1746,8 @@ protected:
             Ref r2;
             r2.sig = s;
             int64_t iat = 0; std::string iakey;
-            if (Node* its2 = unwrap_ts(ref1(io, "Typespec")); its2 && its2->object_type() == OT::ArrayTypespec) {
+            Node* its2 = unwrap_ts(ref1(io, "Typespec"));
+            if (its2 && its2->object_type() == OT::ArrayTypespec) {
                 iat = its2->get_field_int("VpiArrayType");
                 iakey = its2->name();
             }
@@ -1594,6 +1756,19 @@ protected:
                 a->id = next_id_++;
                 a->cpp = "f_p" + std::to_string(next_name_++) + "_" + sanitize(io->name());
                 a->ew = s->w; a->esgn = s->sgn;
+                Node* iets = unwrap_ts(ref1(its2, "Elem_typespec"));
+                if (iets && iets->object_type() == OT::ShortRealTypespec) {
+                    a->elem_is_real = true;
+                    a->elem_is_shortreal = true;
+                    a->ew = 32;
+                    a->esgn = true;
+                } else if (iets && iets->object_type() == OT::RealTypespec) {
+                    a->elem_is_real = true;
+                } else if (iets && iets->object_type() == OT::EventTypespec) {
+                    a->elem_is_event = true;
+                    a->ew = 64;
+                    has_named_events_ = true;
+                }
                 a->akind = iat == V::VpiDynamicArray ? 1 : iat == V::VpiQueueArray ? 2 : 3;
                 a->assoc_str_key = (iakey == "assoc_string");
                 a->wildcard_key = (iakey == "assoc_wildcard");
@@ -1611,13 +1786,14 @@ protected:
             scope_names_[f][io->name()] = r2;
         }
         for (Node* v : lst(f, "Variables")) register_var(v, f, true, p);
+        for (Node* ev : lst(f, "Named_events")) register_var(ev, f, true, p);
         collect_block_vars(ref1(f, "Stmt"), f, true, p);
         res_.stats.functions++;
     }
 
-    void walk_scope(Node* scope, Node* parent_scope) {
-        if (!parent_scope) top_node_ = scope;
-        else {
+    void walk_scope(Node* scope, Node* parent_scope, bool extra_top = false) {
+        if (!parent_scope && !extra_top) top_node_ = scope;
+        else if (parent_scope) {
             std::string cname = tail_name(scope->name());
             if (!cname.empty()) child_scopes_[parent_scope][cname] = scope;
         }
@@ -1642,6 +1818,7 @@ protected:
         }
         if (parent_scope) alias_iface_port_members(scope, parent_scope);
         for (Node* v : lst(scope, "Variables")) register_var(v, scope, false, nullptr);
+        for (Node* ev : lst(scope, "Named_events")) register_var(ev, scope, false, nullptr);
         for (Node* n : lst(scope, "Nets")) {
             register_var(n, scope, false, nullptr);
             for (Node* expr : lst(n, "Exprs"))
@@ -1722,6 +1899,76 @@ protected:
     std::unordered_set<const Node*> aliased_ports_;
     void alias_iface_port_members(Node* child, Node* parent) {
         for (Node* port : lst(child, "Ports")) {
+            if (aliased_ports_.count(port)) continue;
+            if (port->get_field_int("VpiDirection") == V::VpiRef) {
+                Node* high = ref1(port, "High_conn");
+                Node* low = ref1(port, "Low_conn");
+                Node* lowv = low ? (low->object_type() == OT::RefObj ? ref1(low, "Actual_group") : low) : nullptr;
+                if (!high || !lowv) continue;
+                if (sig_by_node_.count(lowv) || arr_by_node_.count(lowv)) continue;
+                Sig* tgt_sig = nullptr;
+                Arr* tgt_arr = nullptr;
+                if (high->object_type() == OT::RefObj) {
+                    Node* ha = ref1(high, "Actual_group");
+                    if (ha) {
+                        if (auto it = sig_by_node_.find(ha); it != sig_by_node_.end()) tgt_sig = it->second;
+                        else if (auto ait = arr_by_node_.find(ha); ait != arr_by_node_.end()) tgt_arr = ait->second;
+                    }
+                    if (!tgt_sig && !tgt_arr) {
+                        if (auto sit = scope_names_.find(parent); sit != scope_names_.end()) {
+                            auto nit = sit->second.find(tail_name(high->name()));
+                            if (nit != sit->second.end()) {
+                                tgt_sig = nit->second.sig;
+                                tgt_arr = nit->second.arr;
+                            }
+                        }
+                    }
+                } else if (high->object_type() == OT::HierPath) {
+                    std::string joined;
+                    for (Node* e : lst(high, "Path_elems")) joined += (joined.empty() ? "" : ".") + e->name();
+                    if (auto sit = scope_names_.find(parent); sit != scope_names_.end()) {
+                        if (auto nit = sit->second.find(joined); nit != sit->second.end()) {
+                            tgt_sig = nit->second.sig;
+                            tgt_arr = nit->second.arr;
+                        }
+                    }
+                    if (!tgt_sig && !tgt_arr) {
+                        Node* save = cur_scope_;
+                        cur_scope_ = parent;
+                        const size_t nerr = res_.errors.size();
+                        auto elems = path_elems(high);
+                        size_t si = 0;
+                        if (!elems.empty()) {
+                            Ref hr = hierarchy_root(elems, si, true);
+                            if (hr.arr && si == elems.size()) tgt_arr = hr.arr;
+                        }
+                        if (!tgt_sig && !tgt_arr) {
+                            Slice s = resolve_hier(high);
+                            if (s.ok && s.sig && s.lo == 0 && s.w == s.sig->w) tgt_sig = s.sig;
+                        }
+                        if (!tgt_arr && !tgt_sig) tgt_arr = resolve_arr_expr(high);
+                        while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                        cur_scope_ = save;
+                    }
+                }
+                if (tgt_arr) {
+                    if (opts_.four_state) {
+                        unsupported(port, "four-state ref array port");
+                        aliased_ports_.insert(port);
+                        continue;
+                    }
+                    arr_by_node_[lowv] = tgt_arr;
+                    if (!lowv->name().empty()) scope_names_[child][lowv->name()].arr = tgt_arr;
+                    aliased_ports_.insert(port);
+                    continue;
+                }
+                if (tgt_sig && (!opts_.four_state || tgt_sig->vkind == 0)) {
+                    sig_by_node_[lowv] = tgt_sig;
+                    if (!lowv->name().empty()) scope_names_[child][lowv->name()].sig = tgt_sig;
+                    aliased_ports_.insert(port);
+                    continue;
+                }
+            }
             // Compatibility mode collapses a direct output handle and its
             // same-class parent variable into one slot. A one-way binding
             // would overwrite a parent constructor with the child's null.
@@ -1992,6 +2239,7 @@ protected:
         it->lscope = it->rscope = scope;
         if (p->object_type() == OT::Initial || p->object_type() == OT::FinalStmt) {
             it->k = p->object_type() == OT::Initial ? IK::Initial : IK::Final;
+            it->is_event_init = (it->k == IK::Initial) && has_attr(p, "vfe.event.init.1");
             it->body = ref1(p, "Stmt");
             const bool startup=it->k==IK::Initial && !opts_.four_state && compat();
             collect_block_vars(it->body,scope,false,nullptr,startup ? it->body : nullptr);
@@ -2009,10 +2257,108 @@ protected:
         if (p->object_type() != OT::Always) return;
         int64_t at = p->get_field_int("VpiAlwaysType");
         Node* st = ref1(p, "Stmt");
-        if (opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl &&
-            at == V::VpiAlways) {
+        auto expr_uses_named_event = [&](auto&& self_e, Node* e, unsigned d = 0) -> bool {
+            if (!e || d > 64) return false;
+            if (e->object_type() == OT::NamedEvent) return true;
+            if (e->object_type() == OT::RefObj) {
+                Node* ag = ref1(e, "Actual_group");
+                if (ag) {
+                    if (ag->object_type() == OT::NamedEvent) return true;
+                    if (auto sit = sig_by_node_.find(ag); sit != sig_by_node_.end() && sit->second->vkind == 5) return true;
+                    if (auto ait = arr_by_node_.find(ag); ait != arr_by_node_.end() && ait->second->elem_is_event) return true;
+                }
+            }
+            if (e->object_type() == OT::BitSelect || e->object_type() == OT::VarSelect)
+                return self_e(self_e, ref1(e, "Actual_group"), d + 1);
+            if (e->object_type() == OT::HierPath) {
+                auto elems = path_elems(e);
+                return !elems.empty() && self_e(self_e, elems.back(), d + 1);
+            }
+            if (e->object_type() == OT::Operation) {
+                for (Node* op : lst(e, "Operands"))
+                    if (self_e(self_e, op, d + 1)) return true;
+            }
+            return false;
+        };
+        auto is_ipc_block_call = [&](Node* s) -> bool {
+            if (!s || (s->object_type() != OT::TaskCall && s->object_type() != OT::MethodTaskCall)) return false;
+            const std::string& nm = s->name();
+            if (nm == "await" && (has_ipc_ || process_type_)) return true;
+            if ((nm == "get" || nm == "put" || nm == "peek") && has_ipc_) {
+                if (Node* pfx = ref1(s, "Prefix")) {
+                    if (Cls* pc = infer_cls(pfx)) return pc->is_semaphore || pc->is_mailbox;
+                }
+            }
+            return false;
+        };
+        auto needs_coro_periodic = [&](Node* root) -> bool {
+            if (!root || at != V::VpiAlways || !opts_.enable_coroutines || opts_.four_state || !compat() ||
+                !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 || vpi())
+                return false;
+            bool found = false;
+            auto scan = [&](auto&& self_s, Node* cur, bool top_ec) -> void {
+                if (!cur || found) return;
+                switch (cur->object_type()) {
+                    case OT::DelayControl:
+                    case OT::WaitStmt:
+                    case OT::WaitFork:
+                    case OT::DisableFork:
+                    case OT::ForkStmt:
+                    case OT::NamedFork:
+                    case OT::EventStmt:
+                    case OT::Disable:
+                        found = true;
+                        return;
+                    case OT::EventControl:
+                        if (!top_ec || expr_uses_named_event(expr_uses_named_event, ref1(cur, "VpiCondition"))) {
+                            found = true;
+                            return;
+                        }
+                        self_s(self_s, ref1(cur, "Stmt"), false);
+                        return;
+                    case OT::TaskCall:
+                    case OT::MethodTaskCall:
+                        if (is_ipc_block_call(cur)) { found = true; return; }
+                        return;
+                    case OT::SysTaskCall:
+                        if (cur->name() == "vfe.event.trigger" || cur->name() == "vfe.event.nbtrigger" ||
+                            cur->name() == "vfe.event.nbtrigger_ev" || cur->name() == "vfe.event.wait_order") {
+                            found = true;
+                            return;
+                        }
+                        return;
+                    case OT::Begin:
+                    case OT::NamedBegin:
+                        for (Node* c : lst(cur, "Stmts")) self_s(self_s, c, false);
+                        return;
+                    case OT::IfStmt:
+                    case OT::IfElse:
+                        self_s(self_s, ref1(cur, "VpiStmt"), false);
+                        self_s(self_s, ref1(cur, "VpiElseStmt"), false);
+                        return;
+                    case OT::CaseStmt:
+                        for (Node* ci : lst(cur, "Case_items")) self_s(self_s, ref1(ci, "Stmt"), false);
+                        return;
+                    case OT::ForStmt:
+                    case OT::WhileStmt:
+                    case OT::DoWhile:
+                    case OT::Repeat:
+                    case OT::ForeverStmt:
+                        self_s(self_s, ref1(cur, "VpiStmt"), false);
+                        return;
+                    default:
+                        return;
+                }
+            };
+            scan(scan, root, true);
+            return found;
+        };
+        if (at == V::VpiAlways &&
+            ((opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl) ||
+             needs_coro_periodic(st))) {
             it->k = IK::Periodic;
             it->body = st;
+            collect_block_vars(it->body, scope, false, nullptr);
             items_.push_back(std::move(it));
             return;
         }
@@ -2475,7 +2821,7 @@ protected:
     // Bind the static prefix once per lookup. The first unconsumed
     // element is interpreted by the caller as a packed or class member.
     // A failed speculative class lookup must not diagnose a valid struct.
-    Ref hierarchy_root(std::span<Node* const> elems, size_t& start_i) {
+    Ref hierarchy_root(std::span<Node* const> elems, size_t& start_i, bool allow_arr = false) {
         start_i = 1;
         const bool absolute = elems[0]->name() == "$root";
         Ref root = absolute ? Ref{} : resolve_ref(elems[0]);
@@ -2483,11 +2829,11 @@ protected:
             auto* instance = cur_fn_->bindings.at(root.sig);
             auto& names = scope_names_[instance];
             const auto field = names.find(elems[1]->name());
-            if (field == names.end() || !field->second.sig) return {};
+            if (field == names.end() || (!field->second.sig && !(allow_arr && field->second.arr))) return {};
             start_i = 2;
             return field->second;
         }
-        if (!root.sig) {
+        if (!root.sig && !(allow_arr && root.arr)) {
             // Walk module/generate child scopes from cur_scope_ (or enclosing scopes / top_node_).
             auto try_walk = [&](Node* sc, size_t idx) -> bool {
                 while (sc && idx + 1 < elems.size()) {
@@ -2508,7 +2854,8 @@ protected:
                             start_i = elems.size();
                             return true;
                         }
-                        if (kt != nit->second.end() && kt->second.sig) {
+                        if (kt != nit->second.end() &&
+                            (kt->second.sig || (allow_arr && kt->second.arr && idx + 1 == elems.size()))) {
                             root = kt->second;
                             start_i = idx + 1;
                             return true;
@@ -2521,7 +2868,11 @@ protected:
                                 joined += "." + scope_elem_name(elems[j]);
                                 auto jt = nit->second.find(joined);
                                 if (jt == nit->second.end()) continue;
-                                if (jt->second.sig) { root = jt->second; start_i = j + 1; return true; }
+                                if (jt->second.sig || (allow_arr && jt->second.arr && j + 1 == elems.size())) {
+                                    root = jt->second;
+                                    start_i = j + 1;
+                                    return true;
+                                }
                                 if (jt->second.param && j + 1 == elems.size()) { root = jt->second; start_i = elems.size(); return true; }
                             }
                         }
@@ -2532,13 +2883,22 @@ protected:
             // An explicit root must select the elaborated top. Never
             // retry a miss as a relative path in a same-named child.
             if (absolute) {
+                if (elems.size() >= 3) {
+                    if (auto tit = top_by_name_.find(elems[1]->name()); tit != top_by_name_.end())
+                        return try_walk(tit->second, 2) ? root : Ref{};
+                }
                 if (!top_node_ || elems.size() < 3 ||
                     (elems[1]->name() != tail_name(top_node_->name()) &&
                      elems[1]->name() != tail_name(top_node_->def_name()))) return {};
                 return try_walk(top_node_, 2) ? root : Ref{};
             }
             bool ok = false;
-            if (top_node_ && elems.size() >= 2 && elems[0]->name() == tail_name(top_node_->name())) ok = try_walk(top_node_, 1);
+            if (elems.size() >= 2) {
+                if (auto tit = top_by_name_.find(elems[0]->name()); tit != top_by_name_.end())
+                    ok = try_walk(tit->second, 1);
+            }
+            if (!ok && top_node_ && elems.size() >= 2 && elems[0]->name() == tail_name(top_node_->name()))
+                ok = try_walk(top_node_, 1);
             for (Node* p = cur_scope_; p && !ok; p = p->parent) {
                 ok = try_walk(p, 0);
                 // An upward module identifier denotes the nearest enclosing
@@ -3147,15 +3507,141 @@ protected:
                 class_assignable(formal->cls, infer_cls(actual)))
                 return class_store(actual, value);
             unsupported(actual, "class output requires an assignable handle destination");
+        } else if (formal->vkind == 5) {
+            if (actual->object_type() == OT::RefObj) {
+                auto ref = resolve_ref(actual);
+                if (ref.sig && ref.sig->vkind == 5) {
+                    if (!ref.sig->local && cur_rw_) cur_rw_->writes.insert(ref.sig->id);
+                    return rd_raw(ref.sig) + " = " + value + "; ";
+                }
+            } else if (actual->object_type() == OT::HierPath) {
+                ClsAccess ca = resolve_cls_hier(actual);
+                if (ca.ok && ca.field_sig && ca.field_sig->vkind == 5) return ca.expr + " = " + value + "; ";
+                Slice sl = resolve_hier(actual);
+                if (sl.ok && sl.sig && sl.sig->vkind == 5) {
+                    if (!sl.sig->local && cur_rw_) cur_rw_->writes.insert(sl.sig->id);
+                    return rd_raw(sl.sig) + " = " + value + "; ";
+                }
+            } else if (actual->object_type() == OT::BitSelect) {
+                Ref b = base_of(actual);
+                Node* idx = ref1(actual, "VpiIndex");
+                if (b.arr && b.arr->elem_is_event) {
+                    if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
+                    if (b.arr->akind == 3)
+                        return acc_arr(b.arr) + "[" + array_key(b.arr, idx) + "] = " + value + "; ";
+                    if (b.arr->akind == 0)
+                        return "{ const int64_t _ix = (" + as_i64(idx) + ") - " + std::to_string(b.arr->lo) +
+                               "; if (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) + ") " +
+                               acc_arr(b.arr) + "[static_cast<size_t>(_ix)] = " + value + "; } ";
+                    return std::string(b.arr->akind == 2 ? "vsim_seq_wr<true>(" : "vsim_seq_wr<false>(") +
+                           acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ", " + value + "); ";
+                }
+            }
+            unsupported(actual, "event output requires a writable named event destination");
         } else {
             if (actual->object_type() == OT::RefObj) {
                 auto ref = resolve_ref(actual);
                 if (ref.sig && ref.sig->vkind == 2)
                     return rd_raw(ref.sig) + " = " + value + "; ";
+            } else if (actual->object_type() == OT::HierPath) {
+                ClsAccess ca = resolve_cls_hier(actual);
+                if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2)
+                    return ca.expr + " = " + value + "; ";
             }
             unsupported(actual, "string output requires a writable string variable");
         }
         return {};
+    }
+
+    std::string gen_input_arg(Sig* param, Node* arg_expr) {
+        if (!arg_expr) arg_expr = ref1(param->node, "Expr");
+        if (!arg_expr) {
+            if (param->vkind == 3) return "nullptr";
+            if (param->vkind == 2) return "std::string()";
+            if (param->vkind == 5) return "vsim_rt::VEvent::null_event()";
+            return zeroc(param->w);
+        }
+        if (param->vkind == 3) return gen_cls_expr(arg_expr, param->cls);
+        if (param->vkind == 2) return gen_str_expr(arg_expr);
+        if (param->vkind == 5) return gen_event_expr(arg_expr);
+        if (param->vkind == 1) return real_store_expr(param->is_shortreal, gen_real(arg_expr));
+        SW a = self(arg_expr);
+        uint32_t W = std::max(a.w, param->w);
+        return fit(gen(arg_expr, W, a.s), W, false, param->w);
+    }
+
+    std::string marshal_to_any(Node* expr) {
+        if (!expr || is_null_node(expr)) return "vsim_rt::VAnyVal(nullptr)";
+        if (Cls* c = infer_cls(expr)) return "vsim_rt::VAnyVal(" + gen_cls_expr(expr, c) + ")";
+        if (is_str_expr(expr)) return "vsim_rt::VAnyVal(" + gen_str_expr(expr) + ")";
+        if (is_real_expr(expr)) return "vsim_rt::VAnyVal(static_cast<double>(" + gen_real(expr) + "))";
+        if (is_event_expr(expr)) {
+            unsupported(expr, "untyped mailbox cannot marshal named event handles");
+            return "vsim_rt::VAnyVal{}";
+        }
+        SW a = self(expr);
+        const uint32_t w = std::max<uint32_t>(a.w, 1);
+        return "vsim_rt::VAnyVal(static_cast<uint64_t>(" + to64(gen(expr, w, a.s), w) + "))";
+    }
+
+    void unmarshal_from_any(Node* lhs, const std::string& tv, std::string& out, int in, bool comb) {
+        if (!lhs) return;
+        const std::string I = ind_s(in);
+        if (Cls* lcls = infer_cls(lhs)) {
+            out += I + class_store(lhs, tv + ".as_ptr<" + lcls->cpp + ">()") + "\n";
+            return;
+        }
+        if (is_str_expr(lhs)) {
+            if (lhs->object_type() == OT::RefObj) {
+                Ref lr = resolve_ref(lhs);
+                if (lr.sig && lr.sig->vkind == 2) {
+                    if (!lr.sig->local && cur_rw_) cur_rw_->writes.insert(lr.sig->id);
+                    out += I + rd_raw(lr.sig) + " = " + tv + ".as_str();\n";
+                    return;
+                }
+            } else if (lhs->object_type() == OT::HierPath) {
+                ClsAccess ca = resolve_cls_hier(lhs);
+                if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2) {
+                    out += I + ca.expr + " = " + tv + ".as_str();\n";
+                    return;
+                }
+            }
+            TgtInfo ti = tgt_info(lhs);
+            store_str(ti, tv + ".as_str()", out, in, comb);
+            return;
+        }
+        if (is_event_expr(lhs)) {
+            unsupported(lhs, "untyped mailbox cannot unmarshal named event handles");
+            return;
+        }
+        if (is_real_expr(lhs)) {
+            const bool dst_sr = is_shortreal_expr(lhs);
+            const std::string v = real_store_expr(dst_sr, tv + ".as_double()");
+            if (lhs->object_type() == OT::HierPath) {
+                ClsAccess ca = resolve_cls_hier(lhs);
+                if (ca.ok && ca.field_sig) {
+                    out += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + v + ");\n";
+                    return;
+                }
+            }
+            LV lv = parse_lv(lhs);
+            emit_store(lv, v, false, comb, out, in);
+            return;
+        }
+        if (lhs->object_type() == OT::HierPath) {
+            ClsAccess ca = resolve_cls_hier(lhs);
+            if (ca.ok && ca.field_sig) {
+                const uint32_t fw = ca.field_sig->w;
+                if (fw <= 64)
+                    out += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                           and_mask(tv + ".as_u64()", fw) + ");\n";
+                else
+                    out += I + ca.expr + " = " + ty(fw) + "::from_u64(" + tv + ".as_u64());\n";
+                return;
+            }
+        }
+        LV lv = parse_lv(lhs);
+        emit_store(lv, fit(tv + ".as_u64()", 64, false, lv.w), false, comb, out, in);
     }
 
     // Resolve only simple, unique class names. A same-named nested class
@@ -3595,6 +4081,12 @@ protected:
         if (n->object_type() == OT::HierPath) {
             ClsAccess ca = resolve_cls_hier(n);
             if (ca.ok && ca.field_arr) return ca.field_arr;
+            auto elems = path_elems(n);
+            size_t si = 0;
+            if (!elems.empty()) {
+                Ref hr = hierarchy_root(elems, si, true);
+                if (hr.arr && si == elems.size()) return hr.arr;
+            }
         }
         return nullptr;
     }
@@ -3709,6 +4201,12 @@ protected:
         if (n->object_type() == OT::HierPath) {
             ClsAccess ca = resolve_cls_hier(n);
             if (ca.ok && ca.field_arr) return ca.expr;
+            auto elems = path_elems(n);
+            size_t si = 0;
+            if (!elems.empty()) {
+                Ref hr = hierarchy_root(elems, si, true);
+                if (hr.arr && si == elems.size()) return acc_arr(hr.arr);
+            }
         }
         return "";
     }
@@ -4144,6 +4642,7 @@ protected:
                     unsupported(n,"string record method requires complete input arguments");
                     return "0ULL";
                 }
+                const bool untyped_mb = pc->is_mailbox && pc->mb_elem_vkind == -1 && mname != "new" && mname != "num";
                 if (m_out) {
                     // output/inout/ref formals bind to non-const references: go through temporaries and write back.
                     std::string lam = "[&]() { ";
@@ -4155,46 +4654,54 @@ protected:
                             call += sequence_argument(n,m->params[i],i<args.size() ? args[i] : nullptr);
                             continue;
                         }
-                        if (m->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
-                        else if (dir == 1 || i >= args.size()) {
-                            if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
-                            else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
-                    else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
-                            else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
-                            else {
-                                SW a = self(args[i]);
-                                uint32_t W = std::max(a.w, m->params[i]->w);
-                                call += fit(gen(args[i], W, a.s), W, false, m->params[i]->w);
-                            }
+                        if (m->params[i]->parr && i < args.size()) { call += arr_expr_cpp(args[i]); continue; }
+                        if (dir == 1) {
+                            if (untyped_mb && i < args.size()) call += marshal_to_any(args[i]);
+                            else if (m->params[i]->parr) call += "";
+                            else call += gen_input_arg(m->params[i], i < args.size() ? args[i] : nullptr);
                             continue;
                         }
                         const std::string tv = tmp();
+                        if (untyped_mb) {
+                            lam += "vsim_rt::VAnyVal " + tv + "{}; ";
+                            if (i < args.size()) unmarshal_from_any(args[i], tv, post, 0, false);
+                            call += tv;
+                            continue;
+                        }
                         const std::string pt = sig_cpp_type(m->params[i], false);
-                        if (m->params[i]->vkind == 3) {
-                            lam += pt + " " + tv + (dir == 3 ? (" = " + gen_cls_expr(args[i], m->params[i]->cls)) : "") + "; ";
-                            post += copy_object_output(args[i], m->params[i], tv);
-                        } else if (m->params[i]->vkind == 2) {
-                            lam += pt + " " + tv + (dir == 3 ? (" = " + gen_str_expr(args[i])) : "") + "; ";
-                            post += copy_object_output(args[i], m->params[i], tv);
+                        if (m->params[i]->vkind == 3 || m->params[i]->vkind == 2 || m->params[i]->vkind == 5) {
+                            if (dir == 3 && i < args.size())
+                                lam += pt + " " + tv + " = " + gen_input_arg(m->params[i], args[i]) + "; ";
+                            else
+                                lam += pt + " " + tv + "{}; ";
+                            if (i < args.size()) post += copy_object_output(args[i], m->params[i], tv);
                         } else {
-                            if (dir == 3) {
-                                SW a = self(args[i]);
-                                uint32_t W = std::max(a.w, m->params[i]->w);
-                                lam += pt + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, m->params[i]->w) + "; ";
-                            } else {
+                            if (dir == 3 && i < args.size())
+                                lam += pt + " " + tv + " = " + gen_input_arg(m->params[i], args[i]) + "; ";
+                            else
                                 lam += pt + " " + tv + " = " + zeroc(m->params[i]->w) + "; ";
-                            }
-                            bool done = false;
-                            if (args[i]->object_type() == OT::HierPath) {
-                                ClsAccess ca = resolve_cls_hier(args[i]);
-                                if (ca.ok && ca.field_sig) {
-                                    post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + fit(tv, m->params[i]->w, m->params[i]->sgn, ca.field_sig->w) + "); ";
-                                    done = true;
+                            if (i < args.size()) {
+                                std::string wb = tv;
+                                if (m->params[i]->vkind == 1 && is_real_expr(args[i]) &&
+                                    m->params[i]->is_shortreal != is_shortreal_expr(args[i])) {
+                                    const std::string dv = m->params[i]->is_shortreal
+                                        ? ("vsim_rt::sv_bits_to_shortreal(static_cast<uint32_t>(" + tv + "))")
+                                        : ("std::bit_cast<double>(static_cast<uint64_t>(" + tv + "))");
+                                    wb = real_store_expr(is_shortreal_expr(args[i]), dv);
                                 }
-                            }
-                            if (!done) {
-                                LV lv = parse_lv(args[i]);
-                                emit_store(lv, fit(tv, m->params[i]->w, m->params[i]->sgn, lv.w), false, false, post, 0);
+                                bool done = false;
+                                if (args[i]->object_type() == OT::HierPath) {
+                                    ClsAccess ca = resolve_cls_hier(args[i]);
+                                    if (ca.ok && ca.field_sig) {
+                                        post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                                                fit(wb, m->params[i]->w, m->params[i]->sgn, ca.field_sig->w) + "); ";
+                                        done = true;
+                                    }
+                                }
+                                if (!done) {
+                                    LV lv = parse_lv(args[i]);
+                                    emit_store(lv, fit(wb, m->params[i]->w, m->params[i]->sgn, lv.w), false, false, post, 0);
+                                }
                             }
                         }
                         call += tv;
@@ -4202,7 +4709,10 @@ protected:
                     // Both tasks and functions copy outputs back after the
                     // call. A task has no return object to materialize.
                     if (m->is_task) return lam + call + "); " + post + "}()";
-                    lam += "auto _fr = " + call + "); " + post + "return _fr; }()";
+                    if (pc->is_mailbox && (mname == "try_get" || mname == "try_peek") && !post.empty())
+                        lam += "auto _fr = " + call + "); if (_fr) { " + post + "} return _fr; }()";
+                    else
+                        lam += "auto _fr = " + call + "); " + post + "return _fr; }()";
                     return lam;
                 }
                 for (size_t i = 0; i < m->params.size(); ++i) {
@@ -4211,16 +4721,10 @@ protected:
                         call += sequence_argument(n,m->params[i],i<args.size() ? args[i] : nullptr);
                         continue;
                     }
-                    if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(m->params[i]->w));
-                    else if (m->params[i]->parr) call += arr_expr_cpp(args[i]);
-                    else if (m->params[i]->string_record) call += string_record_value(m->params[i]->string_record,args[i]);
-                    else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
-                    else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
-                    else {
-                        SW a = self(args[i]);
-                        uint32_t W = std::max(a.w, m->params[i]->w);
-                        call += fit(gen(args[i], W, a.s), W, false, m->params[i]->w);
-                    }
+                    if (untyped_mb && i < args.size()) call += marshal_to_any(args[i]);
+                    else if (m->params[i]->parr) call += (i < args.size() ? arr_expr_cpp(args[i]) : "");
+                    else if (m->params[i]->string_record && i < args.size()) call += string_record_value(m->params[i]->string_record,args[i]);
+                    else call += gen_input_arg(m->params[i], i < args.size() ? args[i] : nullptr);
                 }
             }
             return call + ")";
@@ -4609,13 +5113,19 @@ protected:
                 if (nm == "$fopen" || nm == "$fclose" || nm == "$fflush" || nm == "$feof" || nm == "$fgetc" || nm == "$ungetc" || nm == "$ftell" || nm == "$rewind" ||
                     nm == "$frewind" || nm == "$fseek" || nm == "$ferror" || nm == "$fgets" || nm == "$fscanf" || nm == "$sscanf" || nm == "$fread" || nm == "$system" ||
                     nm == "$timeunit" || nm == "$timeprecision" || nm == "$get_initial_random_seed") return {32, true};
-                if (nm == "$bitstoshortreal") return {64, true};
+                if (nm == "$bitstoshortreal") return {32, true};
                 if (nm == "$shortrealtobits" || nm == "$countbits" ||
                     nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t" || nm == "$dist_erlang") return {32, true};
                 if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
                     nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
                     nm == "$sinh" || nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh" || nm == "$hypot") return {64, true};
                 if (nm == "$past" && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
+                if (nm == "vfe.event.wait_order") return {1, false};
+                if (nm == "vfe.process.self") return {64, false};
+                if (nm == "vfe.stream.with_range") {
+                    const uint64_t w = stream_item_w(n);
+                    return {static_cast<uint32_t>(std::clamp<uint64_t>(w ? w : 64ULL, 1ULL, kMaxWidth)), false};
+                }
                 err("unsupported system function '" + nm + "'");
                 return {1, false};
             }
@@ -4636,6 +5146,7 @@ protected:
             case V::VpiMinusOp:
             case V::VpiBitNegOp:
                 return self(op(0));
+            case V::VpiTriggeredOp:
             case V::VpiNotOp:
             case V::VpiUnaryAndOp:
             case V::VpiUnaryNandOp:
@@ -4686,6 +5197,18 @@ protected:
             }
             case V::VpiStreamRLOp:
             case V::VpiStreamLROp:
+                if (has_attr(n, "vfe.stream_unpacked.1")) {
+                    uint64_t tot = 0;
+                    bool any_dyn = false;
+                    for (Node* o : ops) {
+                        const uint64_t w = stream_item_w(o);
+                        if (w == 0) any_dyn = true;
+                        else tot += w;
+                    }
+                    if (tot == 0) return {any_dyn ? 64u : 1u, false};
+                    return {static_cast<uint32_t>(std::min<uint64_t>(tot, kMaxWidth + 1)), false};
+                }
+                [[fallthrough]];
             case V::VpiConcatOp: {
                 uint64_t tot = 0;
                 for (Node* o : ops) tot += self_concat_w(o);
@@ -4707,6 +5230,8 @@ protected:
                 return {a.w, a.s};
             }
             case V::VpiCastOp: {
+                if (Node* ts = unwrap_ts(ref1(n, "Typespec")); ts && ts->object_type() == OT::ShortRealTypespec)
+                    return {32, true};
                 if (is_real_expr(n)) return {64, true};
                 int64_t sz = n->get_field_int("VpiSize");
                 SW a = self(op(0));
@@ -4769,12 +5294,209 @@ protected:
     std::string rd(Sig* s) {
         std::string nm = rd_raw(s);
         if (s->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + nm + ")") : "0ULL";
+        if (s->vkind == 5) return "((" + nm + ").is_null() ? 0ULL : 1ULL)";
         if (s->w > 64) return nm;
         return "static_cast<uint64_t>(" + nm + ")";
     }
 
+    static std::string real_store_expr(bool is_shortreal, const std::string& dbl_expr) {
+        return is_shortreal
+            ? ("static_cast<uint64_t>(vsim_rt::sv_shortreal_to_bits(" + dbl_expr + "))")
+            : ("std::bit_cast<uint64_t>(static_cast<double>(" + dbl_expr + "))");
+    }
+
+    bool is_shortreal_expr(Node* n) {
+        if (!n) return false;
+        switch (n->object_type()) {
+            case OT::ShortRealVar: return true;
+            case OT::BitSelect: {
+                const auto base = base_of(n);
+                return base.arr && base.arr->elem_is_shortreal;
+            }
+            case OT::RefObj: {
+                Ref r = resolve_ref(n);
+                return r.sig && r.sig->is_shortreal;
+            }
+            case OT::HierPath: {
+                const size_t nerr = res_.errors.size();
+                Resolved rp = resolve_path(n);
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                if (rp.kind == RK::ClsField && rp.ca.field_sig && rp.ca.field_sig->is_shortreal) return true;
+                if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->is_shortreal) return true;
+                return false;
+            }
+            case OT::FuncCall:
+            case OT::MethodFuncCall: {
+                const size_t nerr = res_.errors.size();
+                Fn* f = nullptr;
+                if (n->object_type() == OT::MethodFuncCall) {
+                    f = resolve_scope_fn(n);
+                    if (!f) {
+                        if (Cls* pc = infer_cls(ref1(n, "Prefix"))) f = pc->find_method(n->name());
+                    }
+                } else {
+                    f = resolve_fn(n);
+                }
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                return f && f->ret && f->ret->is_shortreal;
+            }
+            case OT::SysFuncCall:
+                return n->name() == "$bitstoshortreal";
+            case OT::Operation: {
+                const int64_t t = n->get_field_int("VpiOpType");
+                auto ops = lst(n, "Operands");
+                if (t == V::VpiCastOp) {
+                    Node* ts = unwrap_ts(ref1(n, "Typespec"));
+                    return ts && ts->object_type() == OT::ShortRealTypespec;
+                }
+                if (t == V::VpiAssignmentOp || t == V::VpiPostIncOp || t == V::VpiPostDecOp ||
+                    t == V::VpiPlusOp || t == V::VpiMinusOp)
+                    return !ops.empty() && is_shortreal_expr(ops[0]);
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
+    bool is_event_expr(Node* n) {
+        if (!n) return false;
+        switch (n->object_type()) {
+            case OT::NamedEvent:
+                return true;
+            case OT::BitSelect: {
+                const auto b = base_of(n);
+                return b.arr && b.arr->elem_is_event;
+            }
+            case OT::RefObj: {
+                Ref r = resolve_ref(n);
+                if (r.sig && r.sig->vkind == 5) return true;
+                Node* ag = ref1(n, "Actual_group");
+                return ag && ag->object_type() == OT::NamedEvent;
+            }
+            case OT::HierPath: {
+                const size_t nerr = res_.errors.size();
+                ClsAccess ca = resolve_cls_hier(n);
+                bool ok = ca.ok && ca.field_sig && ca.field_sig->vkind == 5;
+                if (!ok) {
+                    Slice sl = resolve_hier(n);
+                    ok = sl.ok && sl.sig && sl.sig->vkind == 5;
+                }
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                return ok;
+            }
+            case OT::FuncCall:
+            case OT::MethodFuncCall: {
+                const size_t nerr = res_.errors.size();
+                Fn* f = nullptr;
+                if (n->object_type() == OT::MethodFuncCall) {
+                    f = resolve_scope_fn(n);
+                    if (!f) {
+                        if (Cls* pc = infer_cls(ref1(n, "Prefix"))) f = pc->find_method(n->name());
+                    }
+                } else {
+                    f = resolve_fn(n);
+                }
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                return f && f->ret && f->ret->vkind == 5;
+            }
+            case OT::Operation: {
+                auto ops = lst(n, "Operands");
+                return n->get_field_int("VpiOpType") == V::VpiConditionOp && ops.size() == 3 &&
+                       (is_event_expr(ops[1]) || is_event_expr(ops[2]));
+            }
+            default:
+                return false;
+        }
+    }
+
+    std::string gen_event_expr(Node* n) {
+        if (!n || is_null_node(n)) return "vsim_rt::VEvent::null_event()";
+        if (n->object_type() == OT::NamedEvent) {
+            if (auto it = sig_by_node_.find(n); it != sig_by_node_.end()) return rd_raw(it->second);
+            Ref r = lookup_name(n->name(), cur_scope_);
+            if (r.sig && r.sig->vkind == 5) return rd_raw(r.sig);
+            return "vsim_rt::VEvent::null_event()";
+        }
+        if (n->object_type() == OT::RefObj) {
+            Ref r = resolve_ref(n);
+            if (r.sig && r.sig->vkind == 5) return rd_raw(r.sig);
+            if (Node* ag = ref1(n, "Actual_group")) {
+                if (auto it = sig_by_node_.find(ag); it != sig_by_node_.end() && it->second->vkind == 5)
+                    return rd_raw(it->second);
+            }
+            return "vsim_rt::VEvent::null_event()";
+        }
+        if (n->object_type() == OT::BitSelect) {
+            Ref b = base_of(n);
+            Node* idx = ref1(n, "VpiIndex");
+            if (b.arr && b.arr->elem_is_event) {
+                if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
+                if (b.arr->akind == 1 || b.arr->akind == 2)
+                    return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
+                if (b.arr->akind == 3)
+                    return "vsim_map_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
+                return "([&]() -> vsim_rt::VEvent { const int64_t _ix = (" + as_i64(idx) + ") - " +
+                       std::to_string(b.arr->lo) + "; return (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) +
+                       ") ? " + acc_arr(b.arr) + "[static_cast<size_t>(_ix)] : vsim_rt::VEvent::null_event(); }())";
+            }
+        }
+        if (n->object_type() == OT::HierPath) {
+            ClsAccess ca = resolve_cls_hier(n);
+            if (ca.ok && ca.field_sig && ca.field_sig->vkind == 5) return ca.expr;
+            Slice sl = resolve_hier(n);
+            if (sl.ok && sl.sig && sl.sig->vkind == 5) return rd_raw(sl.sig);
+            return "vsim_rt::VEvent::null_event()";
+        }
+        if (n->object_type() == OT::FuncCall || n->object_type() == OT::MethodFuncCall)
+            return gen_self(n, self(n));
+        if (n->object_type() == OT::Operation && n->get_field_int("VpiOpType") == V::VpiConditionOp) {
+            auto ops = lst(n, "Operands");
+            if (ops.size() == 3) {
+                SW sc = self(ops[0]);
+                return "(" + nz(gen(ops[0], sc.w, false), sc.w) + " ? (" +
+                       gen_event_expr(ops[1]) + ") : (" + gen_event_expr(ops[2]) + "))";
+            }
+        }
+        return "vsim_rt::VEvent::null_event()";
+    }
+
+    uint64_t stream_item_w(Node* o) {
+        if (!o) return 0;
+        if (o->object_type() == OT::SysFuncCall && o->name() == "vfe.stream.with_range") {
+            auto args = lst(o, "Tf_call_args");
+            if (args.empty()) return 0;
+            Arr* a = resolve_arr_expr(args[0]);
+            if (!a || a->elem_is_str || a->elem_cls || !a->axes.empty()) return 0;
+            const uint64_t ew = a->ew;
+            if (args.size() == 2) return ew;
+            if (args.size() >= 4) {
+                ConstVal kc = parse_const(args[1]);
+                ConstVal lc = parse_const(args[2]);
+                ConstVal rc = parse_const(args[3]);
+                if (kc.ok && kc.v() == 0 && lc.ok && rc.ok) {
+                    const int64_t l = array_bound(lc), r = array_bound(rc);
+                    const uint64_t cnt = static_cast<uint64_t>(std::max(l, r) - std::min(l, r)) + 1ULL;
+                    return cnt * ew;
+                }
+                if (kc.ok && (kc.v() == 1 || kc.v() == 2) && rc.ok) {
+                    const int64_t w = array_bound(rc);
+                    return (w > 0 ? static_cast<uint64_t>(w) : 0ULL) * ew;
+                }
+            }
+            return 0;
+        }
+        if (Arr* a = resolve_arr_expr(o)) {
+            if (a->akind == 0 && a->axes.empty() && !a->elem_is_str && !a->elem_cls && a->depth > 0)
+                return static_cast<uint64_t>(a->depth) * a->ew;
+            return 0;
+        }
+        if (is_str_expr(o)) return 0;
+        return self_concat_w(o);
+    }
+
     // ---- real (IEEE 754 double) expressions, IEEE 1800 6.12 / 11.3.1 ----
-    // Real values are carried as their 64-bit IEEE bit pattern; arithmetic on them goes through C++ double.
+    // Real values are carried as their 64-bit IEEE bit pattern (32-bit binary32 for shortreal); arithmetic on them goes through C++ double.
     bool is_real_expr(Node* n) {
         if (!n) return false;
         switch (n->object_type()) {
@@ -4803,16 +5525,26 @@ protected:
                     if (auto pr = param_rhs_.find(rp.sl.param); pr != param_rhs_.end() && pr->second)
                         return pr->second->get_field_string("VpiValue").rfind("REAL:", 0) == 0;
                 }
-                // A direct class member carries the same binary64 storage
+                // A direct class member carries the same binary64/binary32 storage
                 // as a scalar variable. Relational operators compare its value.
                 if (rp.kind == RK::ClsField && rp.ca.field_sig->vkind == 1) return true;
-                if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->vkind == 1 && rp.sl.w == 64) return true;
+                if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->vkind == 1 &&
+                    (rp.sl.w == 64 || rp.sl.sig->is_shortreal)) return true;
                 return false;
             }
-            case OT::FuncCall: {
+            case OT::FuncCall:
+            case OT::MethodFuncCall: {
                 // probe only: an unresolved call (e.g. built-in `randomize()`) must not leave an error behind
                 const size_t nerr = res_.errors.size();
-                Fn* f = resolve_fn(n);
+                Fn* f = nullptr;
+                if (n->object_type() == OT::MethodFuncCall) {
+                    f = resolve_scope_fn(n);
+                    if (!f) {
+                        if (Cls* pc = infer_cls(ref1(n, "Prefix"))) f = pc->find_method(n->name());
+                    }
+                } else {
+                    f = resolve_fn(n);
+                }
                 while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
                 return f && f->ret && f->ret->vkind == 1;
             }
@@ -4865,7 +5597,12 @@ protected:
                         SW sc = self(op(0));
                         return "(" + nz(gen(op(0), sc.w, false), sc.w) + " ? " + gen_real(op(1)) + " : " + gen_real(op(2)) + ")";
                     }
-                    case V::VpiCastOp: return gen_real(op(0)); // real'(x): convert x by value (its own signedness)
+                    case V::VpiCastOp: {
+                        Node* ts = unwrap_ts(ref1(n, "Typespec"));
+                        if (ts && ts->object_type() == OT::ShortRealTypespec)
+                            return "static_cast<double>(static_cast<float>(" + gen_real(op(0)) + "))";
+                        return gen_real(op(0)); // real'(x): convert x by value (its own signedness)
+                    }
                     case V::VpiAssignmentOp:
                     case V::VpiPostIncOp:
                     case V::VpiPostDecOp: {
@@ -4881,6 +5618,8 @@ protected:
                     default: break;
                 }
             }
+            if (is_shortreal_expr(n))
+                return "vsim_rt::sv_bits_to_shortreal(static_cast<uint32_t>(" + gen(n, 32, false) + "))";
             SW s = self(n);
             return "std::bit_cast<double>(static_cast<uint64_t>(" + gen(n, std::max<uint32_t>(s.w, 1), s.s) + "))";
         }
@@ -4891,7 +5630,7 @@ protected:
         if (s.s) return "static_cast<double>(vsim_sext(static_cast<uint64_t>(" + v + "), " + std::to_string(std::min<uint32_t>(w, 64)) + "))";
         return "static_cast<double>(static_cast<uint64_t>(" + v + "))";
     }
-    // Operators with a real operand (arithmetic yields real bits; relational/equality/logical yield 0/1); empty if none.
+    // Operators with a real operand (arithmetic yields real/shortreal bits; relational/equality/logical yield 0/1); empty if none.
     std::string gen_real_op(Node* n) {
         if (!n || n->object_type() != OT::Operation) return {};
         const int64_t t = n->get_field_int("VpiOpType");
@@ -4922,13 +5661,13 @@ protected:
             std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(op(0)) + ")";
             return cw.w < 64 ? and_mask(v, cw.w) : v;
         }
-        if (is_real_expr(n)) return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(n) + "))";
+        if (is_real_expr(n)) return real_store_expr(is_shortreal_expr(n), gen_real(n));
         return {};
     }
     // `real'(x)` with an integral operand (gen_real_op only fires for real operands).
     std::string gen_real_cast(Node* n) {
         if (!n || n->object_type() != OT::Operation || n->get_field_int("VpiOpType") != V::VpiCastOp || !is_real_expr(n)) return {};
-        return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(n) + "))";
+        return real_store_expr(is_shortreal_expr(n), gen_real(n));
     }
 
     bool is_str_expr(Node* n) {
@@ -5364,13 +6103,13 @@ protected:
                 list += "vsim_rt::FmtArg::u64(static_cast<uint64_t>(reinterpret_cast<uintptr_t>((" + gen_cls_expr(a, ac) + ").get())), 64, false)";
                 continue;
             }
+            if (is_real_expr(a)) {
+                list += "vsim_rt::FmtArg::real_bits(std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(a) + ")))";
+                continue;
+            }
             SW sw = self(a);
             const uint32_t W = std::max<uint32_t>(sw.w, 1);
             std::string e = gen(a, W, sw.s);
-            if (is_real_expr(a)) {
-                list += "vsim_rt::FmtArg::real_bits(static_cast<uint64_t>(" + e + "))";
-                continue;
-            }
             const std::string sg = sw.s ? "true" : "false";
             if (W > 64 && pre_out) {
                 const std::string t = "_pa" + std::to_string(k++);
@@ -6063,6 +6802,7 @@ protected:
                         return and_mask("(static_cast<uint64_t>(" + ca.expr + ") >> " + std::to_string(ca.slice_lo) + ")", ca.slice_w);
                     case RK::ClsField:
                         if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
+                        if (ca.field_sig->vkind == 5) return "((" + ca.expr + ").is_null() ? 0ULL : 1ULL)";
                         return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
                     case RK::ClsZeroMethod:
                     case RK::ClsQuery:
@@ -6099,6 +6839,8 @@ protected:
                         unsupported(n, "nested sequence indexed read");
                         return "0ULL";
                     }
+                    if (b.arr->elem_is_event)
+                        return "((" + gen_event_expr(n) + ").is_null() ? 0ULL : 1ULL)";
                     std::string k = array_key(b.arr, idx);
                     if (b.arr->elem_is_str) {
                         std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
@@ -6189,42 +6931,41 @@ protected:
                         }
                         if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
                         else if (dir == 1) {
-                            if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
-                            else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
-                        else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
-                            else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
-                            else {
-                                SW a = self(args[i]);
-                                uint32_t W = std::max(a.w, f->params[i]->w);
-                                call += fit(gen(args[i], W, a.s), W, false, f->params[i]->w);
-                            }
+                            if (f->params[i]->parr) call += (i < args.size() ? arr_expr_cpp(args[i]) : "");
+                            else call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                         } else {
                             const std::string tv = tmp();
-                            if (f->params[i]->vkind == 3) {
-                                lam += pt + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + "; ";
-                                if (i < args.size()) post += copy_object_output(args[i], f->params[i], tv);
-                            } else if (f->params[i]->vkind == 2) {
-                                lam += pt + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + "; ";
+                            if (f->params[i]->vkind == 3 || f->params[i]->vkind == 2 || f->params[i]->vkind == 5) {
+                                if (dir == 3 && i < args.size())
+                                    lam += pt + " " + tv + " = " + gen_input_arg(f->params[i], args[i]) + "; ";
+                                else
+                                    lam += pt + " " + tv + "{}; ";
                                 if (i < args.size()) post += copy_object_output(args[i], f->params[i], tv);
                             } else {
-                                if (dir == 3 && i < args.size()) {
-                                    SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, f->params[i]->w);
-                                    lam += pt + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, f->params[i]->w) + "; ";
-                                } else {
+                                if (dir == 3 && i < args.size())
+                                    lam += pt + " " + tv + " = " + gen_input_arg(f->params[i], args[i]) + "; ";
+                                else
                                     lam += pt + " " + tv + " = " + zeroc(f->params[i]->w) + "; ";
-                                }
                                 if (i < args.size()) {
+                                    std::string wb = tv;
+                                    if (f->params[i]->vkind == 1 && is_real_expr(args[i]) &&
+                                        f->params[i]->is_shortreal != is_shortreal_expr(args[i])) {
+                                        const std::string dv = f->params[i]->is_shortreal
+                                            ? ("vsim_rt::sv_bits_to_shortreal(static_cast<uint32_t>(" + tv + "))")
+                                            : ("std::bit_cast<double>(static_cast<uint64_t>(" + tv + "))");
+                                        wb = real_store_expr(is_shortreal_expr(args[i]), dv);
+                                    }
                                     if (args[i]->object_type() == OT::HierPath) {
                                         ClsAccess ca = resolve_cls_hier(args[i]);
                                         if (ca.ok && ca.field_sig) {
-                                            post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + fit(tv, f->params[i]->w, f->params[i]->sgn, ca.field_sig->w) + "); ";
+                                            post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                                                    fit(wb, f->params[i]->w, f->params[i]->sgn, ca.field_sig->w) + "); ";
                                             goto done_wb_fn;
                                         }
                                     }
                                     {
                                         LV lv = parse_lv(args[i]);
-                                        emit_store(lv, fit(tv, f->params[i]->w, f->params[i]->sgn, lv.w), false, false, post, 0);
+                                        emit_store(lv, fit(wb, f->params[i]->w, f->params[i]->sgn, lv.w), false, false, post, 0);
                                     }
                                     done_wb_fn:;
                                 }
@@ -6243,25 +6984,11 @@ protected:
                         call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
                         continue;
                     }
-                    if (i >= args.size()) {
-                        call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(f->params[i]->w));
+                    if (f->params[i]->parr) {
+                        call += (i < args.size() ? arr_expr_cpp(args[i]) : "");
                         continue;
                     }
-                    if (f->params[i]->vkind == 3) {
-                        call += gen_cls_expr(args[i], f->params[i]->cls);
-                        continue;
-                    }
-                    if (f->params[i]->vkind == 2) {
-                        call += gen_str_expr(args[i]);
-                        continue;
-                    }
-                    if (f->params[i]->vkind == 1) {
-                        call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
-                        continue;
-                    }
-                    SW a = self(args[i]);
-                    uint32_t W = std::max(a.w, f->params[i]->w);
-                    call += fit(gen(args[i], W, a.s), W, false, f->params[i]->w);
+                    call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                 }
                 call += ")";
                 return (f->ret_str && !str_ret_raw_) ? ("vsim_rt::sv_str_to_u64(" + call + ")") : call;
@@ -6351,6 +7078,8 @@ protected:
                         emit_store(ti.lv, "(static_cast<uint64_t>(_sd) & " + lit(maskv(std::min<uint32_t>(ti.w, 64))) + ")", false, false, b, 1);
                         return b + "  return static_cast<uint64_t>(static_cast<uint32_t>(_r));\n}()";
                     }                    if (fnm == "$rtoi" && !args.empty()) {
+                        if (is_real_expr(args[0]))
+                            return "vsim_rt::sv_rtoi(std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + ")))";
                         SW a = self(args[0]);
                         return "vsim_rt::sv_rtoi(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "))";
                     }
@@ -6359,16 +7088,19 @@ protected:
                     }
                     if (fnm == "$sampled" && !args.empty()) { SW a = self(args[0]); return gen(args[0], a.w, a.s); }
                     if (fnm == "$shortrealtobits" && !args.empty())
-                        return "static_cast<uint64_t>(std::bit_cast<uint32_t>(static_cast<float>(" + gen_real(args[0]) + ")))";
+                        return "static_cast<uint64_t>(vsim_rt::sv_shortreal_to_bits(" + gen_real(args[0]) + "))";
                     if (fnm == "$bitstoshortreal" && !args.empty()) {
-                        // shortreal is modeled as real (as Verilator does): the round trip is the identity
-                        if (args[0]->object_type() == OT::SysFuncCall && args[0]->name() == "$shortrealtobits" && !lst(args[0], "Tf_call_args").empty())
-                            return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(lst(args[0], "Tf_call_args")[0]) + "))";
                         SW a = self(args[0]);
-                        return "std::bit_cast<uint64_t>(static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(" + to64(gen(args[0], std::max<uint32_t>(a.w, 1), false), std::max<uint32_t>(a.w, 1)) + "))))";
+                        return and_mask(to64(gen(args[0], std::max<uint32_t>(a.w, 1), false), std::max<uint32_t>(a.w, 1)), 32);
                     }
                     if ((fnm == "$realtobits" || fnm == "$bitstoreal") && !args.empty()) {
                         SW a = self(args[0]); return gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
+                    }
+                    if (fnm == "vfe.process.self")
+                        return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(" + gen_cls_expr(n) + ".get()))";
+                    if (fnm == "vfe.event.wait_order") {
+                        unsupported(n, "wait_order requires coroutine if-statement control");
+                        return "0ULL";
                     }
                     if (fnm == "$countbits") {
                         if (args.size() < 2) {
@@ -6623,6 +7355,12 @@ protected:
         int64_t t = n->get_field_int("VpiOpType");
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
         switch (t) {
+            case V::VpiTriggeredOp: {
+                if (!compat() || !op(0)) return "0ULL";
+                const std::string top = cur_cls_ ? "_g_top->" : "";
+                const std::string now = use_coro_ ? (top + "_coro_now()") : ("(" + top + "_ctx ? " + top + "_ctx->time() : 0ULL)");
+                return "static_cast<uint64_t>((" + gen_event_expr(op(0)) + ").triggered(" + now + "))";
+            }
             case V::VpiInsideOp: {
                 if (ops.size() == 2 && op(1) && resolve_arr_expr(op(1)))
                     return sequence_membership(n, op(0), op(1));
@@ -6784,6 +7522,11 @@ protected:
                            (ne ? "!=" : "==") + " (" + arr_expr_cpp(op(1)) + "))";
                 }
                 if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
+                    (is_event_expr(op(0)) || is_event_expr(op(1)))) {
+                    const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                    return "static_cast<uint64_t>((" + gen_event_expr(op(0)) + ") " + (neq ? "!=" : "==") + " (" + gen_event_expr(op(1)) + "))";
+                }
+                if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
                     (is_null_node(op(0)) != is_null_node(op(1))) && !infer_cls(op(0)) && !infer_cls(op(1)) &&
                     !is_str_expr(op(0)) && !is_str_expr(op(1))) {
                     // chandle compared against `null`: chandles are modeled as integers, null is 0.
@@ -6864,6 +7607,8 @@ protected:
                        nz(gen(op(1), b.w, false), b.w) + ")";
             }
             case V::VpiStreamLROp:
+                if (is_unpacked_stream(n)) return gen_unpacked_stream_expr(n, sw, false);
+                [[fallthrough]];
             case V::VpiConcatOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;
                 uint64_t total = 0;
@@ -6905,6 +7650,7 @@ protected:
                 return "vsim_rt::rep_wide<" + std::to_string(total) + ">(" + body + ", " + std::to_string(c.v()) + ")";
             }
             case V::VpiStreamRLOp: {
+                if (is_unpacked_stream(n)) return gen_unpacked_stream_expr(n, sw, true);
                 std::vector<std::pair<std::string, uint32_t>> parts;
                 uint64_t total = 0;
                 for (Node* o : ops) {
@@ -7447,6 +8193,374 @@ protected:
         return false;
     }
 
+    bool is_unpacked_stream(Node* n) {
+        if (!n || n->object_type() != OT::Operation) return false;
+        const int64_t t = n->get_field_int("VpiOpType");
+        if (t != V::VpiStreamLROp && t != V::VpiStreamRLOp) return false;
+        if (has_attr(n, "vfe.stream_unpacked.1")) return true;
+        for (Node* o : lst(n, "Operands")) {
+            if (!o) continue;
+            if (o->object_type() == OT::SysFuncCall && o->name() == "vfe.stream.with_range") return true;
+            if (resolve_arr_expr(o) || is_str_expr(o) || is_unpacked_stream(o)) return true;
+        }
+        return false;
+    }
+
+    void emit_stream_with_bounds(Node* call, std::string& o, const std::string& I,
+                                 std::string& lo_v, std::string& hi_v, std::string& rev_v, bool& explicit_dir) {
+        auto args = lst(call, "Tf_call_args");
+        lo_v = tmp(); hi_v = tmp(); rev_v = tmp();
+        explicit_dir = false;
+        if (args.size() == 2) {
+            o += I + "const int64_t " + lo_v + " = " + as_i64(args[1]) + ";\n";
+            o += I + "const int64_t " + hi_v + " = " + lo_v + ";\n";
+            o += I + "const bool " + rev_v + " = false;\n";
+            return;
+        }
+        const auto kc = parse_const(args[1]);
+        const int64_t k = kc.ok ? static_cast<int64_t>(kc.v()) : 0;
+        const std::string ltmp = tmp(), rtmp = tmp();
+        o += I + "const int64_t " + ltmp + " = " + as_i64(args[2]) + ";\n";
+        o += I + "const int64_t " + rtmp + " = " + as_i64(args[3]) + ";\n";
+        if (k == 1) {
+            o += I + "const int64_t " + lo_v + " = " + ltmp + ";\n";
+            o += I + "const int64_t " + hi_v + " = " + ltmp + " + (" + rtmp + " > 0 ? " + rtmp + " - 1 : -1);\n";
+            o += I + "const bool " + rev_v + " = false;\n";
+        } else if (k == 2) {
+            o += I + "const int64_t " + lo_v + " = " + ltmp + " - (" + rtmp + " > 0 ? " + rtmp + " - 1 : -1);\n";
+            o += I + "const int64_t " + hi_v + " = " + ltmp + ";\n";
+            o += I + "const bool " + rev_v + " = false;\n";
+        } else {
+            explicit_dir = true;
+            o += I + "const int64_t " + lo_v + " = std::min(" + ltmp + ", " + rtmp + ");\n";
+            o += I + "const int64_t " + hi_v + " = std::max(" + ltmp + ", " + rtmp + ");\n";
+            o += I + "const bool " + rev_v + " = (" + ltmp + " > " + rtmp + ");\n";
+        }
+    }
+
+    void emit_stream_push_elem(Arr* a, const std::string& elem_expr, const std::string& bs,
+                               std::string& o, const std::string& I) {
+        if (a->elem_is_str) {
+            o += I + bs + ".push_str(" + elem_expr + ");\n";
+        } else if (a->ew > 64) {
+            any_wide_ = true;
+            o += I + bs + ".push_words((" + elem_expr + ").w, " + std::to_string(a->ew) + "u);\n";
+        } else {
+            o += I + bs + ".push_u64(static_cast<uint64_t>(" + elem_expr + "), " + std::to_string(a->ew) + "u);\n";
+        }
+    }
+
+    bool emit_stream_pack(Node* item, const std::string& bs, std::string& o, const std::string& I) {
+        if (!item) return true;
+        if (item->object_type() == OT::SysFuncCall && item->name() == "vfe.stream.with_range") {
+            auto args = lst(item, "Tf_call_args");
+            if (args.empty()) return false;
+            Arr* a = resolve_arr_expr(args[0]);
+            if (!a || !a->axes.empty() || a->elem_cls || a->elem_is_event || a->akind == 3) return false;
+            if (cur_rw_) cur_rw_->reads.insert(a->id);
+            o += I + "{\n";
+            o += I + "  const auto& _sa = " + arr_expr_cpp(args[0]) + ";\n";
+            std::string lo_v, hi_v, rev_v;
+            bool explicit_dir = false;
+            emit_stream_with_bounds(item, o, I + "  ", lo_v, hi_v, rev_v, explicit_dir);
+            const std::string cnt_v = tmp(), step_v = tmp(), idx_v = tmp(), from_hi_v = tmp();
+            o += I + "  const int64_t " + cnt_v + " = (" + hi_v + " >= " + lo_v + ") ? (" + hi_v + " - " + lo_v + " + 1) : 0;\n";
+            if (explicit_dir) o += I + "  const bool " + from_hi_v + " = " + rev_v + ";\n";
+            else o += I + "  const bool " + from_hi_v + " = " + ((a->akind == 0 && a->left > a->right) ? "true" : "false") + ";\n";
+            o += I + "  for (int64_t " + step_v + " = 0; " + step_v + " < " + cnt_v + "; ++" + step_v + ") {\n";
+            o += I + "    const int64_t " + idx_v + " = " + from_hi_v + " ? (" + hi_v + " - " + step_v + ") : (" + lo_v + " + " + step_v + ");\n";
+            if (a->akind == 0) {
+                const std::string phys_v = tmp();
+                o += I + "    const int64_t " + phys_v + " = " + idx_v + " - " + std::to_string(a->lo) + "LL;\n";
+                o += I + "    if (" + phys_v + " >= 0 && static_cast<size_t>(" + phys_v + ") < _sa.size()) {\n";
+                emit_stream_push_elem(a, "_sa[static_cast<size_t>(" + phys_v + ")]", bs, o, I + "      ");
+                o += I + "    } else if (!" + std::string(a->elem_is_str ? "true" : "false") + ") {\n";
+                if (!a->elem_is_str) {
+                    if (a->ew > 64) o += I + "      " + bs + ".push_words(nullptr, " + std::to_string(a->ew) + "u);\n";
+                    else o += I + "      " + bs + ".push_u64(0ULL, " + std::to_string(a->ew) + "u);\n";
+                }
+                o += I + "    }\n";
+            } else {
+                o += I + "    if (" + idx_v + " >= 0 && static_cast<size_t>(" + idx_v + ") < _sa.size()) {\n";
+                emit_stream_push_elem(a, "_sa[static_cast<size_t>(" + idx_v + ")]", bs, o, I + "      ");
+                o += I + "    } else if (!" + std::string(a->elem_is_str ? "true" : "false") + ") {\n";
+                if (!a->elem_is_str) {
+                    if (a->ew > 64) o += I + "      " + bs + ".push_words(nullptr, " + std::to_string(a->ew) + "u);\n";
+                    else o += I + "      " + bs + ".push_u64(0ULL, " + std::to_string(a->ew) + "u);\n";
+                }
+                o += I + "    }\n";
+            }
+            o += I + "  }\n" + I + "}\n";
+            return true;
+        }
+        if (item->object_type() == OT::Operation &&
+            (item->get_field_int("VpiOpType") == V::VpiStreamLROp || item->get_field_int("VpiOpType") == V::VpiStreamRLOp)) {
+            const int64_t sw_raw = item->get_field_int("VpiSize");
+            const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+            const std::string sub = tmp();
+            o += I + "{\n" + I + "  vsim_rt::VBitStream " + sub + ";\n";
+            for (Node* ch : lst(item, "Operands")) {
+                if (!emit_stream_pack(ch, sub, o, I + "  ")) return false;
+            }
+            if (item->get_field_int("VpiOpType") == V::VpiStreamRLOp)
+                o += I + "  " + sub + ".reverse_slices(" + std::to_string(sliceW) + "u);\n";
+            o += I + "  " + bs + ".bits.insert(" + bs + ".bits.end(), " + sub + ".bits.begin(), " + sub + ".bits.end());\n";
+            o += I + "}\n";
+            return true;
+        }
+        if (Arr* a = resolve_arr_expr(item)) {
+            if (!a->axes.empty() || a->elem_cls || a->elem_is_event) return false;
+            if (cur_rw_) cur_rw_->reads.insert(a->id);
+            o += I + "{\n";
+            o += I + "  const auto& _sa = " + arr_expr_cpp(item) + ";\n";
+            if (a->akind == 3) {
+                o += I + "  for (const auto& _kv : _sa) {\n";
+                emit_stream_push_elem(a, "_kv.second", bs, o, I + "    ");
+                o += I + "  }\n";
+            } else if (a->akind == 0 && a->left > a->right) {
+                o += I + "  for (size_t _i = _sa.size(); _i-- > 0;) {\n";
+                emit_stream_push_elem(a, "_sa[_i]", bs, o, I + "    ");
+                o += I + "  }\n";
+            } else {
+                o += I + "  for (size_t _i = 0; _i < _sa.size(); ++_i) {\n";
+                emit_stream_push_elem(a, "_sa[_i]", bs, o, I + "    ");
+                o += I + "  }\n";
+            }
+            o += I + "}\n";
+            return true;
+        }
+        if (is_str_expr(item)) {
+            o += I + bs + ".push_str(" + gen_str_expr(item) + ");\n";
+            return true;
+        }
+        SW sw = self(item);
+        if (item->object_type() == OT::Constant) {
+            ConstVal cv = parse_const(item);
+            if (cv.ok && cv.w == 0) return true;
+        }
+        if (sw.w == 0) return true;
+        if (sw.w > 64) {
+            any_wide_ = true;
+            const std::string wt = tmp();
+            o += I + "{ const auto " + wt + " = " + gen(item, sw.w, false) + "; " +
+                 bs + ".push_words(" + wt + ".w, " + std::to_string(sw.w) + "u); }\n";
+        } else {
+            o += I + bs + ".push_u64(static_cast<uint64_t>(" + gen(item, sw.w, false) + "), " + std::to_string(sw.w) + "u);\n";
+        }
+        return true;
+    }
+
+    void emit_stream_pop_elem(Arr* a, const std::string& elem_dst, const std::string& bs, const std::string& pos,
+                              std::string& o, const std::string& I) {
+        if (a->elem_is_str) {
+            const std::string st = tmp(), ch = tmp();
+            o += I + "{ std::string " + st + "; while (" + pos + " + 8u <= " + bs + ".size()) { "
+                 "const char " + ch + " = static_cast<char>(" + bs + ".pop_u64(8u, " + pos + ")); "
+                 "if (" + ch + " == '\\0') break; " + st + ".push_back(" + ch + "); } " + elem_dst + " = std::move(" + st + "); }\n";
+        } else if (a->ew > 64) {
+            any_wide_ = true;
+            const std::string wt = tmp();
+            o += I + "{ " + ty(a->ew) + " " + wt + "{}; " + bs + ".pop_words(" + wt + ".w, " +
+                 std::to_string(a->ew) + "u, " + pos + "); " + elem_dst + " = " + wt + "; }\n";
+        } else {
+            o += I + elem_dst + " = static_cast<" + arr_elem_cpp_type(a) + ">(" + bs + ".pop_u64(" +
+                 std::to_string(a->ew) + "u, " + pos + "));\n";
+        }
+    }
+
+    bool emit_stream_unpack(Node* item, const std::string& bs, const std::string& pos,
+                            std::string& o, const std::string& I, bool greedy_dyn) {
+        if (!item) return false;
+        if (item->object_type() == OT::SysFuncCall && item->name() == "vfe.stream.with_range") {
+            auto args = lst(item, "Tf_call_args");
+            if (args.empty()) return false;
+            Arr* a = resolve_arr_expr(args[0]);
+            if (!a || !a->axes.empty() || a->elem_cls || a->elem_is_event || a->akind == 3) return false;
+            if (cur_rw_) cur_rw_->writes.insert(a->id);
+            o += I + "{\n";
+            o += I + "  auto& _da = " + arr_expr_cpp(args[0]) + ";\n";
+            std::string lo_v, hi_v, rev_v;
+            bool explicit_dir = false;
+            emit_stream_with_bounds(item, o, I + "  ", lo_v, hi_v, rev_v, explicit_dir);
+            if (a->akind == 1 || a->akind == 2) {
+                o += I + "  if (" + hi_v + " >= 0 && static_cast<size_t>(" + hi_v + ") >= _da.size()) _da.resize(static_cast<size_t>(" + hi_v + ") + 1u);\n";
+            }
+            const std::string cnt_v = tmp(), step_v = tmp(), idx_v = tmp(), from_hi_v = tmp();
+            o += I + "  const int64_t " + cnt_v + " = (" + hi_v + " >= " + lo_v + ") ? (" + hi_v + " - " + lo_v + " + 1) : 0;\n";
+            if (explicit_dir) o += I + "  const bool " + from_hi_v + " = " + rev_v + ";\n";
+            else o += I + "  const bool " + from_hi_v + " = " + ((a->akind == 0 && a->left > a->right) ? "true" : "false") + ";\n";
+            o += I + "  for (int64_t " + step_v + " = 0; " + step_v + " < " + cnt_v + "; ++" + step_v + ") {\n";
+            o += I + "    const int64_t " + idx_v + " = " + from_hi_v + " ? (" + hi_v + " - " + step_v + ") : (" + lo_v + " + " + step_v + ");\n";
+            const std::string slot_v = tmp();
+            if (a->akind == 0) {
+                o += I + "    const int64_t " + slot_v + " = " + idx_v + " - " + std::to_string(a->lo) + "LL;\n";
+            } else {
+                o += I + "    const int64_t " + slot_v + " = " + idx_v + ";\n";
+            }
+            o += I + "    if (" + slot_v + " >= 0 && static_cast<size_t>(" + slot_v + ") < _da.size()) {\n";
+            emit_stream_pop_elem(a, "_da[static_cast<size_t>(" + slot_v + ")]", bs, pos, o, I + "      ");
+            o += I + "    } else { " + pos + " += " + std::to_string(a->ew) + "u; }\n";
+            o += I + "  }\n" + I + "}\n";
+            return true;
+        }
+        if (Arr* a = resolve_arr_expr(item)) {
+            if (!a->axes.empty() || a->elem_cls || a->elem_is_event || a->akind == 3) return false;
+            if (cur_rw_) cur_rw_->writes.insert(a->id);
+            o += I + "{\n";
+            o += I + "  auto& _da = " + arr_expr_cpp(item) + ";\n";
+            if (a->akind == 1 || a->akind == 2) {
+                if (greedy_dyn) {
+                    o += I + "  const size_t _rem = (" + bs + ".size() > " + pos + ") ? (" + bs + ".size() - " + pos + ") : 0u;\n";
+                    o += I + "  _da.resize(_rem / " + std::to_string(a->ew) + "u);\n";
+                } else {
+                    o += I + "  if (_da.empty()) {\n";
+                    o += I + "    const size_t _rem = (" + bs + ".size() > " + pos + ") ? (" + bs + ".size() - " + pos + ") : 0u;\n";
+                    o += I + "    _da.resize(_rem / " + std::to_string(a->ew) + "u);\n";
+                    o += I + "  }\n";
+                }
+            }
+            if (a->akind == 0 && a->left > a->right) {
+                o += I + "  for (size_t _i = _da.size(); _i-- > 0;) {\n";
+                emit_stream_pop_elem(a, "_da[_i]", bs, pos, o, I + "    ");
+                o += I + "  }\n";
+            } else {
+                o += I + "  for (size_t _i = 0; _i < _da.size(); ++_i) {\n";
+                emit_stream_pop_elem(a, "_da[_i]", bs, pos, o, I + "    ");
+                o += I + "  }\n";
+            }
+            o += I + "}\n";
+            return true;
+        }
+        if (is_str_expr(item)) {
+            std::string dst;
+            if (item->object_type() == OT::RefObj) {
+                Ref lr = resolve_ref(item);
+                if (lr.sig && lr.sig->vkind == 2) {
+                    if (!lr.sig->local && cur_rw_) cur_rw_->writes.insert(lr.sig->id);
+                    dst = rd_raw(lr.sig);
+                }
+            } else if (item->object_type() == OT::HierPath) {
+                ClsAccess ca = resolve_cls_hier(item);
+                if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2) dst = ca.expr;
+            }
+            if (dst.empty()) return false;
+            o += I + "{ std::string _ds; while (" + pos + " + 8u <= " + bs + ".size()) "
+                 "_ds.push_back(static_cast<char>(" + bs + ".pop_u64(8u, " + pos + "))); " +
+                 dst + " = std::move(_ds); }\n";
+            return true;
+        }
+        if (item->object_type() == OT::HierPath) {
+            ClsAccess ca = resolve_cls_hier(item);
+            if (ca.ok && ca.field_sig && !ca.is_slice) {
+                const uint32_t fw = ca.field_sig->w;
+                if (fw <= 64) {
+                    o += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                         and_mask(bs + ".pop_u64(" + std::to_string(fw) + "u, " + pos + ")", fw) + ");\n";
+                } else {
+                    any_wide_ = true;
+                    const std::string wt = tmp();
+                    o += I + "{ " + ty(fw) + " " + wt + "{}; " + bs + ".pop_words(" + wt + ".w, " +
+                         std::to_string(fw) + "u, " + pos + "); " + ca.expr + " = " + wt + "; }\n";
+                }
+                return true;
+            }
+        }
+        LV lv = parse_lv(item);
+        if (!lv.sig && !lv.arr && !lv.concat) return false;
+        if (lv.w > 64) {
+            any_wide_ = true;
+            const std::string wt = tmp();
+            o += I + "{\n" + I + "  " + ty(lv.w) + " " + wt + "{};\n";
+            o += I + "  " + bs + ".pop_words(" + wt + ".w, " + std::to_string(lv.w) + "u, " + pos + ");\n";
+            emit_store(lv, wt, false, false, o, in_depth_guess(I) + 1);
+            o += I + "}\n";
+        } else {
+            const std::string vt = tmp();
+            o += I + "{ const uint64_t " + vt + " = " + bs + ".pop_u64(" + std::to_string(lv.w) + "u, " + pos + ");\n";
+            emit_store(lv, vt, false, false, o, in_depth_guess(I) + 1);
+            o += I + "}\n";
+        }
+        return true;
+    }
+
+    static int in_depth_guess(const std::string& I) { return static_cast<int>(I.size() / 2); }
+
+    bool emit_stream_to_arr(Arr* dst, const std::string& ac, Node* rhs, std::string& o, const std::string& I) {
+        if (!dst || !rhs || rhs->object_type() != OT::Operation) return false;
+        const int64_t rop = rhs->get_field_int("VpiOpType");
+        if (rop != V::VpiStreamLROp && rop != V::VpiStreamRLOp) return false;
+        if (!dst->axes.empty() || dst->elem_cls || dst->elem_is_event || dst->akind == 3) {
+            unsupported(rhs, "streaming into incompatible unpacked array");
+            return true;
+        }
+        if (!compat()) {
+            unsupported(rhs, "unpacked streaming requires compatible runtime");
+            return true;
+        }
+        if (cur_rw_) cur_rw_->writes.insert(dst->id);
+        const int64_t sw_raw = rhs->get_field_int("VpiSize");
+        const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+        o += I + "{\n" + I + "  vsim_rt::VBitStream _bs;\n";
+        for (Node* ch : lst(rhs, "Operands")) {
+            if (!emit_stream_pack(ch, "_bs", o, I + "  ")) {
+                unsupported(ch, "unsupported streaming source operand");
+                o += I + "}\n";
+                return true;
+            }
+        }
+        if (rop == V::VpiStreamRLOp)
+            o += I + "  _bs.reverse_slices(" + std::to_string(sliceW) + "u);\n";
+        o += I + "  size_t _pos = 0;\n";
+        o += I + "  auto& _da = " + ac + ";\n";
+        if (dst->akind == 1 || dst->akind == 2) {
+            o += I + "  _da.resize(_bs.size() / " + std::to_string(dst->ew) + "u);\n";
+        }
+        if (dst->akind == 0 && dst->left > dst->right) {
+            o += I + "  for (size_t _i = _da.size(); _i-- > 0;) {\n";
+            emit_stream_pop_elem(dst, "_da[_i]", "_bs", "_pos", o, I + "    ");
+            o += I + "  }\n";
+        } else {
+            o += I + "  for (size_t _i = 0; _i < _da.size(); ++_i) {\n";
+            emit_stream_pop_elem(dst, "_da[_i]", "_bs", "_pos", o, I + "    ");
+            o += I + "  }\n";
+        }
+        o += I + "}\n";
+        return true;
+    }
+
+    std::string gen_unpacked_stream_expr(Node* n, SW sw, bool reverse, bool exact_target_w = false) {
+        if (!compat()) {
+            unsupported(n, "unpacked streaming requires compatible runtime");
+            return zeroc(sw.w);
+        }
+        const int64_t sw_raw = n->get_field_int("VpiSize");
+        const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+        const uint32_t W = sw.w ? sw.w : 1u;
+        if (W > 64) any_wide_ = true;
+        const std::string rty = W <= 64 ? "uint64_t" : ty(W);
+        std::string body = "  vsim_rt::VBitStream _bs;\n";
+        for (Node* o : lst(n, "Operands")) {
+            if (!emit_stream_pack(o, "_bs", body, "  ")) {
+                unsupported(o, "unsupported streaming operand");
+                return zeroc(W);
+            }
+        }
+        if (reverse) body += "  _bs.reverse_slices(" + std::to_string(sliceW) + "u);\n";
+        body += "  size_t _pos = 0;\n";
+        if (W <= 64) {
+            if (exact_target_w)
+                body += "  return _bs.pop_u64(" + std::to_string(W) + "u, _pos);\n";
+            else
+                body += "  return _bs.pop_u64(static_cast<uint32_t>(std::min<size_t>(_bs.size(), " +
+                        std::to_string(W) + "u)), _pos);\n";
+        } else {
+            body += "  " + rty + " _rv{};\n";
+            body += "  _bs.pop_words(_rv.w, " + std::to_string(W) + "u, _pos);\n";
+            body += "  return _rv;\n";
+        }
+        return "[&]() -> " + rty + " {\n" + body + "}()";
+    }
+
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
@@ -7463,6 +8577,17 @@ protected:
             std::string rhse = gen_cls_expr(rhs, lcls);
             cur_scope_ = lscope;
             o += I + class_store(lhs, rhse) + "\n";
+            cur_scope_ = save;
+            return;
+        }
+        // 1c. Named event assignment (`e1 = e2`, `e = null`, `arr[i] = e`)
+        if (is_event_expr(lhs)) {
+            cur_scope_ = rscope;
+            std::string rhse = gen_event_expr(rhs);
+            cur_scope_ = lscope;
+            Sig dummy_ev;
+            dummy_ev.vkind = 5;
+            o += I + copy_object_output(lhs, &dummy_ev, rhse) + "\n";
             cur_scope_ = save;
             return;
         }
@@ -7502,6 +8627,17 @@ protected:
             }
             if (ca.ok && ca.field_sig) {
                 cur_scope_ = rscope;
+                if (ca.field_sig->vkind == 5) {
+                    o += I + ca.expr + " = " + gen_event_expr(rhs) + ";\n";
+                    cur_scope_ = save;
+                    return;
+                }
+                if (ca.field_sig->vkind == 1) {
+                    o += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                         real_store_expr(ca.field_sig->is_shortreal, gen_real(rhs)) + ");\n";
+                    cur_scope_ = save;
+                    return;
+                }
                 if (ca.field_sig->vkind == 2) {
                     o += I + ca.expr + " = " + gen_str_expr(rhs) + ";\n";
                     cur_scope_ = save;
@@ -7545,6 +8681,10 @@ protected:
             if (la->block_array && !blocking) unsupported(lhs, "nonblocking assignment to automatic map or sequence");
             std::string ac = arr_expr_cpp(lhs);
             cur_scope_ = rscope;
+            if (emit_stream_to_arr(la, ac, rhs, o, I)) {
+                cur_scope_ = save;
+                return;
+            }
             if (la->akind != 0) {
                 if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__new_array__") {
                     if (!blocking) unsupported(lhs,"nonblocking dynamic allocation");
@@ -7727,6 +8867,11 @@ protected:
                             o += I + target + "[" + slot + "] = " + gen_str_expr(ops[idx_i]) + ";\n";
                         } else if (la->elem_cls) {
                             o += I + target + "[" + slot + "] = " + gen_cls_expr(ops[idx_i], la->elem_cls) + ";\n";
+                        } else if (la->elem_is_event) {
+                            o += I + target + "[" + slot + "] = " + gen_event_expr(ops[idx_i]) + ";\n";
+                        } else if (la->elem_is_real) {
+                            o += I + target + "[" + slot + "] = static_cast<" + arr_elem_cpp_type(la) + ">(" +
+                                 real_store_expr(la->elem_is_shortreal, gen_real(ops[idx_i])) + ");\n";
                         } else {
                             SW rs = self(ops[idx_i]);
                             uint32_t W = std::max(la->ew, rs.w);
@@ -7794,7 +8939,8 @@ protected:
                 cur_scope_ = save;
                 return;
             }
-            if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls)) {
+            if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls ||
+                          b.arr->elem_is_event || (b.arr->elem_is_real && blocking))) {
                 if (!b.arr->axes.empty()) {
                     unsupported(lhs, "nested sequence indexed write");
                     cur_scope_ = save;
@@ -7807,11 +8953,15 @@ protected:
                 std::string val;
                 if (b.arr->elem_cls) val = gen_cls_expr(rhs, b.arr->elem_cls);
                 else if (b.arr->elem_is_str) val = gen_str_expr(rhs);
+                else if (b.arr->elem_is_event) val = gen_event_expr(rhs);
+                else if (b.arr->elem_is_real) val = "static_cast<" + arr_elem_cpp_type(b.arr) + ">(" +
+                                                    real_store_expr(b.arr->elem_is_shortreal, gen_real(rhs)) + ")";
                 else {
                     SW rs = self(rhs);
                     uint32_t W = std::max(b.arr->ew, rs.w);
                     val = "static_cast<" + arr_elem_cpp_type(b.arr) + ">(" + fit(gen(rhs, W, rs.s), W, false, b.arr->ew) + ")";
                 }
+                if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
                 if (b.arr->akind==3 && !b.arr->record_owner.empty())
                     o+=I+"{ const auto _value="+val+"; const auto _key="+ix+"; "+record_siblings(b.arr,lhs)+
                         acc_arr(b.arr)+"[_key] = _value; }\n";
@@ -7828,6 +8978,35 @@ protected:
         }
         const int64_t lhs_op = (lhs && lhs->object_type() == OT::Operation) ? lhs->get_field_int("VpiOpType") : 0;
         if (lhs_op == V::VpiStreamRLOp || lhs_op == V::VpiStreamLROp) {
+            if (is_unpacked_stream(lhs) || is_unpacked_stream(rhs) || resolve_arr_expr(rhs) || is_str_expr(rhs)) {
+                if (!compat()) {
+                    unsupported(lhs, "unpacked streaming requires compatible runtime");
+                    cur_scope_ = save;
+                    return;
+                }
+                const int64_t sw_raw = lhs->get_field_int("VpiSize");
+                const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+                o += I + "{\n" + I + "  vsim_rt::VBitStream _bs;\n";
+                cur_scope_ = rscope;
+                if (!emit_stream_pack(rhs, "_bs", o, I + "  ")) {
+                    unsupported(rhs, "unsupported streaming source operand");
+                    o += I + "}\n";
+                    cur_scope_ = save;
+                    return;
+                }
+                if (lhs_op == V::VpiStreamRLOp)
+                    o += I + "  _bs.reverse_slices(" + std::to_string(sliceW) + "u);\n";
+                o += I + "  size_t _pos = 0;\n";
+                cur_scope_ = lscope;
+                auto lops = lst(lhs, "Operands");
+                for (size_t li = 0; li < lops.size(); ++li) {
+                    if (!emit_stream_unpack(lops[li], "_bs", "_pos", o, I + "  ", li + 1 == lops.size()))
+                        unsupported(lops[li], "unsupported streaming unpack target");
+                }
+                o += I + "}\n";
+                cur_scope_ = save;
+                return;
+            }
             LV lv;
             lv.concat = true;
             uint32_t tot = 0;
@@ -7877,10 +9056,24 @@ protected:
         }
         LV lv = parse_lv(lhs);
         cur_scope_ = rscope;
+        if (rhs && is_unpacked_stream(rhs)) {
+            const uint32_t tw = lv.w ? lv.w : 1u;
+            if (tw > kMaxWidth) {
+                unsupported(rhs, "streaming destination width unsupported");
+                cur_scope_ = save;
+                return;
+            }
+            std::string v = gen_unpacked_stream_expr(rhs, {tw, false}, rhs->get_field_int("VpiOpType") == V::VpiStreamRLOp, true);
+            cur_scope_ = lscope;
+            emit_store(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
         if (!lv.concat && !lv.slice && ((lv.sig && lv.sig->vkind == 1) ||
                                        (lv.arr && lv.arr->elem_is_real))) {
-            // real target: convert the RHS by value (IEEE 1800 6.12.1)
-            std::string v = "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(rhs) + "))";
+            // real / shortreal target: convert the RHS by value (IEEE 1800 6.12.1)
+            const bool dst_sr = (lv.sig && lv.sig->is_shortreal) || (lv.arr && lv.arr->elem_is_shortreal);
+            std::string v = real_store_expr(dst_sr, gen_real(rhs));
             cur_scope_ = lscope;
             emit_store(lv, v, !blocking, comb, o, in);
             cur_scope_ = save;
@@ -8483,6 +9676,8 @@ protected:
                     if (!l->init) o += I + "  " + lcpp + " = {};\n";
                     else if (l->vkind == 3 && l->cls) o += I + "  " + lcpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
                     else if (l->vkind == 2) o += I + "  " + lcpp + " = " + gen_str_expr(l->init) + ";\n";
+                    else if (l->vkind == 5) o += I + "  " + lcpp + " = " + gen_event_expr(l->init) + ";\n";
+                    else if (l->vkind == 1) o += I + "  " + lcpp + " = static_cast<" + sig_cpp_type(l, false) + ">(" + real_store_expr(l->is_shortreal, gen_real(l->init)) + ");\n";
                     else {
                         SW sw = self(l->init);
                         uint32_t W = std::max(l->w, sw.w);
@@ -8490,6 +9685,18 @@ protected:
                         if (W > l->w) val = fit(val, W, false, l->w);
                         o += I + "  " + lcpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
                     }
+                    cur_scope_ = saved_scope;
+                }
+                for (Node* ev : lst(s, "Named_events")) {
+                    auto eit = sig_by_node_.find(ev);
+                    if (eit == sig_by_node_.end() || !eit->second->blk_init) continue;
+                    Sig* l = eit->second;
+                    const std::string lcpp = (cur_cls_ && !l->local) ? ("_g_top->" + l->cpp) : l->cpp;
+                    Node* saved_scope = cur_scope_;
+                    cur_scope_ = s;
+                    if (has_attr(ev, "vfe.event.init_null.1")) o += I + "  " + lcpp + " = vsim_rt::VEvent::null_event();\n";
+                    else if (l->init) o += I + "  " + lcpp + " = " + gen_event_expr(l->init) + ";\n";
+                    else o += I + "  " + lcpp + " = vsim_rt::VEvent{};\n";
                     cur_scope_ = saved_scope;
                 }
                 const bool target = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
@@ -8803,6 +10010,10 @@ protected:
                         o += I + "return " + gen_cls_expr(v, cur_fn_->ret_cls) + ";\n";
                     } else if (cur_fn_->ret_str) {
                         o += I + "return " + gen_str_expr(v) + ";\n";
+                    } else if (cur_fn_->ret && cur_fn_->ret->vkind == 5) {
+                        o += I + "return " + gen_event_expr(v) + ";\n";
+                    } else if (cur_fn_->ret && cur_fn_->ret->vkind == 1) {
+                        o += I + "return " + real_store_expr(cur_fn_->ret->is_shortreal, gen_real(v)) + ";\n";
                     } else {
                         SW sv = self(v);
                         uint32_t W = std::max(sv.w, cur_fn_->rw);
@@ -8881,21 +10092,11 @@ protected:
                         continue;
                     }
                     if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
-                    else if (dir == 1) {
-                        if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
-                        else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
-                        else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
-                        else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
-                        else if (f->params[i]->vkind == 1) call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
-                        else {
-                            SW a = self(args[i]);
-                            uint32_t W = std::max(a.w, pw);
-                            call += fit(gen(args[i], W, a.s), W, false, pw);
-                        }
-                    } else if (f->params[i]->vkind == 3) {
-                        // class-handle output/inout: bind a temporary handle and write it back to the actual
+                    else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
+                    else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5) {
                         const std::string tv = tmp();
-                        pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + ";\n";
+                        pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv +
+                               (dir == 3 && i < args.size() ? (" = " + (f->params[i]->vkind == 5 ? gen_event_expr(args[i]) : gen_cls_expr(args[i], f->params[i]->cls))) : "") + ";\n";
                         call += tv;
                         if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
                     } else if (f->params[i]->vkind == 2) {
@@ -8903,6 +10104,35 @@ protected:
                         pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
                         call += tv;
                         if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
+                    } else if (f->params[i]->vkind == 1) {
+                        const std::string tv = tmp();
+                        const std::string rtp = sig_cpp_type(f->params[i], false);
+                        if (dir == 3 && i < args.size()) {
+                            pre += I + "  " + rtp + " " + tv + " = " + real_store_expr(f->params[i]->is_shortreal, gen_real(args[i])) + ";\n";
+                        } else {
+                            pre += I + "  " + rtp + " " + tv + "{};\n";
+                        }
+                        call += tv;
+                        if (i < args.size()) {
+                            const std::string dv = f->params[i]->is_shortreal
+                                ? ("vsim_rt::sv_bits_to_shortreal(" + tv + ")")
+                                : ("std::bit_cast<double>(" + tv + ")");
+                            if (args[i]->object_type() == OT::HierPath) {
+                                ClsAccess ca = resolve_cls_hier(args[i]);
+                                if (ca.ok && ca.field_sig) {
+                                    const std::string rv = ca.field_sig->vkind == 1
+                                        ? real_store_expr(ca.field_sig->is_shortreal, dv)
+                                        : ("static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(std::llround(" + dv + "))");
+                                    post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + rv + ");\n";
+                                }
+                            } else if (is_real_expr(args[i])) {
+                                LV lv = parse_lv(args[i]);
+                                emit_store(lv, real_store_expr(is_shortreal_expr(args[i]), dv), false, comb, post, in + 1);
+                            } else {
+                                LV lv = parse_lv(args[i]);
+                                emit_store(lv, fit("static_cast<uint64_t>(std::llround(" + dv + "))", 64, true, lv.w), false, comb, post, in + 1);
+                            }
+                        }
                     } else {
                         const std::string tv = tmp();
                         if (dir == 3 && i < args.size()) {
@@ -9007,6 +10237,38 @@ protected:
                     std::string io = gen_io_func(nm, args);
                     if (!io.empty()) { o += I + "(void)" + io + ";\n"; return; }
                 }
+                if (nm == "vfe.event.trigger" || nm == "vfe.event.nbtrigger") {
+                    if (!use_coro_ || !compat() || args.empty()) {
+                        unsupported(s, "named event trigger requires coroutine scheduler");
+                        return;
+                    }
+                    const std::string top = cur_cls_ ? "_g_top->" : "";
+                    const std::string ev_c = gen_event_expr(args[0]);
+                    if (nm == "vfe.event.trigger") {
+                        o += I + "(" + ev_c + ").trigger(" + top + "_coro_now(), &" + top + "_coro_sched);\n";
+                    } else {
+                        std::string ticks = "0ULL";
+                        if (args.size() >= 2 && args[1]) {
+                            if (is_real_expr(args[1])) {
+                                ticks = "static_cast<uint64_t>(std::llround(std::max(0.0, static_cast<double>(" + gen_real(args[1]) + ")) * static_cast<double>(" + std::to_string(ticks_per_unit()) + "ULL)))";
+                            } else {
+                                SW dsw = self(args[1]);
+                                uint32_t dw = std::max<uint32_t>(dsw.w, 1);
+                                std::string dv = gen(args[1], dw, dsw.s);
+                                std::string te = (dsw.s && dsw.w <= 64)
+                                    ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(args[1]) + "))")
+                                    : ("static_cast<uint64_t>(" + to64(dv, dw) + ")");
+                                ticks = "((" + te + ") * " + std::to_string(ticks_per_unit()) + "ULL)";
+                            }
+                        }
+                        o += I + "(" + ev_c + ").nbtrigger(" + top + "_coro_now(), " + ticks + ", &" + top + "_coro_sched);\n";
+                    }
+                    return;
+                }
+                if (nm == "vfe.event.nbtrigger_ev" || nm == "vfe.event.wait_order") {
+                    unsupported(s, nm + " requires coroutine execution");
+                    return;
+                }
                 static const std::unordered_map<std::string, std::pair<bool, char>> kPrint = {
                     {"$display", {true, 'd'}}, {"$displayb", {true, 'b'}}, {"$displayo", {true, 'o'}}, {"$displayh", {true, 'h'}},
                     {"$write", {false, 'd'}}, {"$writeb", {false, 'b'}}, {"$writeo", {false, 'o'}}, {"$writeh", {false, 'h'}},
@@ -9053,6 +10315,35 @@ protected:
                     o += I + "}";
                 }
                 o += "\n" + I + "}\n";
+                return;
+            }
+            case OT::EventStmt: {
+                if (!use_coro_ || !compat()) {
+                    unsupported(s, "named event trigger requires coroutine scheduler");
+                    return;
+                }
+                const std::string top = cur_cls_ ? "_g_top->" : "";
+                Node* ne = ref1(s, "Named_event");
+                std::string ev_c;
+                if (ne) {
+                    if (auto it = sig_by_node_.find(ne); it != sig_by_node_.end() && it->second->vkind == 5) {
+                        ev_c = rd(it->second);
+                    } else if (!ne->name().empty()) {
+                        Ref r = lookup_name(ne->name(), cur_scope_);
+                        if (r.sig && r.sig->vkind == 5) ev_c = rd(r.sig);
+                        else if (cur_cls_) {
+                            if (Sig* cf = cur_cls_->find_field(ne->name()); cf && cf->vkind == 5) ev_c = cf->cpp;
+                        }
+                    }
+                }
+                if (ev_c.empty()) {
+                    unsupported(s, "unresolved named event trigger target");
+                    return;
+                }
+                if (s->get_field_bool("VpiBlocking"))
+                    o += I + "(" + ev_c + ").trigger(" + top + "_coro_now(), &" + top + "_coro_sched);\n";
+                else
+                    o += I + "(" + ev_c + ").nbtrigger(" + top + "_coro_now(), 0ULL, &" + top + "_coro_sched);\n";
                 return;
             }
             case OT::EventControl:
@@ -9572,7 +10863,8 @@ protected:
             pe->get_field_int("VpiOpType") != V::VpiSEventuallyOp) return false;
         auto args = lst(pe, "Operands");
         if (args.size() != 1 || !args[0] || opts_.four_state ||
-            a->object_type() == OT::Cover || a->object_type() == OT::Assume) {
+            a->object_type() == OT::Cover || a->object_type() == OT::Assume ||
+            has_attr(a, "vfe.assume.1")) {
             unsupported(pe, "strong eventually needs an unbounded two-state assertion");
             return true;
         }
@@ -9616,6 +10908,140 @@ protected:
         return true;
     }
 
+    static bool has_temporal_op(Node* n) {
+        if (!n) return false;
+        if (n->object_type() == OT::ClockedProperty) return true;
+        if (n->object_type() == OT::Operation) {
+            switch (n->get_field_int("VpiOpType")) {
+                case V::VpiAlwaysOp:
+                case V::VpiSAlwaysOp:
+                case V::VpiEventuallyOp:
+                case V::VpiSEventuallyOp:
+                case V::VpiUntilOp:
+                case V::VpiSUntilOp:
+                case V::VpiUntilWithOp:
+                case V::VpiSUntilWithOp:
+                case V::VpiNexttimeOp:
+                case V::VpiSNexttimeOp:
+                case V::VpiOverlapImplyOp:
+                case V::VpiNonOverlapImplyOp:
+                case V::VpiCycleDelayOp:
+                case V::VpiOverlapFollowedByOp:
+                case V::VpiNonOverlapFollowedByOp:
+                    return true;
+                default:
+                    break;
+            }
+            for (Node* ch : lst(n, "Operands"))
+                if (has_temporal_op(ch)) return true;
+        }
+        return false;
+    }
+
+    bool gen_until(Node* a, Node* pe, const std::string& clk, int edge,
+                   const std::string& clk_iff, const std::string& dis, int idx) {
+        if (!pe || pe->object_type() != OT::Operation) return false;
+        bool nonov = false;
+        Node* ante_node = nullptr;
+        Node* core = pe;
+        {
+            const int64_t pt = core->get_field_int("VpiOpType");
+            auto pops = lst(core, "Operands");
+            if ((pt == V::VpiOverlapImplyOp || pt == V::VpiNonOverlapImplyOp) && pops.size() == 2) {
+                nonov = (pt == V::VpiNonOverlapImplyOp);
+                ante_node = pops[0];
+                core = pops[1];
+                while (core && core->object_type() == OT::ClockedProperty)
+                    core = ref1(core, "VpiPropertyExpr");
+            }
+        }
+        if (!core || core->object_type() != OT::Operation) return false;
+        const int64_t ct = core->get_field_int("VpiOpType");
+        auto cops = lst(core, "Operands");
+        const bool is_until = (ct == V::VpiUntilOp || ct == V::VpiSUntilOp ||
+                               ct == V::VpiUntilWithOp || ct == V::VpiSUntilWithOp) && cops.size() == 2;
+        const bool is_imply_always = (ante_node != nullptr && ct == V::VpiAlwaysOp && cops.size() == 1);
+        if (!is_until && !is_imply_always) return false;
+
+        if (opts_.four_state || a->object_type() == OT::Cover) {
+            unsupported(pe, "until property requires two-state assertion or assumption");
+            return true;
+        }
+        Node* lhs_p = cops[0];
+        Node* rhs_q = is_until ? cops[1] : nullptr;
+        if ((ante_node && has_temporal_op(ante_node)) || !lhs_p || has_temporal_op(lhs_p) ||
+            (rhs_q && has_temporal_op(rhs_q))) {
+            unsupported(pe, "nested temporal operator inside until property");
+            return true;
+        }
+        auto bool_expr = [&](Node* e) -> std::string {
+            SW sw = self(e);
+            uint32_t W = std::max(1u, sw.w);
+            return nz(gen(e, W, false), W);
+        };
+        const std::string ante_expr = ante_node ? bool_expr(ante_node) : std::string("true");
+        const std::string p_expr = bool_expr(lhs_p);
+        const std::string q_expr = rhs_q ? bool_expr(rhs_q) : std::string("false");
+        if (!sva_ctx_->hist.empty()) {
+            unsupported(pe, "sample history inside until property");
+            return true;
+        }
+
+        const auto I = std::to_string(idx);
+        const auto p = "_svu" + I;
+        const auto act = p + "_act", nxt = p + "_next", pcnt = p + "_pass", fcnt = p + "_fail";
+        const auto prev = p + "_prev", sample = p + "_sample";
+        const auto va = p + "_ante", vp = p + "_p", vq = p + "_q";
+        const auto disabled = dis == "nullptr" ? std::string("false") : "(" + dis + ")()";
+        const bool strong = (ct == V::VpiSUntilOp || ct == V::VpiSUntilWithOp);
+        const bool with_op = (ct == V::VpiUntilWithOp || ct == V::VpiSUntilWithOp);
+
+        std::string pass, fail;
+        if (auto* stmt = ref1(a, "Stmt")) gen_stmt(stmt, pass, 4, false);
+        if (auto* stmt = ref1(a, "Else_stmt")) gen_stmt(stmt, fail, 4, false);
+        else {
+            const auto label = a->name().empty() ? "assert" + I : a->name();
+            fail = "        std::fputs(\"VSIM_SVA_FAIL " + cstr(label) + "\\n\", stderr); "
+                   "_aborted = _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n";
+        }
+
+        sva_decl_ += "  uint64_t " + act + " = 0, " + nxt + " = 0, " + pcnt + " = 0, " + fcnt + " = 0;\n"
+                     "  bool " + prev + " = false, " + sample + " = false, " + va + " = false, " +
+                     vp + " = false, " + vq + " = false;\n";
+        sva_init_ += "    " + prev + " = " + clk + ";\n";
+        const auto transition = "(" + std::string(edge == 1 ? "!" + prev + " && c" : prev + " && !c") + ")" +
+                                (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
+        sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
+                     transition + "; " + prev + " = c; if (" + sample + ") { " +
+                     va + " = (" + ante_expr + "); " + vp + " = (" + p_expr + "); " + vq + " = (" + q_expr + "); } }\n";
+
+        std::string obs;
+        obs += "    if (" + disabled + ") { " + act + " = 0; " + nxt + " = 0; } else if (" + sample + ") {\n";
+        obs += "      " + act + " += " + nxt + "; " + nxt + " = 0;\n";
+        if (!nonov) obs += "      if (" + va + ") ++" + act + ";\n";
+        obs += "      if (" + act + ") {\n";
+        if (with_op) {
+            obs += "        if (!" + vp + ") { " + fcnt + " += " + act + "; " + act + " = 0; }\n"
+                   "        else if (" + vq + ") { " + pcnt + " += " + act + "; " + act + " = 0; }\n";
+        } else {
+            obs += "        if (" + vq + ") { " + pcnt + " += " + act + "; " + act + " = 0; }\n"
+                   "        else if (!" + vp + ") { " + fcnt + " += " + act + "; " + act + " = 0; }\n";
+        }
+        obs += "      }\n";
+        if (nonov) obs += "      if (" + va + ") ++" + nxt + ";\n";
+        obs += "      if (" + pcnt + " || " + fcnt + ") _sva_pending = true;\n";
+        obs += "    }\n";
+        sva_observe_ += obs;
+
+        sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n";
+        sva_actions_ += "    while (" + fcnt + ") { --" + fcnt + "; ++_sva_fail_count;\n" + fail + "    }\n";
+        if (strong) {
+            sva_final_ += "    { auto _rem = " + act + " + " + nxt + "; " + act + " = 0; " + nxt +
+                          " = 0; while (_rem) { --_rem; ++_sva_fail_count;\n" + fail + "    } }\n";
+        }
+        return true;
+    }
+
     void gen_sva() {
         if (!opts_.assertions) return;
         if (!compat()) {
@@ -9636,6 +11062,10 @@ protected:
             while (pe && pe->object_type() == OT::ClockedProperty) {
                 if (!ev) ev = ref1(pe, "VpiClockingEvent");
                 pe = ref1(pe, "VpiPropertyExpr");
+            }
+            while (pe && pe->object_type() == OT::Operation &&
+                   pe->get_field_int("VpiOpType") == V::VpiAlwaysOp && lst(pe, "Operands").size() == 1) {
+                pe = lst(pe, "Operands")[0];
             }
             if (ev) {
                 Node* cond = ref1(ev, "VpiCondition");
@@ -9670,6 +11100,7 @@ protected:
                 dis = "[this]() -> bool { return " + nz(gen(dc, std::max<uint32_t>(sw.w, 1), false), std::max<uint32_t>(sw.w, 1)) + "; }";
             }
             if (gen_eventually(a, pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
+            if (gen_until(a, pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
             bool has_ante = false, nonov = false, neg = false;
             if (pe && pe->object_type() == OT::Operation) {
                 const int64_t t = pe->get_field_int("VpiOpType");
@@ -9683,7 +11114,7 @@ protected:
                 } else sva_seq(pe, cx.cons, 0, 0);
             } else sva_seq(pe, cx.cons, 0, 0);
             if (!cx.ok || cx.cons.empty()) { err("unsupported SVA property form"); continue; }
-            const int kind = a->object_type() == OT::Cover ? 2 : (a->object_type() == OT::Assume ? 1 : 0);
+            const int kind = a->object_type() == OT::Cover ? 2 : ((a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1")) ? 1 : 0);
             const std::string I = std::to_string(idx);
             std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
             sva_decl_ += "  vsim_rt::sva::Prop _sva" + I + ";\n  uint8_t _svaprev" + I + " = 0;\n";
@@ -9738,6 +11169,7 @@ protected:
 
     void gen_finit(Cls* c) {
         c->finit_code.clear();
+        if (c->is_process || c->is_semaphore || c->is_mailbox) return;
         Cls* save_cls = cur_cls_;
         RW* save_rw = cur_rw_;
         Node* save_scope = cur_scope_;
@@ -9745,10 +11177,27 @@ protected:
         cur_rw_ = nullptr;
         std::string o;
         for (Sig* f : c->fields) {
-            if (f->static_prop || !f->init) continue;
+            if (f->static_prop) continue;
+            if (f->vkind == 5) {
+                cur_scope_ = f->node ? f->node->parent : c->node;
+                if (has_attr(f->node, "vfe.event.init_null.1")) {
+                    o += "    " + f->cpp + " = vsim_rt::VEvent::null_event();\n";
+                } else if (has_attr(f->node, "vfe.event.init.1")) {
+                    const std::string src_nm = attr_val(f->node, "vfe.event.init.1");
+                    std::string rhs;
+                    if (Sig* cf = c->find_field(src_nm); cf && cf->vkind == 5) rhs = cf->cpp;
+                    else if (Ref r = lookup_name(src_nm, cur_scope_); r.sig && r.sig->vkind == 5) rhs = rd(r.sig);
+                    if (!rhs.empty()) o += "    " + f->cpp + " = " + rhs + ";\n";
+                } else if (f->init) {
+                    o += "    " + f->cpp + " = " + gen_event_expr(f->init) + ";\n";
+                }
+                continue;
+            }
+            if (!f->init) continue;
             cur_scope_ = f->node ? f->node->parent : c->node;
             if (f->vkind == 3 && f->cls) o += "    " + f->cpp + " = " + gen_cls_expr(f->init, f->cls) + ";\n";
             else if (f->vkind == 2) o += "    " + f->cpp + " = " + gen_str_expr(f->init) + ";\n";
+            else if (f->vkind == 1) o += "    " + f->cpp + " = static_cast<" + stype(f->w) + ">(" + real_store_expr(f->is_shortreal, gen_real(f->init)) + ");\n";
             else if (f->vkind == 0) {
                 SW sw = self(f->init);
                 uint32_t W = std::max(f->w, sw.w);
@@ -9800,6 +11249,11 @@ protected:
 
     void gen_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
+        if (f->owner_cls && (f->owner_cls->is_process || f->owner_cls->is_semaphore || f->owner_cls->is_mailbox)) {
+            f->generated = true;
+            f->code.clear();
+            return;
+        }
         if (use_coro_ && coro_fns_.contains(f)) {
             gen_coro_fn(f);
             return;
@@ -9827,7 +11281,8 @@ protected:
                           : f->return_map ? map_storage(f->return_map)
                           : f->ret_akind ? ((f->ret_akind == 1 ? std::string("std::vector<") : std::string("std::deque<")) + (f->ret_estr ? std::string("std::string") : stype(f->ret_ew)) + ">")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
-                          : (f->ret_str ? std::string("std::string") : ty(f->rw)));
+                          : (f->ret_str ? std::string("std::string")
+                          : ((f->ret && f->ret->vkind == 5) ? std::string("vsim_rt::VEvent") : ty(f->rw))));
         // A hidden nonvirtual SV method stays bound to its declaring
         // class. C++ already inherits virtual dispatch from a virtual base.
         std::string vkw;
@@ -9870,11 +11325,20 @@ protected:
         }
         for (Sig* l : f->locals) {
             if (l->blk_init) {
-                c += "    " + sig_cpp_type(l, false) + " " + l->cpp + (l->vkind == 3 || l->vkind == 2 ? ";\n" : "{};\n");
+                c += "    " + sig_cpp_type(l, false) + " " + l->cpp +
+                     ((l->vkind == 3 || l->vkind == 2 || l->vkind == 5) ? ";\n" : "{};\n");
+            } else if (l->vkind == 5 && has_attr(l->node, "vfe.event.init_null.1")) {
+                c += "    vsim_rt::VEvent " + l->cpp + " = vsim_rt::VEvent::null_event();\n";
+            } else if (l->vkind == 5 && l->init) {
+                c += "    vsim_rt::VEvent " + l->cpp + " = " + gen_event_expr(l->init) + ";\n";
+            } else if (l->vkind == 5) {
+                c += "    vsim_rt::VEvent " + l->cpp + ";\n";
             } else if (l->init && l->vkind == 3 && l->cls) {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
             } else if (l->init && l->vkind == 2) {
                 c += "    std::string " + l->cpp + " = " + gen_str_expr(l->init) + ";\n";
+            } else if (l->init && l->vkind == 1) {
+                c += "    " + sig_cpp_type(l, false) + " " + l->cpp + " = " + real_store_expr(l->is_shortreal, gen_real(l->init)) + ";\n";
             } else if (l->init) {
                 SW sw = self(l->init);
                 uint32_t W = std::max(l->w, sw.w);
@@ -10979,7 +12443,9 @@ protected:
     Fn* resolve_coro_call(Node* s, Cls* owner_hint) {
         if (!s) return nullptr;
         Cls* saved = cur_cls_;
+        Node* saved_sc = cur_scope_;
         cur_cls_ = owner_hint;
+        cur_scope_ = s;
         Fn* res = nullptr;
         if (s->object_type() == OT::MethodTaskCall && !resolve_scope_fn(s)) {
             Node* pfx = ref1(s, "Prefix");
@@ -10993,11 +12459,12 @@ protected:
         } else if (s->object_type() == OT::TaskCall || s->object_type() == OT::MethodTaskCall) {
             res = resolve_fn(s);
         }
+        cur_scope_ = saved_sc;
         cur_cls_ = saved;
         return res;
     }
 
-    bool stmt_has_coro_op(Node* root) const {
+    bool stmt_has_coro_op(Node* root) {
         if (!root) return false;
         bool found = false;
         walk_coro_ast(root, [&](Node* s) {
@@ -11010,17 +12477,35 @@ protected:
                 case OT::DisableFork:
                 case OT::ForkStmt:
                 case OT::NamedFork:
+                case OT::EventStmt:
                     found = true;
                     break;
                 case OT::Disable:
                     found = true;
                     break;
+                case OT::SysTaskCall:
+                    if (s->name() == "vfe.event.trigger" || s->name() == "vfe.event.nbtrigger" ||
+                        s->name() == "vfe.event.nbtrigger_ev" || s->name() == "vfe.event.wait_order")
+                        found = true;
+                    break;
+                case OT::IfStmt:
+                case OT::IfElse:
+                    if (Node* wc = ref1(s, "VpiCondition"); wc && wc->object_type() == OT::SysFuncCall &&
+                        wc->name() == "vfe.event.wait_order")
+                        found = true;
+                    break;
                 case OT::TaskCall:
                 case OT::MethodTaskCall:
-                    if (coro_fns_.size()) {
-                        if (Node* tn = ref1(s, "Task")) {
-                            for (const Fn* cf : coro_fns_)
-                                if (cf->node == tn) { found = true; break; }
+                    if (Node* tn = ref1(s, "Task")) {
+                        for (const Fn* cf : coro_fns_)
+                            if (cf->node == tn) { found = true; break; }
+                    }
+                    if (!found) {
+                        if (Fn* callee = resolve_coro_call(s, cur_cls_)) {
+                            if (coro_fns_.contains(callee) ||
+                                (callee->owner_cls && callee->owner_cls->is_process &&
+                                 callee->node->name() == "suspend"))
+                                found = true;
                         }
                     }
                     break;
@@ -11087,7 +12572,7 @@ protected:
 
         if (!opts_.enable_coroutines || opts_.four_state || opts_.threads != 1 || vpi() || !compat() ||
             !opts_.require_executable_timing || !opts_.allow_delays ||
-            !opts_.uniform_timescale || mixed_clock_scope_ || process_type_ ||
+            !opts_.uniform_timescale || mixed_clock_scope_ ||
             !net_controls_.empty()) {
             return;
         }
@@ -11128,6 +12613,18 @@ protected:
         for (const auto& cp : classes_)
             for (Fn* m : cp->methods) if (m->is_task) all_tasks.push_back(m);
 
+        // Pre-seed builtin blocking IPC methods into coro_fns_.
+        for (const auto& cp : classes_) {
+            if (cp->is_process) {
+                if (Fn* m = cp->find_method("await")) coro_fns_.insert(m);
+            } else if (cp->is_semaphore) {
+                if (Fn* m = cp->find_method("get")) coro_fns_.insert(m);
+            } else if (cp->is_mailbox) {
+                for (const char* mn : {"put", "get", "peek"})
+                    if (Fn* m = cp->find_method(mn)) coro_fns_.insert(m);
+            }
+        }
+
         // Collect all disable targets in Initial/Periodic/Task trees.
         auto scan_disables = [&](Node* root, const Fn* cur_f) {
             walk_coro_ast(root, [&](Node* s) {
@@ -11167,6 +12664,16 @@ protected:
                         case OT::DisableFork:
                             need = true;
                             break;
+                        case OT::SysTaskCall:
+                            if (s->name() == "vfe.event.nbtrigger_ev" || s->name() == "vfe.event.wait_order")
+                                need = true;
+                            break;
+                        case OT::IfStmt:
+                        case OT::IfElse:
+                            if (Node* wc = ref1(s, "VpiCondition"); wc && wc->object_type() == OT::SysFuncCall &&
+                                wc->name() == "vfe.event.wait_order")
+                                need = true;
+                            break;
                         case OT::ForkStmt:
                         case OT::NamedFork:
                             if (!is_synchronous_fork(s) || stmt_has_any_timing_or_fork(s)) need = true;
@@ -11186,7 +12693,10 @@ protected:
                         case OT::TaskCall:
                         case OT::MethodTaskCall:
                             if (Fn* callee = resolve_coro_call(s, t->owner_cls)) {
-                                if (coro_fns_.contains(callee)) need = true;
+                                if (coro_fns_.contains(callee) ||
+                                    (callee->owner_cls && callee->owner_cls->is_process &&
+                                     callee->node->name() == "suspend"))
+                                    need = true;
                             }
                             break;
                         default:
@@ -11236,15 +12746,55 @@ protected:
             }
         }
 
-        // Check activation triggers: activate coroutine backend only when non-trivial fork/disable/timed constructs exist.
-        bool trigger = false;
+        // Check activation triggers: activate coroutine backend when non-trivial fork/disable/timed/event/IPC constructs exist.
+        bool trigger = has_named_events_ || has_ipc_;
+        auto expr_uses_proc_ctrl = [&](Node* root_e) -> bool {
+            if (!process_type_ || !root_e) return false;
+            bool hit = false;
+            auto walk_e = [&](auto&& self_e, Node* e) -> void {
+                if (!e || hit) return;
+                if (e->object_type() == OT::MethodFuncCall && e->name() == "status") {
+                    if (Cls* pc = infer_cls(ref1(e, "Prefix")); pc && pc->is_process) {
+                        hit = true;
+                        return;
+                    }
+                }
+                static const char* const sf[] = {"Lhs", "Rhs", "Prefix", "VpiIndex", "VpiCondition", "Left_expr", "Right_expr"};
+                for (const char* f : sf) if (Node* ch = ref1(e, f)) self_e(self_e, ch);
+                static const char* const lf[] = {"Operands", "Tf_call_args", "Indexs", "Exprs"};
+                for (const char* f : lf) for (Node* ch : lst(e, f)) self_e(self_e, ch);
+            };
+            walk_e(walk_e, root_e);
+            return hit;
+        };
+        auto is_simple_osc = [](Node* b) -> bool {
+            if (!b || b->object_type() != OT::DelayControl) return false;
+            Node* st = ref1(b, "Stmt");
+            if (!st || st->object_type() != OT::Assignment || !st->get_field_bool("VpiBlocking")) return false;
+            Node* lhs = ref1(st, "Lhs");
+            Node* rhs = ref1(st, "Rhs");
+            if (!lhs || lhs->object_type() != OT::RefObj || !rhs || rhs->object_type() != OT::Operation) return false;
+            const auto op = rhs->get_field_int("VpiOpType");
+            auto args = lst(rhs, "Operands");
+            return (op == V::VpiBitNegOp || op == V::VpiNotOp) && args.size() == 1 && args[0] && args[0]->object_type() == OT::RefObj;
+        };
         auto check_trigger = [&](Node* root, Fn* cur_f) {
+            Node* saved_sc = cur_scope_;
+            Cls* saved_cls = cur_cls_;
+            if (cur_f) cur_cls_ = cur_f->owner_cls;
             walk_coro_ast(root, [&](Node* s) {
                 if (trigger) return;
+                cur_scope_ = s;
                 switch (s->object_type()) {
                     case OT::WaitFork:
                     case OT::DisableFork:
+                    case OT::EventStmt:
                         trigger = true;
+                        break;
+                    case OT::SysTaskCall:
+                        if (s->name().rfind("vfe.event.", 0) == 0 ||
+                            (process_type_ && expr_uses_proc_ctrl(s)))
+                            trigger = true;
                         break;
                     case OT::ForkStmt:
                     case OT::NamedFork:
@@ -11264,25 +12814,57 @@ protected:
                         }
                         break;
                     }
+                    case OT::IfStmt:
+                    case OT::IfElse:
+                        if (Node* wc = ref1(s, "VpiCondition")) {
+                            if ((wc->object_type() == OT::SysFuncCall && wc->name() == "vfe.event.wait_order") ||
+                                expr_uses_proc_ctrl(wc))
+                                trigger = true;
+                        }
+                        break;
+                    case OT::Assignment:
+                        if (expr_uses_proc_ctrl(ref1(s, "Rhs"))) trigger = true;
+                        break;
+                    case OT::CaseStmt:
+                    case OT::WhileStmt:
+                    case OT::DoWhile:
+                    case OT::ReturnStmt:
+                    case OT::ImmediateAssert:
+                    case OT::ImmediateAssume:
+                    case OT::ImmediateCover:
+                        if (expr_uses_proc_ctrl(ref1(s, "VpiCondition"))) trigger = true;
+                        break;
                     case OT::TaskCall:
                     case OT::MethodTaskCall:
                         if (Fn* callee = resolve_coro_call(s, cur_f ? cur_f->owner_cls : nullptr)) {
-                            if (coro_fns_.contains(callee)) trigger = true;
+                            if (coro_fns_.contains(callee) ||
+                                (callee->owner_cls && callee->owner_cls->is_process &&
+                                 (callee->node->name() == "kill" || callee->node->name() == "suspend" ||
+                                  callee->node->name() == "resume" || callee->node->name() == "await")))
+                                trigger = true;
                         }
                         break;
                     default:
                         break;
                 }
             });
+            cur_scope_ = saved_sc;
+            cur_cls_ = saved_cls;
         };
         for (const auto& itp : items_) {
             if (itp->k == IK::Initial) check_trigger(itp->body, nullptr);
+            else if (itp->k == IK::Periodic) {
+                if (!is_simple_osc(itp->body)) trigger = true;
+                else check_trigger(itp->body, nullptr);
+            }
         }
         for (Fn* t : all_tasks) {
+            if (t->owner_cls && (t->owner_cls->is_process || t->owner_cls->is_semaphore || t->owner_cls->is_mailbox))
+                continue;
             if (coro_fns_.contains(t)) { trigger = true; break; }
             check_trigger(ref1(t->node, "Stmt"), t);
         }
-        // Also check non-trivial loops with timing inside Initial (e.g. for/while/repeat/if containing @ or # when non-linear)
+        // Also check non-trivial loops with timing inside Initial (e.g. for/while/repeat/forever/if containing @ or # when non-linear)
         if (!trigger) {
             for (const auto& itp : items_) {
                 if (itp->k != IK::Initial) continue;
@@ -11292,7 +12874,7 @@ protected:
                     if (s->object_type() == OT::ForStmt || s->object_type() == OT::WhileStmt ||
                         s->object_type() == OT::DoWhile || s->object_type() == OT::IfStmt ||
                         s->object_type() == OT::IfElse || s->object_type() == OT::CaseStmt ||
-                        s->object_type() == OT::Repeat) {
+                        s->object_type() == OT::Repeat || s->object_type() == OT::ForeverStmt) {
                         bool has_t = false;
                         walk_coro_ast(s, [&](Node* k) {
                             if (k->object_type() == OT::DelayControl || k->object_type() == OT::EventControl ||
@@ -11302,6 +12884,14 @@ protected:
                             // Keep straight-line repeat(const) @(edge); on existing fast path unless fork/disable present
                             if (s->object_type() == OT::Repeat && ref1(s, "VpiStmt") &&
                                 ref1(s, "VpiStmt")->object_type() == OT::EventControl) return;
+                            trigger = true;
+                        }
+                    } else if (s->object_type() == OT::EventControl) {
+                        Node* c = ref1(s, "VpiCondition");
+                        if (c && (is_event_expr(c) ||
+                                  (c->object_type() == OT::Operation &&
+                                   (c->get_field_int("VpiOpType") == V::VpiIffOp ||
+                                    c->get_field_int("VpiOpType") == V::VpiEventOrOp)))) {
                             trigger = true;
                         }
                     }
@@ -11373,6 +12963,7 @@ protected:
             if (owner_fn) {
                 for (Sig* p : owner_fn->params) if (p->node) record_var(owner_fn->node, p->node);
                 for (Node* v : lst(owner_fn->node, "Variables")) record_var(owner_fn->node, v);
+                for (Node* ev : lst(owner_fn->node, "Named_events")) record_var(owner_fn->node, ev);
                 stack.push_back({owner_fn->node, false});
             }
 
@@ -11428,6 +13019,11 @@ protected:
                             scan_expr_refs(scan_expr_refs, it->second->init);
                         else if (auto ait = arr_by_node_.find(v); ait != arr_by_node_.end() && ait->second->init)
                             scan_expr_refs(scan_expr_refs, ait->second->init);
+                    }
+                    for (Node* ev : lst(s, "Named_events")) {
+                        record_var(s, ev);
+                        if (auto it = sig_by_node_.find(ev); it != sig_by_node_.end() && it->second->init)
+                            scan_expr_refs(scan_expr_refs, it->second->init);
                     }
                     if (!is_disabled_nb) stack.push_back({s, false});
                 }
@@ -11493,6 +13089,23 @@ protected:
                         self_s(self_s, ref1(s, "Stmt"));
                         self_s(self_s, ref1(s, "Else_stmt"));
                         break;
+                    case OT::EventStmt: {
+                        if (Node* ne = ref1(s, "Named_event")) {
+                            if (auto dit = node_decl_scope.find(ne); dit != node_decl_scope.end()) {
+                                Node* decl_sc = dit->second;
+                                bool seen_decl = false, crossed = false;
+                                for (const Frame& fr : stack) {
+                                    if (fr.scope == decl_sc) { seen_decl = true; continue; }
+                                    if (seen_decl && fr.is_boundary) { crossed = true; break; }
+                                }
+                                if (crossed) {
+                                    if (auto sit = sig_by_node_.find(ne); sit != sig_by_node_.end())
+                                        captured_sigs.insert(sit->second);
+                                }
+                            }
+                        }
+                        break;
+                    }
                     case OT::TaskCall:
                     case OT::MethodTaskCall:
                     case OT::FuncCall:
@@ -11626,6 +13239,13 @@ protected:
         std::vector<std::string> lvl_exprs;
         std::vector<std::string> lvl_types;
         for (Node* ln : level_nodes) {
+            if (is_event_expr(ln)) {
+                std::string expr = "(" + gen_event_expr(ln) + ").gen()";
+                key += "L:uint64_t:" + expr + ";";
+                lvl_types.push_back("uint64_t");
+                lvl_exprs.push_back(std::move(expr));
+                continue;
+            }
             SW lsw = self(ln);
             bool is_s = is_str_expr(ln);
             std::string lt = is_s ? "std::string" : stype(lsw.w);
@@ -11699,8 +13319,7 @@ protected:
         return tid;
     }
 
-    bool emit_coro_dyn_trig(Node* ec, std::string& o, int in) {
-        Node* cond = ref1(ec, "VpiCondition");
+    bool emit_coro_dyn_poll(Node* cond, std::string& o, int in) {
         if (!cond) return false;
         std::vector<std::pair<bool, Node*>> edges;
         bool level = false, iff_conflict = false;
@@ -11732,6 +13351,11 @@ protected:
             edge_exprs.push_back("(static_cast<uint64_t>(" + gen(en, std::max<uint32_t>(esw.w, 1), false) + ") & 1ULL)");
         }
         for (Node* ln : level_nodes) {
+            if (is_event_expr(ln)) {
+                lvl_types.push_back("uint64_t");
+                lvl_exprs.push_back("(" + gen_event_expr(ln) + ").gen()");
+                continue;
+            }
             SW lsw = self(ln);
             bool is_s = is_str_expr(ln);
             lvl_types.push_back(is_s ? "std::string" : stype(lsw.w));
@@ -11754,7 +13378,26 @@ protected:
         for (const auto& e : edge_exprs) scan_ds(e);
         for (const auto& e : lvl_exprs) scan_ds(e);
         if (!iff_expr.empty()) scan_ds(iff_expr);
-        if (!cur_cls_ && used_ds.empty()) return false;
+
+        std::vector<std::string> extra_caps;
+        auto collect_local_ev = [&](auto&& self_c, Node* n) -> void {
+            if (!n) return;
+            if (n->object_type() == OT::RefObj) {
+                Ref r = resolve_ref(n);
+                if (r.sig && r.sig->local && r.sig->vkind == 5) {
+                    bool in_ds = false;
+                    for (CoroDynScope* ds : used_ds) {
+                        if (ds->sig_fields.contains(r.sig)) { in_ds = true; break; }
+                    }
+                    if (!in_ds && std::find(extra_caps.begin(), extra_caps.end(), r.sig->cpp) == extra_caps.end())
+                        extra_caps.push_back(r.sig->cpp);
+                }
+            }
+            for (Node* ch : lst(n, "Operands")) self_c(self_c, ch);
+        };
+        collect_local_ev(collect_local_ev, cond);
+
+        if (!cur_cls_ && used_ds.empty() && extra_caps.empty()) return false;
 
         const std::string I = ind_s(in);
         const std::string top = cur_cls_ ? "_g_top->" : "";
@@ -11771,6 +13414,7 @@ protected:
             cap += item;
         };
         for (CoroDynScope* ds : used_ds) add_cap(ds->var_name);
+        for (const auto& ec_var : extra_caps) add_cap(ec_var);
         for (size_t i = 0; i < edge_exprs.size(); ++i) add_cap("_dpe" + std::to_string(i) + " = _dpe" + std::to_string(i));
         for (size_t i = 0; i < lvl_exprs.size(); ++i) add_cap("_dpl" + std::to_string(i) + " = std::move(_dpl" + std::to_string(i) + ")");
         o += I + "  auto _dpoll = [" + cap + "]() mutable -> bool {\n";
@@ -11793,6 +13437,12 @@ protected:
         o += I + "  co_await " + top + "_coro_sched.await_dyn_trigger(_proc, std::move(_dpoll));\n";
         o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
         o += I + "}\n";
+        return true;
+    }
+
+    bool emit_coro_dyn_trig(Node* ec, std::string& o, int in) {
+        Node* cond = ref1(ec, "VpiCondition");
+        if (!emit_coro_dyn_poll(cond, o, in)) return false;
         gen_coro_stmt(ref1(ec, "Stmt"), o, in);
         return true;
     }
@@ -11801,19 +13451,28 @@ protected:
         if (!l) return;
         const std::string lcpp = (cur_cls_ && !l->local) ? ("_g_top->" + l->cpp) : l->cpp;
         if (declare_local) {
-            if (l->vkind == 3 || l->vkind == 2) o += pad + sig_cpp_type(l, false) + " " + lcpp + ";\n";
+            if (l->vkind == 3 || l->vkind == 2 || l->vkind == 5) o += pad + sig_cpp_type(l, false) + " " + lcpp + ";\n";
             else o += pad + sig_cpp_type(l, false) + " " + lcpp + "{};\n";
         }
         Node* saved_scope = cur_scope_;
         cur_scope_ = scope;
-        if (!l->init) {
+        if (l->vkind == 5) {
+            if (has_attr(l->node, "vfe.event.init_null.1")) {
+                o += pad + lcpp + " = vsim_rt::VEvent::null_event();\n";
+            } else if (l->init) {
+                o += pad + lcpp + " = " + gen_event_expr(l->init) + ";\n";
+            } else if (!declare_local) {
+                o += pad + lcpp + " = vsim_rt::VEvent{};\n";
+            }
+        } else if (!l->init) {
             if (!declare_local) o += pad + lcpp + " = {};\n";
         } else if (l->vkind == 3 && l->cls) {
             o += pad + lcpp + " = " + gen_cls_expr(l->init, l->cls) + ";\n";
         } else if (l->vkind == 2) {
             o += pad + lcpp + " = " + gen_str_expr(l->init) + ";\n";
         } else if (l->vkind == 1) {
-            o += pad + lcpp + " = std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(l->init) + "));\n";
+            o += pad + lcpp + " = static_cast<" + sig_cpp_type(l, false) + ">(" +
+                 real_store_expr(l->is_shortreal, gen_real(l->init)) + ");\n";
         } else {
             SW sw = self(l->init);
             uint32_t W = std::max(l->w, sw.w);
@@ -11984,6 +13643,18 @@ protected:
             active_dyn_scopes_.push_back(ds);
             pushed_ds = ds;
         }
+        auto init_sig = [&](Node* bv) {
+            auto bit = sig_by_node_.find(bv);
+            if (bit == sig_by_node_.end()) return;
+            Sig* l = bit->second;
+            if (pushed_ds && pushed_ds->sig_fields.contains(l)) {
+                emit_coro_sig_init(l, s, o, pad, false);
+            } else if (coro_promoted_locals_.contains(l)) {
+                emit_coro_sig_init(l, s, o, pad, true);
+            } else if (l->blk_init) {
+                emit_coro_sig_init(l, s, o, pad, false);
+            }
+        };
         for (Node* bv : lst(s, "Variables")) {
             if (auto ait = arr_by_node_.find(bv); ait != arr_by_node_.end()) {
                 Arr* map = ait->second;
@@ -11994,17 +13665,9 @@ protected:
                 }
                 continue;
             }
-            auto bit = sig_by_node_.find(bv);
-            if (bit == sig_by_node_.end()) continue;
-            Sig* l = bit->second;
-            if (pushed_ds && pushed_ds->sig_fields.contains(l)) {
-                emit_coro_sig_init(l, s, o, pad, false);
-            } else if (coro_promoted_locals_.contains(l)) {
-                emit_coro_sig_init(l, s, o, pad, true);
-            } else if (l->blk_init) {
-                emit_coro_sig_init(l, s, o, pad, false);
-            }
+            init_sig(bv);
         }
+        for (Node* ev : lst(s, "Named_events")) init_sig(ev);
         cur_scope_ = saved_sc;
     }
 
@@ -12110,7 +13773,7 @@ protected:
                         if (wait_join) o += I + "  _sync.watch(" + cprocs[bi] + ");\n";
                     }
                     for (size_t bi = 0; bi < stmts.size(); ++bi) {
-                        o += I + "  (void)" + bnames[bi] + "(" + coro_helper_params_args(cprocs[bi], has_self) + ");\n";
+                        o += I + "  { vsim_rt::VProcActiveGuard _ag(" + cprocs[bi] + "); (void)" + bnames[bi] + "(" + coro_helper_params_args("std::move(" + cprocs[bi] + ")", has_self) + "); }\n";
                     }
                     if (wait_join) {
                         o += I + "  co_await _sync.join(_proc);\n";
@@ -12143,6 +13806,15 @@ protected:
                 return;
             }
             case OT::EventControl: {
+                Node* cond = ref1(s, "VpiCondition");
+                if (cond && is_event_expr(cond)) {
+                    o += I + top + "_coro_check_triggers();\n";
+                    o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    o += I + "co_await (" + gen_event_expr(cond) + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
+                    o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    gen_coro_stmt(ref1(s, "Stmt"), o, in);
+                    return;
+                }
                 if (emit_coro_dyn_trig(s, o, in)) return;
                 int tid = add_coro_trig(ref1(s, "VpiCondition"), cur_scope_);
                 if (tid < 0) return;
@@ -12203,6 +13875,30 @@ protected:
             }
             case OT::IfStmt:
             case OT::IfElse: {
+                if (Node* wc = ref1(s, "VpiCondition"); wc && wc->object_type() == OT::SysFuncCall &&
+                    wc->name() == "vfe.event.wait_order") {
+                    auto args = lst(wc, "Tf_call_args");
+                    std::string evs;
+                    for (size_t i = 0; i < args.size(); ++i) {
+                        if (i) evs += ", ";
+                        evs += gen_event_expr(args[i]);
+                    }
+                    const std::string wok = tmp();
+                    o += I + "{\n";
+                    o += I + "  bool " + wok + " = false;\n";
+                    o += I + "  co_await vsim_rt::vsim_wait_order(_proc, &" + top + "_coro_sched, {" + evs + "}, " + wok + ");\n";
+                    o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    o += I + "  if (" + wok + ") {\n";
+                    gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 2);
+                    o += I + "  }";
+                    if (Node* e = ref1(s, "VpiElseStmt")) {
+                        o += " else {\n";
+                        gen_coro_stmt(e, o, in + 2);
+                        o += I + "  }";
+                    }
+                    o += "\n" + I + "}\n";
+                    return;
+                }
                 if (emit_qualified_if(s, o, in, false, true)) return;
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
@@ -12324,6 +14020,7 @@ protected:
                     if (m && coro_fns_.contains(m)) {
                         gen_fn(m);
                         auto args = lst(s, "Tf_call_args");
+                        const bool untyped_mb = pc && pc->is_mailbox && pc->mb_elem_vkind == -1;
                         std::string pre, post, call;
                         if (is_super) {
                             call = "co_await " + pc->cpp + "::" + m->cpp + "(_proc";
@@ -12345,18 +14042,17 @@ protected:
                             }
                             if (m->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
                             else if (dir == 1) {
-                                if (i >= args.size()) call += (m->params[i]->vkind == 3 ? std::string("nullptr") : m->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
-                                else if (m->params[i]->vkind == 3) call += gen_cls_expr(args[i], m->params[i]->cls);
-                                else if (m->params[i]->vkind == 2) call += gen_str_expr(args[i]);
-                                else if (m->params[i]->vkind == 1) call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
-                                else {
-                                    SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, pw);
-                                    call += fit(gen(args[i], W, a.s), W, false, pw);
-                                }
-                            } else if (m->params[i]->vkind == 3) {
+                                if (untyped_mb && i < args.size()) call += marshal_to_any(args[i]);
+                                else call += gen_input_arg(m->params[i], i < args.size() ? args[i] : nullptr);
+                            } else if (untyped_mb) {
                                 const std::string tv = tmp();
-                                pre += I + "  " + sig_cpp_type(m->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], m->params[i]->cls)) : "") + ";\n";
+                                pre += I + "  vsim_rt::VAnyVal " + tv + "{};\n";
+                                call += tv;
+                                if (i < args.size()) unmarshal_from_any(args[i], tv, post, in + 1, false);
+                            } else if (m->params[i]->vkind == 3 || m->params[i]->vkind == 5) {
+                                const std::string tv = tmp();
+                                pre += I + "  " + sig_cpp_type(m->params[i], false) + " " + tv +
+                                       (dir == 3 && i < args.size() ? (" = " + (m->params[i]->vkind == 5 ? gen_event_expr(args[i]) : gen_cls_expr(args[i], m->params[i]->cls))) : "") + ";\n";
                                 call += tv;
                                 if (i < args.size()) post += I + "  " + copy_object_output(args[i], m->params[i], tv) + "\n";
                             } else if (m->params[i]->vkind == 2) {
@@ -12364,6 +14060,35 @@ protected:
                                 pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
                                 call += tv;
                                 if (i < args.size()) post += I + "  " + copy_object_output(args[i], m->params[i], tv) + "\n";
+                            } else if (m->params[i]->vkind == 1) {
+                                const std::string tv = tmp();
+                                const std::string rtp = sig_cpp_type(m->params[i], false);
+                                if (dir == 3 && i < args.size()) {
+                                    pre += I + "  " + rtp + " " + tv + " = " + real_store_expr(m->params[i]->is_shortreal, gen_real(args[i])) + ";\n";
+                                } else {
+                                    pre += I + "  " + rtp + " " + tv + "{};\n";
+                                }
+                                call += tv;
+                                if (i < args.size()) {
+                                    const std::string dv = m->params[i]->is_shortreal
+                                        ? ("vsim_rt::sv_bits_to_shortreal(" + tv + ")")
+                                        : ("std::bit_cast<double>(" + tv + ")");
+                                    if (args[i]->object_type() == OT::HierPath) {
+                                        ClsAccess ca = resolve_cls_hier(args[i]);
+                                        if (ca.ok && ca.field_sig) {
+                                            const std::string rv = ca.field_sig->vkind == 1
+                                                ? real_store_expr(ca.field_sig->is_shortreal, dv)
+                                                : ("static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(std::llround(" + dv + "))");
+                                            post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + rv + ");\n";
+                                        }
+                                    } else if (is_real_expr(args[i])) {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, real_store_expr(is_shortreal_expr(args[i]), dv), false, false, post, in + 1);
+                                    } else {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, fit("static_cast<uint64_t>(std::llround(" + dv + "))", 64, true, lv.w), false, false, post, in + 1);
+                                    }
+                                }
                             } else {
                                 const std::string tv = tmp();
                                 if (dir == 3 && i < args.size()) {
@@ -12375,14 +14100,30 @@ protected:
                                 }
                                 call += tv;
                                 if (i < args.size()) {
-                                    LV lv = parse_lv(args[i]);
-                                    emit_store(lv, fit(tv, pw, m->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                    if (args[i]->object_type() == OT::HierPath && resolve_cls_hier(args[i]).ok && resolve_cls_hier(args[i]).field_sig) {
+                                        ClsAccess ca = resolve_cls_hier(args[i]);
+                                        post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                                                fit(tv, pw, m->params[i]->sgn, ca.field_sig->w) + ");\n";
+                                    } else {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, fit(tv, pw, m->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                    }
                                 }
                             }
                         }
                         o += I + "{\n" + pre + I + "  " + call + ");\n";
                         o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         o += post + I + "}\n";
+                        return;
+                    }
+                    if (pc && pc->is_process && (s->name() == "suspend" || s->name() == "kill")) {
+                        gen_stmt(s, o, in, false);
+                        if (s->name() == "suspend") {
+                            o += I + "if (_proc->process_owner()->state == vsim_rt::VProc::SUSPENDED) {\n";
+                            o += I + "  co_await _proc->process_owner()->await_self_suspend(_proc);\n";
+                            o += I + "}\n";
+                        }
+                        o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         return;
                     }
                 }
@@ -12408,19 +14149,11 @@ protected:
                                 continue;
                             }
                             if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
-                            else if (dir == 1) {
-                                if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : f->params[i]->vkind == 2 ? std::string("std::string()") : zeroc(pw));
-                                else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
-                                else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
-                                else if (f->params[i]->vkind == 1) call += "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[i]) + "))";
-                                else {
-                                    SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, pw);
-                                    call += fit(gen(args[i], W, a.s), W, false, pw);
-                                }
-                            } else if (f->params[i]->vkind == 3) {
+                            else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
+                            else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5) {
                                 const std::string tv = tmp();
-                                pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv + (dir == 3 && i < args.size() ? (" = " + gen_cls_expr(args[i], f->params[i]->cls)) : "") + ";\n";
+                                pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv +
+                                       (dir == 3 && i < args.size() ? (" = " + (f->params[i]->vkind == 5 ? gen_event_expr(args[i]) : gen_cls_expr(args[i], f->params[i]->cls))) : "") + ";\n";
                                 call += tv;
                                 if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
                             } else if (f->params[i]->vkind == 2) {
@@ -12428,6 +14161,35 @@ protected:
                                 pre += I + "  std::string " + tv + (dir == 3 && i < args.size() ? (" = " + gen_str_expr(args[i])) : "") + ";\n";
                                 call += tv;
                                 if (i < args.size()) post += I + "  " + copy_object_output(args[i], f->params[i], tv) + "\n";
+                            } else if (f->params[i]->vkind == 1) {
+                                const std::string tv = tmp();
+                                const std::string rtp = sig_cpp_type(f->params[i], false);
+                                if (dir == 3 && i < args.size()) {
+                                    pre += I + "  " + rtp + " " + tv + " = " + real_store_expr(f->params[i]->is_shortreal, gen_real(args[i])) + ";\n";
+                                } else {
+                                    pre += I + "  " + rtp + " " + tv + "{};\n";
+                                }
+                                call += tv;
+                                if (i < args.size()) {
+                                    const std::string dv = f->params[i]->is_shortreal
+                                        ? ("vsim_rt::sv_bits_to_shortreal(" + tv + ")")
+                                        : ("std::bit_cast<double>(" + tv + ")");
+                                    if (args[i]->object_type() == OT::HierPath) {
+                                        ClsAccess ca = resolve_cls_hier(args[i]);
+                                        if (ca.ok && ca.field_sig) {
+                                            const std::string rv = ca.field_sig->vkind == 1
+                                                ? real_store_expr(ca.field_sig->is_shortreal, dv)
+                                                : ("static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(std::llround(" + dv + "))");
+                                            post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" + rv + ");\n";
+                                        }
+                                    } else if (is_real_expr(args[i])) {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, real_store_expr(is_shortreal_expr(args[i]), dv), false, false, post, in + 1);
+                                    } else {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, fit("static_cast<uint64_t>(std::llround(" + dv + "))", 64, true, lv.w), false, false, post, in + 1);
+                                    }
+                                }
                             } else {
                                 const std::string tv = tmp();
                                 if (dir == 3 && i < args.size()) {
@@ -12439,8 +14201,14 @@ protected:
                                 }
                                 call += tv;
                                 if (i < args.size()) {
-                                    LV lv = parse_lv(args[i]);
-                                    emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                    if (args[i]->object_type() == OT::HierPath && resolve_cls_hier(args[i]).ok && resolve_cls_hier(args[i]).field_sig) {
+                                        ClsAccess ca = resolve_cls_hier(args[i]);
+                                        post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                                                fit(tv, pw, f->params[i]->sgn, ca.field_sig->w) + ");\n";
+                                    } else {
+                                        LV lv = parse_lv(args[i]);
+                                        emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                    }
                                 }
                             }
                         }
@@ -12449,6 +14217,66 @@ protected:
                         o += post + I + "}\n";
                         return;
                     }
+                }
+                gen_stmt(s, o, in, false);
+                return;
+            }
+            case OT::EventStmt:
+                gen_stmt(s, o, in, false);
+                return;
+            case OT::SysTaskCall: {
+                const std::string nm = s->name();
+                auto args = lst(s, "Tf_call_args");
+                if (nm == "vfe.event.nbtrigger_ev" && args.size() >= 2 && args[0] && args[1]) {
+                    const int hid = coro_helper_id_++;
+                    const std::string hname = "_coro_nbev_" + std::to_string(hid);
+                    const bool has_self = (cur_cls_ != nullptr && (!cur_fn_ || !cur_fn_->is_static));
+                    const bool is_static_cls = (cur_cls_ != nullptr && cur_fn_ && cur_fn_->is_static);
+                    const bool direct_ev = is_event_expr(args[1]);
+                    std::string hb;
+                    hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" +
+                          coro_helper_params_sig(has_self) + ", vsim_rt::VEvent _ev" +
+                          (direct_ev ? ", vsim_rt::VEvent _cev" : "") + ") {\n";
+                    if (has_self) hb += "    (void)_self;\n";
+                    hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                    hb += "    " + top + "_coro_check_triggers();\n";
+                    hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    if (direct_ev) {
+                        hb += "    co_await _cev.await_trigger(_proc, &" + top + "_coro_sched);\n";
+                    } else if (!emit_coro_dyn_poll(args[1], hb, 2)) {
+                        int tid = add_coro_trig(args[1], cur_scope_);
+                        if (tid >= 0) hb += "    co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                    }
+                    hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    hb += "    _ev.nbtrigger(" + top + "_coro_now(), 0ULL, &" + top + "_coro_sched);\n";
+                    hb += "    co_return;\n  }\n";
+                    append_coro_helper(hb);
+
+                    const std::string ep = tmp();
+                    o += I + "{\n";
+                    o += I + "  auto " + ep + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
+                    o += I + "  " + top + "_coro_roots.push_back(" + ep + ");\n";
+                    o += I + "  { vsim_rt::VProcActiveGuard _ag(" + ep + "); (void)" + hname + "(" +
+                         coro_helper_params_args("std::move(" + ep + ")", has_self) + ", " + gen_event_expr(args[0]) +
+                         (direct_ev ? (", " + gen_event_expr(args[1])) : "") + "); }\n";
+                    o += I + "}\n";
+                    return;
+                }
+                if (nm == "vfe.event.wait_order") {
+                    std::string evs;
+                    for (size_t i = 0; i < args.size(); ++i) {
+                        if (i) evs += ", ";
+                        evs += gen_event_expr(args[i]);
+                    }
+                    const std::string wok = tmp();
+                    o += I + "{\n";
+                    o += I + "  bool " + wok + " = false;\n";
+                    o += I + "  co_await vsim_rt::vsim_wait_order(_proc, &" + top + "_coro_sched, {" + evs + "}, " + wok + ");\n";
+                    o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    o += I + "  if (!" + wok + ") { std::fputs(\"%Error: wait_order events triggered out of order\\n\", stderr); " +
+                         top + "_record_task(true, true); }\n";
+                    o += I + "}\n";
+                    return;
                 }
                 gen_stmt(s, o, in, false);
                 return;
@@ -12727,13 +14555,18 @@ protected:
         o += "      if (_coro_sched.resume_zero()) { _zero_or_wait = true; }\n";
         o += "      if (_zero_or_wait) continue;\n";
         if (coro_has_nba_) {
+            o += "      bool _nba_step = false;\n";
             o += "      if (_coro_nba_pending) {\n";
             o += "        _coro_nba_pending = false;\n";
             o += "        commit0();\n";
             o += "        snap0();\n";
             o += "        eval_comb0();\n";
-            o += "        continue;\n";
+            o += "        _nba_step = true;\n";
             o += "      }\n";
+            o += "      if (_coro_sched.resume_nba_events()) _nba_step = true;\n";
+            o += "      if (_nba_step) continue;\n";
+        } else {
+            o += "      if (_coro_sched.resume_nba_events()) continue;\n";
         }
         if (!sva_observe_.empty()) o += "      if (!_finished) _sva_observe();\n";
         if (!sva_actions_.empty()) o += "      if (!_finished && _sva_pending) { _sva_react(); continue; }\n";
@@ -12749,7 +14582,7 @@ protected:
             o += "    if (!_finished) {\n";
             o += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
             o += "      _coro_roots.push_back(_rp);\n";
-            o += "      (void)" + hn + "(std::move(_rp));\n";
+            o += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
             o += "      _coro_check_triggers();\n";
             o += "    }\n";
         }
@@ -13511,45 +15344,99 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     o += "  };\n";
                     continue;
                 }
-                auto* root = c;
-                while (root->base) root = root->base;
-                if (pattern_roots_.contains(root)) o += integral_pattern_writer(c);
-                if (copy_roots_.contains(root)) {
-                    // C++ memberwise copy gives separate data and shared
-                    // nested handles. Do not execute SV initializers or new.
-                    o += "    virtual std::shared_ptr<" + root->cpp + "> __sv_copy() const" +
-                         (c->base ? " override" : "") + " { return std::make_shared<" + c->cpp + ">(*this); }\n";
+                if (c->is_process || c->is_semaphore || c->is_mailbox) {
+                    const std::string sched_arg = use_coro_ ? "&_g_top->_coro_sched" : "nullptr";
+                    if (c->is_process) {
+                        o += random_members(c);
+                        o += "    virtual void m_pre_randomize() {}\n"
+                             "    virtual void m_post_randomize() {}\n";
+                        if (compat()) {
+                            o += "    std::shared_ptr<vsim_rt::VProc> _vproc;\n"
+                                 "    static std::shared_ptr<" + c->cpp + "> m_self() { return _g_top->_process_self(\"<builtin>\", 0); }\n"
+                                 "    uint64_t m_status() const { return _vproc ? static_cast<uint64_t>(_vproc->state) : static_cast<uint64_t>(vsim_rt::VProc::RUNNING); }\n"
+                                 "    uint64_t m_kill() { if (_vproc) _vproc->kill_tree(); return 0ULL; }\n"
+                                 "    uint64_t m_suspend() { if (_vproc) _vproc->suspend(); return 0ULL; }\n"
+                                 "    uint64_t m_resume() { if (_vproc) _vproc->resume(); return 0ULL; }\n";
+                            if (use_coro_) {
+                                o += "    vsim_rt::VCoro m_await(std::shared_ptr<vsim_rt::VProc> _proc) { if (_vproc) co_await _vproc->await_done(_proc); co_return; }\n";
+                            }
+                        }
+                        o += "    uint64_t m_srandom(uint64_t seed) { _rng.seed(static_cast<uint32_t>(seed)); return 0ULL; }\n"
+                             "    std::string m_get_randstate() const { return _save_random(); }\n"
+                             "    uint64_t m_set_randstate(const std::string& state) { _restore_random(state); return 0ULL; }\n"
+                             "    void __sv_finit() {}\n"
+                             "    void __sv_new() {}\n";
+                    } else if (c->is_semaphore) {
+                        if (compat()) {
+                            o += "    vsim_rt::VSemaphore _sem;\n"
+                                 "    void __sv_new(uint64_t keyCount = 0) { _sem.init(static_cast<int32_t>(keyCount)); }\n"
+                                 "    uint64_t m_put(uint64_t keyCount = 1) { _sem.put(static_cast<int32_t>(keyCount), " + sched_arg + "); return 0ULL; }\n"
+                                 "    uint64_t m_try_get(uint64_t keyCount = 1) { return _sem.try_get(static_cast<int32_t>(keyCount)) ? 1ULL : 0ULL; }\n";
+                            if (use_coro_) {
+                                o += "    vsim_rt::VCoro m_get(std::shared_ptr<vsim_rt::VProc> _proc, uint64_t keyCount = 1) { co_await _sem.get(_proc, static_cast<int32_t>(keyCount)); co_return; }\n";
+                            }
+                        }
+                        o += "    void __sv_finit() {}\n";
+                    } else if (c->is_mailbox) {
+                        if (compat()) {
+                            o += "    using _MbElem = " + c->mb_elem_cpp + ";\n"
+                                 "    vsim_rt::VMailbox<_MbElem> _mb;\n"
+                                 "    void __sv_new(uint64_t bound = 0) { _mb.init(static_cast<int32_t>(bound)); }\n"
+                                 "    uint64_t m_num() const { return static_cast<uint64_t>(_mb.num()); }\n"
+                                 "    uint64_t m_try_put(_MbElem msg) { return _mb.try_put(std::move(msg), " + sched_arg + ") ? 1ULL : 0ULL; }\n"
+                                 "    uint64_t m_try_get(_MbElem& msg) { return _mb.try_get(msg, " + sched_arg + ") ? 1ULL : 0ULL; }\n"
+                                 "    uint64_t m_try_peek(_MbElem& msg) const { return _mb.try_peek(msg) ? 1ULL : 0ULL; }\n";
+                            if (use_coro_) {
+                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem msg) { co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
+                                     "    vsim_rt::VCoro m_get(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, false); co_return; }\n"
+                                     "    vsim_rt::VCoro m_peek(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, true); co_return; }\n";
+                            }
+                        }
+                        o += "    void __sv_finit() {}\n";
+                    }
+                    o += "  };\n";
+                } else {
+                    auto* root = c;
+                    while (root->base) root = root->base;
+                    if (pattern_roots_.contains(root)) o += integral_pattern_writer(c);
+                    if (copy_roots_.contains(root)) {
+                        // C++ memberwise copy gives separate data and shared
+                        // nested handles. Do not execute SV initializers or new.
+                        o += "    virtual std::shared_ptr<" + root->cpp + "> __sv_copy() const" +
+                             (c->base ? " override" : "") + " { return std::make_shared<" + c->cpp + ">(*this); }\n";
+                    }
+                    o += random_members(c);
+                    if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
+                    if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
+                    for (Sig* f : c->fields) {
+                        if (f->static_prop) continue; // emitted in the model state below
+                        const std::string& nm = f->cpp;
+                        // Even literal initializers belong to the declaring
+                        // class's initialization phase, after its base returns.
+                        if (f->vkind == 5) o += "    vsim_rt::VEvent " + nm + ";\n";
+                        else if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
+                        else if (f->vkind == 2) o += "    std::string " + nm + ";\n";
+                        else o += "    " + stype(f->w) + " " + nm + "{};\n";
+                    }
+                    for (Arr* af : c->arr_fields) {
+                        if (af->static_prop) continue; // model-owned, like scalar statics
+                        const auto& nm = af->cpp;
+                        if (af->akind == 1) o += "    std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                        else if (af->akind == 2) o += "    std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
+                        else if (af->akind == 3) o += "    " + map_storage(af) + " " + nm + ";\n";
+                        else o += "    std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
+                    }
+                    for (Fn* m : c->methods) {
+                        if (m->generated) o += m->code;
+                    }
+                    if (use_coro_) {
+                        if (auto ch = coro_cls_helpers_.find(c); ch != coro_cls_helpers_.end()) o += ch->second;
+                    }
+                    o += "    void __sv_finit() {\n";
+                    o += c->finit_code + "    }\n";
+                    if (!c->ctor) o += "    void __sv_new() {\n" + c->implicit_ctor + "    }\n";
+                    o += "  };\n";
                 }
-                o += random_members(c);
-                if (!c->base && !c->method_map.count("pre_randomize")) o += "    virtual void m_pre_randomize() {}\n";
-                if (!c->base && !c->method_map.count("post_randomize")) o += "    virtual void m_post_randomize() {}\n";
-                for (Sig* f : c->fields) {
-                    if (f->static_prop) continue; // emitted in the model state below
-                    const std::string& nm = f->cpp;
-                    // Even literal initializers belong to the declaring
-                    // class's initialization phase, after its base returns.
-                    if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
-                    else if (f->vkind == 2) o += "    std::string " + nm + ";\n";
-                    else o += "    " + stype(f->w) + " " + nm + "{};\n";
-                }
-                for (Arr* af : c->arr_fields) {
-                    if (af->static_prop) continue; // model-owned, like scalar statics
-                    const auto& nm = af->cpp;
-                    if (af->akind == 1) o += "    std::vector<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 2) o += "    std::deque<" + arr_elem_cpp_type(af) + "> " + nm + ";\n";
-                    else if (af->akind == 3) o += "    " + map_storage(af) + " " + nm + ";\n";
-                    else o += "    std::array<" + arr_elem_cpp_type(af) + ", " + std::to_string(std::max<int64_t>(1, af->depth)) + "> " + nm + "{};\n";
-                }
-                for (Fn* m : c->methods) {
-                    if (m->generated) o += m->code;
-                }
-                if (use_coro_) {
-                    if (auto ch = coro_cls_helpers_.find(c); ch != coro_cls_helpers_.end()) o += ch->second;
-                }
-                o += "    void __sv_finit() {\n";
-                o += c->finit_code + "    }\n";
-                if (!c->ctor) o += "    void __sv_new() {\n" + c->implicit_ctor + "    }\n";
-                o += "  };\n";
                 if (!opts_.class_source_prefix.empty()) {
                     // These are the definitions actually included by the model.
                     // Retain ordering, enclosing scope and forward declarations.
@@ -13574,21 +15461,38 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o+=method_child_members();
         }
         if (process_type_) {
-            if (process_site_ && (has_delay_ || wait_processes_ || opts_.threads!=1 || opts_.four_state))
-                unsupported(process_site_,"PROCESS_CONTEXT: expected immediate two-state initial blocks");
-            // A previous initial's handle may still exist after its
-            // activation unwinds. Never return it to a different caller.
-            o += "  std::shared_ptr<"+process_type_->cpp+"> _current;\n"
-                 "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
-                 "    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
-                 "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
-                 "      _record_task(true,true);\n"
-                 "    }\n"
-                 "    return _current;\n  }\n";
+            if (use_coro_) {
+                o += "  std::shared_ptr<" + process_type_->cpp + "> _process_self(const char* file, unsigned line) {\n"
+                     "    auto _ap = vsim_rt::g_active_vproc ? vsim_rt::g_active_vproc->process_owner() : nullptr;\n"
+                     "    if (!_ap) {\n"
+                     "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
+                     "      _record_task(true,true);\n"
+                     "      return nullptr;\n"
+                     "    }\n"
+                     "    if (!_ap->sv_process_handle) {\n"
+                     "      auto _h = std::make_shared<" + process_type_->cpp + ">();\n"
+                     "      _h->_vproc = _ap;\n"
+                     "      _ap->sv_process_handle = _h;\n"
+                     "    }\n"
+                     "    return std::static_pointer_cast<" + process_type_->cpp + ">(_ap->sv_process_handle);\n"
+                     "  }\n";
+            } else {
+                if (process_site_ && (has_delay_ || wait_processes_ || opts_.threads!=1 || opts_.four_state))
+                    unsupported(process_site_,"PROCESS_CONTEXT: expected immediate two-state initial blocks");
+                // A previous initial's handle may still exist after its
+                // activation unwinds. Never return it to a different caller.
+                o += "  std::shared_ptr<"+process_type_->cpp+"> _current;\n"
+                     "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
+                     "    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
+                     "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
+                     "      _record_task(true,true);\n"
+                     "    }\n"
+                     "    return _current;\n  }\n";
+            }
         }
         o += "  // ---- ports ----\n";
         for (Sig* p : top_ports_) {
-            if (p->vkind == 2 || p->vkind == 3) o += "  " + sig_cpp_type(p) + " " + p->cpp + ";\n";
+            if (p->vkind == 2 || p->vkind == 3 || p->vkind == 5) o += "  " + sig_cpp_type(p) + " " + p->cpp + ";\n";
             else o += "  " + stype(p->w) + " " + p->cpp + (p->w > 64 ? "{};\n" : " = 0;\n");
         }
         o += "  // ---- internal state ----\n";
@@ -13609,7 +15513,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (!s->top_port) in_struct.insert(s);
         for (auto& s : sigs_) {
             if (s->local || in_struct.count(s.get()) || s->top_port) continue;
-            if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
+            if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
+            else if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
             else if (s->vkind == 2) o += "  std::string " + s->cpp + ";\n";
             else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
@@ -13623,7 +15528,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (Sig* s : parts_[k].nba_sigs) {
                     if (s->top_port) continue;
                     const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
-                    if (s->vkind == 2) o += "    std::string " + base + ";\n";
+                    if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
+                    else if (s->vkind == 2) o += "    std::string " + base + ";\n";
                     else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
                 }
                 o += "  };\n  alignas(32) NbaRegs" + std::to_string(k) + " R" + std::to_string(k) + "{}, N" + std::to_string(k) + "{};\n";
@@ -13819,7 +15725,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n" + bind_owner + "    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n" + bind_owner + "    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
             o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n" + bind_owner;
@@ -14081,6 +15987,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
+        o += "  struct _VlSymsp {\n"
+             "    VerilatedContext* _ctx = nullptr;\n"
+             "    VerilatedContext* contextp() const { return _ctx; }\n"
+             "  } _vlSymsp_obj;\n"
+             "  _VlSymsp* vlSymsp = &_vlSymsp_obj;\n";
         if (use_coro_) o += coro_members();
         else {
             if (has_delay_) o += startup_members();
@@ -14098,7 +16009,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (const ScopeMeta& sm : scope_meta_)
             o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true" : "") + ");\n";
         for (auto& s : sigs_) {
-            if (s->local || s->sv_name.empty() || s->vkind == 3) continue;
+            if (s->local || s->sv_name.empty() || s->vkind == 3 || s->vkind == 5) continue;
             std::string ptr_arg = (s->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + s->cpp + ")");
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
@@ -14115,7 +16026,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
         }
         for (auto& a : arrs_) {
-            if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->cpp.rfind("f_", 0) == 0) continue;
+            if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
             o += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
@@ -14132,12 +16043,21 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (it == sig_by_node_.end()) return;
         Sig* s = it->second;
         cur_scope_ = v->parent;
+        if (s->vkind == 5) {
+            o += "    " + s->cpp + " = " + gen_event_expr(s->init) + ";\n";
+            return;
+        }
         if (s->vkind == 3 && s->cls) {
             o += "    " + s->cpp + " = " + gen_cls_expr(s->init, s->cls) + ";\n";
             return;
         }
         if (s->vkind == 2) {
             o += "    " + s->cpp + " = " + gen_str_expr(s->init) + ";\n";
+            return;
+        }
+        if (s->vkind == 1) {
+            o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">(" +
+                 real_store_expr(s->is_shortreal, gen_real(s->init)) + ");\n";
             return;
         }
         // In compatibility mode an explicit unbased X on logic requests
@@ -14180,6 +16100,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (!startup_inits_.contains(v) && it!=sig_by_node_.end() && !it->second->blk_init && !it->second->local)
                 emit_scalar_init(v,o);
         }
+        for (const auto& sp : sigs_) {
+            if (!sp->local && sp->vkind == 5 && !sp->init && has_attr(sp->node, "vfe.event.init_null.1"))
+                o += "    " + sp->cpp + " = vsim_rt::VEvent::null_event();\n";
+        }
         // Unpacked-struct member default values (struct { bit [3:0] lo = 5; }): applied to every declared struct variable.
         for (const auto& sp : sigs_) {
             Sig* s = sp.get();
@@ -14211,6 +16135,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto [la, scope] : arr_inits_) {
             if (la->function_local || la->block_array) continue;
             Node* rhs = la->init;
+            if (rhs && is_unpacked_stream(rhs)) {
+                Node* saved = cur_scope_;
+                cur_scope_ = scope;
+                emit_stream_to_arr(la, acc_arr(la), rhs, o, "    ");
+                cur_scope_ = saved;
+                continue;
+            }
             if (!la->axes.empty()) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
@@ -14253,17 +16184,24 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     continue;
                 }
             }
-            if (!rhs || la->elem_is_str || la->elem_cls) continue;
+            if (!rhs || la->elem_is_str || la->elem_cls || la->elem_is_event) continue;
+            Node* saved_sc = cur_scope_;
+            cur_scope_ = scope;
             const std::string ac = acc_arr(la);
             if (la->akind != 0) {
                 if (!resolve_arr_expr(rhs) && rhs->object_type() != OT::FuncCall) {
                     // single-element '{x} / {x} (collapsed by the frontend)
-                    SW rs = self(rhs);
-                    uint32_t W = std::max(la->ew, rs.w);
-                    std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
-                    o += "    " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
-                    continue;
+                    if (la->elem_is_real) {
+                        o += "    " + ac + ".push_back(static_cast<" + arr_elem_cpp_type(la) + ">(" +
+                             real_store_expr(la->elem_is_shortreal, gen_real(rhs)) + "));\n";
+                    } else {
+                        SW rs = self(rhs);
+                        uint32_t W = std::max(la->ew, rs.w);
+                        std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
+                        o += "    " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
+                    }
                 }
+                cur_scope_ = saved_sc;
                 continue;
             }
             auto put = [&](int64_t i, const std::string& v) {
@@ -14280,9 +16218,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     put(la->left >= la->right ? la->depth - 1 - k : k, std::to_string(ch) + "ULL");
                 }
             } else if (rhs->object_type() != OT::Operation && !resolve_arr_expr(rhs) && rhs->object_type() != OT::FuncCall) {
-                SW rs = self(rhs);
-                uint32_t W = std::max(la->ew, rs.w);
-                put(la->left >= la->right ? la->depth - 1 : 0, fit(gen(rhs, W, rs.s), W, false, la->ew));
+                if (la->elem_is_real) {
+                    put(la->left >= la->right ? la->depth - 1 : 0, real_store_expr(la->elem_is_shortreal, gen_real(rhs)));
+                } else {
+                    SW rs = self(rhs);
+                    uint32_t W = std::max(la->ew, rs.w);
+                    put(la->left >= la->right ? la->depth - 1 : 0, fit(gen(rhs, W, rs.s), W, false, la->ew));
+                }
             } else if (rhs->object_type() == OT::Operation &&
                        (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
                 std::span<Node* const> ops = lst(rhs, "Operands");
@@ -14298,11 +16240,17 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     ops = std::span<Node* const>(flat);
                 }
                 for (size_t i = 0; i < ops.size() && static_cast<int64_t>(i) < la->depth; ++i) {
-                    SW rs = self(ops[i]);
-                    uint32_t W = std::max(la->ew, rs.w);
-                    put(la->left >= la->right ? la->depth - 1 - static_cast<int64_t>(i) : static_cast<int64_t>(i), fit(gen(ops[i], W, rs.s), W, false, la->ew));
+                    if (la->elem_is_real) {
+                        put(la->left >= la->right ? la->depth - 1 - static_cast<int64_t>(i) : static_cast<int64_t>(i),
+                            real_store_expr(la->elem_is_shortreal, gen_real(ops[i])));
+                    } else {
+                        SW rs = self(ops[i]);
+                        uint32_t W = std::max(la->ew, rs.w);
+                        put(la->left >= la->right ? la->depth - 1 - static_cast<int64_t>(i) : static_cast<int64_t>(i), fit(gen(ops[i], W, rs.s), W, false, la->ew));
+                    }
                 }
             }
+            cur_scope_ = saved_sc;
         }
         init_code_ = o;
     }
@@ -14311,13 +16259,20 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
 EmitResult Gen::run() {
     auto designs = db_.designs();
     Node* top = nullptr;
+    std::vector<Node*> tops;
     if (!designs.empty()) {
-        auto tops = designs[0]->get_field_list("TopModules");
+        auto tl = designs[0]->get_field_list("TopModules");
+        tops.assign(tl.begin(), tl.end());
         if (!tops.empty()) top = tops[0];
     }
     if (!top) {
         err("no top module in the elaborated design");
         return std::move(res_);
+    }
+    for (Node* tm : tops) {
+        if (!tm) continue;
+        if (!tm->name().empty()) top_by_name_[tail_name(tm->name())] = tm;
+        if (!tm->def_name().empty()) top_by_name_[tail_name(tm->def_name())] = tm;
     }
     if (!set_time_scale(top)) return std::move(res_);
     {
@@ -14348,6 +16303,8 @@ EmitResult Gen::run() {
     for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
 
     walk_scope(top, nullptr);
+    for (size_t ti = 1; ti < tops.size(); ++ti)
+        if (tops[ti]) walk_scope(tops[ti], nullptr, true);
     // Package variables/parameters become VPI package scopes (registered after the top scope so scope 0 stays the top).
     for (Node* pkg : lst(designs[0], "AllPackages")) {
         std::string pn = tail_name(pkg->name());
@@ -14439,6 +16396,12 @@ EmitResult Gen::run() {
     res_.stats.arrays = arrs_.size();
 
     detect_coro_mode();
+    if ((has_named_events_ || has_ipc_) && !use_coro_) {
+        unsupported(top_node_, "named events and IPC primitives require two-state coroutine execution");
+    }
+    std::stable_partition(items_.begin(), items_.end(), [](const std::unique_ptr<Item>& it) {
+        return it->is_event_init;
+    });
     if (!use_coro_) {
         auto orig_items = std::move(items_);
         items_.clear();

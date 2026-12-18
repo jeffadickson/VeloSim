@@ -1,5 +1,52 @@
 # Continue M10
 
+## QUAL-390 | Wave 228 full gap-closure implementation (build verified, tests deferred)
+
+Paired C# frontend `ca2629cd5e04637d5a7dd60a0b6cec9f89cd7b25` (`VFE-M10-INTERVAL-228`, `pin505`: `Vfe.dll` SHA-256 `24ee8e26874c398a498beeaf5305be42fbaadc50151799a7937611584cdfc10c`, `vfe-cs.dll` SHA-256 `c8b8e51600f3ca43a6354b659141644b3a607a2b8a967337c3d8966262eb889e`, `RailwayForge.dll` SHA-256 `3a5e6d71d41915188c5ef47af6250fd30ce58692d38414f8ff67f538f6eff1b`, Release build `0 Warning(s), 0 Error(s)`, [issue #58 comment 7829609817](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7829609817)) with native `/home/antigravity/work/build451` (`velosim_csharp_uhdm` SHA-256 `d3fc8700ae880ffdb125aa1011ba5c92c30a136bd3450f1e069c151082f4983b`, `velosim_cc` SHA-256 `c9f6e7b0b6f6056b6f11671193e329ce280f7df10c958d7dcc4fa58ffdf31936`, `velosim_verilated.hpp` SHA-256 `c1558c214e169c54cfb5480594847f953a60cc8dea400c9387dc06b9adfd052c`, `velosim_lv.hpp` SHA-256 `d5521615239e7207200ee5a0562cf25c12a3dede8fdb74bb1ec0bce3fd438efb`). Verified compilation and syntax only (`python3 -m py_compile tools/M10Qualification/velosim_backend.py`, `clang++-19 -std=c++20 -fsyntax-only native/compiler/velosim_verilated.hpp`, and full `cmake --build /home/antigravity/work/build451` compiling all 60 CTest targets with 0 warnings/errors). GitHub Actions CI is disabled (`enabled:false`, workflows `disabled_manually`) on `jeffadickson/VeloSim` and absent on `jeffadickson/velosim-frontend`. All runtime tests were explicitly deferred per user instruction.
+
+### Implemented Wave 228 Changes
+
+- **Frontend (`velosim-frontend`, `ca2629cd5e04637d5a7dd60a0b6cec9f89cd7b25`)**:
+  - `Vfe.Cli/Program.cs` & `UhdmElaborator.Modules.cs`: `-y`, `+libext+`, `-I`, `-D`, `-U`, `ResolveInputPath`, and `TryLoadLibraryDefinition`.
+  - Parser & preprocessor (`AllSyntax.g.cs`, `Preprocessor.cs`, `Parser.cs`, `ParserBase.cs`, `ParserMetadata.cs`, `Parser.Expressions.cs`, `Parser.Members.cs`, `Parser.Statements.cs`): seven parser fixes, `` `celldefine `` tracking (`inCellDefine` / `Meta.CellDefineModules`), and primitive/delay instantiations.
+  - Elaboration & UHDM (`Associative.cs`, `Classes.cs`, `ConstEval.cs`, `Expressions.cs`, `Modules.cs`, `PackedFields.cs`, `Statements.cs`, `Sva.cs`, `Types.cs`, `UhdmElaborator.cs`, `UhdmGraph.cs`): `program` blocks (`vfe.program.1`), net delays (`vfe.net_delay.1`), unpacked/range streaming (`vfe.stream_unpacked.1` / `vfe.stream.with_range`), `Assume` with `else` (`vfe.assume.1`), `type(expr)`, `shortreal` (`ShortRealTypespec`/`ShortRealVar`), named events (`EventTypespec`/`NamedEvent`, `EventStmt`, `vfe.event.init.1`, `vfe.event.init_null.1`, `vfe.event.{trigger,nbtrigger,nbtrigger_ev,wait_order}`, `VpiTriggeredOp`), and builtin `std::process` (`vfe.process.self`), `std::semaphore`, `std::mailbox#(T)` (`vfe_elem`) with `builtinFormalDefaults`.
+  - Updated frontend tests in `Vfe.Tests/Program.cs`, `UhdmInteropTests.cs`, and `ClassConstraintTests.cs`.
+- **Native Runtime & Compiler (`VeloSim`)**:
+  - `native/compiler/velosim_verilated.hpp`: `sv_shortreal_to_bits`, `sv_bits_to_shortreal`, `VBitStream`, `VAnyVal`, `g_active_vproc` + `VProcActiveGuard`, `VProc` (`suspend`/`resume`/`await_self_suspend`/`await_done`/`sv_process_handle`), `VDelaySched::resume_nba_events()`, `VEvent`, `vsim_wait_order`, `VSemaphore`, `VMailbox<T>`.
+  - `native/compiler/cpp_codegen.cpp`: `shortreal`, unpacked/range streaming, named events (`->`, `->>`, `@(ev)`, `wait_order`, `.triggered`), `std::process`/`std::semaphore`/`std::mailbox#(T)` codegen and coroutine scheduling (`VProcActiveGuard`, `resume_nba_events()`, direct `@(ev)` `await_trigger`, `emit_coro_dyn_poll`, self-`suspend`/`kill`), SVA `until`/`s_until`/`until_with`/`s_until_with` + `VpiAlwaysOp` + `vfe.assume.1`, `_VlSymsp`/`vlSymsp`, and multi-top traversal (`top_by_name_`).
+  - `native/compiler/cpp_codegen_4state.inc`: `_VlSymsp`/`vlSymsp` in `compat_members4`, `_vlSymsp_obj._ctx = _ctx` in `Vt4`, and multi-top walk in `Gen4::run4`.
+  - `tests/native/csharp_uhdm.cpp`: changed `TopModules.size() != 1` to `TopModules.empty()`.
+  - `tools/M10Qualification/velosim_backend.py`: forwarded `-y`, `+libext+`, `+incdir+`, `-I`, `+define+`, `-D`, `-U`, and extra `.v`/`.sv`/`.vh`/``.svh`` sources to `vfe-cs` while preserving honest `unsupported` rejections.
+
+### Next-Session Verification Plan
+
+1. **C# Frontend Unit, Fuzz, Coverage & Mutation Verification (`velosim-frontend`)**:
+   - Run `Vfe.Tests` (`Release`) and `Vfe.FuzzTests` (`VFE_FUZZ_ITER=256`):
+     ```bash
+     export PATH="/home/antigravity/.dotnet:$PATH"
+     dotnet test /home/antigravity/jeffadickson/velosim-frontend/csharp/tests/Vfe.Tests/Vfe.Tests.csproj -c Release
+     VFE_FUZZ_ITER=256 dotnet test /home/antigravity/jeffadickson/velosim-frontend/csharp/tests/Vfe.FuzzTests/Vfe.FuzzTests.csproj -c Release
+     ```
+   - Collect merged Coverlet `[Vfe]*` line/branch/method coverage and run isolated mutant kills covering the Wave 228 paths; add permanent failing-first regression tests for any newly discovered edge cases before fixing.
+2. **Native `build451` CTest, Host Contracts, Full Packed Suite & ASan/UBSan/LLVM-cov**:
+   - Run the non-paused fast CTest suite (`coro_runtime_tests`, `four_state_truth_table`, `vfe_cpp_tests`, etc.) and `host_contracts.py`:
+     ```bash
+     ctest --test-dir /home/antigravity/work/build451 -E '^compiler_csharp_packed$' --output-on-failure -j4
+     python3 -B /home/antigravity/jeffadickson/VeloSim/tools/M10Qualification/host_contracts.py
+     ```
+   - Run the full `compiler_csharp_packed` CTest suite (and update `/home/antigravity/work/asan451` + `/home/antigravity/work/run_asan451_cov.sh` from `pin504` to `pin505`, adding ASan/UBSan/LSan + `llvm-cov-19` probes for Wave 228 events, IPC classes, `shortreal`, `program`, SVA `until`/`assume`, unpacked streaming, `type()`, and multi-top):
+     ```bash
+     ctest --test-dir /home/antigravity/work/build451 -R '^compiler_csharp_packed$' --output-on-failure -V
+     cmake --build /home/antigravity/work/asan451 --target velosim_csharp_uhdm velosim_coro_runtime_tests velosim_four_state_tests -j4
+     ```
+3. **Focused Verilator v5.050 Driver Wave (`pin505` + `build451`) & `velosim_reach.py`**:
+   - Prepare a fresh `test_regress` workdir from `/home/antigravity/refs/verilator` (pinned `848d926ebd4addacacd294dc84e35d9d4ae8078c`) pointing `VELOSIM_CSHARP_CLI` at `/home/antigravity/work/pins/pin505/vfe-cs.dll` and `VELOSIM_CSHARP_READER` at `/home/antigravity/work/build451/bin/velosim_csharp_uhdm`.
+   - Run focused Wave 228 Verilator v5.050 drivers via `velosim_driver.py --velosim` covering: CLI `-y`/`+libext+`/`-I`/`-D`, `program`, the 7 parser fixes, named events/`wait_order`, `std::process`/`semaphore`/`mailbox`, `shortreal`, `type()`, SVA `until`/`assume`, unpacked streaming, `vlSymsp`, multi-top, plus re-checking Wave 227 `t_uniqueif_fail1..4` and the deferred `qkind` diagnostic fix. Verify stop-site reachability with `velosim_reach.py`.
+4. **Full 2,238-Driver Verilator v5.050 Inventory W (`cs2238w505`)**:
+   - Launch a full, clean 2,238-driver `velosim_driver.py --velosim` campaign (`300/300/900/120` s stage timeouts, `28800` s campaign timeout, zero retries) in a fresh directory (`cs2238w505`), summarize with `velosim_results.py`, reconcile against Inventory V (`cs2238v503`: `1,169` accepted, `1,118` simulated) using `velosim_compare.py`, verify every stop-site gain via `velosim_reach.py`, and archive `verification/m10/csharp-inventory-w.{json,tsv}` + `QUAL-391`.
+5. **Investigate Remaining Gaps, Commit & Push**:
+   - Classify remaining honest failures by semantic family, address any regressions or newly exposed bugs with permanent regression tests, re-verify clean reproduction, update StrictDoc (`VSIM-M10-QUAL-391+` / `VFE-M10-INTERVAL-229+`), and commit/push `codex/m10-completion`.
+
 ## QUAL-389 | Wave 227 checkpoint and Wave 228 full gap-closure queue
 
 Paired C# frontend `4b1ac4f1d414b503facebfecc513c0090a28fdc3` (`pin504`, `Vfe.Tests` 335/335, `Vfe.FuzzTests` 205/205 at `VFE_FUZZ_ITER=256`, merged Coverlet `61.27/49.98/72.39%`, 2/2 mutants killed) with native `build451` (`velosim_csharp_uhdm` `c6afcf72fd3a57c0c1ed645c73b54dd7c2550f45f84ebc6f795165e41b702699`, `velosim_verilated.hpp` `6cf423d530fc647aac90e361f8ae278523a04dd0d215815d50336e8a42cafba8`, `velosim_lv.hpp` `d5521615239e7207200ee5a0562cf25c12a3dede8fdb74bb1ec0bce3fd438efb`). Verified prior to the final `qkind` diagnostic adjustment in `cpp_codegen.cpp:8358`: `57/57` non-paused fast CTests (updating `tests/native/scope_constraints.cmake:367` from obsolete `x ** x` to `replication_four` + `sysfunc_four`), `host_contracts.py` `3/3` (`9.515 s`), focused `10/10` packed probes (`wave227_2state`, `wave227_4state`, `uniqueif_fail`, etc.), ASan/UBSan/LSan + `llvm-cov-19` (`cpp_codegen.cpp` 33.83%/18.31%, `cpp_codegen_4state.inc` 51.25%/43.20%, `velosim_lv.hpp` 95.82%/81.97%, `velosim_verilated.hpp` 14.00%/68.52%), and focused 18-driver `cs504w227` (`13/18` `driver-ok-other`: `t_assert_iff_clk`, `t_clocking_iff_class`, `t_iff`, `t_inside_impure_unsized`, `t_inside_wild`, `t_math_cond_huge`, `t_scheduling_7`, `t_stream`, `t_stream2`, `t_stream3`, `t_timing_at_class`, `t_uniqueif`, `t_uniqueif_else`; 1 honest `t_stream_bitqueue` elaboration error; 4 `t_uniqueif_fail1..4` mismatches where binaries aborted at `[10]` with `$stop` violation but `fails=test.vlt_all` is False under `--velosim`). Deferred per user instruction (`velosim_reach.py`, full 316-probe `compiler_csharp_packed`, and post-wave regression re-runs) until Wave 228 implements remaining frontend/native gaps (`program`, CLI `-I` source lookup, 7 parser fixes, named events/`->`/`->>`/`wait_order`, `std::process`/`semaphore`/`mailbox`, `shortreal`, `type()`, SVA extensions, virtual interfaces/ref ports, and 4-state/native codegen fixes). See `verification/m10/csharp-wave227.json`.
