@@ -5,19 +5,117 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+std::optional<int> parse_time_token(std::string_view token) {
+    int mag_exp = -1;
+    std::string_view unit;
+    if (token.starts_with("100")) { mag_exp = 2; unit = token.substr(3); }
+    else if (token.starts_with("10")) { mag_exp = 1; unit = token.substr(2); }
+    else if (token.starts_with("1")) { mag_exp = 0; unit = token.substr(1); }
+    else return std::nullopt;
+    int unit_exp = 0;
+    if (unit == "s") unit_exp = 0;
+    else if (unit == "ms") unit_exp = -3;
+    else if (unit == "us") unit_exp = -6;
+    else if (unit == "ns") unit_exp = -9;
+    else if (unit == "ps") unit_exp = -12;
+    else if (unit == "fs") unit_exp = -15;
+    else return std::nullopt;
+    return unit_exp + mag_exp;
+}
+
+bool parse_timescale_arg(std::string_view spec, int& unit_exp, int& prec_exp) {
+    const auto slash = spec.find('/');
+    if (slash == std::string_view::npos) return false;
+    auto u = parse_time_token(spec.substr(0, slash));
+    auto p = parse_time_token(spec.substr(slash + 1));
+    if (!u || !p || *p > *u) return false;
+    unit_exp = *u;
+    prec_exp = *p;
+    return true;
+}
+
+int usage() {
+    std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
+                 "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
+                 "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec]\n";
+    return 2;
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
     using namespace vfe::uhdm;
-    const bool split=argc==6 && std::string(argv[3])=="--no-inline" && argv[4][0];
-    const bool public_flat=argc==4 && std::string(argv[3])=="--public-flat-rw";
-    const bool four_state=argc==4 && std::string(argv[3])=="--four-state";
-    const bool startup=argc==6 && std::string(argv[3])=="--split-initial" && argv[4][0];
-    if (argc != 3 && !split && !public_flat && !four_state && !startup) {
-        std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h [--no-inline prefix existing-class-dir | --public-flat-rw | --four-state | --split-initial basename existing-dir]\n";
-        return 2;
+    if (argc < 3) return usage();
+    velosim::compiler::EmitOptions opts;
+    opts.class_name = "Vt";
+    opts.verilator_compat = true;
+    opts.require_executable_timing = true;
+    opts.threads = 1;
+    std::string split_dir;
+    std::string startup_dir;
+    bool seen_no_inline = false;
+    bool seen_split_initial = false;
+    bool seen_public_flat = false;
+    bool seen_four_state = false;
+    bool seen_trace = false;
+    bool seen_no_timing = false;
+    bool seen_timescale = false;
+    for (int i = 3; i < argc; ) {
+        const std::string_view arg = argv[i];
+        if (arg == "--no-inline") {
+            if (seen_no_inline || seen_split_initial || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
+            seen_no_inline = true;
+            opts.inline_processes = false;
+            opts.class_source_prefix = argv[i + 1];
+            split_dir = argv[i + 2];
+            if (!std::filesystem::is_directory(split_dir)) return usage();
+            i += 3;
+        } else if (arg == "--split-initial") {
+            if (seen_split_initial || seen_no_inline || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
+            seen_split_initial = true;
+            opts.initial_source_filename = argv[i + 1];
+            startup_dir = argv[i + 2];
+            if (!std::filesystem::is_directory(startup_dir)) return usage();
+            i += 3;
+        } else if (arg == "--public-flat-rw") {
+            if (seen_public_flat) return usage();
+            seen_public_flat = true;
+            opts.emit_vpi = true;
+            ++i;
+        } else if (arg == "--four-state") {
+            if (seen_four_state) return usage();
+            seen_four_state = true;
+            opts.four_state = true;
+            opts.enable_coroutines = false;
+            ++i;
+        } else if (arg == "--trace") {
+            if (seen_trace) return usage();
+            seen_trace = true;
+            opts.emit_trace = true;
+            ++i;
+        } else if (arg == "--no-timing") {
+            if (seen_no_timing) return usage();
+            seen_no_timing = true;
+            opts.allow_delays = false;
+            opts.require_executable_timing = false;
+            ++i;
+        } else if (arg == "--timescale") {
+            if (seen_timescale || i + 1 >= argc) return usage();
+            seen_timescale = true;
+            if (!parse_timescale_arg(argv[i + 1], opts.time_unit_exponent, opts.time_precision_exponent)) return usage();
+            i += 2;
+        } else {
+            return usage();
+        }
     }
     try {
-        auto db=UhdmDatabase::load(std::string(argv[1]));
+        auto db = UhdmDatabase::load(std::string(argv[1]));
         if (db.designs().size() != 1 || !db.elaboration_errors().empty() ||
             !db.designs().front()->get_field_bool("VpiElaborated") ||
             db.designs().front()->get_field_list("TopModules").empty()) {
@@ -27,51 +125,32 @@ int main(int argc, char** argv) {
         std::cerr << "classes=" << db.get_factory(UhdmObjectType::ClassDefn).size()
                   << " calls=" << db.get_factory(UhdmObjectType::MethodFuncCall).size()
                   << " tasks=" << db.get_factory(UhdmObjectType::MethodTaskCall).size() << '\n';
-        velosim::compiler::EmitOptions opts;
-        opts.class_name="Vt";
-        opts.verilator_compat=true;
-        opts.require_executable_timing=true;
-        opts.threads=1;
-        // Keep module data live and register its original SV names for
-        // flat VPI access. This is independent of process inlining.
-        opts.emit_vpi=public_flat;
-        opts.four_state=four_state;
-        opts.enable_coroutines=!four_state;
-        if (startup) {
-            if (!std::filesystem::is_directory(argv[5])) return 2;
-            opts.initial_source_filename=argv[4];
-        }
-        if (split) {
-            opts.inline_processes=false;
-            opts.class_source_prefix=argv[4];
-            if (!std::filesystem::is_directory(argv[5])) return 2;
-        }
-        auto model=velosim::compiler::emit_cpp26_model(db,opts);
-        for (const auto& e:model.errors) std::cerr<<e<<'\n';
+        auto model = velosim::compiler::emit_cpp26_model(db, opts);
+        for (const auto& e : model.errors) std::cerr << e << '\n';
         if (!model.ok()) return 4;
         // A previous model must never satisfy a new generation request.
-        if (startup && !model.initial_source.empty()) {
+        if (seen_split_initial && !model.initial_source.empty()) {
             if (std::filesystem::exists(argv[2])) return 5;
-            auto path=std::filesystem::path(argv[5])/opts.initial_source_filename;
-            std::ofstream part(path,std::ios::binary | std::ios::noreplace);
+            auto path = std::filesystem::path(startup_dir) / opts.initial_source_filename;
+            std::ofstream part(path, std::ios::binary | std::ios::noreplace);
             if (!part) {
-                std::cerr<<"VSIM_OUTPUT_REQUIRES_NEW_FILE "<<path<<'\n';
+                std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
                 return 5;
             }
-            part<<model.initial_source;
+            part << model.initial_source;
             part.close();
             if (!part) return 5;
         }
-        if (split) {
+        if (seen_no_inline) {
             if (std::filesystem::exists(argv[2])) return 5;
-            for (const auto& file:model.class_sources) {
-                auto path=std::filesystem::path(argv[5])/file.filename;
-                std::ofstream part(path,std::ios::binary | std::ios::noreplace);
+            for (const auto& file : model.class_sources) {
+                auto path = std::filesystem::path(split_dir) / file.filename;
+                std::ofstream part(path, std::ios::binary | std::ios::noreplace);
                 if (!part) {
-                    std::cerr<<"VSIM_OUTPUT_REQUIRES_NEW_FILE "<<path<<'\n';
+                    std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
                     return 5;
                 }
-                part<<file.source;
+                part << file.source;
                 part.close();
                 if (!part) return 5;
             }
@@ -81,11 +160,11 @@ int main(int argc, char** argv) {
             std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << argv[2] << '\n';
             return 5;
         }
-        out<<model.header_source;
+        out << model.header_source;
         out.close();
         return out ? 0 : 5;
     } catch (const std::exception& e) {
-        std::cerr<<e.what()<<'\n';
+        std::cerr << e.what() << '\n';
         return 6;
     }
 }

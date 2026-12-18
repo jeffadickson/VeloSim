@@ -297,6 +297,14 @@ public:
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
     bool assertOn() const { return assertions_; }
+    void assertKill() { assertions_ = false; ++assert_kill_seq_; }
+    uint64_t assertKillSeq() const { return assert_kill_seq_; }
+    void assertControl(int64_t type) {
+        // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff
+        if (type == 3 || type == 9) assertions_ = false;
+        else if (type == 4 || type == 8) assertions_ = true;
+        else if (type == 5) assertKill();
+    }
     int argc() const { return static_cast<int>(args_.size()); }
     char** argv() { return argv_.empty() ? nullptr : argv_.data(); }
 private:
@@ -307,6 +315,7 @@ private:
     bool error_ = false;
     bool halt_cast_ = false;
     bool assertions_ = true;
+    uint64_t assert_kill_seq_ = 0;
     int errors_ = 0;
     int unit_ = -9, prec_ = -12;
     int reset_mode_=0, reset_seed_=1;
@@ -325,6 +334,9 @@ struct Verilated {
     static void gotError(bool v) { defaultContextp()->gotError(v); }
     static bool assertOn() { return defaultContextp()->assertOn(); }
     static void assertOn(bool flag) { defaultContextp()->assertOn(flag); }
+    static void assertKill() { defaultContextp()->assertKill(); }
+    static uint64_t assertKillSeq() { return defaultContextp()->assertKillSeq(); }
+    static void assertControl(int64_t type) { defaultContextp()->assertControl(type); }
     static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
     static void randReset(int mode) { defaultContextp()->randReset(mode); }
     static int randReset() { return defaultContextp()->randReset(); }
@@ -1195,12 +1207,15 @@ inline std::string sv_timescale_str(int p) {
     return std::string(r == 0 ? "1" : r == 1 ? "100" : "10") + un[r == 0 ? g : std::min(g + 1, 5)];
 }
 inline bool& sv_assert_flag() { static bool b = true; return b; }
+inline uint64_t& sv_assert_kill_seq() { static uint64_t seq = 0; return seq; }
 inline bool sv_assert_on() { return sv_assert_flag(); }
 inline void sv_assert_set(bool on) { sv_assert_flag() = on; }
+inline void sv_assert_kill() { sv_assert_set(false); ++sv_assert_kill_seq(); }
 inline void sv_assert_control(int64_t type) {
     // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff (lock/unlock/pass/vacuous controls do not change failure reporting).
-    if (type == 3 || type == 5 || type == 9) sv_assert_set(false);
+    if (type == 3 || type == 9) sv_assert_set(false);
     else if (type == 4 || type == 8) sv_assert_set(true);
+    else if (type == 5) sv_assert_kill();
 }
 inline int64_t sv_system(const std::string& cmd) {
     std::fflush(nullptr);
@@ -1751,11 +1766,35 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
 inline uint64_t sv_sformatf_u64(std::initializer_list<FmtArg> list, uint64_t now = 0) {
     return sv_str_to_u64(sv_format_str(list, now));
 }
+inline uint64_t sv_wired_resolve_u64(bool is_and, std::initializer_list<uint64_t> drivers, uint32_t width) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t acc = is_and ? mask : 0ULL;
+    bool any = false;
+    for (uint64_t d : drivers) {
+        any = true;
+        acc = is_and ? (acc & d) : (acc | d);
+    }
+    return (any ? acc : 0ULL) & mask;
+}
+inline uint64_t sv_tri_pull_u64(uint32_t width, bool pull_high) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    return pull_high ? mask : 0ULL;
+}
+inline uint64_t sv_tri_resolve_u64(uint32_t width, bool pull_high, std::initializer_list<std::pair<uint64_t, uint64_t>> drivers) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t driven_mask = 0ULL, res = 0ULL;
+    for (auto [val, en] : drivers) {
+        driven_mask |= en;
+        res |= (val & en);
+    }
+    const uint64_t pull = pull_high ? mask : 0ULL;
+    return ((res & driven_mask) | (pull & ~driven_mask)) & mask;
+}
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {
-struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; };
-struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; };
+struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; int rep_kind = 0; };
+struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; bool nonconsec = false; };
 struct Seq {
     std::vector<Step> steps;
     // A normal linear sequence starts at zero. Composed sequences may
@@ -1772,20 +1811,82 @@ struct Prop {
     std::string name;
     std::vector<std::function<bool()>> leaf;
     std::function<bool()> disable;
-    bool has_ante = false, nonoverlap = false, neg = false;
+    std::function<bool()> accept_cond;
+    std::function<bool()> reject_cond;
+    std::function<bool()> enabled;
+    bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
+    uint64_t last_kill_seq = 0;
     Seq ante, cons;
     std::vector<Thread> ante_th;
+    std::vector<Group> ante_groups;
     std::vector<Group> groups, pending;
     uint64_t passes = 0, fails = 0;
+
+    void kill() {
+        ante_th.clear();
+        ante_groups.clear();
+        groups.clear();
+        pending.clear();
+    }
 
     // Advances the threads of `q` by one clock tick; returns the number of sequence matches completed at this tick.
     int advance(const Seq& q, std::vector<Thread>& th) {
         std::vector<Thread> out;
         std::vector<Thread> work = th;
+        auto push_uniq = [](std::vector<Thread>& vec, const Thread& x) {
+            for (const auto& y : vec)
+                if (y.s == x.s && y.d == x.d && y.rep == x.rep && y.fresh == x.fresh && y.nonconsec == x.nonconsec) return;
+            vec.push_back(x);
+        };
         int matches = 0;
         while (!work.empty()) {
             Thread t = work.back(); work.pop_back();
             const Step& st = q.steps[t.s];
+            const bool is_last = st.terminal || static_cast<size_t>(t.s) + 1 == q.steps.size();
+            if (st.rep_kind != 0) {
+                if (!t.nonconsec) {
+                    if (!t.fresh) ++t.d;
+                    if (t.d > st.dmax) continue;
+                    const bool evalNow = t.d >= st.dmin;
+                    t.fresh = false;
+                    if (!evalNow) { push_uniq(out, t); continue; }
+                    if (t.d < st.dmax) push_uniq(out, t);
+                } else {
+                    t.fresh = false;
+                }
+                const bool v = leaf[static_cast<size_t>(st.leaf)]();
+                if (v) {
+                    const int rep = t.rep + 1;
+                    if (rep <= st.rmax) {
+                        if (rep >= st.rmin) {
+                            if (is_last) ++matches;
+                            else {
+                                Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
+                                if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
+                                else { nt.fresh = false; push_uniq(out, nt); }
+                            }
+                        }
+                        if (rep < st.rmax || st.rep_kind == 2) {
+                            Thread rt; rt.s = t.s; rt.d = 0; rt.rep = rep; rt.fresh = false; rt.nonconsec = true;
+                            push_uniq(out, rt);
+                        }
+                    }
+                } else {
+                    if (st.rep_kind == 2 && t.rep >= st.rmin) {
+                        if (is_last) ++matches;
+                        else {
+                            Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
+                            if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
+                            else { nt.fresh = false; push_uniq(out, nt); }
+                        }
+                    }
+                    if (t.rep < st.rmax || (st.rep_kind == 2 && t.rep <= st.rmax)) {
+                        Thread rt; rt.s = t.s; rt.d = 0; rt.rep = t.rep; rt.fresh = false; rt.nonconsec = true;
+                        push_uniq(out, rt);
+                    }
+                }
+                continue;
+            }
             bool evalNow;
             if (t.rep > 0) evalNow = true;
             else {
@@ -1801,7 +1902,7 @@ struct Prop {
             if (!v) continue;
             const int rep = t.rep + 1;
             if (rep >= st.rmin) {
-                if (st.terminal || static_cast<size_t>(t.s) + 1 == q.steps.size()) ++matches;
+                if (is_last) ++matches;
                 else {
                     Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
                     if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
@@ -1816,15 +1917,47 @@ struct Prop {
     Group fresh_group() const { Group g; cons.begin(g.th); return g; }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
-        if (disable && disable()) { ante_th.clear(); groups.clear(); pending.clear(); return false; }
+        if (disable && disable()) { kill(); return false; }
         for (auto& g : pending) groups.push_back(std::move(g));
         pending.clear();
-        if (has_ante) {
-            ante.begin(ante_th);
-            const int m = advance(ante, ante_th);
-            for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
-        } else groups.push_back(fresh_group());
+        const bool start_new = !enabled || enabled();
         bool failed = false;
+        if (has_ante) {
+            if (followed_by) {
+                if (start_new) { Group ag; ante.begin(ag.th); ante_groups.push_back(std::move(ag)); }
+                std::vector<Group> keep_ag;
+                for (auto& ag : ante_groups) {
+                    const int m = advance(ante, ag.th);
+                    for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
+                    if (m == 0 && ag.th.empty()) {
+                        if (neg) ++passes; else { ++fails; failed = true; }
+                    } else if (!ag.th.empty()) {
+                        keep_ag.push_back(std::move(ag));
+                    }
+                }
+                ante_groups.swap(keep_ag);
+            } else {
+                if (start_new) ante.begin(ante_th);
+                if (!ante_th.empty()) {
+                    const int m = advance(ante, ante_th);
+                    for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
+                }
+            }
+        } else if (start_new) {
+            groups.push_back(fresh_group());
+        }
+        const bool ab_acc = accept_cond && accept_cond();
+        const bool ab_rej = !ab_acc && reject_cond && reject_cond();
+        if (ab_acc && (!groups.empty() || !pending.empty() || !ante_groups.empty())) {
+            if (neg) { ++fails; failed = true; } else ++passes;
+            kill();
+            return failed;
+        }
+        if (ab_rej && (!groups.empty() || !pending.empty() || !ante_groups.empty())) {
+            if (neg) ++passes; else { ++fails; failed = true; }
+            kill();
+            return failed;
+        }
         std::vector<Group> keep;
         for (auto& g : groups) {
             const int m = advance(cons, g.th);

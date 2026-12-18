@@ -126,18 +126,79 @@ def install(namespace):
                 if options.count("--binary") + len(binary_flags) > 1:
                     self.unsupported("duplicate binary schedule")
                 options.extend(binary_flags)
-            # ASCRANGE is a Verilator lint category. C# has no such switch.
-            # Accept only the exact self-driven contract. Preserve diagnostics,
-            # including invalid dimensions, and record the request on the event.
+            # Parse supported standalone options cleanly (including multi-token
+            # --top-module, --timescale, --x-assign 0) without losing exact
+            # token rejection records for unimplemented Verilator switches.
             range_preference = (csharp and len(options) == 2 and "--binary" in options
                                 and "-Wno-ASCRANGE" in options)
             if range_preference:
                 options.remove("-Wno-ASCRANGE")
-            # --binary without a harness requests a model-driven clock.
-            # Never substitute this path for external mains, PLI or tracing.
-            model_main = "--binary" in options and all(
-                option in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline")
-                for option in options)
+            has_exe = False
+            has_main = False
+            has_trace = False
+            no_timing_opt = False
+            top_module = None
+            rejected_opts = []
+            simple_supported = {
+                "--binary", "--cc", "--timing", "--no-timing", "--assert",
+                "-fno-inline", "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
+                "--public-flat-rw", "-Wno-CONSTRAINTIGN",
+            }
+            trace_opts = {"--trace", "-trace", "--trace-vcd", "-trace-vcd"}
+            model_main_ok = True
+            oi = 0
+            while oi < len(options):
+                opt = options[oi]
+                oi += 1
+                base_opt, eq, eq_val = opt.partition("=")
+                if opt in simple_supported:
+                    if opt == "--no-timing":
+                        no_timing_opt = True
+                    if opt not in ("--binary", "--timing", "--assert", "-fno-inline", "--fno-inline", "--cc", "--no-timing"):
+                        model_main_ok = False
+                elif opt in trace_opts:
+                    has_trace = True
+                elif opt == "--exe":
+                    has_exe = True
+                elif opt == "--main":
+                    has_main = True
+                elif base_opt in ("--timescale", "-timescale"):
+                    model_main_ok = False
+                    if not eq:
+                        if oi >= len(options):
+                            rejected_opts.append(opt)
+                        else:
+                            oi += 1
+                elif base_opt in ("--top-module", "--top"):
+                    model_main_ok = False
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq:
+                        if oi < len(options):
+                            oi += 1
+                    if not val or val.startswith("-") or top_module is not None:
+                        rejected_opts.append(opt)
+                    else:
+                        top_module = val
+                elif base_opt in ("--x-assign", "-x-assign"):
+                    model_main_ok = False
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if val != "0":
+                        rejected_opts.append(opt)
+                else:
+                    rejected_opts.append(opt)
+                    model_main_ok = False
+            if has_exe and not has_main:
+                rejected_opts.append("--exe")
+                model_main_ok = False
+            if has_main and not has_exe:
+                rejected_opts.append("--main")
+                model_main_ok = False
+            exe_main = has_exe and has_main
+            # --binary or --exe --main without a harness requests a model-driven clock.
+            # Never substitute this path for external mains, PLI, or unsupported flags.
+            model_main = (("--binary" in options) or exe_main) and model_main_ok and not rejected_opts
             # The pinned lint entry point intentionally has no harness.
             # Recognize its complete positive contract. A custom compile
             # without a main must never be mistaken for a lint request.
@@ -174,21 +235,55 @@ def install(namespace):
             # switch or the top filename as a missing library operand.
             flags = [arg for group in p["v_flags"] + p["v_flags2"] + p["v_other_filenames"]
                      for arg in shlex.split(group)]
+            flag_exe = False
+            flag_main = False
             remaining = iter(flags)
             for arg in remaining:
+                base_arg, eq, eq_val = arg.partition("=")
                 if arg in ("-f", "-v", "-y"):
                     operand = next(remaining, "")
                     if not operand or operand.startswith(("-", "+")) or (
                             arg == "-f" and operand != "input.vc"):
                         self.unsupported("compile argument " + arg + " " + operand)
+                elif arg.startswith("-v") and len(arg) > 2:
+                    continue
                 elif csharp and arg == "--binary" and "--binary" in options:
                     continue
-                elif arg in ("-fno-inline", "--fno-inline"):
+                elif arg in ("-fno-inline", "--fno-inline", "--cc", "--timing", "--no-timing", *trace_opts):
+                    if arg in trace_opts:
+                        has_trace = True
+                    if arg == "--no-timing":
+                        no_timing_opt = True
+                    continue
+                elif arg == "--exe":
+                    flag_exe = True
+                    continue
+                elif arg == "--main":
+                    flag_main = True
+                    continue
+                elif base_arg in ("--timescale", "-timescale"):
+                    if not eq:
+                        operand = next(remaining, "")
+                        if not operand or operand.startswith("-"):
+                            self.unsupported("compile argument " + arg + " " + operand)
+                    continue
+                elif base_arg in ("--top-module", "--top"):
+                    val = eq_val if eq else next(remaining, "")
+                    if not val or val.startswith("-") or (top_module is not None and top_module != val):
+                        self.unsupported("compile argument " + arg + " " + val)
+                    top_module = val
+                    continue
+                elif base_arg in ("--x-assign", "-x-assign"):
+                    val = eq_val if eq else next(remaining, "")
+                    if val != "0":
+                        self.unsupported("compile argument " + arg + " " + val)
                     continue
                 elif csharp and arg in ("-fno-inline-funcs", "--fno-inline-funcs"):
                     continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y")) and not arg.endswith((".v", ".sv", ".vh", ".svh")):
                     self.unsupported("compile argument " + arg)
+            if flag_exe != flag_main:
+                self.unsupported("unpaired --exe/--main")
             # A generated binary owns its deadlines. Unlike the Python
             # wrapper it never toggles an input just because it is named clk.
             if any(opt in ("-fno-inline", "--fno-inline") for opt in options):
@@ -198,27 +293,31 @@ def install(namespace):
             if "--sc" in options or "-sc" in options:
                 self.unsupported("SystemC host required")
             timescale = None
-            for index, option in enumerate(options):
+            all_ts = options + flags
+            for index, option in enumerate(all_ts):
                 if option.partition("=")[0] in ("--timescale-override", "-timescale-override"):
                     self.unsupported("timescale override")
                 if option.partition("=")[0] not in ("--timescale", "-timescale"):
                     continue
-                if timescale is not None:
-                    self.unsupported("duplicate timescale")
                 _, equals, value = option.partition("=")
                 if not equals:
-                    value = options[index + 1] if index + 1 < len(options) else ""
+                    value = all_ts[index + 1] if index + 1 < len(all_ts) else ""
                 if not value or value.startswith("-"):
                     self.unsupported("missing timescale")
+                if timescale is not None and timescale != value:
+                    self.unsupported("duplicate timescale")
                 # Leave unit and precision validation to the compiler CLI.
                 timescale = value
+            if timescale is not None and not csharp:
                 flags.extend(["--timescale", timescale])
-            self_driven = "--binary" in options
+            self_driven = ("--binary" in options) or exe_main or (flag_exe and flag_main)
             if self_driven and timed:
                 self.unsupported("conflicting binary and wrapper schedules")
             # A wrapper-driven model can suspend on input edges too.
-            if "--no-timing" in options:
-                flags.append("--no-timing")
+            if "--no-timing" in options or no_timing_opt:
+                if "--no-timing" not in flags:
+                    flags.append("--no-timing")
+                no_timing_opt = True
             elif self_driven or timed or "--timing" in options:
                 flags.append("--timing")
             if not any("TEST_DUMPFILE=" in arg for arg in flags):
@@ -228,16 +327,9 @@ def install(namespace):
             # CONSTRAINTIGN is Verilator-specific. Keep every unsupported
             # predicate fatal in C# and record this policy on the event.
             if csharp and not limit_check:
-                # Keep the exact token order, duplicates and operands on the
-                # local rejection record. Protected key pairs were removed
-                # above. Do not copy the raw driver kwargs or environment.
-                supported = ("--binary", "--timing", "--assert", "-fno-inline",
-                             "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
-                             "--public-flat-rw", "-Wno-CONSTRAINTIGN")
-                rejected = [option for option in options if option not in supported]
-                if rejected:
+                if rejected_opts:
                     self.standalone_rejection = dict(reason="unsupported-options",
-                                                     options=options, unsupported=rejected,
+                                                     options=options, unsupported=rejected_opts,
                                                      flags=flags, expect_filename=p.get("expect_filename"))
                     self.unsupported("C# standalone driver contract")
                     return
@@ -257,8 +349,8 @@ def install(namespace):
             runtime = []
             if "VELOSIM_CSHARP_CLI" in os.environ:
                 # Forward pinned driver flags (-y, +libext+, +incdir+, -I,
-                # +define+, -D, -U, and extra source files) to vfe-cs while
-                # keeping honest unsupported rejection for unknown flags.
+                # +define+, -D, -U, -v, --top-module, and extra source files)
+                # to vfe-cs while keeping honest unsupported rejection for unknown flags.
                 dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
                 def managed(path):
                     path = str(Path(path).resolve())
@@ -284,19 +376,40 @@ def install(namespace):
                 graph = out / "source.uhdm"
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t")]
+                if top_module is not None:
+                    args.extend(["--top-module", top_module])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 rest = flags[2:]
                 idx = 0
                 while idx < len(rest):
                     flag = rest[idx]
                     idx += 1
-                    if flag in ("-fno-inline", "--fno-inline", *function_flags):
+                    base_flag, feq, fval = flag.partition("=")
+                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", *trace_opts):
                         continue  # Handled at process emission and native compilation below.
-                    if flag == "--binary" and self_driven:
-                        continue  # Implemented by VS_SELF_DRIVEN in the host.
-                    if flag == "--timing":
-                        continue  # The packed reader enables executable delays.
-                    if flag == "-y":
+                    if flag in ("--binary", "--timing", "--no-timing"):
+                        continue  # Implemented by reader/host timing flags below.
+                    if base_flag in ("--timescale", "-timescale"):
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        continue
+                    if base_flag in ("--top-module", "--top"):
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        continue
+                    if base_flag in ("--x-assign", "-x-assign"):
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        continue
+                    if flag == "-v":
+                        if idx >= len(rest):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["-v", managed(rest[idx])])
+                        idx += 1
+                    elif flag.startswith("-v") and len(flag) > 2:
+                        args.extend(["-v", managed(flag[2:])])
+                    elif flag == "-y":
                         if idx >= len(rest):
                             self.unsupported("C# standalone option " + flag)
                             return
@@ -392,6 +505,13 @@ def install(namespace):
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
                 if public_flat:
                     generate.append("--public-flat-rw")
+                if has_trace:
+                    generate.append("--trace")
+                    runtime.extend(["-DVS_TRACE=1", "-DVS_TRACE_FILE=" + json.dumps(str(self.trace_filename))])
+                if no_timing_opt:
+                    generate.append("--no-timing")
+                if timescale is not None:
+                    generate.extend(["--timescale", timescale])
                 if keep_calls and not no_inline:
                     runtime.append("-fno-inline")
                 if no_inline:
@@ -431,7 +551,7 @@ def install(namespace):
             self.step("native", 900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
                       "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime,
-                      f"-DVS_TIMING_LOOP={int(timed or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
+                      f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
                       f"-DVS_MULT={scale}ULL", "upstream_host.cpp",
                       "-o", binary], str(out / "native.log"))

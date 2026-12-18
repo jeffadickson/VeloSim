@@ -43,22 +43,49 @@ public:
         walk_scope(top, nullptr);
         for (size_t ti = 1; ti < tops.size(); ++ti)
             if (tops[ti]) walk_scope(tops[ti], nullptr, true);
+        std::unordered_set<Sig*> seen_top_ports;
+        std::unordered_set<std::string> used_port_cpp;
+        auto reg_top_port4 = [&](Sig* s, const std::string& pnm, int64_t pd) {
+            if (!s || !seen_top_ports.insert(s).second) return;
+            std::string cname = sanitize(pnm);
+            if (!used_port_cpp.insert(cname).second) cname += "_" + std::to_string(s->id);
+            s->cpp = std::move(cname);
+            s->shadow = "n_" + s->cpp;
+            s->sv_name = pnm;
+            s->scope_idx = 0;
+            s->dir = pd == V::VpiInput ? 1 : pd == V::VpiOutput ? 2 : 3;
+            s->top_port = true;
+            top_ports_.push_back(s);
+            res_.stats.ports++;
+        };
         for (Node* port : lst(top, "Ports")) {
             Node* low = ref1(port, "Low_conn");
             Ref r = low ? resolve_actual(low, port->name(), top) : lookup_name(port->name(), top);
-            if (!r.sig) {
-                err("top-level port '" + port->name() + "' has no resolvable signal (unpacked/aggregate ports are not supported)");
+            const int64_t pd = port->get_field_int("VpiDirection");
+            if (r.sig) {
+                reg_top_port4(r.sig, port->name(), pd);
                 continue;
             }
-            r.sig->cpp = sanitize(port->name());
-            r.sig->shadow = "n_" + r.sig->cpp;
-            r.sig->sv_name = port->name();
-            r.sig->scope_idx = 0;
-            const int64_t pd = port->get_field_int("VpiDirection");
-            r.sig->dir = pd == V::VpiInput ? 1 : pd == V::VpiOutput ? 2 : 3;
-            r.sig->top_port = true;
-            top_ports_.push_back(r.sig);
-            res_.stats.ports++;
+            if (r.arr) {
+                res_.stats.ports++;
+                continue;
+            }
+            const std::string pfx = port->name() + ".";
+            bool any_flat = false;
+            if (auto sit = scope_names_.find(top); sit != scope_names_.end()) {
+                std::vector<std::pair<std::string, Sig*>> members;
+                for (const auto& [k, rf] : sit->second)
+                    if (k.rfind(pfx, 0) == 0 && rf.sig) members.emplace_back(k, rf.sig);
+                std::sort(members.begin(), members.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (const auto& [k, ms] : members) {
+                    any_flat = true;
+                    reg_top_port4(ms, k, pd);
+                }
+                for (const auto& [k, rf] : sit->second)
+                    if (k.rfind(pfx, 0) == 0 && rf.arr) { any_flat = true; break; }
+            }
+            if (!any_flat)
+                err("top-level port '" + port->name() + "' has no resolvable signal (unpacked/aggregate ports are not supported)");
         }
         for (auto& s : sigs_)
             if (!s->local) {

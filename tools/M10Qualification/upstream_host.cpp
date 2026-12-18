@@ -14,10 +14,38 @@
 #define VS_SELF_DRIVEN 0
 #endif
 
+#ifndef VS_TRACE
+#define VS_TRACE 0
+#endif
+
+#ifndef VS_TRACE_FILE
+#define VS_TRACE_FILE "dump.vcd"
+#endif
+
 template<class Model>
 int exercise(Model& model, VerilatedContext& context) {
     if constexpr (requires { model.clk; }) model.clk = false;
     if constexpr (requires { model.fastclk; }) model.fastclk = false;
+    [[maybe_unused]] bool trace_open = false;
+    [[maybe_unused]] VerilatedVcdC tfp;
+    if constexpr (VS_TRACE && requires { model.trace(&tfp, 99); }) {
+        model.trace(&tfp, 99);
+        tfp.open(VS_TRACE_FILE);
+        trace_open = tfp.isOpen();
+    }
+    auto trace_dump = [&]() {
+        if constexpr (VS_TRACE) {
+            if (trace_open) tfp.dump(context.time());
+        }
+    };
+    auto trace_close = [&]() {
+        if constexpr (VS_TRACE) {
+            if (trace_open) {
+                tfp.close();
+                trace_open = false;
+            }
+        }
+    };
     constexpr auto limit = VS_SIM_TIME * VS_MULT;
     if constexpr (VS_TIMING_LOOP) {
         // v5.050 _make_main bounds clocked runs only. Unclocked runs
@@ -26,11 +54,13 @@ int exercise(Model& model, VerilatedContext& context) {
             if constexpr (!VS_SELF_DRIVEN && requires { model.clk; })
                 if (context.time() >= limit) break;
             model.eval();
+            trace_dump();
             if (context.gotFinish()) break;
             const bool pending = model.eventsPending();
             auto next = pending ? model.nextTimeSlot() : ~0ULL;
             if (pending && next <= context.time()) {
                 std::fputs("NONADVANCING_DEADLINE\n", stderr);
+                trace_close();
                 return 4;
             }
             if constexpr (!VS_SELF_DRIVEN && requires { model.clk; }) {
@@ -47,6 +77,7 @@ int exercise(Model& model, VerilatedContext& context) {
         }
     } else {
         model.eval();
+        trace_dump();
         context.timeInc(10 * VS_MULT);
     }
     while (!VS_TIMING_LOOP && !context.gotFinish() && context.time() < limit) {
@@ -62,15 +93,21 @@ int exercise(Model& model, VerilatedContext& context) {
                     edge = true;
                 }
             }
-            if (edge) model.eval();
+            if (edge) {
+                model.eval();
+                trace_dump();
+            }
             context.timeInc(VS_MULT);
         }
     }
-    if (!context.gotFinish()) {
+    if (!context.gotFinish() && !(VS_SELF_DRIVEN && VS_TIMING_LOOP && !model.eventsPending())) {
         std::fputs("NO_FINISH\n", stderr);
+        trace_close();
         return 3;
     }
     model.final();
+    trace_dump();
+    trace_close();
     if constexpr (requires { model._startup_peer_pending; }) {
         if (!model._aborted && model._startup_peer_pending) {
             std::fputs("VSIM_ORACLE: finish preempted a ready startup process\n", stderr);

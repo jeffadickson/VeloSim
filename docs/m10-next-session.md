@@ -1,5 +1,64 @@
 # Continue M10
 
+## QUAL-391 | Wave 229 full implementation (build/syntax verified, ALL tests deferred)
+
+Paired C# frontend `c647185b29bf6dd584f7959b04905a714ceb8f17` (`VFE-M10-INTERVAL-229`, `pin506` at `/home/antigravity/work/pins/pin506`: `Vfe.dll` SHA-256 `4f27f5f7b21fc196563c009d98d018720b2fcbaf91098f38cd227a6db5b7bda7`, `vfe-cs.dll` SHA-256 `5d85875e02ac1d3949f2c727721fc5115c1dca8c2445e399783e6653d2c3ce54`, `RailwayForge.dll` SHA-256 `3a5e6d71d41915188c5ef47af6250fd30ce58692d38414f8ff67f538f6eff1b`, Release build `0 Warning(s), 0 Error(s)`, [issue #58 comment 7831451095](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7831451095)) with native `/home/antigravity/work/build451` (`velosim_csharp_uhdm` SHA-256 `3d70419bd46f916c597ef7c53d5a1127b6604de076ad5f1d1948952742ac4494`, `velosim_cc` SHA-256 `4c36329bd78a237a8ee010426fa1f8fa688cc91279ecc30aeabf3a67e86bfbb5`, `velosim_verilated.hpp` SHA-256 `ec2b90aa453ef52b448eb559c6dca0a0a35cc7ed3368e336bc425007a08be35b`, `velosim_lv.hpp` SHA-256 `d5521615239e7207200ee5a0562cf25c12a3dede8fdb74bb1ec0bce3fd438efb`).
+
+**Verification Run This Session (Build & Syntax ONLY — NO TESTS RUN per user instruction)**:
+- `/home/antigravity/.dotnet/dotnet publish` -> `pin506` (`0 Warning(s), 0 Error(s)`), plus `dotnet build -c Release --no-restore` of `Vfe.Tests` and `Vfe.FuzzTests` (`0 Warning(s), 0 Error(s)`).
+- `python3 -m py_compile tools/M10Qualification/velosim_backend.py` (exit `0`).
+- `clang++-19 -std=c++20 -Wall -Wextra -fsyntax-only` on `native/compiler/velosim_verilated.hpp` and `tools/M10Qualification/upstream_host.cpp` (both default and `-DVS_TIMING_LOOP=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL -DVS_SELF_DRIVEN=1 -DVS_TRACE=1 -DVS_TRACE_FILE='"test.vcd"'` with temporary `Vt.h`, exit `0`).
+- `cmake --build /home/antigravity/work/build451 -j$(nproc)` (`[15/15]`, exit `0`, zero warnings/errors).
+- `strictdoc export` on both `velosim-frontend/M10-requirements.sdoc` and `VeloSim/docs/m10-requirements.sdoc` (exit `0`).
+
+### Implemented Wave 229 Changes
+
+- **Frontend (`velosim-frontend`, `c647185b29bf6dd584f7959b04905a714ceb8f17`)**:
+  - `Vfe.Cli/Program.cs` & `UhdmElaborator.cs`: `-v <file>`/`-v<file>` library source files (`ElaborationOptions.LibraryFiles`, `LoadLibraryFiles`, auto-tagged in `cellDefineModules`), `--top`/`--top-module`/`--top-module=`, and hierarchical lookup through `ModuleInst` and `InterfaceInst`.
+  - `Parsing/LexerFacts.cs` & `UhdmElaborator.Expressions.cs`: `"VAMS-2.3"` -> `KeywordVersion.V1800_2017` and VAMS real math function mapping (`sin`/`cos`/`tan`/`asin`/`acos`/`atan`/`atan2`/`sinh`/`cosh`/`tanh`/`asinh`/`acosh`/`atanh`/`exp`/`ln`/`log`/`pow`/`sqrt`/`ceil`/`floor`/`hypot`).
+  - `UhdmElaborator.Modules.cs`: multi-pass `PendingDefParam`/`RegisterDefParams`/`DefParam` resolution (including generate scopes), `ClockingBlock`/`ClockingIoDecl` lowering, non-ANSI net/var port merging, and unrestricted `InterfaceBinding` retention.
+  - `UhdmElaborator.{InterfaceCalls,Classes,Types,ConstEval,Expressions}.cs`: modport `import`/`export` subroutine lists (`ModportSubroutinePortSyntax`), `rootIf.mp.method()` calls, general class property/prototype/typedef/covergroup handling, explicit `Expr` defaults on builtin formals, `vfe.vif_modport.1` on 64-bit `InterfaceTypespec`, `wreal` -> `RealTypespec`/`RealVar`, `ResolveTypenameString` (`vfe.typename.1`), `UnsizedVectorLiteralWidth`, clocking I/O & class field `HierPath` typespecs, and `AllowNonLocalScalars` in `ConstEval`.
+  - `UhdmElaborator.{Statements,Sva}.cs`: `vfe.cycle_delay.1` on `##N`, `currentProcClock`/default clocking inheritance onto unclocked SVA assertions, and `CaseProperty`/`CasePropertyItem` lowering.
+- **Native Runtime & Compiler (`VeloSim`)**:
+  - `native/compiler/velosim_verilated.hpp`: `assertKill`, `assertKillSeq`, `assertControl`; `vsim_rt::{sv_wired_resolve_u64,sv_tri_pull_u64,sv_tri_resolve_u64}`; and `vsim_rt::sva::{Step::rep_kind, Prop::followed_by/sync_abort/accept_cond/reject_cond/enabled/last_kill_seq/kill()/advance()/tick()}`.
+  - `native/compiler/cpp_codegen.cpp`: virtual interfaces (`vkind == 6` fields/locals/ports/returns/out-inout params/equality/copy, `_VIfc_<def>` + `_init_vifs()`, `resolve_vif_member`/`resolve_vif_method(..., emit)`/`gen_vif_method_call`, `bind_interface_inputs` runtime fallback), clocking blocks (`ClockingInfo`/`resolve_clocking_event`/`vfe.cycle_delay.1`/`@*`), SVA extensions (`PropertyInst`/`CaseProperty`/`if`/`if_else`/abort/bounded-`always`/`#-#`/`#=#`/`[->N]`/`[=N]`/`$assertkill`/`$assertcontrol`), `wor`/`triOr`/`wand`/`triAnd`/`tri0`/`tri1` net resolution (`driven_cont_sigs_`), unpacked array slices (`unpacked_arr_slice`, `emit_unpacked_slice_bounds`) and top-level unpacked/flattened ports, `force_exprs_`, `IK::Seq` `$past`/`$rose`/`$fell`/`$stable`/`$changed` (`seq_hists`), `vfe.typename.1`, detached sync->coro task spawn, `EventStmt` `rd_raw` fix, and `vsim_pow` narrow bitmask fix.
+  - `native/compiler/cpp_codegen_4state.inc`: unpacked array and flattened aggregate/interface member top-level ports in `Gen4::run4()` with collision-free C++ names.
+  - `tests/native/csharp_uhdm.cpp`: flexible CLI options (`--no-inline`, `--split-initial`, `--public-flat-rw`, `--four-state`, `--trace`, `--no-timing`, `--timescale <spec>`).
+  - `tools/M10Qualification/{upstream_host.cpp,velosim_backend.py}`: `VerilatedVcdC` VCD trace (`VS_TRACE`/`VS_TRACE_FILE`), self-driven quiescence finish exemption, and CLI support/forwarding for `--cc`, paired `--exe`+`--main`, `--trace*`, `--no-timing`, `--top-module`/`--top`, `--timescale`, `--x-assign 0`, and `-v` while preserving honest rejections of unimplemented flags.
+
+### Next-Session Verification Plan (Run ALL Tests + Inventory W)
+
+1. **C# Frontend Unit, Fuzz, Coverlet Coverage & Mutation Checks (`velosim-frontend`, `pin506`)**:
+   ```bash
+   export PATH="/home/antigravity/.dotnet:$PATH"
+   dotnet test /home/antigravity/jeffadickson/velosim-frontend/csharp/tests/Vfe.Tests/Vfe.Tests.csproj -c Release --no-build
+   VFE_FUZZ_ITER=256 dotnet test /home/antigravity/jeffadickson/velosim-frontend/csharp/tests/Vfe.FuzzTests/Vfe.FuzzTests.csproj -c Release --no-build
+   # Plus Coverlet line/branch/method collection ([Vfe]*) and isolated mutant kills covering Wave 228 & Wave 229 paths.
+   ```
+2. **Native `build451` Fast CTests, Host Contracts, Full `compiler_csharp_packed`, & ASan/UBSan/LSan**:
+   ```bash
+   ctest --test-dir /home/antigravity/work/build451 -E '^compiler_csharp_packed$' --output-on-failure -j4
+   python3 -B /home/antigravity/jeffadickson/VeloSim/tools/M10Qualification/host_contracts.py
+   ctest --test-dir /home/antigravity/work/build451 -R '^compiler_csharp_packed$' --output-on-failure -V
+   # Rebuild /home/antigravity/work/asan451 and run ASan/UBSan/LSan + llvm-cov-19 probes (including Wave 228 & Wave 229 probes and negative 4-state/flag checks):
+   cmake --build /home/antigravity/work/asan451 --target velosim_csharp_uhdm velosim_coro_runtime_tests velosim_four_state_tests -j4
+   ```
+3. **Focused Verilator v5.050 Driver Waves (`pin506` + `build451`) & `velosim_reach.py`**:
+   ```bash
+   # Point VELOSIM_CSHARP_CLI=/home/antigravity/work/pins/pin506/vfe-cs.dll
+   # Point VELOSIM_CSHARP_READER=/home/antigravity/work/build451/bin/velosim_csharp_uhdm
+   # Re-check Wave 227 (t_uniqueif_fail1..4 + qkind), Wave 228 (events, IPC, shortreal, program, SVA until/assume, streaming, type(), vlSymsp, multi-top, -y/+libext+/-I/-D), and Wave 229 (virtual interfaces/modports, clocking/##N, SVA case_property/abort/followed_by/goto/$assertkill, wor/wand/tri0/tri1, defparam, -v/--top/--trace/--timescale/--x-assign 0, $typename, force exprs, IK::Seq $past).
+   ```
+4. **Full 2,238-Driver Verilator v5.050 Inventory W (`cs2238w506`)**:
+   ```bash
+   # Fresh test_regress workdir from /home/antigravity/refs/verilator (848d926ebd4addacacd294dc84e35d9d4ae8078c)
+   # Run full 2,238-driver velosim_driver.py --velosim (300/300/900/120 s per-stage, 28800 s campaign, zero retries)
+   # Summarize with tools/M10Qualification/velosim_results.py, reconcile vs Inventory V (cs2238v503: 1,169 accepted, 1,118 simulated) with velosim_compare.py,
+   # Verify stop-site reachability of every newly recovered simulation via velosim_reach.py, and archive verification/m10/csharp-inventory-w.{json,tsv}.
+   ```
+5. **Remaining Semantic Closure**:
+   - Inspect any regressions or remaining failure clusters from Inventory W, add permanent failing-first regression tests before fixing, update StrictDoc (`VFE-M10-INTERVAL-230+` / `VSIM-M10-QUAL-392+`) and GitHub issue `#58`, and reproduce a clean second pass.
+
 ## QUAL-390 | Wave 228 full gap-closure implementation (build verified, tests deferred)
 
 Paired C# frontend `ca2629cd5e04637d5a7dd60a0b6cec9f89cd7b25` (`VFE-M10-INTERVAL-228`, `pin505`: `Vfe.dll` SHA-256 `24ee8e26874c398a498beeaf5305be42fbaadc50151799a7937611584cdfc10c`, `vfe-cs.dll` SHA-256 `c8b8e51600f3ca43a6354b659141644b3a607a2b8a967337c3d8966262eb889e`, `RailwayForge.dll` SHA-256 `3a5e6d71d41915188c5ef47af6250fd30ce58692d38414f8ff67f538f6eff1b`, Release build `0 Warning(s), 0 Error(s)`, [issue #58 comment 7829609817](https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7829609817)) with native `/home/antigravity/work/build451` (`velosim_csharp_uhdm` SHA-256 `d3fc8700ae880ffdb125aa1011ba5c92c30a136bd3450f1e069c151082f4983b`, `velosim_cc` SHA-256 `c9f6e7b0b6f6056b6f11671193e329ce280f7df10c958d7dcc4fa58ffdf31936`, `velosim_verilated.hpp` SHA-256 `c1558c214e169c54cfb5480594847f953a60cc8dea400c9387dc06b9adfd052c`, `velosim_lv.hpp` SHA-256 `d5521615239e7207200ee5a0562cf25c12a3dede8fdb74bb1ec0bce3fd438efb`). Verified compilation and syntax only (`python3 -m py_compile tools/M10Qualification/velosim_backend.py`, `clang++-19 -std=c++20 -fsyntax-only native/compiler/velosim_verilated.hpp`, and full `cmake --build /home/antigravity/work/build451` compiling all 60 CTest targets with 0 warnings/errors). GitHub Actions CI is disabled (`enabled:false`, workflows `disabled_manually`) on `jeffadickson/VeloSim` and absent on `jeffadickson/velosim-frontend`. All runtime tests were explicitly deferred per user instruction.
