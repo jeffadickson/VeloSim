@@ -330,6 +330,78 @@ void test_immediate_kill_unwind_and_scope_wrapper() {
     }
 }
 
+VCoro dyn_wait_task(RuntimeHarness& h, std::shared_ptr<VProc> p, std::function<bool()> poll,
+                    std::vector<std::string>& log, const char* tag) {
+    VProcFinishGuard fg{p};
+    log.push_back(std::string(tag) + "_start");
+    co_await h.sched.await_dyn_trigger(p, std::move(poll));
+    if (p->state == VProc::KILLED) {
+        log.push_back(std::string(tag) + "_killed");
+        co_return;
+    }
+    log.push_back(std::string(tag) + "_resumed");
+}
+
+void test_dyn_trigger_poll_kill_and_clear() {
+    {
+        RuntimeHarness h;
+        std::vector<std::string> log;
+        bool fire = false;
+        int polls = 0;
+        auto p = VProc::spawn(nullptr, &h.sched);
+        (void)dyn_wait_task(h, p, [&]() { ++polls; return fire; }, log, "d1");
+        assert(p->state == VProc::WAITING);
+        assert(h.sched.dyn_trigs.size() == 1);
+        assert(h.sched.dyn_ready.empty());
+
+        h.sched.check_dyn_triggers();
+        assert(polls == 1);
+        assert(h.sched.dyn_trigs.size() == 1);
+        assert(h.sched.dyn_ready.empty());
+        assert(!h.sched.resume_dyn_triggers());
+        assert(log == std::vector<std::string>({"d1_start"}));
+
+        fire = true;
+        h.sched.check_dyn_triggers();
+        assert(polls == 2);
+        assert(h.sched.dyn_trigs.empty());
+        assert(h.sched.dyn_ready.size() == 1);
+        assert(h.sched.resume_dyn_triggers());
+        assert(log == std::vector<std::string>({"d1_start", "d1_resumed"}));
+        assert(p->state == VProc::FINISHED);
+        h.sched.clear();
+    }
+    {
+        RuntimeHarness h;
+        std::vector<std::string> log;
+        int polls = 0;
+        auto root = VProc::spawn(nullptr, &h.sched);
+        auto child = VProc::spawn(root, &h.sched);
+        (void)dyn_wait_task(h, child, [&]() { ++polls; return true; }, log, "dk");
+        assert(h.sched.dyn_trigs.size() == 1);
+        child->kill_tree();
+        assert(child->state == VProc::KILLED);
+        h.sched.check_dyn_triggers();
+        assert(polls == 0);
+        assert(h.sched.dyn_trigs.empty());
+        assert(h.sched.dyn_ready.empty());
+        assert(!h.sched.resume_dyn_triggers());
+        assert(log == std::vector<std::string>({"dk_start"}));
+        root->kill_tree();
+        h.sched.clear();
+    }
+    {
+        RuntimeHarness h;
+        std::vector<std::string> log;
+        auto p = VProc::spawn(nullptr, &h.sched);
+        (void)dyn_wait_task(h, p, []() { return false; }, log, "dc");
+        assert(h.sched.dyn_trigs.size() == 1);
+        h.sched.clear();
+        assert(h.sched.dyn_trigs.empty());
+        assert(h.sched.dyn_ready.empty());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -339,6 +411,7 @@ int main() {
     test_clear_while_suspended();
     test_already_killed_await();
     test_immediate_kill_unwind_and_scope_wrapper();
+    test_dyn_trigger_poll_kill_and_clear();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }

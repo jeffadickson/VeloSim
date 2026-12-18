@@ -180,6 +180,24 @@ private:
                     const char* f = (t == V::VpiLShiftOp || t == V::VpiArithLShiftOp) ? "lv_shl" : (t == V::VpiRShiftOp || !S) ? "lv_shr" : "lv_sar";
                     return std::string("vsim_rt::") + f + "(" + gen4(op(0), W, S) + ", " + gen4(op(1), sb.w, false) + ")";
                 }
+                case V::VpiPowerOp: {
+                    SW sb = self(op(1));
+                    return "vsim_rt::lv_pow(" + gen4(op(0), W, S) + ", " + BL(S) + ", " +
+                           gen4(op(1), sb.w, sb.s) + ", " + BL(sb.s) + ")";
+                }
+                case V::VpiAssignmentOp:
+                case V::VpiPostIncOp:
+                case V::VpiPostDecOp: {
+                    SW lw = self(op(0));
+                    const uint32_t rw = lw.w == 0u ? 1u : lw.w;
+                    const bool post = (t == V::VpiPostIncOp || t == V::VpiPostDecOp);
+                    std::string body;
+                    if (post) body += "const auto _old = " + gen4(op(0), rw, lw.s) + ";\n";
+                    gen_assign4(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
+                    const std::string res = post ? std::string("_old") : gen4(op(0), rw, lw.s);
+                    body += "return " + fit4(res, rw, S && lw.s, W) + ";\n";
+                    return "[&]() -> " + LT(W) + " {\n" + body + "}()";
+                }
                 case V::VpiConditionOp: {
                     SW sc = self(op(0));
                     return "vsim_rt::lv_cond_lazy(" + gen4(op(0), sc.w, false)
@@ -368,6 +386,7 @@ private:
                 SW a = self(op(0)), b = self(op(1));
                 return "vsim_rt::lv_iff(" + gen4(op(0), a.w, false) + ", " + gen4(op(1), b.w, false) + ")";
             }
+            case V::VpiStreamLROp:
             case V::VpiConcatOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;
                 uint64_t total = 0;
@@ -392,6 +411,85 @@ private:
                 if (!c.ok || bw == 0) return reject_value4(n,sw,"invalid replication");
                 const uint64_t total = c.v() * bw;
                 return "vsim_rt::lv_rep<" + std::to_string(total == 0 ? 1 : total) + ">(" + gen4(op(1), bw, false) + ", " + std::to_string(c.v()) + "ULL)";
+            }
+            case V::VpiStreamRLOp: {
+                std::vector<std::pair<std::string, uint32_t>> parts;
+                uint64_t total = 0;
+                for (Node* o : ops) {
+                    uint32_t w = self_concat_w(o);
+                    if (w == 0) continue;
+                    parts.emplace_back(gen4(o, w, false), w);
+                    total += w;
+                }
+                if (total == 0) return LT(1) + "::zero()";
+                if (total > kMaxWidth) return reject_value4(n, sw, "streaming concatenation exceeds kMaxWidth");
+                std::string code = LT(static_cast<uint32_t>(total)) + "::zero()";
+                uint32_t shift = 0;
+                for (size_t i = parts.size(); i-- > 0;) {
+                    code += ".put(" + std::to_string(shift) + ", " + parts[i].first + ")";
+                    shift += parts[i].second;
+                }
+                const int64_t sw_raw = n->get_field_int("VpiSize");
+                const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+                return "vsim_rt::lv_stream_rl(" + code + ", " + std::to_string(sliceW) + "u)";
+            }
+            case V::VpiPowerOp: {
+                SW a = self(op(0)), b = self(op(1));
+                return "vsim_rt::lv_pow(" + gen4(op(0), a.w, a.s) + ", " + BL(a.s) + ", " +
+                       gen4(op(1), b.w, b.s) + ", " + BL(b.s) + ")";
+            }
+            case V::VpiInsideOp: {
+                if (ops.empty()) return "vsim_rt::lv_false()";
+                if (is_str_expr(op(0))) return reject_value4(n, sw, "string inside unsupported in 4-state");
+                SW sa = self(op(0));
+                const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
+                std::string code = "[&]() -> vsim_rt::Lv<1> {\n";
+                code += "  const auto _sub = " + gen4(op(0), Wsub, sa.s) + ";\n";
+                code += "  vsim_rt::Lv<1> _acc = vsim_rt::lv_false();\n";
+                for (size_t i = 1; i < ops.size(); ++i) {
+                    Node* it = ops[i];
+                    if (!it) continue;
+                    if (it->object_type() == OT::Range) {
+                        Node* lo = ref1(it, "Left_expr");
+                        Node* hi = ref1(it, "Right_expr");
+                        if (!lo && !hi) {
+                            code += "  _acc = vsim_rt::lv_true();\n";
+                        } else if (lo && !hi) {
+                            SW slo = self(lo);
+                            const uint32_t Wlo = std::max(Wsub, slo.w);
+                            const bool Slo = sa.s && slo.s;
+                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_rel(" + fit4("_sub", Wsub, Slo, Wlo) +
+                                    ", " + gen4(lo, Wlo, Slo) + ", " + BL(Slo) + ", 3));\n";
+                        } else if (!lo && hi) {
+                            SW shi = self(hi);
+                            const uint32_t Whi = std::max(Wsub, shi.w);
+                            const bool Shi = sa.s && shi.s;
+                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_rel(" + fit4("_sub", Wsub, Shi, Whi) +
+                                    ", " + gen4(hi, Whi, Shi) + ", " + BL(Shi) + ", 1));\n";
+                        } else {
+                            SW slo = self(lo), shi = self(hi);
+                            const uint32_t Wlo = std::max(Wsub, slo.w);
+                            const uint32_t Whi = std::max(Wsub, shi.w);
+                            const bool Slo = sa.s && slo.s;
+                            const bool Shi = sa.s && shi.s;
+                            const std::string sub_lo = fit4("_sub", Wsub, Slo, Wlo);
+                            const std::string sub_hi = fit4("_sub", Wsub, Shi, Whi);
+                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_land(vsim_rt::lv_rel(" + sub_lo + ", " +
+                                    gen4(lo, Wlo, Slo) + ", " + BL(Slo) + ", 3), vsim_rt::lv_rel(" + sub_hi + ", " +
+                                    gen4(hi, Whi, Shi) + ", " + BL(Shi) + ", 1)));\n";
+                        }
+                    } else {
+                        if (resolve_arr_expr(it) || is_str_expr(it))
+                            return reject_value4(n, sw, "unsupported inside item in 4-state");
+                        SW si = self(it);
+                        const uint32_t Wc = std::max(Wsub, si.w);
+                        const bool Sc = sa.s && si.s;
+                        code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_weq(" + fit4("_sub", Wsub, Sc, Wc) +
+                                ", " + gen4(it, Wc, Sc) + "));\n";
+                    }
+                }
+                code += "  return _acc;\n}()";
+                return code;
             }
             case V::VpiCastOp: {
                 SW a = self(op(0));
@@ -523,6 +621,46 @@ private:
     void gen_assign4(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         cur_scope_ = lscope;
+        const int64_t lhs_op = (lhs && lhs->object_type() == OT::Operation) ? lhs->get_field_int("VpiOpType") : 0;
+        if (lhs_op == V::VpiStreamRLOp || lhs_op == V::VpiStreamLROp) {
+            LV4 lv;
+            lv.concat = true;
+            uint32_t tot = 0;
+            for (Node* op_l : lst(lhs, "Operands")) {
+                LV4 p = parse_lv4(op_l);
+                tot += p.w;
+                lv.parts.push_back(std::move(p));
+            }
+            if (lv.parts.empty() || tot == 0 || tot > kMaxWidth) {
+                unsupported(lhs, "streaming unpack target width unsupported");
+                cur_scope_ = save;
+                return;
+            }
+            lv.w = tot;
+            cur_scope_ = rscope;
+            SW rs = self(rhs);
+            const uint32_t sw = rs.w ? rs.w : 1u;
+            if (sw > kMaxWidth) {
+                unsupported(lhs, "streaming source width unsupported");
+                cur_scope_ = save;
+                return;
+            }
+            const int64_t sw_raw = lhs->get_field_int("VpiSize");
+            const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+            std::string v = gen4(rhs, sw, false);
+            if (lhs_op == V::VpiStreamRLOp) {
+                v = "vsim_rt::lv_stream_rl(" + v + ", " + std::to_string(sliceW) + "u)";
+            }
+            if (sw > lv.w) {
+                v = "(" + v + ").template slice<" + std::to_string(lv.w) + ">(" + std::to_string(sw - lv.w) + ")";
+            } else if (sw < lv.w) {
+                v = "vsim_rt::lv_shl(" + fit4(v, sw, false, lv.w) + ", vsim_rt::Lv<32>(" + std::to_string(lv.w - sw) + "ULL))";
+            }
+            cur_scope_ = lscope;
+            emit_store4(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
         LV4 lv = parse_lv4(lhs);
         cur_scope_ = rscope;
         SW rs = self(rhs);

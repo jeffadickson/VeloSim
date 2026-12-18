@@ -275,6 +275,15 @@ public:
         std::fflush(stdout);
         return true;
     }
+    void qualifierViolation(const char* kind, const char* stmt, std::string_view file, unsigned line, const char* scope) const {
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '%s %s' statement violated\n",
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                    scope ? scope : "", kind ? kind : "unique", stmt ? stmt : "if");
+        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                    static_cast<int>(file.size()), file.data(), line);
+        std::fflush(stdout);
+    }
     void fatalOnError(bool) {}
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
@@ -2316,6 +2325,12 @@ struct VDelaySched {
     std::multimap<uint64_t, VCoroHandle> timed;
     std::vector<VCoroHandle> deferred;
     std::vector<VCoroHandle> zero_delay;
+    struct VDynTrigger {
+        std::function<bool()> poll;
+        VCoroHandle waiter;
+    };
+    std::vector<VDynTrigger> dyn_trigs;
+    std::vector<VCoroHandle> dyn_ready;
     bool clearing = false;
 
     struct ActiveAwaitable {
@@ -2436,13 +2451,58 @@ struct VDelaySched {
         return ~0ULL;
     }
 
+    struct DynTriggerAwaitable {
+        VDelaySched& s;
+        std::shared_ptr<VProc> proc;
+        std::function<bool()> poll;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (s.clearing || (proc && proc->state == VProc::KILLED)) {
+                return false;
+            }
+            s.dyn_trigs.push_back(VDynTrigger{std::move(poll), VCoroHandle{h, std::move(proc)}});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    DynTriggerAwaitable await_dyn_trigger(std::shared_ptr<VProc> p, std::function<bool()> poll) {
+        return DynTriggerAwaitable{*this, std::move(p), std::move(poll)};
+    }
+
+    void check_dyn_triggers() {
+        if (dyn_trigs.empty()) return;
+        auto batch = std::move(dyn_trigs);
+        dyn_trigs.clear();
+        for (auto& dt : batch) {
+            if (dt.waiter.dead()) continue;
+            if (dt.poll && dt.poll()) {
+                dyn_ready.push_back(std::move(dt.waiter));
+            } else if (!dt.waiter.dead()) {
+                dyn_trigs.push_back(std::move(dt));
+            }
+        }
+    }
+
+    bool resume_dyn_triggers() {
+        if (dyn_ready.empty()) return false;
+        auto batch = std::move(dyn_ready);
+        dyn_ready.clear();
+        bool any = false;
+        for (auto& h : batch) any |= h.resume();
+        return any;
+    }
+
     void clear() {
         clearing = true;
         for (;;) {
-            if (deferred.empty() && zero_delay.empty() && timed.empty()) break;
+            if (deferred.empty() && zero_delay.empty() && timed.empty() &&
+                dyn_trigs.empty() && dyn_ready.empty()) break;
             auto d = std::move(deferred); deferred.clear();
             auto z = std::move(zero_delay); zero_delay.clear();
             auto t = std::move(timed); timed.clear();
+            auto dt = std::move(dyn_trigs); dyn_trigs.clear();
+            auto dr = std::move(dyn_ready); dyn_ready.clear();
         }
         clearing = false;
     }
@@ -2646,6 +2706,23 @@ struct VDisableQueue {
     void clear() { procs.clear(); }
 };
 #endif
+
+template <unsigned W>
+inline uint64_t vsim_stream_rl(uint64_t src, uint32_t slice_w) {
+    static_assert(W >= 1u && W <= 64u, "scalar vsim_stream_rl width");
+    const uint64_t wmask = (W == 64u) ? ~0ULL : ((1ULL << W) - 1ULL);
+    const uint64_t v = src & wmask;
+    if (slice_w == 0u || slice_w >= W) return v;
+    uint64_t out = 0ULL;
+    for (uint32_t src_lo = 0u; src_lo < W;) {
+        const uint32_t chunk = (slice_w < W - src_lo) ? slice_w : (W - src_lo);
+        const uint32_t dst_lo = W - src_lo - chunk;
+        const uint64_t mask = (chunk >= 64u) ? ~0ULL : ((1ULL << chunk) - 1ULL);
+        out |= ((v >> src_lo) & mask) << dst_lo;
+        src_lo += chunk;
+    }
+    return out;
+}
 
 } // namespace vsim_rt
 

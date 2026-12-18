@@ -396,4 +396,42 @@ template <unsigned EW> Lv<EW> lv_ard(const std::vector<Lv<EW>>& arr, const Idx& 
     const uint64_t k = static_cast<uint64_t>(i.v) - static_cast<uint64_t>(lo);
     if (k >= arr.size()) return Lv<EW>::allx();
     return arr[static_cast<size_t>(k)];
-}} // namespace vsim_rt
+}
+template <unsigned W, unsigned Wb> Lv<W> lv_pow(const Lv<W>& base, bool base_signed, const Lv<Wb>& exp, bool exp_signed) {
+    if (base.has_unknown() || exp.has_unknown()) return Lv<W>::allx();
+    const Lv<W> one(1ULL), minus = Lv<W>::ones();
+    if (!exp.any_one()) return one;
+    if (exp_signed && lv_neg_known(exp)) {
+        if (!base.any_one()) return Lv<W>::allx();
+        if (base.same(one)) return one;
+        if (base_signed && base.same(minus)) return exp.bit_a(0) ? minus : one;
+        return Lv<W>::zero();
+    }
+    if (!base.any_one()) return Lv<W>::zero();
+    if (base.same(one)) return one;
+    if (base_signed && base.same(minus)) return exp.bit_a(0) ? minus : one;
+    unsigned top_bit = Wb;
+    while (top_bit > 0u && !exp.bit_a(top_bit - 1u)) --top_bit;
+    Lv<W> res = one, cur = base;
+    for (unsigned i = 0u; i < top_bit; ++i) {
+        if (exp.bit_a(i)) res = lv_mul(res, cur);
+        if (i + 1u < top_bit) {
+            cur = lv_mul(cur, cur);
+            if (!cur.any_one()) return Lv<W>::zero();
+            if (cur.same(one)) return res;
+        }
+    }
+    return res;
+}
+template <unsigned W> Lv<W> lv_stream_rl(const Lv<W>& src, uint32_t slice_w) {
+    if (slice_w == 0u || slice_w >= W) return src;
+    Lv<W> out;
+    for (uint32_t src_lo = 0u; src_lo < W;) {
+        const uint32_t chunk = (slice_w < W - src_lo) ? slice_w : (W - src_lo);
+        const uint32_t dst_lo = W - src_lo - chunk;
+        for (uint32_t k = 0u; k < chunk; ++k) out.set_bit(dst_lo + k, src.bit_a(src_lo + k), src.bit_b(src_lo + k));
+        src_lo += chunk;
+    }
+    return out;
+}
+} // namespace vsim_rt

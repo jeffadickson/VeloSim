@@ -239,6 +239,7 @@ struct Item {
     Node* lscope = nullptr;
     Node* rscope = nullptr;
     std::vector<std::pair<bool, Node*>> edges;
+    std::vector<Node*> chg_nodes;
     Node* change_event = nullptr; // Explicit @(signal), distinct from @*.
     Node* change_body = nullptr;
     std::string code;
@@ -248,6 +249,7 @@ struct Item {
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
     std::vector<std::pair<int, bool>> edge_use;
+    std::vector<int> chg_use;
     // Straight-line initial segments share one process counter per instance.
     int delayed_edge = -1; // index of a suspended edge process, independent per instance
     int wait_process = -1;
@@ -260,6 +262,9 @@ struct Item {
 struct PartInfo {
     std::vector<std::string> edge_code;
     std::unordered_map<std::string, int> edge_ids;
+    std::vector<std::string> chg_code;
+    std::vector<std::string> chg_types;
+    std::unordered_map<std::string, int> chg_ids;
     std::vector<int> comb; // item indices in evaluation order
     std::vector<int> seq;
     std::vector<Sig*> nba_sigs;
@@ -1804,7 +1809,8 @@ protected:
         }
     }
 
-    static void collect_edges(Node* cond, std::vector<std::pair<bool, Node*>>& out, bool& level, Node** iff = nullptr) {
+    static void collect_edges(Node* cond, std::vector<std::pair<bool, Node*>>& out, bool& level,
+                              Node** iff = nullptr, bool* iff_conflict = nullptr) {
         if (!cond) {
             level = true;
             return;
@@ -1814,16 +1820,30 @@ protected:
             auto ops = lst(cond, "Operands");
             if (t == V::VpiPosedgeOp && !ops.empty()) {
                 out.emplace_back(true, ops[0]);
-                if (iff && ops.size() > 1) *iff = ops[1];
+                if (iff && ops.size() > 1) {
+                    if (*iff && *iff != ops[1] && iff_conflict) *iff_conflict = true;
+                    *iff = ops[1];
+                }
                 return;
             }
             if (t == V::VpiNegedgeOp && !ops.empty()) {
                 out.emplace_back(false, ops[0]);
-                if (iff && ops.size() > 1) *iff = ops[1];
+                if (iff && ops.size() > 1) {
+                    if (*iff && *iff != ops[1] && iff_conflict) *iff_conflict = true;
+                    *iff = ops[1];
+                }
+                return;
+            }
+            if (t == V::VpiIffOp && ops.size() >= 2) {
+                if (iff) {
+                    if (*iff && *iff != ops[1] && iff_conflict) *iff_conflict = true;
+                    *iff = ops[1];
+                }
+                collect_edges(ops[0], out, level, iff, iff_conflict);
                 return;
             }
             if (t == V::VpiEventOrOp) {
-                for (Node* o : ops) collect_edges(o, out, level, iff);
+                for (Node* o : ops) collect_edges(o, out, level, iff, iff_conflict);
                 return;
             }
         }
@@ -2001,21 +2021,40 @@ protected:
             it->body = st;
         } else if (st && st->object_type() == OT::EventControl) {
             std::vector<std::pair<bool, Node*>> edges;
-            bool level = false;
+            bool level = false, iff_conflict = false;
             Node* iffg = nullptr;
-            collect_edges(ref1(st, "VpiCondition"), edges, level, &iffg);
+            Node* cond = ref1(st, "VpiCondition");
+            collect_edges(cond, edges, level, &iffg, &iff_conflict);
+            if (iff_conflict) {
+                err("conflicting iff guards in event sensitivity list");
+                return;
+            }
             it->iff = iffg;
-            if (!ref1(st, "VpiCondition")) {
+            if (!cond) {
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
             } else if (!edges.empty() && !level) {
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
                 it->body = ref1(st, "Stmt");
+            } else if (edges.empty() && it->iff) {
+                it->k = IK::Seq;
+                it->body = ref1(st, "Stmt");
+                auto collect_chg = [&](auto&& self_c, Node* n) -> void {
+                    if (!n) return;
+                    if (n->object_type() == OT::Operation) {
+                        int64_t t = n->get_field_int("VpiOpType");
+                        auto ops = lst(n, "Operands");
+                        if (t == V::VpiIffOp && !ops.empty()) { self_c(self_c, ops[0]); return; }
+                        if (t == V::VpiEventOrOp) { for (Node* o : ops) self_c(self_c, o); return; }
+                    }
+                    it->chg_nodes.push_back(n);
+                };
+                collect_chg(collect_chg, cond);
             } else if (edges.empty()) {
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
-                it->change_event = ref1(st, "VpiCondition");
+                it->change_event = cond;
                 it->change_body = it->body;
             } else {
                 err("mixed edge/level sensitivity list is not supported");
@@ -4645,6 +4684,8 @@ protected:
                 SW a = self(op(1)), b = self(op(2));
                 return {std::max(a.w, b.w), a.s && b.s};
             }
+            case V::VpiStreamRLOp:
+            case V::VpiStreamLROp:
             case V::VpiConcatOp: {
                 uint64_t tot = 0;
                 for (Node* o : ops) tot += self_concat_w(o);
@@ -5938,16 +5979,46 @@ protected:
                 case V::VpiPostDecOp: {
                     // assignment used as an expression: run the store, yield the new (or, for post-inc/dec, old) value
                     SW lw = self(op(0));
+                    const uint32_t rw = lw.w == 0 ? 1u : lw.w;
                     const bool post = (t == V::VpiPostIncOp || t == V::VpiPostDecOp);
+                    if (rw > 64 || W > 64) any_wide_ = true;
+                    const std::string rty = W > 64 ? ty(W) : std::string("uint64_t");
                     std::string body;
                     IndexBinding binding(*this, op(0), body, 0);
-                    if (post) body += "const auto _old = " + gen(op(0), lw.w, lw.s) + ";\n";
+                    if (post) body += "const auto _old = " + gen(op(0), rw, lw.s) + ";\n";
                     gen_assign(op(0), op(1), true, false, body, 0, cur_scope_, cur_scope_);
-                    body += std::string("return ") + (post ? "_old" : gen(op(0), lw.w, lw.s).c_str()) + ";\n";
-                    if (lw.w > 64) return "[&]() -> " + ty(lw.w) + " {\n" + body + "}()";
-                    return "static_cast<uint64_t>([&]() -> uint64_t {\n" + body + "}())";
+                    const std::string res = post ? std::string("_old") : gen(op(0), rw, lw.s);
+                    body += "return " + fit(res, rw, S && lw.s, W) + ";\n";
+                    return "[&]() -> " + rty + " {\n" + body + "}()";
                 }
                 case V::VpiConditionOp: {
+                    auto is_cond = [](Node* e) {
+                        return e && e->object_type() == OT::Operation &&
+                               e->get_field_int("VpiOpType") == V::VpiConditionOp;
+                    };
+                    size_t depth = 0;
+                    for (Node* cur = n; is_cond(cur) && depth < 16; ++depth) {
+                        auto c_ops = lst(cur, "Operands");
+                        cur = c_ops.size() == 3 ? c_ops[2] : nullptr;
+                    }
+                    if (depth >= 16) {
+                        if (W > 64) any_wide_ = true;
+                        const std::string rty = (W > 64) ? ty(W) : (S ? std::string("int64_t") : std::string("uint64_t"));
+                        std::string body = "[&]() -> " + rty + " {\n";
+                        Node* cur = n;
+                        while (is_cond(cur)) {
+                            auto c_ops = lst(cur, "Operands");
+                            if (c_ops.size() != 3) break;
+                            SW sc = self(c_ops[0]);
+                            const std::string arm_v = gen(c_ops[1], W, S);
+                            body += "if (" + nz(gen(c_ops[0], sc.w, false), sc.w) + ") return " +
+                                    (W > 64 ? arm_v : ("static_cast<" + rty + ">(" + arm_v + ")")) + ";\n";
+                            cur = c_ops[2];
+                        }
+                        const std::string tail_v = cur ? gen(cur, W, S) : zeroc(W);
+                        body += "return " + (W > 64 ? tail_v : ("static_cast<" + rty + ">(" + tail_v + ")")) + ";\n}()";
+                        return body;
+                    }
                     SW sc = self(op(0));
                     return "(" + nz(gen(op(0), sc.w, false), sc.w) + " ? " + gen(op(1), W, S) + " : " + gen(op(2), W, S) + ")";
                 }
@@ -6101,7 +6172,9 @@ protected:
                 auto args = lst(n, "Tf_call_args");
                 bool any_out = false;
                 for (int d : f->param_dirs) if (d != 1) any_out = true;
-                std::string fcpp = (f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp;
+                std::string fcpp = f->owner_cls
+                    ? (f->is_static && cur_cls_ != f->owner_cls ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp)
+                    : (cur_cls_ ? ("_g_top->" + f->cpp) : f->cpp);
                 if (any_out) {
                     std::string lam = "[&]() { ";
                     std::string call = fcpp + "(";
@@ -6282,7 +6355,6 @@ protected:
                         return "vsim_rt::sv_rtoi(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "))";
                     }
                     if (fnm == "$itor" && !args.empty()) {
-                        SW a = self(args[0]);
                         return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))";
                     }
                     if (fnm == "$sampled" && !args.empty()) { SW a = self(args[0]); return gen(args[0], a.w, a.s); }
@@ -6485,6 +6557,63 @@ protected:
         }
     }
 
+    std::string emit_wild_const_eq(const std::string& x_expr, Node* rhs_node, uint32_t Wc, bool Sc, bool neq) {
+        if (!rhs_node || rhs_node->object_type() != OT::Constant) return "";
+        ConstVal k = parse_const(rhs_node);
+        if (!k.ok) return "";
+        bool any_b4 = false;
+        for (uint64_t b : k.b4) if (b != 0ULL) { any_b4 = true; break; }
+        if (!any_b4) return "";
+        if (k.fill) return neq ? "false" : "true";
+        const size_t n = std::max<size_t>((Wc + 63u) / 64u, 1u);
+        std::vector<uint64_t> a4 = k.a4;
+        std::vector<uint64_t> b4 = k.b4;
+        a4.resize(n, 0);
+        b4.resize(n, 0);
+        if (k.w < Wc && Sc && k.w > 0) {
+            const size_t t_wi = (k.w - 1) / 64;
+            const unsigned t_bit = (k.w - 1) % 64;
+            const bool top_a = ((k.a4.size() > t_wi ? k.a4[t_wi] : 0ULL) >> t_bit) & 1ULL;
+            const bool top_b = ((k.b4.size() > t_wi ? k.b4[t_wi] : 0ULL) >> t_bit) & 1ULL;
+            auto fill_tail = [&](std::vector<uint64_t>& v, bool bit) {
+                if (!bit) return;
+                size_t wi = k.w / 64;
+                unsigned off = k.w % 64;
+                if (off) {
+                    v[wi] |= ~uint64_t{0} << off;
+                    ++wi;
+                }
+                for (; wi < n; ++wi) v[wi] = ~uint64_t{0};
+            };
+            fill_tail(a4, top_a);
+            fill_tail(b4, top_b);
+        }
+        std::vector<uint64_t> care(n, 0), exp(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            care[i] = ~b4[i];
+            exp[i] = a4[i] & care[i];
+        }
+        limbs_mask(care, Wc);
+        limbs_mask(exp, Wc);
+        bool all_zero_care = true;
+        for (uint64_t c : care) if (c != 0ULL) { all_zero_care = false; break; }
+        if (all_zero_care) return neq ? "false" : "true";
+        if (Wc <= 64) {
+            return "((" + x_expr + " & " + lit(care[0]) + ") " + (neq ? "!=" : "==") + " " + lit(exp[0]) + ")";
+        }
+        any_wide_ = true;
+        auto fmt_wide = [&](const std::vector<uint64_t>& limbs) {
+            std::string s = ty(Wc) + "::fromw(";
+            for (size_t i = 0; i < n; ++i) {
+                if (i) s += ", ";
+                s += lit(limbs[i]);
+            }
+            return s + ")";
+        };
+        std::string eq = "((" + x_expr + " & " + fmt_wide(care) + ") == " + fmt_wide(exp) + ")";
+        return neq ? ("!" + eq) : eq;
+    }
+
     std::string gen_op_self(Node* n, SW sw) {
         if (sw.w <= 64) {
             if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
@@ -6494,42 +6623,102 @@ protected:
         int64_t t = n->get_field_int("VpiOpType");
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
         switch (t) {
-            case V::VpiInsideOp:
-                // A function may mutate its receiver. Materialize its
-                // value once, including for both ends of a closed interval.
-                if (op(0) && (op(0)->object_type()==OT::MethodFuncCall || op(0)->object_type()==OT::FuncCall) &&
-                    ops.size()>1 && op(1) &&
-                    (op(1)->object_type()==OT::Range || op(1)->object_type()==OT::Constant)) {
-                    const auto type=self(op(0));
-                    auto bound=[](Node* x) {
-                        return x && x->object_type()==OT::Constant && x->get_field_int("VpiSize")==32;
-                    };
-                    if (!type.w || type.w>32) {
-                        unsupported(n,"expected integral function up to 32 bits in literal membership");
-                        return "0ULL";
-                    }
-                    // Unsized decimal bounds are signed int. Extend the
-                    // subject first and use unsigned comparisons when it is unsigned.
-                    auto number=[&](Node* x) {
-                        auto bits=gen(x,32,type.s);
-                        return type.s ? "vsim_sext("+bits+",32)" : "static_cast<uint32_t>("+bits+")";
-                    };
-                    std::string code="[&]() -> uint64_t { const auto _subject="+number(op(0))+"; return false";
-                    for (size_t i=1;i<ops.size();++i) {
-                        Node* entry=ops[i];
-                        if (bound(entry)) code+=" || _subject == "+number(entry);
-                        else if (entry && entry->object_type()==OT::Range &&
-                                 bound(ref1(entry,"Left_expr")) && bound(ref1(entry,"Right_expr")))
-                            code+=" || (_subject >= "+number(ref1(entry,"Left_expr"))+
-                                  " && _subject <= "+number(ref1(entry,"Right_expr"))+")";
-                        else {
-                            unsupported(n,"expected int constant or interval in method membership");
+            case V::VpiInsideOp: {
+                if (ops.size() == 2 && op(1) && resolve_arr_expr(op(1)))
+                    return sequence_membership(n, op(0), op(1));
+                if (ops.empty() || !op(0)) return "0ULL";
+                if (is_str_expr(op(0))) {
+                    std::string code = "[&]() -> uint64_t {\n  const std::string _sub = " + gen_str_expr(op(0)) + ";\n";
+                    for (size_t i = 1; i < ops.size(); ++i) {
+                        Node* it = ops[i];
+                        if (!it) continue;
+                        if (Arr* seq = resolve_arr_expr(it)) {
+                            if (seq->elem_is_str && seq->axes.empty() && (seq->akind == 1 || seq->akind == 2)) {
+                                if (cur_rw_) cur_rw_->reads.insert(seq->id);
+                                code += "  for (const auto& _item : " + arr_expr_cpp(it) + ") if (_item == _sub) return 1ULL;\n";
+                                continue;
+                            }
+                            unsupported(n, "INSIDE_SEQUENCE: expected compatible string operands");
                             return "0ULL";
                         }
+                        code += "  if (_sub == (" + gen_str_expr(it) + ")) return 1ULL;\n";
                     }
-                    return code+"; }()";
+                    return code + "  return 0ULL;\n}()";
                 }
-                return sequence_membership(n,op(0),op(1));
+                if (is_real_expr(op(0))) {
+                    std::string code = "[&]() -> uint64_t {\n  const double _sub = " + gen_real(op(0)) + ";\n";
+                    for (size_t i = 1; i < ops.size(); ++i) {
+                        Node* it = ops[i];
+                        if (!it) continue;
+                        if (it->object_type() == OT::Range) {
+                            Node* lo = ref1(it, "Left_expr");
+                            Node* hi = ref1(it, "Right_expr");
+                            if (!lo && !hi) code += "  return 1ULL;\n";
+                            else if (lo && !hi) code += "  if (_sub >= " + gen_real(lo) + ") return 1ULL;\n";
+                            else if (!lo && hi) code += "  if (_sub <= " + gen_real(hi) + ") return 1ULL;\n";
+                            else code += "  { const double _lo = " + gen_real(lo) + "; const double _hi = " + gen_real(hi) +
+                                         "; if (_sub >= _lo && _sub <= _hi) return 1ULL; }\n";
+                        } else {
+                            code += "  if (_sub == (" + gen_real(it) + ")) return 1ULL;\n";
+                        }
+                    }
+                    return code + "  return 0ULL;\n}()";
+                }
+                SW sa = self(op(0));
+                const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
+                if (Wsub > 64) any_wide_ = true;
+                std::string code = "[&]() -> uint64_t {\n  const auto _sub = " + gen(op(0), Wsub, sa.s) + ";\n";
+                for (size_t i = 1; i < ops.size(); ++i) {
+                    Node* it = ops[i];
+                    if (!it) continue;
+                    if (it->object_type() == OT::Range) {
+                        Node* lo = ref1(it, "Left_expr");
+                        Node* hi = ref1(it, "Right_expr");
+                        auto emit_bound = [&](Node* bnode, bool is_lo) {
+                            SW sb = self(bnode);
+                            const uint32_t Wb = std::max(Wsub, sb.w);
+                            const bool Sb = sa.s && sb.s;
+                            if (Wb > 64) any_wide_ = true;
+                            const std::string sx = fit("_sub", Wsub, Sb, Wb);
+                            const std::string bx = gen(bnode, Wb, Sb);
+                            if (Wb > 64) {
+                                return std::string("(") + sx + ")." + (Sb ? "s" : "u") + (is_lo ? "ge(" : "le(") + bx + ")";
+                            }
+                            if (Sb) {
+                                return std::string("(vsim_sext(") + sx + ", " + std::to_string(Wb) + ") " +
+                                       (is_lo ? ">=" : "<=") + " vsim_sext(" + bx + ", " + std::to_string(Wb) + "))";
+                            }
+                            return std::string("(") + sx + (is_lo ? " >= " : " <= ") + bx + ")";
+                        };
+                        if (!lo && !hi) code += "  return 1ULL;\n";
+                        else if (lo && !hi) code += "  if (" + emit_bound(lo, true) + ") return 1ULL;\n";
+                        else if (!lo && hi) code += "  if (" + emit_bound(hi, false) + ") return 1ULL;\n";
+                        else code += "  if (" + emit_bound(lo, true) + " && " + emit_bound(hi, false) + ") return 1ULL;\n";
+                    } else if (Arr* seq = resolve_arr_expr(it)) {
+                        if (!membership_source(seq)) {
+                            unsupported(n, "INSIDE_SEQUENCE: expected compatible integral or string operands");
+                            return "0ULL";
+                        }
+                        if (cur_rw_) cur_rw_->reads.insert(seq->id);
+                        const uint32_t Wc = std::max(Wsub, seq->ew);
+                        const bool Sc = sa.s && seq->esgn;
+                        if (Wc > 64) any_wide_ = true;
+                        const std::string sx = fit("_sub", Wsub, Sc, Wc);
+                        const std::string item_bits = fit(and_mask("static_cast<uint64_t>(_item)", seq->ew), seq->ew, Sc, Wc);
+                        code += "  for (const auto& _item : " + arr_expr_cpp(it) + ") if (" + sx + " == " + item_bits + ") return 1ULL;\n";
+                    } else {
+                        SW si = self(it);
+                        const uint32_t Wc = std::max(Wsub, si.w);
+                        const bool Sc = sa.s && si.s;
+                        if (Wc > 64) any_wide_ = true;
+                        const std::string sx = fit("_sub", Wsub, Sc, Wc);
+                        std::string wild = emit_wild_const_eq(sx, it, Wc, Sc, false);
+                        if (!wild.empty()) code += "  if (" + wild + ") return 1ULL;\n";
+                        else code += "  if (" + sx + " == (" + gen(it, Wc, Sc) + ")) return 1ULL;\n";
+                    }
+                }
+                return code + "  return 0ULL;\n}()";
+            }
             case V::VpiNotOp: {
                 SW a = self(op(0));
                 return "static_cast<uint64_t>(!" + nz(gen(op(0), a.w, false), a.w) + ")";
@@ -6628,9 +6817,14 @@ protected:
                 SW a = self(op(0)), b = self(op(1));
                 uint32_t Wc = std::max(a.w, b.w);
                 bool Sc = a.s && b.s;
-                std::string x = gen(op(0), Wc, Sc), y = gen(op(1), Wc, Sc);
+                std::string x = gen(op(0), Wc, Sc);
                 const bool rel = t == V::VpiGtOp || t == V::VpiGeOp || t == V::VpiLtOp || t == V::VpiLeOp;
                 const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp || t == V::VpiWildNeqOp;
+                if (t == V::VpiWildEqOp || t == V::VpiWildNeqOp) {
+                    std::string wild = emit_wild_const_eq(x, op(1), Wc, Sc, neq);
+                    if (!wild.empty()) return "static_cast<uint64_t>(" + wild + ")";
+                }
+                std::string y = gen(op(1), Wc, Sc);
                 if (Wc > 64) {
                     if (!rel) return std::string("static_cast<uint64_t>(") + (neq ? "!(" : "(") + x + " == " + y + "))";
                     const char* f = t == V::VpiGtOp ? "gt" : t == V::VpiGeOp ? "ge" : t == V::VpiLtOp ? "lt" : "le";
@@ -6669,6 +6863,7 @@ protected:
                 return "static_cast<uint64_t>(" + nz(gen(op(0), a.w, false), a.w) + (t == V::VpiLogAndOp ? " && " : " || ") +
                        nz(gen(op(1), b.w, false), b.w) + ")";
             }
+            case V::VpiStreamLROp:
             case V::VpiConcatOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;
                 uint64_t total = 0;
@@ -6708,6 +6903,45 @@ protected:
                 if (total <= 64) return "vsim_rep(" + body + ", " + std::to_string(bw) + ", " + std::to_string(c.v()) + ")";
                 if (bw <= 64) return "vsim_rt::rep_u64<" + std::to_string(total) + ">(" + body + ", " + std::to_string(bw) + ", " + std::to_string(c.v()) + ")";
                 return "vsim_rt::rep_wide<" + std::to_string(total) + ">(" + body + ", " + std::to_string(c.v()) + ")";
+            }
+            case V::VpiStreamRLOp: {
+                std::vector<std::pair<std::string, uint32_t>> parts;
+                uint64_t total = 0;
+                for (Node* o : ops) {
+                    uint32_t w = self_concat_w(o);
+                    if (w == 0) continue;
+                    parts.emplace_back(gen(o, w, false), w);
+                    total += w;
+                }
+                if (total == 0) return "0ULL";
+                if (total > kMaxWidth) {
+                    err("streaming concatenation exceeds kMaxWidth");
+                    return zeroc(sw.w);
+                }
+                std::string cat;
+                if (total <= 64) {
+                    uint32_t shift = 0;
+                    for (size_t i = parts.size(); i-- > 0;) {
+                        std::string term = shift ? "(" + parts[i].first + " << " + std::to_string(shift) + ")" : parts[i].first;
+                        cat = cat.empty() ? term : cat + " | " + term;
+                        shift += parts[i].second;
+                    }
+                    cat = "(" + cat + ")";
+                } else {
+                    any_wide_ = true;
+                    cat = ty(static_cast<uint32_t>(total)) + "::zero()";
+                    uint32_t shift = 0;
+                    for (size_t i = parts.size(); i-- > 0;) {
+                        cat += parts[i].second <= 64
+                                   ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
+                                   : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
+                        shift += parts[i].second;
+                    }
+                }
+                const int64_t sw_raw = n->get_field_int("VpiSize");
+                const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+                return (total > 64 ? "vsim_rt::vsim_stream_rl<" : "vsim_stream_rl_u64<") +
+                       std::to_string(total) + ">(" + cat + ", " + std::to_string(sliceW) + "u)";
             }
             case V::VpiPowerOp:
                 return gen_power(op(0), op(1), sw.w, sw.s);
@@ -7592,6 +7826,55 @@ protected:
                 return;
             }
         }
+        const int64_t lhs_op = (lhs && lhs->object_type() == OT::Operation) ? lhs->get_field_int("VpiOpType") : 0;
+        if (lhs_op == V::VpiStreamRLOp || lhs_op == V::VpiStreamLROp) {
+            LV lv;
+            lv.concat = true;
+            uint32_t tot = 0;
+            for (Node* op_l : lst(lhs, "Operands")) {
+                LV p = parse_lv(op_l);
+                tot += p.w;
+                lv.parts.push_back(std::move(p));
+            }
+            if (lv.parts.empty() || tot == 0 || tot > kMaxWidth) {
+                unsupported(lhs, "streaming unpack target width unsupported");
+                cur_scope_ = save;
+                return;
+            }
+            lv.w = tot;
+            if (lv.w > 64) any_wide_ = true;
+            cur_scope_ = rscope;
+            SW rs = self(rhs);
+            const uint32_t sw = rs.w ? rs.w : 1u;
+            if (sw > kMaxWidth) {
+                unsupported(lhs, "streaming source width unsupported");
+                cur_scope_ = save;
+                return;
+            }
+            if (sw > 64) any_wide_ = true;
+            const int64_t sw_raw = lhs->get_field_int("VpiSize");
+            const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
+            std::string v = gen(rhs, sw, false);
+            if (lhs_op == V::VpiStreamRLOp) {
+                const std::string fn = sw > 64 ? ("vsim_rt::vsim_stream_rl<" + std::to_string(sw) + ">")
+                                               : ("vsim_stream_rl_u64<" + std::to_string(sw) + ">");
+                v = fn + "(" + v + ", " + std::to_string(sliceW) + "u)";
+            }
+            if (sw > lv.w) {
+                const uint32_t drop = sw - lv.w;
+                if (sw <= 64) v = and_mask("vsim_shr(" + v + ", " + std::to_string(drop) + "ULL)", lv.w);
+                else if (lv.w <= 64) v = and_mask("(" + v + ").extract_u64(" + std::to_string(drop) + ", " + std::to_string(lv.w) + ")", lv.w);
+                else v = fit("(" + v + ").shr(" + std::to_string(drop) + "ULL)", sw, false, lv.w);
+            } else if (sw < lv.w) {
+                const uint32_t pad = lv.w - sw;
+                if (lv.w <= 64) v = and_mask("vsim_shl(" + fit(v, sw, false, lv.w) + ", " + std::to_string(pad) + "ULL)", lv.w);
+                else v = "(" + fit(v, sw, false, lv.w) + ").shl(" + std::to_string(pad) + "ULL)";
+            }
+            cur_scope_ = lscope;
+            emit_store(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
         LV lv = parse_lv(lhs);
         cur_scope_ = rscope;
         if (!lv.concat && !lv.slice && ((lv.sig && lv.sig->vkind == 1) ||
@@ -8037,6 +8320,102 @@ protected:
 
     // Non-null only while emitting a validated unconditional fork site.
     Node* detached_site_=nullptr;
+
+    bool emit_qualified_if(Node* s, std::string& o, int in, bool comb, bool coro) {
+        auto get_if_qual = [](Node* node) -> int {
+            if (!node) return 0;
+            for (Node* at : lst(node, "Attributes"))
+                if (at->name() == "vfe.unique0.1") return 3;
+            const int64_t q = node->get_field_int("VpiQualifier");
+            if (q == 1) return 1;
+            if (q == 2) return 2;
+            return 0;
+        };
+        const int qual = get_if_qual(s);
+        if (qual == 0) return false;
+
+        struct IfArm { Node* cond; Node* stmt; };
+        std::vector<IfArm> arms;
+        Node* else_stmt = nullptr;
+        Node* cur = s;
+        while (cur && (cur->object_type() == OT::IfStmt || cur->object_type() == OT::IfElse)) {
+            if (cur != s && get_if_qual(cur) != 0) {
+                else_stmt = cur;
+                break;
+            }
+            arms.push_back({ref1(cur, "VpiCondition"), ref1(cur, "VpiStmt")});
+            else_stmt = cur->object_type() == OT::IfElse ? ref1(cur, "VpiElseStmt") : nullptr;
+            if (else_stmt && (else_stmt->object_type() == OT::IfStmt || else_stmt->object_type() == OT::IfElse)) {
+                cur = else_stmt;
+                else_stmt = nullptr;
+                continue;
+            }
+            break;
+        }
+
+        const std::string I = ind_s(in);
+        const std::string owner = cur_cls_ ? "_g_top->" : "";
+        const char* qkind = qual == 2 ? "priority" : "unique";
+        auto emit_violation = [&](std::string& dst, int d) {
+            const std::string D = ind_s(d);
+            const std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
+            dst += D + "if (" + en + ") {\n";
+            if (compat()) {
+                dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"if\", \"" +
+                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+            }
+            dst += D + "  " + owner + "_record_task(true, true);\n";
+            if (coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
+            dst += D + "}\n";
+        };
+
+        if (qual == 2) {
+            for (size_t i = 0; i < arms.size(); ++i) {
+                SW sc = self(arms[i].cond);
+                o += (i == 0 ? I + "if (" : " else if (") + nz(gen(arms[i].cond, sc.w, false), sc.w) + ") {\n";
+                if (coro) gen_coro_stmt(arms[i].stmt, o, in + 1);
+                else gen_stmt(arms[i].stmt, o, in + 1, comb);
+                o += I + "}";
+            }
+            o += " else {\n";
+            if (else_stmt) {
+                if (coro) gen_coro_stmt(else_stmt, o, in + 1);
+                else gen_stmt(else_stmt, o, in + 1, comb);
+            } else {
+                emit_violation(o, in + 1);
+            }
+            o += I + "}\n";
+            return true;
+        }
+
+        o += I + "{\n";
+        o += I + "  int _qm = 0;\n";
+        o += I + "  int _qpick = -1;\n";
+        for (size_t i = 0; i < arms.size(); ++i) {
+            SW sc = self(arms[i].cond);
+            o += I + "  if (" + nz(gen(arms[i].cond, sc.w, false), sc.w) + ") { if (_qpick < 0) _qpick = " +
+                 std::to_string(i) + "; ++_qm; }\n";
+        }
+        const std::string vcond = (qual == 3) ? "_qm > 1" : (else_stmt ? "_qm > 1" : "_qm != 1");
+        o += I + "  if (" + vcond + ") {\n";
+        emit_violation(o, in + 2);
+        o += I + "  }\n";
+        for (size_t i = 0; i < arms.size(); ++i) {
+            o += (i == 0 ? I + "  if (_qpick == " : " else if (_qpick == ") + std::to_string(i) + ") {\n";
+            if (coro) gen_coro_stmt(arms[i].stmt, o, in + 2);
+            else gen_stmt(arms[i].stmt, o, in + 2, comb);
+            o += I + "  }";
+        }
+        if (else_stmt) {
+            o += " else {\n";
+            if (coro) gen_coro_stmt(else_stmt, o, in + 2);
+            else gen_stmt(else_stmt, o, in + 2, comb);
+            o += I + "  }";
+        }
+        o += "\n" + I + "}\n";
+        return true;
+    }
+
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         struct RootScopeGuard {
@@ -8136,6 +8515,7 @@ protected:
             }
             case OT::IfStmt:
             case OT::IfElse: {
+                if (emit_qualified_if(s, o, in, comb, false)) return;
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
@@ -8487,7 +8867,9 @@ protected:
                     cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
                 }
                 auto args = lst(s, "Tf_call_args");
-                std::string fcpp = (f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp;
+                std::string fcpp = f->owner_cls
+                    ? (f->is_static && cur_cls_ != f->owner_cls ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp)
+                    : (cur_cls_ ? ("_g_top->" + f->cpp) : f->cpp);
                 std::string pre, post, call = fcpp + "(";
                 for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
                     if (f->bindings.contains(f->params[i])) continue;
@@ -9185,7 +9567,7 @@ protected:
     // every outstanding attempt has the same future success condition.
     // Store the multiplicity so each attempt still runs its own action.
     bool gen_eventually(Node* a, Node* pe, const std::string& clk, int edge,
-                        const std::string& dis, int idx) {
+                        const std::string& clk_iff, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation ||
             pe->get_field_int("VpiOpType") != V::VpiSEventuallyOp) return false;
         auto args = lst(pe, "Operands");
@@ -9218,7 +9600,8 @@ protected:
         sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0; bool " + prev +
                      " = false, " + sample + " = false, " + hit + " = false;\n";
         sva_init_ += "    " + prev + " = " + clk + ";\n";
-        const auto transition = edge == 1 ? "!" + prev + " && c" : prev + " && !c";
+        const auto transition = "(" + std::string(edge == 1 ? "!" + prev + " && c" : prev + " && !c") + ")" +
+                                (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
         sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
                      transition + "; " + prev + " = c; " + hit + " = " + sample + " && (" + expr + "); }\n";
         // disable iff is unsampled. Observe it after the design NBA batch,
@@ -9246,11 +9629,25 @@ protected:
             SvaCtx cx; cx.idx = idx; sva_ctx_ = &cx;
             Node* pspec = ref1(a, "VpiProperty");
             if (!pspec) { err("assertion without a property"); continue; }
-            std::string clk; int edge = 0;
+            std::string clk, clk_iff; int edge = 0;
             Node* ev = ref1(pspec, "VpiClockingEvent");
             if (!ev) ev = ref1(a, "Clocking_event");
+            Node* pe = ref1(pspec, "VpiPropertyExpr");
+            while (pe && pe->object_type() == OT::ClockedProperty) {
+                if (!ev) ev = ref1(pe, "VpiClockingEvent");
+                pe = ref1(pe, "VpiPropertyExpr");
+            }
             if (ev) {
                 Node* cond = ref1(ev, "VpiCondition");
+                Node* iff_node = nullptr;
+                if (cond && cond->object_type() == OT::Operation &&
+                    cond->get_field_int("VpiOpType") == V::VpiIffOp) {
+                    auto iops = lst(cond, "Operands");
+                    if (iops.size() >= 2) {
+                        cond = iops[0];
+                        iff_node = iops[1];
+                    }
+                }
                 if (cond && cond->object_type() == OT::Operation) {
                     const int64_t t = cond->get_field_int("VpiOpType");
                     auto ops = lst(cond, "Operands");
@@ -9258,7 +9655,12 @@ protected:
                         SW sw = self(ops[0]);
                         clk = "(static_cast<uint64_t>(" + gen(ops[0], std::max<uint32_t>(sw.w, 1), false) + ") & 1ULL)";
                         edge = t == V::VpiPosedgeOp ? 1 : 2;
+                        if (!iff_node && ops.size() > 1) iff_node = ops[1];
                     }
+                }
+                if (iff_node) {
+                    SW isw = self(iff_node);
+                    clk_iff = nz(gen(iff_node, std::max<uint32_t>(isw.w, 1), false), std::max<uint32_t>(isw.w, 1));
                 }
             }
             if (clk.empty()) { err("unsupported SVA clocking event (need @(posedge/negedge sig))"); continue; }
@@ -9267,9 +9669,7 @@ protected:
                 SW sw = self(dc);
                 dis = "[this]() -> bool { return " + nz(gen(dc, std::max<uint32_t>(sw.w, 1), false), std::max<uint32_t>(sw.w, 1)) + "; }";
             }
-            Node* pe = ref1(pspec, "VpiPropertyExpr");
-            while (pe && pe->object_type() == OT::ClockedProperty) pe = ref1(pe, "VpiPropertyExpr");
-            if (gen_eventually(a, pe, clk, edge, dis, idx)) { ++idx; continue; }
+            if (gen_eventually(a, pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
             bool has_ante = false, nonov = false, neg = false;
             if (pe && pe->object_type() == OT::Operation) {
                 const int64_t t = pe->get_field_int("VpiOpType");
@@ -9299,7 +9699,8 @@ protected:
             };
             steps("ante", cx.ante); steps("cons", cx.cons);
             sva_init_ += std::string("      P.has_ante = ") + (has_ante ? "true" : "false") + "; P.nonoverlap = " + (nonov ? "true" : "false") + "; P.neg = " + (neg ? "true" : "false") + ";\n      P.disable = " + dis + ";\n      _svaprev" + I + " = static_cast<uint8_t>(" + clk + ");\n    }\n";
-            std::string cond = edge == 1 ? "(!_svaprev" + I + " && c)" : "(_svaprev" + I + " && !c)";
+            std::string cond = (edge == 1 ? "(!_svaprev" + I + " && c)" : "(_svaprev" + I + " && !c)") +
+                               (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
             sva_tick_ += "    {\n      const uint8_t c = static_cast<uint8_t>(" + clk + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n      if (edge && _ctx->assertOn()) {\n        const bool f = _sva" + I + ".tick();\n";
             for (size_t k = 0; k < cx.hist.size(); ++k) {
                 const std::string h = "_svh" + I + "_" + std::to_string(k);
@@ -9527,6 +9928,25 @@ protected:
         return id;
     }
 
+    int chg_id(Node* expr, Node* scope) {
+        Node* save = cur_scope_;
+        cur_scope_ = scope;
+        bool is_s = is_str_expr(expr);
+        SW s = is_s ? SW{1, false} : self(expr);
+        std::string c = is_s ? gen_str_expr(expr) : gen(expr, s.w, s.s);
+        std::string t = is_s ? "std::string" : stype(s.w);
+        cur_scope_ = save;
+        std::string key = t + ":" + c;
+        PartInfo& p = parts_[static_cast<size_t>(cur_part_)];
+        auto it = p.chg_ids.find(key);
+        if (it != p.chg_ids.end()) return it->second;
+        int id = static_cast<int>(p.chg_code.size());
+        p.chg_code.push_back(std::move(c));
+        p.chg_types.push_back(std::move(t));
+        p.chg_ids[key] = id;
+        return id;
+    }
+
     // An initialized declaration delays its own driver. An uninitialized
     // delayed net instead filters the result of its continuous assignment,
     // so an explicit assignment delay can introduce a second stage.
@@ -9589,6 +10009,7 @@ protected:
         it.code.clear();
         it.rw = RW{};
         it.edge_use.clear();
+        it.chg_use.clear();
         it.delayed_edge = -1;
         cur_rw_ = &it.rw;
         cur_scope_ = it.lscope;
@@ -9613,6 +10034,7 @@ protected:
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
+                for (Node* cn : it.chg_nodes) it.chg_use.push_back(chg_id(cn, it.lscope));
                 if (it.wait_process >= 0) {
                     Sig* signal = resolve_ref(it.edges.front().second).sig;
                     if (!signal || signal->w != 1 || signal->vkind) {
@@ -9743,6 +10165,9 @@ protected:
         for (auto& p : parts_) {
             p.edge_code.clear();
             p.edge_ids.clear();
+            p.chg_code.clear();
+            p.chg_types.clear();
+            p.chg_ids.clear();
         }
         for (auto& it : items_) gen_item(*it);
         for (const auto& osc : oscillators_) {
@@ -11147,20 +11572,29 @@ protected:
             return -1;
         }
         std::vector<std::pair<bool, Node*>> edges;
-        bool level = false;
+        bool level = false, iff_conflict = false;
         Node* iff = nullptr;
-        collect_edges(cond, edges, level, &iff);
+        collect_edges(cond, edges, level, &iff, &iff_conflict);
+        if (iff_conflict) {
+            unsupported(cond, "conflicting iff guards in coroutine event control");
+            return -1;
+        }
 
         std::vector<Node*> level_nodes;
         if (level) {
             auto split_level = [&](auto&& self_l, Node* n) -> void {
                 if (!n) return;
-                if (n->object_type() == OT::Operation && n->get_field_int("VpiOpType") == V::VpiEventOrOp) {
-                    for (Node* op : lst(n, "Operands")) self_l(self_l, op);
-                    return;
-                }
                 if (n->object_type() == OT::Operation) {
                     int64_t t = n->get_field_int("VpiOpType");
+                    auto ops = lst(n, "Operands");
+                    if (t == V::VpiEventOrOp) {
+                        for (Node* op : ops) self_l(self_l, op);
+                        return;
+                    }
+                    if (t == V::VpiIffOp && !ops.empty()) {
+                        self_l(self_l, ops[0]);
+                        return;
+                    }
                     if (t == V::VpiPosedgeOp || t == V::VpiNegedgeOp) return;
                 }
                 level_nodes.push_back(n);
@@ -11263,6 +11697,104 @@ protected:
         coro_trig_map_[key] = tid;
         coro_trigs_.push_back(std::move(tr));
         return tid;
+    }
+
+    bool emit_coro_dyn_trig(Node* ec, std::string& o, int in) {
+        Node* cond = ref1(ec, "VpiCondition");
+        if (!cond) return false;
+        std::vector<std::pair<bool, Node*>> edges;
+        bool level = false, iff_conflict = false;
+        Node* iff = nullptr;
+        collect_edges(cond, edges, level, &iff, &iff_conflict);
+        if (iff_conflict) return false;
+
+        std::vector<Node*> level_nodes;
+        if (level) {
+            auto split_level = [&](auto&& self_l, Node* n) -> void {
+                if (!n) return;
+                if (n->object_type() == OT::Operation) {
+                    int64_t t = n->get_field_int("VpiOpType");
+                    auto ops = lst(n, "Operands");
+                    if (t == V::VpiEventOrOp) { for (Node* op : ops) self_l(self_l, op); return; }
+                    if (t == V::VpiIffOp && !ops.empty()) { self_l(self_l, ops[0]); return; }
+                    if (t == V::VpiPosedgeOp || t == V::VpiNegedgeOp) return;
+                }
+                level_nodes.push_back(n);
+            };
+            split_level(split_level, cond);
+        }
+
+        std::vector<std::string> edge_exprs, lvl_exprs, lvl_types;
+        for (auto& [pos, en] : edges) {
+            (void)pos;
+            if (!en) return false;
+            SW esw = self(en);
+            edge_exprs.push_back("(static_cast<uint64_t>(" + gen(en, std::max<uint32_t>(esw.w, 1), false) + ") & 1ULL)");
+        }
+        for (Node* ln : level_nodes) {
+            SW lsw = self(ln);
+            bool is_s = is_str_expr(ln);
+            lvl_types.push_back(is_s ? "std::string" : stype(lsw.w));
+            lvl_exprs.push_back(is_s ? gen_str_expr(ln) : gen(ln, lsw.w, lsw.s));
+        }
+        std::string iff_expr;
+        if (iff) {
+            SW isw = self(iff);
+            iff_expr = nz(gen(iff, std::max<uint32_t>(isw.w, 1), false), std::max<uint32_t>(isw.w, 1));
+        }
+
+        std::vector<CoroDynScope*> used_ds;
+        auto scan_ds = [&](const std::string& expr) {
+            for (CoroDynScope* ds : active_dyn_scopes_) {
+                if (expr.find(ds->var_name + "->") != std::string::npos &&
+                    std::find(used_ds.begin(), used_ds.end(), ds) == used_ds.end())
+                    used_ds.push_back(ds);
+            }
+        };
+        for (const auto& e : edge_exprs) scan_ds(e);
+        for (const auto& e : lvl_exprs) scan_ds(e);
+        if (!iff_expr.empty()) scan_ds(iff_expr);
+        if (!cur_cls_ && used_ds.empty()) return false;
+
+        const std::string I = ind_s(in);
+        const std::string top = cur_cls_ ? "_g_top->" : "";
+        o += I + "{\n";
+        o += I + "  " + top + "_coro_check_triggers();\n";
+        o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+        for (size_t i = 0; i < edge_exprs.size(); ++i)
+            o += I + "  const uint8_t _dpe" + std::to_string(i) + " = static_cast<uint8_t>(" + edge_exprs[i] + ");\n";
+        for (size_t i = 0; i < lvl_exprs.size(); ++i)
+            o += I + "  " + lvl_types[i] + " _dpl" + std::to_string(i) + " = " + lvl_exprs[i] + ";\n";
+        std::string cap = cur_cls_ ? "this, _wp = this->weak_from_this()" : "this";
+        auto add_cap = [&](const std::string& item) {
+            if (!cap.empty()) cap += ", ";
+            cap += item;
+        };
+        for (CoroDynScope* ds : used_ds) add_cap(ds->var_name);
+        for (size_t i = 0; i < edge_exprs.size(); ++i) add_cap("_dpe" + std::to_string(i) + " = _dpe" + std::to_string(i));
+        for (size_t i = 0; i < lvl_exprs.size(); ++i) add_cap("_dpl" + std::to_string(i) + " = std::move(_dpl" + std::to_string(i) + ")");
+        o += I + "  auto _dpoll = [" + cap + "]() mutable -> bool {\n";
+        if (cur_cls_) o += I + "    auto _self = _wp.lock(); if (!_self) return false;\n";
+        o += I + "    bool _hit = false;\n";
+        for (size_t i = 0; i < edge_exprs.size(); ++i) {
+            const std::string si = std::to_string(i);
+            o += I + "    const uint8_t _dce" + si + " = static_cast<uint8_t>(" + edge_exprs[i] + ");\n";
+            o += I + "    if (" + (edges[i].first ? ("!_dpe" + si + " && _dce" + si) : ("_dpe" + si + " && !_dce" + si)) + ") _hit = true;\n";
+            o += I + "    _dpe" + si + " = _dce" + si + ";\n";
+        }
+        for (size_t i = 0; i < lvl_exprs.size(); ++i) {
+            const std::string si = std::to_string(i);
+            o += I + "    const auto _dcl" + si + " = " + lvl_exprs[i] + ";\n";
+            o += I + "    if (!(_dcl" + si + " == _dpl" + si + ")) _hit = true;\n";
+            o += I + "    _dpl" + si + " = _dcl" + si + ";\n";
+        }
+        o += I + "    return _hit" + (iff_expr.empty() ? std::string() : " && (" + iff_expr + ")") + ";\n";
+        o += I + "  };\n";
+        o += I + "  co_await " + top + "_coro_sched.await_dyn_trigger(_proc, std::move(_dpoll));\n";
+        o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+        o += I + "}\n";
+        gen_coro_stmt(ref1(ec, "Stmt"), o, in);
+        return true;
     }
 
     void emit_coro_sig_init(Sig* l, Node* scope, std::string& o, const std::string& pad, bool declare_local) {
@@ -11611,6 +12143,7 @@ protected:
                 return;
             }
             case OT::EventControl: {
+                if (emit_coro_dyn_trig(s, o, in)) return;
                 int tid = add_coro_trig(ref1(s, "VpiCondition"), cur_scope_);
                 if (tid < 0) return;
                 o += I + top + "_coro_check_triggers();\n";
@@ -11670,6 +12203,7 @@ protected:
             }
             case OT::IfStmt:
             case OT::IfElse: {
+                if (emit_qualified_if(s, o, in, false, true)) return;
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
@@ -11860,7 +12394,9 @@ protected:
                     if (f && coro_fns_.contains(f)) {
                         gen_fn(f);
                         auto args = lst(s, "Tf_call_args");
-                        std::string fcpp = (f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp;
+                        std::string fcpp = f->owner_cls
+                            ? (f->is_static && cur_cls_ != f->owner_cls ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp)
+                            : (cur_cls_ ? ("_g_top->" + f->cpp) : f->cpp);
                         std::string pre, post, call = "co_await " + fcpp + "(_proc";
                         for (size_t i = 0; i < f->params.size(); ++i) {
                             if (f->bindings.contains(f->params[i])) continue;
@@ -12151,17 +12687,21 @@ protected:
         o += "  }\n";
         o += "  void _coro_check_triggers() {\n";
         o += "    if (_finished) return;\n";
+        if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    eval_comb0();\n";
         if (!coro_trigs_.empty()) {
             for (const auto& tr : coro_trigs_) o += tr.check_code;
         }
+        o += "    _coro_sched.check_dyn_triggers();\n";
         o += "  }\n";
         o += "  bool _coro_resume_triggers() {\n";
         o += "    bool any = false;\n";
         for (const auto& tr : coro_trigs_)
             o += "    any |= _ctrig_" + std::to_string(tr.id) + ".resume_ready();\n";
+        o += "    any |= _coro_sched.resume_dyn_triggers();\n";
         o += "    return any;\n  }\n";
         o += "  void _coro_settle() {\n";
+        if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
         o += "      bool _zero_or_wait = false;\n";
         o += "      for (unsigned _act = 0; _act < 1000000u && !_finished; ++_act) {\n";
@@ -12169,6 +12709,7 @@ protected:
         o += "        if (_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
         o += "        if (_coro_resume_triggers()) _s = true;\n";
+        if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
         o += "        if (!_finished) { eval_p0(); eval_comb0(); }\n";
         o += "        _coro_check_triggers();\n";
         o += "        if (_coro_resume_triggers()) _s = true;\n";
@@ -12194,11 +12735,14 @@ protected:
             o += "        continue;\n";
             o += "      }\n";
         }
+        if (!sva_observe_.empty()) o += "      if (!_finished) _sva_observe();\n";
+        if (!sva_actions_.empty()) o += "      if (!_finished && _sva_pending) { _sva_react(); continue; }\n";
         o += "      break;\n";
         o += "    }\n";
         o += "    if (_finished) _coro_clear();\n";
         o += "  }\n";
         o += "  void _coro_start() {\n";
+        if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    _coro_sample_init();\n";
         if (coro_has_nba_) o += "    snap0();\n";
         for (const std::string& hn : coro_init_launches_) {
@@ -12632,6 +13176,20 @@ template <unsigned Bits> struct Wide {
 };
 template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r = r.put_bits(static_cast<int64_t>(i * w), w, v); return r; }
 template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r = r.put_wide(static_cast<int64_t>(i * B), v); return r; }
+template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t slice_w) {
+  if (slice_w == 0u || slice_w >= W) return src;
+  Wide<W> out;
+  for (uint32_t src_lo = 0u; src_lo < W;) {
+    const uint32_t chunk = (slice_w < W - src_lo) ? slice_w : (W - src_lo);
+    const uint32_t dst_lo = W - src_lo - chunk;
+    for (uint32_t done = 0u; done < chunk; done += 64u) {
+      const uint32_t sub = (64u < chunk - done) ? 64u : (chunk - done);
+      out.set_bits(static_cast<int64_t>(dst_lo + done), sub, src.extract_u64(static_cast<int64_t>(src_lo + done), sub));
+    }
+    src_lo += chunk;
+  }
+  return out;
+}
 }
 )RT";
     }
@@ -12729,6 +13287,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
 )RT";
         o += "  static inline unsigned vsim_par(uint64_t v) { return static_cast<unsigned>(std::popcount(v) & 1); }\n";
         o += "  static inline uint64_t vsim_rep(uint64_t b, unsigned w, uint64_t n) { uint64_t r = 0; for (uint64_t i = 0; i < n; ++i) r |= (i * w < 64u) ? (b << (i * w)) : 0ULL; return r; }\n";
+        o += "  template <unsigned W> static inline uint64_t vsim_stream_rl_u64(uint64_t src, uint32_t sw) { const uint64_t wm = W >= 64u ? ~0ULL : ((1ULL << W) - 1ULL); const uint64_t v = src & wm; if (sw == 0u || sw >= W) return v; uint64_t out = 0ULL; for (uint32_t s = 0u; s < W;) { const uint32_t ch = (sw < W - s) ? sw : (W - s); const uint32_t d = W - s - ch; const uint64_t m = ch >= 64u ? ~0ULL : ((1ULL << ch) - 1ULL); out |= ((v >> s) & m) << d; s += ch; } return out; }\n";
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
         o += "  template <class T> static inline uint64_t vsim_ard(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < a.size() ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
         o += "  template <class T, size_t N> static inline T vsim_ard_w(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? a[k] : T{}; }\n";
@@ -13097,6 +13656,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  int _force_from" + std::to_string(target) + " = -1;\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
+            for (size_t i = 0; i < parts_[k].chg_code.size(); ++i) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
             o += "  bool _chg" + std::to_string(k) + " = false;\n";
             o += "  bool _dirty" + std::to_string(k) + " = true;\n";
             for (Sig* s : parts_[k].pins) o += "  " + stype(s->w) + " _pin" + std::to_string(k) + "_" + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
@@ -13276,6 +13836,8 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             // Declaration initializers establish the history before time-zero processes.
             for (size_t i = 0; i < parts_[0].edge_code.size(); ++i)
                 o += "    prev_e0_" + std::to_string(i) + " = " + parts_[0].edge_code[i] + ";\n";
+            for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
+                o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
         }
         if (use_coro_) o += "    _coro_start();\n";
         else if (has_delay_) o+="    resume_initial();\n";
@@ -13295,9 +13857,12 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
         o += sva_init_;
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         if (mt) o += "    eval_epi();\n";
-        for (size_t k = 0; k < parts_.size(); ++k)
+        for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
                 o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+            for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
+                o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
+        }
         o += "    }\n    } catch (const ModelExit&) {}\n";
         if (use_coro_) o += "    if (_finished) _coro_clear();\n";
         if (mt) o += "    if (!_finished) start_workers();\n";
@@ -13341,13 +13906,14 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
             o += "  }\n";
             o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
                  " {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
-            if (!P.edge_code.empty()) {
+            if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // A chain of distinct wait continuations can legitimately
                 // consume more than eight rounds in a single simulation tick.
                 // Reserve one round per segment plus the usual settle margin.
                 o += wait_processes_ ? "    for (unsigned _i = 0; ; ++_i) {\n"
                                      : "    for (int _i = 0; _i < 8; ++_i) {\n";
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "      const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
                 std::string any;
                 std::vector<std::pair<int, int>> run; // (local trigger idx, seq id)
@@ -13361,6 +13927,10 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                                                               : "prev_e" + K + "_" + std::to_string(id);
                         t += pos ? "(c" + std::to_string(id) + " && !" + prev + ")"
                                  : "(!c" + std::to_string(id) + " && " + prev + ")";
+                    }
+                    for (int cid : it.chg_use) {
+                        if (!t.empty()) t += " || ";
+                        t += "!(cc" + std::to_string(cid) + " == prev_c" + K + "_" + std::to_string(cid) + ")";
                     }
                     if (it.delayed_edge >= 0) {
                         const auto due = "_edge_due" + std::to_string(it.delayed_edge);
@@ -13389,6 +13959,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                     ++j;
                 }
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "      prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
                 // Snapshot once for coincident edges and timed continuations.
                 // The slot advances before dispatch so delta cycles cannot replay it.
                 const bool calendar = has_delay_ && !oscillators_.empty();
@@ -13449,7 +14020,7 @@ template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint
                      "      if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
                 o += "    if (_finished) _coro_clear();\n";
             } else {
-                if (has_delay_ && (oscillators_.empty() || parts_[0].edge_code.empty())) o += "resume_initial(); ";
+                if (has_delay_ && (oscillators_.empty() || (parts_[0].edge_code.empty() && parts_[0].chg_code.empty()))) o += "resume_initial(); ";
                 o += "if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
             }
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";

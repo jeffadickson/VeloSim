@@ -122,6 +122,52 @@ int main() {
     if (lv_tri(lv_iff(two1x, two01)) != 1) ++failures;
     if (lv_tri(lv_iff(two1x, two00)) != 0) ++failures;
     if (lv_tri(lv_iff(two0x, two01)) != 2) ++failures;
+
+    // IEEE 1800 Table 11-4 lv_pow cases
+    if (!lv_pow(Lv<8>(2ULL), false, Lv<8>(3ULL), false).same(Lv<8>(8ULL))) ++failures;
+    if (!lv_pow(Lv<8>(0ULL), false, Lv<8>(0ULL), false).same(Lv<8>(1ULL))) ++failures;
+    if (!lv_pow(Lv<8>::allx(), false, Lv<8>(0ULL), false).same(Lv<8>::allx())) ++failures;
+    if (!lv_pow(Lv<8>(2ULL), false, Lv<8>::allx(), false).same(Lv<8>::allx())) ++failures;
+    if (!lv_pow(Lv<8>(0ULL), true, Lv<8>::ones(), true).same(Lv<8>::allx())) ++failures;
+    if (!lv_pow(Lv<8>(1ULL), true, Lv<8>::ones(), true).same(Lv<8>(1ULL))) ++failures;
+    if (!lv_pow(Lv<8>::ones(), true, Lv<8>(0xFDULL), true).same(Lv<8>::ones())) ++failures;
+    if (!lv_pow(Lv<8>::ones(), true, Lv<8>(0xFEULL), true).same(Lv<8>(1ULL))) ++failures;
+    if (!lv_pow(Lv<8>(2ULL), true, Lv<8>::ones(), true).same(Lv<8>(0ULL))) ++failures;
+    if (!lv_pow(Lv<8>(0xFEULL), true, Lv<8>(3ULL), false).same(Lv<8>(0xF8ULL))) ++failures;
+    // Wide & huge-exponent early termination cases
+    Lv<128> bigExp{};
+    bigExp.set_bit(100u, 1u, 0u);
+    if (!lv_pow(Lv<16>(3ULL), false, bigExp, false).same(Lv<16>(1ULL))) ++failures;
+    if (!lv_pow(Lv<16>(2ULL), false, bigExp, false).same(Lv<16>(0ULL))) ++failures;
+    if (!lv_pow(Lv<72>(3ULL), false, Lv<8>(5ULL), false).same(Lv<72>(243ULL))) ++failures;
+
+    // 4-state lv_stream_rl (divisible roundtrip, IEEE 1800 non-multiple double-apply, X/Z preservation)
+    if (!lv_stream_rl(Lv<16>(0x1234ULL), 4u).same(Lv<16>(0x4321ULL))) ++failures;
+    if (!lv_stream_rl(Lv<16>(0x4321ULL), 4u).same(Lv<16>(0x1234ULL))) ++failures;
+    if (!lv_stream_rl(Lv<4>(1ULL), 3u).same(Lv<4>(2ULL))) ++failures;
+    if (!lv_stream_rl(lv_stream_rl(Lv<4>(1ULL), 3u), 3u).same(Lv<4>(4ULL))) ++failures;
+    if (!lv_stream_rl(Lv<11>(0x497ULL), 4u).same(Lv<11>(0x3ccULL))) ++failures;
+    Lv<10> p10{};
+    for (unsigned i = 0; i < 10u; ++i) p10.set_bit(i, (i & 1u), (i % 3u == 0u) ? 1u : 0u);
+    const Lv<10> r10 = lv_stream_rl(p10, 4u);
+    for (unsigned k = 0; k < 4u; ++k) {
+        if (r10.bit_a(6u + k) != p10.bit_a(k) || r10.bit_b(6u + k) != p10.bit_b(k)) ++failures;
+        if (r10.bit_a(2u + k) != p10.bit_a(4u + k) || r10.bit_b(2u + k) != p10.bit_b(4u + k)) ++failures;
+    }
+    for (unsigned k = 0; k < 2u; ++k) {
+        if (r10.bit_a(k) != p10.bit_a(8u + k) || r10.bit_b(k) != p10.bit_b(8u + k)) ++failures;
+    }
+    if (!lv_stream_rl(p10, 10u).same(p10) || !lv_stream_rl(p10, 0u).same(p10)) ++failures;
+    Lv<70> p70{};
+    for (unsigned i = 0; i < 70u; ++i) p70.set_bit(i, (i * 3u) & 1u, (i % 5u == 0u) ? 1u : 0u);
+    const Lv<70> r70 = lv_stream_rl(p70, 8u);
+    for (unsigned k = 0; k < 6u; ++k) {
+        if (r70.bit_a(k) != p70.bit_a(64u + k) || r70.bit_b(k) != p70.bit_b(64u + k)) ++failures;
+    }
+    for (unsigned k = 0; k < 8u; ++k) {
+        if (r70.bit_a(62u + k) != p70.bit_a(k) || r70.bit_b(62u + k) != p70.bit_b(k)) ++failures;
+    }
+
     if (failures) std::fprintf(stderr, "%u four-state failures\n", failures);
     return failures ? 1 : 0;
 }
