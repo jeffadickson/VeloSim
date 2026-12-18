@@ -1,5 +1,9 @@
 # M10 checkpoint
 
+## Latest C# Inventory W Baseline (`QUAL-393`, December 18, 2026)
+
+Paired frontend `34f78ae0a1c95aa16eccd81fbecab4c7ffdbc823` (`VFE-M10-INTERVAL-231`, `pin511` `.NET SDK 11.0.101`: `342/342` `Vfe.Tests`, `233/233` `Vfe.FuzzTests` at `VFE_FUZZ_ITER=256`, merged Coverlet `[Vfe]` `62.44%` line / `50.5%` branch / `75.52%` method, `4/4` isolated mutants killed) with VeloSim `7fffa9fa7c6551c756897ddf0244f59a2aab7f3f` (`build451` Clang 19.1.1 Release: `59/59` fast CTests, `318/318` `compiler_csharp_packed`, `3/3` `host_contracts.py`, `41/41` `velosim_contracts.py`, `0` ASan/UBSan/LSan errors in `asan451` + `llvm-cov-19`). Clean Inventory W (`cs2238w511`, `3827 s` across 16 shards, zero retries, `reconcile.exit = 0`) reached **`1,384/2,238`** accepted (**+215** vs V, **+284** vs T), **`1,316`** simulated (`1,270` other, `42` golden, `4` negative; **+198 new**, **0 lost**), **`68`** `no-simulation` (`64` compile-only, `3` lint, `1` diagnostic; **+17**, **0 lost**), `1` skip (`t_array_pattern_enum`), and `853` failures (`534` unsupported, `155` simulate, `105` generate, `20` driver, `17` expectation, `15` elaborate, `7` native; `0` signals/timeouts). `velosim_reach.py` verified `100/100` `observed` (`output_match=True`, `0` `unverified`), while audit logged `7` early-termination simulations missing `All Finished` and kept `QUAL-236` open on `t_constraint_operators`. See `verification/m10/csharp-inventory-w.{json,tsv}` and `docs/m10-next-session.md`.
+
 ## Inline receiver inputs, December 15 20:21 UTC
 
 Use the commit adding receiver-inputs.json and frontend 9b1936a.

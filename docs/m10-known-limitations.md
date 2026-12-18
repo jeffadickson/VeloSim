@@ -1,5 +1,13 @@
 # Open qualification limits
 
+## Inventory W open defects and remaining failures (`QUAL-393`, `cs2238w511`)
+
+Across the 198 new positive simulations in Inventory W (`cs2238w511`, `pin511` `34f78ae` + `build451` `7fffa9f`), seven `driver-ok-other` runs exit `0` prematurely without reaching `*-* All Finished *-*` (`semanticFailureCount = 7`; masked because their upstream `.py` drivers do not set `check_finished=True`, vs. `0` in Inventory V): `t_assigndly_dynamic`, `t_delay_1step`, `t_event_array_fire`, `t_fork_join_none_any_nested`, `t_interface_array_parameter_aggregate`, `t_process_propagation`, and `t_virtual_interface_member_trigger_real`.
+
+In `rand|constr` (`159/165` accepted, `155` simulated) and historical `117` (`111/117`), `t_constraint_operators` passed without modifying the seed or weakening line 105 solely because coupled-component `_rng` call order shifted away from the `7/257` seeds hitting the `QUAL-236` upstream signedness discrepancy; `QUAL-236` remains open, alongside `t_constraint_global_cls_arr`, `t_randomize_inline_var_ctl_unsup_{1,2}`, `t_randomize_method_types_unsup`, `t_randomize_null_unsup`, and `t_randsequence_svtests`.
+
+Remaining Inventory W non-accepted distribution (`853` failures + `1` upstream skip `t_array_pattern_enum`): `534` `unsupported-failure`, `155` `simulate-failure`, `105` `generate-failure`, `20` `driver-failure`, `17` `expectation-or-driver-failure`, `15` `elaborate-failure`, and `7` `native-failure`.
+
 Conditional waits require frontend 5434d8d or newer and fresh elaboration.
 Earlier graphs can omit the entire wait and controlled statement. The
 two-state startup path handles finite straight-line conditional waits.
