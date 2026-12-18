@@ -676,6 +676,513 @@ void qualification_boundaries() {
           contains(member.header_source, ", 4, false).live_number()}"), "member sign differs from explicit slice");
 }
 
+void wave231_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.enable_coroutines = true;
+        o.require_executable_timing = true;
+        o.allow_delays = true;
+        o.uniform_timescale = true;
+        o.time_unit_exponent = -9;
+        o.time_precision_exponent = -12;
+        o.timescale_override = false;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name, int tunit, int tprec) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        top->set_int("VpiTimeUnit", tunit);
+        top->set_int("VpiTimePrecision", tprec);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", target->name());
+        r->set_ref("Actual_group", target);
+        return r;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* scope, const char* nm, int width = 32) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = scope;
+        v->set_string("VpiName", nm);
+        auto* ts = db.create(UhdmObjectType::LogicTypespec);
+        ts->parent = v;
+        if (width > 1) {
+            auto* rng = db.create(UhdmObjectType::Range);
+            rng->parent = ts;
+            auto* hi = db.create(UhdmObjectType::Constant);
+            hi->parent = rng;
+            hi->set_string("VpiValue", "UINT:" + std::to_string(width - 1));
+            auto* lo = db.create(UhdmObjectType::Constant);
+            lo->parent = rng;
+            lo->set_string("VpiValue", "UINT:0");
+            rng->set_ref("Left_expr", hi);
+            rng->set_ref("Right_expr", lo);
+            ts->add_list_ref("Ranges", rng);
+        }
+        v->set_ref("Typespec", ts);
+        scope->add_list_ref("Variables", v);
+        return v;
+    };
+    auto make_finish = [](UhdmDatabase& db, UhdmNode* parent) {
+        auto* st = db.create(UhdmObjectType::SysTaskCall);
+        st->parent = parent;
+        st->set_string("VpiName", "$finish");
+        return st;
+    };
+
+    // 1. #1step literal delay emits 1 precision tick in coroutine mode.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t", 1, 0);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = init;
+        auto* rep = db.create(UhdmObjectType::Repeat);
+        rep->parent = blk;
+        auto* cnt = db.create(UhdmObjectType::Constant);
+        cnt->parent = rep;
+        cnt->set_string("VpiValue", "UINT:10");
+        rep->set_ref("VpiCondition", cnt);
+        auto* dly = db.create(UhdmObjectType::DelayControl);
+        dly->parent = rep;
+        dly->set_string("VpiDelay", "#1step");
+        rep->set_ref("VpiStmt", dly);
+        blk->add_list_ref("Stmts", rep);
+        blk->add_list_ref("Stmts", make_finish(db, blk));
+        init->set_ref("Stmt", blk);
+        top->add_list_ref("Process", init);
+        auto opts = mk_opts();
+        opts.time_unit_exponent = 1;
+        opts.time_precision_exponent = 0;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok(), "#1step emission succeeds");
+        CHECK(contains(r.header_source, "_coro_sched.delay(") && contains(r.header_source, "1ULL, _proc)"),
+              "#1step emits 1-tick delay");
+    }
+
+    // 2. Blocking and non-blocking intra-assignment delay and event controls.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t", -9, -12);
+        auto* a = make_var(db, top, "a");
+        auto* b = make_var(db, top, "b");
+        auto* c = make_var(db, top, "c");
+        auto* d = make_var(db, top, "d");
+        auto* ev = db.create(UhdmObjectType::NamedEvent);
+        ev->parent = top;
+        ev->set_string("VpiName", "ev");
+        top->add_list_ref("Named_events", ev);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = init;
+        // a = #2 b;
+        auto* as1 = db.create(UhdmObjectType::Assignment);
+        as1->parent = blk;
+        as1->set_bool("VpiBlocking", true);
+        as1->set_ref("Lhs", make_ref(db, as1, a));
+        as1->set_ref("Rhs", make_ref(db, as1, b));
+        auto* dc1 = db.create(UhdmObjectType::DelayControl);
+        dc1->parent = as1;
+        dc1->set_string("VpiDelay", "#2");
+        as1->set_ref("Delay_control", dc1);
+        blk->add_list_ref("Stmts", as1);
+        // c <= #3 d;
+        auto* as2 = db.create(UhdmObjectType::Assignment);
+        as2->parent = blk;
+        as2->set_bool("VpiBlocking", false);
+        as2->set_ref("Lhs", make_ref(db, as2, c));
+        as2->set_ref("Rhs", make_ref(db, as2, d));
+        auto* dc2 = db.create(UhdmObjectType::DelayControl);
+        dc2->parent = as2;
+        dc2->set_string("VpiDelay", "#3");
+        as2->set_ref("Delay_control", dc2);
+        blk->add_list_ref("Stmts", as2);
+        // d <= @ev b;
+        auto* as3 = db.create(UhdmObjectType::Assignment);
+        as3->parent = blk;
+        as3->set_bool("VpiBlocking", false);
+        as3->set_ref("Lhs", make_ref(db, as3, d));
+        as3->set_ref("Rhs", make_ref(db, as3, b));
+        auto* ec3 = db.create(UhdmObjectType::EventControl);
+        ec3->parent = as3;
+        ec3->set_ref("VpiCondition", make_ref(db, ec3, ev));
+        as3->set_ref("Event_control", ec3);
+        blk->add_list_ref("Stmts", as3);
+        blk->add_list_ref("Stmts", make_finish(db, blk));
+        init->set_ref("Stmt", blk);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "intra-assignment delay/event control emission succeeds");
+        CHECK(contains(r.header_source, "_coro_intra_"), "non-blocking intra-assign emits detached helper");
+        CHECK(contains(r.header_source, "_coro_sched.delay("), "intra-assign delay emits scheduler delay");
+    }
+
+    // 3. $unit package named event pre-registration and trigger.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t", -9, -12);
+        auto* pkg = db.create(UhdmObjectType::Package);
+        pkg->parent = design;
+        pkg->set_string("VpiName", "$unit");
+        pkg->set_string("VpiFullName", "$unit");
+        pkg->set_int("VpiTimeUnit", -9);
+        pkg->set_int("VpiTimePrecision", -12);
+        auto* uev = db.create(UhdmObjectType::NamedEvent);
+        uev->parent = pkg;
+        uev->set_string("VpiName", "unit_ev");
+        pkg->add_list_ref("Named_events", uev);
+        design->add_list_ref("AllPackages", pkg);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = init;
+        auto* trig = db.create(UhdmObjectType::SysTaskCall);
+        trig->parent = blk;
+        trig->set_string("VpiName", "vfe.event.trigger");
+        trig->add_list_ref("Tf_call_args", make_ref(db, trig, uev));
+        blk->add_list_ref("Stmts", trig);
+        blk->add_list_ref("Stmts", make_finish(db, blk));
+        init->set_ref("Stmt", blk);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "$unit named event emission succeeds");
+    }
+
+    // 4. $printtimescale inside a $unit task resolves package name and timescale.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t", -9, -12);
+        auto* pkg = db.create(UhdmObjectType::Package);
+        pkg->parent = design;
+        pkg->set_string("VpiName", "$unit");
+        pkg->set_string("VpiFullName", "$unit");
+        pkg->set_int("VpiTimeUnit", -9);
+        pkg->set_int("VpiTimePrecision", -12);
+        auto* task = db.create(UhdmObjectType::Task);
+        task->parent = pkg;
+        task->set_string("VpiName", "show");
+        task->set_ref("Instance", pkg);
+        auto* pt = db.create(UhdmObjectType::SysTaskCall);
+        pt->parent = task;
+        pt->set_string("VpiName", "$printtimescale");
+        task->set_ref("Stmt", pt);
+        pkg->add_list_ref("Task_funcs", task);
+        design->add_list_ref("AllPackages", pkg);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = init;
+        auto* tc = db.create(UhdmObjectType::TaskCall);
+        tc->parent = blk;
+        tc->set_string("VpiName", "show");
+        tc->set_ref("Task", task);
+        blk->add_list_ref("Stmts", tc);
+        blk->add_list_ref("Stmts", make_finish(db, blk));
+        init->set_ref("Stmt", blk);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "$printtimescale in $unit emission succeeds");
+        CHECK(contains(r.header_source, "Time scale of $unit is "), "$printtimescale prints $unit name");
+    }
+
+    // 5. always process::self() emits persistent handle (direct UHDM matching C# std::process).
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t", -9, -12);
+        auto* pdefn = db.create(UhdmObjectType::ClassDefn);
+        pdefn->parent = design;
+        pdefn->set_string("VpiName", "std::process");
+        auto* pattr = db.create(UhdmObjectType::Attribute);
+        pattr->parent = pdefn;
+        pattr->set_string("VpiName", "vfe.process.1");
+        pattr->set_string("VpiValue", "1");
+        pdefn->add_list_ref("Attributes", pattr);
+        auto* self_fn = db.create(UhdmObjectType::Function);
+        self_fn->parent = pdefn;
+        self_fn->set_string("VpiName", "self");
+        self_fn->set_bool("VpiAutomatic", false);
+        pdefn->add_list_ref("Task_funcs", self_fn);
+        design->add_list_ref("AllClasses", pdefn);
+        auto* pvar = db.create(UhdmObjectType::ClassVar);
+        pvar->parent = top;
+        pvar->set_string("VpiName", "p");
+        auto* pcls = db.create(UhdmObjectType::ClassTypespec);
+        pcls->parent = pvar;
+        pcls->set_string("VpiName", "std::process");
+        pcls->set_ref("Class_defn", pdefn);
+        pvar->set_ref("Typespec", pcls);
+        top->add_list_ref("Variables", pvar);
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = alw;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = blk;
+        asgn->set_bool("VpiBlocking", true);
+        asgn->set_ref("Lhs", make_ref(db, asgn, pvar));
+        auto* fc = db.create(UhdmObjectType::FuncCall);
+        fc->parent = asgn;
+        fc->set_string("VpiName", "self");
+        fc->set_ref("Function", self_fn);
+        asgn->set_ref("Rhs", fc);
+        blk->add_list_ref("Stmts", asgn);
+        blk->add_list_ref("Stmts", make_finish(db, blk));
+        alw->set_ref("Stmt", blk);
+        top->add_list_ref("Process", alw);
+        auto opts = mk_opts();
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "_always_proc_"), "always process::self() emits persistent handle");
+    }
+
+    // 6. _VRec_ unpacked struct equality and $assertcontrol(100).
+    {
+        auto opts = mk_opts();
+        auto eq = emit_text("module top; typedef struct { string txt; bit [3:0] b; } S; S s1, s2; "
+                            "initial if (s1 == s2) $finish; endmodule", "top", opts);
+        CHECK(eq.ok() && contains(eq.header_source, "operator==(const _VRec_") &&
+              contains(eq.header_source, ") == ("), "_VRec_ struct equality emits operator== and comparison");
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto ac = emit_text("module top; initial begin $assertcontrol(100); $finish; end endmodule", "top", opts);
+        CHECK(ac.ok() && contains(ac.header_source, "_ctx->assertControl(") &&
+              contains(ac.header_source, "0x64ULL"), "$assertcontrol(100) calls context assertControl");
+    }
+
+    // 7. B1: Non-coro class method NBA sets _g_top->_coro_nba_pending in coroutine mode.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t", -9, -12);
+        auto* x = make_var(db, top, "x");
+        auto* cdefn = db.create(UhdmObjectType::ClassDefn);
+        cdefn->parent = design;
+        cdefn->set_string("VpiName", "Drv");
+        auto* fn = db.create(UhdmObjectType::Task);
+        fn->parent = cdefn;
+        fn->set_string("VpiName", "drive");
+        auto* nb = db.create(UhdmObjectType::Assignment);
+        nb->parent = fn;
+        nb->set_bool("VpiBlocking", false);
+        nb->set_ref("Lhs", make_ref(db, nb, x));
+        auto* eight = db.create(UhdmObjectType::Constant);
+        eight->parent = nb;
+        eight->set_string("VpiValue", "UINT:8");
+        nb->set_ref("Rhs", eight);
+        fn->set_ref("Stmt", nb);
+        cdefn->add_list_ref("Task_funcs", fn);
+        design->add_list_ref("AllClasses", cdefn);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* dly = db.create(UhdmObjectType::DelayControl);
+        dly->parent = init;
+        dly->set_string("VpiDelay", "#1");
+        auto* rep = db.create(UhdmObjectType::Repeat);
+        rep->parent = top;
+        auto* two = db.create(UhdmObjectType::Constant);
+        two->parent = rep;
+        two->set_string("VpiValue", "UINT:2");
+        rep->set_ref("VpiCondition", two);
+        rep->set_ref("VpiStmt", dly);
+        dly->parent = rep;
+        init->set_ref("Stmt", rep);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_g_top->_coro_nba_pending = true;"),
+              "B1: non-coro class method NBA sets _g_top->_coro_nba_pending");
+    }
+
+    // 8. B2: Multi-top sibling task resolution and %m without synthetic top. prefix.
+    {
+        UhdmDatabase db;
+        auto [design, m1] = make_design(db, "m1", -9, -12);
+        auto* m2 = db.create(UhdmObjectType::ModuleInst);
+        m2->parent = design;
+        m2->set_string("VpiName", "m2");
+        m2->set_string("VpiDefName", "m2");
+        m2->set_string("VpiFullName", "m2");
+        m2->set_int("VpiTimeUnit", -9);
+        m2->set_int("VpiTimePrecision", -12);
+        auto* fin = db.create(UhdmObjectType::Task);
+        fin->parent = m2;
+        fin->set_string("VpiName", "fin");
+        auto* disp = db.create(UhdmObjectType::SysTaskCall);
+        disp->parent = fin;
+        disp->set_string("VpiName", "$display");
+        auto* fmt = db.create(UhdmObjectType::Constant);
+        fmt->parent = disp;
+        fmt->set_string("VpiValue", "STRING:%m");
+        disp->add_list_ref("Tf_call_args", fmt);
+        fin->set_ref("Stmt", disp);
+        m2->add_list_ref("Task_funcs", fin);
+        design->add_list_ref("TopModules", m2);
+        design->add_list_ref("AllModules", m2);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = m1;
+        auto* mc = db.create(UhdmObjectType::MethodTaskCall);
+        mc->parent = init;
+        mc->set_string("VpiName", "fin");
+        auto* pfx = db.create(UhdmObjectType::RefObj);
+        pfx->parent = mc;
+        pfx->set_string("VpiName", "m2");
+        mc->set_ref("Prefix", pfx);
+        init->set_ref("Stmt", mc);
+        m1->add_list_ref("Process", init);
+        auto opts = mk_opts();
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok(), "B2: multi-top sibling task call emits cleanly");
+        CHECK(contains(r.header_source, "\"m2.fin\"") && !contains(r.header_source, "\"top.m2.fin\""),
+              "B2: multi-top %m omits synthetic top. prefix");
+    }
+
+    // 9. B3: Level-sensitive always @(expr) with NBA uses change-detection prev_c.
+    {
+        auto opts = mk_opts();
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto r = emit_text("module top; int a, b, last; always @(a + b) last <= a + b; endmodule", "top", opts);
+        CHECK(r.ok() && contains(r.header_source, "prev_c0_"),
+              "B3: always @(expr) with NBA emits prev_c change detection");
+    }
+
+    // 10. P3-1: Clocking input #0 sampled on named event @e emits _cb_evg_ and _cb_obs_.
+    {
+        UhdmDatabase db;
+        auto [design, m] = make_design(db, "top", -3, -9);
+        auto* ev = db.create(UhdmObjectType::NamedEvent);
+        ev->parent = m; ev->set_string("VpiName", "e");
+        m->add_list_ref("Named_events", ev);
+        auto* data = db.create(UhdmObjectType::BitVar);
+        data->parent = m; data->set_string("VpiName", "data"); data->set_int("VpiSize", 1);
+        m->add_list_ref("Variables", data);
+        auto* cb = db.create(UhdmObjectType::ClockingBlock);
+        cb->parent = m; cb->set_string("VpiName", "cb");
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = cb;
+        auto* evr = db.create(UhdmObjectType::RefObj);
+        evr->parent = ec; evr->set_string("VpiName", "e"); evr->set_ref("Actual_group", ev);
+        ec->set_ref("VpiCondition", evr);
+        cb->set_ref("Clocking_event", ec);
+        auto* cio = db.create(UhdmObjectType::ClockingIoDecl);
+        cio->parent = cb; cio->set_string("VpiName", "data");
+        cio->set_int("VpiDirection", UhdmVpi::VpiInput);
+        auto* dr = db.create(UhdmObjectType::RefObj);
+        dr->parent = cio; dr->set_string("VpiName", "data"); dr->set_ref("Actual_group", data);
+        cio->set_ref("Expr", dr);
+        auto* sk = db.create(UhdmObjectType::DelayControl);
+        sk->parent = cio; sk->set_string("VpiDelay", "#0");
+        cio->set_ref("Input_skew", sk);
+        cb->add_list_ref("Clocking_io_decls", cio);
+        m->add_list_ref("Clocking_blocks", cb);
+        auto opts = mk_opts();
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "_cb_evg_") && contains(r.header_source, "_cb_obs_"),
+              "P3-1: clocking @e input #0 emits event-gen sampling and observed commit");
+    }
+
+    // 11. P3-2: 4-state constant parameter ===/!== in 2-state mode.
+    {
+        UhdmDatabase db;
+        auto [design, m] = make_design(db, "top", -9, -12);
+        auto* pxx = db.create(UhdmObjectType::Parameter);
+        pxx->parent = m;
+        pxx->set_string("VpiName", "XX");
+        pxx->set_int("VpiSize", 2);
+        auto* cxx = db.create(UhdmObjectType::Constant);
+        cxx->parent = pxx;
+        cxx->set_int("VpiSize", 2);
+        cxx->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
+        cxx->set_string("VpiValue", "BIN:xx");
+        pxx->set_ref("Expr", cxx);
+        auto* pa = db.create(UhdmObjectType::ParamAssign);
+        pa->parent = m;
+        pa->set_ref("Lhs", pxx);
+        pa->set_ref("Rhs", cxx);
+        m->add_list_ref("Parameters", pxx);
+        m->add_list_ref("Param_assigns", pa);
+
+        auto* out0 = db.create(UhdmObjectType::LogicVar);
+        out0->parent = m; out0->set_string("VpiName", "o0"); out0->set_int("VpiSize", 1);
+        auto* out1 = db.create(UhdmObjectType::LogicVar);
+        out1->parent = m; out1->set_string("VpiName", "o1"); out1->set_int("VpiSize", 1);
+        auto* out2 = db.create(UhdmObjectType::LogicVar);
+        out2->parent = m; out2->set_string("VpiName", "o2"); out2->set_int("VpiSize", 1);
+        m->add_list_ref("Variables", out0);
+        m->add_list_ref("Variables", out1);
+        m->add_list_ref("Variables", out2);
+
+        auto add_cmp = [&](UhdmObjectType, UhdmNode* dst, UhdmNode* rhs) {
+            auto* ca = db.create(UhdmObjectType::ContAssign);
+            ca->parent = m;
+            auto* lref = db.create(UhdmObjectType::RefObj);
+            lref->parent = ca; lref->set_string("VpiName", dst->name()); lref->set_ref("Actual_group", dst);
+            auto* op = db.create(UhdmObjectType::Operation);
+            op->parent = ca; op->set_int("VpiOpType", UhdmVpi::VpiCaseEqOp);
+            auto* xref = db.create(UhdmObjectType::RefObj);
+            xref->parent = op; xref->set_string("VpiName", "XX"); xref->set_ref("Actual_group", pxx);
+            op->add_list_ref("Operands", xref);
+            op->add_list_ref("Operands", rhs);
+            ca->set_ref("Lhs", lref);
+            ca->set_ref("Rhs", op);
+            m->add_list_ref("Cont_assigns", ca);
+        };
+        auto* c0 = db.create(UhdmObjectType::Constant);
+        c0->set_int("VpiSize", 32); c0->set_int("VpiConstType", UhdmVpi::VpiIntConst); c0->set_string("VpiValue", "INT:0");
+        auto* cxx2 = db.create(UhdmObjectType::Constant);
+        cxx2->set_int("VpiSize", 2); cxx2->set_int("VpiConstType", UhdmVpi::VpiBinaryConst); cxx2->set_string("VpiValue", "BIN:xx");
+        auto* czz2 = db.create(UhdmObjectType::Constant);
+        czz2->set_int("VpiSize", 2); czz2->set_int("VpiConstType", UhdmVpi::VpiBinaryConst); czz2->set_string("VpiValue", "BIN:zz");
+        add_cmp(UhdmObjectType::Operation, out0, c0);
+        add_cmp(UhdmObjectType::Operation, out1, cxx2);
+        add_cmp(UhdmObjectType::Operation, out2, czz2);
+
+        auto opts = mk_opts();
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "s0_o0 = static_cast<uint8_t>(0ULL);") &&
+              contains(r.header_source, "s1_o1 = static_cast<uint8_t>(1ULL);") &&
+              contains(r.header_source, "s2_o2 = static_cast<uint8_t>(0ULL);"),
+              "P3-2: 4-state parameter === compares 4-state planes (0, 1, 0)");
+    }
+
+    // 12. P3-3: Coroutine mode honors --split-initial.
+    {
+        auto opts = mk_opts();
+        opts.initial_source_filename = "Vt_coro___024root__build0__Slow.cpp";
+        auto r = emit_text("module top; event e; initial begin @e; $finish; end endmodule", "top", opts);
+        CHECK(r.ok() && !r.initial_source.empty() &&
+              contains(r.header_source, "\n#include \"Vt_coro___024root__build0__Slow.cpp\"\n"),
+              "P3-3: coroutine _coro_start emits split initial include at column 0");
+    }
+
+    // 13. P3-4: Delayed bit-select continuous assigns emit masked _inertial commits and reject --no-timing.
+    {
+        auto opts = mk_opts();
+        auto r = emit_text("module top; reg in; wire [2:0] w; assign #1 w[0] = 0, w[1] = w[2], w[2] = in; endmodule", "top", opts);
+        CHECK(r.ok() && contains(r.header_source, "_inertial") && contains(r.header_source, ".commit() & 0x1ULL"),
+              "P3-4: delayed bit-select continuous assign emits masked inertial commit");
+        opts.allow_delays = false;
+        opts.require_executable_timing = false;
+        auto r_nt = emit_text("module top; reg in; wire [2:0] w; assign #1 w[0] = 0, w[1] = w[2], w[2] = in; endmodule", "top", opts);
+        CHECK(!r_nt.ok(), "P3-4: delayed bit-select continuous assign rejects --no-timing");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -692,6 +1199,7 @@ int main() {
     incompatible_class_cast();
     sva_assertions();
     sv_oop_and_containers();
+    wave231_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

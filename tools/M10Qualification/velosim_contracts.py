@@ -396,6 +396,8 @@ class Contracts(unittest.TestCase):
             for key in ("v_flags2", "verilator_flags2"):
                 self.test.compile(**{key: ["--binary"]})
                 front, generate, native = self.test.events[-3:]
+                self.assertIn("-y", front["argv"])
+                self.assertIn("+libext+.v", front["argv"])
                 self.assertNotIn("--binary", front["argv"])
                 self.assertNotIn("--binary", generate["argv"])
                 self.assertIn("-DVS_TIMING_LOOP=1", native["argv"])

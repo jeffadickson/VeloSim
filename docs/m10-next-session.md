@@ -2911,3 +2911,13 @@ name failures and 16 more from dependencies. Check for later failures
 by ID. The Ubuntu tools are under /tmp/m10dev1212/tools2238/pkg/usr
 in bin and lib/x86_64-linux-gnu. Scope PATH and LD_LIBRARY_PATH to
 the replay only.
+
+## Wave 231 Complete (VSIM-M10-QUAL-394 / VFE-M10-INTERVAL-232) — Next Steps
+
+Wave 231 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `fdfc0f79ff99506fba2a2c96af643619bf030c2d`, `pin512`; `VeloSim`: `build451`, `velosim_csharp_uhdm` `b5558ae5953166579ba4d99255aad2a7d8e3bb4a4ce339f27f89d5fe4c758d89`, `velosim_cc` `a5b0663afaa99b4da3c3c8dc15f1e71998d58e7d6108af1602bddbeff4e91fca`). All fast gates passed (`352/352` `Vfe.Tests`, `233/233` `Vfe.FuzzTests`, `59/59` fast CTests, `41/41` `velosim_contracts.py`, `3/3` `host_contracts.py`, `40/44` focused Verilator v5.050 drivers).
+
+Recommended next steps:
+1. Run the full 2,238-driver **Inventory X** (`cs2238x512`) against `pin512` + `build451` and reconcile against Inventory W (`cs2238w511`: `1,384/2,238` `driver_ok`, `1,316` simulated, `68` `no-simulation`, `1` skip, `853` failed).
+2. Run `velosim_reach.py` on all newly recovered positive simulations and re-audit `All Finished` early-termination cases (including `t_assigndly_dynamic` / `t_assigndly_dynamic_delay`).
+3. Start **Wave 232**: nested unpacked struct arrays (`t_unpacked_struct_eq`), non-zero clocking input/output skews and intra-assignment cycle delay `##N` (`t_clocking_timing1`), and the top remaining failure families from Inventory X.
+4. Re-run `compiler_csharp_packed` (318+ probes) and Coverlet/mutation checks once Wave 232 lands (or before milestone sign-off).

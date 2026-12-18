@@ -302,10 +302,13 @@ public:
     void assertKill() { assertions_ = false; ++assert_kill_seq_; }
     uint64_t assertKillSeq() const { return assert_kill_seq_; }
     void assertControl(int64_t type) {
-        // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff
+        // IEEE 1800-2023 Table 20-5: 1..11 are valid control types; 3 off, 4 on, 5 kill, 8 failon, 9 failoff
         if (type == 3 || type == 9) assertions_ = false;
         else if (type == 4 || type == 8) assertions_ = true;
         else if (type == 5) assertKill();
+        else if (type < 1 || type > 11)
+            std::printf("%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+                        static_cast<long long>(type));
     }
     int argc() const { return static_cast<int>(args_.size()); }
     char** argv() { return argv_.empty() ? nullptr : argv_.data(); }
@@ -1215,6 +1218,12 @@ inline void sv_assert_set(bool on) { sv_assert_flag() = on; }
 inline void sv_assert_kill() { sv_assert_set(false); ++sv_assert_kill_seq(); }
 inline void sv_assert_control(int64_t type) {
     // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff (lock/unlock/pass/vacuous controls do not change failure reporting).
+    if (type < 1 || type > 11) {
+        std::fprintf(stderr, "%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+                     static_cast<long long>(type));
+        std::fflush(stderr);
+        return;
+    }
     if (type == 3 || type == 9) sv_assert_set(false);
     else if (type == 4 || type == 8) sv_assert_set(true);
     else if (type == 5) sv_assert_kill();
@@ -1687,7 +1696,7 @@ inline uint64_t sv_str_tolower(uint64_t v) { return sv_str_to_u64(sv_str_tolower
 inline uint64_t sv_str_substr(uint64_t v, int64_t i, int64_t j) { return sv_str_to_u64(sv_str_substr_s(sv_u64_to_str(v), i, j)); }
 inline int64_t sv_str_compare(uint64_t a, uint64_t b) { return sv_str_compare(sv_u64_to_str(a), sv_u64_to_str(b)); }
 inline int64_t sv_str_icompare(uint64_t a, uint64_t b) { return sv_str_icompare(sv_u64_to_str(a), sv_u64_to_str(b)); }
-inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unused]] uint64_t now = 0) {
+inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unused]] uint64_t now = 0, uint64_t scale = 0) {
     std::vector<FmtArg> args(list);
     std::string out;
     size_t i = 0;
@@ -1726,7 +1735,8 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 }
                 if (sv_timefmt().set) {
                     uint64_t ticks = a.low_word();
-                    for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
+                    if (scale) ticks *= scale;
+                    else for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
                     out += sv_fmt_time(ticks, zpad ? 0 : minw);
                 } else out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
                 continue;
@@ -3267,7 +3277,7 @@ struct VSemaphore {
             if ((proc && proc->sched && proc->sched->clearing) || (proc && proc->state == VProc::KILLED)) return false;
             if (need <= 0) return false;
             while (!sem.waiters.empty() && sem.waiters.front().second.dead()) sem.waiters.pop_front();
-            if (sem.waiters.empty() && sem.keys >= need) {
+            if (sem.keys >= need) {
                 sem.keys -= need;
                 return false;
             }

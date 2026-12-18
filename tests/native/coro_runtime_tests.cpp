@@ -446,6 +446,42 @@ void test_vproc_rng_stability() {
     assert(p1.use_count() == 1);
 }
 
+void test_semaphore_fast_path_and_fifo() {
+    RuntimeHarness h;
+    VSemaphore sem;
+    sem.keys = 1;
+    std::vector<std::string> log;
+    auto waiter = [&](std::shared_ptr<VProc> p, int64_t need, const char* tag) -> VCoro {
+        co_await sem.get(p, need);
+        log.push_back(tag);
+        co_return;
+    };
+    auto p1 = VProc::spawn(nullptr, &h.sched);
+    auto p2 = VProc::spawn(nullptr, &h.sched);
+    auto p3 = VProc::spawn(nullptr, &h.sched);
+    (void)waiter(p1, 2, "w2");
+    assert(log.empty());
+    assert(sem.waiters.size() == 1);
+    assert(sem.keys == 1);
+    // IEEE 1800 / Verilator: p2 requesting 1 key succeeds immediately even though p1 waits for 2.
+    (void)waiter(p2, 1, "fast1");
+    assert(log.size() == 1 && log[0] == "fast1");
+    assert(sem.keys == 0);
+    assert(sem.waiters.size() == 1);
+    // Queue p3 needing 1 key behind p1 (needing 2): put(2) must wake p1 first (FIFO).
+    (void)waiter(p3, 1, "queued1");
+    assert(sem.waiters.size() == 2);
+    sem.put(2, &h.sched);
+    assert(sem.keys == 0);
+    assert(sem.waiters.size() == 1);
+    assert(h.sched.resume_deferred());
+    assert(log.size() == 2 && log[1] == "w2");
+    sem.put(1, &h.sched);
+    assert(h.sched.resume_deferred());
+    assert(log.size() == 3 && log[2] == "queued1");
+    assert(sem.keys == 0 && sem.waiters.empty());
+}
+
 } // namespace
 
 int main() {
@@ -457,6 +493,7 @@ int main() {
     test_immediate_kill_unwind_and_scope_wrapper();
     test_dyn_trigger_poll_kill_and_clear();
     test_vproc_rng_stability();
+    test_semaphore_fast_path_and_fifo();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }

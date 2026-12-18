@@ -427,7 +427,8 @@ def install(namespace):
                     return
                 graph = out / "source.uhdm"
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
-                        "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t")]
+                        "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t"),
+                        "-y", managed("t"), "+libext+.v"]
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
