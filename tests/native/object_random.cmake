@@ -175,10 +175,45 @@ file(WRITE "${root}/list_activation.sv" "${plain}\nmodule t; C c; int changed; i
 simulate(list_activation 0 "^activation checked\n$")
 reject(selection_missing "${plain}" "if(c.randomize(x,missing)) $stop;" "RAND_ACTIVATION")
 reject(selection_static "class C; static int x; endclass" "if(c.randomize(x)) $stop;" "RAND_ACTIVATION")
-reject(selection_constraint "class C; rand int x; constraint fixed_x {x==4;} endclass" "if(c.randomize(x)) $stop;" "RAND_ACTIVATION")
+file(WRITE "${root}/selection_constraint.sv" "class C; rand int x; constraint fixed_x {x==4;} endclass
+module t; C c; initial begin
+  c=new; c.x=99; c.x.rand_mode(0);
+  if (!c.randomize(x) || c.x!=4 || c.x.rand_mode()!=0) $stop;
+  $display(\"constrained activation checked\"); $finish; end endmodule\n")
+simulate(selection_constraint 0 "^constrained activation checked\n$")
+reject(selection_constraint_multi "class C; rand int x, y; constraint fixed_x {x==4;} endclass" "if(c.randomize(x,y)) $stop;" "RAND_ACTIVATION")
 reject(selection_pair "class L;rand int x;endclass class C; L a,b; endclass" "if(c.randomize(a,b)) $stop;" "RAND_ACTIVATION")
-reject(wide "class C; rand bit [64:0] x; endclass" "if(c.randomize()) $stop;" "rand integral")
-reject(ordinary "class C; int x; endclass" "c.x.rand_mode(1);" "instance rand field")
+file(WRITE "${root}/wide_scalar.sv" [=[
+class C; rand bit [64:0] x; endclass
+module t;
+  C a, b;
+  bit [64:0] first, seen;
+  string state;
+  initial begin
+    a=new; b=new;
+    a.srandom(9137); b.srandom(9137);
+    state=a.get_randstate();
+    for (int i=0; i<128; i++) begin
+      if (!a.randomize() || !b.randomize()) $stop;
+      if (a.x != b.x) $stop;
+      if (i==0) first = a.x;
+      seen |= a.x;
+    end
+    if (seen != {65{1'b1}}) $stop;
+    a.set_randstate(state);
+    if (!a.randomize() || a.x != first) $stop;
+    a.x.rand_mode(0);
+    a.x = 65'h10000000000000005;
+    if (!a.randomize() || a.x != 65'h10000000000000005) $stop;
+    $display("wide65 checked");
+    $finish;
+  end
+endmodule
+]=])
+simulate(wide_scalar 0 "^wide65 checked\n$")
+reject(wide_signed "class C; rand bit signed [64:0] x; endclass" "if(c.randomize()) $stop;" "integral fields up to 64 bits")
+reject(wide_logic "class C; rand logic [64:0] x; endclass" "if(c.randomize()) $stop;" "integral fields up to 64 bits")
+reject(ordinary "class C; int x; endclass" "c.x.rand_mode(1);" "rand_mode needs a rand field")
 
 # Direct membership checks intentionally use comparisons rather than
 # reusing the compiler's inside expression implementation as the oracle.

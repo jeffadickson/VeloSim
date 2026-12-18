@@ -402,6 +402,50 @@ void test_dyn_trigger_poll_kill_and_clear() {
     }
 }
 
+void test_vproc_rng_stability() {
+    RuntimeHarness h;
+    auto p1 = VProc::spawn(nullptr, &h.sched);
+    p1->rng.seed(77);
+    const uint64_t expected_child = p1->rng();
+    const uint64_t expected_after = p1->rng();
+
+    p1->rng.seed(77);
+    {
+        VProcActiveGuard outer{p1};
+        assert(active_process_rng == &p1->rng);
+        auto w = VProc::spawn(p1, nullptr, true);
+        assert(w->is_scope_wrapper);
+        assert(w->process_owner().get() == p1.get());
+        auto c = VProc::spawn(w);
+        assert(!c->is_scope_wrapper);
+        assert(c->rng() == std::mt19937_64{expected_child}());
+        {
+            VProcActiveGuard wg{w};
+            assert(active_process_rng == &p1->rng);
+            VProcActiveGuard cg{c};
+            assert(active_process_rng == &c->rng);
+            assert(active_process_rng != &p1->rng);
+        }
+        assert(active_process_rng == &p1->rng);
+        assert(sv_rand() == expected_after);
+    }
+    assert(active_process_rng == nullptr);
+
+    struct FakeHandle {
+        std::shared_ptr<VProc> vproc;
+    };
+    {
+        auto h1 = std::make_shared<FakeHandle>();
+        h1->vproc = p1;
+        p1->sv_process_handle = h1;
+        assert(p1.use_count() == 2);
+        auto h2 = std::static_pointer_cast<FakeHandle>(p1->sv_process_handle.lock());
+        assert(h2.get() == h1.get());
+    }
+    assert(p1->sv_process_handle.expired());
+    assert(p1.use_count() == 1);
+}
+
 } // namespace
 
 int main() {
@@ -412,6 +456,7 @@ int main() {
     test_already_killed_await();
     test_immediate_kill_unwind_and_scope_wrapper();
     test_dyn_trigger_poll_kill_and_clear();
+    test_vproc_rng_stability();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }

@@ -26,26 +26,27 @@ template<class Model>
 int exercise(Model& model, VerilatedContext& context) {
     if constexpr (requires { model.clk; }) model.clk = false;
     if constexpr (requires { model.fastclk; }) model.fastclk = false;
+#if VS_TRACE
     [[maybe_unused]] bool trace_open = false;
     [[maybe_unused]] VerilatedVcdC tfp;
-    if constexpr (VS_TRACE && requires { model.trace(&tfp, 99); }) {
+    if constexpr (requires { model.trace(&tfp, 99); }) {
         model.trace(&tfp, 99);
         tfp.open(VS_TRACE_FILE);
         trace_open = tfp.isOpen();
     }
     auto trace_dump = [&]() {
-        if constexpr (VS_TRACE) {
-            if (trace_open) tfp.dump(context.time());
-        }
+        if (trace_open) tfp.dump(context.time());
     };
     auto trace_close = [&]() {
-        if constexpr (VS_TRACE) {
-            if (trace_open) {
-                tfp.close();
-                trace_open = false;
-            }
+        if (trace_open) {
+            tfp.close();
+            trace_open = false;
         }
     };
+#else
+    auto trace_dump = [&]() {};
+    auto trace_close = [&]() {};
+#endif
     constexpr auto limit = VS_SIM_TIME * VS_MULT;
     if constexpr (VS_TIMING_LOOP) {
         // v5.050 _make_main bounds clocked runs only. Unclocked runs

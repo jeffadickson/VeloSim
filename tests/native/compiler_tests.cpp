@@ -284,7 +284,11 @@ void sva_assertions() {
     CHECK(!missing.ok(), "never silently omit an unsupported four-state property");
     CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
     CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");
-    auto bad = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[->2] |-> a);\nendmodule\n", "b", o);
+    auto goto_ok = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[->2] |-> a);\nendmodule\n", "b", o);
+    CHECK(goto_ok.ok() && contains(goto_ok.header_source, "steps.push_back({0, 0, 0, 2, 2, false, 1})"), "goto repetition emits rep_kind=1");
+    auto nonconsec_ok = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[=2] |-> a);\nendmodule\n", "b", o);
+    CHECK(nonconsec_ok.ok() && contains(nonconsec_ok.header_source, ", false, 2})"), "non-consecutive repetition emits rep_kind=2");
+    auto bad = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) (a[*1:$] intersect a) |-> a);\nendmodule\n", "b", o);
     CHECK(!bad.ok(), "unsupported SVA construct is rejected explicitly");
 }
 
@@ -505,7 +509,7 @@ void name_resolution() {
                            "  initial begin q.sort; qv = q.min; qv = q.max; s = m.sum; end endmodule\n", "t");
         CHECK(r.ok(), "array methods: bare q.sort, queue-valued min/max, assoc sum");
         CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end())"), "parenthesis-free method call statement q.sort;");
-        CHECK(contains(r.header_source, "if (_h) a1_qv.push_back("), "qv = q.min returns a queue (empty for an empty source)");
+        CHECK(contains(r.header_source, "if (_found) a1_qv.push_back("), "qv = q.min returns a queue (empty for an empty source)");
     }    {
         auto r = emit_text("module t; int q[$]; int qv[$]; int qi[$]; int s;\n"
                            "  initial begin q.sort with (item == 2); q.rsort(x) with (10 - x); s = q.sum with (item * 2);\n"
@@ -639,7 +643,9 @@ void qualification_boundaries() {
     opts.uniform_timescale = true;
     auto live = emit_text("module top; logic a; wire b; assign b=0; initial begin force b=a; #1 release b; end endmodule", "top", opts);
     CHECK(live.ok() && contains(live.header_source, "_force_from"), "timed force keeps a live source");
-    for (const char* bad : {"force b=~a;", "force b=b;", "force a=b;"}) {
+    auto live_expr = emit_text("module top; logic a; wire b; assign b=0; initial begin force b=~a; #1 release b; end endmodule", "top", opts);
+    CHECK(live_expr.ok() && contains(live_expr.header_source, "_force_from"), "timed unary force expression keeps a live source");
+    for (const char* bad : {"force b=b;", "force a=b;", "force b=a+b;"}) {
         auto rejected = emit_text(std::string("module top; logic a; wire b; initial begin ") +
                                   bad + " #1 $finish; end endmodule", "top", opts);
         CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
@@ -666,8 +672,8 @@ void qualification_boundaries() {
                             "pair x[2]; logic signed [3:0] raw; "
                             "initial $display(\"%d %d\", x[1].b, raw[3:0]); endmodule", "top", opts);
     CHECK(member.ok(), "member and explicit slice emit");
-    CHECK(contains(member.header_source, ", 4, true), vsim_rt::FmtArg::u64") &&
-          contains(member.header_source, ", 4, false)}"), "member sign differs from explicit slice");
+    CHECK(contains(member.header_source, ", 4, true).live_number(), vsim_rt::FmtArg::u64") &&
+          contains(member.header_source, ", 4, false).live_number()}"), "member sign differs from explicit slice");
 }
 
 int main() {

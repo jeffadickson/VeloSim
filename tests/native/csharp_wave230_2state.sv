@@ -26,7 +26,22 @@ primitive udp_mux230(output y, input s, a, b);
   endtable
 endprimitive
 
+interface ifc230;
+  int x;
+endinterface
+
+class vif_holder230;
+  virtual ifc230 v;
+  function new(virtual ifc230 v_in);
+    v = v_in;
+  endfunction
+endclass
+
 module t;
+  localparam W_A = 2 * 4;
+  logic [W_A-1:0] w_arr_check;
+  wire [2:0] net_arr [1:0] = '{3'd1, 3'd2};
+  ifc230 i230();
   logic ga = 0, gb = 0, gen_en = 0;
   wire y_and, y_nand, y_or, y_nor, y_xor, y_xnor;
   wire y_buf0, y_buf1, y_not, y_bufif1, y_pu;
@@ -49,9 +64,24 @@ module t;
     p230::s_t stct;
     string msg;
     string pat;
+    string tn;
+    string p_pat;
+    process p_arr[1];
+    vif_holder230 vh;
     int pick;
 
     $printtimescale;
+    tn = $typename(logic [7:0]);
+    if (tn != "logic[7:0]") $stop;
+    if ($bits(w_arr_check) !== 8) $stop;
+    if (net_arr[0] !== 3'd2 || net_arr[1] !== 3'd1) $stop;
+    p_arr[0] = process::self();
+    p_pat = $sformatf("%p", p_arr[0]);
+    if (p_pat == "" || p_pat == "null") $stop;
+    wait (p_arr[0]);
+    vh = new(i230);
+    i230.x = 42;
+    if (vh.v.x !== 42) $stop;
     if ($unit::unit_v !== 8'h5a) $stop;
     if ($unit::unit_inc(p230::pkg_v) !== 8) $stop;
     p230::pkg_v = 11;

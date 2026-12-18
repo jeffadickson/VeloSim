@@ -3329,7 +3329,8 @@
         if (args.size() == 1 && (name == "srandom" || name == "rand_mode")) {
             auto seed = gen(args[0], 32, false);
             if (name == "rand_mode") return receiver + "_set_all_random(((" + seed + ") & 1ULL) != 0)";
-            return receiver + "_rng.seed(static_cast<uint32_t>(" + seed + "))";
+            const std::string rng_acc = (cls == process_type_ && compat()) ? "_rng_ref()" : "_rng";
+            return receiver + rng_acc + ".seed(static_cast<uint32_t>(" + seed + "))";
         }
         unsupported(call, "unsupported object randomization arguments to " + name);
         return "0ULL";
@@ -3540,30 +3541,30 @@
         if (!c->base && process_type_ && c!=process_type_)
             code="    std::mt19937_64 _rng{vsim_rt::sv_rand()};";
         else if (!c->base) code="    std::mt19937_64 _rng{_g_top->_object_seeds()};";
-        if (!c->base) code += R"CPP(
-    std::string _save_random() const {
-      std::ostringstream out;
-      out.imbue(std::locale::classic());
-      out << _rng;
-      return out.str();
-    }
-    void _restore_random(const std::string& state) {
-      std::istringstream in(state);
-      in.imbue(std::locale::classic());
-      std::mt19937_64 next;
-      if (!(in >> next) || in.peek() != std::char_traits<char>::eof()) {
-        std::fputs("VSIM_INVALID_RANDOM_STATE\n", stderr);
-        _g_top->_record_task(true, true);
-      }
-      _rng = next;
-    }
-    virtual int _randomize() {
-      _pre_tree();
-      if (!_draw_fields()) return 0;
-      _post_tree();
-      return 1;
-    }
-)CPP";
+        const std::string rng_acc = (c == process_type_ && compat()) ? "_rng_ref()" : "_rng";
+        if (!c->base) code +=
+            "    std::string _save_random() const {\n"
+            "      std::ostringstream out;\n"
+            "      out.imbue(std::locale::classic());\n"
+            "      out << " + rng_acc + ";\n"
+            "      return out.str();\n"
+            "    }\n"
+            "    void _restore_random(const std::string& state) {\n"
+            "      std::istringstream in(state);\n"
+            "      in.imbue(std::locale::classic());\n"
+            "      std::mt19937_64 next;\n"
+            "      if (!(in >> next) || in.peek() != std::char_traits<char>::eof()) {\n"
+            "        std::fputs(\"VSIM_INVALID_RANDOM_STATE\\n\", stderr);\n"
+            "        _g_top->_record_task(true, true);\n"
+            "      }\n"
+            "      " + rng_acc + " = next;\n"
+            "    }\n"
+            "    virtual int _randomize() {\n"
+            "      _pre_tree();\n"
+            "      if (!_draw_fields()) return 0;\n"
+            "      _post_tree();\n"
+            "      return 1;\n"
+            "    }\n";
         // Visit the actual object once, even through a base reference.
         // Complete all pre hooks before solving. Post hooks run only after
         // the whole chain commits, with children visible to their parents.

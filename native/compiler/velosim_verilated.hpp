@@ -2336,15 +2336,6 @@ struct VCoroSlot;
 
 inline thread_local std::shared_ptr<VProc> g_active_vproc;
 
-struct VProcActiveGuard {
-    std::shared_ptr<VProc> prev;
-    explicit VProcActiveGuard(std::shared_ptr<VProc> cur) noexcept
-        : prev(std::move(g_active_vproc)) { g_active_vproc = std::move(cur); }
-    VProcActiveGuard(const VProcActiveGuard&) = delete;
-    VProcActiveGuard& operator=(const VProcActiveGuard&) = delete;
-    ~VProcActiveGuard() { g_active_vproc = std::move(prev); }
-};
-
 struct VProc : std::enable_shared_from_this<VProc> {
     enum State : int { FINISHED = 0, RUNNING = 1, WAITING = 2, SUSPENDED = 3, KILLED = 4 };
     int state = RUNNING;
@@ -2356,7 +2347,8 @@ struct VProc : std::enable_shared_from_this<VProc> {
     std::vector<std::shared_ptr<VCoroSlot>> on_done_waiters;
     std::weak_ptr<VCoroSlot> suspended_slot;
     std::shared_ptr<VCoroSlot> suspended_hold;
-    std::shared_ptr<void> sv_process_handle;
+    std::weak_ptr<void> sv_process_handle;
+    std::mt19937_64 rng{0x9e3779b97f4a7c15ULL};
     bool done_notified = false;
 
     bool is_dead() const { return state == KILLED || state == FINISHED; }
@@ -2368,11 +2360,16 @@ struct VProc : std::enable_shared_from_this<VProc> {
         return false;
     }
 
-    static std::shared_ptr<VProc> spawn(const std::shared_ptr<VProc>& par, VDelaySched* s = nullptr) {
+    static std::shared_ptr<VProc> spawn(const std::shared_ptr<VProc>& par, VDelaySched* s = nullptr,
+                                        bool scope_wrapper = false) {
         auto p = std::make_shared<VProc>();
+        p->is_scope_wrapper = scope_wrapper;
         p->sched = s ? s : (par ? par->sched : nullptr);
         if (par) {
             p->parent = par;
+            if (!scope_wrapper) {
+                if (auto owner = par->process_owner()) p->rng.seed(owner->rng());
+            }
             std::erase_if(par->children, [](const std::shared_ptr<VProc>& c) {
                 return !c || (c->is_dead() && !c->has_live_descendant());
             });
@@ -2469,6 +2466,23 @@ struct VProc : std::enable_shared_from_this<VProc> {
                 out.push_back(c);
             }
         }
+    }
+};
+
+struct VProcActiveGuard {
+    std::shared_ptr<VProc> prev;
+    std::mt19937_64* prev_rng;
+    explicit VProcActiveGuard(std::shared_ptr<VProc> cur) noexcept
+        : prev(std::move(g_active_vproc)), prev_rng(active_process_rng) {
+        g_active_vproc = std::move(cur);
+        auto owner = g_active_vproc ? g_active_vproc->process_owner() : nullptr;
+        active_process_rng = owner ? &owner->rng : nullptr;
+    }
+    VProcActiveGuard(const VProcActiveGuard&) = delete;
+    VProcActiveGuard& operator=(const VProcActiveGuard&) = delete;
+    ~VProcActiveGuard() {
+        g_active_vproc = std::move(prev);
+        active_process_rng = prev_rng;
     }
 };
 

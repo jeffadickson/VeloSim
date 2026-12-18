@@ -171,10 +171,24 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "banks 17 19\n" OR NOT err STREQUAL "
   message(FATAL_ERROR "virtual input checks ${rc} [${out}] [${err}]")
 endif()
 
+# Parameterized interfaces with matching defaults execute cleanly on virtual handles.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/virtual_inputs.sv" original)
+string(REPLACE "interface Bus;" "interface Bus #(parameter N=1);" param_sv "${original}")
+file(WRITE "${root}/param.sv" "${param_sv}")
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t
+  --Mdir "${root}/vif_param" "${root}/param.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "virtual input param build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/vif_param/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "banks 17 19\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "virtual input param checks ${rc} [${out}] [${err}]")
+endif()
+
 # The initial specialization must fail closed on runtime indices, wrong
 # definitions, inaccessible views, and attempts to rebind a formal.
-file(READ "${CMAKE_CURRENT_LIST_DIR}/virtual_inputs.sv" original)
-foreach(kind IN ITEMS bounds dynamic wrong view rebind param)
+foreach(kind IN ITEMS bounds dynamic wrong view rebind)
   set(input "${original}")
   if(kind STREQUAL "bounds")
     string(REPLACE "bank[1],13" "bank[3],13" input "${input}")
@@ -190,8 +204,6 @@ foreach(kind IN ITEMS bounds dynamic wrong view rebind param)
     string(REPLACE "input Link dst" "input virtual Bus.slave dst" input "${input}")
   elseif(kind STREQUAL "rebind")
     string(REPLACE "dst.data=n;" "dst=null;" input "${input}")
-  elseif(kind STREQUAL "param")
-    string(REPLACE "interface Bus;" "interface Bus #(parameter N=1);" input "${input}")
   endif()
   file(WRITE "${root}/${kind}.sv" "${input}")
   execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t

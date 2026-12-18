@@ -65,6 +65,8 @@ struct Sig {
     bool is_shortreal = false;
     Cls* cls = nullptr; // non-null when vkind == 3
     std::string vif_def; // non-empty when vkind == 6
+    std::string vif_modport;
+    bool vif_is_modport = false;
     int net_type = 0; // VpiNetType for nets (VpiWor, VpiWand, VpiTri0, VpiTri1, etc.)
     struct Arr* parr = nullptr; // container-typed input formal (queue/dynamic/assoc)
     std::vector<std::pair<uint64_t, std::string>> enum_vals; // populated for EnumVar
@@ -792,6 +794,23 @@ protected:
         return "_VIfc_" + sanitize(def.empty() ? std::string("ifc") : def);
     }
 
+    void init_vif_sig(Sig* s, Node* ts) {
+        if (!s || !ts) return;
+        s->vkind = 6;
+        std::string raw_def = ts->def_name().empty() ? ts->name() : ts->def_name();
+        if (auto dot = raw_def.find('.'); dot != std::string::npos) raw_def = raw_def.substr(0, dot);
+        s->vif_def = tail_name(raw_def);
+        s->vif_is_modport = ts->get_field_bool("VpiIsModPort");
+        if (s->vif_is_modport) {
+            const std::string& nm = ts->name();
+            if (auto dot = nm.find('.'); dot != std::string::npos) s->vif_modport = nm.substr(dot + 1);
+        }
+        s->w = 64;
+        s->is_2state = true;
+        used_vif_defs_.insert(s->vif_def);
+        any_oop_ = true;
+    }
+
     std::string sig_cpp_type(const Sig* s, bool storage = false) const {
         if (s && s->string_record) return string_record_type(s->string_record);
         if (s && s->mixed_record) return mixed_rec_defs_.at(s->mixed_record).cpp_name;
@@ -1253,12 +1272,7 @@ protected:
                     s->vkind = 5;
                     has_named_events_ = true;
                 } else if (Node* fts = unwrap_ts(ref1(v, "Typespec")); fts && fts->object_type() == OT::InterfaceTypespec) {
-                    s->vkind = 6;
-                    s->vif_def = tail_name(fts->def_name().empty() ? fts->name() : fts->def_name());
-                    s->w = 64;
-                    s->is_2state = true;
-                    used_vif_defs_.insert(s->vif_def);
-                    any_oop_ = true;
+                    init_vif_sig(s, fts);
                 }
                 if (extract_range(v, s->left_range, s->right_range)) s->has_range = true;
                 else if (s->w > 1) { s->left_range = static_cast<int32_t>(s->w) - 1; s->right_range = 0; s->has_range = true; }
@@ -1661,12 +1675,7 @@ protected:
             s->vkind = 5;
             has_named_events_ = true;
         } else if (vts && vts->object_type() == OT::InterfaceTypespec) {
-            s->vkind = 6;
-            s->vif_def = tail_name(vts->def_name().empty() ? vts->name() : vts->def_name());
-            s->w = 64;
-            s->is_2state = true;
-            used_vif_defs_.insert(s->vif_def);
-            any_oop_ = true;
+            init_vif_sig(s, vts);
         } else if (v->object_type() == OT::StringVar) s->vkind = 2;
         else if (v->object_type() == OT::ClassVar) {
             s->vkind = 3;
@@ -1844,12 +1853,7 @@ protected:
                     p->ret->w = 64;
                     has_named_events_ = true;
                 } else if (rts && rts->object_type() == OT::InterfaceTypespec) {
-                    p->ret->vkind = 6;
-                    p->ret->vif_def = tail_name(rts->def_name().empty() ? rts->name() : rts->def_name());
-                    p->ret->w = 64;
-                    p->ret->is_2state = true;
-                    used_vif_defs_.insert(p->ret->vif_def);
-                    any_oop_ = true;
+                    init_vif_sig(p->ret, rts);
                 }
                 Ref r2;
                 r2.sig = p->ret;
@@ -1918,12 +1922,7 @@ protected:
                 s->w = 64;
                 has_named_events_ = true;
             } else if (its && its->object_type() == OT::InterfaceTypespec) {
-                s->vkind = 6;
-                s->vif_def = tail_name(its->def_name().empty() ? its->name() : its->def_name());
-                s->w = 64;
-                s->is_2state = true;
-                used_vif_defs_.insert(s->vif_def);
-                any_oop_ = true;
+                init_vif_sig(s, its);
             }
             if (owner && dcode==1) {
                 auto* type=unwrap_ts(ref1(io,"Typespec"));
@@ -2688,7 +2687,8 @@ protected:
         };
         auto needs_coro_periodic = [&](Node* root) -> bool {
             if (!root || at != V::VpiAlways || !opts_.enable_coroutines || opts_.four_state || !compat() ||
-                !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 || opts_.emit_vpi)
+                !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 || opts_.emit_vpi ||
+                !opts_.uniform_timescale || mixed_clock_scope_ || !net_controls_.empty())
                 return false;
             bool found = false;
             auto scan = [&](auto&& self_s, Node* cur, bool top_ec) -> void {
@@ -3128,6 +3128,8 @@ protected:
         std::string def;
         std::string handle_expr;
         size_t next_idx = 1;
+        bool root_is_modport = false;
+        std::string root_modport;
     };
 
     VifRoot resolve_vif_root(std::span<Node* const> elems) {
@@ -3135,11 +3137,13 @@ protected:
         if (elems.empty()) return vr;
         if (elems[0]->object_type() == OT::RefObj) {
             Ref r = resolve_ref(elems[0]);
-            if (r.sig && r.sig->vkind == 6) {
+            if (r.sig && r.sig->vkind == 6 && !(cur_fn_ && cur_fn_->bindings.contains(r.sig))) {
                 vr.ok = true;
                 vr.def = r.sig->vif_def;
                 vr.handle_expr = rd_raw(r.sig);
                 vr.next_idx = 1;
+                vr.root_is_modport = r.sig->vif_is_modport;
+                vr.root_modport = r.sig->vif_modport;
                 return vr;
             }
         }
@@ -3159,6 +3163,8 @@ protected:
                         vr.def = f->vif_def;
                         vr.handle_expr = step;
                         vr.next_idx = i + 1;
+                        vr.root_is_modport = f->vif_is_modport;
+                        vr.root_modport = f->vif_modport;
                         return vr;
                     }
                     if (f->vkind == 3) {
@@ -3176,15 +3182,17 @@ protected:
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
             if (r.sig && r.sig->vkind == 6) return r.sig->vif_def;
+            if (r.sig || r.arr) return {};
             std::string d;
             if (resolve_concrete_iface(n, &d)) return d;
             return {};
         }
         if (n->object_type() == OT::BitSelect) {
+            Ref b = base_of(n);
+            if (b.sig) return b.sig->vkind == 6 ? b.sig->vif_def : std::string{};
+            if (b.arr) return {};
             std::string d;
             if (resolve_concrete_iface(n, &d)) return d;
-            Ref b = base_of(n);
-            if (b.sig && b.sig->vkind == 6) return b.sig->vif_def;
             return {};
         }
         if (n->object_type() == OT::HierPath) {
@@ -3213,7 +3221,19 @@ protected:
             }
         }
         if (n->object_type() == OT::FuncCall || n->object_type() == OT::MethodFuncCall) {
-            if (Fn* fn = resolve_fn(n)) {
+            const size_t nerr = res_.errors.size();
+            Fn* fn = nullptr;
+            if (n->object_type() == OT::MethodFuncCall) {
+                fn = resolve_scope_fn(n);
+                if (!fn) {
+                    if (Cls* pc = infer_cls(ref1(n, "Prefix"))) fn = pc->find_method(n->name());
+                }
+                if (!fn) fn = resolve_vif_method(n, nullptr, false);
+            } else {
+                fn = resolve_fn(n);
+            }
+            while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+            if (fn) {
                 if (Node* rv = ref1(fn->node, "Return")) {
                     if (Node* rts = unwrap_ts(ref1(rv, "Typespec")); rts && rts->object_type() == OT::InterfaceTypespec)
                         return tail_name(rts->def_name().empty() ? rts->name() : rts->def_name());
@@ -3233,9 +3253,26 @@ protected:
         }
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
-            if (r.sig && r.sig->vkind == 6) return rd_raw(r.sig);
+            if (r.sig && r.sig->vkind == 6) {
+                if (!expected_def.empty() && !r.sig->vif_def.empty() && r.sig->vif_def != expected_def) {
+                    unsupported(n, "virtual interface input mismatched interface type '" + r.sig->vif_def + "' for '" + expected_def + "'");
+                    return vtype + "{}";
+                }
+                if (cur_fn_ && cur_fn_->bindings.contains(r.sig)) {
+                    Node* inst = cur_fn_->bindings.at(r.sig);
+                    used_vif_defs_.insert(r.sig->vif_def);
+                    const int idx = find_iface_inst_idx(inst, r.sig->vif_def);
+                    if (idx >= 0)
+                        return std::string(cur_cls_ ? "_g_top->" : "") + "_vifs_" + sanitize(r.sig->vif_def) + "[" + std::to_string(idx) + "]";
+                }
+                return rd_raw(r.sig);
+            }
             std::string cd;
             if (Node* inst = resolve_concrete_iface(n, &cd)) {
+                if (!expected_def.empty() && cd != expected_def) {
+                    unsupported(n, "virtual interface input mismatched interface type '" + cd + "' for '" + expected_def + "'");
+                    return vtype + "{}";
+                }
                 used_vif_defs_.insert(cd);
                 int idx = find_iface_inst_idx(inst, cd);
                 if (idx >= 0) return std::string(cur_cls_ ? "_g_top->" : "") + "_vifs_" + sanitize(cd) + "[" + std::to_string(idx) + "]";
@@ -3244,6 +3281,10 @@ protected:
         if (n->object_type() == OT::BitSelect) {
             std::string cd;
             if (Node* inst = resolve_concrete_iface(n, &cd)) {
+                if (!expected_def.empty() && cd != expected_def) {
+                    unsupported(n, "virtual interface input mismatched interface type '" + cd + "' for '" + expected_def + "'");
+                    return vtype + "{}";
+                }
                 used_vif_defs_.insert(cd);
                 int idx = find_iface_inst_idx(inst, cd);
                 if (idx >= 0) return std::string(cur_cls_ ? "_g_top->" : "") + "_vifs_" + sanitize(cd) + "[" + std::to_string(idx) + "]";
@@ -3252,9 +3293,19 @@ protected:
         if (n->object_type() == OT::HierPath) {
             auto elems = path_elems(n);
             VifRoot vr = resolve_vif_root(elems);
-            if (vr.ok) return vr.handle_expr;
+            if (vr.ok) {
+                if (!expected_def.empty() && !vr.def.empty() && vr.def != expected_def) {
+                    unsupported(n, "virtual interface input mismatched interface type '" + vr.def + "' for '" + expected_def + "'");
+                    return vtype + "{}";
+                }
+                return vr.handle_expr;
+            }
             std::string cd;
             if (Node* inst = resolve_concrete_iface(n, &cd)) {
+                if (!expected_def.empty() && cd != expected_def) {
+                    unsupported(n, "virtual interface input mismatched interface type '" + cd + "' for '" + expected_def + "'");
+                    return vtype + "{}";
+                }
                 used_vif_defs_.insert(cd);
                 int idx = find_iface_inst_idx(inst, cd);
                 if (idx >= 0) return std::string(cur_cls_ ? "_g_top->" : "") + "_vifs_" + sanitize(cd) + "[" + std::to_string(idx) + "]";
@@ -3268,8 +3319,14 @@ protected:
             }
         }
         if (n->object_type() == OT::FuncCall || n->object_type() == OT::MethodFuncCall) {
+            std::string cd = infer_vif(n);
+            if (cd.empty() || (!expected_def.empty() && cd != expected_def)) {
+                unsupported(n, "virtual interface input mismatched interface type '" + cd + "' for '" + expected_def + "'");
+                return vtype + "{}";
+            }
             return gen(n, 64, false);
         }
+        unsupported(n, "virtual interface input unresolved or invalid interface expression");
         return vtype + "{}";
     }
 
@@ -3277,6 +3334,8 @@ protected:
         bool ok = false;
         std::string handle_expr;
         std::string vif_def;
+        bool root_is_modport = false;
+        std::string root_modport;
         std::string member;
         uint32_t w = 1;
         bool sgn = false;
@@ -3314,6 +3373,8 @@ protected:
         if (it == ifaces_by_def_.end() || it->second.empty()) return va;
         size_t idx = vr.next_idx;
         std::string seg = elems[idx]->name();
+        va.root_is_modport = vr.root_is_modport;
+        va.root_modport = vr.root_modport;
         // Skip optional `.modport` or resolve `.cb.sig` inside interfaces of `vr.def`
         auto lay = collect_vif_layout(vr.def);
         if (!lay.sig_idx.contains(seg) && !lay.arr_idx.contains(seg) && idx + 1 < elems.size()) {
@@ -3337,6 +3398,8 @@ protected:
                 for (Node* inst : it->second)
                     if (iface_has_modport(inst, seg)) { is_mp = true; break; }
                 if (is_mp) {
+                    va.root_is_modport = true;
+                    va.root_modport = seg;
                     ++idx;
                     seg = elems[idx]->name();
                 }
@@ -3414,7 +3477,16 @@ protected:
             if (r.sig && r.sig->vkind == 6) {
                 vr.ok = true;
                 vr.def = r.sig->vif_def;
-                vr.handle_expr = rd_raw(r.sig);
+                if (cur_fn_ && cur_fn_->bindings.contains(r.sig)) {
+                    Node* inst = cur_fn_->bindings.at(r.sig);
+                    const int idx = find_iface_inst_idx(inst, vr.def);
+                    if (idx >= 0) {
+                        used_vif_defs_.insert(vr.def);
+                        vr.handle_expr = std::string(cur_cls_ ? "_g_top->" : "") + "_vifs_" + sanitize(vr.def) + "[" + std::to_string(idx) + "]";
+                    } else vr.ok = false;
+                } else {
+                    vr.handle_expr = rd_raw(r.sig);
+                }
             }
         } else if (pfx->object_type() == OT::HierPath) {
             auto elems = path_elems(pfx);
@@ -4943,6 +5015,9 @@ protected:
             }
             else if (p->vkind == 3) al += gen_cls_expr(arg, p->cls);
             else if (p->vkind == 2) al += gen_str_expr(arg);
+            else if (p->vkind == 5) al += gen_event_expr(arg);
+            else if (p->vkind == 6) al += gen_vif_expr(arg, p->vif_def);
+            else if (p->vkind == 1) al += real_store_expr(p->is_shortreal, gen_real(arg));
             else {
                 SW a = self(arg);
                 uint32_t w = std::max(a.w, p->w);
@@ -8285,6 +8360,8 @@ protected:
                     }
                     if (b.arr->elem_is_event)
                         return "((" + gen_event_expr(n) + ").is_null() ? 0ULL : 1ULL)";
+                    if (b.arr->elem_cls)
+                        return "(static_cast<bool>(" + gen_cls_expr(n, b.arr->elem_cls) + ") ? 1ULL : 0ULL)";
                     std::string k = array_key(b.arr, idx);
                     if (b.arr->elem_is_str) {
                         std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
@@ -10034,7 +10111,32 @@ protected:
             return;
         }
         // 0. Virtual interface handle assignment (`vif = ifc`, `vif = null`, `vif1 = vif2`)
-        if (std::string lvd = infer_vif(lhs); !lvd.empty() && !resolve_vif_member(lhs).ok) {
+        auto vif_lhs_def = [&]() -> std::string {
+            if (!lhs) return {};
+            if (lhs->object_type() == OT::RefObj) {
+                Ref lr = resolve_ref(lhs);
+                if (lr.sig && lr.sig->vkind == 6) return lr.sig->vif_def;
+                return {};
+            }
+            if (lhs->object_type() == OT::HierPath) {
+                auto elems = path_elems(lhs);
+                VifRoot vr = resolve_vif_root(elems);
+                if (vr.ok && vr.next_idx == elems.size()) return vr.def;
+                size_t start_i = 0;
+                Ref hr = hierarchy_root(elems, start_i);
+                if (hr.sig && hr.sig->vkind == 6 && start_i == elems.size()) return hr.sig->vif_def;
+            }
+            return {};
+        };
+        if (std::string lvd = vif_lhs_def(); !lvd.empty()) {
+            if (lhs && lhs->object_type() == OT::RefObj) {
+                Ref lr = resolve_ref(lhs);
+                if (lr.sig && cur_fn_ && cur_fn_->bindings.contains(lr.sig)) {
+                    unsupported(lhs, "rebinding virtual interface input");
+                    cur_scope_ = save;
+                    return;
+                }
+            }
             cur_scope_ = rscope;
             std::string rhse = gen_vif_expr(rhs, lvd);
             cur_scope_ = lscope;
@@ -10049,6 +10151,44 @@ protected:
         if (lhs && lhs->object_type() == OT::HierPath) {
             VifAccess va = resolve_vif_member(lhs);
             if (va.ok && !va.all_sigs.empty()) {
+                if (va.root_is_modport) {
+                    if (va.root_modport.empty()) {
+                        unsupported(lhs, "virtual interface input modport view");
+                        cur_scope_ = save;
+                        return;
+                    }
+                    bool found_mp = false;
+                    bool listed = false;
+                    bool input_only = false;
+                    if (auto iit = ifaces_by_def_.find(va.vif_def); iit != ifaces_by_def_.end()) {
+                        for (Node* inst : iit->second) {
+                            for (Node* mp : lst(inst, "Modports")) {
+                                if (!mp || mp->name() != va.root_modport) continue;
+                                found_mp = true;
+                                for (Node* io : lst(mp, "Io_decls")) {
+                                    if (io && io->name() == va.member) {
+                                        listed = true;
+                                        if (io->get_field_int("VpiDirection") == V::VpiInput)
+                                            input_only = true;
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                            if (found_mp) break;
+                        }
+                    }
+                    if (found_mp && input_only) {
+                        unsupported(lhs, "virtual interface input write through input modport");
+                        cur_scope_ = save;
+                        return;
+                    }
+                    if (found_mp && !listed) {
+                        unsupported(lhs, "virtual interface input member not in modport");
+                        cur_scope_ = save;
+                        return;
+                    }
+                }
                 if (!blocking) {
                     for (Sig* s : va.all_sigs) s->nba = true;
                 }
@@ -12186,11 +12326,13 @@ protected:
                     const OT ot = x->object_type();
                     if (ot == OT::RefObj) {
                         Ref r = resolve_ref(x);
-                        return (r.sig && r.sig->local) || (r.arr && (r.arr->function_local || r.arr->block_array));
+                        return (r.sig && (r.sig->local || r.sig->is_net || r.sig == lv.sig)) ||
+                               (r.arr && (r.arr->function_local || r.arr->block_array));
                     }
                     if (ot == OT::BitSelect || ot == OT::PartSelect || ot == OT::IndexedPartSelect) {
                         Ref b = base_of(x);
-                        if ((b.sig && b.sig->local) || (b.arr && (b.arr->function_local || b.arr->block_array))) return true;
+                        if ((b.sig && (b.sig->local || b.sig->is_net || b.sig == lv.sig)) ||
+                            (b.arr && (b.arr->function_local || b.arr->block_array))) return true;
                     }
                     if (ot == OT::Operation) {
                         const int64_t opt = x->get_field_int("VpiOpType");
@@ -13729,7 +13871,9 @@ protected:
                     break;
                 }
                 if (lower_inertial(it)) break;
-                if (it.lhs && it.lhs->object_type() == OT::RefObj && (!it.continuous || !ref1(it.continuous, "Delay"))) {
+                if (const Ref rc_net = (it.lhs && it.lhs->object_type() == OT::RefObj && (!it.continuous || !ref1(it.continuous, "Delay")))
+                        ? resolve_ref(it.lhs) : Ref{};
+                    rc_net.sig && rc_net.sig->is_net && !rc_net.sig->local && rc_net.sig->w <= 64 && rc_net.sig->vkind == 0) {
                     LV lv = parse_lv(it.lhs);
                     if (!lv.concat && lv.sig && lv.sig->is_net && !lv.sig->local && lv.w <= 64 && lv.sig->vkind == 0) {
                         const int nt = lv.sig->net_type;
@@ -16324,8 +16468,7 @@ protected:
 
                     const int dqid = coro_dq_ids_.at(s);
                     o += I + "{\n";
-                    o += I + "  auto _bp = vsim_rt::VProc::spawn(_proc);\n";
-                    o += I + "  _bp->is_scope_wrapper = true;\n";
+                    o += I + "  auto _bp = vsim_rt::VProc::spawn(_proc, nullptr, true);\n";
                     o += I + "  " + top + "_dq_" + std::to_string(dqid) + ".add(_bp);\n";
                     o += I + "  co_await " + hname + "(" + coro_helper_params_args("_bp", has_self) + ");\n";
                     o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
@@ -16354,8 +16497,7 @@ protected:
                 std::string parent_proc = "_proc";
                 if (is_disabled_nf) {
                     const int dqid = coro_dq_ids_.at(s);
-                    o += I + "  auto _fp = vsim_rt::VProc::spawn(_proc);\n";
-                    o += I + "  _fp->is_scope_wrapper = true;\n";
+                    o += I + "  auto _fp = vsim_rt::VProc::spawn(_proc, nullptr, true);\n";
                     o += I + "  vsim_rt::VProcFinishGuard _ffg{_fp};\n";
                     o += I + "  " + top + "_dq_" + std::to_string(dqid) + ".add(_fp);\n";
                     parent_proc = "_fp";
@@ -16454,13 +16596,19 @@ protected:
                     o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
                          std::to_string(ticks) + "ULL, _proc);\n";
                 } else if (Node* de = ref1(s, "Delay")) {
-                    SW dsw = self(de);
-                    std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
-                    std::string tick_expr = (dsw.s && dsw.w <= 64)
-                        ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
-                        : ("static_cast<uint64_t>(" + dv + ")");
-                    o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), (" + tick_expr + ") * " +
-                         std::to_string(ticks_per_unit()) + "ULL, _proc);\n";
+                    if (is_real_expr(de)) {
+                        std::string tick_expr = "static_cast<uint64_t>(std::max<int64_t>(0, static_cast<int64_t>(std::llround((" +
+                                                gen_real(de) + ") * " + std::to_string(ticks_per_unit()) + ".0))))";
+                        o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + tick_expr + ", _proc);\n";
+                    } else {
+                        SW dsw = self(de);
+                        std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
+                        std::string tick_expr = (dsw.s && dsw.w <= 64)
+                            ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
+                            : ("static_cast<uint64_t>(" + dv + ")");
+                        o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), (" + tick_expr + ") * " +
+                             std::to_string(ticks_per_unit()) + "ULL, _proc);\n";
+                    }
                 } else {
                     unsupported(s, "procedural delay in coroutine");
                     return;
@@ -17103,8 +17251,7 @@ protected:
         }
         if (is_disabled_task) {
             const int dqid = coro_dq_ids_.at(f->node);
-            c += "    auto _proc = vsim_rt::VProc::spawn(_caller_proc);\n";
-            c += "    _proc->is_scope_wrapper = true;\n";
+            c += "    auto _proc = vsim_rt::VProc::spawn(_caller_proc, nullptr, true);\n";
             c += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
             c += "    " + top + "_dq_" + std::to_string(dqid) + ".add(_proc);\n";
         }
@@ -17243,13 +17390,64 @@ protected:
         if (coro_has_nba_) {
             o += "  bool _coro_nba_pending = false;\n";
         }
+        if (!inertial_.empty()) {
+            o += R"CPP(  struct _Inertial {
+    uint64_t value = 0, pending = 0, due = ~0ULL;
+    bool valid = false;
+    bool changed(uint64_t input) {
+      if (valid && input == value) return false;
+      valid = true;
+      value = input;
+      return true;
+    }
+    bool schedule(uint64_t input, uint64_t now, uint64_t ticks) {
+      if (valid && input == value) due = ~0ULL;
+      else if (due == ~0ULL || input != pending) {
+        if (now >= ~0ULL - ticks) return false;
+        pending = input;
+        due = now + ticks;
+      }
+      return true;
+    }
+    uint64_t commit() {
+      due = ~0ULL;
+      valid = true;
+      return value = pending;
+    }
+  };
+)CPP";
+            for (const auto& stage : inertial_) {
+                o += "  _Inertial " + stage.name + ";\n";
+            }
+        }
         for (const auto& tr : coro_trigs_) o += tr.decl_code;
         for (size_t i = 0; i < coro_dq_ids_.size(); ++i)
             o += "  vsim_rt::VDisableQueue _dq_" + std::to_string(i) + ";\n";
         o += "  std::vector<std::shared_ptr<vsim_rt::VProc>> _coro_roots;\n";
         o += "  uint64_t _coro_now() const { return _ctx ? _ctx->time() : 0ULL; }\n";
         o += "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n";
-        o += "  uint64_t nextTimeSlot() const { return _finished ? ~0ULL : _coro_sched.next_time(_coro_now()); }\n";
+        if (inertial_.empty()) {
+            o += "  uint64_t nextTimeSlot() const { return _finished ? ~0ULL : _coro_sched.next_time(_coro_now()); }\n";
+        } else {
+            o += "  uint64_t nextTimeSlot() const {\n"
+                 "    if (_finished) return ~0ULL;\n"
+                 "    uint64_t next = _coro_sched.next_time(_coro_now());\n";
+            for (const auto& stage : inertial_)
+                o += "    if (" + stage.name + ".due < next) next = " + stage.name + ".due;\n";
+            o += "    return next;\n  }\n";
+            o += "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
+                 "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true); }\n";
+            o += "  void _osc_tick() {\n"
+                 "    const auto now = _coro_now();\n"
+                 "    bool any = false;\n";
+            for (const auto& stage : inertial_) {
+                o += "    if (now > " + stage.name + ".due) { _osc_error(); return; }\n"
+                     "    if (now == " + stage.name + ".due) { " +
+                     (stage.target.empty() ? "" : stage.target + " = ") +
+                     stage.name + ".commit(); any = true; }\n";
+            }
+            o += "    if (any) eval_comb0();\n  }\n";
+        }
         o += "  void _coro_sample_init() {\n";
         for (const auto& tr : coro_trigs_) o += tr.sample_init_code;
         o += "  }\n";
@@ -18264,12 +18462,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (c->is_process || c->is_semaphore || c->is_mailbox) {
                     const std::string sched_arg = use_coro_ ? "&_g_top->_coro_sched" : "nullptr";
                     if (c->is_process) {
+                        if (compat()) {
+                            o += "    std::shared_ptr<vsim_rt::VProc> _vproc;\n"
+                                 "    std::mt19937_64& _rng_ref() { return _vproc ? _vproc->rng : _rng; }\n"
+                                 "    const std::mt19937_64& _rng_ref() const { return _vproc ? _vproc->rng : _rng; }\n";
+                        }
                         o += random_members(c);
                         o += "    virtual void m_pre_randomize() {}\n"
                              "    virtual void m_post_randomize() {}\n";
                         if (compat()) {
-                            o += "    std::shared_ptr<vsim_rt::VProc> _vproc;\n"
-                                 "    static std::shared_ptr<" + c->cpp + "> m_self() { return _g_top->_process_self(\"<builtin>\", 0); }\n"
+                            o += "    static std::shared_ptr<" + c->cpp + "> m_self() { return _g_top->_process_self(\"<builtin>\", 0); }\n"
                                  "    uint64_t m_status() const { return _vproc ? static_cast<uint64_t>(_vproc->state) : static_cast<uint64_t>(vsim_rt::VProc::RUNNING); }\n"
                                  "    uint64_t m_kill() { if (_vproc) _vproc->kill_tree(); return 0ULL; }\n"
                                  "    uint64_t m_suspend() { if (_vproc) _vproc->suspend(); return 0ULL; }\n"
@@ -18278,7 +18480,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                 o += "    vsim_rt::VCoro m_await(std::shared_ptr<vsim_rt::VProc> _proc) { if (_vproc) co_await _vproc->await_done(_proc); co_return; }\n";
                             }
                         }
-                        o += "    uint64_t m_srandom(uint64_t seed) { _rng.seed(static_cast<uint32_t>(seed)); return 0ULL; }\n"
+                        const std::string rng_acc = compat() ? "_rng_ref()" : "_rng";
+                        o += "    uint64_t m_srandom(uint64_t seed) { " + rng_acc + ".seed(static_cast<uint32_t>(seed)); return 0ULL; }\n"
                              "    std::string m_get_randstate() const { return _save_random(); }\n"
                              "    uint64_t m_set_randstate(const std::string& state) { _restore_random(state); return 0ULL; }\n"
                              "    void __sv_finit() {}\n"
@@ -18311,6 +18514,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         }
                         o += "    void __sv_finit() {}\n";
                     }
+                    if (pattern_roots_.contains(c)) o += integral_pattern_writer(c);
                     o += "  };\n";
                 } else {
                     auto* root = c;
@@ -18385,12 +18589,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                      "      _record_task(true,true);\n"
                      "      return nullptr;\n"
                      "    }\n"
-                     "    if (!_ap->sv_process_handle) {\n"
-                     "      auto _h = std::make_shared<" + process_type_->cpp + ">();\n"
-                     "      _h->_vproc = _ap;\n"
-                     "      _ap->sv_process_handle = _h;\n"
-                     "    }\n"
-                     "    return std::static_pointer_cast<" + process_type_->cpp + ">(_ap->sv_process_handle);\n"
+                     "    if (auto _h = _ap->sv_process_handle.lock())\n"
+                     "      return std::static_pointer_cast<" + process_type_->cpp + ">(_h);\n"
+                     "    auto _nh = std::make_shared<" + process_type_->cpp + ">();\n"
+                     "    _nh->_vproc = _ap;\n"
+                     "    _ap->sv_process_handle = _nh;\n"
+                     "    return _nh;\n"
                      "  }\n";
             } else {
                 if (process_site_ && (has_delay_ || wait_processes_ || opts_.threads!=1 || opts_.four_state))
