@@ -1,5 +1,21 @@
 # Continue M10
 
+## QUAL-397 | Clean Inventory X archived (`cs2238x514`, `1,450/2,238` `driver_ok`, `+66` net vs W)
+
+Paired C# frontend `e6ba71f30a2dcb32b8bd5296cb6910cdf7d743e2` (`VFE-M10-INTERVAL-234`, `pin514`, issue #58 comment `7859193430`) with `VeloSim` `ffa354a9cc8425e94894fb299902e64931c41115` (`build452` Clang 19.1.1 Release). Clean 16-shard Inventory X (`cs2238x514`, `3,690 s`, `reconcile.exit=0`, `compare.exit=0`, `identicalIdsAndHashes=2238`, `0` forced/timeouts/signals) reached:
+
+- **`1,450/2,238` `driver_ok`** (`+66` net vs W `1,384`, `+281` vs V, `+350` vs T); **`1,381`** accepted simulations (`1,326` other, `51` golden [`+9`], `4` negative; `+68` new, `3` lost); **`69`** `no-simulation` (`65` compile-only, `3` lint, `1` diagnostic); `1` skip (`t_array_pattern_enum`).
+- **Failures (`787`)**: `534` `unsupported-failure`, `118` `simulate-failure` (`-37`), `104` `generate-failure` (`-1`), `21` `driver-failure` (`+1`), `8` `expectation-or-driver-failure` (`-9`), `1` `elaborate-failure` (`-14`, `t_randsequence_svtests`), `1` `native-failure` (`-6`, `t_func_public`).
+- **Losses vs W (`3`, all honest IEEE 1800 / 2-state exclusions; `0` regressions outside them)**: `t_select_plus`, `t_tri_eqcase_input`, `t_tri_root_ref`.
+- **Reachability (`reach514x`)**: `68/68` verified (`51` `observed`, `51/51` `output_match=true`, `437` positive / `11` zero / `21` `null` across `469` guards; `16` `no-stop-sites`; `1` `custom-arguments` [`t_struct_init_trace`]; `0` `unverified`). `0/68` newly passing positive sims missing `All Finished`.
+- **Archived**: `verification/m10/csharp-inventory-x.json` and `csharp-inventory-x.tsv` (LF SHA-256 `67707dc82b7a4c1978cd90217bea71b0e1a8a29aadcd8d8e24fbffb3c70289a2`).
+
+**Prioritized next steps for Inventory Y**:
+1. Fix the remaining **3** early-termination drivers from W (`t_assigndly_dynamic`, `t_event_array_fire`, `t_interface_array_parameter_aggregate`) and investigate `t_func_public` (sole `native-failure`).
+2. Target the `118` `simulate-failure`, `104` `generate-failure`, `8` `expectation-or-driver-failure`, and `21` `driver-failure` buckets plus actionable `unsupported-failure` buckets (`534`).
+3. Re-run Coverlet/mutation checks on C# frontend (last baseline `pin511`) and `compiler_csharp_packed` (`318+` probes) before closing Milestone 10.
+4. Preserve honest exclusions (`t_select_plus`, `t_tri_eqcase_input`, `t_tri_root_ref`, `t_math_signed5`, `t_math_signed5_timing`, `t_math_shortreal`, `t_process`, `t_var_types`, `t_interface_virtual_timing`, `t_interface_virtual_sched_nba`, and the 6 `rand|constr` exceptions including `t_randsequence_svtests`).
+
 ## QUAL-396 | Wave 233 verified (`pin514` + `build452`), clean Inventory X (`cs2238x514`) next
 
 Paired C# frontend `e6ba71f30a2dcb32b8bd5296cb6910cdf7d743e2` (`VFE-M10-INTERVAL-234`, `pin514`: `Vfe.dll` `7e93094488a9ddecf763729e98891ab2a75f17e0aa8de5037ac6574cba7bd856`, `vfe-cs.dll` `60572744389cf9a8382610f46a04c1ae3a758d950cc4d18e0fb06170a79ab088`, `RailwayForge.dll` `3a5e6d71d41915188c5ef47af6250fd30ce58692d38414f8ff67f538f6eff1b`, issue #58 comment `7859193430`) with `build452` Clang 19.1.1 Release (`velosim_csharp_uhdm` `5881432748efd9835df6be41c32aa946b754d1923e5b8ebdef2fe3e275f3fee4`, `velosim_cc` `44fc689676e104359c5573678767fdbf4ccc91c4a5c88c1ca4f92e38ce0863e4`, `velosim_verilated.hpp` `8f92556a3b1edb60af874ed86d67c9a2d2f058703888bd2db4936c39dc14c4ea`, `velosim_lv.hpp` `62ad1f017706ef9e0fcac4ce5b28383b0a4ee4f49ee1147dacadca554f1bcae6`).

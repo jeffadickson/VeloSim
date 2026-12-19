@@ -4901,3 +4901,15 @@ Paired C# frontend `e6ba71f30a2dcb32b8bd5296cb6910cdf7d743e2` (`VFE-M10-INTERVAL
 
 Archived in `verification/m10/csharp-wave233.json`. See issue #58 comment `7859193430`.
 
+## QUAL-397 | Clean Inventory X archived (`cs2238x514`, `1,450/2,238` `driver_ok`, `+66` net vs W)
+
+Reconciled clean 16-shard C# Inventory X (`cs2238x514`, `2026-12-19T02:24:29Z` to `2026-12-19T03:29:43Z`, `3,690 s`, `-j 3` per shard, zero retries; supersedes unarchived intermediate `cs2238x513`) at `VeloSim` `ffa354a9cc8425e94894fb299902e64931c41115` (`build452` Clang 19.1.1 Release) paired with C# frontend `e6ba71f30a2dcb32b8bd5296cb6910cdf7d743e2` (`pin514` `.NET SDK 11.0.101` Release):
+
+- **Integrity**: `reconcile.exit=0`, `compare.exit=0`, `identicalIdsAndHashes=2238`, all 16 `shard_*.exit=10`, `0` `forced`, `0` `timeout-or-kill`, `0` `signal-termination`.
+- **Headline counts (vs Inventory W `cs2238w511`)**: **`1,450/2,238` `driver_ok`** (`+66` net vs `1,384`; `+281` vs V; `+350` vs T); **`1,381`** accepted simulations (`1,326` `driver-ok-other` [`+56`], `51` `driver-ok-golden` [`+9`], `4` `driver-ok-negative`; `+68` new, `3` lost); **`69`** `no-simulation` (`65` compile-only [`+1`, `t_langext_order`], `3` lint, `1` diagnostic); `1` upstream skip (`t_array_pattern_enum`); `787` driver failures (`534` `unsupported-failure`, `118` `simulate-failure` [`-37`], `104` `generate-failure` [`-1`], `21` `driver-failure` [`+1`], `8` `expectation-or-driver-failure` [`-9`], `1` `elaborate-failure` [`-14`, `t_randsequence_svtests`], `1` `native-failure` [`-6`, `t_func_public`]).
+- **Honest IEEE 1800 / 2-state exclusions (only 3 losses vs W, 0 regressions outside them)**: `t_select_plus` (Icarus Verilog 12.0 also stops at line 65), `t_tri_eqcase_input` (`1'bz === clk` against 2-state input), and `t_tri_root_ref` (runtime `8'hzz` vs 2-state net).
+- **`All Finished` & randomization audits**: `0/68` newly passing positive sims missing `*-* All Finished *-*` where upstream `.v` contains it. W's 7 early-termination drivers: **4/7 fixed** (`t_delay_1step`, `t_fork_join_none_any_nested`, `t_process_propagation`, `t_virtual_interface_member_trigger_real`); 3 remain (`t_assigndly_dynamic`, `t_event_array_fire`, `t_interface_array_parameter_aggregate`). `rand|constr`: `159/165` `driver_ok` (`historical117`: `111/117` recovered, `107` simulated, `0` lost; same 6 standing exceptions).
+- **Reachability (`reach514x` on 68 new positive sims)**: `51` `observed` (`51/51` `output_match=true`, `469` guards: `437` positive hits, `11` zero hits [`t_assigndly_dynamic_delay`: 1, `t_event_control_expr_noinl`: 4, `t_param`: 3, `t_param_no_parentheses`: 3], `21` `null` [`t_case_orig`, `t_case_x`, `t_sys_file_basic_mcd`]), `16` `no-stop-sites`, `1` `custom-arguments` (`t_struct_init_trace`), `0` `split-classes`, `0` `unverified`.
+
+Archived in `verification/m10/csharp-inventory-x.json` and `verification/m10/csharp-inventory-x.tsv` (LF SHA-256 `67707dc82b7a4c1978cd90217bea71b0e1a8a29aadcd8d8e24fbffb3c70289a2`).
+
