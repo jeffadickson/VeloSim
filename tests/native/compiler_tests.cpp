@@ -2131,6 +2131,83 @@ void wave234_regressions() {
     }
 }
 
+void wave235_regressions() {
+    // W235-1: enum .name() on a class-member HierPath receiver lowers via enum_receiver().
+    {
+        UhdmDatabase db;
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", "top");
+        top->set_string("VpiDefName", "top");
+        top->set_string("VpiFullName", "top");
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+
+        auto* ets = db.create(UhdmObjectType::EnumTypespec);
+        ets->parent = design; ets->set_string("VpiName", "enum_t");
+        auto* bts = db.create(UhdmObjectType::IntTypespec);
+        bts->parent = ets; bts->set_bool("VpiSigned", true);
+        ets->set_ref("Base_typespec", bts);
+        auto* ec0 = db.create(UhdmObjectType::EnumConst);
+        ec0->parent = ets; ec0->set_string("VpiName", "ENUM_VALUE");
+        ec0->set_int("VpiSize", 32);
+        ec0->set_string("VpiValue", "INT:0");
+        ets->add_list_ref("Enum_consts", ec0);
+
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = design; cls->set_string("VpiName", "Foo"); cls->set_string("VpiFullName", "Foo");
+        design->add_list_ref("AllClasses", cls);
+        auto* m_en = db.create(UhdmObjectType::EnumVar);
+        m_en->parent = cls; m_en->set_string("VpiName", "m_en"); m_en->set_int("VpiSize", 32);
+        m_en->set_ref("Typespec", ets);
+        cls->add_list_ref("Variables", m_en);
+
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = top; cts->set_string("VpiName", "Foo"); cts->set_ref("Class_defn", cls);
+        auto* obj = db.create(UhdmObjectType::ClassVar);
+        obj->parent = top; obj->set_string("VpiName", "foo"); obj->set_int("VpiSize", 64);
+        obj->set_ref("Typespec", cts);
+        top->add_list_ref("Variables", obj);
+
+        auto* s_out = db.create(UhdmObjectType::StringVar);
+        s_out->parent = top; s_out->set_string("VpiName", "s_out"); s_out->set_int("VpiSize", 64);
+        top->add_list_ref("Variables", s_out);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init; asgn->set_int("VpiBlocking", 1);
+        auto* lhs = db.create(UhdmObjectType::RefObj);
+        lhs->parent = asgn; lhs->set_string("VpiName", "s_out"); lhs->set_ref("Actual_group", s_out);
+        asgn->set_ref("Lhs", lhs);
+
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = asgn; hp->set_string("VpiName", "foo.m_en");
+        auto* pe0 = db.create(UhdmObjectType::RefObj);
+        pe0->parent = hp; pe0->set_string("VpiName", "foo"); pe0->set_ref("Actual_group", obj);
+        auto* pe1 = db.create(UhdmObjectType::RefObj);
+        pe1->parent = hp; pe1->set_string("VpiName", "m_en"); pe1->set_ref("Actual_group", m_en);
+        hp->add_list_ref("Path_elems", pe0);
+        hp->add_list_ref("Path_elems", pe1);
+
+        auto* mc = db.create(UhdmObjectType::MethodFuncCall);
+        mc->parent = asgn; mc->set_string("VpiName", "name");
+        mc->set_ref("Prefix", hp);
+        asgn->set_ref("Rhs", mc);
+        init->set_ref("Stmt", asgn);
+        top->add_list_ref("Process", init);
+
+        velosim::compiler::EmitOptions opts;
+        opts.verilator_compat = true;
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "ENUM_VALUE"),
+              "W235-1: enum .name() on class-member HierPath lowers ENUM_VALUE");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -2151,6 +2228,7 @@ int main() {
     wave232_regressions();
     wave233_regressions();
     wave234_regressions();
+    wave235_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

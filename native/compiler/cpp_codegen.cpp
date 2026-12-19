@@ -3534,6 +3534,19 @@ protected:
                 }
             }
         }
+        if (elems.size() >= 2) {
+            size_t start_i = 0;
+            Ref hr = hierarchy_root(elems, start_i);
+            if (hr.sig && hr.sig->vkind == 6 && start_i < elems.size()) {
+                vr.ok = true;
+                vr.def = hr.sig->vif_def;
+                vr.handle_expr = rd_raw(hr.sig);
+                vr.next_idx = start_i;
+                vr.root_is_modport = hr.sig->vif_is_modport;
+                vr.root_modport = hr.sig->vif_modport;
+                return vr;
+            }
+        }
         return vr;
     }
 
@@ -4342,6 +4355,10 @@ protected:
         if (elems.empty()) return s;
         size_t start_i;
         Ref root = hierarchy_root(elems, start_i);
+        if (!root.sig && !root.param && elems[0]->object_type() == OT::Constant && elems.size() >= 2) {
+            root.param = elems[0];
+            start_i = 1;
+        }
         if (!root.sig && !root.param) {
             if (!quiet) {
                 std::string nm = hp->name();
@@ -4357,7 +4374,17 @@ protected:
                 if (!quiet) err("unsupported hierarchical reference '" + hp->name() + "'");
                 return s;
             }
-            s.param = root.param; s.w = cv.w; s.sgn = cv.sgn; s.ok = true;
+            s.param = root.param; s.w = cv.w; s.sgn = cv.sgn;
+            if (start_i < elems.size()) {
+                Node* pts = unwrap_ts(ref1(root.param, "Typespec"));
+                uint32_t lo = 0, w = 0; bool sg = false;
+                if (!pts || !struct_slice(pts, std::span<Node* const>(elems).subspan(start_i), lo, w, sg)) {
+                    if (!quiet) err("unsupported hierarchical reference '" + hp->name() + "'");
+                    return s;
+                }
+                s.lo = lo; s.w = w; s.sgn = sg;
+            }
+            s.ok = true;
             return s;
         }
         s.sig = root.sig;
@@ -6298,6 +6325,16 @@ protected:
         if (p->object_type()==OT::RefObj) {
             p=ref1(p,"Actual_group");
             if (!p || p->object_type()!=OT::EnumVar) return nullptr;
+        } else if (p->object_type()==OT::HierPath) {
+            const std::string mn=call->name();
+            if (mn!="name" && mn!="num" && mn!="first" && mn!="last" && mn!="next" && mn!="prev") return nullptr;
+            if (ClsAccess ca=resolve_cls_hier(p); ca.ok && ca.field_sig && ca.field_sig->node) {
+                auto* ts=unwrap_ts(ref1(ca.field_sig->node,"Typespec"));
+                return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
+            }
+            if (Slice sl=resolve_hier(p,/*quiet=*/true); sl.ok && sl.leaf_ts && sl.leaf_ts->object_type()==OT::EnumTypespec)
+                return sl.leaf_ts;
+            return nullptr;
         } else if (p->object_type()!=OT::MethodFuncCall &&
                    !(p->object_type()==OT::PartSelect && p->get_field_bool("VpiStructMember"))) {
             return nullptr;
@@ -8832,8 +8869,12 @@ protected:
                     case RK::ClsZeroMethod:
                     case RK::ClsQuery:
                         return ca.expr;
-                    case RK::Param:
-                        return const_expr(parse_const(rp.sl.param), sw.w, false);
+                    case RK::Param: {
+                        ConstVal cv = parse_const(rp.sl.param);
+                        if (rp.sl.lo != 0 || (rp.sl.w > 0 && rp.sl.w != cv.w))
+                            return slice_read(const_expr(cv, cv.w, false), cv.w, std::to_string(rp.sl.lo), rp.sl.w);
+                        return const_expr(cv, sw.w, false);
+                    }
                     case RK::SigSlice:
                         return slice_read(rd(rp.sl.sig), rp.sl.sig->w, std::to_string(rp.sl.lo), rp.sl.w);
                     case RK::ArrElemSlice:
