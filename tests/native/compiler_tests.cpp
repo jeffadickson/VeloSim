@@ -1985,6 +1985,152 @@ void wave233_regressions() {
     }
 }
 
+void wave234_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions opts;
+        opts.verilator_compat = true;
+        opts.enable_coroutines = true;
+        opts.allow_delays = true;
+        opts.require_executable_timing = true;
+        return opts;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name, int tunit, int tprec) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        top->set_int("VpiTimeUnit", tunit);
+        top->set_int("VpiTimePrecision", tprec);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        r->set_ref("Actual_group", target);
+        return r;
+    };
+
+    // W234-1: ClockingBlock input driven by VpiConcatOp samples concatenated expression.
+    {
+        UhdmDatabase db;
+        auto [design, m] = make_design(db, "top", -9, -12);
+        auto* clk = make_var(db, m, "clk", 1);
+        auto* a = make_var(db, m, "a", 4);
+        auto* b = make_var(db, m, "b", 4);
+        auto* out = make_var(db, m, "out", 8);
+        m->add_list_ref("Variables", clk);
+        m->add_list_ref("Variables", a);
+        m->add_list_ref("Variables", b);
+        m->add_list_ref("Variables", out);
+
+        auto* cb = db.create(UhdmObjectType::ClockingBlock);
+        cb->parent = m; cb->set_string("VpiName", "cb");
+        auto* ev = db.create(UhdmObjectType::EventControl);
+        ev->parent = cb;
+        auto* pos = db.create(UhdmObjectType::Operation);
+        pos->parent = ev; pos->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        auto* ev_clk = make_ref(db, pos, "clk", clk);
+        pos->add_list_ref("Operands", ev_clk);
+        ev->set_ref("VpiCondition", pos);
+        cb->set_ref("Clocking_event", ev);
+
+        auto* cio = db.create(UhdmObjectType::ClockingIoDecl);
+        cio->parent = cb; cio->set_string("VpiName", "ab");
+        cio->set_int("VpiDirection", UhdmVpi::VpiInput);
+        auto* cat = db.create(UhdmObjectType::Operation);
+        cat->parent = cio; cat->set_int("VpiOpType", UhdmVpi::VpiConcatOp);
+        cat->add_list_ref("Operands", make_ref(db, cat, "a", a));
+        cat->add_list_ref("Operands", make_ref(db, cat, "b", b));
+        cio->set_ref("Expr", cat);
+        cb->add_list_ref("Clocking_io_decls", cio);
+        m->add_list_ref("Clocking_blocks", cb);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = m;
+        auto* seq = db.create(UhdmObjectType::Begin);
+        seq->parent = init;
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = seq;
+        auto* cb_ref = db.create(UhdmObjectType::RefObj);
+        cb_ref->parent = ec; cb_ref->set_string("VpiName", "cb");
+        cb_ref->set_ref("Actual_group", cb);
+        ec->set_ref("VpiCondition", cb_ref);
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = ec; asgn->set_int("VpiBlocking", 1);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "out", out));
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = asgn; hp->set_string("VpiName", "cb.ab");
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "cb", cb));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "ab", cio));
+        asgn->set_ref("Rhs", hp);
+        ec->set_ref("Stmt", asgn);
+        seq->add_list_ref("Stmts", ec);
+        init->set_ref("Stmt", seq);
+        m->add_list_ref("Process", init);
+
+        auto opts = mk_opts();
+        opts.enable_coroutines = true;
+        opts.require_executable_timing = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "cb_cb_ab = static_cast<uint8_t>(") &&
+              contains(r.header_source, "s1_a") && contains(r.header_source, "s2_b"),
+              "W234-1: ClockingBlock input VpiConcatOp samples concatenated expression");
+    }
+
+    // W234-2: string.compare() returns signed 32-bit int so compare("c") >= 0 is false.
+    {
+        UhdmDatabase db;
+        auto [design, m] = make_design(db, "top", -9, -12);
+        auto* sv = db.create(UhdmObjectType::StringVar);
+        sv->parent = m; sv->set_string("VpiName", "s"); sv->set_int("VpiSize", 64);
+        m->add_list_ref("Variables", sv);
+        auto* out = make_var(db, m, "out", 1);
+        m->add_list_ref("Variables", out);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = m;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init; asgn->set_int("VpiBlocking", 1);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "out", out));
+        auto* ge = db.create(UhdmObjectType::Operation);
+        ge->parent = asgn; ge->set_int("VpiOpType", UhdmVpi::VpiGeOp);
+        auto* mc = db.create(UhdmObjectType::MethodFuncCall);
+        mc->parent = ge; mc->set_string("VpiName", "compare");
+        mc->set_ref("Prefix", make_ref(db, mc, "s", sv));
+        auto* litc = db.create(UhdmObjectType::Constant);
+        litc->parent = mc; litc->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        litc->set_string("VpiValue", "STRING:c"); litc->set_int("VpiSize", 8);
+        mc->add_list_ref("Tf_call_args", litc);
+        auto* zero = db.create(UhdmObjectType::Constant);
+        zero->parent = ge; zero->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        zero->set_string("VpiValue", "INT:0"); zero->set_int("VpiSize", 32);
+        ge->add_list_ref("Operands", mc);
+        ge->add_list_ref("Operands", zero);
+        asgn->set_ref("Rhs", ge);
+        init->set_ref("Stmt", asgn);
+        m->add_list_ref("Process", init);
+
+        auto opts = mk_opts();
+        opts.enable_coroutines = false;
+        opts.require_executable_timing = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "int32_t") && contains(r.header_source, "sv_str_compare("),
+              "W234-2: string.compare() uses signed 32-bit comparison");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -2004,6 +2150,7 @@ int main() {
     wave231_regressions();
     wave232_regressions();
     wave233_regressions();
+    wave234_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -661,6 +661,7 @@ protected:
         Node* event_cond = nullptr;
         Sig* sample_sig = nullptr;
         Sig* target_sig = nullptr;
+        Node* target_expr = nullptr;
         bool zero_skew = false;
         bool is_positive_skew = false;
         uint64_t skew_ticks = 0;
@@ -2356,7 +2357,23 @@ protected:
                                 Sig* sp = ss.get();
                                 sigs_.push_back(std::move(ss));
                                 ci.input_samples[cio->name()] = sp;
-                                clocking_input_samples_.push_back({cb, scope, ev_cond, sp, tr.sig, is_zero, is_pos, st});
+                                clocking_input_samples_.push_back({cb, scope, ev_cond, sp, tr.sig, nullptr, is_zero, is_pos, st});
+                            } else if (!tr.sig && cex->object_type() == OT::Operation && cex->get_field_int("VpiOpType") == V::VpiConcatOp) {
+                                Node* sc_save = cur_scope_;
+                                cur_scope_ = scope;
+                                SW csw = self(cex);
+                                cur_scope_ = sc_save;
+                                if (csw.w > 0 && csw.w <= 64) {
+                                    auto ss = std::make_unique<Sig>();
+                                    ss->id = static_cast<int>(sigs_.size());
+                                    ss->w = csw.w;
+                                    ss->sgn = false;
+                                    ss->cpp = "s" + std::to_string(ss->id) + "_cb_" + sanitize(cb->name()) + "_" + sanitize(cio->name());
+                                    Sig* sp = ss.get();
+                                    sigs_.push_back(std::move(ss));
+                                    ci.input_samples[cio->name()] = sp;
+                                    clocking_input_samples_.push_back({cb, scope, ev_cond, sp, nullptr, cex, is_zero, is_pos, st});
+                                }
                             }
                         }
                     }
@@ -6928,6 +6945,14 @@ protected:
                     }
                     return {32, false};
                 }
+                if (pfx && (is_str_expr(pfx) || (pfx->object_type() == OT::RefObj && resolve_ref(pfx).sig && resolve_ref(pfx).sig->vkind == 2))) {
+                    std::string m = n->name();
+                    if (m == "len" || m == "atoi" || m == "atohex" || m == "atobin" || m == "atooct" ||
+                        m == "compare" || m == "icompare" || m == "getc")
+                        return {32, true};
+                    if (m == "atoreal" || m == "toupper" || m == "tolower" || m == "substr")
+                        return {64, false};
+                }
                 return {32, false};
             }
             case OT::SysFuncCall: {
@@ -7399,6 +7424,11 @@ protected:
                 const size_t nerr = res_.errors.size();
                 Fn* f = nullptr;
                 if (n->object_type() == OT::MethodFuncCall) {
+                    if (n->name() == "atoreal") {
+                        Node* pfx = ref1(n, "Prefix");
+                        if (pfx && (is_str_expr(pfx) || (pfx->object_type() == OT::RefObj && resolve_ref(pfx).sig && resolve_ref(pfx).sig->vkind == 2)))
+                            return true;
+                    }
                     f = resolve_scope_fn(n);
                     if (!f) f = resolve_vif_method(n, nullptr, false);
                     if (!f) {
@@ -10782,6 +10812,15 @@ protected:
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
         cur_scope_ = lscope;
+        if (!blocking && !clocking_blocks_.empty() && lhs && lhs->object_type() == OT::HierPath) {
+            if (auto cbo = resolve_clocking_output(lhs, lscope); cbo.ok && cbo.target_expr && cbo.output_skew_ticks == 0) {
+                lhs = cbo.target_expr;
+                if (cbo.ci && cbo.ci->scope) {
+                    lscope = cbo.ci->scope;
+                    cur_scope_ = lscope;
+                }
+            }
+        }
         if (Arr* a = queue_slice(lhs)) {
             if (!blocking) unsupported(lhs, "nonblocking queue slice store");
             else assign_slice(lhs, a, rhs, rscope, o, I);
@@ -18188,7 +18227,7 @@ protected:
                         } else {
                             lv = parse_lv(lhs);
                         }
-                        if (!lv.sig || lv.sig->local || lv.sig->vkind == 2) {
+                        if ((!lv.sig && !lv.concat) || (lv.sig && (lv.sig->local || lv.sig->vkind == 2))) {
                             unsupported(s, "clocking output drive requires a non-local scalar or wide signal target");
                             return;
                         }
@@ -18206,7 +18245,7 @@ protected:
                         }
                         const uint32_t target_w = std::max<uint32_t>(lv.w, 1);
                         std::string val_ty, val_init;
-                        if (!lv.slice && lv.sig->vkind == 1) {
+                        if (!lv.slice && lv.sig && lv.sig->vkind == 1) {
                             val_ty = sig_cpp_type(lv.sig, false);
                             val_init = real_store_expr(lv.sig->is_shortreal, gen_real(rhs));
                         } else {
@@ -18955,8 +18994,12 @@ protected:
             std::string pre_stmts, obs_stmts;
             for (size_t k = 0; k < clocking_input_samples_.size(); ++k) {
                 const auto& cs = clocking_input_samples_[k];
-                if (!cs.event_cond || !cs.sample_sig || !cs.target_sig) continue;
+                if (!cs.event_cond || !cs.sample_sig || (!cs.target_sig && !cs.target_expr)) continue;
                 cur_scope_ = cs.scope;
+                const uint32_t tw = cs.target_sig ? cs.target_sig->w : cs.sample_sig->w;
+                const std::string tgt_r = cs.target_sig ? rd_raw(cs.target_sig)
+                    : ("static_cast<" + stype(tw) + ">(" + gen(cs.target_expr, tw, false) + ")");
+                const std::string smp_r = rd_raw(cs.sample_sig);
                 const std::string ks = std::to_string(k);
                 if (is_event_expr(cs.event_cond)) {
                     const std::string evx = "(" + gen_event_expr(cs.event_cond) + ").gen()";
@@ -18990,10 +19033,8 @@ protected:
                 }
                 if (cs.is_positive_skew) {
                     const std::string hname = "_cb_hist_" + ks;
-                    const std::string hty = stype(cs.target_sig->w);
+                    const std::string hty = stype(tw);
                     o += "  std::deque<std::pair<uint64_t, " + hty + ">> " + hname + ";\n";
-                    const std::string tgt_r = rd_raw(cs.target_sig);
-                    const std::string smp_r = rd_raw(cs.sample_sig);
                     cb_init += "    " + hname + ".clear(); " + hname + ".emplace_back(0ULL, " + tgt_r + ");\n";
                     pre_stmts += "    if (_cb_fire_" + ks + ") {\n"
                                  "      const uint64_t _cb_now = _coro_now();\n"
@@ -19016,14 +19057,10 @@ protected:
                                    "      }\n"
                                    "    }\n";
                 } else if (cs.zero_skew) {
-                    const std::string tgt_r = rd_raw(cs.target_sig);
-                    const std::string smp_r = rd_raw(cs.sample_sig);
                     o += "  bool _cb_obs_" + ks + " = false;\n";
                     cb_check += "    if (_cb_fire_" + ks + ") _cb_obs_" + ks + " = true;\n";
                     obs_stmts += "        if (_cb_obs_" + ks + ") { _cb_obs_" + ks + " = false; " + smp_r + " = " + tgt_r + "; _cb_obs_any = true; }\n";
                 } else {
-                    const std::string tgt_r = rd_raw(cs.target_sig);
-                    const std::string smp_r = rd_raw(cs.sample_sig);
                     pre_stmts += "    if (_cb_fire_" + ks + ") { " + smp_r + " = " + tgt_r + "; _cb_pre_any = true; }\n";
                 }
             }
