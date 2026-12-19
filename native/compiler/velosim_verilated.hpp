@@ -2867,9 +2867,44 @@ struct VDelaySched {
     }
 };
 
+// Trivially copyable pointer+width view for SystemVerilog `ref` / `const ref`
+// scalar task arguments across coroutine suspension boundaries.
+struct VScalarRef {
+    void* ptr = nullptr;
+    uint8_t bytes = 0;
+
+    template <class T>
+    static VScalarRef of(T& v) noexcept {
+        return VScalarRef{const_cast<std::remove_cv_t<T>*>(&v), static_cast<uint8_t>(sizeof(T))};
+    }
+
+    uint64_t load() const noexcept {
+        if (!ptr) return 0ULL;
+        switch (bytes) {
+            case 1: return static_cast<uint64_t>(*reinterpret_cast<const uint8_t*>(ptr));
+            case 2: return static_cast<uint64_t>(*reinterpret_cast<const uint16_t*>(ptr));
+            case 4: return static_cast<uint64_t>(*reinterpret_cast<const uint32_t*>(ptr));
+            case 8: return *reinterpret_cast<const uint64_t*>(ptr);
+            default: return 0ULL;
+        }
+    }
+
+    void store(uint64_t v) const noexcept {
+        if (!ptr) return;
+        switch (bytes) {
+            case 1: *reinterpret_cast<uint8_t*>(ptr) = static_cast<uint8_t>(v); break;
+            case 2: *reinterpret_cast<uint16_t*>(ptr) = static_cast<uint16_t>(v); break;
+            case 4: *reinterpret_cast<uint32_t*>(ptr) = static_cast<uint32_t>(v); break;
+            case 8: *reinterpret_cast<uint64_t*>(ptr) = v; break;
+            default: break;
+        }
+    }
+};
+
 struct VTriggerSched {
     std::vector<VCoroHandle> waiting;
     std::vector<VCoroHandle> ready_q;
+    uint64_t last_fire_time = ~uint64_t{0};
 
     struct TriggerAwaitable {
         VTriggerSched& s;
@@ -2889,7 +2924,8 @@ struct VTriggerSched {
         return TriggerAwaitable{*this, std::move(p)};
     }
 
-    void fire() {
+    void fire(uint64_t now = ~uint64_t{0}) {
+        if (now != ~uint64_t{0}) last_fire_time = now;
         if (waiting.empty()) return;
         auto batch = std::move(waiting);
         waiting.clear();
