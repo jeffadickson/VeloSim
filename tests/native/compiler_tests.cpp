@@ -4592,6 +4592,166 @@ static void wave241_regressions() {
     }
 }
 
+static void wave242_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_int_const = [](UhdmDatabase& db, UhdmNode* parent, int64_t val, int sz = 32) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", "INT:" + std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        if (target) r->set_ref("Actual_group", target);
+        return r;
+    };
+
+    // W242-1: Exact case statement with integer selector and real item compares as double.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* hit = make_var(db, top, "hit", 1);
+        top->add_list_ref("Variables", hit);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* cs = db.create(UhdmObjectType::CaseStmt);
+        cs->parent = init;
+        cs->set_int("VpiCaseType", UhdmVpi::VpiCaseExact);
+        cs->set_ref("VpiCondition", make_int_const(db, cs, 22, 32));
+        auto* ci = db.create(UhdmObjectType::CaseItem);
+        ci->parent = cs;
+        auto* rc = db.create(UhdmObjectType::Constant);
+        rc->parent = ci;
+        rc->set_int("VpiConstType", UhdmVpi::VpiRealConst);
+        rc->set_int("VpiSize", 64);
+        rc->set_string("VpiValue", "REAL:22.0");
+        ci->add_list_ref("VpiExprs", rc);
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = ci;
+        asgn->set_bool("VpiBlocking", true);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "hit", hit));
+        asgn->set_ref("Rhs", make_int_const(db, asgn, 1, 1));
+        ci->set_ref("Stmt", asgn);
+        cs->add_list_ref("Case_items", ci);
+        init->set_ref("Stmt", cs);
+        top->add_list_ref("Process", init);
+
+        auto opts = mk_opts();
+        opts.verilator_compat = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "const double ") &&
+              contains(r.header_source, "== std::bit_cast<double>"),
+              "W242-1: case with real item evaluates selector and items as double");
+    }
+
+    // W242-2: %p recursively formats nested unpacked structs with fixed ArrayTypespec members.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* inner_s = db.create(UhdmObjectType::StructTypespec);
+        inner_s->parent = top;
+        inner_s->set_bool("VpiPacked", false);
+        auto* m_next = db.create(UhdmObjectType::TypespecMember);
+        m_next->parent = inner_s;
+        m_next->set_string("VpiName", "next");
+        auto* lt = db.create(UhdmObjectType::LogicTypespec);
+        lt->parent = m_next;
+        auto* lrg = db.create(UhdmObjectType::Range);
+        lrg->parent = lt;
+        lrg->set_int("VpiSize", 32);
+        lrg->set_ref("Left_expr", make_int_const(db, lrg, 31));
+        lrg->set_ref("Right_expr", make_int_const(db, lrg, 0));
+        lt->add_list_ref("Ranges", lrg);
+        m_next->set_ref("Typespec", lt);
+        inner_s->add_list_ref("Members", m_next);
+
+        auto* mid_s = db.create(UhdmObjectType::StructTypespec);
+        mid_s->parent = top;
+        mid_s->set_bool("VpiPacked", false);
+        auto* m_val = db.create(UhdmObjectType::TypespecMember);
+        m_val->parent = mid_s;
+        m_val->set_string("VpiName", "val");
+        m_val->set_ref("Typespec", inner_s);
+        mid_s->add_list_ref("Members", m_val);
+
+        auto* arr_ts = db.create(UhdmObjectType::ArrayTypespec);
+        arr_ts->parent = top;
+        arr_ts->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* arg = db.create(UhdmObjectType::Range);
+        arg->parent = arr_ts;
+        arg->set_int("VpiSize", 1);
+        arg->set_ref("Left_expr", make_int_const(db, arg, 0));
+        arg->set_ref("Right_expr", make_int_const(db, arg, 0));
+        arr_ts->add_list_ref("Ranges", arg);
+        arr_ts->set_ref("Elem_typespec", mid_s);
+
+        auto* outer_s = db.create(UhdmObjectType::StructTypespec);
+        outer_s->parent = top;
+        outer_s->set_bool("VpiPacked", false);
+        auto* m_el = db.create(UhdmObjectType::TypespecMember);
+        m_el->parent = outer_s;
+        m_el->set_string("VpiName", "el");
+        m_el->set_ref("Typespec", arr_ts);
+        outer_s->add_list_ref("Members", m_el);
+
+        auto* sv = db.create(UhdmObjectType::StructVar);
+        sv->parent = top;
+        sv->set_string("VpiName", "str");
+        sv->set_int("VpiSize", 32);
+        sv->set_ref("Typespec", outer_s);
+        top->add_list_ref("Variables", sv);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* disp = db.create(UhdmObjectType::SysTaskCall);
+        disp->parent = init;
+        disp->set_string("VpiName", "$display");
+        auto* fmt = db.create(UhdmObjectType::Constant);
+        fmt->parent = disp;
+        fmt->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        fmt->set_string("VpiValue", "STRING:%p");
+        disp->add_list_ref("Tf_call_args", fmt);
+        disp->add_list_ref("Tf_call_args", make_ref(db, disp, "str", sv));
+        init->set_ref("Stmt", disp);
+        top->add_list_ref("Process", init);
+
+        auto opts = mk_opts();
+        opts.verilator_compat = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "el:") &&
+              contains(r.header_source, "val:") &&
+              contains(r.header_source, "next:") &&
+              contains(r.header_source, "pattern_hex"),
+              "W242-2: %p recursively formats nested unpacked structs with fixed arrays");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -4619,6 +4779,7 @@ int main() {
     wave239_regressions();
     wave240_regressions();
     wave241_regressions();
+    wave242_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

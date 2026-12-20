@@ -2957,3 +2957,15 @@ Recommended next steps:
 ## Waves 236–241 Pushed (VSIM-M10-QUAL-400 / VFE-M10-INTERVAL-236) — Next Steps
 
 Waves 236–241 are committed and pushed on `codex/m10-completion` (`velosim-frontend`: `8a304b157560742d34e90b7bcf24b3187014a27f`). Both repos are compile-verified (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: `velosim_csharp_uhdm`, `velosim_cc`, `velosim_compiler_tests` `[6/6]`). Runtime test execution is deferred per user direction; Wave 242 fixes continue on top of this checkpoint.
+
+## Wave 242 Pushed (VSIM-M10-QUAL-401 / VFE-M10-INTERVAL-237) — Next Steps
+
+Wave 242 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `ad52621be75523c3d3e81886fb681049d04c6abc`). Both repos are compile-verified (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: `velosim_csharp_uhdm`, `velosim_cc`, `velosim_compiler_tests` `[6/6]`). Runtime tests are deferred per user direction.
+
+Next candidates to tackle (from Inventory X `cs2238x514`):
+1. Run `Vfe.Tests`, `Vfe.FuzzTests`, `velosim_compiler_tests`, fast CTests, and Inventory Y when ready to execute tests.
+2. `t_class_format` (`m_other` implicit return variable shadowing in `UhdmElaborator.Classes.cs` / `Modules.cs`).
+3. `t_concat_init_array_functions` (fixed unpacked array call argument lowering for unpacked concatenations).
+4. `t_math_shortreal` line 85 (`$bitstoshortreal($shortrealtobits(1.414)) != 1.414` literal precision).
+5. `t_queue_slice` line 131 (bounded queue assignment truncation `qi[$:5] = ri;`).
+6. `t_stream_unpacked_struct` line 166 (left-justified streaming RHS assignment).

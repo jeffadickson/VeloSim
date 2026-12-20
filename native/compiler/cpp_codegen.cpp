@@ -9189,31 +9189,75 @@ protected:
     // Flattened records occupy one signal. Walk in declaration order, taking
     // the most significant member first. Only format a fully known layout.
     std::string enum_record_format(Sig* sig) {
-        if (!sig || sig->w>64 || !sig->node) return {};
-        auto* type=unwrap_ts(ref1(sig->node,"Typespec"));
-        if (!type || type->object_type()!=OT::StructTypespec || type->get_field_bool("VpiPacked")) return {};
-        auto bits=sig->w;
-        std::string fields;
-        for (auto* member:lst(type,"Members")) {
-            auto* field=unwrap_ts(ref1(member,"Typespec"));
-            if (!field) return {};
-            switch (field->object_type()) {
+        if (!sig || sig->w > 64 || !sig->node) return {};
+        auto* type = unwrap_ts(ref1(sig->node, "Typespec"));
+        if (!type || type->object_type() != OT::StructTypespec || type->get_field_bool("VpiPacked")) return {};
+        auto bits = sig->w;
+        std::string body;
+        std::function<bool(Node*, int)> emit_ts = [&](Node* ts, int depth) -> bool {
+            ts = unwrap_ts(ts);
+            if (!ts || depth > 32) return false;
+            switch (ts->object_type()) {
+                case OT::StructTypespec: {
+                    auto members = lst(ts, "Members");
+                    if (members.empty()) return false;
+                    body += "_arg.r+=\"'{\"; ";
+                    for (size_t mi = 0; mi < members.size(); ++mi) {
+                        if (mi > 0) body += "_arg.r+=\", \"; ";
+                        body += "_arg.r+=\"" + cstr(members[mi]->name()) + ":\"; ";
+                        if (!emit_ts(ref1(members[mi], "Typespec"), depth + 1)) return false;
+                    }
+                    body += "_arg.r+=\"}\"; ";
+                    return true;
+                }
+                case OT::ArrayTypespec: {
+                    if (ts->get_field_int("VpiArrayType") != V::VpiStaticArray) return false;
+                    auto ranges = lst(ts, "Ranges");
+                    Node* ets = unwrap_ts(ref1(ts, "Elem_typespec"));
+                    if (ranges.empty() || !ets) return false;
+                    std::vector<int64_t> counts;
+                    int64_t total_elems = 1;
+                    for (Node* rg : ranges) {
+                        ConstVal lv = parse_const(ref1(rg, "Left_expr"));
+                        ConstVal rv = parse_const(ref1(rg, "Right_expr"));
+                        if (!lv.ok || !rv.ok || lv.fill || rv.fill) return false;
+                        int64_t cnt = std::llabs(const_s64(lv) - const_s64(rv)) + 1;
+                        if (cnt <= 0 || cnt > 64 || total_elems > 64 / cnt) return false;
+                        counts.push_back(cnt);
+                        total_elems *= cnt;
+                    }
+                    std::function<bool(size_t)> emit_dim = [&](size_t di) -> bool {
+                        body += "_arg.r+=\"'{\"; ";
+                        for (int64_t ei = 0; ei < counts[di]; ++ei) {
+                            if (ei > 0) body += "_arg.r+=\", \"; ";
+                            if (di + 1 < counts.size()) {
+                                if (!emit_dim(di + 1)) return false;
+                            } else {
+                                if (!emit_ts(ets, depth + 1)) return false;
+                            }
+                        }
+                        body += "_arg.r+=\"}\"; ";
+                        return true;
+                    };
+                    return emit_dim(0);
+                }
                 case OT::EnumTypespec: case OT::IntTypespec: case OT::IntegerTypespec:
                 case OT::ByteTypespec: case OT::ShortIntTypespec: case OT::LongIntTypespec:
-                case OT::BitTypespec: case OT::LogicTypespec:
-                    break;
-                default: return {};
+                case OT::BitTypespec: case OT::LogicTypespec: {
+                    auto width = ts_width(ts);
+                    if (width < 1 || width > bits) return false;
+                    bits -= static_cast<uint32_t>(width);
+                    body += "_arg.r+=vsim_rt::pattern_hex(vsim_rt::FmtArg::u64((_arg.u>>" +
+                            std::to_string(bits) + ")&" + lit(maskv(static_cast<uint32_t>(width))) +
+                            "," + std::to_string(width) + ",false)); ";
+                    return true;
+                }
+                default: return false;
             }
-            auto width=ts_width(field);
-            if (width<1 || width>bits) return {};
-            bits-=static_cast<uint32_t>(width);
-            fields+="_arg.r+=\""+std::string(fields.empty() ? "" : ", ")+cstr(member->name())+
-                ":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::u64((_arg.u>>"+std::to_string(bits)+")&"+
-                lit(maskv(static_cast<uint32_t>(width)))+","+std::to_string(width)+",false)); ";
-        }
-        if (bits || fields.empty()) return {};
-        return "[&]{ auto _arg=vsim_rt::FmtArg::u64("+rd(sig)+","+std::to_string(sig->w)+
-            (sig->sgn ? ",true" : ",false")+"); _arg.r=\"'{\"; "+fields+"_arg.r+=\"}\"; return _arg; }()";
+        };
+        if (!emit_ts(type, 0) || bits != 0 || body.empty()) return {};
+        return "[&]{ auto _arg=vsim_rt::FmtArg::u64(" + rd(sig) + "," + std::to_string(sig->w) +
+               (sig->sgn ? ",true" : ",false") + "); " + body + "return _arg; }()";
     }
 
     // %p visits the dynamic class first, then its bases. Generate a virtual
@@ -14719,27 +14763,46 @@ protected:
                     return;
                 }
                 Node* c = ref1(s, "VpiCondition");
-                SW sc = self(c);
-                uint32_t W = sc.w;
-                bool Sg = sc.s;
-                for (Node* ci : lst(s, "Case_items"))
-                    for (Node* e : lst(ci, "VpiExprs")) {
-                        // Use a common comparison type and evaluate the selector once.
-                        auto include = [&](Node* term) {
-                            SW se = self(term);
-                            W = std::max(W, se.w);
-                            Sg = Sg && se.s;
-                        };
-                        if (inside && e->object_type() == OT::Range) {
-                            Node* l = ref1(e, "Left_expr"), *r = ref1(e, "Right_expr");
-                            if (!l || !r) { unsupported(e, "incomplete case inside range"); return; }
-                            include(l);
-                            include(r);
-                        } else include(e);
-                    }
+                bool is_real_case = !is_z && !is_x && is_real_expr(c);
+                if (!is_z && !is_x && !is_real_case) {
+                    for (Node* ci : lst(s, "Case_items"))
+                        for (Node* e : lst(ci, "VpiExprs")) {
+                            if (inside && e->object_type() == OT::Range) {
+                                if (is_real_expr(ref1(e, "Left_expr")) || is_real_expr(ref1(e, "Right_expr")))
+                                    is_real_case = true;
+                            } else if (is_real_expr(e)) {
+                                is_real_case = true;
+                            }
+                        }
+                }
+                uint32_t W = 1;
+                bool Sg = false;
+                if (!is_real_case) {
+                    SW sc = self(c);
+                    W = sc.w;
+                    Sg = sc.s;
+                    for (Node* ci : lst(s, "Case_items"))
+                        for (Node* e : lst(ci, "VpiExprs")) {
+                            // Use a common comparison type and evaluate the selector once.
+                            auto include = [&](Node* term) {
+                                SW se = self(term);
+                                W = std::max(W, se.w);
+                                Sg = Sg && se.s;
+                            };
+                            if (inside && e->object_type() == OT::Range) {
+                                Node* l = ref1(e, "Left_expr"), *r = ref1(e, "Right_expr");
+                                if (!l || !r) { unsupported(e, "incomplete case inside range"); return; }
+                                include(l);
+                                include(r);
+                            } else include(e);
+                        }
+                }
                 const int qual = get_stmt_qual(s);
                 const std::string cv = tmp();
-                o += I + "{ const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
+                if (is_real_case)
+                    o += I + "{ const double " + cv + " = " + gen_real(c) + ";\n";
+                else
+                    o += I + "{ const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
                 std::vector<std::pair<std::string, Node*>> arms;
                 Node* def = nullptr;
                 bool has_def = false;
@@ -14753,6 +14816,13 @@ protected:
                     std::string cond;
                     for (Node* e : es) {
                         if (!cond.empty()) cond += " || ";
+                        if (is_real_case) {
+                            if (inside && e->object_type() == OT::Range)
+                                cond += "((" + cv + " >= " + gen_real(ref1(e, "Left_expr")) + ") && (" + cv + " <= " + gen_real(ref1(e, "Right_expr")) + "))";
+                            else
+                                cond += "(" + cv + " == " + gen_real(e) + ")";
+                            continue;
+                        }
                         bool handled = false;
                         if (inside && e->object_type() == OT::Range) {
                             // Never reorder bounds. A descending interval is empty.
@@ -19756,26 +19826,45 @@ protected:
             return;
         }
         Node* c = ref1(s, "VpiCondition");
-        SW sc = self(c);
-        uint32_t W = sc.w;
-        bool Sg = sc.s;
-        for (Node* ci : lst(s, "Case_items"))
-            for (Node* e : lst(ci, "VpiExprs")) {
-                auto include = [&](Node* term) {
-                    SW se = self(term);
-                    W = std::max(W, se.w);
-                    Sg = Sg && se.s;
-                };
-                if (inside && e->object_type() == OT::Range) {
-                    Node* l = ref1(e, "Left_expr"), *r = ref1(e, "Right_expr");
-                    if (!l || !r) { unsupported(e, "incomplete case inside range"); return; }
-                    include(l);
-                    include(r);
-                } else include(e);
-            }
+        bool is_real_case = !is_z && !is_x && is_real_expr(c);
+        if (!is_z && !is_x && !is_real_case) {
+            for (Node* ci : lst(s, "Case_items"))
+                for (Node* e : lst(ci, "VpiExprs")) {
+                    if (inside && e->object_type() == OT::Range) {
+                        if (is_real_expr(ref1(e, "Left_expr")) || is_real_expr(ref1(e, "Right_expr")))
+                            is_real_case = true;
+                    } else if (is_real_expr(e)) {
+                        is_real_case = true;
+                    }
+                }
+        }
+        uint32_t W = 1;
+        bool Sg = false;
+        if (!is_real_case) {
+            SW sc = self(c);
+            W = sc.w;
+            Sg = sc.s;
+            for (Node* ci : lst(s, "Case_items"))
+                for (Node* e : lst(ci, "VpiExprs")) {
+                    auto include = [&](Node* term) {
+                        SW se = self(term);
+                        W = std::max(W, se.w);
+                        Sg = Sg && se.s;
+                    };
+                    if (inside && e->object_type() == OT::Range) {
+                        Node* l = ref1(e, "Left_expr"), *r = ref1(e, "Right_expr");
+                        if (!l || !r) { unsupported(e, "incomplete case inside range"); return; }
+                        include(l);
+                        include(r);
+                    } else include(e);
+                }
+        }
         const int qual = get_stmt_qual(s);
         const std::string cv = tmp();
-        o += I + "{\n" + I + "  const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
+        if (is_real_case)
+            o += I + "{\n" + I + "  const double " + cv + " = " + gen_real(c) + ";\n";
+        else
+            o += I + "{\n" + I + "  const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
         std::vector<std::pair<std::string, Node*>> arms;
         Node* def = nullptr;
         bool has_def = false;
@@ -19789,6 +19878,13 @@ protected:
             std::string cond;
             for (Node* e : es) {
                 if (!cond.empty()) cond += " || ";
+                if (is_real_case) {
+                    if (inside && e->object_type() == OT::Range)
+                        cond += "((" + cv + " >= " + gen_real(ref1(e, "Left_expr")) + ") && (" + cv + " <= " + gen_real(ref1(e, "Right_expr")) + "))";
+                    else
+                        cond += "(" + cv + " == " + gen_real(e) + ")";
+                    continue;
+                }
                 bool handled = false;
                 if (inside && e->object_type() == OT::Range) {
                     auto bound = [&](bool lower) {
