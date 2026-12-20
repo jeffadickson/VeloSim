@@ -214,6 +214,41 @@ public:
         for (const auto& a : args_) if (a.compare(0, want.size(), want) == 0) return true;
         return false;
     }
+    bool testPlusarg(const std::string& prefix) const { return testPlusarg(prefix.c_str()); }
+    // $value$plusargs (IEEE 1800-2023 21.6): matches the first "+<prefix><value>" argument
+    // against user_string containing a single conversion specifier after literal/%% prefix.
+    bool valuePlusarg(const std::string& user_string, std::string& val_out, std::string& spec_out) const {
+        std::string prefix;
+        size_t i = 0;
+        bool found = false;
+        while (i < user_string.size()) {
+            if (user_string[i] == '%') {
+                if (i + 1 < user_string.size() && user_string[i + 1] == '%') {
+                    prefix.push_back('%');
+                    i += 2;
+                    continue;
+                }
+                ++i;
+                while (i < user_string.size() && std::isdigit(static_cast<unsigned char>(user_string[i]))) ++i;
+                if (i >= user_string.size()) return false;
+                const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(user_string[i])));
+                spec_out.assign(1, '%');
+                spec_out.push_back(sp);
+                found = true;
+                break;
+            }
+            prefix.push_back(user_string[i++]);
+        }
+        if (!found) return false;
+        const std::string want = "+" + prefix;
+        for (const auto& a : args_) {
+            if (a.compare(0, want.size(), want) == 0) {
+                val_out = a.substr(want.size());
+                return true;
+            }
+        }
+        return false;
+    }
     uint64_t time() const { return time_; }
     void time(uint64_t t) { time_ = t; }
     void timeInc(uint64_t d) { time_ += d; }
@@ -582,7 +617,7 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
 // vector keeps copies and moves independent of temporary Lv lifetimes.
 inline void check_logic_spec(const FmtArg& a, char spec) {
     if (a.k == FmtArg::LogicBits && spec != 'b' && spec != 'o' &&
-        spec != 'h' && spec != 'x' && spec != 'd') {
+        spec != 'h' && spec != 'x' && spec != 'd' && spec != 'u' && spec != 'z') {
         std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }
@@ -764,9 +799,47 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                 continue;
             }
             switch (sp) {
-                case 'p': case 'd': case 'u': case 'x': case 'b': case 'o':
+                case 'p': case 'd': case 'x': case 'b': case 'o':
                     if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
                     break;
+                case 'u': case 'z': {
+                    const bool is_4state = (sp == 'z');
+                    const uint32_t lbits = a.w ? a.w : 32u;
+                    const uint32_t nchunks = (lbits + 31u) / 32u;
+                    const size_t nwords = (a.w + 63u) / 64u;
+                    out.reserve(out.size() + static_cast<size_t>(nchunks) * (is_4state ? 8u : 4u));
+                    for (uint32_t ci = 0; ci < nchunks; ++ci) {
+                        uint64_t aw = 0, bw = 0;
+                        if (a.k == FmtArg::LogicBits) {
+                            const size_t wi = ci / 2u;
+                            if (wi < nwords) {
+                                aw = a.p[wi] >> ((ci & 1u) * 32u);
+                                bw = a.p[nwords + wi] >> ((ci & 1u) * 32u);
+                            }
+                        } else if (a.k == FmtArg::W) {
+                            const size_t wi = ci / 2u;
+                            if (wi < nwords) aw = a.p[wi] >> ((ci & 1u) * 32u);
+                        } else if (a.k == FmtArg::U) {
+                            aw = ci == 0 ? a.u : (ci == 1 ? (a.u >> 32u) : 0ULL);
+                        }
+                        const uint32_t rem = lbits - ci * 32u;
+                        const uint32_t m = rem >= 32u ? 0xffffffffu : ((1u << rem) - 1u);
+                        const uint32_t av = is_4state ? (static_cast<uint32_t>(aw) & m)
+                                                      : (static_cast<uint32_t>(aw & ~bw) & m);
+                        out.push_back(static_cast<char>(av & 0xffu));
+                        out.push_back(static_cast<char>((av >> 8u) & 0xffu));
+                        out.push_back(static_cast<char>((av >> 16u) & 0xffu));
+                        out.push_back(static_cast<char>((av >> 24u) & 0xffu));
+                        if (is_4state) {
+                            const uint32_t bv = static_cast<uint32_t>(bw) & m;
+                            out.push_back(static_cast<char>(bv & 0xffu));
+                            out.push_back(static_cast<char>((bv >> 8u) & 0xffu));
+                            out.push_back(static_cast<char>((bv >> 16u) & 0xffu));
+                            out.push_back(static_cast<char>((bv >> 24u) & 0xffu));
+                        }
+                    }
+                    break;
+                }
                 case 't': {
                     const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
                     if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
@@ -959,6 +1032,7 @@ template <class T> inline T sv_str_to_wide(const std::string& s, unsigned bits) 
 struct ScanSrc {
     FILE* f = nullptr; const std::string* s = nullptr; size_t pos = 0;
     int get() { if (f) return sv_getc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
+    int get_raw() { if (f) return std::fgetc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
     void unget(int c) { if (c < 0) return; if (f) std::ungetc(c, f); else if (pos) --pos; }
 };
 struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w; std::string str; double d = 0; };
@@ -988,7 +1062,30 @@ inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32
             const int ch = in.get();
             if (ch < 0) { eof = true; goto done; }
             o.str.assign(1, static_cast<char>(ch)); o.w.assign(1, static_cast<uint64_t>(ch));
-        } else if (sp == 'd' || sp == 'u' || sp == 'b' || sp == 'o' || sp == 'x' || sp == 'h') {
+        } else if (sp == 'u' || sp == 'z') {
+            const uint32_t obits = bits ? bits : 32u;
+            const uint32_t total_bytes = (obits + 7u) / 8u;
+            const size_t nw = std::max<size_t>(1, (obits + 63u) / 64u);
+            o.w.assign(nw, 0);
+            uint32_t rem_bytes = total_bytes;
+            uint32_t chunk = 0;
+            while (rem_bytes > 0) {
+                const uint32_t abytes = std::min<uint32_t>(4u, rem_bytes);
+                for (uint32_t b = 0; b < abytes; ++b) {
+                    const int ch = in.get_raw();
+                    if (ch < 0) { eof = true; goto done; }
+                    const uint32_t bit = chunk * 32u + b * 8u;
+                    o.w[bit / 64u] |= static_cast<uint64_t>(static_cast<unsigned char>(ch)) << (bit % 64u);
+                }
+                const uint32_t skip = (sp == 'z' ? 8u : 4u) - abytes;
+                for (uint32_t b = 0; b < skip; ++b) {
+                    if (in.get_raw() < 0) { eof = true; goto done; }
+                }
+                rem_bytes -= abytes;
+                ++chunk;
+            }
+            if (obits % 64u) o.w.back() &= (1ULL << (obits % 64u)) - 1ULL;
+        } else if (sp == 'd' || sp == 'b' || sp == 'o' || sp == 'x' || sp == 'h') {
             const unsigned base = sp == 'b' ? 2 : sp == 'o' ? 8 : (sp == 'x' || sp == 'h') ? 16 : 10;
             if (!skipws()) goto done;
             bool neg = false; size_t used = 0, nd = 0;
@@ -1231,7 +1328,7 @@ inline void sv_assert_control(int64_t type) {
 inline int64_t sv_system(const std::string& cmd) {
     std::fflush(nullptr);
     const int r = std::system(cmd.c_str());
-    return r;
+    return r >= 0 ? static_cast<int64_t>(r >> 8) : static_cast<int64_t>(r);
 }
 
 // ---- $strobe / $monitor (postponed region, flushed at the end of each eval) ----

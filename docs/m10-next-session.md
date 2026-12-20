@@ -2953,3 +2953,7 @@ Recommended next steps:
 2. Run `velosim_reach.py` on all newly recovered positive simulations and re-audit `All Finished` early-termination cases (including `t_assigndly_dynamic` / `t_assigndly_dynamic_delay`).
 3. Start **Wave 232**: nested unpacked struct arrays (`t_unpacked_struct_eq`), non-zero clocking input/output skews and intra-assignment cycle delay `##N` (`t_clocking_timing1`), and the top remaining failure families from Inventory X.
 4. Re-run `compiler_csharp_packed` (318+ probes) and Coverlet/mutation checks once Wave 232 lands (or before milestone sign-off).
+
+## Waves 236–241 Pushed (VSIM-M10-QUAL-400 / VFE-M10-INTERVAL-236) — Next Steps
+
+Waves 236–241 are committed and pushed on `codex/m10-completion` (`velosim-frontend`: `8a304b157560742d34e90b7bcf24b3187014a27f`). Both repos are compile-verified (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: `velosim_csharp_uhdm`, `velosim_cc`, `velosim_compiler_tests` `[6/6]`). Runtime test execution is deferred per user direction; Wave 242 fixes continue on top of this checkpoint.

@@ -767,6 +767,21 @@ private:
         }
         LV4 lv = parse_lv4(lhs);
         cur_scope_ = rscope;
+        const int64_t rhs_op = (rhs && rhs->object_type() == OT::Operation) ? rhs->get_field_int("VpiOpType") : 0;
+        if (rhs_op == V::VpiStreamLROp || rhs_op == V::VpiStreamRLOp) {
+            SW rs = self(rhs);
+            const uint32_t sw = rs.w ? rs.w : 1u;
+            std::string v = gen4(rhs, sw, false);
+            if (sw > lv.w) {
+                v = "(" + v + ").template slice<" + std::to_string(lv.w) + ">(" + std::to_string(sw - lv.w) + ")";
+            } else if (sw < lv.w) {
+                v = "vsim_rt::lv_shl(" + fit4(v, sw, false, lv.w) + ", vsim_rt::Lv<32>(" + std::to_string(lv.w - sw) + "ULL))";
+            }
+            cur_scope_ = lscope;
+            emit_store4(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
         SW rs = self(rhs);
         uint32_t W = std::max(lv.w, rs.w);
         std::string v = gen4(rhs, W, rs.s);
