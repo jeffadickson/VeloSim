@@ -2969,3 +2969,24 @@ Next candidates to tackle (from Inventory X `cs2238x514`):
 4. `t_math_shortreal` line 85 (`$bitstoshortreal($shortrealtobits(1.414)) != 1.414` literal precision).
 5. `t_queue_slice` line 131 (bounded queue assignment truncation `qi[$:5] = ri;`).
 6. `t_stream_unpacked_struct` line 166 (left-justified streaming RHS assignment).
+
+## Wave 243 Pushed (VSIM-M10-QUAL-402 / VFE-M10-INTERVAL-238) — Next Steps
+
+Wave 243 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `53d2435e3e6c5b8b2c89a5780642ef206c11d206`). Both repos are compile-verified (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: `velosim_csharp_uhdm`, `velosim_cc`, `velosim_compiler_tests` `[6/6]`, zero warnings). Runtime tests are deferred per user direction.
+
+Implemented in Wave 243:
+- `t_sys_fread` (`VpiNullOp` omitted positional args in `$fread`/`$readmem*`/`$writemem*`).
+- `t_unconnected` (per-module `` `unconnected_drive pull0|pull1 `` / `` `nounconnected_drive `` / `` `resetall ``).
+- `t_select_mul_extend` (self-determined untyped `VpiCastOp` width/signedness barrier).
+- `t_gen_self_return` (multi-dim packed variable slice assignment & fill width in `ConstEval`).
+- `t_display` (UTF-8 Latin-1 decoding of `0x80..0xFF` bytes in `parse_const` `STRING:`).
+- `t_class_trigger_null` (`HierPath` class-member event coroutine detection & null-handle deferral).
+- `t_wait_iface_vif` (initial time-0 pass for coroutine `always @*` with timing controls).
+- `t_concat_init_array_functions` (`gen_arr_arg` fixed-size unpacked array concatenation marshaling).
+
+Next candidates to tackle (from Inventory X `cs2238x514`):
+1. Run `Vfe.Tests`, `Vfe.FuzzTests`, `velosim_compiler_tests`, fast CTests, and Inventory Y when ready to execute tests.
+2. `t_multidriven_simple` (combinational settling after blocking `sel = 1` in synchronous `initial`).
+3. `t_static_task_args` (static task `output`/`inout` formal storage persistence across calls).
+4. `t_force_release` (verify IEEE 1800-2023 §10.6.2 variable vs net `release` semantics vs Verilator expectation).
+5. `t_class_null_struct`, `t_mem_multidim` / `t_mem_multidim_trace`, `t_gate_array`, `t_hier_block_struct_nohier`.

@@ -4752,6 +4752,431 @@ static void wave242_regressions() {
     }
 }
 
+static void wave243_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_int_const = [](UhdmDatabase& db, UhdmNode* parent, int64_t val, int sz = 32, bool sgn = true) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", sgn ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", (sgn ? "INT:" : "UINT:") + std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz, bool sgn = false) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        v->set_bool("VpiSigned", sgn);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        if (target) r->set_ref("Actual_group", target);
+        return r;
+    };
+    auto wrap_rts = [](UhdmDatabase& db, UhdmNode* parent, UhdmNode* actual) {
+        auto* rts = db.create(UhdmObjectType::RefTypespec);
+        rts->parent = parent;
+        rts->set_ref("Actual_typespec", actual);
+        return rts;
+    };
+
+    // W243-1: $fread preserves omitted start argument (VpiNullOp) before explicit count.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* mem = db.create(UhdmObjectType::ArrayVar);
+        mem->parent = top;
+        mem->set_string("VpiName", "mem");
+        mem->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* rg = db.create(UhdmObjectType::Range);
+        rg->parent = mem;
+        rg->set_ref("Left_expr", make_int_const(db, rg, 20));
+        rg->set_ref("Right_expr", make_int_const(db, rg, 10));
+        mem->add_list_ref("Ranges", rg);
+        auto* elem = db.create(UhdmObjectType::ByteVar);
+        elem->parent = mem;
+        elem->set_int("VpiSize", 8);
+        mem->add_list_ref("Variables", elem);
+        top->add_list_ref("Variables", mem);
+        auto* fd = make_var(db, top, "fd", 32, true);
+        auto* code = make_var(db, top, "code", 32, true);
+        top->add_list_ref("Variables", fd);
+        top->add_list_ref("Variables", code);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init;
+        asgn->set_bool("VpiBlocking", true);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "code", code));
+        auto* call = db.create(UhdmObjectType::SysFuncCall);
+        call->parent = asgn;
+        call->set_string("VpiName", "$fread");
+        call->add_list_ref("Tf_call_args", make_ref(db, call, "mem", mem));
+        call->add_list_ref("Tf_call_args", make_ref(db, call, "fd", fd));
+        auto* null_arg = db.create(UhdmObjectType::Operation);
+        null_arg->parent = call;
+        null_arg->set_int("VpiOpType", UhdmVpi::VpiNullOp);
+        call->add_list_ref("Tf_call_args", null_arg);
+        call->add_list_ref("Tf_call_args", make_int_const(db, call, 1));
+        asgn->set_ref("Rhs", call);
+        init->set_ref("Stmt", asgn);
+        top->add_list_ref("Process", init);
+
+        auto opts = mk_opts();
+        opts.verilator_compat = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "sv_fread(8, 10, _sz,") &&
+              contains(r.header_source, ", false, 0, true,") &&
+              !contains(r.header_source, ", true, vsim_sext(0x1ULL, 32), false, 0"),
+              "W243-1: $fread treats VpiNullOp placeholder as omitted start argument");
+    }
+
+    // W243-2: Self-determined VpiCastOp preserves inner operand width and signedness.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* u_in = make_var(db, top, "u_in", 3, false);
+        auto* s_in = make_var(db, top, "s_in", 3, true);
+        auto* u_out = make_var(db, top, "u_out", 32, false);
+        auto* s_out = make_var(db, top, "s_out", 32, true);
+        top->add_list_ref("Variables", u_in);
+        top->add_list_ref("Variables", s_in);
+        top->add_list_ref("Variables", u_out);
+        top->add_list_ref("Variables", s_out);
+
+        auto emit_ca = [&](UhdmNode* dst, UhdmNode* src_var, bool sgn_sub) {
+            auto* ca = db.create(UhdmObjectType::ContAssign);
+            ca->parent = top;
+            ca->set_ref("Lhs", make_ref(db, ca, dst->name().c_str(), dst));
+            auto* mul = db.create(UhdmObjectType::Operation);
+            mul->parent = ca;
+            mul->set_int("VpiOpType", UhdmVpi::VpiMultOp);
+            auto* cast = db.create(UhdmObjectType::Operation);
+            cast->parent = mul;
+            cast->set_int("VpiOpType", UhdmVpi::VpiCastOp);
+            auto* sub = db.create(UhdmObjectType::Operation);
+            sub->parent = cast;
+            sub->set_int("VpiOpType", UhdmVpi::VpiSubOp);
+            sub->add_list_ref("Operands", make_int_const(db, sub, 2, 3, sgn_sub));
+            sub->add_list_ref("Operands", make_ref(db, sub, src_var->name().c_str(), src_var));
+            cast->add_list_ref("Operands", sub);
+            mul->add_list_ref("Operands", cast);
+            mul->add_list_ref("Operands", make_int_const(db, mul, 31, 32, false));
+            ca->set_ref("Rhs", mul);
+            top->add_list_ref("Cont_assign", ca);
+        };
+        emit_ca(u_out, u_in, false);
+        emit_ca(s_out, s_in, true);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "& 0x7ULL") &&
+              contains(r.header_source, "vsim_sext(") &&
+              contains(r.header_source, ", 3)"),
+              "W243-2: untyped VpiCastOp acts as self-determined width/signedness barrier");
+    }
+
+    // W243-3: VpiStringConst decodes UTF-8 encoded Latin-1 bytes (0x80..0xFF) back to raw bytes.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* strv = make_var(db, top, "str", 32, false);
+        top->add_list_ref("Variables", strv);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init;
+        asgn->set_bool("VpiBlocking", true);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "str", strv));
+        auto* sc = db.create(UhdmObjectType::Constant);
+        sc->parent = asgn;
+        sc->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        sc->set_string("VpiValue", std::string("STRING:\0\xC2\xBF\x11\n", 12));
+        asgn->set_ref("Rhs", sc);
+        init->set_ref("Stmt", asgn);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "0xbf110aULL") &&
+              !contains(r.header_source, "0xc2bf110aULL"),
+              "W243-3: VpiStringConst decodes UTF-8 U+00BF to raw byte 0xBF");
+    }
+
+    // W243-4: always @(drv.my_event) compiles as periodic coroutine with null-safe wait guard.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = design;
+        cls->set_string("VpiName", "Drv");
+        cls->set_string("VpiFullName", "Drv");
+        auto* ev = db.create(UhdmObjectType::NamedEvent);
+        ev->parent = cls;
+        ev->set_string("VpiName", "my_event");
+        cls->add_list_ref("Variables", ev);
+        design->add_list_ref("AllClasses", cls);
+
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = top;
+        cts->set_string("VpiName", "Drv");
+        cts->set_ref("Class_defn", cls);
+        auto* drv = db.create(UhdmObjectType::ClassVar);
+        drv->parent = top;
+        drv->set_string("VpiName", "drv");
+        drv->set_int("VpiSize", 64);
+        drv->set_ref("Typespec", cts);
+        top->add_list_ref("Variables", drv);
+        auto* cnt = make_var(db, top, "cnt", 32, true);
+        top->add_list_ref("Variables", cnt);
+
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = alw;
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = ec;
+        hp->set_string("VpiName", "drv.my_event");
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "drv", drv));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "my_event", ev));
+        ec->set_ref("VpiCondition", hp);
+        auto* inc = db.create(UhdmObjectType::Assignment);
+        inc->parent = ec;
+        inc->set_bool("VpiBlocking", true);
+        inc->set_ref("Lhs", make_ref(db, inc, "cnt", cnt));
+        auto* add = db.create(UhdmObjectType::Operation);
+        add->parent = inc;
+        add->set_int("VpiOpType", UhdmVpi::VpiAddOp);
+        add->add_list_ref("Operands", make_ref(db, add, "cnt", cnt));
+        add->add_list_ref("Operands", make_int_const(db, add, 1));
+        inc->set_ref("Rhs", add);
+        ec->set_ref("Stmt", inc);
+        alw->set_ref("Stmt", ec);
+        top->add_list_ref("Process", alw);
+
+        auto opts = mk_opts();
+        opts.verilator_compat = true;
+        opts.enable_coroutines = true;
+        opts.require_executable_timing = true;
+        opts.allow_delays = true;
+        opts.uniform_timescale = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "_coro_per_") &&
+              contains(r.header_source, "while (!(static_cast<bool>(") &&
+              contains(r.header_source, "await_trigger("),
+              "W243-4: always @(drv.my_event) defers null handle in periodic coroutine");
+    }
+
+    // W243-5: always @* with #1 delay executes once at time 0 before awaiting _ctrig_.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* cnt = make_var(db, top, "cnt", 32, true);
+        top->add_list_ref("Variables", cnt);
+
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = alw;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = ec;
+        auto* inc = db.create(UhdmObjectType::Assignment);
+        inc->parent = blk;
+        inc->set_bool("VpiBlocking", true);
+        inc->set_ref("Lhs", make_ref(db, inc, "cnt", cnt));
+        auto* add = db.create(UhdmObjectType::Operation);
+        add->parent = inc;
+        add->set_int("VpiOpType", UhdmVpi::VpiAddOp);
+        add->add_list_ref("Operands", make_ref(db, add, "cnt", cnt));
+        add->add_list_ref("Operands", make_int_const(db, add, 1));
+        inc->set_ref("Rhs", add);
+        blk->add_list_ref("Stmts", inc);
+        auto* dly = db.create(UhdmObjectType::DelayControl);
+        dly->parent = blk;
+        dly->set_string("VpiDelay", "#1");
+        blk->add_list_ref("Stmts", dly);
+        ec->set_ref("Stmt", blk);
+        alw->set_ref("Stmt", ec);
+        top->add_list_ref("Process", alw);
+
+        auto opts = mk_opts();
+        opts.verilator_compat = true;
+        opts.enable_coroutines = true;
+        opts.require_executable_timing = true;
+        opts.allow_delays = true;
+        opts.uniform_timescale = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "_coro_per_") &&
+              contains(r.header_source, "bool _first = true;") &&
+              contains(r.header_source, "if (!_first)"),
+              "W243-5: always @* with timing delay executes initial pass at time 0");
+    }
+
+    // W243-6: Fixed-size unpacked array input formals accept VpiConcatOp of arrays and scalars.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* int_ts = db.create(UhdmObjectType::IntTypespec);
+        int_ts->parent = design;
+        int_ts->set_int("VpiSize", 32);
+        int_ts->set_bool("VpiSigned", true);
+
+        auto make_fixed_arr_ts = [&](UhdmNode* parent, int hi) {
+            auto* ats = db.create(UhdmObjectType::ArrayTypespec);
+            ats->parent = parent;
+            ats->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+            ats->set_ref("Elem_typespec", wrap_rts(db, ats, int_ts));
+            auto* rg = db.create(UhdmObjectType::Range);
+            rg->parent = ats;
+            rg->set_ref("Left_expr", make_int_const(db, rg, 0));
+            rg->set_ref("Right_expr", make_int_const(db, rg, hi));
+            ats->add_list_ref("Ranges", rg);
+            return ats;
+        };
+
+        auto* clsA = db.create(UhdmObjectType::ClassDefn);
+        clsA->parent = design; clsA->set_string("VpiName", "A"); clsA->set_string("VpiFullName", "A");
+        design->add_list_ref("AllClasses", clsA);
+        auto* r1 = db.create(UhdmObjectType::ArrayVar);
+        r1->parent = clsA; r1->set_string("VpiName", "r1");
+        r1->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* r1_rg = db.create(UhdmObjectType::Range); r1_rg->parent = r1;
+        r1_rg->set_ref("Left_expr", make_int_const(db, r1_rg, 0));
+        r1_rg->set_ref("Right_expr", make_int_const(db, r1_rg, 1));
+        r1->add_list_ref("Ranges", r1_rg);
+        auto* r1_el = db.create(UhdmObjectType::IntVar); r1_el->parent = r1;
+        r1_el->set_int("VpiSize", 32); r1_el->set_bool("VpiSigned", true);
+        r1->add_list_ref("Variables", r1_el);
+        clsA->add_list_ref("Variables", r1);
+        auto* r2 = db.create(UhdmObjectType::IntVar);
+        r2->parent = clsA; r2->set_string("VpiName", "r2");
+        r2->set_int("VpiSize", 32); r2->set_bool("VpiSigned", true);
+        clsA->add_list_ref("Variables", r2);
+
+        auto* clsB = db.create(UhdmObjectType::ClassDefn);
+        clsB->parent = design; clsB->set_string("VpiName", "B"); clsB->set_string("VpiFullName", "B");
+        design->add_list_ref("AllClasses", clsB);
+        auto make_sum_fn = [&](UhdmNode* owner, const char* nm) {
+            auto* fn = db.create(UhdmObjectType::Function);
+            fn->parent = owner; fn->set_string("VpiName", nm);
+            auto* ret = db.create(UhdmObjectType::IntVar);
+            ret->parent = fn; ret->set_string("VpiName", nm);
+            ret->set_int("VpiSize", 32); ret->set_bool("VpiSigned", true);
+            fn->set_ref("Return", ret);
+            auto* io = db.create(UhdmObjectType::IoDecl);
+            io->parent = fn; io->set_string("VpiName", "r");
+            io->set_int("VpiDirection", UhdmVpi::VpiInput);
+            io->set_int("VpiSize", 32); io->set_bool("VpiSigned", true);
+            io->set_ref("Typespec", wrap_rts(db, io, make_fixed_arr_ts(io, 3)));
+            fn->add_list_ref("Io_decls", io);
+            auto* st = db.create(UhdmObjectType::Assignment);
+            st->parent = fn; st->set_bool("VpiBlocking", true);
+            st->set_ref("Lhs", make_ref(db, st, nm, ret));
+            auto* bs = db.create(UhdmObjectType::BitSelect);
+            bs->parent = st; bs->set_string("VpiName", "r");
+            bs->set_ref("Actual_group", io);
+            bs->set_ref("VpiIndex", make_int_const(db, bs, 0));
+            st->set_ref("Rhs", bs);
+            fn->set_ref("Stmt", st);
+            owner->add_list_ref("Task_funcs", fn);
+            return fn;
+        };
+        auto* free_fn = make_sum_fn(top, "func_1_concat");
+        auto* meth_fn = make_sum_fn(clsB, "B_virt_func");
+
+        auto* ats_a = db.create(UhdmObjectType::ClassTypespec);
+        ats_a->parent = top; ats_a->set_string("VpiName", "A"); ats_a->set_ref("Class_defn", clsA);
+        auto* va = db.create(UhdmObjectType::ClassVar);
+        va->parent = top; va->set_string("VpiName", "a"); va->set_int("VpiSize", 64);
+        va->set_ref("Typespec", ats_a);
+        top->add_list_ref("Variables", va);
+        auto* ats_b = db.create(UhdmObjectType::ClassTypespec);
+        ats_b->parent = top; ats_b->set_string("VpiName", "B"); ats_b->set_ref("Class_defn", clsB);
+        auto* vb = db.create(UhdmObjectType::ClassVar);
+        vb->parent = top; vb->set_string("VpiName", "b"); vb->set_int("VpiSize", 64);
+        vb->set_ref("Typespec", ats_b);
+        top->add_list_ref("Variables", vb);
+        auto* s0 = make_var(db, top, "s0", 32, true);
+        auto* s1 = make_var(db, top, "s1", 32, true);
+        top->add_list_ref("Variables", s0);
+        top->add_list_ref("Variables", s1);
+
+        auto make_hp = [&](UhdmDatabase& db, UhdmNode* parent, UhdmNode* obj, const char* onm, UhdmNode* fld, const char* fnm) {
+            auto* hp = db.create(UhdmObjectType::HierPath);
+            hp->parent = parent;
+            hp->set_string("VpiName", std::string(onm) + "." + fnm);
+            hp->add_list_ref("Path_elems", make_ref(db, hp, onm, obj));
+            hp->add_list_ref("Path_elems", make_ref(db, hp, fnm, fld));
+            return hp;
+        };
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = init;
+        {
+            auto* a0 = db.create(UhdmObjectType::Assignment);
+            a0->parent = blk; a0->set_bool("VpiBlocking", true);
+            a0->set_ref("Lhs", make_ref(db, a0, "s0", s0));
+            auto* fc = db.create(UhdmObjectType::FuncCall);
+            fc->parent = a0; fc->set_string("VpiName", "func_1_concat");
+            fc->set_ref("Function", free_fn);
+            auto* cat = db.create(UhdmObjectType::Operation);
+            cat->parent = fc; cat->set_int("VpiOpType", UhdmVpi::VpiConcatOp);
+            cat->add_list_ref("Operands", make_hp(db, cat, va, "a", r1, "r1"));
+            cat->add_list_ref("Operands", make_hp(db, cat, va, "a", r1, "r1"));
+            fc->add_list_ref("Tf_call_args", cat);
+            a0->set_ref("Rhs", fc);
+            blk->add_list_ref("Stmts", a0);
+        }
+        {
+            auto* a1 = db.create(UhdmObjectType::Assignment);
+            a1->parent = blk; a1->set_bool("VpiBlocking", true);
+            a1->set_ref("Lhs", make_ref(db, a1, "s1", s1));
+            auto* mc = db.create(UhdmObjectType::MethodFuncCall);
+            mc->parent = a1; mc->set_string("VpiName", "B_virt_func");
+            mc->set_ref("Prefix", make_ref(db, mc, "b", vb));
+            mc->set_ref("Function", meth_fn);
+            auto* cat = db.create(UhdmObjectType::Operation);
+            cat->parent = mc; cat->set_int("VpiOpType", UhdmVpi::VpiConcatOp);
+            cat->add_list_ref("Operands", make_hp(db, cat, va, "a", r1, "r1"));
+            cat->add_list_ref("Operands", make_hp(db, cat, va, "a", r2, "r2"));
+            cat->add_list_ref("Operands", make_hp(db, cat, va, "a", r2, "r2"));
+            mc->add_list_ref("Tf_call_args", cat);
+            a1->set_ref("Rhs", mc);
+            blk->add_list_ref("Stmts", a1);
+        }
+        init->set_ref("Stmt", blk);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "std::array<uint32_t, 4>") &&
+              contains(r.header_source, "_sv.insert(") &&
+              contains(r.header_source, "_sv.push_back("),
+              "W243-6: fixed-size unpacked array input formals materialize VpiConcatOp");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -4780,6 +5205,7 @@ int main() {
     wave240_regressions();
     wave241_regressions();
     wave242_regressions();
+    wave243_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

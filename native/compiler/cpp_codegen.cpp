@@ -881,6 +881,7 @@ protected:
     };
     bool use_coro_ = false;
     bool coro_has_wait_ = false;
+    bool in_coro_periodic_ = false;
     bool coro_has_nba_ = false;
     int coro_helper_id_ = 0;
     std::unordered_set<const Fn*> coro_fns_;
@@ -3296,7 +3297,14 @@ protected:
                 return self_e(self_e, ref1(e, "Actual_group"), d + 1);
             if (e->object_type() == OT::HierPath) {
                 auto elems = path_elems(e);
-                return !elems.empty() && self_e(self_e, elems.back(), d + 1);
+                if (!elems.empty() && self_e(self_e, elems.back(), d + 1)) return true;
+                const size_t nerr = res_.errors.size();
+                Node* saved_sc = cur_scope_;
+                cur_scope_ = scope;
+                const bool ev = is_event_expr(e);
+                cur_scope_ = saved_sc;
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                return ev;
             }
             if (e->object_type() == OT::Operation) {
                 for (Node* op : lst(e, "Operands"))
@@ -4596,13 +4604,27 @@ protected:
             return cv;
         }
         if (pre == "STRING") {
-            const size_t nb = std::max<size_t>(rest.size(), 1);
+            std::vector<uint8_t> bytes;
+            bytes.reserve(rest.size());
+            for (size_t i = 0; i < rest.size(); ++i) {
+                const uint8_t b0 = static_cast<uint8_t>(rest[i]);
+                if ((b0 & 0xFEu) == 0xC2u && i + 1 < rest.size()) {
+                    const uint8_t b1 = static_cast<uint8_t>(rest[i + 1]);
+                    if ((b1 & 0xC0u) == 0x80u) {
+                        bytes.push_back(static_cast<uint8_t>(((b0 & 0x03u) << 6) | (b1 & 0x3Fu)));
+                        ++i;
+                        continue;
+                    }
+                }
+                bytes.push_back(b0);
+            }
+            const size_t nb = std::max<size_t>(bytes.size(), 1);
             const uint32_t w = static_cast<uint32_t>(std::min<size_t>(nb * 8, kMaxWidth));
             std::vector<uint64_t> words((w + 63) / 64, 0);
-            for (size_t i = 0; i < rest.size(); ++i) {
-                const size_t bytepos = rest.size() - 1 - i;
+            for (size_t i = 0; i < bytes.size(); ++i) {
+                const size_t bytepos = bytes.size() - 1 - i;
                 if (bytepos * 8 >= w) continue;
-                words[bytepos / 8] |= static_cast<uint64_t>(static_cast<unsigned char>(rest[i])) << ((bytepos % 8) * 8);
+                words[bytepos / 8] |= static_cast<uint64_t>(bytes[i]) << ((bytepos % 8) * 8);
             }
             cv.words = words; cv.a4 = words; cv.b4.assign(words.size(), 0); cv.w = w; cv.sgn = false; cv.ok = true;
             return cv;
@@ -5663,6 +5685,7 @@ protected:
         Sig* field_sig = nullptr;
         Cls* field_owner = nullptr;
         std::string field_receiver; // Receiver shared by value access and per-object field controls.
+        std::string field_null_guard;
         Arr* field_arr = nullptr;
         Fn* zero_method = nullptr;
         bool is_container_query = false;
@@ -5992,6 +6015,8 @@ protected:
         if (!c) return out;
         bool is_super = (elems[0]->object_type() == OT::RefObj && elems[0]->name() == "super");
         std::string acc = root.storage ? rd_raw(root.storage) : gen_cls_expr(elems[0]);
+        std::string raw_acc = acc;
+        std::string null_guard;
         if (root.next == elems.size()) {
             out.ok = true;
             out.field_sig = root.storage;
@@ -6003,18 +6028,29 @@ protected:
             if (Sig* f = c->find_field(fn)) {
                 if (f->static_prop) {
                     acc = rd_raw(f);
+                    raw_acc = acc;
+                    null_guard.clear();
                     out.field_owner = c;
                     out.field_receiver = cur_cls_ ? "_g_top->" : "";
                 }
                 else {
                     out.field_owner = c;
-                    out.field_receiver = i == 1 && is_super ? c->cpp + "::" : checked_instance(n, acc) + "->";
+                    if (i == 1 && is_super) {
+                        out.field_receiver = c->cpp + "::";
+                        raw_acc = out.field_receiver + f->cpp;
+                    } else {
+                        if (!null_guard.empty()) null_guard += " && ";
+                        null_guard += "static_cast<bool>(" + raw_acc + ")";
+                        raw_acc = "(" + raw_acc + ")->" + f->cpp;
+                        out.field_receiver = checked_instance(n, acc) + "->";
+                    }
                     acc = out.field_receiver + f->cpp;
                 }
                 if (i + 1 == elems.size()) {
                     out.ok = true;
                     out.expr = acc;
                     out.field_sig = f;
+                    out.field_null_guard = null_guard;
                     return out;
                 }
                 if (f->vkind != 3 || !f->cls) {
@@ -6421,9 +6457,13 @@ protected:
                         cur_rw_->reads.insert(ra->id);
                         if (ctor->param_dirs[i] != 1) cur_rw_->writes.insert(ra->id);
                     }
-                    al += arr_expr_cpp(arg);
+                    al += gen_arr_arg(n, p, ctor->param_dirs[i], arg);
                 } else if (resolve_concrete_iface_array(arg, p->parr, arr_lit)) {
                     al += arr_lit;
+                } else if (ctor->param_dirs[i] == 1 && arg->object_type() == OT::Operation &&
+                           (arg->get_field_int("VpiOpType") == V::VpiConcatOp ||
+                            arg->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp)) {
+                    al += gen_arr_arg(n, p, ctor->param_dirs[i], arg);
                 } else {
                     unsupported(arg, "expected fixed array or concrete interface array constructor argument");
                     return {};
@@ -6606,7 +6646,7 @@ protected:
                             continue;
                         }
                         if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
-                        else if (f->params[i]->parr) call += arr_expr_cpp(args[i]);
+                        else if (f->params[i]->parr) call += gen_arr_arg(n, f->params[i], i < f->param_dirs.size() ? f->param_dirs[i] : 1, args[i]);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                         // Class-valued factories still take typed arguments.
                         // Packing strings as numbers loses high bytes and length.
@@ -7297,6 +7337,72 @@ protected:
         return "[&]{ "+type+" _arg; "+init+"return _arg; }()";
     }
 
+    std::string gen_arr_arg(Node* /*call*/, Sig* param, int dir, Node* supplied) {
+        Arr* dst = param ? param->parr : nullptr;
+        if (!dst) return {};
+        if (dir != 1) {
+            if (!supplied) return {};
+            if (Arr* ra = resolve_arr_expr(supplied)) {
+                if (cur_rw_) {
+                    cur_rw_->reads.insert(ra->id);
+                    cur_rw_->writes.insert(ra->id);
+                }
+            }
+            return arr_expr_cpp(supplied);
+        }
+        Node* arg = supplied ? supplied : ref1(param->node, "Expr");
+        if (!arg) return local_storage(dst) + "{}";
+        auto copy_vec = [&](const std::string& vbuf) {
+            return "[&]() { std::vector<" + arr_elem_cpp_type(dst) + "> _sv;\n" + vbuf +
+                   "  " + local_storage(dst) + " _a{};\n" +
+                   "  const size_t _n = std::min(_sv.size(), _a.size());\n" +
+                   (dst->left <= dst->right
+                        ? "  for (size_t _i = 0; _i < _n; ++_i) _a[_i] = _sv[_i];\n"
+                        : "  for (size_t _i = 0; _i < _n; ++_i) _a[_a.size() - 1 - _i] = _sv[_i];\n") +
+                   "  return _a; }()";
+        };
+        if (Arr* ra = resolve_arr_expr(arg)) {
+            if (cur_rw_) cur_rw_->reads.insert(ra->id);
+            if (dst->akind != 0 || !dst->fixed_axes.empty() || !dst->axes.empty() ||
+                (ra->akind == 0 && ra->fixed_axes.empty() && ra->depth == dst->depth &&
+                 (ra->left <= ra->right) == (dst->left <= dst->right) && ra->ew == dst->ew &&
+                 ra->elem_is_str == dst->elem_is_str && ra->elem_is_real == dst->elem_is_real &&
+                 ra->elem_is_shortreal == dst->elem_is_shortreal && ra->elem_cls == dst->elem_cls)) {
+                return arr_expr_cpp(arg);
+            }
+            if (dst->akind == 0 && dst->fixed_axes.empty() && dst->axes.empty() && dst->elem_vif_def.empty()) {
+                std::string vbuf;
+                if (emit_unpacked_1d_item_append(dst, arg, "_sv", vbuf, "  ", nullptr, false))
+                    return copy_vec(vbuf);
+                unsupported(arg, "incompatible fixed-size array input argument");
+                return local_storage(dst) + "{}";
+            }
+        }
+        std::string arr_lit;
+        if (resolve_concrete_iface_array(arg, dst, arr_lit)) return arr_lit;
+        if (dst->akind == 0 && dst->fixed_axes.empty() && dst->axes.empty() && dst->elem_vif_def.empty() &&
+            arg->object_type() == OT::Operation &&
+            (arg->get_field_int("VpiOpType") == V::VpiConcatOp ||
+             arg->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp)) {
+            auto ops = lst(arg, "Operands");
+            const bool is_cat = arg->get_field_int("VpiOpType") == V::VpiConcatOp;
+            std::string vbuf;
+            int64_t static_cnt = 0;
+            bool ok_cat = true;
+            for (Node* op : ops) {
+                if (!emit_unpacked_1d_item_append(dst, op, "_sv", vbuf, "  ", &static_cnt, is_cat)) {
+                    ok_cat = false;
+                    break;
+                }
+            }
+            if (ok_cat) return copy_vec(vbuf);
+            unsupported(arg, "incompatible fixed-size array input argument");
+            return local_storage(dst) + "{}";
+        }
+        std::string s = arr_expr_cpp(arg);
+        return s.empty() ? (local_storage(dst) + "{}") : s;
+    }
+
     std::string arr_expr_cpp(Node* n) {
         if (!n) return "";
         if (n->object_type() == OT::RefObj) {
@@ -7824,7 +7930,7 @@ protected:
                             call += sequence_argument(n,m->params[i],i<args.size() ? args[i] : nullptr);
                             continue;
                         }
-                        if (m->params[i]->parr && i < args.size()) { call += arr_expr_cpp(args[i]); continue; }
+                        if (m->params[i]->parr) { call += gen_arr_arg(n, m->params[i], dir, i < args.size() ? args[i] : nullptr); continue; }
                         if (dir == 1) {
                             if (untyped_mb && i < args.size()) call += marshal_to_any(args[i]);
                             else if (m->params[i]->parr) call += "";
@@ -7892,7 +7998,7 @@ protected:
                         continue;
                     }
                     if (untyped_mb && i < args.size()) call += marshal_to_any(args[i]);
-                    else if (m->params[i]->parr) call += (i < args.size() ? arr_expr_cpp(args[i]) : "");
+                    else if (m->params[i]->parr) call += gen_arr_arg(n, m->params[i], i < m->param_dirs.size() ? m->param_dirs[i] : 1, i < args.size() ? args[i] : nullptr);
                     else if (m->params[i]->string_record && i < args.size()) call += string_record_value(m->params[i]->string_record,args[i]);
                     else call += gen_input_arg(m->params[i], i < args.size() ? args[i] : nullptr);
                 }
@@ -8498,7 +8604,7 @@ protected:
                         type = unwrap_ts(ref1(type, "Base_typespec"));
                     return {static_cast<uint32_t>(sz), type ? type->get_field_bool("VpiSigned") : a.s};
                 }
-                return {a.w, ts_signed(n)};
+                return {a.w, ref1(n, "Typespec") ? ts_signed(n) : a.s};
             }
             default:
                 err("unsupported operator (VpiOpType=" + std::to_string(t) + ")");
@@ -10549,23 +10655,11 @@ protected:
                             call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
                             continue;
                         }
-                        if (f->params[i]->parr && i < args.size()) {
-                            std::string arr_lit;
-                            if (Arr* ra = resolve_arr_expr(args[i])) {
-                                if (cur_rw_) {
-                                    cur_rw_->reads.insert(ra->id);
-                                    if (dir != 1) cur_rw_->writes.insert(ra->id);
-                                }
-                                call += arr_expr_cpp(args[i]);
-                            } else if (dir == 1 && resolve_concrete_iface_array(args[i], f->params[i]->parr, arr_lit)) {
-                                call += arr_lit;
-                            } else {
-                                call += arr_expr_cpp(args[i]);
-                            }
+                        if (f->params[i]->parr) {
+                            call += gen_arr_arg(n, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                         }
                         else if (dir == 1) {
-                            if (f->params[i]->parr) call += (i < args.size() ? arr_expr_cpp(args[i]) : "");
-                            else call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
+                            call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                         } else {
                             const std::string tv = tmp();
                             if (f->params[i]->vkind == 3 || f->params[i]->vkind == 2 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6) {
@@ -10618,21 +10712,8 @@ protected:
                         continue;
                     }
                     if (f->params[i]->parr) {
-                        std::string arr_lit;
                         const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-                        if (i < args.size()) {
-                            if (Arr* ra = resolve_arr_expr(args[i])) {
-                                if (cur_rw_) {
-                                    cur_rw_->reads.insert(ra->id);
-                                    if (dir != 1) cur_rw_->writes.insert(ra->id);
-                                }
-                                call += arr_expr_cpp(args[i]);
-                            } else if (dir == 1 && resolve_concrete_iface_array(args[i], f->params[i]->parr, arr_lit)) {
-                                call += arr_lit;
-                            } else {
-                                call += arr_expr_cpp(args[i]);
-                            }
-                        }
+                        call += gen_arr_arg(n, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                         continue;
                     }
                     call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
@@ -15328,19 +15409,8 @@ protected:
                         call += sequence_argument(s,f->params[i],i<args.size() ? args[i] : nullptr);
                         continue;
                     }
-                    if (f->params[i]->parr && i < args.size()) {
-                        std::string arr_lit;
-                        if (Arr* ra = resolve_arr_expr(args[i])) {
-                            if (cur_rw_) {
-                                cur_rw_->reads.insert(ra->id);
-                                if (dir != 1) cur_rw_->writes.insert(ra->id);
-                            }
-                            call += arr_expr_cpp(args[i]);
-                        } else if (dir == 1 && resolve_concrete_iface_array(args[i], f->params[i]->parr, arr_lit)) {
-                            call += arr_lit;
-                        } else {
-                            call += arr_expr_cpp(args[i]);
-                        }
+                    if (f->params[i]->parr) {
+                        call += gen_arr_arg(s, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                     }
                     else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                     else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6) {
@@ -15801,7 +15871,10 @@ protected:
     std::string arr_size_expr(Arr* a) { return a->akind == 0 ? std::to_string(a->depth) + "LL" : "static_cast<int64_t>(" + acc_arr(a) + ".size())"; }
     std::string gen_fread(std::span<Node* const> args) {
         if (args.size() < 2) return "0ULL";
-        auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
+        auto have = [&](size_t i) {
+            return i < args.size() && args[i] != nullptr &&
+                   !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
+        };
         Arr* a = resolve_arr_expr(args[0]);
         const std::string fd = fdx(args[1]);
         const std::string st = have(2) ? as_i64(args[2]) : "0", cn = have(3) ? as_i64(args[3]) : "0";
@@ -15834,7 +15907,10 @@ protected:
     std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
         if (args.size() < 2 || args.size() > 4) { err("invalid argument count for " + fnm); return "0ULL"; }
         const std::string read_end = std::string("  })) ") + (cur_cls_ ? "_g_top->" : "") + "_record_task(true, true);\n";
-        auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
+        auto have = [&](size_t i) {
+            return i < args.size() && args[i] != nullptr &&
+                   !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
+        };
         Arr* a = resolve_arr_expr(args[1]);
         if (!a || a->akind > 3 || a->elem_is_str || a->assoc_str_key) { err("unsupported $" + fnm.substr(1) + " target"); return "0ULL"; }
         const bool rd_ = fnm.rfind("$readmem", 0) == 0, hex = fnm.back() == 'h';
@@ -20234,6 +20310,23 @@ protected:
                 Node* save_sc = cur_scope_;
                 cur_scope_ = ev_scope;
                 if (cond && is_event_expr(cond)) {
+                    if (in_coro_periodic_ && cond->object_type() == OT::HierPath) {
+                        const size_t nerr = res_.errors.size();
+                        ClsAccess ca = resolve_cls_hier(cond);
+                        while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                        if (ca.ok && ca.field_sig && ca.field_sig->vkind == 5 && !ca.field_null_guard.empty()) {
+                            coro_has_wait_ = true;
+                            o += I + "{\n";
+                            o += I + "  bool _waited = false;\n";
+                            o += I + "  while (!(" + ca.field_null_guard + ")) {\n";
+                            o += I + "    _waited = true;\n";
+                            o += I + "    co_await " + top + "_coro_wait_sched.await_poll(_proc);\n";
+                            o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                            o += I + "  }\n";
+                            o += I + "  if (_waited) " + top + "_coro_wait_advanced = true;\n";
+                            o += I + "}\n";
+                        }
+                    }
                     o += I + top + "_coro_check_triggers();\n";
                     o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                     o += I + "co_await (" + gen_event_expr(cond) + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
@@ -20460,8 +20553,8 @@ protected:
                                 const std::string pt = sig_cpp_type(vf->params[i], false);
                                 if (sequence_input(vf, i)) {
                                     call_args += sequence_argument(s, vf->params[i], i < args.size() ? args[i] : nullptr);
-                                } else if (vf->params[i]->parr && i < args.size()) {
-                                    call_args += arr_expr_cpp(args[i]);
+                                } else if (vf->params[i]->parr) {
+                                    call_args += gen_arr_arg(s, vf->params[i], dir, i < args.size() ? args[i] : nullptr);
                                 } else if (dir == 1) {
                                     call_args += gen_input_arg(vf->params[i], i < args.size() ? args[i] : nullptr);
                                 } else if (vf->params[i]->is_scalar_ref) {
@@ -20539,7 +20632,7 @@ protected:
                                 call += sequence_argument(s, m->params[i], i < args.size() ? args[i] : nullptr);
                                 continue;
                             }
-                            if (m->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                            if (m->params[i]->parr) call += gen_arr_arg(s, m->params[i], dir, i < args.size() ? args[i] : nullptr);
                             else if (dir == 1) {
                                 if (untyped_mb && i < args.size()) call += marshal_to_any(args[i]);
                                 else call += gen_input_arg(m->params[i], i < args.size() ? args[i] : nullptr);
@@ -20649,7 +20742,7 @@ protected:
                                 call += sequence_argument(s, f->params[i], i < args.size() ? args[i] : nullptr);
                                 continue;
                             }
-                            if (f->params[i]->parr && i < args.size()) call += arr_expr_cpp(args[i]);
+                            if (f->params[i]->parr) call += gen_arr_arg(s, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                             else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                             else if (f->params[i]->is_scalar_ref) call += gen_coro_scalar_ref_arg(f->params[i], i < args.size() ? args[i] : nullptr, pre, post, I, in);
                             else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6) {
@@ -21479,11 +21572,37 @@ protected:
         const bool is_per = (it.k == IK::Periodic);
         const std::string hname = (is_per ? "_coro_per_" : "_coro_init_") + std::to_string(hid);
         auto save_dyn = std::move(active_dyn_scopes_);
+        Node* save_sc = cur_scope_;
+        const bool save_per = in_coro_periodic_;
         active_dyn_scopes_.clear();
+        cur_scope_ = it.rscope;
+        in_coro_periodic_ = is_per;
         std::string h;
         h += "  vsim_rt::VCoro " + hname + "(std::shared_ptr<vsim_rt::VProc> _proc) {\n";
         h += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
-        if (is_per) {
+        if (is_per && it.body && it.body->object_type() == OT::EventControl && !ref1(it.body, "VpiCondition")) {
+            Node* body_st = ref1(it.body, "Stmt");
+            int tid = add_coro_trig(nullptr, it.rscope, body_st);
+            if (tid >= 0) {
+                h += "    bool _first = true;\n";
+                h += "    for (;;) {\n";
+                h += "      if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
+                h += "      if (!_first) {\n";
+                h += "        _coro_check_triggers();\n";
+                h += "        if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
+                h += "        co_await _ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                h += "        if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
+                h += "      }\n";
+                h += "      _first = false;\n";
+                gen_coro_stmt(body_st, h, 3);
+                h += "    }\n";
+            } else {
+                h += "    for (;;) {\n";
+                h += "      if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
+                gen_coro_stmt(it.body, h, 3);
+                h += "    }\n";
+            }
+        } else if (is_per) {
             h += "    for (;;) {\n";
             h += "      if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
             gen_coro_stmt(it.body, h, 3);
@@ -21494,6 +21613,8 @@ protected:
         h += "    co_return;\n";
         h += "  }\n";
         coro_helpers_ += h;
+        in_coro_periodic_ = save_per;
+        cur_scope_ = save_sc;
         active_dyn_scopes_ = std::move(save_dyn);
         coro_init_launches_.push_back(hname);
     }
