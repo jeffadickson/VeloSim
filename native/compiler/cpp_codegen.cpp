@@ -905,6 +905,7 @@ protected:
     // A disable exits a lexical block by identity, not the innermost
     // C++ loop. Labels are unique even for repeated production expansions.
     std::unordered_map<Node*,std::string> block_exits_;
+    std::vector<std::string> named_block_stack_;
     std::vector<PartInfo> parts_;
     std::vector<int> epi_; // epilogue item indices in order
     std::vector<int> order_;
@@ -8538,6 +8539,13 @@ protected:
             }
             case OT::RefObj: {
                 if (n->name() == "this" || n->name() == "super") return {64, false};
+                if (sva_ctx_) {
+                    Node* ag = n->get_field_ref("Actual_group");
+                    if (ag && sva_ctx_->local_slots.contains(ag)) {
+                        uint32_t lw = static_cast<uint32_t>(std::max<int64_t>(1, ag->get_field_int("VpiSize")));
+                        return {lw, ag->get_field_bool("VpiSigned")};
+                    }
+                }
                 Ref r = resolve_ref(n);
                 if (r.sig) return {r.sig->w, r.sig->sgn};
                 if (r.param) {
@@ -9378,14 +9386,27 @@ protected:
     std::string format_scope() const {
         std::string suffix;
         bool rooted = false;
+        std::vector<std::string> scope_blocks;
         for (Node* p = cur_scope_; p; p = p->parent) {
             const auto type = p->object_type();
             if (type == OT::Design) break;
             if (type == OT::ModuleInst || type == OT::Package) rooted = true;
+            else if (type == OT::NamedBegin || type == OT::NamedFork) {
+                auto bname = tail_name(p->name());
+                if (bname.empty() || bname == "$vfe$randsequence") continue;
+                scope_blocks.push_back(bname);
+                suffix = "." + bname + suffix;
+                continue;
+            }
             else if (type != OT::Function && type != OT::Task && type != OT::ClassDefn && type != OT::GenScope) continue;
             auto name = tail_name(p->name());
             if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
             if (!name.empty()) suffix = "." + name + suffix;
+        }
+        for (const auto& bname : named_block_stack_) {
+            if (bname.empty() || bname == "$vfe$randsequence") continue;
+            if (std::find(scope_blocks.begin(), scope_blocks.end(), bname) == scope_blocks.end())
+                suffix += "." + bname;
         }
         if (!rooted && suffix.empty()) return "top." + top_def_name_;
         if (is_multitop_ && rooted && !suffix.empty() && suffix[0] == '.') return suffix.substr(1);
@@ -10644,6 +10665,14 @@ protected:
             }
             case OT::RefObj: {
                 if (n->name() == "this" || n->name() == "super") return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this))";
+                if (sva_ctx_) {
+                    Node* ag = n->get_field_ref("Actual_group");
+                    if (ag && sva_ctx_->local_slots.contains(ag)) {
+                        const uint32_t lw = static_cast<uint32_t>(std::max<int64_t>(1, ag->get_field_int("VpiSize")));
+                        const std::string slot = "_lv[" + std::to_string(sva_ctx_->local_slots.at(ag)) + "]";
+                        return lw < 64 ? and_mask(slot, lw) : slot;
+                    }
+                }
                 Ref r = resolve_ref(n);
                 if (r.sig) {
                     if (cur_fn_ && cur_fn_->bindings.contains(r.sig)) unsupported(n, "virtual interface used as a value");
@@ -16296,17 +16325,31 @@ protected:
                     return;
                 }
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
-
+                    const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
+                    if (nm == "$error" && compat()) {
+                        std::string bf = s->file.empty() ? std::string("<unknown>") : s->file;
+                        if (auto pos = bf.find_last_of("/\\"); pos != std::string::npos) bf.erase(0, pos + 1);
+                        auto esc_pct = [](const std::string& in_s) {
+                            std::string out_s;
+                            for (char ch : in_s) { if (ch == '%') out_s += "%%"; else out_s += ch; }
+                            return out_s;
+                        };
+                        const std::string pfx = "[%0t] %%Error: " + esc_pct(bf) + ":" +
+                                                std::to_string(s->line_no) + ": " + esc_pct(format_scope()) +
+                                                (args.empty() ? "" : ": ");
+                        o += I + "vsim_rt::sv_print(" + (args.empty() ? "true" : "false") + ", 'd', {vsim_rt::FmtArg::str(\"" +
+                             cstr(pfx) + "\"), vsim_rt::FmtArg::str(\"\")}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n";
+                    }
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
                     if (nm != "$error") {
                         // Verilator-style location report so a failing check is identifiable (`%Error: file:line: Verilog $stop`)
-                        const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                         std::string loc = s->file.empty() ? std::string("<unknown>") : s->file;
                         std::string esc;
                         for (char ch : loc) { if (ch == '%') esc += "%%"; else if (ch == '\\') esc += '/'; else esc += ch; }
+                        const std::string suffix = (nm == "$stop") ? "\\nAborting..." : "";
                         o += I + "vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%" + std::string(nm == "$fatal" ? "Fatal" : "Error") + ": " + cstr(esc) + ":" +
-                             std::to_string(s->line_no) + ": Verilog " + nm + "\")}, " + ctx_t + ");\n";
+                             std::to_string(s->line_no) + ": Verilog " + nm + suffix + "\")}, " + ctx_t + ");\n";
                     }
                     // IEEE 1800 / Verilator semantics: `$stop` and `$fatal` halt simulation at once (Verilator exits non-zero);
                     // statements after them must not run. `$error` only reports.
@@ -16432,11 +16475,13 @@ protected:
                 o += I + "}";
                 if (!cover) {
                     o += " else {\n";
-                    o += I + "  ++" + owner + "_sva_fail_count;\n";
-                    if (Node* es = ref1(s, "Else_stmt")) gen_stmt(es, o, in + 1, comb);
-                    else {
-                        const std::string ctx = owner + "_ctx";
-                        if (compat()) o += I + "  vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%Error: Assertion failed\")}, " + ctx + " ? " + ctx + "->time() : 0ULL);\n";
+                    if (Node* es = ref1(s, "Else_stmt")) {
+                        o += I + "  ++" + owner + "_sva_fail_count;\n";
+                        gen_stmt(es, o, in + 1, comb);
+                    } else if (compat()) {
+                        o += sva_default_fail_code(s, s->object_type() == OT::ImmediateAssume ? 1 : 0, I + "  ", owner);
+                    } else {
+                        o += I + "  ++" + owner + "_sva_fail_count;\n";
                         o += I + "  " + owner + "_record_task(true, true);\n";
                     }
                     o += I + "}";
@@ -16875,23 +16920,33 @@ protected:
             // Resolve in the declaring scope. Reject other explicit paths until
             // they can be bound to a specific instance.
             Node* scope = cur_scope_;
-            while (scope && scope->object_type() != OT::ModuleInst && scope->object_type() != OT::Package) {
+            while (scope && scope->object_type() != OT::ModuleInst && scope->object_type() != OT::Package &&
+                   scope->object_type() != OT::ClassDefn) {
                 if ((scope->object_type() == OT::Function || scope->object_type() == OT::Task) && ref1(scope, "Instance"))
                     scope = ref1(scope, "Instance");
                 else
                     scope = scope->parent;
             }
-            if (!scope) scope = top_node_;
-            std::string name = scope == top_node_ ? top_def_name_
-                             : scope->object_type() == OT::Package ? std::string(scope->name())
-                             : tail_name(scope->name());
+            std::string name;
+            if (scope && scope->object_type() == OT::ClassDefn) {
+                name = tail_name(scope->name());
+                if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
+            } else if (!scope && cur_cls_) {
+                name = tail_name(cur_cls_->sv_name);
+                if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
+            } else {
+                if (!scope) scope = top_node_;
+                if (scope == top_node_) name = top_def_name_;
+                else if (scope->object_type() == OT::Package) name = std::string(scope->name());
+                else name = !scope->def_name().empty() ? tail_name(scope->def_name()) : tail_name(scope->name());
+            }
             if (have(0) && args[0]->name() != name) {
                 unsupported(args[0], "nonlocal $printtimescale target");
                 return "0ULL";
             }
             int unit = top_tunit_;
             int precision = top_tprec_;
-            if (!opts_.timescale_override) read_node_timescale(scope, unit, precision);
+            if (!opts_.timescale_override && scope) read_node_timescale(scope, unit, precision);
             return blk("vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::raw_str(std::string(\"Time scale of " +
                        cstr(name) + " is \") + vsim_rt::sv_timescale_str(" + std::to_string(unit) +
                        ") + \" / \" + vsim_rt::sv_timescale_str(" + std::to_string(precision) + "))});");
@@ -16995,11 +17050,14 @@ protected:
     }
 
     // ---------------- SVA (concurrent assertions) ----------------
-    struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; int rep_kind = 0; };
+    struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
     struct SvaHist { int depth; std::string expr; };
     struct SvaCtx {
         int idx = 0;
         std::vector<std::string> leaves;
+        std::vector<std::string> match_fns;
+        std::unordered_map<Node*, size_t> local_slots;
+        std::vector<std::string> local_inits;
         std::vector<SvaStep> ante, cons, cons2;
         std::vector<SvaHist> hist;
         bool ok = true;
@@ -17034,21 +17092,22 @@ protected:
         return false;
     }
 
-    std::string sva_default_fail_code(Node* a, int kind, const std::string& ind) {
+    std::string sva_default_fail_code(Node* a, int kind, const std::string& ind, const std::string& owner = "") {
         std::string ffull = a->file.empty() ? std::string("<unknown>") : a->file;
         for (char& ch : ffull) if (ch == '\\') ch = '/';
         const size_t slash = ffull.find_last_of('/');
         const std::string fleaf = slash == std::string::npos ? ffull : ffull.substr(slash + 1);
         const char* akw = (kind == 1) ? "assume" : "assert";
         const std::string line = std::to_string(a->line_no);
-        return ind + "++_sva_fail_count;\n" +
+        const std::string ctx = owner + "_ctx";
+        return ind + "++" + owner + "_sva_fail_count;\n" +
                ind + "std::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
                      ": Assertion failed in " + cstr(format_scope()) + ": '" + akw +
-                     "' failed.\\n\", static_cast<unsigned long long>(_ctx ? _ctx->time() : 0ULL));\n" +
+                     "' failed.\\n\", static_cast<unsigned long long>(" + ctx + " ? " + ctx + "->time() : 0ULL));\n" +
                ind + "std::printf(\"%%Error: " + cstr(ffull) + ":" + line +
                      ": Verilog $stop\\nAborting...\\n\");\n" +
                ind + "std::fflush(stdout);\n" +
-               ind + "_aborted = true; _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n";
+               ind + owner + "_aborted = true; " + owner + "_finished = true; if (" + ctx + ") { " + ctx + "->recordError(); " + ctx + "->gotFinish(true); }\n";
     }
 
     // Action-only NBA targets must be known before partition storage is named.
@@ -17098,7 +17157,7 @@ protected:
         sva_ctx_->leaf_has_future = expr_has_future_gclk(e);
         sva_ctx_->in_future_arg = 0;
         SW sw = self(e);
-        sva_ctx_->leaves.push_back("[this]() -> bool { return " + nz(gen(e, std::max<uint32_t>(sw.w, 1), false), std::max<uint32_t>(sw.w, 1)) + "; }");
+        sva_ctx_->leaves.push_back("[this](const std::vector<uint64_t>& _lv) -> bool { (void)_lv; return " + nz(gen(e, std::max<uint32_t>(sw.w, 1), false), std::max<uint32_t>(sw.w, 1)) + "; }");
         sva_ctx_->leaf_has_future = prev_hf;
         sva_ctx_->in_future_arg = prev_ifa;
         return static_cast<int>(sva_ctx_->leaves.size()) - 1;
@@ -17111,6 +17170,45 @@ protected:
         if (n->object_type() == OT::Operation) {
             const int64_t t = n->get_field_int("VpiOpType");
             auto ops = lst(n, "Operands");
+            if (t == V::VpiListOp && has_attr(n, "vfe.sva.match_item") && !ops.empty()) {
+                const size_t before = steps.size();
+                sva_seq(ops[0], steps, pmin, pmax);
+                std::string mbody;
+                for (size_t mi = 1; mi < ops.size(); ++mi) {
+                    Node* item = ops[mi];
+                    if (!item) continue;
+                    bool handled = false;
+                    if (item->object_type() == OT::Operation) {
+                        const int64_t mt = item->get_field_int("VpiOpType");
+                        auto mops = lst(item, "Operands");
+                        if ((mt == V::VpiAssignmentOp || mt == V::VpiPostIncOp || mt == V::VpiPostDecOp) && mops.size() >= 2 && mops[0]) {
+                            Node* ag = mops[0]->get_field_ref("Actual_group");
+                            if (ag && sva_ctx_->local_slots.contains(ag)) {
+                                const size_t slot = sva_ctx_->local_slots.at(ag);
+                                const uint32_t lw = static_cast<uint32_t>(std::max<int64_t>(1, ag->get_field_int("VpiSize")));
+                                const bool lsgn = ag->get_field_bool("VpiSigned");
+                                std::string rval = gen(mops[1], lw, lsgn);
+                                if (lw < 64) rval = and_mask(rval, lw);
+                                mbody += "_lv[" + std::to_string(slot) + "] = static_cast<uint64_t>(" + rval + "); ";
+                                handled = true;
+                            }
+                        }
+                    }
+                    if (!handled) {
+                        SW msw = self(item);
+                        mbody += "(void)(" + gen(item, std::max<uint32_t>(msw.w, 1), msw.s) + "); ";
+                    }
+                }
+                if (!mbody.empty() && steps.size() > before) {
+                    const int mid = static_cast<int>(sva_ctx_->match_fns.size());
+                    sva_ctx_->match_fns.push_back("[this](std::vector<uint64_t>& _lv) { (void)_lv; " + mbody + "}");
+                    for (size_t si = before; si < steps.size(); ++si) {
+                        if (steps[si].terminal || si + 1 == steps.size())
+                            steps[si].match_fn = mid;
+                    }
+                }
+                return;
+            }
             if ((t == V::VpiStrongOp || t == V::VpiWeakOp) && ops.size() == 1) {
                 sva_seq(ops[0], steps, pmin, pmax);
                 return;
@@ -17379,6 +17477,14 @@ protected:
             Node* ev = ref1(pspec, "VpiClockingEvent");
             if (!ev) ev = ref1(a, "Clocking_event");
             std::vector<Node*> dc_nodes;
+            std::vector<Node*> prop_local_vars;
+            auto add_local_vars = [&](Node* owner_decl) {
+                if (!owner_decl) return;
+                for (Node* lv : lst(owner_decl, "Variables")) {
+                    if (lv && std::find(prop_local_vars.begin(), prop_local_vars.end(), lv) == prop_local_vars.end())
+                        prop_local_vars.push_back(lv);
+                }
+            };
             if (Node* d0 = ref1(pspec, "VpiDisableCondition")) dc_nodes.push_back(d0);
             Node* pe = ref1(pspec, "VpiPropertyExpr");
             auto unwrap_prop = [&](Node* p_in) {
@@ -17391,11 +17497,20 @@ protected:
                     }
                     if (p_in->object_type() == OT::PropertyInst) {
                         Node* pd = ref1(p_in, "Property_decl");
+                        add_local_vars(pd);
                         Node* ps2 = pd ? ref1(pd, "Property_spec") : nullptr;
                         if (!ps2) break;
                         if (!ev) ev = ref1(ps2, "VpiClockingEvent");
                         if (Node* d2 = ref1(ps2, "VpiDisableCondition")) dc_nodes.push_back(d2);
                         p_in = ref1(ps2, "VpiPropertyExpr");
+                        continue;
+                    }
+                    if (p_in->object_type() == OT::SequenceInst) {
+                        Node* sd = ref1(p_in, "Sequence_decl");
+                        add_local_vars(sd);
+                        Node* se = sd ? ref1(sd, "Sequence_expr_multiclock_group") : nullptr;
+                        if (!se) break;
+                        p_in = se;
                         continue;
                     }
                     if (p_in->object_type() == OT::ClockedProperty) {
@@ -17594,6 +17709,18 @@ protected:
             const int kind = a->object_type() == OT::Cover ? 2 : ((a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1")) ? 1 : 0);
             for (const auto& br : branches) {
                 SvaCtx cx; cx.idx = idx; sva_ctx_ = &cx;
+                for (Node* lv : prop_local_vars) {
+                    const size_t slot = cx.local_slots.size();
+                    cx.local_slots[lv] = slot;
+                    const uint32_t lw = static_cast<uint32_t>(std::max<int64_t>(1, lv->get_field_int("VpiSize")));
+                    if (Node* init_e = ref1(lv, "Expr")) {
+                        std::string iv = gen(init_e, lw, lv->get_field_bool("VpiSigned"));
+                        if (lw < 64) iv = and_mask(iv, lw);
+                        cx.local_inits.push_back("static_cast<uint64_t>(" + iv + ")");
+                    } else {
+                        cx.local_inits.push_back("0ULL");
+                    }
+                }
                 bool has_ante = false, nonov = false, neg = false, followed_by = false, has_and_rhs = false;
                 auto lower_cons_seq = [&](Node* cnode, int cd) {
                     if (cnode && cnode->object_type() == OT::Operation &&
@@ -17610,10 +17737,10 @@ protected:
                 };
                 if (br.vacuous) {
                     if (kind == 2 || !ref1(a, "Stmt")) continue;
-                    cx.leaves.push_back("[this]() -> bool { return true; }");
+                    cx.leaves.push_back("[this](const std::vector<uint64_t>&) -> bool { return true; }");
                     cx.cons.push_back({0, 0, 0, 1, 1, true, 0});
                 } else {
-                    if (br.guard.empty() && abort_list.empty() && br.shift_d < 0 && !is_ev_clk) {
+                    if (br.guard.empty() && abort_list.empty() && br.shift_d < 0 && !is_ev_clk && prop_local_vars.empty()) {
                         if (gen_eventually(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
                         if (gen_until(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
                     }
@@ -17640,7 +17767,7 @@ protected:
                     } else lower_cons_seq(bpe, d0);
                     if (!cx.ok || cx.cons.empty() || (has_and_rhs && cx.cons2.empty())) { err("unsupported SVA property form"); continue; }
                 }
-                bool ante_isolate = false;
+                bool ante_isolate = !prop_local_vars.empty();
                 for (const auto& stp : cx.ante)
                     if (stp.rep_kind != 0) { ante_isolate = true; break; }
                 const std::string I = std::to_string(idx);
@@ -17654,11 +17781,13 @@ protected:
                     sva_decl_ += "  uint64_t _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (auto& l : cx.leaves) sva_init_ += "      P.leaf.push_back(" + l + ");\n";
+                for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + li + ");\n";
+                for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + mf + ");\n";
                 auto steps = [&](const char* nm, const std::vector<SvaStep>& v) {
                     for (size_t i = 1; i < v.size(); ++i)
                         if (v[i - 1].terminal)
                             sva_init_ += std::string("      P.") + nm + ".alternatives.push_back(" + std::to_string(i) + ");\n";
-                    for (auto& s : v) sva_init_ += std::string("      P.") + nm + ".steps.push_back({" + std::to_string(s.dmin) + ", " + std::to_string(s.dmax) + ", " + std::to_string(s.leaf) + ", " + std::to_string(s.rmin) + ", " + std::to_string(s.rmax) + ", " + (s.terminal ? "true" : "false") + ", " + std::to_string(s.rep_kind) + "});\n";
+                    for (auto& s : v) sva_init_ += std::string("      P.") + nm + ".steps.push_back({" + std::to_string(s.dmin) + ", " + std::to_string(s.dmax) + ", " + std::to_string(s.leaf) + ", " + std::to_string(s.rmin) + ", " + std::to_string(s.rmax) + ", " + (s.terminal ? "true" : "false") + ", " + std::to_string(s.rep_kind) + ", " + std::to_string(s.match_fn) + "});\n";
                 };
                 steps("ante", cx.ante); steps("cons", cx.cons);
                 if (has_and_rhs) steps("cons2", cx.cons2);
@@ -21350,7 +21479,10 @@ protected:
                     emit_coro_block_scope_inits(s, hb, "    ", pushed_ds);
                     Node* saved_sc = cur_scope_;
                     cur_scope_ = s;
+                    const bool push_blk = !tail_name(s->name()).empty() && tail_name(s->name()) != "$vfe$randsequence";
+                    if (push_blk) named_block_stack_.push_back(tail_name(s->name()));
                     for (Node* c : lst(s, "Stmts")) gen_coro_stmt(c, hb, 2);
+                    if (push_blk) named_block_stack_.pop_back();
                     cur_scope_ = saved_sc;
                     if (pushed_ds) active_dyn_scopes_.pop_back();
                     hb += "    co_return;\n";
@@ -21371,7 +21503,10 @@ protected:
                 emit_coro_block_scope_inits(s, o, I + "  ", pushed_ds);
                 Node* saved_sc = cur_scope_;
                 cur_scope_ = s;
+                const bool push_blk = s->object_type() == OT::NamedBegin && !tail_name(s->name()).empty() && tail_name(s->name()) != "$vfe$randsequence";
+                if (push_blk) named_block_stack_.push_back(tail_name(s->name()));
                 for (Node* c : lst(s, "Stmts")) gen_coro_stmt(c, o, in + 1);
+                if (push_blk) named_block_stack_.pop_back();
                 cur_scope_ = saved_sc;
                 if (pushed_ds) active_dyn_scopes_.pop_back();
                 o += I + "}\n";

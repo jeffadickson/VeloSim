@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-408 | Wave 249 complete (compile-verified, tests deferred)
+
+Paired C# frontend `9d016bb7ba3f705afd501a8816655665b558b8a5` (`VFE-M10-INTERVAL-244`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 249 (`build452` Clang 19.1.1 Release, zero warnings; runtime tests deferred per user direction): SVA local vars and `vfe.sva.match_item` propagation (`t_sequence_local_var`, `t_property_local_var_delay`), `sva_default_fail_code` on two-state `ImmediateAssert`/`ImmediateAssume` (`t_final_assert`), two-state `$stop` `\nAborting...` and `$error` prefix (`t_stop_bad`; `--4state` untouched), `named_block_stack_` in `format_scope()` (`t_var_nonamebegin`, `t_assert_synth_parallel`), and `$printtimescale` `ClassDefn`/`def_name` (`t_timescale_nobackwards`). Added `W249-1..5` in `tests/native/compiler_tests.cpp`.
+
 ## QUAL-407 | Wave 248 complete (compile-verified, tests deferred)
 
 Paired C# frontend `8ffbaa811261f8c575f1da639650938a75afbfce` (`VFE-M10-INTERVAL-243`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 248 (`build452` Clang 19.1.1 Release `[7/7]`, zero warnings; runtime tests deferred per user direction): ordered `sva::Abort` (`P.aborts`) with `n_act` multiplicity (`t_property_accept_reject_on`), `ante_isolate` for `[=N]`/`[->N]` (`t_assert_nonconsec_rep`), unbounded `VpiLogAndOp` `has_and_rhs`/`cons2` & `VpiLogOrOp` splitting (`t_sequence_bool_ops`), `$future_gclk` with previous-tick `RefObj` shifting and `_svf_valid` tick-0 gating (`t_assert_future`). Left `gen_until` unchanged (exact IEEE 1800-2023 `8`/`24` vs Verilator's collapsed `7`/`22` on `t_property_until_implication`). Added `W248-1..5` in `tests/native/compiler_tests.cpp`.

@@ -6945,6 +6945,201 @@ static void wave248_regressions() {
     }
 }
 
+static void wave249_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* parent, int64_t val, int sz = 32, bool sgn = true) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", sgn ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", (sgn ? "INT:" : "UINT:") + std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz, bool sgn = false) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        v->set_bool("VpiSigned", sgn);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        if (target) r->set_ref("Actual_group", target);
+        return r;
+    };
+    auto make_posedge = [&](UhdmDatabase& db, UhdmNode* parent, UhdmNode* clk) {
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = parent;
+        auto* op = db.create(UhdmObjectType::Operation);
+        op->parent = ec;
+        op->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        op->add_list_ref("Operands", make_ref(db, op, "clk", clk));
+        ec->set_ref("VpiCondition", op);
+        return ec;
+    };
+    // W249-1: SVA PropertyDecl local var + vfe.sva.match_item lowering.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* cyc = make_var(db, top, "cyc", 32);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", cyc);
+
+        auto* pdecl = db.create(UhdmObjectType::PropertyDecl);
+        pdecl->parent = top;
+        pdecl->set_string("VpiName", "p_lv");
+        auto* lv = db.create(UhdmObjectType::LogicVar);
+        lv->parent = pdecl;
+        lv->set_string("VpiName", "snap");
+        lv->set_int("VpiSize", 32);
+        lv->set_bool("VpiSigned", true);
+        pdecl->add_list_ref("Variables", lv);
+
+        auto* ps = db.create(UhdmObjectType::PropertySpec);
+        ps->parent = pdecl;
+        ps->set_ref("VpiClockingEvent", make_posedge(db, ps, clk));
+
+        auto* imp = db.create(UhdmObjectType::Operation);
+        imp->parent = ps;
+        imp->set_int("VpiOpType", UhdmVpi::VpiNonOverlapImplyOp);
+        auto* ml = db.create(UhdmObjectType::Operation);
+        ml->parent = imp;
+        ml->set_int("VpiOpType", UhdmVpi::VpiListOp);
+        auto* ma = db.create(UhdmObjectType::Attribute);
+        ma->parent = ml;
+        ma->set_string("VpiName", "vfe.sva.match_item");
+        ma->set_string("VpiValue", "1");
+        ml->add_list_ref("Attributes", ma);
+        ml->add_list_ref("Operands", make_const(db, ml, 1, 1));
+        auto* asg = db.create(UhdmObjectType::Operation);
+        asg->parent = ml;
+        asg->set_int("VpiOpType", UhdmVpi::VpiAssignmentOp);
+        asg->add_list_ref("Operands", make_ref(db, asg, "snap", lv));
+        asg->add_list_ref("Operands", make_ref(db, asg, "cyc", cyc));
+        ml->add_list_ref("Operands", asg);
+        imp->add_list_ref("Operands", ml);
+
+        auto* eq = db.create(UhdmObjectType::Operation);
+        eq->parent = imp;
+        eq->set_int("VpiOpType", UhdmVpi::VpiEqOp);
+        eq->add_list_ref("Operands", make_ref(db, eq, "cyc", cyc));
+        eq->add_list_ref("Operands", make_ref(db, eq, "snap", lv));
+        imp->add_list_ref("Operands", eq);
+        ps->set_ref("VpiPropertyExpr", imp);
+        pdecl->set_ref("Property_spec", ps);
+        top->add_list_ref("Property_decls", pdecl);
+
+        auto* asr = db.create(UhdmObjectType::AssertStmt);
+        asr->parent = top;
+        asr->set_string("VpiName", "a_lv");
+        auto* outer_ps = db.create(UhdmObjectType::PropertySpec);
+        outer_ps->parent = asr;
+        auto* pinst = db.create(UhdmObjectType::PropertyInst);
+        pinst->parent = outer_ps;
+        pinst->set_ref("Property_decl", pdecl);
+        outer_ps->set_ref("VpiPropertyExpr", pinst);
+        asr->set_ref("VpiProperty", outer_ps);
+        top->add_list_ref("Assertions", asr);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "P.init_locals.push_back(0ULL)") &&
+                  contains(r.header_source, "P.match_fns.push_back(") &&
+                  contains(r.header_source, "_lv[0]"),
+              "W249-1: SVA PropertyDecl local vars and match items emit init_locals/match_fns/_lv");
+    }
+    // W249-2/3/4: immediate assert default fail, $stop Aborting..., $error prefix, NamedBegin %m.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* nb = db.create(UhdmObjectType::NamedBegin);
+        nb->parent = init;
+        nb->set_string("VpiName", "blk_a");
+        auto* ia = db.create(UhdmObjectType::ImmediateAssert);
+        ia->parent = nb;
+        ia->file = "w249.sv";
+        ia->line_no = 5;
+        ia->set_ref("Expr", make_const(db, ia, 0, 1));
+        nb->add_list_ref("Stmts", ia);
+        auto* er = db.create(UhdmObjectType::SysTaskCall);
+        er->parent = nb;
+        er->file = "w249.sv";
+        er->line_no = 6;
+        er->set_string("VpiName", "$error");
+        nb->add_list_ref("Stmts", er);
+        auto* st = db.create(UhdmObjectType::SysTaskCall);
+        st->parent = nb;
+        st->file = "w249.sv";
+        st->line_no = 7;
+        st->set_string("VpiName", "$stop");
+        nb->add_list_ref("Stmts", st);
+        init->set_ref("VpiStmt", nb);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "Assertion failed in top.t.blk_a") &&
+                  contains(r.header_source, "[%0t] %%Error: w249.sv:6: top.t.blk_a") &&
+                  contains(r.header_source, "Verilog $stop\\nAborting..."),
+              "W249-2/3/4: immediate assert, $error prefix, $stop Aborting..., and NamedBegin %m");
+    }
+    // W249-5: $printtimescale uses ModuleInst def_name and child checker/program MethodTaskCall resolves.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "mod");
+        auto* chk = db.create(UhdmObjectType::ModuleInst);
+        chk->parent = top;
+        chk->set_string("VpiDefName", "work@CHK");
+        chk->set_string("VpiName", "chk");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = chk;
+        fn->set_string("VpiName", "f");
+        fn->set_ref("Instance", chk);
+        auto* pts = db.create(UhdmObjectType::SysTaskCall);
+        pts->parent = fn;
+        pts->set_string("VpiName", "$printtimescale");
+        fn->set_ref("VpiStmt", pts);
+        chk->add_list_ref("Task_funcs", fn);
+        top->add_list_ref("Modules", chk);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* mc = db.create(UhdmObjectType::MethodTaskCall);
+        mc->parent = init;
+        mc->set_string("VpiName", "f");
+        auto* pfx = db.create(UhdmObjectType::RefObj);
+        pfx->parent = mc;
+        pfx->set_string("VpiName", "chk");
+        mc->set_ref("Prefix", pfx);
+        init->set_ref("VpiStmt", mc);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "Time scale of CHK is "),
+              "W249-5: child ModuleInst method call resolves and $printtimescale uses def_name CHK");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -6979,6 +7174,7 @@ int main() {
     wave246_regressions();
     wave247_regressions();
     wave248_regressions();
+    wave249_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -1942,16 +1942,19 @@ inline uint64_t sv_tri_resolve_u64(uint32_t width, bool pull_high, std::initiali
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {
-struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; int rep_kind = 0; };
-struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; bool nonconsec = false; };
+struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
+struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; bool nonconsec = false; std::vector<uint64_t> locals; };
 struct Seq {
     std::vector<Step> steps;
     // A normal linear sequence starts at zero. Composed sequences may
     // have additional alternatives with their own terminal markers.
     std::vector<uint16_t> alternatives;
-    void begin(std::vector<Thread>& threads) const {
-        threads.emplace_back();
-        for (auto index : alternatives) threads.push_back(Thread{index});
+    void begin(std::vector<Thread>& threads, const std::vector<uint64_t>& init_l = {}) const {
+        Thread t0; t0.locals = init_l; threads.push_back(std::move(t0));
+        for (auto index : alternatives) {
+            Thread ti; ti.s = index; ti.locals = init_l;
+            threads.push_back(std::move(ti));
+        }
     }
 };
 struct Group {
@@ -1959,6 +1962,7 @@ struct Group {
     std::vector<Thread> th2;
     bool m1 = false;
     bool m2 = false;
+    std::vector<uint64_t> locals;
 };
 struct Abort {
     bool accept = false;
@@ -1968,7 +1972,9 @@ struct Abort {
 struct Prop {
     int kind = 0;  // 0 assert, 1 assume, 2 cover
     std::string name;
-    std::vector<std::function<bool()>> leaf;
+    std::vector<std::function<bool(const std::vector<uint64_t>&)>> leaf;
+    std::vector<uint64_t> init_locals;
+    std::vector<std::function<void(std::vector<uint64_t>&)>> match_fns;
     std::function<bool()> disable;
     std::function<bool()> accept_cond;
     std::function<bool()> reject_cond;
@@ -1991,17 +1997,24 @@ struct Prop {
     }
 
     // Advances the threads of `q` by one clock tick; returns the number of sequence matches completed at this tick.
-    int advance(const Seq& q, std::vector<Thread>& th) {
+    int advance(const Seq& q, std::vector<Thread>& th, std::vector<std::vector<uint64_t>>* matched_locals = nullptr) {
         std::vector<Thread> out;
         std::vector<Thread> work = th;
         auto push_uniq = [](std::vector<Thread>& vec, const Thread& x) {
             for (const auto& y : vec)
-                if (y.s == x.s && y.d == x.d && y.rep == x.rep && y.fresh == x.fresh && y.nonconsec == x.nonconsec) return;
+                if (y.s == x.s && y.d == x.d && y.rep == x.rep && y.fresh == x.fresh &&
+                    y.nonconsec == x.nonconsec && y.locals == x.locals) return;
             vec.push_back(x);
+        };
+        auto apply_match = [&](const Thread& src, int mfn) -> std::vector<uint64_t> {
+            std::vector<uint64_t> ml = src.locals;
+            if (mfn >= 0 && static_cast<size_t>(mfn) < match_fns.size() && match_fns[static_cast<size_t>(mfn)])
+                match_fns[static_cast<size_t>(mfn)](ml);
+            return ml;
         };
         int matches = 0;
         while (!work.empty()) {
-            Thread t = work.back(); work.pop_back();
+            Thread t = std::move(work.back()); work.pop_back();
             const Step& st = q.steps[t.s];
             const bool is_last = st.terminal || static_cast<size_t>(t.s) + 1 == q.steps.size();
             if (st.rep_kind != 0) {
@@ -2015,34 +2028,36 @@ struct Prop {
                 } else {
                     t.fresh = false;
                 }
-                const bool v = leaf[static_cast<size_t>(st.leaf)]();
+                const bool v = leaf[static_cast<size_t>(st.leaf)](t.locals);
                 if (v) {
                     const int rep = t.rep + 1;
                     if (rep <= st.rmax) {
                         if (rep >= st.rmin) {
-                            if (is_last) ++matches;
+                            auto ml = apply_match(t, st.match_fn);
+                            if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
                             else {
-                                Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
-                                if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
+                                Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
+                                if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
                                 else { nt.fresh = false; push_uniq(out, nt); }
                             }
                         }
                         if (rep < st.rmax || st.rep_kind == 2) {
-                            Thread rt; rt.s = t.s; rt.d = 0; rt.rep = rep; rt.fresh = false; rt.nonconsec = true;
+                            Thread rt; rt.s = t.s; rt.d = 0; rt.rep = rep; rt.fresh = false; rt.nonconsec = true; rt.locals = t.locals;
                             push_uniq(out, rt);
                         }
                     }
                 } else {
                     if (st.rep_kind == 2 && t.rep >= st.rmin) {
-                        if (is_last) ++matches;
+                        auto ml = apply_match(t, st.match_fn);
+                        if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
                         else {
-                            Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
-                            if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
+                            Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
+                            if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
                             else { nt.fresh = false; push_uniq(out, nt); }
                         }
                     }
                     if (t.rep < st.rmax || (st.rep_kind == 2 && t.rep <= st.rmax)) {
-                        Thread rt; rt.s = t.s; rt.d = 0; rt.rep = t.rep; rt.fresh = false; rt.nonconsec = true;
+                        Thread rt; rt.s = t.s; rt.d = 0; rt.rep = t.rep; rt.fresh = false; rt.nonconsec = true; rt.locals = t.locals;
                         push_uniq(out, rt);
                     }
                 }
@@ -2056,29 +2071,31 @@ struct Prop {
                 evalNow = t.d >= st.dmin;
             }
             t.fresh = false;
-            if (!evalNow) { out.push_back(t); continue; }
-            const bool v = leaf[static_cast<size_t>(st.leaf)]();
+            if (!evalNow) { out.push_back(std::move(t)); continue; }
+            const bool v = leaf[static_cast<size_t>(st.leaf)](t.locals);
             // A match now does not consume later legal delay choices.
             if (t.rep == 0 && t.d < st.dmax) out.push_back(t);
             if (!v) continue;
             const int rep = t.rep + 1;
             if (rep >= st.rmin) {
-                if (is_last) ++matches;
+                auto ml = apply_match(t, st.match_fn);
+                if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
                 else {
-                    Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0;
-                    if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(nt); }
-                    else { nt.fresh = false; out.push_back(nt); }
+                    Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
+                    if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
+                    else { nt.fresh = false; out.push_back(std::move(nt)); }
                 }
             }
-            if (rep < st.rmax) { Thread rt = t; rt.rep = rep; rt.d = 0; out.push_back(rt); }
+            if (rep < st.rmax) { Thread rt = t; rt.rep = rep; rt.d = 0; out.push_back(std::move(rt)); }
         }
         th.swap(out);
         return matches;
     }
-    Group fresh_group() const {
+    Group fresh_group(const std::vector<uint64_t>& lvars) const {
         Group g;
-        cons.begin(g.th);
-        if (has_and_rhs) cons2.begin(g.th2);
+        g.locals = lvars;
+        cons.begin(g.th, lvars);
+        if (has_and_rhs) cons2.begin(g.th2, lvars);
         return g;
     }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
@@ -2090,11 +2107,12 @@ struct Prop {
         bool failed = false;
         if (has_ante) {
             if (followed_by || ante_isolate) {
-                if (start_new) { Group ag; ante.begin(ag.th); ante_groups.push_back(std::move(ag)); }
+                if (start_new) { Group ag; ag.locals = init_locals; ante.begin(ag.th, init_locals); ante_groups.push_back(std::move(ag)); }
                 std::vector<Group> keep_ag;
                 for (auto& ag : ante_groups) {
-                    const int m = advance(ante, ag.th);
-                    for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
+                    std::vector<std::vector<uint64_t>> mlocs;
+                    const int m = advance(ante, ag.th, &mlocs);
+                    for (auto& ml : mlocs) (nonoverlap ? pending : groups).push_back(fresh_group(ml));
                     if (followed_by && m == 0 && ag.th.empty()) {
                         if (neg) ++passes; else { ++fails; failed = true; }
                     } else if (!ag.th.empty()) {
@@ -2103,14 +2121,15 @@ struct Prop {
                 }
                 ante_groups.swap(keep_ag);
             } else {
-                if (start_new) ante.begin(ante_th);
+                if (start_new) ante.begin(ante_th, init_locals);
                 if (!ante_th.empty()) {
-                    const int m = advance(ante, ante_th);
-                    for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
+                    std::vector<std::vector<uint64_t>> mlocs;
+                    advance(ante, ante_th, &mlocs);
+                    for (auto& ml : mlocs) (nonoverlap ? pending : groups).push_back(fresh_group(ml));
                 }
             }
         } else if (start_new) {
-            groups.push_back(fresh_group());
+            groups.push_back(fresh_group(init_locals));
         }
         const size_t n_act = groups.size() + pending.size() + ante_groups.size();
         if (n_act > 0) {
