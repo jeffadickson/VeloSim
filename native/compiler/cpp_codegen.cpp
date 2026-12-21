@@ -118,6 +118,7 @@ struct Arr {
     Cls* elem_cls = nullptr;
     Node* elem_mixed_rec = nullptr;
     std::string elem_vif_def;
+    bool forced = false;
     bool elem_vif_is_modport = false;
     std::string elem_vif_modport;
     Node* ets = nullptr; // element typespec (struct/union members of `a[i].f`)
@@ -709,7 +710,11 @@ protected:
     std::map<int, std::map<int, std::pair<Sig*, Sig*>>> force_links_;
     struct ForceExpr { Sig* target = nullptr; Node* rhs = nullptr; Node* rscope = nullptr; };
     std::map<int, std::map<int, ForceExpr>> force_exprs_;
+    struct ForceSliceExpr { Sig* target = nullptr; std::string lo; uint32_t w = 1; Node* rhs = nullptr; Node* rscope = nullptr; };
+    std::map<int, ForceSliceExpr> force_slice_exprs_;
+    std::map<int, std::vector<int>> force_slice_ids_by_sig_;
     std::unordered_map<const Node*, int> force_stmt_ids_;
+    bool any_mixed_force_ = false;
     std::unordered_set<int> driven_cont_sigs_;
     std::unordered_set<int> pure_z_sigs_;
     std::unordered_set<int> tri_driven_sigs_;
@@ -12423,9 +12428,22 @@ protected:
             const bool fwide = fw > 64;
             const std::string T = stype(fw);
             const bool tr = track_ && comb && lv.mixed_root && !lv.mixed_root->local;
+            const std::string mpfx = cur_cls_ ? "_g_top->" : "";
+            const bool mfg = any_mixed_force_ && !in_force_ && !fwide;
             if (!lv.slice) {
-                const std::string nv = fwide ? val : ("static_cast<" + T + ">(" + val + ")");
-                if (tr) {
+                std::string nv = fwide ? val : ("static_cast<" + T + ">(" + val + ")");
+                if (mfg) {
+                    const std::string kt = tmp(), it = tmp();
+                    o += I + "{ const void* " + kt + " = static_cast<const void*>(&(" + lv.mixed_lval + "));\n";
+                    o += I + "  auto " + it + " = " + mpfx + "_mrfz_.find(" + kt + ");\n";
+                    nv = "static_cast<" + T + ">(" + it + " != " + mpfx + "_mrfz_.end() ? ((static_cast<uint64_t>(" + nv + ") & ~" + it + "->second) | (" + mpfx + "_mrfv_[" + kt + "] & " + it + "->second)) : static_cast<uint64_t>(" + nv + "))";
+                    if (tr) {
+                        const std::string nt = tmp();
+                        o += I + "  const auto " + nt + " = " + nv + "; if (!(" + lv.mixed_lval + " == " + nt + ")) { " + lv.mixed_lval + " = " + nt + "; " + chg_ + " = true; } }\n";
+                    } else {
+                        o += I + "  " + lv.mixed_lval + " = " + nv + "; }\n";
+                    }
+                } else if (tr) {
                     const std::string nt = tmp();
                     o += I + "{ const auto " + nt + " = " + nv + "; if (!(" + lv.mixed_lval + " == " + nt + ")) { " + lv.mixed_lval + " = " + nt + "; " + chg_ + " = true; } }\n";
                 } else {
@@ -12453,7 +12471,13 @@ protected:
                 o += I + "  const uint64_t _vw_" + l + " = " + std::to_string(lv.w) + "ULL - " + sh + ";\n";
                 o += I + "  const uint64_t " + vm + " = _vw_" + l + " >= 64ULL ? ~0ULL : ((1ULL << _vw_" + l + ") - 1ULL);\n";
                 o += I + "  const uint64_t " + m + " = (" + vm + " << " + dl + ") & " + lit(maskv(fw)) + ";\n";
-                const std::string nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + ml + ") & ~" + m + ") | (((static_cast<uint64_t>(" + val + ") >> " + sh + ") << " + dl + ") & " + m + "))";
+                std::string nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + ml + ") & ~" + m + ") | (((static_cast<uint64_t>(" + val + ") >> " + sh + ") << " + dl + ") & " + m + "))";
+                if (mfg) {
+                    const std::string kt = tmp(), it = tmp();
+                    o += I + "  const void* " + kt + " = static_cast<const void*>(&(" + ml + "));\n";
+                    o += I + "  auto " + it + " = " + mpfx + "_mrfz_.find(" + kt + ");\n";
+                    nv = "static_cast<" + T + ">(" + it + " != " + mpfx + "_mrfz_.end() ? ((static_cast<uint64_t>(" + nv + ") & ~" + it + "->second) | (" + mpfx + "_mrfv_[" + kt + "] & " + it + "->second)) : static_cast<uint64_t>(" + nv + "))";
+                }
                 if (tr) {
                     const std::string nt = tmp();
                     o += I + "  const auto " + nt + " = " + nv + "; if (!(" + ml + " == " + nt + ")) { " + ml + " = " + nt + "; " + chg_ + " = true; }\n";
@@ -12516,10 +12540,15 @@ protected:
             }
             const bool tr = track_ && comb && !s->local;
             const bool fgd = s->forced && !s->local && !in_force_;
-            const std::string fzn = std::string(cur_cls_ ? "_g_top->" : "") + "fz" + std::to_string(s->id);
-            std::string fpre;
-            if (fgd && (swide || s->vkind != 0)) fpre = I + "if (!" + fzn + ") {\n";
-            else if (fgd && !shadow) nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + nv + ") & ~" + fzn + ") | (static_cast<uint64_t>(" + std::string(cur_cls_ ? "_g_top->" : "") + "fv" + std::to_string(s->id) + ") & " + fzn + "))";
+            const std::string pfx = cur_cls_ ? "_g_top->" : "";
+            const std::string fzn = pfx + "fz" + std::to_string(s->id);
+            const std::string fvn = pfx + "fv" + std::to_string(s->id);
+            std::string fpre, fpost;
+            if (fgd && s->vkind != 0) fpre = I + "if (!" + fzn + ") {\n";
+            else if (fgd && swide && !shadow) {
+                const size_t nw = (s->w + 63) / 64;
+                fpost = I + "for (size_t _wi = 0; _wi < " + std::to_string(nw) + "; ++_wi) " + tgt + ".w[_wi] = (" + tgt + ".w[_wi] & ~" + fzn + ".w[_wi]) | (" + fvn + ".w[_wi] & " + fzn + ".w[_wi]);\n";
+            } else if (fgd && !swide && !shadow) nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + nv + ") & ~" + fzn + ") | (static_cast<uint64_t>(" + fvn + ") & " + fzn + "))";
             std::string body;
             if (tr) {
                 const std::string nt = tmp();
@@ -12531,10 +12560,9 @@ protected:
             // A blocking write changes the visible value only. At commit, merge
             // scheduled bits over the most recent visible value for this slot.
             if (timed_masks_ && shadow) {
-                const std::string pending = std::string(cur_cls_ ? "_g_top->" : "") + "_pending" + std::to_string(s->id);
+                const std::string pending = pfx + "_pending" + std::to_string(s->id);
                 body += " " + pending + " |= " + (lv.slice ? written_mask : "~0ULL") + ";";
             } else if (!timed_masks_ && !s->local && s->nba && !nba && !comb) {
-                const std::string pfx = cur_cls_ ? "_g_top->" : "";
                 body += " " + pfx + s->shadow + " = " + pfx + s->cpp + ";";
             }
             o += fpre;
@@ -12545,6 +12573,7 @@ protected:
             } else {
                 o += I + body + "\n";
             }
+            if (!fpost.empty()) o += fpost;
             if (!fpre.empty()) o += I + "}\n";
             return;
         }
@@ -12599,22 +12628,32 @@ protected:
             // sequence length. Dynamic containers have no fixed depth.
             const auto extent = (a->akind==1 || a->akind==2)
                 ? acc_arr(a)+".size()" : std::to_string(a->depth)+"ULL";
+            const std::string apfx = cur_cls_ ? "_g_top->" : "";
+            const bool afgd = a->akind == 0 && a->forced && !in_force_;
+            const std::string afm = apfx + "_afm_" + std::to_string(a->id) + "[" + i + "]";
+            const std::string afv = apfx + "_afv_" + std::to_string(a->id) + "[" + i + "]";
             o += I + "  if (static_cast<uint64_t>(" + i + ") < " + extent + ") {\n";
             if (a->ew > 64) {
+                const size_t anw = (a->ew + 63) / 64;
+                const std::string apply_afw = afgd
+                    ? ("for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nxt_aw.w[_wi] = (_nxt_aw.w[_wi] & ~" + afm + ".w[_wi]) | (" + afv + ".w[_wi] & " + afm + ".w[_wi]); ")
+                    : std::string();
                 if (lv.slice) {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + acc_arr(a) + "[" + i + "];\n";
                     if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + staged + ");\n";
                     else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + staged + ");\n";
-                    if (nba) o += I + "    " + std::string(cur_cls_ ? "_g_top->" : "") + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
+                    if (afgd) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
+                    if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else {
                         if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
                         else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
                     }
                 } else {
                     const std::string nt = tmp();
-                    o += I + "    const " + T + " " + nt + " = " + staged + ";\n";
-                    if (nba) o += I + "    " + std::string(cur_cls_ ? "_g_top->" : "") + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
+                    o += I + "    " + T + " " + nt + " = " + staged + ";\n";
+                    if (afgd) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
+                    if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
                     else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
                 }
@@ -12632,15 +12671,17 @@ protected:
             const std::string mt = tmp(), vt = tmp();
             o += I + "    const uint64_t " + mt + " = " + mk + "; const uint64_t " + vt + " = " + vv + ";\n";
             if (nba) {
-                o += I + "    " + std::string(cur_cls_ ? "_g_top->" : "") + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + mt + ", " + vt + "});\n";
+                o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + mt + ", " + vt + "});\n";
             } else if (track_ && comb) {
                 const std::string nt = tmp();
-                o += I + "    const " + T + " " + nt + " = static_cast<" + T + ">((static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt +
-                     ") | " + vt + ");\n";
+                std::string expr_v = "(static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt + ") | " + vt;
+                if (afgd) expr_v = "((" + expr_v + ") & ~" + afm + ") | (" + afv + " & " + afm + ")";
+                o += I + "    const " + T + " " + nt + " = static_cast<" + T + ">(" + expr_v + ");\n";
                 o += I + "    if (" + acc_arr(a) + "[" + i + "] != " + nt + ") { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
             } else {
-                o += I + "    " + acc_arr(a) + "[" + i + "] = static_cast<" + T + ">((static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt + ") | " +
-                     vt + ");\n";
+                std::string expr_v = "(static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt + ") | " + vt;
+                if (afgd) expr_v = "((" + expr_v + ") & ~" + afm + ") | (" + afv + " & " + afm + ")";
+                o += I + "    " + acc_arr(a) + "[" + i + "] = static_cast<" + T + ">(" + expr_v + ");\n";
             }
             if (lv.slice) o += I + "    }\n";
             o += I + "  }\n" + I + "}\n";
@@ -14682,7 +14723,13 @@ protected:
                     o+=I+"{ const auto _value="+val+"; const auto _key="+ix+"; "+record_siblings(b.arr,lhs)+
                         dst_ac+"[_key] = _value; }\n";
                 else if (b.arr->akind == 3) o += I + dst_ac + "[" + ix + "] = " + val + ";\n";
-                else if (b.arr->akind == 0) o += I + "{ const int64_t _i = " + ix + " - " + std::to_string(b.arr->lo) + "; if (_i >= 0 && _i < " + std::to_string(b.arr->depth) + ") " + dst_ac + "[static_cast<size_t>(_i)] = " + val + "; }\n";
+                else if (b.arr->akind == 0) {
+                    const std::string apfx = cur_cls_ ? "_g_top->" : "";
+                    const std::string fchk = (b.arr->forced && !in_force_)
+                        ? (" && !" + apfx + "_afm_" + std::to_string(b.arr->id) + "[static_cast<size_t>(_i)]")
+                        : std::string();
+                    o += I + "{ const int64_t _i = " + ix + " - " + std::to_string(b.arr->lo) + "; if (_i >= 0 && _i < " + std::to_string(b.arr->depth) + fchk + ") " + dst_ac + "[static_cast<size_t>(_i)] = " + val + "; }\n";
+                }
                 else {
                     if (b.arr->bounded_queue) unsupported(lhs,"bounded queue indexed growth");
                     o += I + (b.arr->akind==2 ? "vsim_seq_wr<true>(" : "vsim_seq_wr<false>(") +
@@ -16542,15 +16589,22 @@ protected:
                 return;
             case OT::Force:
             case OT::Release: {
-                // IEEE 1800 §10.6.2 (whole-signal targets): `force` overrides every other store until `release`;
+                // IEEE 1800 §10.6.2: `force` overrides every other store until `release`;
                 // a released net re-takes its drivers, a released variable keeps the forced value.
                 Node* l = ref1(s, "Lhs");
                 LV lv = parse_lv(l);
                 std::vector<const LV*> leaves;
                 std::function<void(const LV&)> flat = [&](const LV& x) { if (x.concat) for (const LV& p : x.parts) flat(p); else leaves.push_back(&x); };
                 flat(lv);
-                for (const LV* x : leaves)
-                    if (!x->sig || x->sig->local || ((x->sig->w > 64 || x->sig->vkind != 0) && x->slice)) { err("unsupported force/release target"); return; }
+                for (const LV* x : leaves) {
+                    const bool ok_sig = x->sig && !x->sig->local && !(x->sig->vkind != 0 && x->slice);
+                    const bool ok_arr = x->arr && x->arr->akind == 0 && !x->arr->function_local &&
+                                        !x->arr->block_array && x->arr->axes.empty() && !x->arr->elem_cls &&
+                                        !x->arr->elem_is_str && !x->arr->elem_is_event && !x->arr->elem_mixed_rec &&
+                                        x->arr->elem_vif_def.empty();
+                    const bool ok_mr = !x->mixed_lval.empty() && (x->mixed_field_w ? x->mixed_field_w : x->w) <= 64;
+                    if (!ok_sig && !ok_arr && !ok_mr) { err("unsupported force/release target"); return; }
+                }
                 any_force_ = true;
                 const std::string P = cur_cls_ ? "_g_top->" : "";
                 const bool isf = s->object_type() == OT::Force;
@@ -16580,57 +16634,207 @@ protected:
                         if (force_rhs_has_local(ref1(x, rf), depth + 1)) return true;
                     return false;
                 };
-                if (isf) {
-                    if (rhs && rhs->object_type() == OT::Constant) {
+                auto clear_slice_forces = [&](int sig_id, const std::string& mask_expr, int skip_eid) {
+                    auto sit = force_slice_ids_by_sig_.find(sig_id);
+                    if (sit == force_slice_ids_by_sig_.end()) return;
+                    for (int oeid : sit->second) {
+                        if (oeid == skip_eid) continue;
+                        const auto& ofse = force_slice_exprs_.at(oeid);
+                        const uint32_t sw = ofse.target->w;
+                        const std::string om = "((" + lit(maskv(ofse.w)) + " << (" + ofse.lo + ")) & " + lit(maskv(sw)) + ")";
+                        o += I + "if ((" + om + " & " + mask_expr + ") != 0ULL) " + P + "_sfact_" + std::to_string(oeid) + " = false;\n";
+                    }
+                };
+                if (!lv.concat && lv.sig && !lv.sig->vkind && lv.sig->w <= 64) {
+                    if (isf) {
+                        if (rhs && rhs->object_type() == OT::Constant) {
+                            if (force_links_.contains(lv.sig->id) || force_exprs_.contains(lv.sig->id)) {
+                                if (!lv.slice) o += I + P + "_force_from" + std::to_string(lv.sig->id) + " = -1;\n";
+                            }
+                            const std::string cm = lv.slice
+                                ? ("((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")")
+                                : lit(maskv(lv.sig->w));
+                            clear_slice_forces(lv.sig->id, cm, -1);
+                        } else if (!lv.slice && !cur_cls_ && !comb &&
+                                   source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
+                            force_links_[lv.sig->id][source->id] = {lv.sig, source};
+                            o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(source->id) + ";\n";
+                            clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
+                        } else if (!lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
+                            int& eid = force_stmt_ids_[s];
+                            if (!eid) eid = next_force_expr_id_++;
+                            force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
+                            o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
+                            clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
+                        } else if (lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
+                            int& eid = force_stmt_ids_[s];
+                            if (!eid) eid = next_force_expr_id_++;
+                            if (!force_slice_exprs_.contains(eid)) {
+                                force_slice_exprs_[eid] = {lv.sig, lv.lo, lv.w, rhs, cur_scope_};
+                                force_slice_ids_by_sig_[lv.sig->id].push_back(eid);
+                            }
+                            const std::string sm = "((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")";
+                            clear_slice_forces(lv.sig->id, sm, eid);
+                            o += I + P + "_sfact_" + std::to_string(eid) + " = true;\n";
+                        } else {
+                            unsupported_live_force_ = s;
+                        }
+                    } else {
+                        if (force_links_.contains(lv.sig->id) || force_exprs_.contains(lv.sig->id)) {
+                            if (!lv.slice) o += I + P + "_force_from" + std::to_string(lv.sig->id) + " = -1;\n";
+                        }
+                        const std::string rm = lv.slice
+                            ? ("((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")")
+                            : lit(maskv(lv.sig->w));
+                        clear_slice_forces(lv.sig->id, rm, -1);
+                    }
+                } else if (isf && lv.concat) {
+                    if (!(rhs && rhs->object_type() == OT::Constant)) unsupported_live_force_ = s;
+                    else {
                         for (const LV* x : leaves) {
-                            if (force_links_.contains(x->sig->id) || force_exprs_.contains(x->sig->id)) {
-                                if (x->slice) unsupported_live_force_ = s;
-                                else o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
+                            if (x->sig && (force_links_.contains(x->sig->id) || force_exprs_.contains(x->sig->id))) {
+                                if (!x->slice) o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
+                            }
+                            if (x->sig) {
+                                const std::string cm = x->slice
+                                    ? ("((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(x->sig->w)) + ")")
+                                    : lit(maskv(x->sig->w));
+                                clear_slice_forces(x->sig->id, cm, -1);
                             }
                         }
-                    } else if (!lv.concat && lv.sig && !lv.slice && !lv.sig->vkind && lv.sig->w <= 64 && !cur_cls_ && !comb &&
-                               source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
-                        force_links_[lv.sig->id][source->id] = {lv.sig, source};
-                        if (force_links_.contains(lv.sig->id))
-                            o += I + "_force_from" + std::to_string(lv.sig->id) + " = " +
-                                 std::to_string(source->id) + ";\n";
-                    } else if (!lv.concat && lv.sig && !lv.slice && !lv.sig->vkind && lv.sig->w <= 64 && !cur_cls_ && !comb &&
-                               rhs && !force_rhs_has_local(rhs, 0)) {
-                        int& eid = force_stmt_ids_[s];
-                        if (!eid) eid = next_force_expr_id_++;
-                        force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
-                        o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
-                    } else {
-                        unsupported_live_force_ = s;
                     }
-                } else {
+                } else if (!isf) {
                     for (const LV* x : leaves) {
-                        if (force_links_.contains(x->sig->id) || force_exprs_.contains(x->sig->id)) {
-                            if (x->slice) unsupported_live_force_ = s;
-                            else o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
+                        if (x->sig && (force_links_.contains(x->sig->id) || force_exprs_.contains(x->sig->id))) {
+                            if (!x->slice) o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
+                        }
+                        if (x->sig && x->sig->w <= 64 && !x->sig->vkind) {
+                            const std::string rm = x->slice
+                                ? ("((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(x->sig->w)) + ")")
+                                : lit(maskv(x->sig->w));
+                            clear_slice_forces(x->sig->id, rm, -1);
                         }
                     }
                 }
                 if (isf) {
-                    Node* r = ref1(s, "Rhs");
-                    SW rs = self(r);
+                    if (!lv.concat && lv.arr && lv.arr->elem_is_real) {
+                        Arr* fa = lv.arr;
+                        fa->forced = true;
+                        const std::string fi = tmp();
+                        const std::string rval = gen_real(rhs);
+                        o += I + "{ const int64_t " + fi + " = (" + lv.idx + ") - (" + std::to_string(fa->lo) + "LL);\n";
+                        o += I + "  if (static_cast<uint64_t>(" + fi + ") < " + std::to_string(fa->depth) + "ULL) {\n";
+                        o += I + "    const auto _rfv = static_cast<" + arr_elem_cpp_type(fa) + ">(" + real_store_expr(fa->elem_is_shortreal, rval) + ");\n";
+                        o += I + "    " + acc_arr(fa) + "[" + fi + "] = _rfv;\n";
+                        o += I + "    " + P + "_afm_" + std::to_string(fa->id) + "[" + fi + "] = 1;\n";
+                        o += I + "    " + P + "_afv_" + std::to_string(fa->id) + "[" + fi + "] = static_cast<double>(_rfv);\n";
+                        o += I + "  }\n" + I + "}\n";
+                        return;
+                    }
+                    SW rs = self(rhs);
                     const uint32_t W = std::max(rs.w, lv.w);
                     in_force_ = true;
-                    emit_store(lv, fit(gen(r, W, rs.s), W, rs.s, lv.w), false, false, o, in);
+                    emit_store(lv, fit(gen(rhs, W, rs.s), W, rs.s, lv.w), false, false, o, in);
                     in_force_ = false;
                 }
-                bool net = false;
+                bool settle_needed = false;
                 for (const LV* x : leaves) {
-                    Sig* fs = x->sig;
-                    fs->forced = true;
-                    net = net || fs->is_net;
-                    const std::string fz = P + "fz" + std::to_string(fs->id);
-                    std::string m = (fs->w > 64 || fs->vkind != 0) ? std::string("~uint64_t{0}") : lit(maskv(fs->w));
-                    if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fs->w)) + ")";
-                    o += I + fz + (isf ? " |= " + m : " &= ~" + m) + ";\n";
-                    if (isf && fs->w <= 64 && fs->vkind == 0) o += I + P + "fv" + std::to_string(fs->id) + " = (" + P + "fv" + std::to_string(fs->id) + " & ~" + m + ") | (static_cast<uint64_t>(" + P + fs->cpp + ") & " + m + ");\n";
+                    if (x->sig) {
+                        Sig* fs = x->sig;
+                        fs->forced = true;
+                        settle_needed = settle_needed || (!isf && fs->is_net);
+                        const std::string fz = P + "fz" + std::to_string(fs->id);
+                        const std::string fv = P + "fv" + std::to_string(fs->id);
+                        if (fs->w > 64 && fs->vkind == 0) {
+                            const size_t nw = (fs->w + 63) / 64;
+                            const std::string wm = tmp();
+                            o += I + "{ " + ty(fs->w) + " " + wm + "{};\n";
+                            if (!x->slice) {
+                                for (size_t wi = 0; wi < nw; ++wi) {
+                                    const uint32_t rem = fs->w > wi * 64 ? std::min<uint32_t>(64, fs->w - static_cast<uint32_t>(wi * 64)) : 0;
+                                    o += I + "  " + wm + ".w[" + std::to_string(wi) + "] = " + lit(maskv(rem)) + ";\n";
+                                }
+                            } else {
+                                const std::string lo_t = tmp();
+                                o += I + "  const int64_t " + lo_t + " = (" + x->lo + ");\n";
+                                o += I + "  for (uint32_t _fb = 0; _fb < " + std::to_string(x->w) + "u; ++_fb) { const int64_t _bp = " + lo_t + " + static_cast<int64_t>(_fb); if (_bp >= 0 && _bp < " + std::to_string(fs->w) + ") " + wm + ".w[_bp >> 6] |= (1ULL << (_bp & 63)); }\n";
+                            }
+                            for (size_t wi = 0; wi < nw; ++wi) {
+                                const std::string ws = std::to_string(wi);
+                                if (isf) {
+                                    o += I + "  " + fz + ".w[" + ws + "] |= " + wm + ".w[" + ws + "];\n";
+                                    o += I + "  " + fv + ".w[" + ws + "] = (" + fv + ".w[" + ws + "] & ~" + wm + ".w[" + ws + "]) | (" + P + fs->cpp + ".w[" + ws + "] & " + wm + ".w[" + ws + "]);\n";
+                                } else {
+                                    o += I + "  " + fz + ".w[" + ws + "] &= ~" + wm + ".w[" + ws + "];\n";
+                                }
+                            }
+                            o += I + "}\n";
+                        } else {
+                            std::string m = (fs->vkind != 0) ? std::string("~uint64_t{0}") : lit(maskv(fs->w));
+                            if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fs->w)) + ")";
+                            o += I + fz + (isf ? " |= " + m : " &= ~" + m) + ";\n";
+                            if (isf && fs->w <= 64 && fs->vkind == 0)
+                                o += I + fv + " = (" + fv + " & ~" + m + ") | (static_cast<uint64_t>(" + P + fs->cpp + ") & " + m + ");\n";
+                        }
+                    } else if (x->arr) {
+                        Arr* fa = x->arr;
+                        fa->forced = true;
+                        if (!isf) settle_needed = true;
+                        const std::string fi = tmp();
+                        o += I + "{ const int64_t " + fi + " = (" + x->idx + ") - (" + std::to_string(fa->lo) + "LL);\n";
+                        o += I + "  if (static_cast<uint64_t>(" + fi + ") < " + std::to_string(fa->depth) + "ULL) {\n";
+                        const std::string afm = P + "_afm_" + std::to_string(fa->id) + "[" + fi + "]";
+                        const std::string afv = P + "_afv_" + std::to_string(fa->id) + "[" + fi + "]";
+                        if (fa->elem_is_real) {
+                            o += I + "    " + afm + " = 0;\n";
+                        } else if (fa->ew > 64) {
+                            const size_t nw = (fa->ew + 63) / 64;
+                            const std::string wm = tmp();
+                            o += I + "    " + ty(fa->ew) + " " + wm + "{};\n";
+                            if (!x->slice) {
+                                for (size_t wi = 0; wi < nw; ++wi) {
+                                    const uint32_t rem = fa->ew > wi * 64 ? std::min<uint32_t>(64, fa->ew - static_cast<uint32_t>(wi * 64)) : 0;
+                                    o += I + "    " + wm + ".w[" + std::to_string(wi) + "] = " + lit(maskv(rem)) + ";\n";
+                                }
+                            } else {
+                                const std::string lo_t = tmp();
+                                o += I + "    const int64_t " + lo_t + " = (" + x->lo + ");\n";
+                                o += I + "    for (uint32_t _fb = 0; _fb < " + std::to_string(x->w) + "u; ++_fb) { const int64_t _bp = " + lo_t + " + static_cast<int64_t>(_fb); if (_bp >= 0 && _bp < " + std::to_string(fa->ew) + ") " + wm + ".w[_bp >> 6] |= (1ULL << (_bp & 63)); }\n";
+                            }
+                            for (size_t wi = 0; wi < nw; ++wi) {
+                                const std::string ws = std::to_string(wi);
+                                if (isf) {
+                                    o += I + "    " + afm + ".w[" + ws + "] |= " + wm + ".w[" + ws + "];\n";
+                                    o += I + "    " + afv + ".w[" + ws + "] = (" + afv + ".w[" + ws + "] & ~" + wm + ".w[" + ws + "]) | (" + acc_arr(fa) + "[" + fi + "].w[" + ws + "] & " + wm + ".w[" + ws + "]);\n";
+                                } else {
+                                    o += I + "    " + afm + ".w[" + ws + "] &= ~" + wm + ".w[" + ws + "];\n";
+                                }
+                            }
+                        } else {
+                            std::string m = lit(maskv(fa->ew));
+                            if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fa->ew)) + ")";
+                            o += I + "    " + afm + (isf ? " |= " + m : " &= ~" + m) + ";\n";
+                            if (isf) o += I + "    " + afv + " = (" + afv + " & ~" + m + ") | (static_cast<uint64_t>(" + acc_arr(fa) + "[" + fi + "]) & " + m + ");\n";
+                        }
+                        o += I + "  }\n" + I + "}\n";
+                    } else if (!x->mixed_lval.empty()) {
+                        any_mixed_force_ = true;
+                        if (!isf) settle_needed = true;
+                        const uint32_t fw = x->mixed_field_w ? x->mixed_field_w : x->w;
+                        std::string m = lit(maskv(fw));
+                        if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fw)) + ")";
+                        const std::string kt = tmp();
+                        o += I + "{ const void* " + kt + " = static_cast<const void*>(&(" + x->mixed_lval + "));\n";
+                        if (isf) {
+                            o += I + "  " + P + "_mrfz_[" + kt + "] |= " + m + ";\n";
+                            o += I + "  " + P + "_mrfv_[" + kt + "] = (" + P + "_mrfv_[" + kt + "] & ~" + m + ") | (static_cast<uint64_t>(" + x->mixed_lval + ") & " + m + ");\n";
+                        } else {
+                            o += I + "  if (auto _mit = " + P + "_mrfz_.find(" + kt + "); _mit != " + P + "_mrfz_.end()) { _mit->second &= ~" + m + "; if (!_mit->second) " + P + "_mrfz_.erase(_mit); }\n";
+                        }
+                        o += I + "}\n";
+                    }
                 }
-                if (!isf && net) o += I + P + "_force_settle();\n";
+                if (settle_needed) o += I + P + "_force_settle();\n";
                 return;
             }
             default:
@@ -19089,8 +19293,8 @@ protected:
         }
         if (unsupported_live_force_)
             unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
-        if (has_delay_ || !force_links_.empty() || !force_exprs_.empty()) {
-            if ((!force_links_.empty() || !force_exprs_.empty()) && opts_.threads != 1)
+        if (has_delay_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) {
+            if ((!force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) && opts_.threads != 1)
                 unsupported(top_node_, "live force across worker partitions");
             // Discovery and final emission both visit this block.
             force_order_.clear();
@@ -19106,9 +19310,7 @@ protected:
                         consumers[id].push_back(target);
                         ++count;
                     }
-                    for (const auto& item : items_)
-                        if (item->k != IK::Initial && item->rw.writes.contains(id))
-                            unsupported(link.second->node, "live force from non-startup driver");
+                    (void)link;
                 }
                 if (!count) ready.push(target);
             }
@@ -24437,8 +24639,24 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             else if (s->vkind == 2) o += "  std::string " + s->cpp + ";\n";
             else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
-        for (auto& s : sigs_)
-            if (s->forced) o += "  uint64_t fz" + std::to_string(s->id) + " = 0, fv" + std::to_string(s->id) + " = 0;\n";
+        for (auto& s : sigs_) {
+            if (!s->forced) continue;
+            if (s->w > 64 && s->vkind == 0) o += "  " + ty(s->w) + " fz" + std::to_string(s->id) + "{}, fv" + std::to_string(s->id) + "{};\n";
+            else o += "  uint64_t fz" + std::to_string(s->id) + " = 0, fv" + std::to_string(s->id) + " = 0;\n";
+        }
+        for (auto& a : arrs_) {
+            if (!a->forced || a->akind != 0) continue;
+            const std::string aid = std::to_string(a->id);
+            const std::string dp = std::to_string(a->depth);
+            if (a->elem_is_real)
+                o += "  std::array<uint8_t, " + dp + "> _afm_" + aid + "{}; std::array<double, " + dp + "> _afv_" + aid + "{};\n";
+            else if (a->ew > 64)
+                o += "  std::array<" + ty(a->ew) + ", " + dp + "> _afm_" + aid + "{}, _afv_" + aid + "{};\n";
+            else
+                o += "  std::array<uint64_t, " + dp + "> _afm_" + aid + "{}, _afv_" + aid + "{};\n";
+        }
+        if (any_mixed_force_)
+            o += "  std::unordered_map<const void*, uint64_t> _mrfz_, _mrfv_;\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             bool any = false;
             for (Sig* s : parts_[k].nba_sigs) any = any || !s->top_port;
@@ -24494,6 +24712,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (const auto& [target, emap] : force_exprs_) force_targets.insert(target);
             for (int target : force_targets)
                 o += "  int _force_from" + std::to_string(target) + " = -1;\n";
+            for (const auto& [eid, fse] : force_slice_exprs_) {
+                (void)fse;
+                o += "  bool _sfact_" + std::to_string(eid) + " = false;\n";
+            }
         }
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
@@ -24603,18 +24825,19 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  void eval_comb" + K + "() {\n";
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
+            std::string live_forces_code;
             if (!force_links_.empty()) {
                 for (int target : force_order_) {
                     const auto& links = force_links_.at(target);
                     const auto tid = std::to_string(target);
                     for (const auto& [id, link] : links) {
-                        o += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +
+                        live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +
                              " = " + link.second->cpp + "; " + link.first->cpp + " = static_cast<" +
                              stype(link.first->w) + ">(fv" + tid + "); }\n";
                     }
                 }
             }
-            if (!force_exprs_.empty() && k == 0) {
+            if ((!force_exprs_.empty() || !force_slice_exprs_.empty()) && k == 0) {
                 Node* saved_sc = cur_scope_;
                 Cls* saved_cls = cur_cls_;
                 RW* saved_rw = cur_rw_;
@@ -24627,16 +24850,33 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         SW rs = self(fe.rhs);
                         const uint32_t W = std::max(fe.target->w, rs.w);
                         const std::string val = fit(gen(fe.rhs, W, rs.s), W, false, fe.target->w);
-                        o += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
+                        live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
                              " = " + val + "; " + fe.target->cpp + " = static_cast<" +
                              stype(fe.target->w) + ">(fv" + tid + "); }\n";
                     }
+                }
+                for (const auto& [eid, fse] : force_slice_exprs_) {
+                    cur_scope_ = fse.rscope;
+                    const auto tid = std::to_string(fse.target->id);
+                    const auto es = std::to_string(eid);
+                    SW rs = self(fse.rhs);
+                    const uint32_t W = std::max(fse.w, rs.w);
+                    const std::string val = fit(gen(fse.rhs, W, rs.s), W, false, fse.w);
+                    const std::string sm = "((" + lit(maskv(fse.w)) + " << (" + fse.lo + ")) & " + lit(maskv(fse.target->w)) + ")";
+                    live_forces_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
+                         "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << (" + fse.lo + ")) & _fm; fv" + tid +
+                         " = (fv" + tid + " & ~_fm) | _sv; " + fse.target->cpp + " = static_cast<" +
+                         stype(fse.target->w) + ">((static_cast<uint64_t>(" + fse.target->cpp + ") & ~_fm) | _sv); }\n";
                 }
                 cur_scope_ = saved_sc;
                 cur_cls_ = saved_cls;
                 cur_rw_ = saved_rw;
             }
-            if (cyclic_) o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
+            if (!live_forces_code.empty()) o += live_forces_code;
+            if (cyclic_) {
+                o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
+                if (!live_forces_code.empty()) o += live_forces_code;
+            }
             // Keep the settle loop in the caller. Large straight-line bodies
             // can dominate native optimization time (notably LLVM GVN).
             // Each scheduled item owns its locals and ends at a complete
@@ -24777,14 +25017,31 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (st) o += "    R" + K + " = N" + K + ";\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
-            for (Sig* s : P.nba_sigs)
-                if (s->forced && s->w <= 64 && s->vkind == 0) {
-                    const std::string id = std::to_string(s->id);
+            for (Sig* s : P.nba_sigs) {
+                if (!s->forced || s->vkind != 0) continue;
+                const std::string id = std::to_string(s->id);
+                if (s->w > 64) {
+                    const size_t nw = (s->w + 63) / 64;
+                    o += "    for (size_t _wi = 0; _wi < " + std::to_string(nw) + "; ++_wi) " + s->cpp + ".w[_wi] = (" + s->cpp + ".w[_wi] & ~fz" + id + ".w[_wi]) | (fv" + id + ".w[_wi] & fz" + id + ".w[_wi]);\n";
+                } else {
                     o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + s->cpp + ") & ~fz" + id + ") | (fv" + id + " & fz" + id + "));\n";
                 }
+            }
             for (Arr* a : P.nba_arrs) {
-                if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
-                else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
+                const std::string aid = std::to_string(a->id);
+                if (a->forced && a->akind == 0) {
+                    if (a->elem_is_real) {
+                        o += "    for (const auto& w : q_" + a->cpp + ") if (!_afm_" + aid + "[w.idx]) " + a->cpp + "[w.idx] = static_cast<" + arr_elem_cpp_type(a) + ">(w.val);\n";
+                    } else if (a->ew > 64) {
+                        const size_t anw = (a->ew + 63) / 64;
+                        o += "    for (const auto& w : q_" + a->cpp + ") { auto _nv = w.val; for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nv.w[_wi] = (_nv.w[_wi] & ~_afm_" + aid + "[w.idx].w[_wi]) | (_afv_" + aid + "[w.idx].w[_wi] & _afm_" + aid + "[w.idx].w[_wi]); " + a->cpp + "[w.idx] = _nv; }\n";
+                    } else {
+                        o += "    for (const Nba& w : q_" + a->cpp + ") { const uint64_t _cv = (static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val; " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((_cv & ~_afm_" + aid + "[w.idx]) | (_afv_" + aid + "[w.idx] & _afm_" + aid + "[w.idx])); }\n";
+                    }
+                } else {
+                    if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
+                    else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
+                }
             }
             o += "  }\n";
             o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +

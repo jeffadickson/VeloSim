@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-409 | Wave 250 complete (compile-verified, tests deferred)
+
+Paired C# frontend `bdca2f5a6b27b8f9024b8f5db940601cdd566660` (`VFE-M10-INTERVAL-245`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 250 (`build452` Clang 19.1.1 Release, zero warnings; runtime tests deferred per user direction): non-startup live forces + settle-loop reapply (`t_force_forceable_rhs_ref`), `force_slice_exprs_`/`_sfact_` live slice forces (`t_force_struct_partial`), wide `>64`-bit per-word `fz`/`fv` masks (`t_force`), `Arr::forced`/`_afm_`/`_afv_` for fixed unpacked arrays (`<=64b`, `>64b`, `elem_is_real`) with IEEE §10.6.2 retention (`t_force_unpacked`, `t_force_unpacked_bitsel`), and `_mrfz_`/`_mrfv_` for `mixed_lval` fields (`t_force_unpacked_struct`). Added `W250-1..4` in `tests/native/compiler_tests.cpp`.
+
 ## QUAL-408 | Wave 249 complete (compile-verified, tests deferred)
 
 Paired C# frontend `9d016bb7ba3f705afd501a8816655665b558b8a5` (`VFE-M10-INTERVAL-244`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 249 (`build452` Clang 19.1.1 Release, zero warnings; runtime tests deferred per user direction): SVA local vars and `vfe.sva.match_item` propagation (`t_sequence_local_var`, `t_property_local_var_delay`), `sva_default_fail_code` on two-state `ImmediateAssert`/`ImmediateAssume` (`t_final_assert`), two-state `$stop` `\nAborting...` and `$error` prefix (`t_stop_bad`; `--4state` untouched), `named_block_stack_` in `format_scope()` (`t_var_nonamebegin`, `t_assert_synth_parallel`), and `$printtimescale` `ClassDefn`/`def_name` (`t_timescale_nobackwards`). Added `W249-1..5` in `tests/native/compiler_tests.cpp`.

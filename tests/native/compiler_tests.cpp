@@ -7140,6 +7140,192 @@ static void wave249_regressions() {
     }
 }
 
+static void wave250_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* parent, int64_t val, int sz = 32, bool sgn = true) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", sgn ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", (sgn ? "INT:" : "UINT:") + std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        if (target) r->set_ref("Actual_group", target);
+        return r;
+    };
+    // W250-1: wide (>64-bit) part-select force/release emits per-word fz/fv.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* wb = make_var(db, top, "wb", 96);
+        top->add_list_ref("Variables", wb);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = init;
+        auto* f = db.create(UhdmObjectType::Force);
+        f->parent = beg;
+        auto* ps = db.create(UhdmObjectType::PartSelect);
+        ps->parent = f;
+        ps->set_ref("VpiParent", make_ref(db, ps, "wb", wb));
+        ps->set_ref("Left_range", make_const(db, ps, 95, 32));
+        ps->set_ref("Right_range", make_const(db, ps, 1, 32));
+        f->set_ref("Lhs", ps);
+        f->set_ref("Rhs", make_const(db, f, 5, 95, false));
+        beg->add_list_ref("Stmts", f);
+        auto* rel = db.create(UhdmObjectType::Release);
+        rel->parent = beg;
+        auto* ps2 = db.create(UhdmObjectType::PartSelect);
+        ps2->parent = rel;
+        ps2->set_ref("VpiParent", make_ref(db, ps2, "wb", wb));
+        ps2->set_ref("Left_range", make_const(db, ps2, 95, 32));
+        ps2->set_ref("Right_range", make_const(db, ps2, 1, 32));
+        rel->set_ref("Lhs", ps2);
+        beg->add_list_ref("Stmts", rel);
+        init->set_ref("VpiStmt", beg);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "fz0{}, fv0{}") && contains(r.header_source, ".w[1]"),
+              "W250-1: wide part-select force/release emits per-word fz/fv");
+    }
+    // W250-2: live force from non-startup driver is accepted (no rejection).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* src = make_var(db, top, "src", 8);
+        auto* dst = make_var(db, top, "dst", 8);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", src);
+        top->add_list_ref("Variables", dst);
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = alw;
+        auto* op = db.create(UhdmObjectType::Operation);
+        op->parent = ec;
+        op->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        op->add_list_ref("Operands", make_ref(db, op, "clk", clk));
+        ec->set_ref("VpiCondition", op);
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = ec;
+        auto* a = db.create(UhdmObjectType::Assignment);
+        a->parent = beg;
+        a->set_bool("VpiBlocking", true);
+        a->set_ref("Lhs", make_ref(db, a, "src", src));
+        a->set_ref("Rhs", make_const(db, a, 7, 8, false));
+        beg->add_list_ref("Stmts", a);
+        auto* f = db.create(UhdmObjectType::Force);
+        f->parent = beg;
+        f->set_ref("Lhs", make_ref(db, f, "dst", dst));
+        f->set_ref("Rhs", make_ref(db, f, "src", src));
+        beg->add_list_ref("Stmts", f);
+        ec->set_ref("VpiStmt", beg);
+        alw->set_ref("VpiStmt", ec);
+        top->add_list_ref("Process", alw);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_force_from"),
+              "W250-2: live force from non-startup driver compiles cleanly");
+    }
+    // W250-3: live slice force on <=64-bit scalar emits _sfact_.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* s = make_var(db, top, "s", 4);
+        auto* b = make_var(db, top, "b", 1);
+        top->add_list_ref("Variables", s);
+        top->add_list_ref("Variables", b);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* f = db.create(UhdmObjectType::Force);
+        f->parent = init;
+        auto* bs = db.create(UhdmObjectType::BitSelect);
+        bs->parent = f;
+        bs->set_ref("VpiParent", make_ref(db, bs, "s", s));
+        bs->set_ref("VpiIndex", make_const(db, bs, 1, 32));
+        f->set_ref("Lhs", bs);
+        f->set_ref("Rhs", make_ref(db, f, "b", b));
+        init->set_ref("VpiStmt", f);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "bool _sfact_"),
+              "W250-3: live slice force emits _sfact_ flag and applies in eval_comb");
+    }
+    // W250-4: fixed unpacked array element force/release emits _afm_/_afv_.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = top;
+        arr->set_string("VpiName", "mem");
+        arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* el = db.create(UhdmObjectType::LogicVar);
+        el->parent = arr;
+        el->set_int("VpiSize", 8);
+        arr->add_list_ref("Variables", el);
+        auto* rng = db.create(UhdmObjectType::Range);
+        rng->parent = arr;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32));
+        rng->set_ref("Right_expr", make_const(db, rng, 3, 32));
+        arr->add_list_ref("Ranges", rng);
+        top->add_list_ref("Array_vars", arr);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = init;
+        auto* f = db.create(UhdmObjectType::Force);
+        f->parent = beg;
+        auto* bs = db.create(UhdmObjectType::BitSelect);
+        bs->parent = f;
+        bs->set_ref("VpiParent", make_ref(db, bs, "mem", arr));
+        bs->set_ref("VpiIndex", make_const(db, bs, 1, 32));
+        f->set_ref("Lhs", bs);
+        f->set_ref("Rhs", make_const(db, f, 0x5a, 8, false));
+        beg->add_list_ref("Stmts", f);
+        auto* rel = db.create(UhdmObjectType::Release);
+        rel->parent = beg;
+        auto* bs2 = db.create(UhdmObjectType::BitSelect);
+        bs2->parent = rel;
+        bs2->set_ref("VpiParent", make_ref(db, bs2, "mem", arr));
+        bs2->set_ref("VpiIndex", make_const(db, bs2, 1, 32));
+        rel->set_ref("Lhs", bs2);
+        beg->add_list_ref("Stmts", rel);
+        init->set_ref("VpiStmt", beg);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_afm_") && contains(r.header_source, "_afv_") &&
+                  contains(r.header_source, "_force_settle()"),
+              "W250-4: fixed unpacked array force/release emits _afm_/_afv_ and calls _force_settle");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -7175,6 +7361,7 @@ int main() {
     wave247_regressions();
     wave248_regressions();
     wave249_regressions();
+    wave250_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
