@@ -170,7 +170,7 @@ public:
             std::ranges::any_of(arrs_, [](const auto& a) { return a->nba; })))
             unsupported(top, "four-state timed startup requires single-thread blocking processes with uniform timing and no VPI or edges");
         if (!sva_items_.empty())
-            unsupported(sva_items_.front().first, "four-state concurrent assertion");
+            unsupported(sva_items_.front().node, "four-state concurrent assertion");
         gen_init4();
         if (res_.ok()) res_.header_source = assemble4(cls);
         return std::move(res_);

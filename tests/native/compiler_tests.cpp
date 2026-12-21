@@ -6028,6 +6028,304 @@ static void wave245_regressions() {
     }
 }
 
+static void wave246_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_int_const = [](UhdmDatabase& db, UhdmNode* parent, int64_t val, int sz = 32, bool sgn = true) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", sgn ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", (sgn ? "INT:" : "UINT:") + std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz, bool sgn = false) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        v->set_bool("VpiSigned", sgn);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        if (target) r->set_ref("Actual_group", target);
+        return r;
+    };
+    auto make_posedge = [&](UhdmDatabase& db, UhdmNode* parent, UhdmNode* clk) {
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = parent;
+        auto* op = db.create(UhdmObjectType::Operation);
+        op->parent = ec;
+        op->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        op->add_list_ref("Operands", make_ref(db, op, "clk", clk));
+        ec->set_ref("VpiCondition", op);
+        return ec;
+    };
+
+    // W246-1: OT::Restrict is silently accepted at module scope without emitting assertions.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* x = make_var(db, top, "x", 1);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", x);
+        auto* rst = db.create(UhdmObjectType::Restrict);
+        rst->parent = top;
+        auto* ps = db.create(UhdmObjectType::PropertySpec);
+        ps->parent = rst;
+        ps->set_ref("VpiClockingEvent", make_posedge(db, ps, clk));
+        ps->set_ref("VpiPropertyExpr", make_ref(db, ps, "x", x));
+        rst->set_ref("VpiProperty", ps);
+        top->add_list_ref("Assertions", rst);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && !contains(r.header_source, "_sva0"),
+              "W246-1: OT::Restrict is accepted without generating assertion runtime");
+    }
+
+    // W246-2: Verilator-format default SVA failure and pass-only gating (no abort when pass action exists).
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* x = make_var(db, top, "x", 1);
+        auto* cnt = make_var(db, top, "cnt", 32, true);
+        for (auto* v : {clk, x, cnt}) top->add_list_ref("Variables", v);
+
+        auto* a0 = db.create(UhdmObjectType::AssertStmt);
+        a0->parent = top;
+        a0->file = "t/t_assert_property_stop_bad.v";
+        a0->line_no = 24;
+        auto* ps0 = db.create(UhdmObjectType::PropertySpec);
+        ps0->parent = a0;
+        ps0->set_ref("VpiClockingEvent", make_posedge(db, ps0, clk));
+        ps0->set_ref("VpiPropertyExpr", make_ref(db, ps0, "x", x));
+        a0->set_ref("VpiProperty", ps0);
+        top->add_list_ref("Assertions", a0);
+
+        auto* a1 = db.create(UhdmObjectType::AssertStmt);
+        a1->parent = top;
+        auto* ps1 = db.create(UhdmObjectType::PropertySpec);
+        ps1->parent = a1;
+        ps1->set_ref("VpiClockingEvent", make_posedge(db, ps1, clk));
+        ps1->set_ref("VpiPropertyExpr", make_ref(db, ps1, "x", x));
+        a1->set_ref("VpiProperty", ps1);
+        auto* pass = db.create(UhdmObjectType::Assignment);
+        pass->parent = a1;
+        pass->set_bool("VpiBlocking", true);
+        pass->set_ref("Lhs", make_ref(db, pass, "cnt", cnt));
+        pass->set_ref("Rhs", make_int_const(db, pass, 1, 32, true));
+        a1->set_ref("Stmt", pass);
+        top->add_list_ref("Assertions", a1);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() &&
+              contains(r.header_source, "Assertion failed in t: 'assert' failed.") &&
+              contains(r.header_source, "Verilog $stop\\nAborting...") &&
+              contains(r.header_source, "if (f) { ++_sva_fail_count; }"),
+              "W246-2: default SVA fail matches Verilator format and pass-only assert does not abort");
+    }
+
+    // W246-3: Associative-array struct-member slice RMW emits map lookup without fixed `< 0ULL` check.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* sts = db.create(UhdmObjectType::StructTypespec);
+        sts->parent = top;
+        sts->set_string("VpiName", "res_t");
+        sts->set_bool("VpiPacked", true);
+        auto* m0 = db.create(UhdmObjectType::TypespecMember);
+        m0->parent = sts;
+        m0->set_string("VpiName", "fails");
+        auto* t0 = db.create(UhdmObjectType::IntTypespec);
+        t0->parent = m0;
+        t0->set_int("VpiSize", 32);
+        m0->set_ref("Typespec", t0);
+        sts->add_list_ref("Members", m0);
+        auto* m1 = db.create(UhdmObjectType::TypespecMember);
+        m1->parent = sts;
+        m1->set_string("VpiName", "passs");
+        auto* t1 = db.create(UhdmObjectType::IntTypespec);
+        t1->parent = m1;
+        t1->set_int("VpiSize", 32);
+        m1->set_ref("Typespec", t1);
+        sts->add_list_ref("Members", m1);
+
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = top;
+        arr->set_string("VpiName", "results");
+        arr->set_int("VpiArrayType", UhdmVpi::VpiAssocArray);
+        auto* kt = db.create(UhdmObjectType::IntTypespec);
+        kt->parent = arr;
+        kt->set_int("VpiSize", 32);
+        kt->set_bool("VpiSigned", true);
+        arr->set_ref("Index_typespec", kt);
+        auto* el = make_var(db, arr, "", 64, false);
+        el->set_ref("Typespec", sts);
+        arr->add_list_ref("Variables", el);
+        top->add_list_ref("Variables", arr);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init;
+        asgn->set_bool("VpiBlocking", true);
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = asgn;
+        auto* bs = db.create(UhdmObjectType::BitSelect);
+        bs->parent = hp;
+        bs->set_string("VpiName", "results");
+        bs->set_ref("Actual_group", arr);
+        bs->set_ref("VpiIndex", make_int_const(db, bs, 1, 32, true));
+        hp->add_list_ref("Path_elems", bs);
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "passs", nullptr));
+        asgn->set_ref("Lhs", hp);
+        asgn->set_ref("Rhs", make_int_const(db, asgn, 3, 32, true));
+        init->set_ref("Stmt", asgn);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && !contains(r.header_source, "< 0ULL"),
+              "W246-3: assoc-array struct-member slice RMW avoids fixed-array < 0ULL guard");
+    }
+
+    // W246-4: Procedural if-gated concurrent assertion records P.enabled guard.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* en = make_var(db, top, "en", 1);
+        auto* ok = make_var(db, top, "ok", 1);
+        for (auto* v : {clk, en, ok}) top->add_list_ref("Variables", v);
+
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
+        auto* ec = make_posedge(db, alw, clk);
+        auto* ifs = db.create(UhdmObjectType::IfStmt);
+        ifs->parent = ec;
+        ifs->set_ref("VpiCondition", make_ref(db, ifs, "en", en));
+        auto* asr = db.create(UhdmObjectType::AssertStmt);
+        asr->parent = ifs;
+        auto* ps = db.create(UhdmObjectType::PropertySpec);
+        ps->parent = asr;
+        ps->set_ref("VpiClockingEvent", make_posedge(db, ps, clk));
+        ps->set_ref("VpiPropertyExpr", make_ref(db, ps, "ok", ok));
+        asr->set_ref("VpiProperty", ps);
+        ifs->set_ref("VpiStmt", asr);
+        ec->set_ref("Stmt", ifs);
+        alw->set_ref("Stmt", ec);
+        top->add_list_ref("Process", alw);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "P.enabled = [this]() -> bool { return ((en != 0)); };"),
+              "W246-4: procedural if-gated concurrent assertion preserves P.enabled guard");
+    }
+
+    // W246-5: Nested #-#/#=#, nested PropertySpec multi-disable iff, and double VpiNotOp peel.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* a = make_var(db, top, "a", 1);
+        auto* b = make_var(db, top, "b", 1);
+        auto* d1 = make_var(db, top, "d1", 1);
+        auto* d2 = make_var(db, top, "d2", 1);
+        for (auto* v : {clk, a, b, d1, d2}) top->add_list_ref("Variables", v);
+
+        auto* asr = db.create(UhdmObjectType::AssertStmt);
+        asr->parent = top;
+        auto* outer = db.create(UhdmObjectType::PropertySpec);
+        outer->parent = asr;
+        outer->set_ref("VpiDisableCondition", make_ref(db, outer, "d1", d1));
+        auto* inner = db.create(UhdmObjectType::PropertySpec);
+        inner->parent = outer;
+        inner->set_ref("VpiClockingEvent", make_posedge(db, inner, clk));
+        inner->set_ref("VpiDisableCondition", make_ref(db, inner, "d2", d2));
+        auto* n1 = db.create(UhdmObjectType::Operation);
+        n1->parent = inner;
+        n1->set_int("VpiOpType", UhdmVpi::VpiNotOp);
+        auto* n2 = db.create(UhdmObjectType::Operation);
+        n2->parent = n1;
+        n2->set_int("VpiOpType", UhdmVpi::VpiNotOp);
+        auto* imp = db.create(UhdmObjectType::Operation);
+        imp->parent = n2;
+        imp->set_int("VpiOpType", UhdmVpi::VpiOverlapImplyOp);
+        imp->add_list_ref("Operands", make_ref(db, imp, "a", a));
+        auto* fb = db.create(UhdmObjectType::Operation);
+        fb->parent = imp;
+        fb->set_int("VpiOpType", UhdmVpi::VpiNonOverlapFollowedByOp);
+        fb->add_list_ref("Operands", make_ref(db, fb, "a", a));
+        fb->add_list_ref("Operands", make_ref(db, fb, "b", b));
+        imp->add_list_ref("Operands", fb);
+        n2->add_list_ref("Operands", imp);
+        n1->add_list_ref("Operands", n2);
+        inner->set_ref("VpiPropertyExpr", n1);
+        outer->set_ref("VpiPropertyExpr", inner);
+        asr->set_ref("VpiProperty", outer);
+        top->add_list_ref("Assertions", asr);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "d1 != 0") && contains(r.header_source, "d2 != 0") &&
+              contains(r.header_source, "P.neg = false;"),
+              "W246-5: nested PropertySpec merges disable iff, peels double not, and lowers nested #=#");
+    }
+
+    // W246-6 & W246-7: Named-event @e clocking emits _sva_tick_ev() via VEvent::gen() and end-of-eval flush.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* ev = db.create(UhdmObjectType::NamedEvent);
+        ev->parent = top;
+        ev->set_string("VpiName", "ev");
+        auto* ok = make_var(db, top, "ok", 1);
+        top->add_list_ref("Variables", ev);
+        top->add_list_ref("Variables", ok);
+
+        auto* asr = db.create(UhdmObjectType::AssertStmt);
+        asr->parent = top;
+        auto* ps = db.create(UhdmObjectType::PropertySpec);
+        ps->parent = asr;
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = ps;
+        ec->set_ref("VpiCondition", make_ref(db, ec, "ev", ev));
+        ps->set_ref("VpiClockingEvent", ec);
+        ps->set_ref("VpiPropertyExpr", make_ref(db, ps, "ok", ok));
+        asr->set_ref("VpiProperty", ps);
+        top->add_list_ref("Assertions", asr);
+
+        auto opts = mk_opts();
+        opts.allow_delays = true;
+        opts.require_executable_timing = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() &&
+              contains(r.header_source, "void _sva_tick_ev()") &&
+              contains(r.header_source, ").gen()") &&
+              contains(r.header_source, "if (_finished && !_aborted) { try { _sva_tick_ev();"),
+              "W246-6/7: named-event @e emits _sva_tick_ev() and end-of-eval flush before _coro_clear");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -6059,6 +6357,7 @@ int main() {
     wave243_regressions();
     wave244_regressions();
     wave245_regressions();
+    wave246_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

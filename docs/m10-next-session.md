@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-405 | Wave 246 complete (compile-verified, tests deferred)
+
+Paired C# frontend `894aecc9fafb20daedafce911f8d460a15d51a6f` (`VFE-M10-INTERVAL-241`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 246 (`build452` Clang 19.1.1 Release `[5/5]`, zero warnings; runtime tests deferred per user direction): `OT::Restrict` ignored, Verilator-format default SVA fail gated on `fail_code.empty() && pass_code.empty()`, `akind == 3` assoc-array slice RMW (`LV::idx_node`), procedural `if`/`else`/`case`-gated concurrent SVA (`proc_sva_items_`), nested `#-#`/`#=#` + nested `PropertySpec` multi-`disable iff` + `while` `VpiNotOp` peel, named-event `@e` SVA clocking (`_sva_tick_ev()` via `VEvent::gen()`), and post-`ModelExit` `_finished && !_aborted` SVA flush. Added `W246-1..7` in `tests/native/compiler_tests.cpp`.
+
 ## QUAL-404 | Wave 245 complete (compile-verified, tests deferred)
 
 Paired C# frontend `0f527d5a1fbaa69f53add7ce7a6ed35ef53abf26` (`VFE-M10-INTERVAL-240`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 245 (`build452` Clang 19.1.1 Release `[6/6]`, zero warnings; runtime tests deferred per user direction): `VpiSigned` packed part-selects (`t_array_packed_sign`), real/shortreal cast guards (`t_math_real`), expanded `eval_const_4state` X/Z folding, coroutine `always` `KILLED` guards + deferred settle after `eval_p0()`, and persistent `_sf_*` static non-recursive task formals (excluding `VpiRef`) initialized before `detect_coro_mode()`. Added `W245-1..5` in `tests/native/compiler_tests.cpp`.
