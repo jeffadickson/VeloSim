@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-404 | Wave 245 complete (compile-verified, tests deferred)
+
+Paired C# frontend `0f527d5a1fbaa69f53add7ce7a6ed35ef53abf26` (`VFE-M10-INTERVAL-240`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 245 (`build452` Clang 19.1.1 Release `[6/6]`, zero warnings; runtime tests deferred per user direction): `VpiSigned` packed part-selects (`t_array_packed_sign`), real/shortreal cast guards (`t_math_real`), expanded `eval_const_4state` X/Z folding, coroutine `always` `KILLED` guards + deferred settle after `eval_p0()`, and persistent `_sf_*` static non-recursive task formals (excluding `VpiRef`) initialized before `detect_coro_mode()`. Added `W245-1..5` in `tests/native/compiler_tests.cpp`.
+
 ## QUAL-397 | Clean Inventory X archived (`cs2238x514`, `1,450/2,238` `driver_ok`, `+66` net vs W)
 
 Paired C# frontend `e6ba71f30a2dcb32b8bd5296cb6910cdf7d743e2` (`VFE-M10-INTERVAL-234`, `pin514`, issue #58 comment `7859193430`) with `VeloSim` `ffa354a9cc8425e94894fb299902e64931c41115` (`build452` Clang 19.1.1 Release). Clean 16-shard Inventory X (`cs2238x514`, `3,690 s`, `reconcile.exit=0`, `compare.exit=0`, `identicalIdsAndHashes=2238`, `0` forced/timeouts/signals) reached:
