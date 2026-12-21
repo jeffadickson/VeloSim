@@ -1954,7 +1954,17 @@ struct Seq {
         for (auto index : alternatives) threads.push_back(Thread{index});
     }
 };
-struct Group { std::vector<Thread> th; };
+struct Group {
+    std::vector<Thread> th;
+    std::vector<Thread> th2;
+    bool m1 = false;
+    bool m2 = false;
+};
+struct Abort {
+    bool accept = false;
+    bool sync = false;
+    std::function<bool()> cond;
+};
 struct Prop {
     int kind = 0;  // 0 assert, 1 assume, 2 cover
     std::string name;
@@ -1962,10 +1972,12 @@ struct Prop {
     std::function<bool()> disable;
     std::function<bool()> accept_cond;
     std::function<bool()> reject_cond;
+    std::vector<Abort> aborts;
     std::function<bool()> enabled;
     bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
+    bool ante_isolate = false, has_and_rhs = false;
     uint64_t last_kill_seq = 0;
-    Seq ante, cons;
+    Seq ante, cons, cons2;
     std::vector<Thread> ante_th;
     std::vector<Group> ante_groups;
     std::vector<Group> groups, pending;
@@ -2063,7 +2075,12 @@ struct Prop {
         th.swap(out);
         return matches;
     }
-    Group fresh_group() const { Group g; cons.begin(g.th); return g; }
+    Group fresh_group() const {
+        Group g;
+        cons.begin(g.th);
+        if (has_and_rhs) cons2.begin(g.th2);
+        return g;
+    }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
         if (disable && disable()) { kill(); return false; }
@@ -2072,13 +2089,13 @@ struct Prop {
         const bool start_new = !enabled || enabled();
         bool failed = false;
         if (has_ante) {
-            if (followed_by) {
+            if (followed_by || ante_isolate) {
                 if (start_new) { Group ag; ante.begin(ag.th); ante_groups.push_back(std::move(ag)); }
                 std::vector<Group> keep_ag;
                 for (auto& ag : ante_groups) {
                     const int m = advance(ante, ag.th);
                     for (int i = 0; i < m; ++i) (nonoverlap ? pending : groups).push_back(fresh_group());
-                    if (m == 0 && ag.th.empty()) {
+                    if (followed_by && m == 0 && ag.th.empty()) {
                         if (neg) ++passes; else { ++fails; failed = true; }
                     } else if (!ag.th.empty()) {
                         keep_ag.push_back(std::move(ag));
@@ -2095,24 +2112,53 @@ struct Prop {
         } else if (start_new) {
             groups.push_back(fresh_group());
         }
-        const bool ab_acc = accept_cond && accept_cond();
-        const bool ab_rej = !ab_acc && reject_cond && reject_cond();
-        if (ab_acc && (!groups.empty() || !pending.empty() || !ante_groups.empty())) {
-            if (neg) { ++fails; failed = true; } else ++passes;
-            kill();
-            return failed;
-        }
-        if (ab_rej && (!groups.empty() || !pending.empty() || !ante_groups.empty())) {
-            if (neg) ++passes; else { ++fails; failed = true; }
-            kill();
-            return failed;
+        const size_t n_act = groups.size() + pending.size() + ante_groups.size();
+        if (n_act > 0) {
+            if (!aborts.empty()) {
+                for (const auto& ab : aborts) {
+                    if (ab.cond && ab.cond()) {
+                        if (ab.accept) {
+                            if (neg) { fails += n_act; failed = true; } else passes += n_act;
+                        } else {
+                            if (neg) passes += n_act; else { fails += n_act; failed = true; }
+                        }
+                        kill();
+                        return failed;
+                    }
+                }
+            } else {
+                const bool ab_acc = accept_cond && accept_cond();
+                const bool ab_rej = !ab_acc && reject_cond && reject_cond();
+                if (ab_acc) {
+                    if (neg) { fails += n_act; failed = true; } else passes += n_act;
+                    kill();
+                    return failed;
+                }
+                if (ab_rej) {
+                    if (neg) passes += n_act; else { fails += n_act; failed = true; }
+                    kill();
+                    return failed;
+                }
+            }
         }
         std::vector<Group> keep;
         for (auto& g : groups) {
-            const int m = advance(cons, g.th);
-            if (m > 0) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
-            if (g.th.empty()) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
-            keep.push_back(std::move(g));
+            if (has_and_rhs) {
+                if (!g.m1 && !g.th.empty()) {
+                    if (advance(cons, g.th) > 0) g.m1 = true;
+                }
+                if (!g.m2 && !g.th2.empty()) {
+                    if (advance(cons2, g.th2) > 0) g.m2 = true;
+                }
+                if (g.m1 && g.m2) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
+                if ((!g.m1 && g.th.empty()) || (!g.m2 && g.th2.empty())) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
+                keep.push_back(std::move(g));
+            } else {
+                const int m = advance(cons, g.th);
+                if (m > 0) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
+                if (g.th.empty()) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
+                keep.push_back(std::move(g));
+            }
         }
         groups.swap(keep);
         return failed;

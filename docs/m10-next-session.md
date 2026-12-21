@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-407 | Wave 248 complete (compile-verified, tests deferred)
+
+Paired C# frontend `8ffbaa811261f8c575f1da639650938a75afbfce` (`VFE-M10-INTERVAL-243`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 248 (`build452` Clang 19.1.1 Release `[7/7]`, zero warnings; runtime tests deferred per user direction): ordered `sva::Abort` (`P.aborts`) with `n_act` multiplicity (`t_property_accept_reject_on`), `ante_isolate` for `[=N]`/`[->N]` (`t_assert_nonconsec_rep`), unbounded `VpiLogAndOp` `has_and_rhs`/`cons2` & `VpiLogOrOp` splitting (`t_sequence_bool_ops`), `$future_gclk` with previous-tick `RefObj` shifting and `_svf_valid` tick-0 gating (`t_assert_future`). Left `gen_until` unchanged (exact IEEE 1800-2023 `8`/`24` vs Verilator's collapsed `7`/`22` on `t_property_until_implication`). Added `W248-1..5` in `tests/native/compiler_tests.cpp`.
+
 ## QUAL-406 | Wave 247 complete (compile-verified, tests deferred)
 
 Paired C# frontend `3aee70fb48abf365fa4b63eebc88d078f35ae834` (`VFE-M10-INTERVAL-242`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 247 (`build452` Clang 19.1.1 Release `[6/6]`, zero warnings; runtime tests deferred per user direction): `alias_sig`/`resolve_whole_net` merging two-state `VpiInout` and tristate/wired `VpiOutput` net ports (`t_tri_pull01`), `pullup`/`pulldown` absorption + `pure_z_sigs_`/`tri_driven_sigs_` + `sv_tri_resolve_u64` merge + pure-`'z` `IK::Bind`/init pull polarity (`t_tri_unconn`), `initial` NBA before first edge wait (`t_initial_dlyass2`), class `EnumVar` `enum_vals` (`t_fork_join_none_class_cap`), and confirmed `MethodFuncCall` `mixed_record` member access (`t_struct_unpacked`). Added `W247-1..6` in `tests/native/compiler_tests.cpp`.
