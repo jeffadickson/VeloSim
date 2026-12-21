@@ -3685,8 +3685,21 @@ protected:
                 it->change_event = cond;
                 it->change_body = it->body;
             } else {
-                err("mixed edge/level sensitivity list is not supported");
-                return;
+                it->k = IK::Seq;
+                it->edges = std::move(edges);
+                it->body = ref1(st, "Stmt");
+                auto collect_level = [&](auto&& self_c, Node* n) -> void {
+                    if (!n) return;
+                    if (n->object_type() == OT::Operation) {
+                        int64_t t = n->get_field_int("VpiOpType");
+                        auto ops = lst(n, "Operands");
+                        if (t == V::VpiPosedgeOp || t == V::VpiNegedgeOp) return;
+                        if (t == V::VpiIffOp && !ops.empty()) { self_c(self_c, ops[0]); return; }
+                        if (t == V::VpiEventOrOp) { for (Node* o : ops) self_c(self_c, o); return; }
+                    }
+                    it->chg_nodes.push_back(n);
+                };
+                collect_level(collect_level, cond);
             }
         } else {
             it->k = IK::Comb;
@@ -18491,10 +18504,15 @@ protected:
         Node* declaration = found == net_controls_.end() ? nullptr : found->second;
         if (!driver && !declaration) return false;
         if (declaration) consumed_net_controls_.insert(actual);
+        if (!opts_.allow_delays && !opts_.require_executable_timing) return false;
         Node* net = initialized_nets_.contains(actual) && !ca->get_field_bool("VpiNetDeclAssign")
             ? nullptr : declaration;
         Node* loc = driver ? driver : declaration;
         Sig* dest = nullptr;
+        Arr* arr_dest = nullptr;
+        std::string dest_cpp, dest_type;
+        uint32_t dest_w = 0;
+        int dest_id = -1;
         uint32_t bit_lo = 0, bit_w = 0;
         auto sxt = [](uint64_t v, uint32_t w) -> int64_t {
             return (w == 0u || w >= 64u) ? static_cast<int64_t>(v)
@@ -18503,9 +18521,10 @@ protected:
         if (it.lhs && it.lhs->object_type() == OT::RefObj) {
             dest = resolve_ref(it.lhs).sig;
         } else if (it.lhs && it.lhs->object_type() == OT::BitSelect) {
-            Sig* s = base_of(it.lhs).sig;
+            Ref b = base_of(it.lhs);
             ConstVal idx = parse_const(ref1(it.lhs, "VpiIndex"));
-            if (s && idx.ok && !idx.fill) {
+            if (b.sig && idx.ok && !idx.fill) {
+                Sig* s = b.sig;
                 const int64_t ci = idx.sgn ? sxt(idx.v(), idx.w) : static_cast<int64_t>(idx.v());
                 const int64_t s_lo = s->has_range ? s->right_range : 0;
                 const int64_t s_hi = s->has_range ? s->left_range : (static_cast<int64_t>(s->w) - 1);
@@ -18514,6 +18533,19 @@ protected:
                     dest = s;
                     bit_lo = static_cast<uint32_t>(off);
                     bit_w = 1;
+                }
+            } else if (b.arr && idx.ok && !idx.fill &&
+                       b.arr->akind == 0 && b.arr->ew <= 64 &&
+                       !b.arr->elem_is_str && !b.arr->elem_is_real && !b.arr->elem_cls &&
+                       !b.arr->nba && !b.arr->forced) {
+                const int64_t ci = idx.sgn ? sxt(idx.v(), idx.w) : static_cast<int64_t>(idx.v());
+                const int64_t off = ci - b.arr->lo;
+                if (off >= 0 && off < static_cast<int64_t>(b.arr->depth)) {
+                    arr_dest = b.arr;
+                    dest_cpp = acc_arr(b.arr) + "[" + std::to_string(off) + "]";
+                    dest_type = stype(b.arr->ew);
+                    dest_w = b.arr->ew;
+                    dest_id = b.arr->id;
                 }
             }
         } else if (it.lhs && it.lhs->object_type() == OT::PartSelect) {
@@ -18535,18 +18567,38 @@ protected:
                 }
             }
         }
-        if (!dest || dest->w > 64 || dest->vkind || dest->nba || dest->forced ||
+        if (dest) {
+            if (dest->w > 64 || dest->vkind || dest->nba || dest->forced) dest = nullptr;
+            else {
+                dest_cpp = dest->cpp;
+                dest_type = ty(dest->w);
+                dest_w = dest->w;
+                dest_id = dest->id;
+            }
+        }
+        if ((!dest && !arr_dest) ||
             opts_.four_state || opts_.threads != 1 || !compat() || !opts_.allow_delays ||
             !opts_.uniform_timescale || mixed_clock_scope_ || is_real_expr(it.rhs)) {
             unsupported(loc, "inertial delay requires direct integral two-state uniform single-thread timing");
             return true;
         }
-        const uint32_t eff_w = bit_w ? bit_w : dest->w;
+        const uint32_t eff_w = bit_w ? bit_w : dest_w;
         SW rs = self(it.rhs);
         auto w = std::max(eff_w, rs.w);
         auto value = gen(it.rhs, w, rs.s);
         if (w > eff_w) value = fit(value, w, false, eff_w);
-        it.rw.writes.insert(dest->id);
+        it.rw.writes.insert(dest_id);
+        auto emit_imm = [&](const std::string& vexpr) {
+            if (bit_w > 0) {
+                const uint64_t submask = bit_w >= 64 ? ~0ULL : ((1ULL << bit_w) - 1ULL);
+                const uint64_t shift_mask = submask << bit_lo;
+                it.code += "    " + dest_cpp + " = static_cast<" + dest_type + ">((static_cast<uint64_t>(" +
+                           dest_cpp + ") & ~" + lit(shift_mask) + ") | ((" + vexpr + " & " +
+                           lit(submask) + ") << " + std::to_string(bit_lo) + "));\n";
+            } else {
+                it.code += "    " + dest_cpp + " = static_cast<" + dest_type + ">(" + vexpr + ");\n";
+            }
+        };
         // A separate undelayed driver of an initialized net writes
         // only on input change. Replaying it at every settle would erase
         // a delayed declaration update on an unrelated calendar tick.
@@ -18556,31 +18608,85 @@ protected:
             if (bit_w > 0) {
                 const uint64_t submask = bit_w >= 64 ? ~0ULL : ((1ULL << bit_w) - 1ULL);
                 const uint64_t shift_mask = submask << bit_lo;
-                it.code += "    if (" + id + ".changed(" + value + ")) " + dest->cpp +
-                           " = static_cast<" + ty(dest->w) + ">((static_cast<uint64_t>(" +
-                           dest->cpp + ") & ~" + lit(shift_mask) + ") | ((" + id + ".value & " +
+                it.code += "    if (" + id + ".changed(" + value + ")) " + dest_cpp +
+                           " = static_cast<" + dest_type + ">((static_cast<uint64_t>(" +
+                           dest_cpp + ") & ~" + lit(shift_mask) + ") | ((" + id + ".value & " +
                            lit(submask) + ") << " + std::to_string(bit_lo) + "));\n";
             } else {
-                it.code += "    if (" + id + ".changed(" + value + ")) " + dest->cpp +
-                           " = " + id + ".value;\n";
+                it.code += "    if (" + id + ".changed(" + value + ")) " + dest_cpp +
+                           " = static_cast<" + dest_type + ">(" + id + ".value);\n";
             }
         }
         for (Node* control : {driver, net}) {
             if (!control) continue;
-            uint64_t ticks = 0;
-            if (!edge_ticks(control, ticks)) {
-                unsupported(control, "inertial delay requires a positive constant precision interval");
-                return true;
+            bool is_rf = false;
+            uint64_t d_rise = 0, d_fall = 0;
+            const bool is_last = !(control == driver && net);
+            if (parse_delay_pair(control, is_rf, d_rise, d_fall)) {
+                auto id = "_inertial" + std::to_string(inertial_.size());
+                if (!is_last) inertial_.push_back({id, "", "", 0, 0});
+                else inertial_.push_back({id, dest_cpp, dest_type, bit_lo, bit_w});
+                if (is_rf) {
+                    it.code += "    if (!" + id + ".schedule_rf(" + value + ", _ctx->time(), " +
+                               std::to_string(d_rise) + "ULL, " + std::to_string(d_fall) +
+                               "ULL)) { _osc_error(); return; }\n";
+                    if (is_last && (d_rise == 0 || d_fall == 0)) {
+                        it.code += "    if (" + id + ".due == ~0ULL && ((" + value + " == 0ULL) ? " +
+                                   std::to_string(d_fall) + "ULL : " + std::to_string(d_rise) + "ULL) == 0ULL) { ";
+                        emit_imm(value);
+                        it.code += "    }\n";
+                    }
+                } else {
+                    it.code += "    if (!" + id + ".schedule(" + value + ", _ctx->time(), " +
+                               std::to_string(d_rise) + "ULL)) { _osc_error(); return; }\n";
+                }
+                value = id + ".value";
+                continue;
             }
-            auto id = "_inertial" + std::to_string(inertial_.size());
-            // Store the intermediate value privately until the last stage.
-            if (control == driver && net)
-                inertial_.push_back({id, "", "", 0, 0});
-            else
-                inertial_.push_back({id, dest->cpp, ty(dest->w), bit_lo, bit_w});
-            it.code += "    if (!" + id + ".schedule(" + value + ", _ctx->time(), " +
-                       std::to_string(ticks) + "ULL)) { _osc_error(); return; }\n";
-            value = id + ".value";
+            Node* de = ref1(control, "Delay");
+            if (de && de->object_type() == OT::Operation && de->get_field_int("VpiOpType") == V::VpiListOp) {
+                auto ops = lst(de, "Operands");
+                if (ops.size() >= 2 && ops[0] && ops[1]) {
+                    const std::string dr = dyn_delay_expr_ticks(ops[0], it.lscope);
+                    const std::string df = dyn_delay_expr_ticks(ops[1], it.lscope);
+                    auto id = "_inertial" + std::to_string(inertial_.size());
+                    if (!is_last) inertial_.push_back({id, "", "", 0, 0});
+                    else inertial_.push_back({id, dest_cpp, dest_type, bit_lo, bit_w});
+                    const std::string vt = tmp(), dt = tmp();
+                    it.code += "    { const uint64_t " + vt + " = static_cast<uint64_t>(" + value + ");\n";
+                    it.code += "      const uint64_t " + dt + " = (" + vt + " == 0ULL) ? (" + df + ") : (" + dr + ");\n";
+                    it.code += "      if (!" + id + ".schedule(" + vt + ", _ctx->time(), " + dt + ")) { _osc_error(); return; }\n";
+                    if (is_last) {
+                        it.code += "      if (" + dt + " == 0ULL) {\n";
+                        emit_imm(vt);
+                        it.code += "      }\n";
+                    }
+                    it.code += "    }\n";
+                    value = id + ".value";
+                    continue;
+                }
+            } else if (de) {
+                const std::string dt_expr = dyn_delay_expr_ticks(de, it.lscope);
+                if (!dt_expr.empty()) {
+                    auto id = "_inertial" + std::to_string(inertial_.size());
+                    if (!is_last) inertial_.push_back({id, "", "", 0, 0});
+                    else inertial_.push_back({id, dest_cpp, dest_type, bit_lo, bit_w});
+                    const std::string vt = tmp(), dt = tmp();
+                    it.code += "    { const uint64_t " + vt + " = static_cast<uint64_t>(" + value + ");\n";
+                    it.code += "      const uint64_t " + dt + " = " + dt_expr + ";\n";
+                    it.code += "      if (!" + id + ".schedule(" + vt + ", _ctx->time(), " + dt + ")) { _osc_error(); return; }\n";
+                    if (is_last) {
+                        it.code += "      if (" + dt + " == 0ULL) {\n";
+                        emit_imm(vt);
+                        it.code += "      }\n";
+                    }
+                    it.code += "    }\n";
+                    value = id + ".value";
+                    continue;
+                }
+            }
+            unsupported(control, "inertial delay requires a positive constant precision interval");
+            return true;
         }
         return true;
     }
@@ -18608,6 +18714,46 @@ protected:
             LV lv = parse_lv(lhs);
             if (lv.concat || (!lv.sig && !lv.arr)) {
                 unsupported(lhs, "unsupported primitive output target");
+                return;
+            }
+            Node* gdelay = ref1(pr, "Delay");
+            Node* actual = lhs->object_type() == OT::RefObj ? ref1(lhs, "Actual_group") : nullptr;
+            auto nfit = actual ? net_controls_.find(actual) : net_controls_.end();
+            Node* ndelay = nfit == net_controls_.end() ? nullptr : nfit->second;
+            if (ndelay) consumed_net_controls_.insert(actual);
+            if ((gdelay || ndelay) && lv.sig && lv.sig->w <= 64 && !lv.sig->vkind && !lv.slice &&
+                !opts_.four_state && opts_.threads == 1 && compat() && opts_.allow_delays &&
+                opts_.uniform_timescale && !mixed_clock_scope_) {
+                std::string cur_val = val_expr;
+                it.rw.writes.insert(lv.sig->id);
+                for (Node* control : {gdelay, ndelay}) {
+                    if (!control) continue;
+                    bool is_rf = false;
+                    uint64_t d_rise = 0, d_fall = 0;
+                    const bool is_last = !(control == gdelay && ndelay);
+                    if (parse_delay_pair(control, is_rf, d_rise, d_fall)) {
+                        auto id = "_inertial" + std::to_string(inertial_.size());
+                        if (!is_last) inertial_.push_back({id, "", "", 0, 0});
+                        else inertial_.push_back({id, lv.sig->cpp, ty(lv.sig->w), 0, 0});
+                        if (is_rf) {
+                            it.code += "    if (!" + id + ".schedule_rf(" + cur_val + ", _ctx->time(), " +
+                                       std::to_string(d_rise) + "ULL, " + std::to_string(d_fall) +
+                                       "ULL)) { _osc_error(); return; }\n";
+                            if (is_last && (d_rise == 0 || d_fall == 0)) {
+                                it.code += "    if (" + id + ".due == ~0ULL && ((" + cur_val + " == 0ULL) ? " +
+                                           std::to_string(d_fall) + "ULL : " + std::to_string(d_rise) + "ULL) == 0ULL) " +
+                                           lv.sig->cpp + " = static_cast<" + ty(lv.sig->w) + ">(" + cur_val + ");\n";
+                            }
+                        } else {
+                            it.code += "    if (!" + id + ".schedule(" + cur_val + ", _ctx->time(), " +
+                                       std::to_string(d_rise) + "ULL)) { _osc_error(); return; }\n";
+                        }
+                        cur_val = id + ".value";
+                    } else {
+                        emit_store(lv, cur_val, false, true, it.code, 2);
+                        return;
+                    }
+                }
                 return;
             }
             emit_store(lv, val_expr, false, true, it.code, 2);
@@ -19462,14 +19608,16 @@ protected:
     // Place the decimal point directly in precision ticks. Retain the first
     // discarded digit for half-up rounding, even when the explicit unit is
     // smaller than one tick. UINT64_MAX is reserved by the host calendar.
-    bool literal_ticks(Node* delay, uint64_t& ticks) const {
-        const auto text = delay->get_field_string("VpiDelay");
-        std::string_view value(text);
-        if (!value.starts_with('#')) return false;
-        value.remove_prefix(1);
+    bool literal_ticks_text(std::string_view value, uint64_t& ticks) const {
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.remove_suffix(1);
+        if (value.starts_with('#')) value.remove_prefix(1);
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
         if (value == "1step") { ticks = 1; return true; }
         if (value.size()>=2 && value.front()=='(' && value.back()==')')
             value = value.substr(1,value.size()-2);
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.remove_suffix(1);
         int unit = top_tunit_;
         const auto suffix = value.find_first_not_of("0123456789.");
         if (suffix!=std::string_view::npos) {
@@ -19498,6 +19646,60 @@ protected:
         if (result==UINT64_MAX) return false;
         ticks = result;
         return true;
+    }
+
+    bool literal_ticks(Node* delay, uint64_t& ticks) const {
+        if (!delay) return false;
+        const auto text = delay->get_field_string("VpiDelay");
+        std::string_view value(text);
+        if (!value.starts_with('#')) return false;
+        return literal_ticks_text(value, ticks);
+    }
+
+    bool parse_delay_pair(Node* delay, bool& is_rf, uint64_t& d_rise, uint64_t& d_fall) const {
+        is_rf = false;
+        d_rise = d_fall = 0;
+        if (!delay) return false;
+        const auto text = delay->get_field_string("VpiDelay");
+        std::string_view v(text);
+        if (!v.starts_with('#')) return false;
+        v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+        if (v.size() >= 2 && v.front() == '(' && v.back() == ')') {
+            std::string_view inner = v.substr(1, v.size() - 2);
+            const size_t c1 = inner.find(',');
+            if (c1 != std::string_view::npos) {
+                std::string_view p1 = inner.substr(0, c1);
+                std::string_view rest = inner.substr(c1 + 1);
+                const size_t c2 = rest.find(',');
+                std::string_view p2 = c2 == std::string_view::npos ? rest : rest.substr(0, c2);
+                if (!literal_ticks_text(p1, d_rise) || !literal_ticks_text(p2, d_fall)) return false;
+                if (d_rise == 0 && d_fall == 0) return false;
+                is_rf = true;
+                return true;
+            }
+        }
+        if (literal_ticks(delay, d_rise) && d_rise != 0) {
+            d_fall = d_rise;
+            return true;
+        }
+        return false;
+    }
+
+    std::string dyn_delay_expr_ticks(Node* de, Node* scope) {
+        if (!de) return {};
+        Node* saved_sc = cur_scope_;
+        cur_scope_ = scope ? scope : cur_scope_;
+        const uint64_t scale = scope_ticks_per_unit();
+        cur_scope_ = saved_sc;
+        if (is_real_expr(de)) {
+            return "static_cast<uint64_t>(std::max<int64_t>(0, std::llround((" + gen_real(de) + ") * " +
+                   std::to_string(scale) + ".0)))";
+        }
+        SW sw = self(de);
+        const uint32_t w = std::max<uint32_t>(sw.w, 1);
+        return "(static_cast<uint64_t>(" + to64(gen(de, w, sw.s), w) + ") * " + std::to_string(scale) + "ULL)";
     }
 
     bool advance_startup(Node* delay, StartupSlot& slot) {
@@ -19605,6 +19807,12 @@ protected:
       return true;
     }
     bool schedule(uint64_t input, uint64_t now, uint64_t ticks) {
+      if (ticks == 0ULL) {
+        due = ~0ULL;
+        valid = true;
+        value = pending = input;
+        return true;
+      }
       if (valid && input == value) due = ~0ULL;
       else if (due == ~0ULL || input != pending) {
         if (now >= ~0ULL - ticks) return false;
@@ -19612,6 +19820,9 @@ protected:
         due = now + ticks;
       }
       return true;
+    }
+    bool schedule_rf(uint64_t input, uint64_t now, uint64_t rise_d, uint64_t fall_d) {
+      return schedule(input, now, (input == 0ULL) ? fall_d : rise_d);
     }
     uint64_t commit() {
       due = ~0ULL;
@@ -23391,6 +23602,12 @@ protected:
       return true;
     }
     bool schedule(uint64_t input, uint64_t now, uint64_t ticks) {
+      if (ticks == 0ULL) {
+        due = ~0ULL;
+        valid = true;
+        value = pending = input;
+        return true;
+      }
       if (valid && input == value) due = ~0ULL;
       else if (due == ~0ULL || input != pending) {
         if (now >= ~0ULL - ticks) return false;
@@ -23398,6 +23615,9 @@ protected:
         due = now + ticks;
       }
       return true;
+    }
+    bool schedule_rf(uint64_t input, uint64_t now, uint64_t rise_d, uint64_t fall_d) {
+      return schedule(input, now, (input == 0ULL) ? fall_d : rise_d);
     }
     uint64_t commit() {
       due = ~0ULL;

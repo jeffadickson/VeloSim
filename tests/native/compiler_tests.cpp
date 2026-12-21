@@ -7575,6 +7575,202 @@ void wave251_regressions() {
     }
 }
 
+void wave252_regressions() {
+    auto mk_opts = [](bool allow_delays = true, bool req_exec = true) {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.allow_delays = allow_delays;
+        o.require_executable_timing = req_exec;
+        o.uniform_timescale = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p;
+        c->set_int("VpiSize", bits);
+        c->set_int("VpiConstType", UhdmVpi::VpiDecConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* p, const char* nm, int bits) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = p;
+        v->set_string("VpiName", nm);
+        v->set_int("VpiSize", bits);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p;
+        r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W252-1: --no-timing lowers delayed continuous assign as undelayed (t_order.v:68).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* a = make_var(db, top, "a", 1);
+        auto* b = make_var(db, top, "b", 1);
+        top->add_list_ref("Variables", a);
+        top->add_list_ref("Variables", b);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top;
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = ca;
+        dc->set_string("VpiDelay", "#1");
+        ca->set_ref("Delay", dc);
+        ca->set_ref("Lhs", make_ref(db, ca, "b", b));
+        ca->set_ref("Rhs", make_ref(db, ca, "a", a));
+        top->add_list_ref("Cont_assigns", ca);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts(false, false));
+        CHECK(r.ok() && !contains(r.header_source, "_inertial"),
+              "W252-1: --no-timing bypasses continuous assign inertial delay");
+    }
+    // W252-2: rise/fall #(5,3) emits schedule_rf() on continuous assign and Gate primitive.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* in = make_var(db, top, "in", 1);
+        auto* oa = make_var(db, top, "oa", 1);
+        auto* og = make_var(db, top, "og", 1);
+        top->add_list_ref("Variables", in);
+        top->add_list_ref("Variables", oa);
+        top->add_list_ref("Variables", og);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top;
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = ca;
+        dc->set_string("VpiDelay", "#(5,3)");
+        ca->set_ref("Delay", dc);
+        ca->set_ref("Lhs", make_ref(db, ca, "oa", oa));
+        ca->set_ref("Rhs", make_ref(db, ca, "in", in));
+        top->add_list_ref("Cont_assigns", ca);
+        auto* gt = db.create(UhdmObjectType::Gate);
+        gt->parent = top;
+        gt->set_string("VpiDefName", "buf");
+        auto* gdc = db.create(UhdmObjectType::DelayControl);
+        gdc->parent = gt;
+        gdc->set_string("VpiDelay", "#(5,3)");
+        gt->set_ref("Delay", gdc);
+        auto* t0 = db.create(UhdmObjectType::PrimTerm);
+        t0->parent = gt; t0->set_int("VpiTermIndex", 0); t0->set_ref("Expr", make_ref(db, t0, "og", og));
+        auto* t1 = db.create(UhdmObjectType::PrimTerm);
+        t1->parent = gt; t1->set_int("VpiTermIndex", 1); t1->set_ref("Expr", make_ref(db, t1, "in", in));
+        gt->add_list_ref("Prim_terms", t0);
+        gt->add_list_ref("Prim_terms", t1);
+        top->add_list_ref("Primitives", gt);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "schedule_rf("),
+              "W252-2: rise/fall #(5,3) emits schedule_rf() on ContAssign and Gate");
+    }
+    // W252-3: dynamic delay expression on continuous assign lowers to runtime ticks.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* in = make_var(db, top, "in", 1);
+        auto* out = make_var(db, top, "out", 1);
+        auto* d = make_var(db, top, "d", 32);
+        top->add_list_ref("Variables", in);
+        top->add_list_ref("Variables", out);
+        top->add_list_ref("Variables", d);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top;
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = ca;
+        dc->set_string("VpiDelay", "#d");
+        dc->set_ref("Delay", make_ref(db, dc, "d", d));
+        ca->set_ref("Delay", dc);
+        ca->set_ref("Lhs", make_ref(db, ca, "out", out));
+        ca->set_ref("Rhs", make_ref(db, ca, "in", in));
+        top->add_list_ref("Cont_assigns", ca);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_inertial0.schedule("),
+              "W252-3: dynamic delay expression on continuous assign compiles with runtime ticks");
+    }
+    // W252-4: constant BitSelect on fixed unpacked Arr* accepts inertial delay.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = top;
+        arr->set_string("VpiName", "val");
+        arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* el = db.create(UhdmObjectType::LogicVar);
+        el->parent = arr;
+        el->set_int("VpiSize", 4);
+        arr->add_list_ref("Variables", el);
+        auto* rng = db.create(UhdmObjectType::Range);
+        rng->parent = arr;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32));
+        rng->set_ref("Right_expr", make_const(db, rng, 2, 32));
+        arr->add_list_ref("Ranges", rng);
+        top->add_list_ref("Array_vars", arr);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top;
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = ca;
+        dc->set_string("VpiDelay", "#4");
+        ca->set_ref("Delay", dc);
+        auto* lbs = db.create(UhdmObjectType::BitSelect);
+        lbs->parent = ca; lbs->set_ref("VpiParent", make_ref(db, lbs, "val", arr)); lbs->set_ref("VpiIndex", make_const(db, lbs, 1, 32));
+        auto* rbs = db.create(UhdmObjectType::BitSelect);
+        rbs->parent = ca; rbs->set_ref("VpiParent", make_ref(db, rbs, "val", arr)); rbs->set_ref("VpiIndex", make_const(db, rbs, 0, 32));
+        ca->set_ref("Lhs", lbs);
+        ca->set_ref("Rhs", rbs);
+        top->add_list_ref("Cont_assigns", ca);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_inertial0.schedule("),
+              "W252-4: constant BitSelect on fixed unpacked Arr* lowers inertial delay");
+    }
+    // W252-5: mixed edge/level sensitivity (posedge clk or data) lowers cleanly into IK::Seq.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* data = make_var(db, top, "data", 4);
+        auto* q = make_var(db, top, "q", 4);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", data);
+        top->add_list_ref("Variables", q);
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = alw;
+        auto* pe = db.create(UhdmObjectType::Operation);
+        pe->parent = ec; pe->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        pe->add_list_ref("Operands", make_ref(db, pe, "clk", clk));
+        auto* eo = db.create(UhdmObjectType::Operation);
+        eo->parent = ec; eo->set_int("VpiOpType", UhdmVpi::VpiEventOrOp);
+        eo->add_list_ref("Operands", pe);
+        eo->add_list_ref("Operands", make_ref(db, eo, "data", data));
+        ec->set_ref("VpiCondition", eo);
+        auto* a = db.create(UhdmObjectType::Assignment);
+        a->parent = ec; a->set_bool("VpiBlocking", false);
+        a->set_ref("Lhs", make_ref(db, a, "q", q));
+        a->set_ref("Rhs", make_ref(db, a, "data", data));
+        ec->set_ref("VpiStmt", a);
+        alw->set_ref("VpiStmt", ec);
+        top->add_list_ref("Process", alw);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "prev_e0_0") && contains(r.header_source, "prev_c0_0"),
+              "W252-5: mixed edge/level sensitivity emits both edge and change triggers");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -7612,6 +7808,7 @@ int main() {
     wave249_regressions();
     wave250_regressions();
     wave251_regressions();
+    wave252_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

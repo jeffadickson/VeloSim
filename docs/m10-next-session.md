@@ -3034,3 +3034,7 @@ Next candidates (Wave 245+, once tests are authorized or continuing compile-veri
 ## Wave 251 Pushed (VSIM-M10-QUAL-410 / VFE-M10-INTERVAL-246) — Next Steps
 
 Wave 251 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `ca3f7d81d28cae4bebf47f40f0dacde14205b163`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` `[5/5]`, zero warnings). Next: Waves 252–257 (inertial delays & mixed sensitivity, drive strength resolution, tristate interfaces & `inout` struct ports, string-byte inits & param lookup, sub-arrays/ternaries/`ref` queues, runtime & compiler polish).
+
+## Wave 252 Pushed (VSIM-M10-QUAL-411 / VFE-M10-INTERVAL-247) — Next Steps
+
+Wave 252 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `bd3e01361f2faa2d4712ef2298b9e7a221624065`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` `[5/5]`, zero warnings). Next: Waves 253–257.
