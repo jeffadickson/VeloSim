@@ -3030,3 +3030,7 @@ Next candidates (Wave 245+, once tests are authorized or continuing compile-veri
 4. Remaining SVA tests (`t_assert_disable_count`, `t_assert_procedural_gated`, `t_assert_sampled`, `t_assert_nonconsec_rep`, `t_property*`, `t_sequence*`, `t_prop_followed_by`).
 5. Remaining `t_display` diffs (`%l`, `%m` in named blocks, concatenated format strings, `\r`/multiline escapes) and tristate/strength/interface-tristate families (`t_tri_*`, `t_strength_*`, `t_interface_tristate_*`).
 6. Remaining Inventory X items (`t_timing_off`, `t_func_public`, `t_class_format`, `t_math_shortreal`, `t_queue_slice`, `t_stream_unpacked_struct`, `t_force_release`, `t_class_null_struct`).
+
+## Wave 251 Pushed (VSIM-M10-QUAL-410 / VFE-M10-INTERVAL-246) — Next Steps
+
+Wave 251 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `ca3f7d81d28cae4bebf47f40f0dacde14205b163`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` `[5/5]`, zero warnings). Next: Waves 252–257 (inertial delays & mixed sensitivity, drive strength resolution, tristate interfaces & `inout` struct ports, string-byte inits & param lookup, sub-arrays/ternaries/`ref` queues, runtime & compiler polish).

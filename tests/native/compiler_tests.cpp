@@ -7326,6 +7326,255 @@ static void wave250_regressions() {
     }
 }
 
+void wave251_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.enable_coroutines = true;
+        o.allow_delays = true;
+        o.require_executable_timing = true;
+        o.uniform_timescale = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits, bool is_signed = false) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p;
+        c->set_int("VpiSize", bits);
+        c->set_int("VpiConstType", is_signed ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_bool("VpiSigned", is_signed);
+        c->set_string("VpiValue", (is_signed ? "INT:" : "UINT:") + std::to_string(val));
+        c->set_string("VpiDecompile", std::to_string(val));
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* p, const char* nm, int bits) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = p;
+        v->set_string("VpiName", nm);
+        v->set_int("VpiSize", bits);
+        return v;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p;
+        r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    auto make_posedge = [&](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* sig) {
+        auto* op = db.create(UhdmObjectType::Operation);
+        op->parent = p;
+        op->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        op->add_list_ref("Operands", make_ref(db, op, nm, sig));
+        return op;
+    };
+    // W251-1: non-task function with fork...join_none emits detached _coro_fork_ helper.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* y = make_var(db, top, "y", 32);
+        top->add_list_ref("Variables", y);
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top;
+        fn->set_string("VpiName", "fun");
+        auto* ret = make_var(db, fn, "fun", 32);
+        fn->set_ref("Return", ret);
+        auto* fk = db.create(UhdmObjectType::ForkStmt);
+        fk->parent = fn;
+        fk->set_int("VpiJoinType", UhdmVpi::VpiJoinNone);
+        auto* a = db.create(UhdmObjectType::Assignment);
+        a->parent = fk;
+        a->set_bool("VpiBlocking", true);
+        a->set_ref("Lhs", make_ref(db, a, "y", y));
+        a->set_ref("Rhs", make_const(db, a, 7, 32));
+        fk->add_list_ref("Stmts", a);
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = fn;
+        beg->add_list_ref("Stmts", fk);
+        auto* rs = db.create(UhdmObjectType::ReturnStmt);
+        rs->parent = beg;
+        rs->set_ref("VpiCondition", make_const(db, rs, 2, 32));
+        beg->add_list_ref("Stmts", rs);
+        fn->set_ref("Stmt", beg);
+        top->add_list_ref("Task_funcs", fn);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* ia = db.create(UhdmObjectType::Assignment);
+        ia->parent = init;
+        ia->set_bool("VpiBlocking", true);
+        ia->set_ref("Lhs", make_ref(db, ia, "y", y));
+        auto* fc = db.create(UhdmObjectType::FuncCall);
+        fc->parent = ia;
+        fc->set_string("VpiName", "fun");
+        fc->set_ref("Function", fn);
+        ia->set_ref("Rhs", fc);
+        init->set_ref("VpiStmt", ia);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_coro_fork_"),
+              "W251-1: non-task function fork...join_none emits detached VCoro helper");
+    }
+    // W251-2: initial block with local variable and #0 delay activates coroutine mode.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* out = make_var(db, top, "out", 8);
+        top->add_list_ref("Variables", out);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = init;
+        auto* lv = make_var(db, beg, "tmp", 8);
+        beg->add_list_ref("Variables", lv);
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = beg;
+        dc->set_ref("Delay", make_const(db, dc, 0, 32));
+        auto* a = db.create(UhdmObjectType::Assignment);
+        a->parent = dc;
+        a->set_bool("VpiBlocking", true);
+        a->set_ref("Lhs", make_ref(db, a, "out", out));
+        a->set_ref("Rhs", make_ref(db, a, "tmp", lv));
+        dc->set_ref("Stmt", a);
+        beg->add_list_ref("Stmts", dc);
+        init->set_ref("VpiStmt", beg);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_coro_sched"),
+              "W251-2: initial block with local var and #0 activates coroutine mode");
+    }
+    // W251-3: nonblocking intra-assignment delay to static task output formal queues into nba_events.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* x5 = make_var(db, top, "x5", 32);
+        top->add_list_ref("Variables", x5);
+        auto* tk = db.create(UhdmObjectType::Task);
+        tk->parent = top;
+        tk->set_string("VpiName", "t5");
+        auto* io = db.create(UhdmObjectType::IoDecl);
+        io->parent = tk;
+        io->set_string("VpiName", "x");
+        io->set_int("VpiDirection", UhdmVpi::VpiOutput);
+        io->set_int("VpiSize", 32);
+        auto* px = make_var(db, tk, "x", 32);
+        io->set_ref("Expr", px);
+        tk->add_list_ref("Io_decls", io);
+        tk->add_list_ref("Variables", px);
+        auto* a = db.create(UhdmObjectType::Assignment);
+        a->parent = tk;
+        a->set_bool("VpiBlocking", false);
+        a->set_ref("Lhs", make_ref(db, a, "x", px));
+        a->set_ref("Rhs", make_const(db, a, 3, 32));
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = a;
+        dc->set_ref("Delay", make_const(db, dc, 1, 32));
+        a->set_ref("Delay_control", dc);
+        tk->set_ref("Stmt", a);
+        top->add_list_ref("Task_funcs", tk);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* tc = db.create(UhdmObjectType::TaskCall);
+        tc->parent = init;
+        tc->set_string("VpiName", "t5");
+        tc->set_ref("Task", tk);
+        tc->add_list_ref("Tf_call_args", make_ref(db, tc, "x5", x5));
+        init->set_ref("VpiStmt", tc);
+        top->add_list_ref("Process", init);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_coro_sched.nba_events.push_back("),
+              "W251-3: nonblocking intra-assign to static task formal defers store to nba_events");
+    }
+    // W251-4: coroutine eval() emits bounded has_timed_at(_now) drain loop after eval_p0().
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* q = make_var(db, top, "q", 1);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", q);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* dc = db.create(UhdmObjectType::DelayControl);
+        dc->parent = init;
+        dc->set_ref("Delay", make_const(db, dc, 1, 32));
+        auto* a = db.create(UhdmObjectType::Assignment);
+        a->parent = dc;
+        a->set_bool("VpiBlocking", true);
+        a->set_ref("Lhs", make_ref(db, a, "clk", clk));
+        a->set_ref("Rhs", make_const(db, a, 1, 1));
+        dc->set_ref("Stmt", a);
+        init->set_ref("VpiStmt", dc);
+        top->add_list_ref("Process", init);
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top;
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = alw;
+        ec->set_ref("VpiCondition", make_posedge(db, ec, "clk", clk));
+        auto* qa = db.create(UhdmObjectType::Assignment);
+        qa->parent = ec;
+        qa->set_bool("VpiBlocking", true);
+        qa->set_ref("Lhs", make_ref(db, qa, "q", q));
+        qa->set_ref("Rhs", make_const(db, qa, 1, 1));
+        ec->set_ref("VpiStmt", qa);
+        alw->set_ref("VpiStmt", ec);
+        top->add_list_ref("Process", alw);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "has_timed_at(_now)"),
+              "W251-4: coroutine eval() drains timed/active/zero/NBA events at _now after eval_p0()");
+    }
+    // W251-5: emit_vpi=true allows initial edge wait inside loop via coroutine mode.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* i = make_var(db, top, "i", 32);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", i);
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* lp = db.create(UhdmObjectType::ForStmt);
+        lp->parent = init;
+        auto* ia = db.create(UhdmObjectType::Assignment);
+        ia->parent = lp;
+        ia->set_bool("VpiBlocking", true);
+        ia->set_ref("Lhs", make_ref(db, ia, "i", i));
+        ia->set_ref("Rhs", make_const(db, ia, 0, 32));
+        lp->add_list_ref("VpiForInitStmts", ia);
+        auto* cmp = db.create(UhdmObjectType::Operation);
+        cmp->parent = lp;
+        cmp->set_int("VpiOpType", UhdmVpi::VpiLtOp);
+        cmp->add_list_ref("Operands", make_ref(db, cmp, "i", i));
+        cmp->add_list_ref("Operands", make_const(db, cmp, 2, 32));
+        lp->set_ref("VpiCondition", cmp);
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = lp;
+        ec->set_ref("VpiCondition", make_posedge(db, ec, "clk", clk));
+        auto* ns = db.create(UhdmObjectType::NullStmt);
+        ns->parent = ec;
+        ec->set_ref("VpiStmt", ns);
+        lp->set_ref("VpiStmt", ec);
+        init->set_ref("VpiStmt", lp);
+        top->add_list_ref("Process", init);
+        auto opts = mk_opts();
+        opts.emit_vpi = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "_register_vpi()") && contains(r.header_source, "_coro_sched"),
+              "W251-5: emit_vpi=true coexists with coroutine initial edge wait inside loop");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -7362,6 +7611,7 @@ int main() {
     wave248_regressions();
     wave249_regressions();
     wave250_regressions();
+    wave251_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

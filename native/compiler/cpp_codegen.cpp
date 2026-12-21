@@ -3263,8 +3263,8 @@ protected:
                 current->segment.push_back(stmt);
                 continue;
             }
-            if (!opts_.allow_delays || opts_.threads != 1 || opts_.emit_vpi) {
-                unsupported(control, "initial edge wait requires single-thread timing without VPI");
+            if (!opts_.allow_delays || opts_.threads != 1) {
+                unsupported(control, "initial edge wait requires single-thread timing");
                 return true;
             }
             auto seq = std::make_unique<Item>();
@@ -3528,7 +3528,7 @@ protected:
         };
         auto needs_coro_periodic = [&](Node* root) -> bool {
             if (!root || at != V::VpiAlways || !opts_.enable_coroutines || opts_.four_state || !compat() ||
-                !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 || opts_.emit_vpi ||
+                !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
                 !opts_.uniform_timescale || mixed_clock_scope_ || !net_controls_.empty())
                 return false;
             bool found = false;
@@ -4611,6 +4611,28 @@ protected:
     std::string vif_arr_expr(const VifAccess& va, Node* err_loc = nullptr) {
         const std::string h = err_loc ? checked_instance(err_loc, va.handle_expr) : va.handle_expr;
         return "(*(" + h + ")._a_" + sanitize(va.member) + ")";
+    }
+    bool emit_vif_output_write(Node* arg, const std::string& wb, uint32_t src_w, bool src_sgn, std::string& out, const std::string& pad) {
+        if (!arg || arg->object_type() != OT::HierPath) return false;
+        VifAccess va = resolve_vif_member(arg);
+        if (!va.ok || va.all_sigs.empty()) return false;
+        if (cur_rw_) {
+            for (Sig* s : va.all_sigs) cur_rw_->writes.insert(s->id);
+        }
+        const std::string dst = vif_ptr_expr(va, false, arg);
+        const std::string v = fit(wb, src_w, src_sgn, va.w);
+        if (va.is_slice) {
+            const uint32_t FW = va.all_sigs[0]->w;
+            if (FW > 64) {
+                out += pad + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " + std::to_string(va.w) + ", " + (va.w > 64 ? "(" + v + ").low64()" : v) + ");" + (pad.empty() ? " " : "\n");
+            } else {
+                const uint64_t m = maskv(va.w) << va.lo;
+                out += pad + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));" + (pad.empty() ? " " : "\n");
+            }
+        } else {
+            out += pad + dst + " = " + (va.w > 64 ? v : ("static_cast<" + stype(va.w) + ">(" + v + ")")) + ";" + (pad.empty() ? " " : "\n");
+        }
+        return true;
     }
 
     VifAccess resolve_vif_member(Node* hp) {
@@ -8182,6 +8204,8 @@ protected:
                                         post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
                                                 fit(wb, m->params[i]->w, m->params[i]->sgn, ca.field_sig->w) + "); ";
                                         done = true;
+                                    } else if (emit_vif_output_write(args[i], wb, m->params[i]->w, m->params[i]->sgn, post, "")) {
+                                        done = true;
                                     }
                                 }
                                 if (!done) {
@@ -10931,6 +10955,9 @@ protected:
                                         if (ca.ok && ca.field_sig) {
                                             post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
                                                     fit(wb, f->params[i]->w, f->params[i]->sgn, ca.field_sig->w) + "); ";
+                                            goto done_wb_fn;
+                                        }
+                                        if (emit_vif_output_write(args[i], wb, f->params[i]->w, f->params[i]->sgn, post, "")) {
                                             goto done_wb_fn;
                                         }
                                     }
@@ -15478,6 +15505,60 @@ protected:
         }
         if ((s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) && !is_synchronous_fork(s)) {
             if (s->object_type() == OT::ForkStmt && emit_method_child(s, o, in)) return;
+            if (use_coro_ && s->get_field_int("VpiJoinType") == V::VpiJoinNone) {
+                const std::string I = ind_s(in);
+                const std::string top = cur_cls_ ? "_g_top->" : "";
+                auto stmts = lst(s, "Stmts");
+                o += I + "{\n";
+                const bool is_disabled_nf = (s->object_type() == OT::NamedFork && coro_dq_ids_.contains(s));
+                std::string parent_proc = "vsim_rt::g_active_vproc";
+                if (is_disabled_nf) {
+                    const int dqid = coro_dq_ids_.at(s);
+                    o += I + "  auto _fp = vsim_rt::VProc::spawn(vsim_rt::g_active_vproc, &" + top + "_coro_sched, true);\n";
+                    o += I + "  if (!vsim_rt::g_active_vproc) " + top + "_coro_roots.push_back(_fp);\n";
+                    o += I + "  vsim_rt::VProcFinishGuard _ffg{_fp};\n";
+                    o += I + "  " + top + "_dq_" + std::to_string(dqid) + ".add(_fp);\n";
+                    parent_proc = "_fp";
+                }
+                if (!stmts.empty()) {
+                    const bool has_self = (cur_cls_ != nullptr && (!cur_fn_ || !cur_fn_->is_static));
+                    const bool is_static_cls = (cur_cls_ != nullptr && cur_fn_ && cur_fn_->is_static);
+                    auto saved_dyn = std::move(active_dyn_scopes_);
+                    active_dyn_scopes_.clear();
+                    Node* saved_sc = cur_scope_;
+                    cur_scope_ = s;
+                    std::vector<std::string> bnames;
+                    std::vector<std::string> cprocs;
+                    for (size_t bi = 0; bi < stmts.size(); ++bi) {
+                        const int hid = coro_helper_id_++;
+                        const std::string hname = "_coro_fork_" + std::to_string(hid);
+                        bnames.push_back(hname);
+                        cprocs.push_back("_fc" + std::to_string(bi));
+                        std::string hb;
+                        hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" + coro_helper_params_sig(has_self) + ") {\n";
+                        if (has_self) hb += "    (void)_self;\n";
+                        hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                        hb += "    co_await " + top + "_coro_sched.defer_active(_proc);\n";
+                        hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                        gen_coro_stmt(stmts[bi], hb, 2);
+                        hb += "    co_return;\n";
+                        hb += "  }\n";
+                        append_coro_helper(hb);
+                    }
+                    cur_scope_ = saved_sc;
+                    for (size_t bi = 0; bi < stmts.size(); ++bi) {
+                        o += I + "  auto " + cprocs[bi] + " = vsim_rt::VProc::spawn(" + parent_proc + ", &" + top + "_coro_sched);\n";
+                        if (!is_disabled_nf)
+                            o += I + "  if (!vsim_rt::g_active_vproc) " + top + "_coro_roots.push_back(" + cprocs[bi] + ");\n";
+                    }
+                    for (size_t bi = 0; bi < stmts.size(); ++bi) {
+                        o += I + "  { vsim_rt::VProcActiveGuard _ag(" + cprocs[bi] + "); (void)" + bnames[bi] + "(" + coro_helper_params_args("std::move(" + cprocs[bi] + ")", has_self) + "); }\n";
+                    }
+                    active_dyn_scopes_ = std::move(saved_dyn);
+                }
+                o += I + "}\n";
+                return;
+            }
             unsupported(s, "FORK_FRAME: expected a supported detached activation or a single deferred randcase");
             return;
         }
@@ -16324,8 +16405,10 @@ protected:
                         }
                         call += tv;
                         if (i < args.size()) {
-                            LV lv = parse_lv(args[i]);
-                            emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, comb, post, in + 1);
+                            if (!emit_vif_output_write(args[i], tv, pw, f->params[i]->sgn, post, I + "  ")) {
+                                LV lv = parse_lv(args[i]);
+                                emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, comb, post, in + 1);
+                            }
                         }
                     }
                 }
@@ -18454,7 +18537,7 @@ protected:
         }
         if (!dest || dest->w > 64 || dest->vkind || dest->nba || dest->forced ||
             opts_.four_state || opts_.threads != 1 || !compat() || !opts_.allow_delays ||
-            !opts_.uniform_timescale || mixed_clock_scope_ || opts_.emit_vpi || is_real_expr(it.rhs)) {
+            !opts_.uniform_timescale || mixed_clock_scope_ || is_real_expr(it.rhs)) {
             unsupported(loc, "inertial delay requires direct integral two-state uniform single-thread timing");
             return true;
         }
@@ -19244,9 +19327,9 @@ protected:
         }
         for (auto& it : items_) gen_item(*it);
         for (const auto& osc : oscillators_) {
-            if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || opts_.emit_vpi || !opts_.allow_delays ||
+            if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || !opts_.allow_delays ||
                 mixed_clock_scope_ || !opts_.uniform_timescale || osc.target->forced || osc.target->nba)
-                unsupported(osc.item->body, "oscillator requires single-thread uniform timing without VPI, force, delayed or NBA clock writes");
+                unsupported(osc.item->body, "oscillator requires single-thread uniform timing without force, delayed or NBA clock writes");
             for (const auto& other : items_)
                 if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
                     unsupported(osc.item->body, "multiple oscillator drivers");
@@ -19287,9 +19370,9 @@ protected:
                     if (!only_chg_seq_with_inertial) break;
                 }
             }
-            if (opts_.threads != 1 || opts_.emit_vpi ||
+            if (opts_.threads != 1 ||
                 (res_.stats.seq_procs != 0 && oscillators_.empty() && !startup_edges_ && !only_chg_seq_with_inertial))
-                unsupported(top_node_, "timed startup with workers, VPI or external-only edge processes");
+                unsupported(top_node_, "timed startup with workers or external-only edge processes");
         }
         if (unsupported_live_force_)
             unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
@@ -20250,7 +20333,7 @@ protected:
             }
         }
 
-        if (!opts_.enable_coroutines || opts_.four_state || opts_.threads != 1 || opts_.emit_vpi || !compat() ||
+        if (!opts_.enable_coroutines || opts_.four_state || opts_.threads != 1 || !compat() ||
             !opts_.require_executable_timing || !opts_.allow_delays ||
             !opts_.uniform_timescale || mixed_clock_scope_ ||
             !net_controls_.empty()) {
@@ -20260,10 +20343,19 @@ protected:
         // Preserve existing non-coroutine paths for non-task forks, randcase forks, and Seq/Comb forks.
         bool abort_coro = false;
         auto check_disqualifiers = [&](Node* root, const Fn* owner_fn, bool is_seq_or_comb) {
+            auto in_detached_fork = [&](Node* x) {
+                for (Node* p = x->parent; p && p != root; p = p->parent)
+                    if ((p->object_type() == OT::ForkStmt || p->object_type() == OT::NamedFork) &&
+                        p->get_field_int("VpiJoinType") == V::VpiJoinNone)
+                        return true;
+                return false;
+            };
             walk_coro_ast(root, [&](Node* s) {
                 if (abort_coro) return;
                 if (s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) {
-                    if (is_seq_or_comb || (owner_fn && !owner_fn->is_task)) {
+                    if (is_seq_or_comb ||
+                        (owner_fn && !owner_fn->is_task &&
+                         s->get_field_int("VpiJoinType") != V::VpiJoinNone && !in_detached_fork(s))) {
                         abort_coro = true;
                         return;
                     }
@@ -20489,20 +20581,39 @@ protected:
             auto args = lst(rhs, "Operands");
             return (op == V::VpiBitNegOp || op == V::VpiNotOp) && args.size() == 1 && args[0] && args[0]->object_type() == OT::RefObj;
         };
-        auto check_trigger = [&](Node* root, Fn* cur_f) {
+        auto check_trigger = [&](Node* root, Fn* cur_f, bool is_initial = false) {
             Node* saved_sc = cur_scope_;
             Cls* saved_cls = cur_cls_;
             if (cur_f) cur_cls_ = cur_f->owner_cls;
+            bool init_has_locals = false;
+            if (is_initial && root) {
+                walk_coro_ast(root, [&](Node* x) {
+                    if (init_has_locals) return;
+                    if (!lst(x, "Variables").empty() || !lst(x, "Array_vars").empty())
+                        init_has_locals = true;
+                });
+            }
             walk_coro_ast(root, [&](Node* s) {
                 if (trigger) return;
                 cur_scope_ = s;
                 switch (s->object_type()) {
                     case OT::DelayControl:
-                        if (has_attr(s, "vfe.cycle_delay.1")) trigger = true;
+                        if (has_attr(s, "vfe.cycle_delay.1") || (is_initial && init_has_locals)) trigger = true;
                         break;
                     case OT::EventControl: {
                         Node* ec = ref1(s, "VpiCondition");
-                        if (!ec || resolve_clocking_event(ec, s).first != ec) trigger = true;
+                        bool has_hp = false;
+                        if (ec) {
+                            auto walk_ec = [&](auto&& self_ec, Node* x) -> void {
+                                if (!x || has_hp) return;
+                                if (x->object_type() == OT::HierPath) { has_hp = true; return; }
+                                for (const char* f : {"Lhs", "Rhs", "Prefix", "VpiCondition"})
+                                    if (Node* ch = ref1(x, f)) self_ec(self_ec, ch);
+                                for (Node* ch : lst(x, "Operands")) self_ec(self_ec, ch);
+                            };
+                            walk_ec(walk_ec, ec);
+                        }
+                        if (!ec || has_hp || resolve_clocking_event(ec, s).first != ec) trigger = true;
                         break;
                     }
                     case OT::WaitFork:
@@ -20574,7 +20685,7 @@ protected:
             cur_cls_ = saved_cls;
         };
         for (const auto& itp : items_) {
-            if (itp->k == IK::Initial) check_trigger(itp->body, nullptr);
+            if (itp->k == IK::Initial) check_trigger(itp->body, nullptr, true);
             else if (itp->k == IK::Periodic) {
                 if (!is_simple_osc(itp->body)) trigger = true;
                 else check_trigger(itp->body, nullptr);
@@ -20587,6 +20698,23 @@ protected:
                 continue;
             if (coro_fns_.contains(t)) { trigger = true; break; }
             check_trigger(ref1(t->node, "Stmt"), t);
+        }
+        auto scan_fn_join_none = [&](Node* root) {
+            walk_coro_ast(root, [&](Node* s) {
+                if (trigger) return;
+                if ((s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) &&
+                    s->get_field_int("VpiJoinType") == V::VpiJoinNone)
+                    trigger = true;
+            });
+        };
+        if (!trigger) {
+            for (const auto& fp : fns_)
+                if (!fp->is_task) scan_fn_join_none(ref1(fp->node, "Stmt"));
+        }
+        if (!trigger) {
+            for (const auto& cp : classes_)
+                for (Fn* m : cp->methods)
+                    if (!m->is_task) scan_fn_join_none(ref1(m->node, "Stmt"));
         }
         // Also check non-trivial loops with timing inside Initial (e.g. for/while/repeat/forever/if containing @ or # when non-linear)
         if (!trigger) {
@@ -20802,7 +20930,14 @@ protected:
                         self_s(self_s, ref1(s, "Stmt"));
                         break;
                     case OT::Assignment:
-                        scan_expr_refs(scan_expr_refs, ref1(s, "Lhs"));
+                        if (!s->get_field_bool("VpiBlocking") &&
+                            (ref1(s, "Delay_control") || ref1(s, "Event_control"))) {
+                            stack.push_back({nullptr, true});
+                            scan_expr_refs(scan_expr_refs, ref1(s, "Lhs"));
+                            stack.pop_back();
+                        } else {
+                            scan_expr_refs(scan_expr_refs, ref1(s, "Lhs"));
+                        }
                         scan_expr_refs(scan_expr_refs, ref1(s, "Rhs"));
                         break;
                     case OT::ReturnStmt:
@@ -22261,6 +22396,7 @@ protected:
                                         ClsAccess ca = resolve_cls_hier(args[i]);
                                         post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
                                                 fit(tv, pw, m->params[i]->sgn, ca.field_sig->w) + ");\n";
+                                    } else if (emit_vif_output_write(args[i], tv, pw, m->params[i]->sgn, post, I + "  ")) {
                                     } else {
                                         LV lv = parse_lv(args[i]);
                                         emit_store(lv, fit(tv, pw, m->params[i]->sgn, lv.w), false, false, post, in + 1);
@@ -22363,6 +22499,7 @@ protected:
                                         ClsAccess ca = resolve_cls_hier(args[i]);
                                         post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
                                                 fit(tv, pw, f->params[i]->sgn, ca.field_sig->w) + ");\n";
+                                    } else if (emit_vif_output_write(args[i], tv, pw, f->params[i]->sgn, post, I + "  ")) {
                                     } else {
                                         LV lv = parse_lv(args[i]);
                                         emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, false, post, in + 1);
@@ -22820,7 +22957,12 @@ protected:
                     unsupported(s, "intra-assignment timing control target");
                     return;
                 }
-                if (!blocking && lv.sig && lv.sig->local) {
+                auto sig_in_active_ds = [&](const Sig* sg) {
+                    for (const CoroDynScope* ds : active_dyn_scopes_)
+                        if (ds->sig_fields.contains(sg)) return true;
+                    return false;
+                };
+                if (!blocking && lv.sig && lv.sig->local && !lv.sig->is_static_formal && !sig_in_active_ds(lv.sig)) {
                     unsupported(s, "nonblocking intra-assignment timing control to local variable");
                     return;
                 }
@@ -22907,9 +23049,22 @@ protected:
                 hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
                 if (!emit_intra_wait(hb, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : ""))
                     return;
-                if (is_str_tgt) hb += "    " + rd_raw(lv.sig) + " = _val;\n";
-                else emit_store(lv, "_val", true, false, hb, 2);
-                hb += "    " + top + "_coro_nba_pending = true;\n";
+                if (!blocking && lv.sig && lv.sig->local) {
+                    std::string cap = has_self ? "this, _self, _val" : "this, _val";
+                    if (cap_lo) cap += ", _lhs_lo";
+                    for (const CoroDynScope* ds : active_dyn_scopes_) {
+                        if (ds->sig_fields.contains(lv.sig)) cap += ", " + ds->var_name;
+                    }
+                    std::string nb_body;
+                    if (is_str_tgt) nb_body += "      " + rd_raw(lv.sig) + " = _val;\n";
+                    else emit_store(lv, "_val", false, false, nb_body, 3);
+                    hb += "    " + top + "_coro_sched.nba_events.push_back([" + cap + "]() {\n" + nb_body + "    });\n";
+                    hb += "    " + top + "_coro_nba_pending = true;\n";
+                } else {
+                    if (is_str_tgt) hb += "    " + rd_raw(lv.sig) + " = _val;\n";
+                    else emit_store(lv, "_val", true, false, hb, 2);
+                    hb += "    " + top + "_coro_nba_pending = true;\n";
+                }
                 hb += "    co_return;\n  }\n";
                 append_coro_helper(hb);
                 const std::string ep = tmp();
@@ -25176,7 +25331,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "const uint64_t _now = _coro_now();\n      _coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      "      if (!_finished) eval_p0();\n"
-                     "      if (!_finished && (_coro_sched.has_active() || _coro_sched.has_zero())) _coro_settle();" + react + "\n    } catch (const ModelExit&) {}\n";
+                     "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
+                     "        if (_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
+                     "        if (_coro_sched.has_active() || _coro_sched.has_zero() || !_coro_sched.nba_events.empty()) { _coro_settle(); continue; }\n"
+                     "        break;\n"
+                     "      } }" + react + "\n    } catch (const ModelExit&) {}\n";
                 o += finish_sva;
                 o += "    if (_finished) _coro_clear();\n";
             } else {
