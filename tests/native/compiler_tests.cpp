@@ -6326,6 +6326,406 @@ static void wave246_regressions() {
     }
 }
 
+static void wave247_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* design = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = design;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        design->add_list_ref("TopModules", top);
+        design->add_list_ref("AllModules", top);
+        return std::pair{design, top};
+    };
+    auto make_int_const = [](UhdmDatabase& db, UhdmNode* parent, int64_t val, int sz = 32, bool sgn = true) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", sgn ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", (sgn ? "INT:" : "UINT:") + std::to_string(val));
+        return c;
+    };
+    auto make_bin_const = [](UhdmDatabase& db, UhdmNode* parent, const char* bits, int sz) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = parent;
+        c->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
+        c->set_int("VpiSize", sz);
+        c->set_string("VpiValue", std::string("BIN:") + bits);
+        return c;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz, bool sgn = false) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = parent;
+        v->set_string("VpiName", name);
+        v->set_int("VpiSize", sz);
+        v->set_bool("VpiSigned", sgn);
+        return v;
+    };
+    auto make_net = [](UhdmDatabase& db, UhdmNode* parent, const char* name, int sz, int net_type) {
+        auto* n = db.create(UhdmObjectType::LogicNet);
+        n->parent = parent;
+        n->set_string("VpiName", name);
+        n->set_int("VpiSize", sz);
+        n->set_int("VpiNetType", net_type);
+        return n;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* parent, const char* name, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = parent;
+        r->set_string("VpiName", name);
+        if (target) r->set_ref("Actual_group", target);
+        return r;
+    };
+    auto make_posedge = [&](UhdmDatabase& db, UhdmNode* parent, UhdmNode* clk) {
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = parent;
+        auto* op = db.create(UhdmObjectType::Operation);
+        op->parent = ec;
+        op->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        op->add_list_ref("Operands", make_ref(db, op, "clk", clk));
+        ec->set_ref("VpiCondition", op);
+        return ec;
+    };
+    auto make_prim_term = [](UhdmDatabase& db, UhdmNode* prim, int idx, UhdmNode* expr) {
+        auto* pt = db.create(UhdmObjectType::PrimTerm);
+        pt->parent = prim;
+        pt->set_int("VpiTermIndex", idx);
+        pt->set_ref("Expr", expr);
+        prim->add_list_ref("Prim_terms", pt);
+        return pt;
+    };
+
+    // W247-1: alias_sig merges child inout and output tri1 net ports onto parent net
+    // without emitting one-way IK::Bind and propagates VpiTri1 polarity.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* t_p = make_net(db, top, "t_p", 1, UhdmVpi::VpiTri);
+        auto* io_p = make_net(db, top, "io_p", 1, UhdmVpi::VpiWire);
+        top->add_list_ref("Nets", t_p);
+        top->add_list_ref("Nets", io_p);
+
+        auto* sub_tri = db.create(UhdmObjectType::ModuleInst);
+        sub_tri->parent = top;
+        sub_tri->set_string("VpiName", "u_tri");
+        sub_tri->set_string("VpiDefName", "sub_tri");
+        sub_tri->set_string("VpiFullName", "t.u_tri");
+        auto* t_c = make_net(db, sub_tri, "t_c", 1, UhdmVpi::VpiTri1);
+        sub_tri->add_list_ref("Nets", t_c);
+        auto* pt = db.create(UhdmObjectType::Port);
+        pt->parent = sub_tri;
+        pt->set_string("VpiName", "t_c");
+        pt->set_int("VpiDirection", UhdmVpi::VpiOutput);
+        pt->set_ref("Low_conn", make_ref(db, pt, "t_c", t_c));
+        pt->set_ref("High_conn", make_ref(db, pt, "t_p", t_p));
+        sub_tri->add_list_ref("Ports", pt);
+        top->add_list_ref("Modules", sub_tri);
+
+        auto* sub_io = db.create(UhdmObjectType::ModuleInst);
+        sub_io->parent = top;
+        sub_io->set_string("VpiName", "u_io");
+        sub_io->set_string("VpiDefName", "sub_io");
+        sub_io->set_string("VpiFullName", "t.u_io");
+        auto* io_c = make_net(db, sub_io, "io_c", 1, UhdmVpi::VpiWire);
+        sub_io->add_list_ref("Nets", io_c);
+        auto* pio = db.create(UhdmObjectType::Port);
+        pio->parent = sub_io;
+        pio->set_string("VpiName", "io_c");
+        pio->set_int("VpiDirection", UhdmVpi::VpiInout);
+        pio->set_ref("Low_conn", make_ref(db, pio, "io_c", io_c));
+        pio->set_ref("High_conn", make_ref(db, pio, "io_p", io_p));
+        sub_io->add_list_ref("Ports", pio);
+        top->add_list_ref("Modules", sub_io);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() &&
+              !contains(r.header_source, "t_c") &&
+              !contains(r.header_source, "io_c") &&
+              contains(r.header_source, "sv_tri_pull_u64(1u, true)"),
+              "W247-1: alias_sig merges child output tri1 and inout net ports and propagates VpiTri1");
+    }
+
+    // W247-2: pullup(tn) absorbs into VpiTri1 and IK::Bind from pure-'z wire drives pull-high (t_tri_unconn).
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* z1 = make_net(db, top, "z1", 1, UhdmVpi::VpiWire);
+        top->add_list_ref("Nets", z1);
+        auto* ca_z = db.create(UhdmObjectType::ContAssign);
+        ca_z->parent = top;
+        ca_z->set_ref("Lhs", make_ref(db, ca_z, "z1", z1));
+        ca_z->set_ref("Rhs", make_bin_const(db, ca_z, "z", 1));
+        top->add_list_ref("Cont_assigns", ca_z);
+
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top;
+        sub->set_string("VpiName", "u_pu");
+        sub->set_string("VpiDefName", "sub_pu");
+        sub->set_string("VpiFullName", "t.u_pu");
+        auto* tn = make_net(db, sub, "tn", 1, UhdmVpi::VpiWire);
+        sub->add_list_ref("Nets", tn);
+        auto* p = db.create(UhdmObjectType::Port);
+        p->parent = sub;
+        p->set_string("VpiName", "tn");
+        p->set_int("VpiDirection", UhdmVpi::VpiInput);
+        p->set_ref("Low_conn", make_ref(db, p, "tn", tn));
+        p->set_ref("High_conn", make_ref(db, p, "z1", z1));
+        sub->add_list_ref("Ports", p);
+        auto* pu = db.create(UhdmObjectType::Gate);
+        pu->parent = sub;
+        pu->set_string("VpiDefName", "pullup");
+        make_prim_term(db, pu, 0, make_ref(db, pu, "tn", tn));
+        sub->add_list_ref("Primitive", pu);
+        top->add_list_ref("Modules", sub);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() &&
+              contains(r.header_source, "sv_tri_pull_u64(1u, true)") &&
+              contains(r.header_source, "1ULL"),
+              "W247-2: pullup gate and pure-'z IK::Bind resolve tri1 net to pull-high");
+    }
+
+    // W247-3: Multi-driver tristate ContAssign (en ? a : 1'bz) on plain tri net merges via sv_tri_resolve_u64.
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* w = make_net(db, top, "w", 1, UhdmVpi::VpiTri);
+        top->add_list_ref("Nets", w);
+        auto* en1 = make_var(db, top, "en1", 1);
+        auto* d1 = make_var(db, top, "d1", 1);
+        auto* en2 = make_var(db, top, "en2", 1);
+        auto* d2 = make_var(db, top, "d2", 1);
+        for (auto* v : {en1, d1, en2, d2}) top->add_list_ref("Variables", v);
+
+        auto add_tri = [&](UhdmNode* en, UhdmNode* d) {
+            auto* ca = db.create(UhdmObjectType::ContAssign);
+            ca->parent = top;
+            ca->set_ref("Lhs", make_ref(db, ca, "w", w));
+            auto* cond = db.create(UhdmObjectType::Operation);
+            cond->parent = ca;
+            cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
+            cond->add_list_ref("Operands", make_ref(db, cond, en->name().c_str(), en));
+            cond->add_list_ref("Operands", make_ref(db, cond, d->name().c_str(), d));
+            cond->add_list_ref("Operands", make_bin_const(db, cond, "z", 1));
+            ca->set_ref("Rhs", cond);
+            top->add_list_ref("Cont_assigns", ca);
+        };
+        add_tri(en1, d1);
+        add_tri(en2, d2);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_tri_resolve_u64("),
+              "W247-3: multi-driver tristate ContAssign on plain tri merges into sv_tri_resolve_u64");
+    }
+
+    // W247-4: initial block with NBA before @(posedge clk) (wait_prefix_) compiles cleanly (t_initial_dlyass2).
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* a = make_var(db, top, "a", 1);
+        auto* b = make_var(db, top, "b", 1);
+        for (auto* v : {clk, a, b}) top->add_list_ref("Variables", v);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* blk = db.create(UhdmObjectType::Begin);
+        blk->parent = init;
+        auto* n1 = db.create(UhdmObjectType::Assignment);
+        n1->parent = blk;
+        n1->set_bool("VpiBlocking", false);
+        n1->set_ref("Lhs", make_ref(db, n1, "a", a));
+        n1->set_ref("Rhs", make_int_const(db, n1, 1, 1, false));
+        auto* ev = make_posedge(db, blk, clk);
+        auto* n2 = db.create(UhdmObjectType::Assignment);
+        n2->parent = blk;
+        n2->set_bool("VpiBlocking", false);
+        n2->set_ref("Lhs", make_ref(db, n2, "b", b));
+        n2->set_ref("Rhs", make_int_const(db, n2, 0, 1, false));
+        blk->add_list_ref("Stmts", n1);
+        blk->add_list_ref("Stmts", ev);
+        blk->add_list_ref("Stmts", n2);
+        init->set_ref("Stmt", blk);
+        top->add_list_ref("Process", init);
+
+        auto opts = mk_opts();
+        opts.allow_delays = true;
+        opts.require_executable_timing = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && !contains(r.header_source, "initial NBA before first edge wait"),
+              "W247-4: initial NBA before first edge wait lowers cleanly without unsupported error");
+    }
+
+    // W247-5: Class EnumVar property populates enum_vals for .name() (t_fork_join_none_class_cap).
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* ets = db.create(UhdmObjectType::EnumTypespec);
+        ets->parent = design;
+        ets->set_string("VpiName", "e_t");
+        auto* bts = db.create(UhdmObjectType::IntTypespec);
+        bts->parent = ets;
+        bts->set_bool("VpiSigned", true);
+        ets->set_ref("Base_typespec", bts);
+        auto* ec0 = db.create(UhdmObjectType::EnumConst);
+        ec0->parent = ets;
+        ec0->set_string("VpiName", "FOO");
+        ec0->set_int("VpiSize", 32);
+        ec0->set_string("VpiValue", "INT:0");
+        auto* ec1 = db.create(UhdmObjectType::EnumConst);
+        ec1->parent = ets;
+        ec1->set_string("VpiName", "BAR");
+        ec1->set_int("VpiSize", 32);
+        ec1->set_string("VpiValue", "INT:1");
+        ets->add_list_ref("Enum_consts", ec0);
+        ets->add_list_ref("Enum_consts", ec1);
+
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = design;
+        cls->set_string("VpiName", "C");
+        cls->set_string("VpiFullName", "C");
+        design->add_list_ref("AllClasses", cls);
+        auto* m_e = db.create(UhdmObjectType::EnumVar);
+        m_e->parent = cls;
+        m_e->set_string("VpiName", "m_e");
+        m_e->set_int("VpiSize", 32);
+        m_e->set_ref("Typespec", ets);
+        cls->add_list_ref("Variables", m_e);
+
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = top;
+        cts->set_string("VpiName", "C");
+        cts->set_ref("Class_defn", cls);
+        auto* cvar = db.create(UhdmObjectType::ClassVar);
+        cvar->parent = top;
+        cvar->set_string("VpiName", "c");
+        cvar->set_int("VpiSize", 64);
+        cvar->set_ref("Typespec", cts);
+        top->add_list_ref("Variables", cvar);
+
+        auto* s_out = db.create(UhdmObjectType::StringVar);
+        s_out->parent = top;
+        s_out->set_string("VpiName", "s_out");
+        s_out->set_int("VpiSize", 64);
+        top->add_list_ref("Variables", s_out);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init;
+        asgn->set_bool("VpiBlocking", true);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "s_out", s_out));
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = asgn;
+        hp->set_string("VpiName", "c.m_e");
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "c", cvar));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "m_e", m_e));
+        auto* mc = db.create(UhdmObjectType::MethodFuncCall);
+        mc->parent = asgn;
+        mc->set_string("VpiName", "name");
+        mc->set_ref("Prefix", hp);
+        asgn->set_ref("Rhs", mc);
+        init->set_ref("Stmt", asgn);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "FOO") && contains(r.header_source, "BAR"),
+              "W247-5: class EnumVar property populates enum_vals for .name() queries");
+    }
+
+    // W247-6: Class method returning unpacked string-struct (mixed_record) supports c.get_cstr().m_strg (t_struct_unpacked).
+    {
+        UhdmDatabase db;
+        auto [design, top] = make_design(db, "t");
+        auto* sts = db.create(UhdmObjectType::StructTypespec);
+        sts->parent = design;
+        sts->set_string("VpiName", "cstr_t");
+        sts->set_bool("VpiPacked", false);
+        auto* m0 = db.create(UhdmObjectType::TypespecMember);
+        m0->parent = sts;
+        m0->set_string("VpiName", "m_strg");
+        auto* str_ts = db.create(UhdmObjectType::StringTypespec);
+        str_ts->parent = m0;
+        m0->set_ref("Typespec", str_ts);
+        sts->add_list_ref("Members", m0);
+
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = design;
+        cls->set_string("VpiName", "C");
+        cls->set_string("VpiFullName", "C");
+        design->add_list_ref("AllClasses", cls);
+        auto* fld = db.create(UhdmObjectType::StructVar);
+        fld->parent = cls;
+        fld->set_string("VpiName", "m_rec");
+        fld->set_int("VpiSize", 64);
+        fld->set_ref("Typespec", sts);
+        cls->add_list_ref("Variables", fld);
+
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = cls;
+        fn->set_string("VpiName", "get_cstr");
+        auto* rv = db.create(UhdmObjectType::StructVar);
+        rv->parent = fn;
+        rv->set_string("VpiName", "get_cstr");
+        rv->set_int("VpiSize", 64);
+        rv->set_ref("Typespec", sts);
+        fn->set_ref("Return", rv);
+        auto* ret_s = db.create(UhdmObjectType::ReturnStmt);
+        ret_s->parent = fn;
+        ret_s->set_ref("VpiCondition", make_ref(db, ret_s, "m_rec", fld));
+        fn->set_ref("Stmt", ret_s);
+        cls->add_list_ref("Task_funcs", fn);
+
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = top;
+        cts->set_string("VpiName", "C");
+        cts->set_ref("Class_defn", cls);
+        auto* cvar = db.create(UhdmObjectType::ClassVar);
+        cvar->parent = top;
+        cvar->set_string("VpiName", "c");
+        cvar->set_int("VpiSize", 64);
+        cvar->set_ref("Typespec", cts);
+        top->add_list_ref("Variables", cvar);
+
+        auto* out = db.create(UhdmObjectType::StringVar);
+        out->parent = top;
+        out->set_string("VpiName", "out");
+        out->set_int("VpiSize", 64);
+        top->add_list_ref("Variables", out);
+
+        auto* init = db.create(UhdmObjectType::Initial);
+        init->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment);
+        asgn->parent = init;
+        asgn->set_bool("VpiBlocking", true);
+        asgn->set_ref("Lhs", make_ref(db, asgn, "out", out));
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = asgn;
+        hp->set_string("VpiName", "c.get_cstr().m_strg");
+        auto* mc = db.create(UhdmObjectType::MethodFuncCall);
+        mc->parent = hp;
+        mc->set_string("VpiName", "get_cstr");
+        mc->set_ref("Prefix", make_ref(db, mc, "c", cvar));
+        hp->add_list_ref("Path_elems", mc);
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "m_strg", nullptr));
+        asgn->set_ref("Rhs", hp);
+        init->set_ref("Stmt", asgn);
+        top->add_list_ref("Process", init);
+
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "m_strg"),
+              "W247-6: class method returning mixed_record supports member selection .m_strg");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -6358,6 +6758,7 @@ int main() {
     wave244_regressions();
     wave245_regressions();
     wave246_regressions();
+    wave247_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -1,5 +1,9 @@
 # Continue M10
 
+## QUAL-406 | Wave 247 complete (compile-verified, tests deferred)
+
+Paired C# frontend `3aee70fb48abf365fa4b63eebc88d078f35ae834` (`VFE-M10-INTERVAL-242`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 247 (`build452` Clang 19.1.1 Release `[6/6]`, zero warnings; runtime tests deferred per user direction): `alias_sig`/`resolve_whole_net` merging two-state `VpiInout` and tristate/wired `VpiOutput` net ports (`t_tri_pull01`), `pullup`/`pulldown` absorption + `pure_z_sigs_`/`tri_driven_sigs_` + `sv_tri_resolve_u64` merge + pure-`'z` `IK::Bind`/init pull polarity (`t_tri_unconn`), `initial` NBA before first edge wait (`t_initial_dlyass2`), class `EnumVar` `enum_vals` (`t_fork_join_none_class_cap`), and confirmed `MethodFuncCall` `mixed_record` member access (`t_struct_unpacked`). Added `W247-1..6` in `tests/native/compiler_tests.cpp`.
+
 ## QUAL-405 | Wave 246 complete (compile-verified, tests deferred)
 
 Paired C# frontend `894aecc9fafb20daedafce911f8d460a15d51a6f` (`VFE-M10-INTERVAL-241`, `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`) with `VeloSim` Wave 246 (`build452` Clang 19.1.1 Release `[5/5]`, zero warnings; runtime tests deferred per user direction): `OT::Restrict` ignored, Verilator-format default SVA fail gated on `fail_code.empty() && pass_code.empty()`, `akind == 3` assoc-array slice RMW (`LV::idx_node`), procedural `if`/`else`/`case`-gated concurrent SVA (`proc_sva_items_`), nested `#-#`/`#=#` + nested `PropertySpec` multi-`disable iff` + `while` `VpiNotOp` peel, named-event `@e` SVA clocking (`_sva_tick_ev()` via `VEvent::gen()`), and post-`ModelExit` `_finished && !_aborted` SVA flush. Added `W246-1..7` in `tests/native/compiler_tests.cpp`.
