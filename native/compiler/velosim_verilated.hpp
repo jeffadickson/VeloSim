@@ -630,7 +630,7 @@ inline size_t decimal_columns(uint32_t width, bool is_signed) {
     return static_cast<size_t>(magnitude * 0.30102999566398119521) + 1 + is_signed;
 }
 
-inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, int width) {
+inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, int width, bool left = false) {
     check_logic_spec(a, spec);
     const uint32_t words = (a.w + 63) / 64;
     const bool decimal = spec == 'd';
@@ -654,18 +654,22 @@ inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, 
         result += x ? (x == count ? 'x' : 'X') : z ? (z == count ? 'z' : 'Z')
                                                        : "0123456789abcdef"[value];
     }
-    if (minimal) {
+    if (minimal || left) {
         const auto start = result.find_first_not_of('0');
         if (start != std::string::npos) result.erase(0, start);
+        else if (!result.empty()) result.erase(0, result.size() - 1);
     }
     const size_t target = width > 0 ? static_cast<size_t>(width)
         : decimal && !minimal ? decimal_columns(a.w, a.sg) : 0;
-    if (result.size() < target) result.insert(0, target - result.size(), minimal && !decimal ? '0' : ' ');
+    if (result.size() < target) {
+        if (left) result.append(target - result.size(), ' ');
+        else result.insert(0, target - result.size(), minimal && !decimal ? '0' : ' ');
+    }
     return result;
 }
 
-inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) {
-    if (a.k == FmtArg::LogicBits) return fmt_unknown_digits(a, spec, minw, width);
+inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width, bool left = false) {
+    if (a.k == FmtArg::LogicBits) return fmt_unknown_digits(a, spec, minw, width, left);
     const uint32_t w = a.w ? a.w : 1;
     std::vector<uint64_t> v((w + 63) / 64, 0);
     if (a.k == FmtArg::U) v[0] = a.u; else for (size_t i = 0; i < v.size(); ++i) v[i] = a.p[i];
@@ -690,7 +694,10 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
         // %0d requests minimal digits, while %04d requests at least
         // four columns with zeroes following any leading minus sign.
         size_t tgt = width > 0 ? static_cast<size_t>(width) : (minw ? 0 : maxd);
-        if (r.size() < tgt) r.insert(minw && neg ? 1 : 0, tgt - r.size(), minw ? '0' : ' ');
+        if (r.size() < tgt) {
+            if (left) r.append(tgt - r.size(), ' ');
+            else r.insert(minw && neg ? 1 : 0, tgt - r.size(), minw ? '0' : ' ');
+        }
         return r;
     }
     const int bits = spec == 'b' ? 1 : spec == 'o' ? 3 : 4;
@@ -701,8 +708,11 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width) 
         for (int b = 0; b < bits; ++b) { uint32_t bi = lo + b; if (bi < w && ((v[bi / 64] >> (bi % 64)) & 1ULL)) x |= 1u << b; }
         r.insert(r.begin(), dig[x]);
     }
-    if (minw) { size_t i = 0; while (i + 1 < r.size() && r[i] == '0') ++i; r.erase(0, i); }
-    if (width > 0 && r.size() < static_cast<size_t>(width)) r.insert(0, static_cast<size_t>(width) - r.size(), '0');
+    if (minw || left) { size_t i = 0; while (i + 1 < r.size() && r[i] == '0') ++i; r.erase(0, i); }
+    if (width > 0 && r.size() < static_cast<size_t>(width)) {
+        if (left) r.append(static_cast<size_t>(width) - r.size(), ' ');
+        else r.insert(0, static_cast<size_t>(width) - r.size(), '0');
+    }
     return r;
 }
 // Verilator pattern output uses unpadded hexadecimal integral entries
@@ -751,6 +761,7 @@ std::string sequence_pattern(const T& value, uint32_t width) {
 inline uint64_t sv_time_units(uint64_t ticks, uint64_t scale) {
     return ticks / scale + (ticks % scale >= (scale + 1) / 2);
 }
+inline uint64_t sv_real_to_u64(double d);
 inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
     std::vector<FmtArg> args(list);
     std::string out;
@@ -800,8 +811,37 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             }
             switch (sp) {
                 case 'p': case 'd': case 'x': case 'b': case 'o':
-                    if (a.k == FmtArg::S) out += fmt_unescape(a.s); else if (a.k == FmtArg::R) out += a.r; else out += fmt_digits(a, sp, minw, width);
+                    if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                    else if (a.k == FmtArg::R) out += a.r;
+                    else if (a.real_value && sp != 'p') {
+                        const double dv = std::bit_cast<double>(a.u);
+                        const bool use64 = std::abs(dv) >= 2147483648.0;
+                        out += fmt_digits(FmtArg::u64(sv_real_to_u64(dv), use64 ? 64u : 32u, true), sp, minw, width, left);
+                    } else out += fmt_digits(a, sp, minw, width, left);
                     break;
+                case 'v': case 'V': {
+                    const uint32_t bw = a.w ? a.w : 1u;
+                    const size_t nwords = (bw + 63u) / 64u;
+                    for (uint32_t bi = bw; bi-- > 0;) {
+                        if (bi + 1u < bw) out.push_back(' ');
+                        uint64_t av = 0, bv = 0;
+                        const size_t wi = bi / 64u;
+                        const unsigned bo = bi % 64u;
+                        if (a.k == FmtArg::LogicBits) {
+                            if (wi < nwords) {
+                                av = (a.p[wi] >> bo) & 1ULL;
+                                bv = (a.p[nwords + wi] >> bo) & 1ULL;
+                            }
+                        } else if (a.k == FmtArg::W) {
+                            if (wi < nwords) av = (a.p[wi] >> bo) & 1ULL;
+                        } else if (a.k == FmtArg::U) {
+                            av = bi < 64u ? ((a.u >> bi) & 1ULL) : 0ULL;
+                        }
+                        if (bv) out += av ? "StX" : "HiZ";
+                        else out += av ? "St1" : "St0";
+                    }
+                    break;
+                }
                 case 'u': case 'z': {
                     const bool is_4state = (sp == 'z');
                     const uint32_t lbits = a.w ? a.w : 32u;

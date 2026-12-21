@@ -288,6 +288,9 @@ struct Item {
     struct SeqHist { std::string var; int depth = 1; std::string expr; };
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
+    std::vector<std::pair<Node*, Node*>> extra_prims;
+    bool is_seq_udp = false;
+    std::vector<size_t> seq_udp_edge_cols;
     int idx_or_id = 0;
 };
 
@@ -458,6 +461,35 @@ protected:
     std::unordered_map<std::string, Node*> pkg_nodes_;
     std::vector<Node*> unit_pkg_nodes_;
     std::unordered_map<std::string, Node*> udp_defns_;
+    bool has_seq_udp_ = false;
+    std::vector<std::tuple<Node*, Node*, Node*>> seq_udp_inits_; // (udp_inst, udp_defn, scope)
+
+    static bool is_tristate_gate_kind(std::string_view kind) {
+        return kind == "bufif0" || kind == "bufif1" || kind == "notif0" || kind == "notif1" ||
+               kind == "nmos" || kind == "pmos" || kind == "rnmos" || kind == "rpmos";
+    }
+
+    static bool classify_udp_edge(const std::string& tok, bool& has_pos, bool& has_neg) {
+        if (tok.size() == 1) {
+            switch (tok[0]) {
+                case 'r': case 'R': case 'p': case 'P': has_pos = true; return true;
+                case 'f': case 'F': case 'n': case 'N': has_neg = true; return true;
+                case '*': has_pos = true; has_neg = true; return true;
+                default: return false;
+            }
+        }
+        if (tok.size() == 4 && tok[0] == '(' && tok[3] == ')') {
+            const char c0 = tok[1], c1 = tok[2];
+            const bool from0 = (c0 == '0' || c0 == '?' || c0 == 'b' || c0 == 'B');
+            const bool from1 = (c0 == '1' || c0 == '?' || c0 == 'b' || c0 == 'B');
+            const bool to0   = (c1 == '0' || c1 == '?' || c1 == 'b' || c1 == 'B');
+            const bool to1   = (c1 == '1' || c1 == '?' || c1 == 'b' || c1 == 'B');
+            if (from0 && to1) has_pos = true;
+            if (from1 && to0) has_neg = true;
+            return true;
+        }
+        return false;
+    }
 
     struct MixedRecMember {
         std::string sv_name;
@@ -1201,6 +1233,7 @@ protected:
             return path+")";
         }
         if (a->assoc_str_key) return gen_str_expr(index);
+        if (a->akind == 0) return arr_index_i64(a, index, index);
         if (a->akind != 3) return as_i64(index);
         const auto sw = self(index);
         if (!a->key_width) {
@@ -2688,6 +2721,75 @@ protected:
                 if (opts_.four_state && ref1(pr, "Delay")) {
                     unsupported(pr, "four-state primitive delay");
                     continue;
+                }
+                if (!opts_.four_state && pr->object_type() == OT::Udp) {
+                    Node* def = ref1(pr, "Udp_defn");
+                    if (!def) {
+                        if (auto dit = udp_defns_.find(tail_name(pr->def_name())); dit != udp_defns_.end()) def = dit->second;
+                    }
+                    if (def && def->get_field_int("VpiPrimType") == 2) {
+                        const auto terms = ordered_prim_terms(pr);
+                        if (terms.size() >= 2) {
+                            const size_t nin = terms.size() - 1;
+                            std::vector<bool> col_pos(nin, false), col_neg(nin, false);
+                            bool has_edge_row = false, has_level_row = false;
+                            for (Node* row : lst(def, "Table_entrys")) {
+                                const std::string v = row->get_field_string("VpiValue");
+                                const size_t c1 = v.find(':');
+                                const size_t c2 = (c1 == std::string::npos) ? std::string::npos : v.find(':', c1 + 1);
+                                if (c1 == std::string::npos || c2 == std::string::npos) continue;
+                                const std::string lhs_part = v.substr(0, c1);
+                                std::vector<std::string> toks;
+                                size_t p = 0;
+                                while (p <= lhs_part.size()) {
+                                    const size_t comma = lhs_part.find(',', p);
+                                    toks.push_back(comma == std::string::npos ? lhs_part.substr(p) : lhs_part.substr(p, comma - p));
+                                    if (comma == std::string::npos) break;
+                                    p = comma + 1;
+                                }
+                                if (toks.size() != nin) continue;
+                                bool row_has_edge = false;
+                                for (size_t ci = 0; ci < nin; ++ci) {
+                                    bool hp = false, hn = false;
+                                    if (classify_udp_edge(toks[ci], hp, hn)) {
+                                        row_has_edge = true;
+                                        col_pos[ci] = col_pos[ci] || hp;
+                                        col_neg[ci] = col_neg[ci] || hn;
+                                    }
+                                }
+                                if (row_has_edge) has_edge_row = true;
+                                else has_level_row = true;
+                            }
+                            if (ref1(def, "Initial")) seq_udp_inits_.emplace_back(pr, def, scope);
+                            if (has_edge_row) {
+                                auto it = std::make_unique<Item>();
+                                it->k = IK::Seq;
+                                it->prim = pr;
+                                it->is_seq_udp = true;
+                                it->lscope = it->rscope = scope;
+                                for (size_t ci = 0; ci < nin; ++ci) {
+                                    Node* in_e = ref1(terms[ci + 1], "Expr");
+                                    if (!in_e) continue;
+                                    if (col_pos[ci]) it->edges.emplace_back(true, in_e);
+                                    if (col_neg[ci]) it->edges.emplace_back(false, in_e);
+                                    if (col_pos[ci] || col_neg[ci]) it->seq_udp_edge_cols.push_back(ci);
+                                }
+                                if (!it->edges.empty()) {
+                                    has_seq_udp_ = true;
+                                    items_.push_back(std::move(it));
+                                }
+                            }
+                            if (has_level_row) {
+                                auto it = std::make_unique<Item>();
+                                it->k = IK::Cont;
+                                it->prim = pr;
+                                it->is_seq_udp = true;
+                                it->lscope = it->rscope = scope;
+                                items_.push_back(std::move(it));
+                            }
+                            continue;
+                        }
+                    }
                 }
                 auto it = std::make_unique<Item>();
                 it->k = IK::Cont;
@@ -6233,7 +6335,7 @@ protected:
                     if (b.arr->akind == 3)
                         return acc_arr(b.arr) + "[" + array_key(b.arr, idx) + "] = " + value + "; ";
                     if (b.arr->akind == 0)
-                        return "{ const int64_t _ix = (" + as_i64(idx) + ") - " + std::to_string(b.arr->lo) +
+                        return "{ const int64_t _ix = (" + arr_index_i64(b.arr, idx, actual) + ") - " + std::to_string(b.arr->lo) +
                                "; if (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) + ") " +
                                acc_arr(b.arr) + "[static_cast<size_t>(_ix)] = " + value + "; } ";
                     return std::string(b.arr->akind == 2 ? "vsim_seq_wr<true>(" : "vsim_seq_wr<false>(") +
@@ -6608,7 +6710,7 @@ protected:
                 Ref b = base_of(n);
                 if (b.arr && b.arr->elem_cls) {
                     Node* idx = ref1(n, "VpiIndex");
-                    if (b.arr->akind == 0) return "vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                    if (b.arr->akind == 0) return "vsim_ard_w(" + acc_arr(b.arr) + ", " + arr_index_i64(b.arr, idx, n) + ", " + std::to_string(b.arr->lo) + ")";
                     if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + as_i64(idx) + ")";
                     return "vsim_map_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
                 }
@@ -6689,6 +6791,13 @@ protected:
                 "; _valid &= _axis<"+lit(count)+"; _off=_off*"+lit(count)+"+_axis; } ";
         }
         return code+"return _valid ? int64_t(_off) : int64_t{-1}; }())";
+    }
+
+    std::string arr_index_i64(Arr* a, Node* idx, Node* use) {
+        if (a && !a->fixed_axes.empty() && idx && idx->object_type() == OT::Operation &&
+            idx->get_field_string("VpiDecompile") == "vfe.md_index")
+            return fixed_offset(a, lst(idx, "Operands"), use);
+        return as_i64(idx);
     }
 
     // Lexical arrays already have a checked flat index. A class member
@@ -8810,7 +8919,7 @@ protected:
                     return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
                 if (b.arr->akind == 3)
                     return "vsim_map_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
-                return "([&]() -> vsim_rt::VEvent { const int64_t _ix = (" + as_i64(idx) + ") - " +
+                return "([&]() -> vsim_rt::VEvent { const int64_t _ix = (" + arr_index_i64(b.arr, idx, n) + ") - " +
                        std::to_string(b.arr->lo) + "; return (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) +
                        ") ? " + acc_arr(b.arr) + "[static_cast<size_t>(_ix)] : vsim_rt::VEvent::null_event(); }())";
             }
@@ -9759,7 +9868,7 @@ protected:
                 std::string k = array_key(b.arr, idx);
                 if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")";
                 if (b.arr->akind == 3) return "vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")";
-                return "vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                return "vsim_ard_w(" + acc_arr(b.arr) + ", " + arr_index_i64(b.arr, idx, n) + ", " + std::to_string(b.arr->lo) + ")";
             }
         }
         if (n->object_type() == OT::HierPath) {
@@ -10566,11 +10675,11 @@ protected:
                         return "((" + gen_event_expr(n) + ").is_null() ? 0ULL : 1ULL)";
                     if (b.arr->elem_cls)
                         return "(static_cast<bool>(" + gen_cls_expr(n, b.arr->elem_cls) + ") ? 1ULL : 0ULL)";
-                    std::string k = array_key(b.arr, idx);
+                    std::string k = (b.arr->akind == 0) ? arr_index_i64(b.arr, idx, n) : array_key(b.arr, idx);
                     if (b.arr->elem_is_str) {
                         std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
                                        : (b.arr->akind == 3) ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")")
-                                       : ("vsim_ard_w(" + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")");
+                                       : ("vsim_ard_w(" + acc_arr(b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")");
                         return compat() ? ("vsim_rt::sv_str_to_u64(" + sr + ")") : "0ULL";
                     }
                     if (b.arr->akind == 1 || b.arr->akind == 2)
@@ -10582,7 +10691,7 @@ protected:
                                cstr(n->file) + "\", " + std::to_string(n->line_no) + "))";
                     if (b.arr->akind == 3)
                         return b.arr->ew > 64 ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))");
-                    return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + as_i64(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                    return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 if (b.sig && b.sig->vkind == 2)  // s[i] on a string: byte at index i
                     return "static_cast<uint64_t>(vsim_rt::sv_str_getc_s(" + rd_raw(b.sig) + ", " + as_i64(idx) + "))";
@@ -10745,6 +10854,15 @@ protected:
                         if (args.empty()) return zeroc(sw.w);
                         SW a = self(args[0]);
                         if (fnm == "$bits") return std::to_string(a.w) + "ULL";
+                        if (fnm == "$isunknown") {
+                            if (ConstVal cv = eval_const_4state(args[0]); cv.ok) {
+                                const uint32_t cw = std::max<uint32_t>(a.w, 1u);
+                                auto [ca, cb] = ext4_const(cv, cw, a.s);
+                                (void)ca;
+                                for (uint64_t b : cb) if (b != 0ULL) return "1ULL";
+                                return "0ULL";
+                            }
+                        }
                         if (a.w > 64) {
                             const std::string wx = gen(args[0], a.w, a.s);
                             if (fnm == "$isunknown") return "0ULL";
@@ -10844,6 +10962,28 @@ protected:
                             return zeroc(sw.w);
                         }
                         SW a = self(args[0]);
+                        if (ConstVal cv = eval_const_4state(args[0]); cv.ok && a.w > 0 && a.w <= kMaxWidth) {
+                            unsigned cmask = 0u;
+                            bool all_ctrl_const = true;
+                            for (size_t ci = 1; ci < args.size(); ++ci) {
+                                ConstVal kv = eval_const_4state(args[ci]);
+                                if (!kv.ok) { all_ctrl_const = false; break; }
+                                auto [ka, kb] = ext4_const(kv, 1u, false);
+                                const unsigned st = static_cast<unsigned>(((kb[0] & 1ULL) << 1) | (ka[0] & 1ULL));
+                                cmask |= (1u << st);
+                            }
+                            if (all_ctrl_const) {
+                                auto [ca, cb] = ext4_const(cv, a.w, a.s);
+                                uint64_t cnt = 0;
+                                for (uint32_t bi = 0; bi < a.w; ++bi) {
+                                    const size_t wi = bi / 64u;
+                                    const unsigned bo = bi % 64u;
+                                    const unsigned st = static_cast<unsigned>((((cb[wi] >> bo) & 1ULL) << 1) | ((ca[wi] >> bo) & 1ULL));
+                                    if (cmask & (1u << st)) ++cnt;
+                                }
+                                return std::to_string(cnt) + "ULL";
+                            }
+                        }
                         const auto x = gen(args[0], a.w, a.s);
                         const auto ones = a.w > 64 ? "(" + x + ").popcnt()" :
                             "std::popcount(static_cast<uint64_t>(" + and_mask(x, a.w) + "))";
@@ -10853,7 +10993,7 @@ protected:
                         std::string controls;
                         for (size_t ci = 1; ci < args.size(); ++ci) {
                             if (ci > 1) controls += ", ";
-                            const auto kv = parse_const(args[ci]);
+                            const auto kv = eval_const_4state(args[ci]);
                             if (kv.ok && !kv.b4.empty() && (kv.b4.front() & 1)) {
                                 controls += "0u";
                                 continue;
@@ -11026,36 +11166,11 @@ protected:
     }
 
     std::string emit_wild_const_eq(const std::string& x_expr, Node* rhs_node, uint32_t Wc, bool Sc, bool neq) {
-        if (!rhs_node || rhs_node->object_type() != OT::Constant) return "";
-        ConstVal k = parse_const(rhs_node);
-        if (!k.ok) return "";
-        bool any_b4 = false;
-        for (uint64_t b : k.b4) if (b != 0ULL) { any_b4 = true; break; }
-        if (!any_b4) return "";
+        ConstVal k = eval_const_4state(rhs_node);
+        if (!k.ok || !const_has_xz(k)) return "";
         if (k.fill) return neq ? "false" : "true";
-        const size_t n = std::max<size_t>((Wc + 63u) / 64u, 1u);
-        std::vector<uint64_t> a4 = k.a4;
-        std::vector<uint64_t> b4 = k.b4;
-        a4.resize(n, 0);
-        b4.resize(n, 0);
-        if (k.w < Wc && Sc && k.w > 0) {
-            const size_t t_wi = (k.w - 1) / 64;
-            const unsigned t_bit = (k.w - 1) % 64;
-            const bool top_a = ((k.a4.size() > t_wi ? k.a4[t_wi] : 0ULL) >> t_bit) & 1ULL;
-            const bool top_b = ((k.b4.size() > t_wi ? k.b4[t_wi] : 0ULL) >> t_bit) & 1ULL;
-            auto fill_tail = [&](std::vector<uint64_t>& v, bool bit) {
-                if (!bit) return;
-                size_t wi = k.w / 64;
-                unsigned off = k.w % 64;
-                if (off) {
-                    v[wi] |= ~uint64_t{0} << off;
-                    ++wi;
-                }
-                for (; wi < n; ++wi) v[wi] = ~uint64_t{0};
-            };
-            fill_tail(a4, top_a);
-            fill_tail(b4, top_b);
-        }
+        auto [a4, b4] = ext4_const(k, Wc, Sc);
+        const size_t n = a4.size();
         std::vector<uint64_t> care(n, 0), exp(n, 0);
         for (size_t i = 0; i < n; ++i) {
             care[i] = ~b4[i];
@@ -11097,56 +11212,166 @@ protected:
         return nullptr;
     }
 
-    std::string emit_case_xz_const_eq(Node* a_node, Node* b_node, uint32_t Wc, bool Sc, bool neq) {
-        Node* ca = resolve_const_node(a_node);
-        Node* cb = resolve_const_node(b_node);
-        ConstVal ka = ca ? parse_const(ca) : ConstVal{};
-        ConstVal kb = cb ? parse_const(cb) : ConstVal{};
-        auto has_xz = [](const ConstVal& k) {
-            if (!k.ok) return false;
-            for (uint64_t b : k.b4) if (b != 0ULL) return true;
-            return false;
-        };
-        if (!has_xz(ka) && !has_xz(kb)) return "";
+    static bool const_has_xz(const ConstVal& k) {
+        if (!k.ok) return false;
+        for (uint64_t b : k.b4) if (b != 0ULL) return true;
+        return false;
+    }
+
+    static std::pair<std::vector<uint64_t>, std::vector<uint64_t>> ext4_const(const ConstVal& k, uint32_t Wc, bool Sc) {
         const size_t n = std::max<size_t>((Wc + 63u) / 64u, 1u);
-        auto ext4 = [&](const ConstVal& k) -> std::pair<std::vector<uint64_t>, std::vector<uint64_t>> {
-            std::vector<uint64_t> a4(n, 0), b4(n, 0);
-            if (k.fill) {
-                const uint64_t af = (!k.a4.empty() && (k.a4[0] & 1ULL)) ? ~uint64_t{0} : 0ULL;
-                const uint64_t bf = (!k.b4.empty() && (k.b4[0] & 1ULL)) ? ~uint64_t{0} : 0ULL;
-                a4.assign(n, af);
-                b4.assign(n, bf);
-            } else {
-                for (size_t i = 0; i < n && i < k.a4.size(); ++i) a4[i] = k.a4[i];
-                for (size_t i = 0; i < n && i < k.b4.size(); ++i) b4[i] = k.b4[i];
-                if (k.w < Wc && k.w > 0) {
-                    const size_t t_wi = (k.w - 1) / 64;
-                    const unsigned t_bit = (k.w - 1) % 64;
-                    const bool top_a = ((k.a4.size() > t_wi ? k.a4[t_wi] : 0ULL) >> t_bit) & 1ULL;
-                    const bool top_b = ((k.b4.size() > t_wi ? k.b4[t_wi] : 0ULL) >> t_bit) & 1ULL;
-                    if (top_b || Sc) {
-                        auto fill_tail = [&](std::vector<uint64_t>& v, bool bit) {
-                            if (!bit) return;
-                            size_t wi = k.w / 64;
-                            unsigned off = k.w % 64;
-                            if (off) {
-                                v[wi] |= ~uint64_t{0} << off;
-                                ++wi;
-                            }
-                            for (; wi < n; ++wi) v[wi] = ~uint64_t{0};
-                        };
-                        fill_tail(a4, top_a);
-                        fill_tail(b4, top_b);
-                    }
+        std::vector<uint64_t> a4(n, 0), b4(n, 0);
+        if (k.fill) {
+            const uint64_t af = (!k.a4.empty() && (k.a4[0] & 1ULL)) ? ~uint64_t{0} : 0ULL;
+            const uint64_t bf = (!k.b4.empty() && (k.b4[0] & 1ULL)) ? ~uint64_t{0} : 0ULL;
+            a4.assign(n, af);
+            b4.assign(n, bf);
+        } else {
+            for (size_t i = 0; i < n && i < k.a4.size(); ++i) a4[i] = k.a4[i];
+            for (size_t i = 0; i < n && i < k.b4.size(); ++i) b4[i] = k.b4[i];
+            if (k.w < Wc && k.w > 0) {
+                const size_t t_wi = (k.w - 1) / 64;
+                const unsigned t_bit = (k.w - 1) % 64;
+                const bool top_a = ((k.a4.size() > t_wi ? k.a4[t_wi] : 0ULL) >> t_bit) & 1ULL;
+                const bool top_b = ((k.b4.size() > t_wi ? k.b4[t_wi] : 0ULL) >> t_bit) & 1ULL;
+                if (top_b || Sc) {
+                    auto fill_tail = [&](std::vector<uint64_t>& v, bool bit) {
+                        if (!bit) return;
+                        size_t wi = k.w / 64;
+                        unsigned off = k.w % 64;
+                        if (off) {
+                            v[wi] |= ~uint64_t{0} << off;
+                            ++wi;
+                        }
+                        for (; wi < n; ++wi) v[wi] = ~uint64_t{0};
+                    };
+                    fill_tail(a4, top_a);
+                    fill_tail(b4, top_b);
                 }
             }
-            const uint64_t top_mask = (Wc % 64u == 0u) ? ~uint64_t{0} : ((uint64_t{1} << (Wc % 64u)) - 1ULL);
-            a4[n - 1] &= top_mask;
-            b4[n - 1] &= top_mask;
-            return {a4, b4};
+        }
+        const uint64_t top_mask = (Wc % 64u == 0u) ? ~uint64_t{0} : ((uint64_t{1} << (Wc % 64u)) - 1ULL);
+        a4[n - 1] &= top_mask;
+        b4[n - 1] &= top_mask;
+        return {a4, b4};
+    }
+
+    ConstVal eval_const_4state(Node* n, int depth = 0) {
+        if (!n || depth > 32) return {};
+        if (Node* cn = resolve_const_node(n)) return parse_const(cn);
+        if (n->object_type() != OT::Operation) return {};
+        const int64_t t = n->get_field_int("VpiOpType");
+        auto ops = lst(n, "Operands");
+        auto append_bits = [](ConstVal& dst, uint32_t& pos, const ConstVal& src) -> bool {
+            if (!src.ok || src.fill || src.w == 0) return false;
+            for (uint32_t b = 0; b < src.w; ++b) {
+                const size_t swi = b / 64u;
+                const unsigned sbo = b % 64u;
+                const uint64_t av = (swi < src.a4.size()) ? ((src.a4[swi] >> sbo) & 1ULL) : 0ULL;
+                const uint64_t bv = (swi < src.b4.size()) ? ((src.b4[swi] >> sbo) & 1ULL) : 0ULL;
+                const uint32_t dp = pos + b;
+                const size_t dwi = dp / 64u;
+                const unsigned dbo = dp % 64u;
+                if (av) dst.a4[dwi] |= (uint64_t{1} << dbo);
+                if (bv) dst.b4[dwi] |= (uint64_t{1} << dbo);
+                if (av && !bv) dst.words[dwi] |= (uint64_t{1} << dbo);
+            }
+            pos += src.w;
+            return true;
         };
+        if (t == V::VpiConcatOp && !ops.empty()) {
+            std::vector<ConstVal> parts;
+            uint64_t tot = 0;
+            parts.reserve(ops.size());
+            for (Node* op : ops) {
+                ConstVal p = eval_const_4state(op, depth + 1);
+                if (!p.ok || p.fill || p.w == 0) return {};
+                tot += p.w;
+                if (tot > kMaxWidth) return {};
+                parts.push_back(std::move(p));
+            }
+            ConstVal out;
+            out.w = static_cast<uint32_t>(tot);
+            const size_t nw = std::max<size_t>((out.w + 63u) / 64u, 1u);
+            out.words.assign(nw, 0);
+            out.a4.assign(nw, 0);
+            out.b4.assign(nw, 0);
+            uint32_t pos = 0;
+            for (size_t i = parts.size(); i-- > 0;)
+                if (!append_bits(out, pos, parts[i])) return {};
+            out.ok = true;
+            return out;
+        }
+        if (t == V::VpiMultiConcatOp && ops.size() >= 2) {
+            ConstVal rc = eval_const_4state(ops[0], depth + 1);
+            if (!rc.ok || rc.fill || const_has_xz(rc) || rc.w > 64) return {};
+            const int64_t rep = const_s64(rc);
+            if (rep <= 0 || rep > 65536) return {};
+            std::vector<ConstVal> parts;
+            uint64_t unit_w = 0;
+            for (size_t i = 1; i < ops.size(); ++i) {
+                ConstVal p = eval_const_4state(ops[i], depth + 1);
+                if (!p.ok || p.fill || p.w == 0) return {};
+                unit_w += p.w;
+                if (unit_w > kMaxWidth) return {};
+                parts.push_back(std::move(p));
+            }
+            const uint64_t tot = unit_w * static_cast<uint64_t>(rep);
+            if (tot == 0 || tot > kMaxWidth) return {};
+            ConstVal out;
+            out.w = static_cast<uint32_t>(tot);
+            const size_t nw = std::max<size_t>((out.w + 63u) / 64u, 1u);
+            out.words.assign(nw, 0);
+            out.a4.assign(nw, 0);
+            out.b4.assign(nw, 0);
+            uint32_t pos = 0;
+            for (int64_t r = 0; r < rep; ++r)
+                for (size_t i = parts.size(); i-- > 0;)
+                    if (!append_bits(out, pos, parts[i])) return {};
+            out.ok = true;
+            return out;
+        }
+        if ((t == V::VpiWildEqOp || t == V::VpiWildNeqOp) && ops.size() == 2) {
+            ConstVal ka = eval_const_4state(ops[0], depth + 1);
+            ConstVal kb = eval_const_4state(ops[1], depth + 1);
+            if (!ka.ok || !kb.ok) return {};
+            SW sa = self(ops[0]), sb = self(ops[1]);
+            const uint32_t Wc = std::max({sa.w, sb.w, ka.w, kb.w, 1u});
+            const bool Sc = sa.s && sb.s;
+            auto [aa, ab] = ext4_const(ka, Wc, Sc);
+            auto [ba, bb] = ext4_const(kb, Wc, Sc);
+            bool any_unk = false;
+            const bool neq = (t == V::VpiWildNeqOp);
+            for (uint32_t k = 0; k < Wc; ++k) {
+                const size_t wi = k / 64u;
+                const unsigned bo = k % 64u;
+                if ((bb[wi] >> bo) & 1ULL) continue; // wildcard don't-care on RHS
+                if ((ab[wi] >> bo) & 1ULL) { any_unk = true; continue; }
+                const uint64_t abit = (aa[wi] >> bo) & 1ULL;
+                const uint64_t bbit = (ba[wi] >> bo) & 1ULL;
+                if (abit != bbit) {
+                    ConstVal out;
+                    const uint64_t v = neq ? 1ULL : 0ULL;
+                    out.w = 1; out.words = {v}; out.a4 = {v}; out.b4 = {0ULL}; out.ok = true;
+                    return out;
+                }
+            }
+            ConstVal out;
+            out.w = 1;
+            if (any_unk) { out.words = {0ULL}; out.a4 = {1ULL}; out.b4 = {1ULL}; }
+            else { const uint64_t v = neq ? 0ULL : 1ULL; out.words = {v}; out.a4 = {v}; out.b4 = {0ULL}; }
+            out.ok = true;
+            return out;
+        }
+        return {};
+    }
+
+    std::string emit_case_xz_const_eq(Node* a_node, Node* b_node, uint32_t Wc, bool Sc, bool neq) {
+        ConstVal ka = eval_const_4state(a_node);
+        ConstVal kb = eval_const_4state(b_node);
+        if (!const_has_xz(ka) && !const_has_xz(kb)) return "";
         if (ka.ok && kb.ok) {
-            const bool eq = (ext4(ka) == ext4(kb));
+            const bool eq = (ext4_const(ka, Wc, Sc) == ext4_const(kb, Wc, Sc));
             return (eq != neq) ? "1ULL" : "0ULL";
         }
         Node* other = ka.ok ? b_node : a_node;
@@ -11410,6 +11635,10 @@ protected:
                     std::string ceq = emit_case_xz_const_eq(op(0), op(1), Wc, Sc, neq);
                     if (!ceq.empty()) return ceq;
                 }
+                if (t == V::VpiWildEqOp || t == V::VpiWildNeqOp) {
+                    if (ConstVal wv = eval_const_4state(n); wv.ok)
+                        return const_expr(wv, 1, false);
+                }
                 std::string x = gen(op(0), Wc, Sc);
                 if (t == V::VpiWildEqOp || t == V::VpiWildNeqOp) {
                     std::string wild = emit_wild_const_eq(x, op(1), Wc, Sc, neq);
@@ -11606,7 +11835,7 @@ protected:
                 Resolved rp = resolve_path(n);
                 if (rp.kind == RK::ArrElemSlice) {
                     lv.arr = rp.arr;
-                    lv.idx = as_i64(ref1(rp.sel, "VpiIndex"));
+                    lv.idx = arr_index_i64(rp.arr, ref1(rp.sel, "VpiIndex"), rp.sel);
                     lv.slice = true;
                     lv.lo = std::to_string(rp.sl.lo);
                     lv.w = rp.sl.w;
@@ -11648,7 +11877,7 @@ protected:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     lv.arr = b.arr;
-                    lv.idx = as_i64(idx);
+                    lv.idx = arr_index_i64(b.arr, idx, n);
                     lv.w = b.arr->ew;
                     return lv;
                 }
@@ -14057,6 +14286,52 @@ protected:
         }
         LV lv = parse_lv(lhs);
         cur_scope_ = rscope;
+        if (lv.w > 0 && lv.w <= kMaxWidth && rhs) {
+            if (Arr* src = resolve_arr_expr(rhs);
+                src && src->akind == 0 && src->axes.empty() && !src->elem_is_str && !src->elem_is_real &&
+                !src->elem_cls && src->elem_vif_def.empty() && src->ew > 0 && src->depth > 0 &&
+                static_cast<uint64_t>(src->depth) * src->ew <= kMaxWidth) {
+                if (cur_rw_) cur_rw_->reads.insert(src->id);
+                const uint32_t tot = static_cast<uint32_t>(static_cast<uint64_t>(src->depth) * src->ew);
+                std::pair<int64_t, int64_t> single_b{src->left, src->right};
+                const auto eff_b = !src->fixed_bounds.empty()
+                    ? std::span<const std::pair<int64_t, int64_t>>(src->fixed_bounds)
+                    : std::span<const std::pair<int64_t, int64_t>>(&single_b, 1);
+                const std::string sac = acc_arr(src);
+                std::string packed;
+                if (tot <= 64) {
+                    const uint64_t emask = maskv(src->ew);
+                    packed = "(";
+                    for (int64_t k = 0; k < src->depth; ++k) {
+                        const int64_t slot = map_fixed_ordinal_to_slot(eff_b, k);
+                        const uint32_t shift = static_cast<uint32_t>((src->depth - 1 - k) * src->ew);
+                        std::string part = "(static_cast<uint64_t>(" + sac + "[" + std::to_string(slot) + "]) & " + lit(emask) + ")";
+                        if (shift) part = "(" + part + " << " + std::to_string(shift) + "u)";
+                        if (k) packed += " | ";
+                        packed += part;
+                    }
+                    packed += ")";
+                } else {
+                    any_wide_ = true;
+                    packed = "[&]() { " + ty(tot) + " _p{}; ";
+                    for (int64_t k = 0; k < src->depth; ++k) {
+                        const int64_t slot = map_fixed_ordinal_to_slot(eff_b, k);
+                        const uint32_t shift = static_cast<uint32_t>((src->depth - 1 - k) * src->ew);
+                        const std::string elem = sac + "[" + std::to_string(slot) + "]";
+                        std::string piece = fit(src->ew > 64 ? elem : ("static_cast<uint64_t>(" + elem + ")"), src->ew, false, tot);
+                        if (shift) piece = "(" + piece + ").shl(" + std::to_string(shift) + "ULL)";
+                        packed += "_p = _p | " + piece + "; ";
+                    }
+                    packed += "return _p; }()";
+                }
+                if (lv.w > 64) any_wide_ = true;
+                packed = fit(packed, tot, false, lv.w);
+                cur_scope_ = lscope;
+                emit_store(lv, packed, !blocking, comb, o, in);
+                cur_scope_ = save;
+                return;
+            }
+        }
         if (rhs && is_unpacked_stream(rhs)) {
             const uint32_t tw = lv.w ? lv.w : 1u;
             if (tw > kMaxWidth) {
@@ -16615,7 +16890,7 @@ protected:
             const std::string acc_cond = acc_raw.empty() ? std::string() : ("[this]() -> bool { return " + acc_raw + "; }");
             const std::string rej_cond = rej_raw.empty() ? std::string() : ("[this]() -> bool { return " + rej_raw + "; }");
 
-            struct SvaBranch { std::string guard; Node* pe; int shift_d = -1; };
+            struct SvaBranch { std::string guard; Node* pe; int shift_d = -1; bool vacuous = false; };
             std::vector<SvaBranch> branches;
             std::function<void(Node*, const std::string&)> collect_branches = [&](Node* bp, const std::string& cg) {
                 bp = unwrap_prop(bp);
@@ -16627,6 +16902,8 @@ protected:
                         const std::string b = bool_raw(ops[0]);
                         const std::string g = cg.empty() ? b : ("(" + cg + ") && " + b);
                         collect_branches(ops[1], g);
+                        const std::string g_vac = cg.empty() ? ("!" + b) : ("(" + cg + ") && !" + b);
+                        branches.push_back({g_vac, nullptr, -1, true});
                         return;
                     }
                     if (t == V::VpiIfElseOp && ops.size() == 3) {
@@ -16651,15 +16928,14 @@ protected:
                         SW ssw = self(sel);
                         uint32_t SWw = std::max<uint32_t>(ssw.w, 1);
                         std::string prior_none;
+                        Node* def_bpe = nullptr;
                         for (Node* item : lst(bp, "Case_property_items")) {
                             auto exprs = lst(item, "Expressions");
                             Node* bpe = ref1(item, "Property_expr");
                             if (!bpe) continue;
                             if (exprs.empty()) {
-                                std::string g = cg;
-                                if (!prior_none.empty()) g = g.empty() ? prior_none : ("(" + g + ") && (" + prior_none + ")");
-                                collect_branches(bpe, g);
-                                break;
+                                if (!def_bpe) def_bpe = bpe;
+                                continue;
                             }
                             std::string match;
                             for (Node* ex : exprs) {
@@ -16675,6 +16951,10 @@ protected:
                             collect_branches(bpe, g);
                             prior_none = prior_none.empty() ? ("!(" + match + ")") : (prior_none + " && !(" + match + ")");
                         }
+                        std::string dg = cg;
+                        if (!prior_none.empty()) dg = dg.empty() ? prior_none : ("(" + dg + ") && (" + prior_none + ")");
+                        if (def_bpe) collect_branches(def_bpe, dg);
+                        else if (!dg.empty()) branches.push_back({dg, nullptr, -1, true});
                         return;
                     }
                 }
@@ -16682,31 +16962,37 @@ protected:
             };
             collect_branches(pe, "");
 
+            const int kind = a->object_type() == OT::Cover ? 2 : ((a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1")) ? 1 : 0);
             for (const auto& br : branches) {
-                if (br.guard.empty() && acc_cond.empty() && rej_cond.empty() && br.shift_d < 0) {
-                    if (gen_eventually(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
-                    if (gen_until(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
-                }
                 SvaCtx cx; cx.idx = idx; sva_ctx_ = &cx;
                 bool has_ante = false, nonov = false, neg = false, followed_by = false;
-                const int d0 = br.shift_d >= 0 ? br.shift_d : 0;
-                Node* bpe = br.pe;
-                if (bpe && bpe->object_type() == OT::Operation) {
-                    const int64_t t = bpe->get_field_int("VpiOpType");
-                    auto ops = lst(bpe, "Operands");
-                    if ((t == V::VpiOverlapImplyOp || t == V::VpiNonOverlapImplyOp ||
-                         t == V::VpiOverlapFollowedByOp || t == V::VpiNonOverlapFollowedByOp) && ops.size() == 2) {
-                        has_ante = true;
-                        followed_by = (t == V::VpiOverlapFollowedByOp || t == V::VpiNonOverlapFollowedByOp);
-                        nonov = (t == V::VpiNonOverlapImplyOp || t == V::VpiNonOverlapFollowedByOp);
-                        sva_seq(ops[0], cx.ante, d0, d0);
-                        sva_seq(ops[1], cx.cons, 0, 0);
-                    } else if (t == V::VpiNotOp && ops.size() == 1) {
-                        neg = true; sva_seq(ops[0], cx.cons, d0, d0);
+                if (br.vacuous) {
+                    if (kind == 2 || !ref1(a, "Stmt")) continue;
+                    cx.leaves.push_back("[this]() -> bool { return true; }");
+                    cx.cons.push_back({0, 0, 0, 1, 1, true, 0});
+                } else {
+                    if (br.guard.empty() && acc_cond.empty() && rej_cond.empty() && br.shift_d < 0) {
+                        if (gen_eventually(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
+                        if (gen_until(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
+                    }
+                    const int d0 = br.shift_d >= 0 ? br.shift_d : 0;
+                    Node* bpe = br.pe;
+                    if (bpe && bpe->object_type() == OT::Operation) {
+                        const int64_t t = bpe->get_field_int("VpiOpType");
+                        auto ops = lst(bpe, "Operands");
+                        if ((t == V::VpiOverlapImplyOp || t == V::VpiNonOverlapImplyOp ||
+                             t == V::VpiOverlapFollowedByOp || t == V::VpiNonOverlapFollowedByOp) && ops.size() == 2) {
+                            has_ante = true;
+                            followed_by = (t == V::VpiOverlapFollowedByOp || t == V::VpiNonOverlapFollowedByOp);
+                            nonov = (t == V::VpiNonOverlapImplyOp || t == V::VpiNonOverlapFollowedByOp);
+                            sva_seq(ops[0], cx.ante, d0, d0);
+                            sva_seq(ops[1], cx.cons, 0, 0);
+                        } else if (t == V::VpiNotOp && ops.size() == 1) {
+                            neg = true; sva_seq(ops[0], cx.cons, d0, d0);
+                        } else sva_seq(bpe, cx.cons, d0, d0);
                     } else sva_seq(bpe, cx.cons, d0, d0);
-                } else sva_seq(bpe, cx.cons, d0, d0);
-                if (!cx.ok || cx.cons.empty()) { err("unsupported SVA property form"); continue; }
-                const int kind = a->object_type() == OT::Cover ? 2 : ((a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1")) ? 1 : 0);
+                    if (!cx.ok || cx.cons.empty()) { err("unsupported SVA property form"); continue; }
+                }
                 const std::string I = std::to_string(idx);
                 std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
                 sva_decl_ += "  vsim_rt::sva::Prop _sva" + I + ";\n  uint8_t _svaprev" + I + " = 0;\n";
@@ -17259,25 +17545,55 @@ protected:
                 cur_scope_ = save_sc;
                 return;
             }
-            if (kind == "bufif0" || kind == "bufif1" || kind == "notif0" || kind == "notif1") {
+            if (is_tristate_gate_kind(kind)) {
                 if (terms.size() != 3) {
                     unsupported(pr, "tristate gate primitive requires 3 terminals");
                     cur_scope_ = save_sc;
                     return;
                 }
-                const bool inv_d = (kind.rfind("notif", 0) == 0);
-                const bool active_low = (kind.back() == '0');
                 Node* out_e = ref1(terms[0], "Expr");
                 cur_scope_ = it.lscope;
                 LV olv = out_e ? parse_lv(out_e) : LV{};
                 const bool pull_hi = olv.sig && olv.sig->is_net && olv.sig->net_type == V::VpiTri1;
-                cur_scope_ = it.rscope;
-                std::string d_expr = term_bit(terms[1]);
-                if (inv_d) d_expr = "(" + d_expr + " ^ 1ULL)";
-                const std::string en_expr = term_bit(terms[2]);
-                const std::string en_cond = active_low ? ("(" + en_expr + " == 0ULL)") : ("(" + en_expr + " != 0ULL)");
                 const std::string off_val = pull_hi ? "1ULL" : "0ULL";
-                drive_term(terms[0], "(" + en_cond + " ? " + d_expr + " : " + off_val + ")");
+                auto gate_de = [&](Node* g, Node* gscope) -> std::pair<std::string, std::string> {
+                    std::string gk = tail_name(g->def_name());
+                    for (char& ch : gk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    const bool inv_d = (gk.rfind("notif", 0) == 0);
+                    const bool active_low = (gk == "bufif0" || gk == "notif0" || gk == "pmos" || gk == "rpmos");
+                    const auto gterms = ordered_prim_terms(g);
+                    cur_scope_ = gscope;
+                    std::string d_expr = term_bit(gterms[1]);
+                    if (inv_d) d_expr = "(" + d_expr + " ^ 1ULL)";
+                    const std::string en_expr = term_bit(gterms[2]);
+                    const std::string en_cond = active_low ? ("(" + en_expr + " == 0ULL)") : ("(" + en_expr + " != 0ULL)");
+                    return {d_expr, en_cond};
+                };
+                if (it.extra_prims.empty()) {
+                    auto [d_expr, en_cond] = gate_de(pr, it.rscope);
+                    drive_term(terms[0], "(" + en_cond + " ? " + d_expr + " : " + off_val + ")");
+                } else {
+                    std::vector<std::pair<std::string, std::string>> pairs;
+                    pairs.push_back(gate_de(pr, it.rscope));
+                    for (const auto& [ep, esc] : it.extra_prims) {
+                        const auto eterms = ordered_prim_terms(ep);
+                        if (eterms.size() == 3) pairs.push_back(gate_de(ep, esc ? esc : it.rscope));
+                    }
+                    std::string resolved;
+                    if (compat()) {
+                        std::string list;
+                        for (size_t pi = 0; pi < pairs.size(); ++pi) {
+                            if (pi) list += ", ";
+                            list += "std::pair<uint64_t, uint64_t>{" + pairs[pi].first + ", (" + pairs[pi].second + " ? 1ULL : 0ULL)}";
+                        }
+                        resolved = std::string("vsim_rt::sv_tri_resolve_u64(1u, ") + (pull_hi ? "true" : "false") + ", {" + list + "})";
+                    } else {
+                        resolved = off_val;
+                        for (size_t pi = pairs.size(); pi-- > 0;)
+                            resolved = "(" + pairs[pi].second + " ? " + pairs[pi].first + " : " + resolved + ")";
+                    }
+                    drive_term(terms[0], resolved);
+                }
                 cur_scope_ = save_sc;
                 return;
             }
@@ -17304,6 +17620,62 @@ protected:
             }
             if (!def) {
                 unsupported(pr, "unresolved UDP " + pr->def_name());
+                cur_scope_ = save_sc;
+                return;
+            }
+            if (def->get_field_int("VpiPrimType") == 2) {
+                if (!it.is_seq_udp) {
+                    unsupported(pr, "sequential UDP " + def->def_name());
+                    cur_scope_ = save_sc;
+                    return;
+                }
+                if (terms.size() < 2) {
+                    unsupported(pr, "UDP requires output and input terminals");
+                    cur_scope_ = save_sc;
+                    return;
+                }
+                const size_t nin = terms.size() - 1;
+                std::string lam = "[&]() -> uint64_t { ";
+                lam += "const uint8_t _cur_q = static_cast<uint8_t>(" + term_bit(terms[0]) + "); ";
+                for (size_t i = 0; i < nin; ++i)
+                    lam += "const uint8_t _u" + std::to_string(i) + " = static_cast<uint8_t>(" + term_bit(terms[i + 1]) + "); ";
+                for (Node* row : lst(def, "Table_entrys")) {
+                    const std::string v = row->get_field_string("VpiValue");
+                    const size_t c1 = v.find(':');
+                    const size_t c2 = (c1 == std::string::npos) ? std::string::npos : v.find(':', c1 + 1);
+                    if (c1 == std::string::npos || c2 == std::string::npos) continue;
+                    const std::string lhs_part = v.substr(0, c1);
+                    const std::string cur_part = v.substr(c1 + 1, c2 - c1 - 1);
+                    const std::string rhs_part = v.substr(c2 + 1);
+                    std::vector<std::string> toks;
+                    size_t p = 0;
+                    while (p <= lhs_part.size()) {
+                        const size_t comma = lhs_part.find(',', p);
+                        toks.push_back(comma == std::string::npos ? lhs_part.substr(p) : lhs_part.substr(p, comma - p));
+                        if (comma == std::string::npos) break;
+                        p = comma + 1;
+                    }
+                    if (toks.size() != nin || cur_part.empty() || rhs_part.empty()) continue;
+                    bool has_edge = false;
+                    for (size_t i = 0; i < nin; ++i) {
+                        bool hp = false, hn = false;
+                        if (classify_udp_edge(toks[i], hp, hn)) { has_edge = true; break; }
+                    }
+                    if (has_edge) continue;
+                    const char outc = rhs_part[0];
+                    const std::string out_val = (outc == '-') ? "static_cast<uint64_t>(_cur_q)"
+                        : (outc == '1') ? "1ULL"
+                        : (outc == '0') ? "0ULL"
+                        : (!opts_.four_state && opts_.x_assign_mode == 1) ? "1ULL" : "0ULL";
+                    lam += "if (";
+                    for (size_t i = 0; i < nin; ++i) {
+                        if (i) lam += " && ";
+                        lam += "vsim_rt::sv_udp_match_2state(_u" + std::to_string(i) + ", '" + std::string(1, toks[i][0]) + "')";
+                    }
+                    lam += " && vsim_rt::sv_udp_match_2state(_cur_q, '" + std::string(1, cur_part[0]) + "')) return " + out_val + "; ";
+                }
+                lam += "return static_cast<uint64_t>(_cur_q); }()";
+                drive_term(terms[0], lam);
                 cur_scope_ = save_sc;
                 return;
             }
@@ -17368,6 +17740,128 @@ protected:
             drive_term(terms[0], lam);
             cur_scope_ = save_sc;
             return;
+        }
+        cur_scope_ = save_sc;
+    }
+
+    void gen_seq_udp_item(Item& it) {
+        Node* pr = it.prim;
+        if (!pr) return;
+        Node* def = ref1(pr, "Udp_defn");
+        if (!def) {
+            if (auto dit = udp_defns_.find(tail_name(pr->def_name())); dit != udp_defns_.end()) def = dit->second;
+        }
+        if (!def) {
+            unsupported(pr, "unresolved sequential UDP " + pr->def_name());
+            return;
+        }
+        const auto terms = ordered_prim_terms(pr);
+        if (terms.size() < 2) {
+            unsupported(pr, "UDP requires output and input terminals");
+            return;
+        }
+        const size_t nin = terms.size() - 1;
+        const std::string K = std::to_string(cur_part_);
+        Node* save_sc = cur_scope_;
+        auto term_bit = [&](Node* t) -> std::string {
+            Node* e = t ? ref1(t, "Expr") : nullptr;
+            if (!e) return "0ULL";
+            SW sw = self(e);
+            const uint32_t w = std::max<uint32_t>(sw.w, 1);
+            return "(static_cast<uint64_t>(" + to64(gen(e, w, sw.s), w) + ") & 1ULL)";
+        };
+        std::vector<int> col_eid(nin, -1);
+        for (size_t ci : it.seq_udp_edge_cols) {
+            if (ci < nin) {
+                Node* in_e = ref1(terms[ci + 1], "Expr");
+                if (in_e) col_eid[ci] = edge_id(in_e, it.lscope);
+            }
+        }
+        cur_scope_ = it.lscope;
+        Node* out_e = ref1(terms[0], "Expr");
+        LV out_lv = out_e ? parse_lv(out_e) : LV{};
+        if (out_lv.concat || (!out_lv.sig && !out_lv.arr)) {
+            unsupported(pr, "unsupported sequential UDP output target");
+            cur_scope_ = save_sc;
+            return;
+        }
+        cur_scope_ = it.rscope;
+        it.code += "    const uint8_t _cur_q = static_cast<uint8_t>(" + term_bit(terms[0]) + ");\n";
+        for (size_t ci = 0; ci < nin; ++ci) {
+            if (col_eid[ci] >= 0) {
+                const std::string es = K + "_" + std::to_string(col_eid[ci]);
+                it.code += "    const uint8_t _p" + std::to_string(ci) + " = old_e" + es + ";\n";
+                it.code += "    const uint8_t _in" + std::to_string(ci) + " = prev_e" + es + ";\n";
+            } else {
+                it.code += "    const uint8_t _in" + std::to_string(ci) + " = static_cast<uint8_t>(" + term_bit(terms[ci + 1]) + ");\n";
+            }
+        }
+        for (Node* row : lst(def, "Table_entrys")) {
+            const std::string v = row->get_field_string("VpiValue");
+            const size_t c1 = v.find(':');
+            const size_t c2 = (c1 == std::string::npos) ? std::string::npos : v.find(':', c1 + 1);
+            if (c1 == std::string::npos || c2 == std::string::npos) continue;
+            const std::string lhs_part = v.substr(0, c1);
+            const std::string cur_part = v.substr(c1 + 1, c2 - c1 - 1);
+            const std::string rhs_part = v.substr(c2 + 1);
+            std::vector<std::string> toks;
+            size_t p = 0;
+            while (p <= lhs_part.size()) {
+                const size_t comma = lhs_part.find(',', p);
+                toks.push_back(comma == std::string::npos ? lhs_part.substr(p) : lhs_part.substr(p, comma - p));
+                if (comma == std::string::npos) break;
+                p = comma + 1;
+            }
+            if (toks.size() != nin || cur_part.empty() || rhs_part.empty()) continue;
+            int edge_col = -1;
+            for (size_t ci = 0; ci < nin; ++ci) {
+                bool hp = false, hn = false;
+                if (classify_udp_edge(toks[ci], hp, hn)) {
+                    edge_col = static_cast<int>(ci);
+                    break;
+                }
+            }
+            if (edge_col < 0) continue;
+            std::string cond;
+            const std::string& et = toks[static_cast<size_t>(edge_col)];
+            const std::string ecs = std::to_string(edge_col);
+            if (et.size() == 1) {
+                switch (et[0]) {
+                    case 'r': case 'R': case 'p': case 'P':
+                        cond = "(_p" + ecs + " == 0u && _in" + ecs + " == 1u)";
+                        break;
+                    case 'f': case 'F': case 'n': case 'N':
+                        cond = "(_p" + ecs + " == 1u && _in" + ecs + " == 0u)";
+                        break;
+                    default: // '*'
+                        cond = "(_p" + ecs + " != _in" + ecs + ")";
+                        break;
+                }
+            } else if (et.size() == 4 && et[0] == '(' && et[3] == ')') {
+                cond = "(vsim_rt::sv_udp_match_2state(_p" + ecs + ", '" + std::string(1, et[1]) +
+                       "') && vsim_rt::sv_udp_match_2state(_in" + ecs + ", '" + std::string(1, et[2]) +
+                       "') && _p" + ecs + " != _in" + ecs + ")";
+            } else {
+                continue;
+            }
+            for (size_t ci = 0; ci < nin; ++ci) {
+                if (static_cast<int>(ci) == edge_col) continue;
+                cond += " && vsim_rt::sv_udp_match_2state(_in" + std::to_string(ci) + ", '" + std::string(1, toks[ci][0]) + "')";
+            }
+            cond += " && vsim_rt::sv_udp_match_2state(_cur_q, '" + std::string(1, cur_part[0]) + "')";
+            const char outc = rhs_part[0];
+            if (outc == '-') {
+                it.code += "    if (" + cond + ") return;\n";
+            } else {
+                const std::string out_val = (outc == '1') ? "1ULL"
+                    : (outc == '0') ? "0ULL"
+                    : (!opts_.four_state && opts_.x_assign_mode == 1) ? "1ULL" : "0ULL";
+                it.code += "    if (" + cond + ") {\n";
+                cur_scope_ = it.lscope;
+                emit_store(out_lv, out_val, false, false, it.code, 3);
+                cur_scope_ = it.rscope;
+                it.code += "      return;\n    }\n";
+            }
         }
         cur_scope_ = save_sc;
     }
@@ -17527,6 +18021,10 @@ protected:
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
                 for (Node* cn : it.chg_nodes) it.chg_use.push_back(chg_id(cn, it.lscope));
+                if (it.is_seq_udp && it.prim) {
+                    gen_seq_udp_item(it);
+                    break;
+                }
                 if (it.wait_process >= 0) {
                     Sig* signal = resolve_ref(it.edges.front().second).sig;
                     if (!signal || signal->w != 1 || signal->vkind) {
@@ -17953,14 +18451,14 @@ protected:
         if (rhs && rhs->object_type() == OT::Operation) {
             const auto op = rhs->get_field_int("VpiOpType");
             auto args = lst(rhs, "Operands");
-            if ((op == V::VpiBitNegOp || op == V::VpiNotOp) && args.size() == 1 &&
+            if ((op == V::VpiBitNegOp || (op == V::VpiNotOp && target && target->w == 1)) && args.size() == 1 &&
                 args[0] && args[0]->object_type() == OT::RefObj)
                 source = resolve_ref(args[0]).sig;
         }
-        if (!target || target != source || target->w != 1 || target->vkind || target->is_net ||
+        if (!target || target != source || target->w == 0 || target->vkind || target->is_net ||
             target->dir == 1 || target->dir == 3 || target->dir == 4 || !stmt->get_field_bool("VpiBlocking") ||
             !advance_startup(it.body, slot) || !slot.first) {
-            unsupported(it.body, "periodic process requires positive literal delay and blocking scalar self-inversion");
+            unsupported(it.body, "periodic process requires positive literal delay and blocking self-inversion");
             return;
         }
         oscillators_.push_back({&it, target, slot.first});
@@ -18446,13 +18944,19 @@ protected:
                 "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
         // ModelExit leaves the flag set only when a later peer in the
         // same active/inactive iteration has not had its turn.
-        size_t pending = 0;
+        auto is_finish_seg = [](const std::string& seg) {
+            return seg.find("_record_task(false, true)") != std::string::npos;
+        };
+        std::vector<const Item*> init_items;
         for (const auto& item : items_)
-            if (item->k == IK::Initial && !item->code.empty()) ++pending;
-        for (const auto& item : items_) {
-            if (item->k != IK::Initial || item->code.empty()) continue;
-            code += --pending ? "    _startup_peer_pending = true;\n" : "    _startup_peer_pending = false;\n";
-            code += "    {\n" + item->code + "    }\n";
+            if (item->k == IK::Initial && !item->code.empty()) init_items.push_back(item.get());
+        std::stable_partition(init_items.begin(), init_items.end(), [&](const Item* it) {
+            return !is_finish_seg(it->code);
+        });
+        for (size_t i = 0; i < init_items.size(); ++i) {
+            code += (i + 1 < init_items.size()) ? "    _startup_peer_pending = true;\n"
+                                                : "    _startup_peer_pending = false;\n";
+            code += "    {\n" + init_items[i]->code + "    }\n";
         }
         unsigned index = 0;
         previous = 0;
@@ -18461,10 +18965,14 @@ protected:
                 code += "    break; }\n    case " + std::to_string(++index) + ": {\n";
                 previous = key.first;
             } else code += waiting ? "      _wake_conditions();\n" : "      eval_comb0();\n";
-            for (size_t i = 0; i < body.size(); ++i) {
-                code += i + 1 < body.size() ? "      _startup_peer_pending = true;\n" :
-                                              "      _startup_peer_pending = false;\n";
-                code += body[i];
+            std::vector<std::string> ordered = body;
+            std::stable_partition(ordered.begin(), ordered.end(), [&](const std::string& s) {
+                return !is_finish_seg(s);
+            });
+            for (size_t i = 0; i < ordered.size(); ++i) {
+                code += i + 1 < ordered.size() ? "      _startup_peer_pending = true;\n" :
+                                                 "      _startup_peer_pending = false;\n";
+                code += ordered[i];
             }
         }
         return code + "    break; }\n    }\n  }\n";
@@ -18473,25 +18981,33 @@ protected:
     // Initial calls may nest through functions and class methods. Unwind only
     // to the startup boundary, leaving model construction and host cleanup intact.
     std::string initial_code() const {
-        std::string code = "    try {\n";
+        auto is_finish_seg = [](const std::string& seg) {
+            return seg.find("_record_task(false, true)") != std::string::npos;
+        };
+        std::vector<const Item*> init_items;
         for (const auto& it : items_)
-            if (it->k == IK::Initial) {
-                code += "    {\n";
-                // A task or constructor called by this initial shares its engine.
-                if (process_type_) {
-                    code += "      _current=std::make_shared<" + process_type_->cpp + ">();\n"
-                            "      struct _InitProcGuard { decltype(_current)& slot; ~_InitProcGuard() {" +
-                            std::string(compat() ? " if (slot && slot->_state != static_cast<uint64_t>(vsim_rt::VProc::KILLED)) slot->_state = static_cast<uint64_t>(vsim_rt::VProc::FINISHED);" : "") +
-                            " slot.reset(); } } _init_pg{_current};\n"
-                            "      vsim_rt::ProcessRngScope _bind(_current->_rng);\n";
-                }
-                if (method_fork_site_) code+=
-                    "      _ChildList jobs; _children=&jobs;\n"
-                    "      struct ResetChildren { _ChildList*& slot; ~ResetChildren(){ slot=nullptr; } } reset{_children};\n";
-                code += it->code;
-                if (method_fork_site_) code+="      _release_children();\n";
-                code += "    }\n";
+            if (it->k == IK::Initial) init_items.push_back(it.get());
+        std::stable_partition(init_items.begin(), init_items.end(), [&](const Item* it) {
+            return !is_finish_seg(it->code);
+        });
+        std::string code = "    try {\n";
+        for (const Item* it : init_items) {
+            code += "    {\n";
+            // A task or constructor called by this initial shares its engine.
+            if (process_type_) {
+                code += "      _current=std::make_shared<" + process_type_->cpp + ">();\n"
+                        "      struct _InitProcGuard { decltype(_current)& slot; ~_InitProcGuard() {" +
+                        std::string(compat() ? " if (slot && slot->_state != static_cast<uint64_t>(vsim_rt::VProc::KILLED)) slot->_state = static_cast<uint64_t>(vsim_rt::VProc::FINISHED);" : "") +
+                        " slot.reset(); } } _init_pg{_current};\n"
+                        "      vsim_rt::ProcessRngScope _bind(_current->_rng);\n";
             }
+            if (method_fork_site_) code+=
+                "      _ChildList jobs; _children=&jobs;\n"
+                "      struct ResetChildren { _ChildList*& slot; ~ResetChildren(){ slot=nullptr; } } reset{_children};\n";
+            code += it->code;
+            if (method_fork_site_) code+="      _release_children();\n";
+            code += "    }\n";
+        }
         return code + "    } catch (const ModelExit&) {}\n";
     }
 
@@ -21922,8 +22438,17 @@ protected:
             }
         }
         std::unordered_map<int, std::vector<int>> writers;
-        for (int i : comb)
-            for (int w : items_[static_cast<size_t>(i)]->rw.writes) writers[w].push_back(i);
+        std::map<std::pair<int, int>, int> first_grp_write;
+        for (int i : comb) {
+            const Item& it = *items_[static_cast<size_t>(i)];
+            for (int w : it.rw.writes) {
+                writers[w].push_back(i);
+                if (it.grp >= 0) {
+                    auto [fgw, inserted] = first_grp_write.emplace(std::make_pair(it.grp, w), it.gidx);
+                    if (!inserted && it.gidx < fgw->second) fgw->second = it.gidx;
+                }
+            }
+        }
         std::unordered_map<int, std::set<int>> succ;
         std::unordered_map<int, int> indeg;
         for (int i : comb) indeg[i] = 0;
@@ -21934,10 +22459,15 @@ protected:
                 for (int i : it->second) {
                     if (i == j) continue;
                     {
-                        // inside one split always_comb, a later statement never feeds an earlier one
+                        // Inside one split always_comb/always block, a later statement
+                        // only fails to feed an earlier one when that signal was already
+                        // written before the reader in the same block.
                         const Item& wi = *items_[static_cast<size_t>(i)];
                         const Item& rj = *items_[static_cast<size_t>(j)];
-                        if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) continue;
+                        if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) {
+                            auto fgw = first_grp_write.find({wi.grp, r});
+                            if (fgw != first_grp_write.end() && fgw->second < rj.gidx) continue;
+                        }
                     }
                     if (succ[i].insert(j).second) indeg[j]++;
                 }
@@ -23111,7 +23641,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  int _force_from" + std::to_string(target) + " = -1;\n";
         }
         for (size_t k = 0; k < parts_.size(); ++k) {
-            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
+            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
+                o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
+                if (has_seq_udp_) o += "  uint8_t old_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
+            }
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
             o += "  bool _chg" + std::to_string(k) + " = false;\n";
             o += "  bool _dirty" + std::to_string(k) + " = true;\n";
@@ -23398,13 +23931,24 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
                  " {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
+                // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
+                // edges in the Active region before committing queued NBAs.
                 // A chain of distinct wait continuations can legitimately
                 // consume more than eight rounds in a single simulation tick.
-                // Reserve one round per segment plus the usual settle margin.
-                o += wait_processes_ ? "    for (unsigned _i = 0; ; ++_i) {\n"
-                                     : "    for (int _i = 0; _i < 8; ++_i) {\n";
-                for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
-                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "      const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
+                if (wait_processes_) o += "    unsigned _rounds = 0;\n";
+                o += wait_processes_ ? "    for (;;) {\n"
+                                     : "    for (int _nba = 0; _nba < 8; ++_nba) {\n";
+                if (startup_edges_) {
+                    // Even without a blocking edge the slot may have queued
+                    // NBAs. Commit once, then sample any NBA-generated edge.
+                    o += "      bool _did_snap = active_slot;\n      active_slot = false;\n";
+                } else {
+                    o += "      bool _did_snap = false;\n";
+                }
+                o += wait_processes_ ? "      for (;;) {\n"
+                                     : "      for (int _act = 0; _act < 8; ++_act) {\n";
+                for (size_t i = 0; i < P.edge_code.size(); ++i) o += "        const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
                 std::string any;
                 std::vector<std::pair<int, int>> run; // (local trigger idx, seq id)
@@ -23435,59 +23979,58 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     // remains a ready peer in its original dispatch order.
                     const bool arm = it.delayed_edge >= 0 && it.body->object_type() == OT::DelayControl;
                     const auto trigger = "t" + std::to_string(j);
-                    o += std::string(arm ? "      bool " : "      const bool ") +
+                    o += std::string(arm ? "        bool " : "        const bool ") +
                          trigger + " = " + (t.empty() ? "false" : t) + ";\n";
                     if (it.wait_process >= 0 && !it.edge_use.empty()) {
                         const auto wid = std::to_string(it.wait_process);
-                        o += "      if (_wait_pc" + wid + " == " + std::to_string(it.wait_stage) +
+                        o += "        if (_wait_pc" + wid + " == " + std::to_string(it.wait_stage) +
                              "ULL) _wait_last" + wid + " = c" + std::to_string(it.edge_use.front().first) + ";\n";
                     }
                     if (arm)
-                        arm_delays += "      if (" + trigger + " && !_edge_pc" + std::to_string(it.delayed_edge) +
+                        arm_delays += "        if (" + trigger + " && !_edge_pc" + std::to_string(it.delayed_edge) +
                                       ") { seq" + std::to_string(seq_id[ii]) + "(); " + trigger + " = false; }\n";
                     any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
                     run.emplace_back(j, seq_id[ii]);
                     ++j;
                 }
-                for (size_t i = 0; i < P.edge_code.size(); ++i) o += "      prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
-                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "      prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
-                // Snapshot once for coincident edges and timed continuations.
+                for (size_t i = 0; i < P.edge_code.size(); ++i) {
+                    if (has_seq_udp_)
+                        o += "        old_e" + K + "_" + std::to_string(i) + " = prev_e" + K + "_" + std::to_string(i) + ";\n";
+                    o += "        prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
+                }
+                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
+                // Snapshot once per NBA wave for coincident edges and timed continuations.
                 // The slot advances before dispatch so delta cycles cannot replay it.
                 const bool calendar = has_delay_ && !oscillators_.empty();
                 if (calendar) {
-                    o += "      const bool slot_due = _deadlines[_slot] != ~0ULL && _ctx->time() == _deadlines[_slot];\n";
+                    o += "        const bool slot_due = _deadlines[_slot] != ~0ULL && _ctx->time() == _deadlines[_slot];\n";
                     if (!any.empty()) any += " || ";
                     any += "slot_due";
                 }
                 const auto triggered = any.empty() ? std::string("false") : any;
-                if (startup_edges_) {
-                    // Even without a blocking edge the slot may have queued
-                    // NBAs. Commit once, then sample any NBA-generated edge.
-                    o += "      if (!active_slot && !(" + triggered + ")) break;\n"
-                         "      if (!active_slot) snap0();\n      active_slot = false;\n";
-                } else {
-                    const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
-                    o += "      if (!(" + triggered + ")) break;\n      " + snp + "\n";
-                }
+                const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
+                o += "        if (!(" + triggered + ")) break;\n"
+                     "        if (!_did_snap) { " + snp + " _did_snap = true; }\n";
                 if (wait_processes_)
-                    o += "      if (_i >= " + std::to_string(P.seq.size() + 8) +
+                    o += "        if (++_rounds > " + std::to_string(P.seq.size() + 8) +
                          "u) { std::fputs(\"VSIM_EDGE_NONCONVERGENCE\\n\", stderr); _record_task(true, true); }\n";
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
                 if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) {
-                    o += calendar ? "      unsigned ready = slot_due" : "      unsigned ready = 0";
+                    o += calendar ? "        unsigned ready = slot_due" : "        unsigned ready = 0";
                     for (const auto& pair : run) o += " + t" + std::to_string(pair.first);
                     o += ";\n";
                 }
                 for (auto& [lj, sq] : run) {
-                    o += "      if (t" + std::to_string(lj) + ") { ";
+                    o += "        if (t" + std::to_string(lj) + ") { ";
                     if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) o += "_startup_peer_pending = --ready != 0; ";
                     o += "seq" + std::to_string(sq) + "(); }\n";
                 }
-                if (calendar) o += "      if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
+                if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
+                o += "        eval_comb" + K + "();\n      }\n";
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();" : ("commit" + K + "();");
-                o += "      " + cmt + "\n      eval_comb" + K + "();\n    }\n";
+                o += "      if (!_did_snap) break;\n      " + cmt + "\n      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
         }
@@ -23871,6 +24414,24 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             cur_scope_ = saved_sc;
         }
+        for (const auto& [pr, def, scope] : seq_udp_inits_) {
+            Node* initn = ref1(def, "Initial");
+            Node* stmt = initn ? ref1(initn, "Stmt") : nullptr;
+            Node* rhs = (stmt && stmt->object_type() == OT::Assignment) ? ref1(stmt, "Rhs") : nullptr;
+            const auto terms = ordered_prim_terms(pr);
+            Node* out_e = terms.empty() ? nullptr : ref1(terms[0], "Expr");
+            if (!rhs || !out_e) continue;
+            Node* saved_sc = cur_scope_;
+            cur_scope_ = scope;
+            LV lv = parse_lv(out_e);
+            if (!lv.concat && (lv.sig || lv.arr)) {
+                SW rs = self(rhs);
+                const uint32_t rw = std::max<uint32_t>(rs.w, 1u);
+                std::string val = "(static_cast<uint64_t>(" + to64(gen(rhs, rw, rs.s), rw) + ") & 1ULL)";
+                emit_store(lv, val, false, false, o, 2);
+            }
+            cur_scope_ = saved_sc;
+        }
         init_code_ = o;
     }
 };
@@ -23986,6 +24547,7 @@ EmitResult Gen::run() {
 
     {
         std::unordered_map<Sig*, Item*> merged_cont;
+        std::map<std::pair<Sig*, int64_t>, Item*> merged_tri_gates;
         std::vector<std::unique_ptr<Item>> kept;
         kept.reserve(items_.size());
         Node* saved_sc = cur_scope_;
@@ -24007,6 +24569,42 @@ EmitResult Gen::run() {
                             drop = true;
                         } else {
                             merged_cont[lr.sig] = it.get();
+                        }
+                    }
+                }
+            } else if (it->k == IK::Cont && it->prim && it->prim->object_type() == OT::Gate) {
+                std::string gk = tail_name(it->prim->def_name());
+                for (char& ch : gk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (is_tristate_gate_kind(gk)) {
+                    const auto terms = ordered_prim_terms(it->prim);
+                    if (terms.size() == 3) {
+                        Node* out_e = ref1(terms[0], "Expr");
+                        cur_scope_ = it->lscope;
+                        Sig* osig = nullptr;
+                        int64_t obit = -1;
+                        if (out_e && out_e->object_type() == OT::RefObj) {
+                            osig = resolve_ref(out_e).sig;
+                            obit = -1;
+                        } else if (out_e && out_e->object_type() == OT::BitSelect) {
+                            Ref b = base_of(out_e);
+                            Node* ix = ref1(out_e, "VpiIndex");
+                            if (b.sig && ix && ix->object_type() == OT::Constant) {
+                                ConstVal cv = parse_const(ix);
+                                if (cv.ok && !cv.fill && cv.w <= 64) {
+                                    osig = b.sig;
+                                    obit = const_s64(cv);
+                                }
+                            }
+                        }
+                        if (osig && !osig->local && osig->vkind == 0) {
+                            const auto key = std::make_pair(osig, obit);
+                            auto mit = merged_tri_gates.find(key);
+                            if (mit != merged_tri_gates.end()) {
+                                mit->second->extra_prims.emplace_back(it->prim, it->rscope);
+                                drop = true;
+                            } else {
+                                merged_tri_gates[key] = it.get();
+                            }
                         }
                     }
                 }

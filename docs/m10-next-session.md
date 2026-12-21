@@ -2990,3 +2990,19 @@ Next candidates to tackle (from Inventory X `cs2238x514`):
 3. `t_static_task_args` (static task `output`/`inout` formal storage persistence across calls).
 4. `t_force_release` (verify IEEE 1800-2023 §10.6.2 variable vs net `release` semantics vs Verilator expectation).
 5. `t_class_null_struct`, `t_mem_multidim` / `t_mem_multidim_trace`, `t_gate_array`, `t_hier_block_struct_nohier`.
+
+## Wave 244 Pushed (VSIM-M10-QUAL-403 / VFE-M10-INTERVAL-239) — Next Steps
+
+Wave 244 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `32bd782faf6ffcc92aa84d6dafb9be407cd5d123`). Both repos are compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: `velosim_csharp_uhdm`, `velosim_cc`, `velosim_compiler_tests` `[6/6]`, zero warnings). Runtime test execution is deferred per user direction.
+
+Implemented in Wave 244:
+- C# frontend: `vfe.md_index` + constant per-dim bounds checks (`t_mem_multidim`, `t_mem_multidim_trace`), multi-dim packed dynamic `+:`/`-:` element-stride `IndexedPartSelect` (`t_math_insert_bound`), `SynthesizeTopUdpModule` (`t_udp_binary`), ranged real parameter rounding (`t_math_yosys`), `TimeVar`/`EnumVar` array initializers (`t_scheduling_initial_event`), and gate/UDP instance-array expansion (`t_gate_array`, `t_tri_array_bufif`).
+- Native compiler/runtime: `%-Nd`/real/`%v` formatting (`t_display`), 2-state/4-state `vfe.md_index` checks, `eval_const_4state` in `$isunknown`/`$countbits`/`==?`/`!=?`/`===`/`!==`, fixed unpacked `Arr*` -> packed/`VpiConcatOp` LHS packing (`t_hier_block_struct_nohier`), SVA vacuous pass and deferred `CaseProperty` `default` (`t_property_if_else`, `t_property_case`), `nmos`/`pmos`/`rnmos`/`rpmos` + multi-driver tristate gate merging (`t_gate_fdup`, `t_tri_array_bufif`), 2-state sequential UDPs (`t_udp_sequential`), wide periodic oscillators (`t_trace_wide_initial_wait`), non-`$finish` startup peer ordering (`t_interface_array2`, `t_interface_array2_noinl`, `t_mod_param_class_typedef7`), split-`always` read-before-write feedback (`t_order_multialways`), and Active-before-NBA `eval_p<k>()` loops (`t_scheduling_1`).
+
+Next candidates (Wave 245+, once tests are authorized or continuing compile-verified fixes):
+1. Run `Vfe.Tests`, `Vfe.FuzzTests`, `velosim_compiler_tests`, fast CTests, Python contracts, and full Inventory Y to score Waves 236–244.
+2. `t_static_task_args` (static task formal storage vs recursive static `factorial1`/`factorial2`).
+3. `t_multidriven_simple` (combinational evaluation between blocking `sel = 1` and immediate checks).
+4. Remaining SVA tests (`t_assert_disable_count`, `t_assert_procedural_gated`, `t_assert_sampled`, `t_assert_nonconsec_rep`, `t_property*`, `t_sequence*`, `t_prop_followed_by`).
+5. Remaining `t_display` diffs (`%l`, `%m` in named blocks, concatenated format strings, `\r`/multiline escapes) and tristate/strength/interface-tristate families (`t_tri_*`, `t_strength_*`, `t_interface_tristate_*`).
+6. Remaining Inventory X items (`t_timing_off`, `t_func_public`, `t_class_format`, `t_math_shortreal`, `t_queue_slice`, `t_stream_unpacked_struct`, `t_force_release`, `t_class_null_struct`).

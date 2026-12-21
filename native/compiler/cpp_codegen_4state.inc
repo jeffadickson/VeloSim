@@ -364,7 +364,24 @@ private:
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
-                if (b.arr) return "vsim_rt::lv_ard(" + b.arr->cpp + ", " + idx4(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                if (b.arr) {
+                    if (!b.arr->fixed_axes.empty() && idx && idx->object_type() == OT::Operation &&
+                        idx->get_field_string("VpiDecompile") == "vfe.md_index") {
+                        auto iops = lst(idx, "Operands");
+                        if (iops.size() == b.arr->fixed_axes.size()) {
+                            std::string code = "([&]() -> vsim_rt::Idx { uint64_t _off = 0; bool _valid = true, _unk = false; ";
+                            for (size_t ai = 0; ai < iops.size(); ++ai) {
+                                const auto [low, count] = b.arr->fixed_axes[ai];
+                                code += "{ const vsim_rt::Idx _ix = " + idx4(iops[ai]) + "; _unk |= _ix.x; "
+                                        "const uint64_t _axis = static_cast<uint64_t>(_ix.v) - " + lit(static_cast<uint64_t>(low)) + "; "
+                                        "_valid &= (!_ix.x && _axis < " + lit(count) + "); _off = _off * " + lit(count) + " + _axis; } ";
+                            }
+                            code += "return _unk ? vsim_rt::Idx{0, true} : (_valid ? vsim_rt::Idx{static_cast<int64_t>(_off), false} : vsim_rt::Idx{-1, false}); }())";
+                            return "vsim_rt::lv_ard(" + b.arr->cpp + ", " + code + ", 0)";
+                        }
+                    }
+                    return "vsim_rt::lv_ard(" + b.arr->cpp + ", " + idx4(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                }
                 SW bw;
                 std::string base = base_value4(b, n, bw);
                 return "vsim_rt::lv_bitsel(" + base + ", " + idx4(idx) + ")";
@@ -651,7 +668,30 @@ private:
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
-                if (b.arr) { lv.arr = b.arr; lv.idx = idx4(idx); lv.w = b.arr->ew; return lv; }
+                if (b.arr) {
+                    lv.arr = b.arr;
+                    if (!b.arr->fixed_axes.empty() && idx && idx->object_type() == OT::Operation &&
+                        idx->get_field_string("VpiDecompile") == "vfe.md_index") {
+                        auto iops = lst(idx, "Operands");
+                        if (iops.size() == b.arr->fixed_axes.size()) {
+                            std::string code = "([&]() -> vsim_rt::Idx { uint64_t _off = 0; bool _valid = true, _unk = false; ";
+                            for (size_t ai = 0; ai < iops.size(); ++ai) {
+                                const auto [low, count] = b.arr->fixed_axes[ai];
+                                code += "{ const vsim_rt::Idx _ix = " + idx4(iops[ai]) + "; _unk |= _ix.x; "
+                                        "const uint64_t _axis = static_cast<uint64_t>(_ix.v) - " + lit(static_cast<uint64_t>(low)) + "; "
+                                        "_valid &= (!_ix.x && _axis < " + lit(count) + "); _off = _off * " + lit(count) + " + _axis; } ";
+                            }
+                            code += "return _unk ? vsim_rt::Idx{0, true} : (_valid ? vsim_rt::Idx{static_cast<int64_t>(_off), false} : vsim_rt::Idx{-1, false}); }())";
+                            lv.idx = code;
+                        } else {
+                            lv.idx = idx4(idx);
+                        }
+                    } else {
+                        lv.idx = idx4(idx);
+                    }
+                    lv.w = b.arr->ew;
+                    return lv;
+                }
                 return compose4(lv_of_base4(b, n), idx4(idx), 1);
             }
             case OT::PartSelect: {
@@ -1184,13 +1224,17 @@ private:
                 cur_scope_ = save_sc;
                 return expr;
             }
-            if (kind == "bufif0" || kind == "bufif1" || kind == "notif0" || kind == "notif1") {
+            if (kind == "bufif0" || kind == "bufif1" || kind == "notif0" || kind == "notif1" ||
+                kind == "nmos" || kind == "pmos" || kind == "rnmos" || kind == "rpmos") {
                 if (terms.size() != 3) {
                     unsupported(pr, "four-state tristate gate requires 3 terminals");
                     cur_scope_ = save_sc;
                     return "vsim_rt::Lv<1>::allx()";
                 }
-                std::string expr = "vsim_rt::lv_" + kind + "(" + term_lv1(terms[1]) + ", " + term_lv1(terms[2]) + ")";
+                const std::string fn = (kind == "nmos" || kind == "rnmos") ? "bufif1"
+                                     : (kind == "pmos" || kind == "rpmos") ? "bufif0"
+                                                                           : kind;
+                std::string expr = "vsim_rt::lv_" + fn + "(" + term_lv1(terms[1]) + ", " + term_lv1(terms[2]) + ")";
                 cur_scope_ = save_sc;
                 return expr;
             }
