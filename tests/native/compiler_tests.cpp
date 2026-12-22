@@ -10786,6 +10786,114 @@ static void wave281_regressions() {
     }
 }
 
+static void wave282_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W282-1: generate-scoped classes extending an abstract base with pure virtual automatic task (t_gen_class).
+    {
+        auto r = emit_text(
+            "module Child;\n"
+            "  int ch_value;\n"
+            "endmodule\n"
+            "module Parent;\n"
+            "  for (genvar i = 0; i < 4; i++) begin : gen_child\n"
+            "    Child child ();\n"
+            "  end\n"
+            "endmodule\n"
+            "module t;\n"
+            "  Parent parent ();\n"
+            "  virtual class ChildAgentBase;\n"
+            "    pure virtual task automatic preload(int value);\n"
+            "    pure virtual function string name();\n"
+            "  endclass\n"
+            "  ChildAgentBase child_agents[4];\n"
+            "  for (genvar i = 0; i < 4; i++) begin : gfor\n"
+            "    class ChildAgent extends ChildAgentBase;\n"
+            "      task automatic preload(int value);\n"
+            "        parent.gen_child[i].child.ch_value = value;\n"
+            "      endtask\n"
+            "      function string name();\n"
+            "        return $sformatf(\"%m\");\n"
+            "      endfunction\n"
+            "    endclass\n"
+            "    ChildAgent agent = new();\n"
+            "    initial child_agents[i] = agent;\n"
+            "  end\n"
+            "  task automatic preload_children;\n"
+            "    for (int i = 0; i < 4; i++) child_agents[i].preload(i);\n"
+            "  endtask\n"
+            "  initial begin\n"
+            "    #1;\n"
+            "    preload_children();\n"
+            "    if (parent.gen_child[3].child.ch_value != 3) $stop;\n"
+            "    if (child_agents[2].name().len() == 0) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W282-1: generate-scoped ChildAgent classes emit cleanly");
+    }
+    // W282-2: packed struct typedef with outer packed array dimension inside class (t_class_packed).
+    {
+        auto r = emit_text(
+            "module sub #(\n"
+            "    parameter WIDTH = 5\n"
+            ") ();\n"
+            "  typedef struct packed { logic [WIDTH-1:0] data; } [15:0] w_t;\n"
+            "  class WrReqQ;\n"
+            "    w_t w;\n"
+            "  endclass\n"
+            "  initial begin\n"
+            "    if ($bits(w_t) != WIDTH * 16) $stop;\n"
+            "  end\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  sub #(.WIDTH(5)) w5 ();\n"
+            "  always @(posedge clk) $finish;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W282-2: packed struct typedef with outer packed dim (80-bit) emits cleanly");
+    }
+    // W282-3: parameterized class typedefs including unpacked struct with fixed array members (t_class_typedef).
+    {
+        auto r = emit_text(
+            "class uvm_resource_types;\n"
+            "  typedef int rsrc_q_t;\n"
+            "endclass\n"
+            "class uvm_resource_pool;\n"
+            "  uvm_resource_types::rsrc_q_t rtab[string];\n"
+            "endclass\n"
+            "virtual class C #(\n"
+            "    parameter type T = logic,\n"
+            "    parameter SIZE = 1\n"
+            ");\n"
+            "  typedef logic [SIZE-1:0] t_vector;\n"
+            "  typedef T t_array[SIZE-1:0];\n"
+            "  typedef struct {\n"
+            "    t_vector m0[2*SIZE-1:0];\n"
+            "    t_array m1;\n"
+            "  } t_struct;\n"
+            "endclass\n"
+            "module t;\n"
+            "  initial begin\n"
+            "    automatic uvm_resource_pool pool = new;\n"
+            "    typedef logic [7:0] t_t0;\n"
+            "    C #(t_t0, 3)::t_vector v0;\n"
+            "    C #(t_t0, 3)::t_array a0;\n"
+            "    C #(bit, 4)::t_struct s0;\n"
+            "    pool.rtab[\"a\"] = 1;\n"
+            "    if ($bits(pool.rtab[\"a\"]) != 32) $stop;\n"
+            "    if ($bits(v0) != 3) $stop;\n"
+            "    if ($size(a0) != 3) $stop;\n"
+            "    if ($bits(a0[0]) != 8) $stop;\n"
+            "    if ($size(s0.m0) != 8) $stop;\n"
+            "    if ($size(s0.m1) != 4) $stop;\n"
+            "    if ($bits(s0.m1[2]) != 1) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W282-3: parameterized class typedefs and unpacked struct array members emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10853,6 +10961,7 @@ int main() {
     wave279_regressions();
     wave280_regressions();
     wave281_regressions();
+    wave282_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
