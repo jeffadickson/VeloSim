@@ -144,6 +144,8 @@ def install(namespace):
             no_stop_fail = False
             x_initial_edge = False
             has_work_opt = False
+            dpi_sources = []
+            dpi_exts = (".c", ".cpp", ".cc", ".cxx")
             x_assign_mode = None
             x_initial_mode = None
             top_module = None
@@ -245,6 +247,8 @@ def install(namespace):
                             has_work_opt = True
                 elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh")):
                     extra_frontend_flags.append(opt)
+                elif csharp and not opt.startswith(("-", "+")) and opt.endswith(dpi_exts):
+                    dpi_sources.append(opt)
                 elif csharp and opt in ("-D", "-U", "-I", "-y", "-v"):
                     if oi >= len(options) or options[oi].startswith(("-", "+")):
                         rejected_opts.append(opt)
@@ -381,6 +385,10 @@ def install(namespace):
                     x_initial_mode = val
                     continue
                 elif csharp and arg in ("-fno-inline-funcs", "--fno-inline-funcs"):
+                    continue
+                elif csharp and not arg.startswith(("-", "+")) and arg.endswith(dpi_exts):
+                    if arg not in dpi_sources:
+                        dpi_sources.append(arg)
                     continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh")):
                     self.unsupported("compile argument " + arg)
@@ -574,6 +582,8 @@ def install(namespace):
                         args.extend(["-U", flag[2:]])
                     elif flag.endswith((".v", ".sv", ".vh", ".svh")):
                         args.append(managed(flag) if os.path.isabs(flag) else flag)
+                    elif flag.endswith(dpi_exts):
+                        continue
                     else:
                         self.unsupported("C# standalone option " + flag)
                         return
@@ -645,6 +655,8 @@ def install(namespace):
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:
                     generate.extend(["--x-initial", x_initial_mode])
+                if dpi_sources:
+                    generate.extend(["--dpi-hdr", str(out / (self.vm_prefix + "__Dpi.h"))])
                 if keep_calls and not no_inline:
                     runtime.append("-fno-inline")
                 if no_inline:
@@ -678,15 +690,23 @@ def install(namespace):
                           "--threads", "1", "--prefix", "Vt", "--Mdir", str(out),
                           *flags, p["top_filename"]], self.compile_log_filename,
                           expect_filename=p.get("expect_filename"))
+            dpi_objs = []
+            dpi_defs = ["-DVERILATOR"] if dpi_sources else []
+            for di, dsrc in enumerate(dpi_sources):
+                dobj = str(out / f"dpi_{di}.o")
+                cc = ["clang-19", "-O3"] if dsrc.endswith(".c") else ["clang++-19", "-std=c++20", "-O3"]
+                self.step("dpi", 900, ["env", "TMPDIR=" + str(out.resolve()), *cc, "-c",
+                          "-DVERILATOR", "-I" + str(out), *runtime, dsrc, "-o", dobj], str(out / f"dpi_{di}.log"))
+                dpi_objs.append(dobj)
             binary = str(out / "Vt")
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
             self.step("native", 900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
-                      "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime,
+                      "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
-                      f"-DVS_MULT={scale}ULL", "upstream_host.cpp",
+                      f"-DVS_MULT={scale}ULL", "upstream_host.cpp", *dpi_objs,
                       "-o", binary], str(out / "native.log"))
             self.binary = binary
 

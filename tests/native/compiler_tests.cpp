@@ -9711,6 +9711,136 @@ static void wave265_regressions() {
     }
 }
 
+static void wave266_regressions() {
+    auto mk_opts = [] {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.dpi_header_filename = "Vt__Dpi.h";
+        return o;
+    };
+    auto add_attr = [](UhdmDatabase& db, UhdmNode* n, const char* k, const char* v) {
+        auto* a = db.create(UhdmObjectType::Attribute);
+        a->parent = n; a->set_string("VpiName", k); a->set_string("VpiValue", v);
+        n->add_list_ref("Attributes", a);
+    };
+    // W266-1: Wide 2-state and 4-state packed vectors marshal via svBitVecVal*/svLogicVecVal*.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top; fn->set_string("VpiName", "vec_imp"); fn->set_string("VpiDPICIdentifier", "vec_imp");
+        add_attr(db, fn, "vfe.dpi_import.1", "1");
+        add_attr(db, fn, "vfe.void_return.1", "1");
+        auto* io1 = db.create(UhdmObjectType::IoDecl);
+        io1->parent = fn; io1->set_string("VpiName", "b"); io1->set_int("VpiDirection", UhdmVpi::VpiInput);
+        io1->set_int("VpiSize", 96);
+        auto* bts = db.create(UhdmObjectType::BitTypespec); bts->parent = io1;
+        io1->set_ref("Typespec", bts);
+        fn->add_list_ref("Io_decls", io1);
+        auto* io2 = db.create(UhdmObjectType::IoDecl);
+        io2->parent = fn; io2->set_string("VpiName", "l"); io2->set_int("VpiDirection", UhdmVpi::VpiOutput);
+        io2->set_int("VpiSize", 16);
+        auto* lts = db.create(UhdmObjectType::LogicTypespec); lts->parent = io2;
+        io2->set_ref("Typespec", lts);
+        fn->add_list_ref("Io_decls", io2);
+        top->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.dpi_header_source, "const svBitVecVal*") &&
+              contains(r.dpi_header_source, "svLogicVecVal*"),
+              "W266-1: packed bit/logic DPI params use svBitVecVal*/svLogicVecVal*");
+    }
+    // W266-2: Open-array DPI formal emits svOpenArrayHandle and stack vsim_rt::SvOpenArray.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top; fn->set_string("VpiName", "oa_imp"); fn->set_string("VpiDPICIdentifier", "oa_imp");
+        add_attr(db, fn, "vfe.dpi_import.1", "1");
+        add_attr(db, fn, "vfe.void_return.1", "1");
+        auto* io = db.create(UhdmObjectType::IoDecl);
+        io->parent = fn; io->set_string("VpiName", "a"); io->set_int("VpiDirection", UhdmVpi::VpiInput);
+        io->set_int("VpiSize", 32);
+        add_attr(db, io, "vfe.dpi_open_array.1", "1");
+        auto* ats = db.create(UhdmObjectType::ArrayTypespec); ats->parent = io;
+        ats->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
+        auto* ets = db.create(UhdmObjectType::IntTypespec); ets->parent = ats;
+        ats->set_ref("Elem_typespec", ets);
+        io->set_ref("Typespec", ats);
+        fn->add_list_ref("Io_decls", io);
+        top->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.dpi_header_source, "const svOpenArrayHandle") &&
+              contains(r.header_source, "vsim_rt::SvOpenArray"),
+              "W266-2: open-array DPI formal emits svOpenArrayHandle and SvOpenArray");
+    }
+    // W266-3: Multi-scope _register_dpi_scopes registers Package, InterfaceInst, and GenScope.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* pkg = db.create(UhdmObjectType::Package); pkg->parent = des; pkg->set_string("VpiName", "my_pkg");
+        des->add_list_ref("AllPackages", pkg);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* iface = db.create(UhdmObjectType::InterfaceInst);
+        iface->parent = top; iface->set_string("VpiName", "u_if"); iface->set_string("VpiDefName", "my_if");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = iface; fn->set_string("VpiName", "if_imp"); fn->set_string("VpiDPICIdentifier", "if_imp");
+        add_attr(db, fn, "vfe.dpi_import.1", "1");
+        add_attr(db, fn, "vfe.void_return.1", "1");
+        iface->add_list_ref("Task_funcs", fn);
+        top->add_list_ref("Modules", iface);
+        auto* gsa = db.create(UhdmObjectType::GenScopeArray); gsa->parent = top; gsa->set_string("VpiName", "g_dpi");
+        auto* gs = db.create(UhdmObjectType::GenScope); gs->parent = gsa; gs->set_string("VpiName", "g_dpi");
+        gsa->add_list_ref("Gen_scopes", gs);
+        top->add_list_ref("Gen_scope_arrays", gsa);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "register_scope(\"my_pkg\"") &&
+              contains(r.header_source, "register_scope(\"top.u_if\"") &&
+              contains(r.header_source, "register_scope(\"top.g_dpi\""),
+              "W266-3: _register_dpi_scopes registers Package, InterfaceInst, and GenScope");
+    }
+    // W266-4: Fixed multi-dim array DPI formal passes raw pointer in C ABI.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top; fn->set_string("VpiName", "md_imp"); fn->set_string("VpiDPICIdentifier", "md_imp");
+        add_attr(db, fn, "vfe.dpi_import.1", "1");
+        add_attr(db, fn, "vfe.void_return.1", "1");
+        auto* io = db.create(UhdmObjectType::IoDecl);
+        io->parent = fn; io->set_string("VpiName", "m"); io->set_int("VpiDirection", UhdmVpi::VpiInput);
+        io->set_int("VpiSize", 32);
+        auto* ats = db.create(UhdmObjectType::ArrayTypespec); ats->parent = io;
+        ats->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* ets = db.create(UhdmObjectType::IntTypespec); ets->parent = ats;
+        ats->set_ref("Elem_typespec", ets);
+        for (int i = 0; i < 2; ++i) {
+            auto* rng = db.create(UhdmObjectType::Range); rng->parent = ats;
+            auto* l = db.create(UhdmObjectType::Constant); l->parent = rng; l->set_int("VpiConstType", UhdmVpi::VpiIntConst); l->set_string("VpiValue", "INT:0");
+            auto* ri = db.create(UhdmObjectType::Constant); ri->parent = rng; ri->set_int("VpiConstType", UhdmVpi::VpiIntConst); ri->set_string("VpiValue", "INT:3");
+            rng->set_ref("Left_expr", l); rng->set_ref("Right_expr", ri);
+            ats->add_list_ref("Ranges", rng);
+        }
+        io->set_ref("Typespec", ats);
+        fn->add_list_ref("Io_decls", io);
+        top->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.dpi_header_source, "const void*") &&
+              contains(r.header_source, "static_cast<const void*>("),
+              "W266-4: fixed multi-dim DPI formal passes raw pointer");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9762,6 +9892,7 @@ int main() {
     wave263_regressions();
     wave264_regressions();
     wave265_regressions();
+    wave266_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

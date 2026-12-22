@@ -4483,6 +4483,300 @@ inline VS_VPI_EXPORT void svPutPartselLogic(svLogicVecVal* d, const svLogicVecVa
 
 } // extern "C"
 
+namespace vsim_rt {
+
+struct SvOpenDim {
+    int32_t left = 0;
+    int32_t right = 0;
+    int32_t size = 0;
+    int32_t stride = 1;
+};
+
+struct SvOpenArray {
+    void* data = nullptr;
+    int32_t elem_bits = 32;
+    int32_t elem_bytes = 4;
+    bool is_4state = false;
+    int32_t packed_left = 31;
+    int32_t packed_right = 0;
+    std::vector<SvOpenDim> dims;
+
+    int64_t total_elems() const {
+        int64_t n = 1;
+        for (const auto& d : dims) n *= (d.size > 0 ? d.size : 0);
+        return dims.empty() ? 0 : n;
+    }
+    void* elem_ptr_v(int n, const int* idxs) const {
+        if (!data || n != static_cast<int>(dims.size()) || n <= 0) return nullptr;
+        int64_t off = 0;
+        for (int k = 0; k < n; ++k) {
+            const auto& d = dims[static_cast<size_t>(k)];
+            const int32_t lo = std::min(d.left, d.right);
+            const int32_t hi = std::max(d.left, d.right);
+            if (idxs[k] < lo || idxs[k] > hi) return nullptr;
+            const int64_t rel = d.left >= d.right ? (d.left - idxs[k]) : (idxs[k] - d.left);
+            off += rel * d.stride;
+        }
+        return static_cast<uint8_t*>(data) + off * elem_bytes;
+    }
+    uint64_t read_elem_u64(const void* ep) const {
+        if (!ep) return 0;
+        if (elem_bytes <= 1) return *static_cast<const uint8_t*>(ep);
+        if (elem_bytes <= 2) { uint16_t x; std::memcpy(&x, ep, 2); return x; }
+        if (elem_bytes <= 4) { uint32_t x; std::memcpy(&x, ep, 4); return x; }
+        uint64_t x; std::memcpy(&x, ep, 8); return x;
+    }
+    void write_elem_u64(void* ep, uint64_t v) const {
+        if (!ep) return;
+        if (elem_bytes <= 1) *static_cast<uint8_t*>(ep) = static_cast<uint8_t>(v);
+        else if (elem_bytes <= 2) { uint16_t x = static_cast<uint16_t>(v); std::memcpy(ep, &x, 2); }
+        else if (elem_bytes <= 4) { uint32_t x = static_cast<uint32_t>(v); std::memcpy(ep, &x, 4); }
+        else std::memcpy(ep, &v, 8);
+    }
+};
+
+inline const SvOpenArray* as_oa(const svOpenArrayHandle h) {
+    return static_cast<const SvOpenArray*>(h);
+}
+
+inline void oa_read_vec_bit(const SvOpenArray* oa, const void* ep, svBitVecVal* d) {
+    if (!oa || !ep || !d) return;
+    const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    const int nb = (oa->elem_bits + 7) >> 3;
+    std::memset(d, 0, static_cast<size_t>(nw) * sizeof(svBitVecVal));
+    std::memcpy(d, ep, static_cast<size_t>(std::min(nb, oa->elem_bytes)));
+}
+
+inline void oa_write_vec_bit(const SvOpenArray* oa, void* ep, const svBitVecVal* s) {
+    if (!oa || !ep || !s) return;
+    const int nb = (oa->elem_bits + 7) >> 3;
+    std::memset(ep, 0, static_cast<size_t>(oa->elem_bytes));
+    std::memcpy(ep, s, static_cast<size_t>(std::min(nb, oa->elem_bytes)));
+}
+
+inline void oa_read_vec_logic(const SvOpenArray* oa, const void* ep, svLogicVecVal* d) {
+    if (!oa || !ep || !d) return;
+    const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    const uint8_t* p = static_cast<const uint8_t*>(ep);
+    for (int i = 0; i < nw; ++i) {
+        uint32_t w = 0;
+        const int off = i * 4;
+        if (off < oa->elem_bytes) std::memcpy(&w, p + off, static_cast<size_t>(std::min(4, oa->elem_bytes - off)));
+        d[i].aval = static_cast<decltype(d[0].aval)>(w);
+        d[i].bval = 0;
+    }
+}
+
+inline void oa_write_vec_logic(const SvOpenArray* oa, void* ep, const svLogicVecVal* s) {
+    if (!oa || !ep || !s) return;
+    const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    uint8_t* p = static_cast<uint8_t*>(ep);
+    std::memset(p, 0, static_cast<size_t>(oa->elem_bytes));
+    for (int i = 0; i < nw; ++i) {
+        const int off = i * 4;
+        if (off < oa->elem_bytes) {
+            uint32_t w = static_cast<uint32_t>(s[i].aval);
+            std::memcpy(p + off, &w, static_cast<size_t>(std::min(4, oa->elem_bytes - off)));
+        }
+    }
+}
+
+inline void* oa_elem_va(const svOpenArrayHandle h, int indx1, va_list ap) {
+    const SvOpenArray* oa = as_oa(h);
+    if (!oa || oa->dims.empty()) return nullptr;
+    const int n = static_cast<int>(oa->dims.size());
+    std::vector<int> idx(static_cast<size_t>(n));
+    idx[0] = indx1;
+    for (int k = 1; k < n; ++k) idx[static_cast<size_t>(k)] = va_arg(ap, int);
+    return oa->elem_ptr_v(n, idx.data());
+}
+
+} // namespace vsim_rt
+
+extern "C" {
+
+inline VS_VPI_EXPORT int svDimensions(const svOpenArrayHandle h) {
+    const auto* oa = vsim_rt::as_oa(h);
+    return oa ? static_cast<int>(oa->dims.size()) : 0;
+}
+
+inline VS_VPI_EXPORT int svLeft(const svOpenArrayHandle h, int d) {
+    const auto* oa = vsim_rt::as_oa(h);
+    if (!oa) return 0;
+    if (d == 0) return oa->packed_left;
+    if (d < 1 || d > static_cast<int>(oa->dims.size())) return 0;
+    return oa->dims[static_cast<size_t>(d - 1)].left;
+}
+
+inline VS_VPI_EXPORT int svRight(const svOpenArrayHandle h, int d) {
+    const auto* oa = vsim_rt::as_oa(h);
+    if (!oa) return 0;
+    if (d == 0) return oa->packed_right;
+    if (d < 1 || d > static_cast<int>(oa->dims.size())) return 0;
+    return oa->dims[static_cast<size_t>(d - 1)].right;
+}
+
+inline VS_VPI_EXPORT int svLow(const svOpenArrayHandle h, int d) {
+    return std::min(svLeft(h, d), svRight(h, d));
+}
+
+inline VS_VPI_EXPORT int svHigh(const svOpenArrayHandle h, int d) {
+    return std::max(svLeft(h, d), svRight(h, d));
+}
+
+inline VS_VPI_EXPORT int svIncrement(const svOpenArrayHandle h, int d) {
+    return svLeft(h, d) >= svRight(h, d) ? 1 : -1;
+}
+
+inline VS_VPI_EXPORT int svSize(const svOpenArrayHandle h, int d) {
+    const auto* oa = vsim_rt::as_oa(h);
+    if (!oa) return 0;
+    if (d == 0) return oa->elem_bits;
+    if (d < 1 || d > static_cast<int>(oa->dims.size())) return 0;
+    return oa->dims[static_cast<size_t>(d - 1)].size;
+}
+
+inline VS_VPI_EXPORT void* svGetArrayPtr(const svOpenArrayHandle h) {
+    const auto* oa = vsim_rt::as_oa(h);
+    return oa ? oa->data : nullptr;
+}
+
+inline VS_VPI_EXPORT int svSizeOfArray(const svOpenArrayHandle h) {
+    const auto* oa = vsim_rt::as_oa(h);
+    return oa ? static_cast<int>(oa->total_elems() * oa->elem_bytes) : 0;
+}
+
+inline VS_VPI_EXPORT void* svGetArrElemPtr(const svOpenArrayHandle h, int indx1, ...) {
+    va_list ap; va_start(ap, indx1);
+    void* p = vsim_rt::oa_elem_va(h, indx1, ap);
+    va_end(ap);
+    return p;
+}
+
+inline VS_VPI_EXPORT void* svGetArrElemPtr1(const svOpenArrayHandle h, int i1) {
+    const auto* oa = vsim_rt::as_oa(h); int idx[1] = {i1}; return oa ? oa->elem_ptr_v(1, idx) : nullptr;
+}
+inline VS_VPI_EXPORT void* svGetArrElemPtr2(const svOpenArrayHandle h, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(h); int idx[2] = {i1, i2}; return oa ? oa->elem_ptr_v(2, idx) : nullptr;
+}
+inline VS_VPI_EXPORT void* svGetArrElemPtr3(const svOpenArrayHandle h, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(h); int idx[3] = {i1, i2, i3}; return oa ? oa->elem_ptr_v(3, idx) : nullptr;
+}
+
+inline VS_VPI_EXPORT svBit svGetBitArrElem(const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(s); return static_cast<svBit>(oa ? (oa->read_elem_u64(p) & 1ULL) : 0ULL);
+}
+inline VS_VPI_EXPORT svBit svGetBitArrElem1(const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; return static_cast<svBit>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(1, idx)) & 1ULL) : 0ULL);
+}
+inline VS_VPI_EXPORT svBit svGetBitArrElem2(const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; return static_cast<svBit>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(2, idx)) & 1ULL) : 0ULL);
+}
+inline VS_VPI_EXPORT svBit svGetBitArrElem3(const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; return static_cast<svBit>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(3, idx)) & 1ULL) : 0ULL);
+}
+
+inline VS_VPI_EXPORT void svPutBitArrElem(const svOpenArrayHandle d, svBit value, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(d); if (oa) oa->write_elem_u64(p, value & 1U);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem1(const svOpenArrayHandle d, svBit value, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(1, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem2(const svOpenArrayHandle d, svBit value, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(2, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem3(const svOpenArrayHandle d, svBit value, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(3, idx), value & 1U);
+}
+
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem(const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(s); return static_cast<svLogic>(oa ? (oa->read_elem_u64(p) & 1ULL) : sv_x);
+}
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem1(const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; return static_cast<svLogic>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(1, idx)) & 1ULL) : sv_x);
+}
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem2(const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; return static_cast<svLogic>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(2, idx)) & 1ULL) : sv_x);
+}
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem3(const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; return static_cast<svLogic>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(3, idx)) & 1ULL) : sv_x);
+}
+
+inline VS_VPI_EXPORT void svPutLogicArrElem(const svOpenArrayHandle d, svLogic value, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(d); if (oa) oa->write_elem_u64(p, value & 1U);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem1(const svOpenArrayHandle d, svLogic value, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(1, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem2(const svOpenArrayHandle d, svLogic value, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(2, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem3(const svOpenArrayHandle d, svLogic value, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(3, idx), value & 1U);
+}
+
+inline VS_VPI_EXPORT void svGetBitArrElemVecVal(svBitVecVal* d, const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    vsim_rt::oa_read_vec_bit(vsim_rt::as_oa(s), p, d);
+}
+inline VS_VPI_EXPORT void svGetBitArrElem1VecVal(svBitVecVal* d, const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; vsim_rt::oa_read_vec_bit(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetBitArrElem2VecVal(svBitVecVal* d, const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; vsim_rt::oa_read_vec_bit(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetBitArrElem3VecVal(svBitVecVal* d, const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; vsim_rt::oa_read_vec_bit(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, d);
+}
+
+inline VS_VPI_EXPORT void svPutBitArrElemVecVal(const svOpenArrayHandle d, const svBitVecVal* s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    vsim_rt::oa_write_vec_bit(vsim_rt::as_oa(d), p, s);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem1VecVal(const svOpenArrayHandle d, const svBitVecVal* s, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; vsim_rt::oa_write_vec_bit(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem2VecVal(const svOpenArrayHandle d, const svBitVecVal* s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; vsim_rt::oa_write_vec_bit(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem3VecVal(const svOpenArrayHandle d, const svBitVecVal* s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; vsim_rt::oa_write_vec_bit(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, s);
+}
+
+inline VS_VPI_EXPORT void svGetLogicArrElemVecVal(svLogicVecVal* d, const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    vsim_rt::oa_read_vec_logic(vsim_rt::as_oa(s), p, d);
+}
+inline VS_VPI_EXPORT void svGetLogicArrElem1VecVal(svLogicVecVal* d, const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; vsim_rt::oa_read_vec_logic(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetLogicArrElem2VecVal(svLogicVecVal* d, const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; vsim_rt::oa_read_vec_logic(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetLogicArrElem3VecVal(svLogicVecVal* d, const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; vsim_rt::oa_read_vec_logic(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, d);
+}
+
+inline VS_VPI_EXPORT void svPutLogicArrElemVecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    vsim_rt::oa_write_vec_logic(vsim_rt::as_oa(d), p, s);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem1VecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem2VecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem3VecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, s);
+}
+
+} // extern "C"
+
 inline void vsim_rt::DpiRuntime::keep_exports() {
     static const void* const keep[] = {
         reinterpret_cast<const void*>(&svDpiVersion), reinterpret_cast<const void*>(&svGetScope),
@@ -4493,7 +4787,30 @@ inline void vsim_rt::DpiRuntime::keep_exports() {
         reinterpret_cast<const void*>(&svGetBitselBit), reinterpret_cast<const void*>(&svGetBitselLogic),
         reinterpret_cast<const void*>(&svPutBitselBit), reinterpret_cast<const void*>(&svPutBitselLogic),
         reinterpret_cast<const void*>(&svGetPartselBit), reinterpret_cast<const void*>(&svGetPartselLogic),
-        reinterpret_cast<const void*>(&svPutPartselBit), reinterpret_cast<const void*>(&svPutPartselLogic)};
+        reinterpret_cast<const void*>(&svPutPartselBit), reinterpret_cast<const void*>(&svPutPartselLogic),
+        reinterpret_cast<const void*>(&svDimensions), reinterpret_cast<const void*>(&svLeft),
+        reinterpret_cast<const void*>(&svRight), reinterpret_cast<const void*>(&svLow),
+        reinterpret_cast<const void*>(&svHigh), reinterpret_cast<const void*>(&svIncrement),
+        reinterpret_cast<const void*>(&svSize), reinterpret_cast<const void*>(&svGetArrayPtr),
+        reinterpret_cast<const void*>(&svSizeOfArray), reinterpret_cast<const void*>(&svGetArrElemPtr),
+        reinterpret_cast<const void*>(&svGetArrElemPtr1), reinterpret_cast<const void*>(&svGetArrElemPtr2),
+        reinterpret_cast<const void*>(&svGetArrElemPtr3), reinterpret_cast<const void*>(&svGetBitArrElem),
+        reinterpret_cast<const void*>(&svGetBitArrElem1), reinterpret_cast<const void*>(&svGetBitArrElem2),
+        reinterpret_cast<const void*>(&svGetBitArrElem3), reinterpret_cast<const void*>(&svPutBitArrElem),
+        reinterpret_cast<const void*>(&svPutBitArrElem1), reinterpret_cast<const void*>(&svPutBitArrElem2),
+        reinterpret_cast<const void*>(&svPutBitArrElem3), reinterpret_cast<const void*>(&svGetLogicArrElem),
+        reinterpret_cast<const void*>(&svGetLogicArrElem1), reinterpret_cast<const void*>(&svGetLogicArrElem2),
+        reinterpret_cast<const void*>(&svGetLogicArrElem3), reinterpret_cast<const void*>(&svPutLogicArrElem),
+        reinterpret_cast<const void*>(&svPutLogicArrElem1), reinterpret_cast<const void*>(&svPutLogicArrElem2),
+        reinterpret_cast<const void*>(&svPutLogicArrElem3), reinterpret_cast<const void*>(&svGetBitArrElemVecVal),
+        reinterpret_cast<const void*>(&svGetBitArrElem1VecVal), reinterpret_cast<const void*>(&svGetBitArrElem2VecVal),
+        reinterpret_cast<const void*>(&svGetBitArrElem3VecVal), reinterpret_cast<const void*>(&svPutBitArrElemVecVal),
+        reinterpret_cast<const void*>(&svPutBitArrElem1VecVal), reinterpret_cast<const void*>(&svPutBitArrElem2VecVal),
+        reinterpret_cast<const void*>(&svPutBitArrElem3VecVal), reinterpret_cast<const void*>(&svGetLogicArrElemVecVal),
+        reinterpret_cast<const void*>(&svGetLogicArrElem1VecVal), reinterpret_cast<const void*>(&svGetLogicArrElem2VecVal),
+        reinterpret_cast<const void*>(&svGetLogicArrElem3VecVal), reinterpret_cast<const void*>(&svPutLogicArrElemVecVal),
+        reinterpret_cast<const void*>(&svPutLogicArrElem1VecVal), reinterpret_cast<const void*>(&svPutLogicArrElem2VecVal),
+        reinterpret_cast<const void*>(&svPutLogicArrElem3VecVal)};
     static const void* const* volatile sink = keep;
     (void)sink;
 }

@@ -9917,12 +9917,19 @@ protected:
         return call + ")";
     }
 
-    std::string dpi_scalar_c_type(const Sig* s) const {
+    std::string dpi_scalar_c_type(const Sig* s, bool is_ret = false) const {
         if (!s) return "int";
         if (s->vkind == 7) return "void*";
         if (s->vkind == 2) return "const char*";
         if (s->vkind == 1) return s->is_shortreal ? "float" : "double";
         if (s->w == 1) return s->is_2state ? "svBit" : "svLogic";
+        Node* ts = s->node ? unwrap_ts(ref1(s->node, "Typespec")) : nullptr;
+        const bool is_longint = ts && ts->object_type() == OT::LongIntTypespec;
+        const bool is_packed_logic = !s->is_2state && (ts && (ts->object_type() == OT::LogicTypespec || ts->object_type() == OT::IntegerTypespec));
+        if (!is_ret) {
+            if (is_packed_logic && s->w > 1) return "svLogicVecVal*";
+            if (!is_longint && s->w > 32 && s->is_2state) return "svBitVecVal*";
+        }
         if (s->w <= 8) return s->sgn ? "char" : "unsigned char";
         if (s->w <= 16) return s->sgn ? "short" : "unsigned short";
         if (s->w <= 32) return s->sgn ? "int" : "unsigned int";
@@ -9932,7 +9939,7 @@ protected:
 
     std::string dpi_ret_c_type(const Fn* f) const {
         if (f->is_task || f->dpi_void_ret || !f->ret) return "void";
-        return dpi_scalar_c_type(f->ret);
+        return dpi_scalar_c_type(f->ret, true);
     }
 
     std::string dpi_param_c_type(const Sig* p, int dir) const {
@@ -9991,8 +9998,34 @@ protected:
             const std::string t = "_dt" + std::to_string(i);
             const std::string ct = dpi_scalar_c_type(p);
             if (p->parr) {
-                call_args += dir == 1 ? ("static_cast<const void*>(" + p->cpp + ".data())")
-                                      : ("static_cast<void*>(" + p->cpp + ".data())");
+                if (has_attr(p->node, "vfe.dpi_open_array.1")) {
+                    Arr* pa = p->parr;
+                    const bool pa_is_4state = pa->ets && (pa->ets->object_type() == OT::LogicTypespec ||
+                                                          pa->ets->object_type() == OT::IntegerTypespec ||
+                                                          pa->ets->object_type() == OT::TimeTypespec);
+                    c += "    vsim_rt::SvOpenArray " + t + "; " + t + ".data = const_cast<void*>(static_cast<const void*>(" + p->cpp + ".data())); " +
+                         t + ".elem_bits = " + std::to_string(pa->ew) + "; " + t + ".elem_bytes = static_cast<int32_t>(sizeof(" + arr_elem_cpp_type(pa) + ")); " +
+                         t + ".is_4state = " + (pa_is_4state ? "true" : "false") + "; " + t + ".packed_left = " + std::to_string(static_cast<int32_t>(pa->ew) - 1) + "; " + t + ".packed_right = 0;\n";
+                    if (!pa->fixed_bounds.empty()) {
+                        int64_t stride = 1;
+                        std::vector<std::string> dims_init(pa->fixed_bounds.size());
+                        for (size_t di = pa->fixed_bounds.size(); di-- > 0;) {
+                            int64_t l = pa->fixed_bounds[di].first, r = pa->fixed_bounds[di].second;
+                            int64_t sz = std::abs(l - r) + 1;
+                            dims_init[di] = "{" + std::to_string(l) + ", " + std::to_string(r) + ", " + std::to_string(sz) + ", " + std::to_string(stride) + "}";
+                            stride *= sz;
+                        }
+                        c += "    " + t + ".dims = {";
+                        for (size_t di = 0; di < dims_init.size(); ++di) { if (di) c += ", "; c += dims_init[di]; }
+                        c += "};\n";
+                    } else {
+                        c += "    " + t + ".dims = {{0, static_cast<int32_t>(" + p->cpp + ".size()) - 1, static_cast<int32_t>(" + p->cpp + ".size()), 1}};\n";
+                    }
+                    call_args += "static_cast<svOpenArrayHandle>(&" + t + ")";
+                } else {
+                    call_args += dir == 1 ? ("static_cast<const void*>(" + p->cpp + ".data())")
+                                          : ("static_cast<void*>(" + p->cpp + ".data())");
+                }
             } else if (p->vkind == 1) {
                 const std::string rval = p->is_shortreal
                     ? ("std::bit_cast<float>(static_cast<uint32_t>(" + p->cpp + "))")
@@ -10018,20 +10051,26 @@ protected:
                     call_args += "&" + t;
                     post += "    " + p->cpp + " = " + t + ";\n";
                 }
-            } else if (p->w > 64) {
+            } else if (ct == "svBitVecVal*" || ct == "svLogicVecVal*") {
+                const bool is_bit_vec = (ct == "svBitVecVal*");
                 const uint32_t nw = (p->w + 31u) >> 5;
-                c += "    " + std::string(p->is_2state ? "svBitVecVal " : "svLogicVecVal ") + t + "[" + std::to_string(nw) + "]{};\n";
+                c += "    " + std::string(is_bit_vec ? "svBitVecVal " : "svLogicVecVal ") + t + "[" + std::to_string(nw) + "]{};\n";
                 for (uint32_t wi = 0; wi < nw; ++wi) {
-                    std::string word = "static_cast<uint32_t>(" + p->cpp + ".w[" + std::to_string(wi >> 1) + "] >> " + std::to_string((wi & 1) * 32) + ")";
-                    if (p->is_2state) c += "    " + t + "[" + std::to_string(wi) + "] = " + word + ";\n";
+                    std::string word = (p->w > 64)
+                        ? ("static_cast<uint32_t>(" + p->cpp + ".w[" + std::to_string(wi >> 1) + "] >> " + std::to_string((wi & 1) * 32) + ")")
+                        : ("static_cast<uint32_t>(static_cast<uint64_t>(" + p->cpp + ") >> " + std::to_string(wi * 32) + ")");
+                    if (is_bit_vec) c += "    " + t + "[" + std::to_string(wi) + "] = " + word + ";\n";
                     else c += "    " + t + "[" + std::to_string(wi) + "].aval = " + word + ";\n";
                 }
                 call_args += t;
                 if (dir != 1) {
                     post += "    " + p->cpp + " = {};\n";
                     for (uint32_t wi = 0; wi < nw; ++wi) {
-                        std::string srcw = p->is_2state ? (t + "[" + std::to_string(wi) + "]") : ("static_cast<uint32_t>(" + t + "[" + std::to_string(wi) + "].aval)");
-                        post += "    " + p->cpp + ".w[" + std::to_string(wi >> 1) + "] |= static_cast<uint64_t>(" + srcw + ") << " + std::to_string((wi & 1) * 32) + ";\n";
+                        std::string srcw = is_bit_vec ? (t + "[" + std::to_string(wi) + "]") : ("static_cast<uint32_t>(" + t + "[" + std::to_string(wi) + "].aval)");
+                        if (p->w > 64)
+                            post += "    " + p->cpp + ".w[" + std::to_string(wi >> 1) + "] |= static_cast<uint64_t>(" + srcw + ") << " + std::to_string((wi & 1) * 32) + ";\n";
+                        else
+                            post += "    " + p->cpp + " = static_cast<" + sig_cpp_type(p, false) + ">(static_cast<uint64_t>(" + p->cpp + ") | (static_cast<uint64_t>(" + srcw + ") << " + std::to_string(wi * 32) + "));\n";
                     }
                 }
             } else if (dir == 1) {
@@ -26561,10 +26600,33 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             call_args += lt;
                             post += "  if (" + an + ") *" + an + " = " + lt + ";\n";
                         }
-                    } else if (p->w > 64) {
+                    } else if (const std::string _ect = dpi_scalar_c_type(p); _ect == "svBitVecVal*" || _ect == "svLogicVecVal*") {
+                        const bool is_bv = (_ect == "svBitVecVal*");
+                        const uint32_t nw = (p->w + 31u) >> 5;
                         const std::string svt = sig_cpp_type(p, false);
                         o += "  " + svt + " " + lt + "{};\n";
+                        o += "  if (" + an + ") {\n";
+                        for (uint32_t wi = 0; wi < nw; ++wi) {
+                            const std::string srcw = is_bv ? (an + "[" + std::to_string(wi) + "]")
+                                                           : ("static_cast<uint32_t>(" + an + "[" + std::to_string(wi) + "].aval)");
+                            if (p->w > 64)
+                                o += "    " + lt + ".w[" + std::to_string(wi >> 1) + "] |= static_cast<uint64_t>(" + srcw + ") << " + std::to_string((wi & 1) * 32) + ";\n";
+                            else
+                                o += "    " + lt + " = static_cast<" + svt + ">(static_cast<uint64_t>(" + lt + ") | (static_cast<uint64_t>(" + srcw + ") << " + std::to_string(wi * 32) + "));\n";
+                        }
+                        o += "  }\n";
                         call_args += lt;
+                        if (dir != 1) {
+                            post += "  if (" + an + ") {\n";
+                            for (uint32_t wi = 0; wi < nw; ++wi) {
+                                const std::string word = (p->w > 64)
+                                    ? ("static_cast<uint32_t>(" + lt + ".w[" + std::to_string(wi >> 1) + "] >> " + std::to_string((wi & 1) * 32) + ")")
+                                    : ("static_cast<uint32_t>(static_cast<uint64_t>(" + lt + ") >> " + std::to_string(wi * 32) + ")");
+                                if (is_bv) post += "    " + an + "[" + std::to_string(wi) + "] = " + word + ";\n";
+                                else post += "    " + an + "[" + std::to_string(wi) + "].aval = " + word + "; " + an + "[" + std::to_string(wi) + "].bval = 0;\n";
+                            }
+                            post += "  }\n";
+                        }
                     } else if (dir == 1) {
                         call_args += "static_cast<" + sig_cpp_type(p, false) + ">(" + an + ")";
                     } else {

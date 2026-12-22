@@ -72,11 +72,19 @@ int main(int argc, char** argv) {
     bool seen_no_assert_case = false;
     bool seen_x_assign = false;
     bool seen_x_initial = false;
+    bool seen_dpi_hdr = false;
+    std::string dpi_hdr_path;
     int ts_unit = -9, ts_prec = -12;
     int tso_unit = -9, tso_prec = -12;
     for (int i = 3; i < argc; ) {
         const std::string_view arg = argv[i];
-        if (arg == "--no-inline") {
+        if (arg == "--dpi-hdr") {
+            if (seen_dpi_hdr || i + 1 >= argc || !argv[i + 1][0]) return usage();
+            seen_dpi_hdr = true;
+            dpi_hdr_path = argv[i + 1];
+            opts.dpi_header_filename = std::filesystem::path(dpi_hdr_path).filename().string();
+            i += 2;
+        } else if (arg == "--no-inline") {
             if (seen_no_inline || seen_split_initial || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
             seen_no_inline = true;
             opts.inline_processes = false;
@@ -187,6 +195,16 @@ int main(int argc, char** argv) {
         auto model = velosim::compiler::emit_cpp26_model(db, opts);
         for (const auto& e : model.errors) std::cerr << e << '\n';
         if (!model.ok()) return 4;
+        if (seen_dpi_hdr) {
+            std::ofstream dpih(dpi_hdr_path, std::ios::binary | std::ios::noreplace);
+            if (!dpih) {
+                std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << dpi_hdr_path << '\n';
+                return 5;
+            }
+            dpih << (model.dpi_header_source.empty() ? std::string("#pragma once\n#include \"svdpi.h\"\n") : model.dpi_header_source);
+            dpih.close();
+            if (!dpih) return 5;
+        }
         // A previous model must never satisfy a new generation request.
         if (seen_split_initial && !model.initial_source.empty()) {
             if (std::filesystem::exists(argv[2])) return 5;

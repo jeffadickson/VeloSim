@@ -505,5 +505,9 @@ Paired C# frontend `690e12eed4e5e6e2c7910c5ffdfd8a26d861e613` (`VFE-M10-INTERVAL
 
 Paired C# frontend `14c30462f8076ad89945530e0457bf054f453ba6` (`VFE-M10-INTERVAL-260`) with native `VeloSim` Wave 265 changes across `native/compiler/{velosim_vpi_decls.h,svdpi.h,velosim_verilated.hpp,cpp_codegen.hpp,cpp_codegen.cpp}`: header guards in `velosim_vpi_decls.h`, Annex I `svdpi.h`, `DpiScope`/`DpiRuntime`/`SvScopeGuard` and context/bit-select/part-select `extern "C"` APIs, `dpi_header_filename`/`dpi_header_source`, `chandle` `vkind=7` (`void*`/`nullptr`), DPI import wrappers with `SvScopeGuard`, global export trampolines, and early `_register_dpi_scopes()`. Added `W265-1..4` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
 
+## QUAL-425 | Wave 266 native DPI-C Part 2 (SvOpenArray, VecVal, --dpi-hdr, C/C++ sidecars) (compile-verified, tests deferred)
+
+Paired C# frontend `7e2c5582f8c9ac2ff1fbeaced1f752211e3bd438` (`VFE-M10-INTERVAL-261`) with native `VeloSim` Wave 266 changes across `native/compiler/{velosim_verilated.hpp,cpp_codegen.cpp}`, `tests/native/csharp_uhdm.cpp`, and `tools/M10Qualification/velosim_backend.py`: `SvOpenArray` + Annex I open-array `extern "C"` APIs, packed `svBitVecVal*`/`svLogicVecVal*` and open-array marshaling, `--dpi-hdr` output, and `.c`/`.cpp`/`.cc`/`.cxx` sidecar compilation/linking with `-DVERILATOR`. Added `W266-1..4` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
 
 
