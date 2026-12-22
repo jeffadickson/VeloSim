@@ -15825,10 +15825,13 @@ protected:
             dst += D + "if (" + en + ") {\n";
             if (compat()) {
                 dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"if\", \"" +
-                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
+                       (opts_.stop_fail ? "true" : "false") + ");\n";
             }
-            dst += D + "  " + owner + "_record_task(true, true);\n";
-            if (coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
+            if (opts_.stop_fail) {
+                dst += D + "  " + owner + "_record_task(true, true);\n";
+                if (coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
+            }
             dst += D + "}\n";
         };
 
@@ -16340,9 +16343,16 @@ protected:
                     }
                     sva_arm_guards.push_back(std::move(prior_none)); // default guard at [arms.size()]
                 }
-                if (qual != 0 && opts_.assertions && opts_.assert_case) {
+                const bool sfull = has_attr(s, "vfe.synth_full_case.1");
+                const bool spar = has_attr(s, "vfe.synth_parallel_case.1");
+                const bool is_u0 = has_attr(s, "vfe.unique0.1");
+                if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case) {
                     const std::string owner = cur_cls_ ? "_g_top->" : "";
-                    const char* qkind = qual == 2 ? "priority" : "unique";
+                    const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
+                                      : sfull ? "synthesis full_case"
+                                      : spar ? "synthesis parallel_case"
+                                      : (qual == 2 ? "priority" : "unique");
+                    const char* stop_s = opts_.stop_fail ? "true" : "false";
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
                         std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
@@ -16352,16 +16362,20 @@ protected:
                             if (multi && !is_real_case && W <= 64) {
                                 dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
                                        cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "));\n";
+                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
+                            } else if (!is_real_case && W <= 64) {
+                                dst += D + "  " + owner + "_ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
+                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
                             } else {
                                 dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
                             }
                         }
-                        dst += D + "  " + owner + "_record_task(true, true);\n";
+                        if (opts_.stop_fail) dst += D + "  " + owner + "_record_task(true, true);\n";
                         dst += D + "}\n";
                     };
-                    if (qual == 2) {
+                    if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                             if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
@@ -16385,11 +16399,13 @@ protected:
                         o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai)
                             o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                        o += I + "  if (" + qm + " > 1) {\n";
-                        emit_case_violation(o, in + 2, true);
-                        o += I + "  }";
-                        if (qual == 1 && !has_def) {
-                            o += " else if (" + qm + " == 0) {\n";
+                        if (qual == 1 || spar) {
+                            o += I + "  if (" + qm + " > 1) {\n";
+                            emit_case_violation(o, in + 2, true);
+                            o += I + "  }";
+                        }
+                        if (!has_def && !is_u0 && (qual == 1 || qual == 2 || sfull)) {
+                            o += (qual == 1 || spar) ? (" else if (" + qm + " == 0) {\n") : (I + "  if (" + qm + " == 0) {\n");
                             emit_case_violation(o, in + 2, false);
                             o += I + "  }";
                         }
@@ -16976,6 +16992,7 @@ protected:
             case OT::AssertStmt:
             case OT::Assume:
             case OT::Cover: {
+                if (!opts_.assertions) return;
                 // Procedural concurrent assertion: register with procedural SVA list once.
                 std::string pg;
                 for (const auto& g : proc_sva_conds_) {
@@ -22408,9 +22425,16 @@ protected:
             }
             arms.emplace_back(std::move(cond), ref1(ci, "Stmt"));
         }
-        if (qual != 0 && opts_.assertions && opts_.assert_case) {
+        const bool sfull = has_attr(s, "vfe.synth_full_case.1");
+        const bool spar = has_attr(s, "vfe.synth_parallel_case.1");
+        const bool is_u0 = has_attr(s, "vfe.unique0.1");
+        if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case) {
             const std::string owner = cur_cls_ ? "_g_top->" : "";
-            const char* qkind = qual == 2 ? "priority" : "unique";
+            const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
+                              : sfull ? "synthesis full_case"
+                              : spar ? "synthesis parallel_case"
+                              : (qual == 2 ? "priority" : "unique");
+            const char* stop_s = opts_.stop_fail ? "true" : "false";
             auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                 const std::string D = ind_s(d);
                 const std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
@@ -22419,17 +22443,23 @@ protected:
                     if (multi && !is_real_case && W <= 64) {
                         dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
                                cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "));\n";
+                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
+                    } else if (!is_real_case && W <= 64) {
+                        dst += D + "  " + owner + "_ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
+                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
+                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
                     } else {
                         dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
                     }
                 }
-                dst += D + "  " + owner + "_record_task(true, true);\n";
-                dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
+                if (opts_.stop_fail) {
+                    dst += D + "  " + owner + "_record_task(true, true);\n";
+                    dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
+                }
                 dst += D + "}\n";
             };
-            if (qual == 2) {
+            if (qual == 2 && !spar) {
                 for (size_t ai = 0; ai < arms.size(); ++ai) {
                     o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                     gen_coro_stmt(arms[ai].second, o, in + 2);
@@ -22449,11 +22479,13 @@ protected:
                 o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                 for (size_t ai = 0; ai < arms.size(); ++ai)
                     o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                o += I + "  if (" + qm + " > 1) {\n";
-                emit_case_violation(o, in + 2, true);
-                o += I + "  }";
-                if (qual == 1 && !has_def) {
-                    o += " else if (" + qm + " == 0) {\n";
+                if (qual == 1 || spar) {
+                    o += I + "  if (" + qm + " > 1) {\n";
+                    emit_case_violation(o, in + 2, true);
+                    o += I + "  }";
+                }
+                if (!has_def && !is_u0 && (qual == 1 || qual == 2 || sfull)) {
+                    o += (qual == 1 || spar) ? (" else if (" + qm + " == 0) {\n") : (I + "  if (" + qm + " == 0) {\n");
                     emit_case_violation(o, in + 2, false);
                     o += I + "  }";
                 }

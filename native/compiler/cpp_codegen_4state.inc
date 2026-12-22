@@ -895,8 +895,15 @@ private:
                     }
                     arms.emplace_back(std::move(cond), ref1(ci, "Stmt"));
                 }
-                if (qual != 0 && opts_.assertions && opts_.assert_case) {
-                    const char* qkind = qual == 2 ? "priority" : "unique";
+                const bool sfull = has_attr(s, "vfe.synth_full_case.1");
+                const bool spar = has_attr(s, "vfe.synth_parallel_case.1");
+                const bool is_u0 = has_attr(s, "vfe.unique0.1");
+                if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case) {
+                    const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
+                                      : sfull ? "synthesis full_case"
+                                      : spar ? "synthesis parallel_case"
+                                      : (qual == 2 ? "priority" : "unique");
+                    const char* stop_s = opts_.stop_fail ? "true" : "false";
                     auto emit_case_violation4 = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
                         if (compat4()) {
@@ -904,18 +911,22 @@ private:
                             if (multi && W <= 64) {
                                 dst += D + "  _ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
                                        cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + ".a[0]));\n";
+                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + ".a[0]), " + stop_s + ");\n";
+                            } else if (W <= 64) {
+                                dst += D + "  _ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
+                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + ".a[0]), " + stop_s + ");\n";
                             } else {
                                 dst += D + "  _ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
                             }
-                            dst += D + "  _aborted = true;\n" + D + "  _ctx->recordError();\n";
+                            if (opts_.stop_fail) dst += D + "  _aborted = true;\n" + D + "  _ctx->recordError();\n";
                             dst += D + "}\n";
-                        } else {
+                        } else if (opts_.stop_fail) {
                             dst += D + "_aborted = true;\n";
                         }
                     };
-                    if (qual == 2) {
+                    if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                             gen_stmt4(arms[ai].second, o, in + 2, comb);
@@ -935,11 +946,13 @@ private:
                         o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai)
                             o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                        o += I + "  if (" + qm + " > 1) {\n";
-                        emit_case_violation4(o, in + 2, true);
-                        o += I + "  }";
-                        if (qual == 1 && !has_def) {
-                            o += " else if (" + qm + " == 0) {\n";
+                        if (qual == 1 || spar) {
+                            o += I + "  if (" + qm + " > 1) {\n";
+                            emit_case_violation4(o, in + 2, true);
+                            o += I + "  }";
+                        }
+                        if (!has_def && !is_u0 && (qual == 1 || qual == 2 || sfull)) {
+                            o += (qual == 1 || spar) ? (" else if (" + qm + " == 0) {\n") : (I + "  if (" + qm + " == 0) {\n");
                             emit_case_violation4(o, in + 2, false);
                             o += I + "  }";
                         }

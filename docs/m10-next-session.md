@@ -3071,3 +3071,8 @@ Wave 259 is locally committed on `codex/m10-completion` (push deferred until end
 ## Wave 260 Local Commit (VSIM-M10-QUAL-419 / VFE-M10-INTERVAL-255) — Next Steps
 
 Wave 260 is locally committed on `codex/m10-completion` (push deferred until end of Wave 267; `velosim-frontend`: `71afe1fd33d77091d4a5404a78f05be1119d0849`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings). Next: Waves 261–267.
+
+## Wave 261 Local Commit (VSIM-M10-QUAL-420 / VFE-M10-INTERVAL-256) — Next Steps
+
+Wave 261 is locally committed on `codex/m10-completion` (push deferred until end of Wave 267; `velosim-frontend`: `52e2e9b7d7b9b606bdff2673beec302f798bfd22`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings; `py_compile` clean). Next: Waves 262–267.
+

@@ -9184,6 +9184,105 @@ void wave260_regressions() {
     }
 }
 
+static void wave261_regressions() {
+    auto mk_opts = [] {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* nm) {
+        auto* des = db.create(UhdmObjectType::Design);
+        des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", nm); top->set_string("VpiDefName", nm);
+        des->add_list_ref("Top_modules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int w) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_int("VpiSize", w); c->set_string("VpiDecompile", std::to_string(val));
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    auto make_case_design = [&](UhdmDatabase& db, bool sfull, bool spar, bool u0, int qual) {
+        auto [des, top] = make_design(db, "t");
+        auto* sel = db.create(UhdmObjectType::LogicVar); sel->parent = top; sel->set_string("VpiName", "sel"); sel->set_int("VpiSize", 2);
+        auto* out = db.create(UhdmObjectType::LogicVar); out->parent = top; out->set_string("VpiName", "out"); out->set_int("VpiSize", 4);
+        top->add_list_ref("Variables", sel); top->add_list_ref("Variables", out);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* cs = db.create(UhdmObjectType::CaseStmt); cs->parent = ini;
+        cs->set_string("VpiFile", "t.v"); cs->set_int("VpiLineNo", 28);
+        cs->set_int("VpiCaseType", UhdmVpi::VpiCaseExact);
+        if (qual) cs->set_int("VpiQualifier", qual);
+        if (sfull) cs->set_bool("vfe.synth_full_case.1", true);
+        if (spar) cs->set_bool("vfe.synth_parallel_case.1", true);
+        if (u0) cs->set_bool("vfe.unique0.1", true);
+        cs->set_ref("VpiCondition", make_ref(db, cs, "sel", sel));
+        auto* ci = db.create(UhdmObjectType::CaseItem); ci->parent = cs;
+        ci->add_list_ref("VpiExprs", make_const(db, ci, 1, 2));
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ci; asg->set_bool("VpiBlocking", true);
+        asg->set_ref("Lhs", make_ref(db, asg, "out", out)); asg->set_ref("Rhs", make_const(db, asg, 5, 4));
+        ci->set_ref("Stmt", asg);
+        cs->add_list_ref("Case_items", ci);
+        ini->set_ref("Stmt", cs);
+        top->add_list_ref("Process", ini);
+        return des;
+    };
+    // W261-1: synthesis full_case parallel_case emits qualifierCaseMultiViolation and qualifierCaseNoneViolation.
+    {
+        UhdmDatabase db;
+        make_case_design(db, true, true, false, 0);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "synthesis full_case parallel_case") &&
+              contains(r.header_source, "qualifierCaseMultiViolation") &&
+              contains(r.header_source, "qualifierCaseNoneViolation"),
+              "W261-1: synthesis full_case parallel_case emits multi and none-match violation checks");
+    }
+    // W261-2: unique0 case emits multi-match check but omits none-match violation.
+    {
+        UhdmDatabase db;
+        make_case_design(db, false, false, true, 1);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "qualifierCaseMultiViolation") &&
+              !contains(r.header_source, "qualifierCaseNoneViolation"),
+              "W261-2: unique0 case checks multi-match without none-match error");
+    }
+    // W261-3: stop_fail=false passes false and omits _record_task(true, true).
+    {
+        UhdmDatabase db;
+        make_case_design(db, true, false, false, 0);
+        auto opts = mk_opts(); opts.stop_fail = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "qualifierCaseNoneViolation") &&
+              contains(r.header_source, ", false);") &&
+              !contains(r.header_source, "_record_task(true, true);"),
+              "W261-3: stop_fail=false emits non-stopping case diagnostic");
+    }
+    // W261-4: assertions=false suppresses immediate and procedural concurrent assertions.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* hits = db.create(UhdmObjectType::IntVar); hits->parent = top; hits->set_string("VpiName", "hits"); hits->set_int("VpiSize", 32);
+        top->add_list_ref("Variables", hits);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* ia = db.create(UhdmObjectType::ImmediateAssert); ia->parent = ini;
+        ia->set_ref("Expr", make_const(db, ia, 0, 1));
+        ini->set_ref("Stmt", ia);
+        top->add_list_ref("Process", ini);
+        auto opts = mk_opts(); opts.assertions = false;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && !contains(r.header_source, "Assertion failed"),
+              "W261-4: assertions=false suppresses assertion emission");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9230,6 +9329,7 @@ int main() {
     wave258_regressions();
     wave259_regressions();
     wave260_regressions();
+    wave261_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

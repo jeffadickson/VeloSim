@@ -39,6 +39,8 @@ struct EmitOptions {
     bool assertions = true;
     /// Enable runtime unique/unique0/priority case checks (--no-assert-case disables).
     bool assert_case = true;
+    /// Halt simulation on $stop / assertion violations (--no-stop-fail continues).
+    bool stop_fail = true;
     /// 2-state X-assignment/initial mode (0 = 0/fast, 1 = 1, 2 = unique).
     int x_assign_mode = 0;
     int x_initial_mode = 0;

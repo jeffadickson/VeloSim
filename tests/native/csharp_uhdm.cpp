@@ -129,6 +129,15 @@ int main(int argc, char** argv) {
             seen_no_assert_case = true;
             opts.assert_case = false;
             ++i;
+        } else if (arg == "--assert-case") {
+            opts.assert_case = true;
+            ++i;
+        } else if (arg == "--no-assert") {
+            opts.assertions = false;
+            ++i;
+        } else if (arg == "--no-stop-fail") {
+            opts.stop_fail = false;
+            ++i;
         } else if (arg == "--x-assign") {
             if (seen_x_assign || i + 1 >= argc) return usage();
             seen_x_assign = true;

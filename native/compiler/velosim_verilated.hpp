@@ -325,22 +325,50 @@ public:
         std::fflush(stdout);
         return true;
     }
-    void qualifierViolation(const char* kind, const char* stmt, std::string_view file, unsigned line, const char* scope) const {
+    void qualifierViolation(const char* kind, const char* stmt, std::string_view file, unsigned line, const char* scope, bool stop = true) const {
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '%s %s' statement violated\n",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                     scope ? scope : "", kind ? kind : "unique", stmt ? stmt : "if");
-        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
-                    static_cast<int>(file.size()), file.data(), line);
+        if (stop) {
+            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                        static_cast<int>(file.size()), file.data(), line);
+        }
         std::fflush(stdout);
     }
-    void qualifierCaseMultiViolation(const char* kind, std::string_view file, unsigned line, const char* scope, uint32_t width, uint64_t val) const {
+    void qualifierCaseMultiViolation(const char* kind, std::string_view file, unsigned line, const char* scope, uint32_t width, uint64_t val, bool stop = true) const {
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
-        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but multiple matches found for '%u'h%llx'\n",
+        const char* k = kind ? kind : "unique";
+        const bool is_synth = (std::strncmp(k, "synthesis", 9) == 0);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found for '%u'h%llx'\n",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                    scope ? scope : "", kind ? kind : "unique", width, static_cast<unsigned long long>(val));
-        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
-                    static_cast<int>(file.size()), file.data(), line);
+                    scope ? scope : "", k, is_synth ? "" : " case", width, static_cast<unsigned long long>(val));
+        if (stop) {
+            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                        static_cast<int>(file.size()), file.data(), line);
+        }
+        std::fflush(stdout);
+    }
+    void qualifierCaseNoneViolation(const char* kind, std::string_view file, unsigned line, const char* scope, uint32_t width, uint64_t val, bool stop = true) const {
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        const char* k = kind ? kind : "unique";
+        if (std::strncmp(k, "synthesis", 9) == 0) {
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found for '%u'h%llx'\n",
+                        static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                        scope ? scope : "", k, width, static_cast<unsigned long long>(val));
+        } else if (std::strcmp(k, "priority") == 0) {
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found\n",
+                        static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                        scope ? scope : "");
+        } else {
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but none matched\n",
+                        static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                        scope ? scope : "", k);
+        }
+        if (stop) {
+            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                        static_cast<int>(file.size()), file.data(), line);
+        }
         std::fflush(stdout);
     }
     void fatalOnError(bool) {}
