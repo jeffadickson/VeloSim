@@ -7909,6 +7909,179 @@ void wave253_regressions() {
     }
 }
 
+void wave254_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* p, const char* nm, int bits) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = p; v->set_string("VpiName", nm); v->set_int("VpiSize", bits);
+        return v;
+    };
+    auto make_net = [](UhdmDatabase& db, UhdmNode* p, const char* nm, int bits, int nt = UhdmVpi::VpiWire) {
+        auto* n = db.create(UhdmObjectType::LogicNet);
+        n->parent = p; n->set_string("VpiName", nm); n->set_int("VpiSize", bits); n->set_int("VpiNetType", nt);
+        return n;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiDecConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    // W254-1: two-state VpiInout non-net variable port aliases child directly to parent.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* pi = make_var(db, top, "pi", 8);
+        auto* po = make_var(db, top, "po", 8);
+        top->add_list_ref("Variables", pi);
+        top->add_list_ref("Variables", po);
+        auto* ch = db.create(UhdmObjectType::ModuleInst);
+        ch->parent = top; ch->set_string("VpiName", "u"); ch->set_string("VpiDefName", "sub");
+        auto* ci = make_var(db, ch, "ci", 8);
+        auto* co = make_var(db, ch, "co", 8);
+        ch->add_list_ref("Variables", ci);
+        ch->add_list_ref("Variables", co);
+        auto* p0 = db.create(UhdmObjectType::Port);
+        p0->parent = ch; p0->set_string("VpiName", "ci"); p0->set_int("VpiDirection", UhdmVpi::VpiInout);
+        p0->set_ref("High_conn", make_ref(db, p0, "pi", pi)); p0->set_ref("Low_conn", make_ref(db, p0, "ci", ci));
+        auto* p1 = db.create(UhdmObjectType::Port);
+        p1->parent = ch; p1->set_string("VpiName", "co"); p1->set_int("VpiDirection", UhdmVpi::VpiInout);
+        p1->set_ref("High_conn", make_ref(db, p1, "po", po)); p1->set_ref("Low_conn", make_ref(db, p1, "co", co));
+        ch->add_list_ref("Ports", p0); ch->add_list_ref("Ports", p1);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = ch; ca->set_ref("Lhs", make_ref(db, ca, "co", co)); ca->set_ref("Rhs", make_ref(db, ca, "ci", ci));
+        ch->add_list_ref("Cont_assigns", ca);
+        top->add_list_ref("Modules", ch);
+        des->add_list_ref("AllModules", ch);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "po = pi;"),
+              "W254-1: VpiInout non-net variable ports alias child directly to parent");
+    }
+    // W254-2: VpiInout net port connected via HierPath to interface net aliases cleanly.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
+        ifc->parent = top; ifc->set_string("VpiName", "ifc0"); ifc->set_string("VpiDefName", "ifc");
+        auto* idata = make_net(db, ifc, "data", 8, UhdmVpi::VpiTri);
+        ifc->add_list_ref("Nets", idata);
+        top->add_list_ref("Interfaces", ifc);
+        auto* ch = db.create(UhdmObjectType::ModuleInst);
+        ch->parent = top; ch->set_string("VpiName", "dut"); ch->set_string("VpiDefName", "dut");
+        auto* cdata = make_net(db, ch, "data", 8, UhdmVpi::VpiTri);
+        ch->add_list_ref("Nets", cdata);
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = ch;
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "ifc0", ifc));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "data", idata));
+        auto* p0 = db.create(UhdmObjectType::Port);
+        p0->parent = ch; p0->set_string("VpiName", "data"); p0->set_int("VpiDirection", UhdmVpi::VpiInout);
+        p0->set_ref("High_conn", hp); p0->set_ref("Low_conn", make_ref(db, p0, "data", cdata));
+        ch->add_list_ref("Ports", p0);
+        top->add_list_ref("Modules", ch);
+        des->add_list_ref("AllModules", ch);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W254-2: VpiInout port bound via HierPath to interface net compiles cleanly");
+    }
+    // W254-3: two tristate ContAssigns on HierPath interface net merge with sv_tri_resolve_u64.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* oe = make_var(db, top, "oe", 1);
+        top->add_list_ref("Variables", oe);
+        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
+        ifc->parent = top; ifc->set_string("VpiName", "ifc0"); ifc->set_string("VpiDefName", "ifc");
+        auto* dnet = make_net(db, ifc, "d", 8, UhdmVpi::VpiTri);
+        ifc->add_list_ref("Nets", dnet);
+        top->add_list_ref("Interfaces", ifc);
+        auto mk_hp = [&](UhdmNode* p) {
+            auto* hp = db.create(UhdmObjectType::HierPath);
+            hp->parent = p;
+            hp->add_list_ref("Path_elems", make_ref(db, hp, "ifc0", ifc));
+            hp->add_list_ref("Path_elems", make_ref(db, hp, "d", dnet));
+            return hp;
+        };
+        auto mk_tri_ca = [&](uint64_t val) {
+            auto* ca = db.create(UhdmObjectType::ContAssign);
+            ca->parent = top;
+            ca->set_ref("Lhs", mk_hp(ca));
+            auto* cond = db.create(UhdmObjectType::Operation);
+            cond->parent = ca; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
+            cond->add_list_ref("Operands", make_ref(db, cond, "oe", oe));
+            cond->add_list_ref("Operands", make_const(db, cond, val, 8));
+            auto* zc = db.create(UhdmObjectType::Constant);
+            zc->parent = cond; zc->set_int("VpiSize", 8); zc->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
+            zc->set_string("VpiValue", "BIN:zzzzzzzz");
+            cond->add_list_ref("Operands", zc);
+            ca->set_ref("Rhs", cond);
+            return ca;
+        };
+        top->add_list_ref("Cont_assigns", mk_tri_ca(0xa5));
+        top->add_list_ref("Cont_assigns", mk_tri_ca(0x3c));
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64"),
+              "W254-3: tristate ContAssigns on HierPath net merge via sv_tri_resolve_u64");
+    }
+    // W254-4: always_comb containing a task call stays atomic in one comb item.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* sel = make_var(db, top, "sel", 1);
+        auto* l0 = make_var(db, top, "l0", 1);
+        top->add_list_ref("Variables", sel);
+        top->add_list_ref("Variables", l0);
+        auto* tk = db.create(UhdmObjectType::Task);
+        tk->parent = top; tk->set_string("VpiName", "do_stuff");
+        auto* ta = db.create(UhdmObjectType::Assignment);
+        ta->parent = tk; ta->set_bool("VpiBlocking", true);
+        ta->set_ref("Lhs", make_ref(db, ta, "l0", l0)); ta->set_ref("Rhs", make_const(db, ta, 1, 1));
+        tk->set_ref("Stmt", ta);
+        top->add_list_ref("Task_funcs", tk);
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top; alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlwaysComb);
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = alw;
+        auto* a0 = db.create(UhdmObjectType::Assignment);
+        a0->parent = beg; a0->set_bool("VpiBlocking", true);
+        a0->set_ref("Lhs", make_ref(db, a0, "l0", l0)); a0->set_ref("Rhs", make_const(db, a0, 0, 1));
+        auto* ifs = db.create(UhdmObjectType::IfStmt);
+        ifs->parent = beg; ifs->set_ref("VpiCondition", make_ref(db, ifs, "sel", sel));
+        auto* tc = db.create(UhdmObjectType::TaskCall);
+        tc->parent = ifs; tc->set_string("VpiName", "do_stuff"); tc->set_ref("Task", tk);
+        ifs->set_ref("VpiStmt", tc);
+        beg->add_list_ref("Stmts", a0);
+        beg->add_list_ref("Stmts", ifs);
+        alw->set_ref("VpiStmt", beg);
+        top->add_list_ref("Process", alw);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && r.stats.comb_procs == 1,
+              "W254-4: always_comb with task call remains one atomic comb block");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -7948,6 +8121,7 @@ int main() {
     wave251_regressions();
     wave252_regressions();
     wave253_regressions();
+    wave254_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

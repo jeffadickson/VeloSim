@@ -3113,11 +3113,20 @@ protected:
         }
     }
 
-    bool alias_sig(Sig* from, Sig* to) {
-        if (!from || !to || from == to || !from->is_net || !to->is_net ||
+    bool alias_sig(Sig* from, Sig* to, bool allow_var = false) {
+        if (!from || !to || from == to ||
+            (!allow_var && (!from->is_net || !to->is_net)) ||
             from->local || to->local || from->top_port ||
-            from->vkind != 0 || to->vkind != 0 || from->w != to->w)
+            from->vkind != 0 || to->vkind != 0)
             return false;
+        if (from->mixed_record || to->mixed_record) {
+            if (!from->mixed_record || !to->mixed_record) return false;
+            Node* ft = unwrap_ts(ref1(from->node, "Typespec"));
+            Node* tt = unwrap_ts(ref1(to->node, "Typespec"));
+            if (!ft || !tt || (ft != tt && ft->name() != tt->name())) return false;
+        } else if (from->w != to->w) {
+            return false;
+        }
         const auto is_strong_net = [](int nt) {
             return nt == V::VpiTri1 || nt == V::VpiTri0 || nt == V::VpiWor ||
                    nt == V::VpiTriOr || nt == V::VpiWand || nt == V::VpiTriAnd;
@@ -3136,7 +3145,7 @@ protected:
     }
 
     void add_bindings(Node* child, Node* parent) {
-        auto resolve_whole_net = [&](Node* e, Node* sc) -> Sig* {
+        auto resolve_whole_sig = [&](Node* e, Node* sc, bool allow_var) -> Sig* {
             if (!e) return nullptr;
             Node* saved = cur_scope_;
             const size_t nerr = res_.errors.size();
@@ -3144,11 +3153,11 @@ protected:
             Sig* sg = nullptr;
             if (e->object_type() == OT::RefObj) {
                 Ref r = resolve_ref(e);
-                if (r.sig && r.sig->is_net && !r.sig->local && r.sig->vkind == 0) sg = r.sig;
+                if (r.sig && (allow_var || r.sig->is_net) && !r.sig->local && r.sig->vkind == 0) sg = r.sig;
             } else if (e->object_type() == OT::HierPath) {
                 Slice sl = resolve_hier(e, /*quiet=*/true);
                 if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w &&
-                    sl.sig->is_net && !sl.sig->local && sl.sig->vkind == 0)
+                    (allow_var || sl.sig->is_net) && !sl.sig->local && sl.sig->vkind == 0)
                     sg = sl.sig;
             }
             while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
@@ -3166,11 +3175,12 @@ protected:
             if (!high || !low) continue;
             int64_t dir = port->get_field_int("VpiDirection");
             if (!opts_.four_state && (dir == V::VpiInout || dir == V::VpiOutput)) {
-                Sig* csig = resolve_whole_net(low, child);
-                Sig* psig = resolve_whole_net(high, parent);
+                const bool allow_var = (dir == V::VpiInout);
+                Sig* csig = resolve_whole_sig(low, child, allow_var);
+                Sig* psig = resolve_whole_sig(high, parent, allow_var);
                 if (csig && psig &&
                     (dir == V::VpiInout || is_tri_or_wired_net(csig->net_type) || is_tri_or_wired_net(psig->net_type)) &&
-                    alias_sig(csig, psig)) {
+                    alias_sig(csig, psig, allow_var)) {
                     aliased_ports_.insert(port);
                     continue;
                 }
@@ -3739,7 +3749,22 @@ protected:
         // so statement-level dataflow, not block-level dataflow, decides evaluation order.
         if (it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
             auto stmts = lst(it->body, "Stmts");
-            if (stmts.size() > 1) {
+            bool has_call = false;
+            auto scan_calls = [&](auto&& self_c, Node* n, int depth = 0) -> void {
+                if (!n || has_call || depth > 32) return;
+                const auto ot = n->object_type();
+                if (ot == OT::TaskCall || ot == OT::MethodTaskCall || ot == OT::FuncCall || ot == OT::MethodFuncCall) {
+                    has_call = true;
+                    return;
+                }
+                for (const char* f : {"Stmt", "VpiStmt", "VpiElseStmt", "Else_stmt", "Rhs", "Lhs", "VpiCondition"})
+                    if (Node* ch = ref1(n, f)) self_c(self_c, ch, depth + 1);
+                for (Node* st1 : lst(n, "Stmts")) self_c(self_c, st1, depth + 1);
+                for (Node* ci : lst(n, "Case_items")) self_c(self_c, ref1(ci, "Stmt"), depth + 1);
+                for (Node* op : lst(n, "Operands")) self_c(self_c, op, depth + 1);
+            };
+            for (Node* st1 : stmts) scan_calls(scan_calls, st1);
+            if (stmts.size() > 1 && !has_call) {
                 const int g = next_grp_++;
                 int gi = 0;
                 for (Node* st1 : stmts) {
@@ -19258,8 +19283,17 @@ protected:
                     break;
                 }
                 if (lower_inertial(it)) break;
-                if (const Ref rc_net = (it.lhs && it.lhs->object_type() == OT::RefObj && (!it.continuous || !ref1(it.continuous, "Delay")))
-                        ? resolve_ref(it.lhs) : Ref{};
+                if (const Ref rc_net = [&]() -> Ref {
+                        if (!it.lhs || (it.continuous && ref1(it.continuous, "Delay"))) return Ref{};
+                        if (it.lhs->object_type() == OT::RefObj) return resolve_ref(it.lhs);
+                        if (it.lhs->object_type() == OT::HierPath) {
+                            const size_t nerr = res_.errors.size();
+                            Slice sl = resolve_hier(it.lhs, /*quiet=*/true);
+                            while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                            if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w) { Ref r; r.sig = sl.sig; return r; }
+                        }
+                        return Ref{};
+                    }();
                     rc_net.sig && rc_net.sig->is_net && !rc_net.sig->local && rc_net.sig->w <= 64 && rc_net.sig->vkind == 0) {
                     LV lv = parse_lv(it.lhs);
                     if (!lv.concat && lv.sig && lv.sig->is_net && !lv.sig->local && lv.w <= 64 && lv.sig->vkind == 0) {
@@ -26216,6 +26250,14 @@ EmitResult Gen::run() {
             if (out_e->object_type() == OT::RefObj) {
                 osig = resolve_ref(out_e).sig;
                 obit = -1;
+            } else if (out_e->object_type() == OT::HierPath) {
+                const size_t nerr = res_.errors.size();
+                Slice sl = resolve_hier(out_e, /*quiet=*/true);
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w) {
+                    osig = sl.sig;
+                    obit = -1;
+                }
             } else if (out_e->object_type() == OT::BitSelect) {
                 Ref b = base_of(out_e);
                 Node* ix = ref1(out_e, "VpiIndex");
@@ -26280,20 +26322,30 @@ EmitResult Gen::run() {
         items_ = std::move(after_pull);
 
         // Sub-pass B: identify pure-'z and tristate-driven scalar nets across ContAssign drivers.
+        auto resolve_whole_lhs_sig = [&](Node* e, Node* sc) -> Sig* {
+            if (!e) return nullptr;
+            cur_scope_ = sc;
+            if (e->object_type() == OT::RefObj) return resolve_ref(e).sig;
+            if (e->object_type() == OT::HierPath) {
+                const size_t nerr = res_.errors.size();
+                Slice sl = resolve_hier(e, /*quiet=*/true);
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w) return sl.sig;
+            }
+            return nullptr;
+        };
         struct ContInfo { int count = 0; bool any_tri = false; bool all_z = true; };
         std::unordered_map<Sig*, ContInfo> cinfo;
         for (auto& it : items_) {
-            if (it->k == IK::Cont && !it->prim && it->lhs && it->lhs->object_type() == OT::RefObj &&
-                (!it->continuous || !ref1(it->continuous, "Delay"))) {
-                cur_scope_ = it->lscope;
-                Ref lr = resolve_ref(it->lhs);
-                if (lr.sig && lr.sig->is_net && !lr.sig->local && lr.sig->w <= 64 && lr.sig->vkind == 0) {
-                    auto& ci = cinfo[lr.sig];
+            if (it->k == IK::Cont && !it->prim && (!it->continuous || !ref1(it->continuous, "Delay"))) {
+                Sig* ls = resolve_whole_lhs_sig(it->lhs, it->lscope);
+                if (ls && ls->is_net && !ls->local && ls->w <= 64 && ls->vkind == 0) {
+                    auto& ci = cinfo[ls];
                     ++ci.count;
                     cur_scope_ = it->rscope ? it->rscope : it->lscope;
-                    const bool all_z = is_all_z_const(it->rhs, lr.sig->w);
+                    const bool all_z = is_all_z_const(it->rhs, ls->w);
                     if (!all_z) ci.all_z = false;
-                    if (expr_has_tristate(it->rhs, lr.sig->w)) ci.any_tri = true;
+                    if (expr_has_tristate(it->rhs, ls->w)) ci.any_tri = true;
                 }
             }
         }
@@ -26339,23 +26391,22 @@ EmitResult Gen::run() {
                     it->strength_drivers.push_back(si);
                     merged_str[key] = it.get();
                 }
-            } else if (it->k == IK::Cont && !it->prim && it->lhs && it->lhs->object_type() == OT::RefObj) {
-                cur_scope_ = it->lscope;
-                Ref lr = resolve_ref(it->lhs);
-                if (lr.sig && !lr.sig->local) {
-                    driven_cont_sigs_.insert(lr.sig->id);
-                    const int nt = lr.sig->net_type;
+            } else if (it->k == IK::Cont && !it->prim) {
+                Sig* ls = resolve_whole_lhs_sig(it->lhs, it->lscope);
+                if (ls && !ls->local) {
+                    driven_cont_sigs_.insert(ls->id);
+                    const int nt = ls->net_type;
                     const bool multi_kind = (nt == V::VpiWor || nt == V::VpiTriOr || nt == V::VpiWand ||
                                              nt == V::VpiTriAnd || nt == V::VpiTri0 || nt == V::VpiTri1);
-                    if ((multi_kind || tri_driven_sigs_.contains(lr.sig->id)) &&
-                        lr.sig->is_net && lr.sig->w <= 64 && lr.sig->vkind == 0 &&
+                    if ((multi_kind || tri_driven_sigs_.contains(ls->id)) &&
+                        ls->is_net && ls->w <= 64 && ls->vkind == 0 &&
                         (!it->continuous || !ref1(it->continuous, "Delay"))) {
-                        auto mit = merged_cont.find(lr.sig);
+                        auto mit = merged_cont.find(ls);
                         if (mit != merged_cont.end()) {
                             mit->second->extra_drivers.emplace_back(it->rhs, it->rscope);
                             drop = true;
                         } else {
-                            merged_cont[lr.sig] = it.get();
+                            merged_cont[ls] = it.get();
                         }
                     }
                 }

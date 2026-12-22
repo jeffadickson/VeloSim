@@ -3042,3 +3042,7 @@ Wave 252 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: 
 ## Wave 253 Pushed (VSIM-M10-QUAL-412 / VFE-M10-INTERVAL-248) — Next Steps
 
 Wave 253 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `7a86e8aea563295dacbb65dc7f4e8e384c9b86ac`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` `[7/7]`, zero warnings). Next: Waves 254–257.
+
+## Wave 254 Pushed (VSIM-M10-QUAL-413 / VFE-M10-INTERVAL-249) — Next Steps
+
+Wave 254 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `d223552379b0fed5cdcd591aa7b239a2c101fb4b`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` `[6/6]`, zero warnings). Honest IEEE divergences documented (`t_interface_inout_tristate` 2-state `'z`, `t_multidriven_simple` §4.4 Active-region race). Next: Waves 255–257.
