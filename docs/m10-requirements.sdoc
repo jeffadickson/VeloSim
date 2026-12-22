@@ -4464,3 +4464,11 @@ TITLE: Wave 282 generate-scoped classes, packed struct outer dim, and class type
 STATEMENT: >>>
 Pair C# frontend ``3c67d0bff166145682919d56fad27654fab283d2`` (``VFE-M10-INTERVAL-277``, allowing ``automatic`` lifetime on ``pure virtual`` method prototypes and locking ``t_gen_class``, ``t_class_packed``, and ``t_class_typedef``) with ``VeloSim`` Wave 282 changes in ``tests/native/compiler_tests.cpp``: audited ``ensure_mixed_record_type``, ``unpacked_ts_has_string``, ``ts_width``, ``register_var``, and ``format_scope`` in ``native/compiler/cpp_codegen.cpp`` and confirmed HEAD already handles unique generate-scoped ``ClassDefn`` C++ names (``cls_<id>_<sanitized>``), outer-dim packed ``StructTypespec`` widths, and ``ArrayTypespec`` width multiplication, while ``FE`` folds ``$size``/``$bits`` on parameterized class unpacked struct array members. Added ``wave282_regressions()`` (``W282-1`` through ``W282-3``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-442
+STATUS: Draft
+TITLE: Wave 283 hierarchical wide array slicing, static task formals, and noinline ref locks (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``924d4314f52c2748ba39bba847456ebbc903a6e5`` (``VFE-M10-INTERVAL-278``, ``HierarchicalArraySelect`` trailing packed slices and ``LowerSelectorsOnDecl`` ``basePdims`` fallback) with ``VeloSim`` Wave 283 audit and ``wave283_regressions()`` (``W283-1`` through ``W283-3``) in ``tests/native/compiler_tests.cpp``: confirmed HEAD handles ``PartSelect`` over wide ``BitSelect`` of ``ArrayVar`` (``get_packed_range``, ``slice_read``, ``emit_store`` ``set_u64``/``set_wide`` for ``t_param_mem_attr``), ``uses_static_task_formals`` + blocking intra-assign delay + ``vfe.static_local.1`` persistent fork locals (``t_static_task_args``), and ``no_inline_task``/``no_inline_module`` queue/array ref calls (``t_func_complex_noinl``, ``t_var_ref_noinline``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

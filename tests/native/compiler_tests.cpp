@@ -10894,6 +10894,113 @@ static void wave282_regressions() {
     }
 }
 
+static void wave283_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W283-1: hierarchical wide array element and packed slice (t_param_mem_attr + multi-dim packed element).
+    {
+        auto r = emit_text(
+            "module memory #(parameter WORDS = 72, parameter BITS = 72) (input clk);\n"
+            "  reg [BITS-1:0] mem[WORDS-1:0];\n"
+            "  logic [3:0][7:0] pmem[4];\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  wire [71:0] ctrl;\n"
+            "  wire [7:0] cl;\n"
+            "  wire [3:0] ph;\n"
+            "  memory #(.WORDS(72)) i_memory (.clk(clk));\n"
+            "  assign ctrl = i_memory.mem[0];\n"
+            "  assign cl = i_memory.mem[0][7:0];\n"
+            "  assign ph = i_memory.pmem[0][1][3:0];\n"
+            "  initial begin\n"
+            "    i_memory.mem[0] = 72'h12_3456_789a_bcde_f05a;\n"
+            "    i_memory.pmem[0][1] = 8'h3c;\n"
+            "    #1;\n"
+            "    if (cl != 8'h5a || ph != 4'hc) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W283-1: hierarchical wide array element and packed slice emit cleanly");
+    }
+    // W283-2: static task output/inout formals with intra-assign delay and concurrent fork/join_none (t_static_task_args).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  task t1(output int x);\n"
+            "    x = #1 x + 1;\n"
+            "  endtask\n"
+            "  int expected;\n"
+            "  task t2(inout int x);\n"
+            "    #5 if (x !== expected) $stop;\n"
+            "  endtask\n"
+            "  task factorial1(input [31:0] x, output [31:0] out);\n"
+            "    if (x >= 2) begin factorial1(x - 1, out); out = out * x; end\n"
+            "    else out = 1;\n"
+            "  endtask\n"
+            "  function int factorial2(input int x);\n"
+            "    if (x >= 2) factorial2 = factorial2(x - 1) * x;\n"
+            "    else factorial2 = 1;\n"
+            "  endfunction\n"
+            "  int result;\n"
+            "  initial begin\n"
+            "    result = 0;\n"
+            "    t1(result); if (result !== 1) $stop;\n"
+            "    t1(result); if (result !== 2) $stop;\n"
+            "    factorial1(5, result); if (result !== 120) $stop;\n"
+            "    if (factorial2(5) !== 120) $stop;\n"
+            "    expected = 3;\n"
+            "    fork begin static int x1 = 1; t2(x1); if (x1 !== 3) $stop; end join_none\n"
+            "    #2 fork begin static int x2 = 3; t2(x2); if (x2 !== 3) $stop; end join_none\n"
+            "    #10 $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W283-2: static task formals with intra-assign delay and fork static locals emit cleanly");
+    }
+    // W283-3: noinline queue ref/return and array ref ports (t_func_complex_noinl + t_var_ref_noinline).
+    {
+        auto r1 = emit_text(
+            "module t;\n"
+            "  typedef integer q_t[$];\n"
+            "  function void queue_set(ref q_t q);\n"
+            "    // verilator no_inline_task\n"
+            "    q.push_back(42);\n"
+            "  endfunction\n"
+            "  function q_t queue_ret();\n"
+            "    // verilator no_inline_task\n"
+            "    queue_ret = '{101};\n"
+            "  endfunction\n"
+            "  initial begin\n"
+            "    q_t iq;\n"
+            "    queue_set(iq);\n"
+            "    if (iq.size() != 1) $stop;\n"
+            "    iq = queue_ret();\n"
+            "    if (iq[0] != 101) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        auto r2 = emit_text(
+            "module sub (input clk, ref int vr, ref int va[2]);\n"
+            "  always @(posedge clk) begin vr <= 32'h987; va[0] <= 32'ha98; va[1] <= 32'ha9b; end\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  // verilator no_inline_module\n"
+            "  int vr; int va[2];\n"
+            "  task fun_array(ref int af[2], const ref int cf[2]);\n"
+            "    // verilator no_inline_task\n"
+            "    af[0] = cf[0] + 1; af[1] = cf[1] + 1;\n"
+            "  endtask\n"
+            "  initial begin\n"
+            "    int ca[2]; int ra[2];\n"
+            "    ca[0] = 1; ca[1] = 2;\n"
+            "    fun_array(ra, ca);\n"
+            "    if (ra[0] != 2 || ra[1] != 3) $stop;\n"
+            "  end\n"
+            "  sub sub (.clk, .vr, .va);\n"
+            "endmodule\n", "t", o);
+        CHECK(r1.ok() && r2.ok(), "W283-3: noinline queue/array ref functions and ports emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10962,6 +11069,7 @@ int main() {
     wave280_regressions();
     wave281_regressions();
     wave282_regressions();
+    wave283_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
