@@ -9910,6 +9910,21 @@ static void wave267_regressions() {
     }
 }
 
+static void wave268_regressions() {
+    // W268-1: Safe Verilator lint-suppression/pass flags are handled in velosim_backend.py / Vfe.Cli;
+    // verify core emission options remain unaffected with default settings.
+    UhdmDatabase db;
+    auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+    auto* top = db.create(UhdmObjectType::ModuleInst);
+    top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+    des->add_list_ref("Top_modules", top);
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    auto r = velosim::compiler::emit_cpp26_model(db, o);
+    CHECK(r.ok() && contains(r.header_source, "class Vt"),
+          "W268-1: default two-state compatibility emission succeeds cleanly");
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9963,6 +9978,7 @@ int main() {
     wave265_regressions();
     wave266_regressions();
     wave267_regressions();
+    wave268_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

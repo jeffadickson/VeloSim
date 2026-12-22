@@ -156,6 +156,16 @@ def install(namespace):
                 "+systemverilogext+", "+verilog2001ext+", "+1364-2005ext+",
             )
             rejected_opts = []
+            def is_safe_wno(flag):
+                return flag == "-Wall" or (
+                    flag.startswith("-Wno-") and len(flag) > 5
+                    and flag not in ("-Wno-fatal", "-Wno-CONSTRAINTIGN")
+                )
+            safe_pass_flags = {
+                "-O0", "-O1", "-O2", "-O3", "-fno-dfg", "-fno-expand", "--fno-expand",
+                "-fno-case-table", "-fno-case-decoder", "-fgate", "--no-sched-zero-delay",
+            }
+            safe_limit_flags = ("--unroll-stmts", "-unroll-count", "--unroll-count")
             simple_supported = {
                 "--binary", "--cc", "--timing", "--no-timing", "--assert",
                 "-fno-inline", "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
@@ -186,6 +196,15 @@ def install(namespace):
                         else:
                             x_initial_edge = True
                     else:
+                        rejected_opts.append(opt)
+                        model_main_ok = False
+                elif csharp and (is_safe_wno(opt) or opt in safe_pass_flags):
+                    continue
+                elif csharp and base_opt in safe_limit_flags:
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
                         rejected_opts.append(opt)
                         model_main_ok = False
                 elif opt in simple_supported:
@@ -354,6 +373,13 @@ def install(namespace):
                 elif csharp and arg == "--x-initial-edge":
                     x_initial_edge = True
                     continue
+                elif csharp and (is_safe_wno(arg) or arg in safe_pass_flags):
+                    continue
+                elif csharp and base_arg in safe_limit_flags:
+                    val = eq_val if eq else next(remaining, "")
+                    if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
+                        self.unsupported("compile argument " + arg + " " + val)
+                    continue
                 elif csharp and base_arg in ("--work", "-work", "-libmap", "--libmap"):
                     val = eq_val if eq else next(remaining, "")
                     if not val or val.startswith("-"):
@@ -518,6 +544,16 @@ def install(namespace):
                         continue  # Handled at process emission and native compilation below.
                     if flag in ("--binary", "--timing", "--no-timing"):
                         continue  # Implemented by reader/host timing flags below.
+                    if is_safe_wno(flag) or flag in safe_pass_flags:
+                        continue
+                    if base_flag in safe_limit_flags:
+                        val = fval if feq else (rest[idx] if idx < len(rest) else "")
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        continue
                     if base_flag in ("--timescale", "-timescale", "--timescale-override", "-timescale-override"):
                         if not feq and idx < len(rest):
                             idx += 1

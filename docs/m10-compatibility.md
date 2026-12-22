@@ -513,6 +513,11 @@ Paired C# frontend `7e2c5582f8c9ac2ff1fbeaced1f752211e3bd438` (`VFE-M10-INTERVAL
 
 Paired C# frontend `aa3b53ab0bd49d721324e932e762c6923e44730f` (`VFE-M10-INTERVAL-262`, supporting `--replication-limit 0` = unlimited) with native `VeloSim` Wave 267 changes across `native/compiler/{velosim_vpi_decls.h,velosim_verilated.hpp,cpp_codegen.cpp,cpp_codegen_4state.inc}` and `tools/M10Qualification/velosim_backend.py`: `vpiTimeUnit 11`, per-scope `timeunit`/`timeprec` in `ScopeDesc`/`Runtime::add_scope`/`ScopeMeta` (both 2-state and 4-state `_register_vpi()` and `_register_dpi_scopes()` with `top.<top>...` aliases), `vpi_get`/`vpi_get_time` scope scaling, Annex I `svGetTime`/`svGetTimeUnit`/`svGetTimePrecision`, `feq_val` -> `fval` fix, nonnegative `--replication-limit` forwarding, and safe `VM_PARALLEL_BUILDS=0/1` `make_flags` support (`t_time_vpi_*`, `t_concat_large_flag*`, `t_class_extends*`). Added `W267-1..3` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
 
+## QUAL-427 | Wave 268 safe Verilator lint-suppression and pass CLI flags (compile-verified, tests deferred)
+
+Paired C# frontend `bad1cf47e7c692980308442017eec27e8171b286` (`VFE-M10-INTERVAL-263`) with `VeloSim` Wave 268 changes in `tools/M10Qualification/velosim_backend.py` and `tests/native/compiler_tests.cpp`: `is_safe_wno()` accepting `-Wall`/`-Wno-<CODE>` (excluding `-Wno-fatal` and `-Wno-CONSTRAINTIGN`), `safe_pass_flags` (`-O0`..`-O3`, `-fno-dfg`, `-fno-expand`, `--fno-expand`, `-fno-case-table`, `-fno-case-decoder`, `-fgate`, `--no-sched-zero-delay`), and nonnegative integer `safe_limit_flags` (`--unroll-stmts`, `-unroll-count`, `--unroll-count`) skipped without forwarding to `vfe-cs`, preserving strict rejection of `--stats`, `--coverage*`, `--no-json-edit-nums`, `--hierarchical`, `--compiler`, `--dump-tree`, `--debug`, `--output-split*`, `+access+rwc`, and `-Wno-fatal`. Added `W268-1` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
+
 
 
 
