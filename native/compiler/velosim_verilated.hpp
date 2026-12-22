@@ -1275,7 +1275,7 @@ inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd,
 }
 // $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
 template <class Set>
-inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set) {
+inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set, VerilatedContext* ctx = nullptr) {
     // Report the zero-based record number used by the compatibility CLI.
     // Reject malformed digits before invoking the model's storage callback.
     size_t line = 0;
@@ -1348,8 +1348,9 @@ inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t 
         for (size_t k = i; k-- > begin && bit < width;) {
             const unsigned char d = txt[k];
             if (d == '_') continue;
-            // Only validated four-state data digits map to zero here.
-            unsigned v = std::isdigit(d) ? d - '0' : std::isxdigit(d) ? std::tolower(d) - 'a' + 10 : 0;
+            // Validated four-state digits honor +verilator+rand+reset+N via ctx.
+            unsigned v = std::isdigit(d) ? d - '0' : std::isxdigit(d) ? std::tolower(d) - 'a' + 10
+                       : (ctx ? static_cast<unsigned>(ctx->resetBits(bpd)) : 0u);
             for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit)
                 if ((v >> b) & 1u) w[bit / 64] |= 1ULL << (bit % 64);
         }

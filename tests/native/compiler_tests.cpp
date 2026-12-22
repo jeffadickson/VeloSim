@@ -9283,6 +9283,151 @@ static void wave261_regressions() {
     }
 }
 
+static void wave262_regressions() {
+    auto mk_opts = [] {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* nm) {
+        auto* des = db.create(UhdmObjectType::Design);
+        des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", nm); top->set_string("VpiDefName", nm);
+        des->add_list_ref("Top_modules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int w) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_int("VpiSize", w); c->set_string("VpiDecompile", std::to_string(val));
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W262-1: gen_readmem passes _ctx to vsim_rt::sv_readmem so 4-state digits honor +verilator+rand+reset+N.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* mem = db.create(UhdmObjectType::ArrayVar); mem->parent = top; mem->set_string("VpiName", "mem");
+        mem->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* elem = db.create(UhdmObjectType::LogicVar); elem->parent = mem; elem->set_int("VpiSize", 4);
+        mem->set_ref("Variable", elem);
+        auto* rng = db.create(UhdmObjectType::Range); rng->parent = mem;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32)); rng->set_ref("Right_expr", make_const(db, rng, 5, 32));
+        mem->add_list_ref("Ranges", rng);
+        top->add_list_ref("Array_vars", mem);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* call = db.create(UhdmObjectType::SysTaskCall); call->parent = ini; call->set_string("VpiName", "$readmemh");
+        auto* fn = db.create(UhdmObjectType::Constant); fn->parent = call; fn->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        fn->set_string("VpiValue", "STRING:test.mem");
+        call->add_list_ref("Tf_call_args", fn);
+        call->add_list_ref("Tf_call_args", make_ref(db, call, "mem", mem));
+        ini->set_ref("Stmt", call);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_readmem") && contains(r.header_source, "}, _ctx))"),
+              "W262-1: gen_readmem forwards _ctx to vsim_rt::sv_readmem");
+    }
+    // W262-2: x_initial_edge=true inverts initial prev_e seed.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* rst_n = db.create(UhdmObjectType::LogicVar); rst_n->parent = top; rst_n->set_string("VpiName", "rst_n"); rst_n->set_int("VpiSize", 1);
+        auto* res_n = db.create(UhdmObjectType::LogicVar); res_n->parent = top; res_n->set_string("VpiName", "res_n"); res_n->set_int("VpiSize", 1);
+        top->add_list_ref("Variables", rst_n); top->add_list_ref("Variables", res_n);
+        auto* alw = db.create(UhdmObjectType::Always); alw->parent = top; alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
+        auto* ec = db.create(UhdmObjectType::EventControl); ec->parent = alw;
+        auto* neg = db.create(UhdmObjectType::Operation); neg->parent = ec; neg->set_int("VpiOpType", UhdmVpi::VpiNegedgeOp);
+        neg->add_list_ref("Operands", make_ref(db, neg, "rst_n", rst_n));
+        ec->set_ref("VpiCondition", neg);
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ec; asg->set_bool("VpiBlocking", false);
+        asg->set_ref("Lhs", make_ref(db, asg, "res_n", res_n)); asg->set_ref("Rhs", make_const(db, asg, 1, 1));
+        ec->set_ref("Stmt", asg);
+        alw->set_ref("Stmt", ec);
+        top->add_list_ref("Process", alw);
+        auto opts = mk_opts(); opts.x_initial_edge = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, opts);
+        CHECK(r.ok() && contains(r.header_source, "^ 1u);"),
+              "W262-2: x_initial_edge inverts initial prev_e seed");
+    }
+    // W262-3: static class method returning dynamic array initializes caller's local dynamic array in __sv_new.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* strTs = db.create(UhdmObjectType::StringTypespec); strTs->parent = des;
+        auto* dynTs = db.create(UhdmObjectType::ArrayTypespec); dynTs->parent = des;
+        dynTs->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
+        dynTs->set_ref("Elem_typespec", strTs);
+        auto* cu = db.create(UhdmObjectType::ClassDefn); cu->parent = des; cu->set_string("VpiName", "string_utils");
+        auto* fn = db.create(UhdmObjectType::Function); fn->parent = cu; fn->set_string("VpiName", "split_by_dash");
+        fn->set_bool("VpiAutomatic", false);
+        auto* ret = db.create(UhdmObjectType::StringVar); ret->parent = fn; ret->set_string("VpiName", "split_by_dash");
+        ret->set_ref("Typespec", dynTs);
+        fn->set_ref("Return", ret);
+        auto* qv = db.create(UhdmObjectType::ArrayVar); qv->parent = fn; qv->set_string("VpiName", "q");
+        qv->set_int("VpiArrayType", UhdmVpi::VpiQueueArray); qv->set_bool("VpiAutomatic", true);
+        auto* qe = db.create(UhdmObjectType::StringVar); qe->parent = qv; qv->set_ref("Variable", qe);
+        fn->add_list_ref("Array_vars", qv);
+        auto* rs = db.create(UhdmObjectType::ReturnStmt); rs->parent = fn; rs->set_ref("VpiCondition", make_ref(db, rs, "q", qv));
+        fn->set_ref("Stmt", rs);
+        cu->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("AllClasses", cu);
+        auto* cf = db.create(UhdmObjectType::ClassDefn); cf->parent = des; cf->set_string("VpiName", "filter");
+        auto* ctor = db.create(UhdmObjectType::Function); ctor->parent = cf; ctor->set_string("VpiName", "new");
+        ctor->set_bool("VpiAutomatic", true);
+        auto* parts = db.create(UhdmObjectType::ArrayVar); parts->parent = ctor; parts->set_string("VpiName", "parts");
+        parts->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray); parts->set_bool("VpiAutomatic", true);
+        auto* pe = db.create(UhdmObjectType::StringVar); pe->parent = parts; parts->set_ref("Variable", pe);
+        auto* call = db.create(UhdmObjectType::FuncCall); call->parent = parts; call->set_string("VpiName", "split_by_dash");
+        call->set_ref("Function", fn);
+        parts->set_ref("Expr", call);
+        ctor->add_list_ref("Array_vars", parts);
+        auto* ns = db.create(UhdmObjectType::NullStmt); ns->parent = ctor;
+        ctor->set_ref("Stmt", ns);
+        cf->add_list_ref("Task_funcs", ctor);
+        des->add_list_ref("AllClasses", cf);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "m_split_by_dash()") && contains(r.header_source, ".assign(_rv.begin(), _rv.end())"),
+              "W262-3: static class dynamic-array return initializes local dynamic array in __sv_new");
+    }
+    // W262-4: nested VpiCastOp(VpiQueueArray) wrapping VpiStreamRLOp packs cleanly with ceiling resize.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* p = db.create(UhdmObjectType::ArrayVar); p->parent = top; p->set_string("VpiName", "p");
+        p->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
+        auto* pe = db.create(UhdmObjectType::ByteVar); pe->parent = p; pe->set_int("VpiSize", 8); p->set_ref("Variable", pe);
+        auto* bits = db.create(UhdmObjectType::ArrayVar); bits->parent = top; bits->set_string("VpiName", "bits");
+        bits->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
+        auto* be = db.create(UhdmObjectType::BitVar); be->parent = bits; be->set_int("VpiSize", 1); bits->set_ref("Variable", be);
+        top->add_list_ref("Array_vars", p); top->add_list_ref("Array_vars", bits);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
+        asg->set_ref("Lhs", make_ref(db, asg, "bits", bits));
+        auto* outer = db.create(UhdmObjectType::Operation); outer->parent = asg; outer->set_int("VpiOpType", UhdmVpi::VpiStreamRLOp); outer->set_int("VpiSize", 8);
+        auto* cast = db.create(UhdmObjectType::Operation); cast->parent = outer; cast->set_int("VpiOpType", UhdmVpi::VpiCastOp);
+        auto* bts = db.create(UhdmObjectType::BitTypespec); bts->parent = cast;
+        auto* qts = db.create(UhdmObjectType::ArrayTypespec); qts->parent = cast; qts->set_int("VpiArrayType", UhdmVpi::VpiQueueArray); qts->set_ref("Elem_typespec", bts);
+        cast->set_ref("Typespec", qts);
+        auto* inner = db.create(UhdmObjectType::Operation); inner->parent = cast; inner->set_int("VpiOpType", UhdmVpi::VpiStreamRLOp); inner->set_int("VpiSize", 1);
+        inner->add_list_ref("Operands", make_ref(db, inner, "p", p));
+        cast->add_list_ref("Operands", inner);
+        outer->add_list_ref("Operands", cast);
+        asg->set_ref("Rhs", outer);
+        ini->set_ref("Stmt", asg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, ".reverse_slices(1u)") && contains(r.header_source, ".reverse_slices(8u)"),
+              "W262-4: nested queue-cast streaming pack emits inner and outer reverse_slices");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9330,6 +9475,7 @@ int main() {
     wave259_regressions();
     wave260_regressions();
     wave261_regressions();
+    wave262_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

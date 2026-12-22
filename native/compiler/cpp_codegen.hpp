@@ -44,6 +44,8 @@ struct EmitOptions {
     /// 2-state X-assignment/initial mode (0 = 0/fast, 1 = 1, 2 = unique).
     int x_assign_mode = 0;
     int x_initial_mode = 0;
+    /// Fire initial edge triggers on startup (--x-initial-edge).
+    bool x_initial_edge = false;
     /// Product string reported by vpi_get_vlog_info().
     std::string vpi_product = "VeloSim";
     /// Optional portable basename prefix for separately inspectable SV class definitions.

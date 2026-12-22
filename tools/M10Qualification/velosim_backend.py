@@ -142,6 +142,7 @@ def install(namespace):
             no_assert = False
             assert_case_opt = False
             no_stop_fail = False
+            x_initial_edge = False
             x_assign_mode = None
             x_initial_mode = None
             top_module = None
@@ -156,7 +157,7 @@ def install(namespace):
                 "--binary", "--cc", "--timing", "--no-timing", "--assert",
                 "-fno-inline", "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
                 "--public-flat-rw", "-Wno-CONSTRAINTIGN", "--no-assert-case",
-                "--no-assert", "--assert-case", "--no-stop-fail",
+                "--no-assert", "--assert-case", "--no-stop-fail", "--x-initial-edge",
             }
             trace_opts = {"--trace", "-trace", "--trace-vcd", "-trace-vcd"}
             model_main_ok = True
@@ -171,14 +172,16 @@ def install(namespace):
                     else:
                         rejected_opts.append(opt)
                         model_main_ok = False
-                elif opt in ("--no-assert", "--assert-case", "--no-stop-fail"):
+                elif opt in ("--no-assert", "--assert-case", "--no-stop-fail", "--x-initial-edge"):
                     if csharp:
                         if opt == "--no-assert":
                             no_assert = True
                         elif opt == "--assert-case":
                             assert_case_opt = True
-                        else:
+                        elif opt == "--no-stop-fail":
                             no_stop_fail = True
+                        else:
+                            x_initial_edge = True
                     else:
                         rejected_opts.append(opt)
                         model_main_ok = False
@@ -317,6 +320,9 @@ def install(namespace):
                     continue
                 elif csharp and arg == "--no-stop-fail":
                     no_stop_fail = True
+                    continue
+                elif csharp and arg == "--x-initial-edge":
+                    x_initial_edge = True
                     continue
                 elif arg == "--exe":
                     flag_exe = True
@@ -462,7 +468,7 @@ def install(namespace):
                     flag = rest[idx]
                     idx += 1
                     base_flag, feq, fval = flag.partition("=")
-                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", "--no-assert-case", "--no-assert", "--assert-case", "--no-stop-fail", *trace_opts):
+                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", "--no-assert-case", "--no-assert", "--assert-case", "--no-stop-fail", "--x-initial-edge", *trace_opts):
                         continue  # Handled at process emission and native compilation below.
                     if flag in ("--binary", "--timing", "--no-timing"):
                         continue  # Implemented by reader/host timing flags below.
@@ -599,6 +605,8 @@ def install(namespace):
                     generate.append("--assert-case")
                 if no_stop_fail:
                     generate.append("--no-stop-fail")
+                if x_initial_edge:
+                    generate.append("--x-initial-edge")
                 if x_assign_mode is not None:
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:

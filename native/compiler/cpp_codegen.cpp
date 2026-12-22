@@ -17443,7 +17443,9 @@ protected:
     }
     std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
         if (args.size() < 2 || args.size() > 4) { err("invalid argument count for " + fnm); return "0ULL"; }
-        const std::string read_end = std::string("  })) ") + (cur_cls_ ? "_g_top->" : "") + "_record_task(true, true);\n";
+        const std::string read_end = std::string("  }, ") +
+            (compat() ? (cur_cls_ ? "_g_top->_ctx" : "_ctx") : "nullptr") + ")) " +
+            (cur_cls_ ? "_g_top->" : "") + "_record_task(true, true);\n";
         auto have = [&](size_t i) {
             return i < args.size() && args[i] != nullptr &&
                    !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
@@ -25904,8 +25906,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         if (mt) o += "    eval_epi();\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
-            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
+                if (opts_.x_initial_edge)
+                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = static_cast<uint8_t>((" + parts_[k].edge_code[i] + ") ^ 1u);\n";
+                else
+                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+            }
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
                 o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
         }

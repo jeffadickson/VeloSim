@@ -155,6 +155,9 @@ int main(int argc, char** argv) {
             else if (m == "unique") opts.x_initial_mode = 1;
             else return usage();
             i += 2;
+        } else if (arg == "--x-initial-edge") {
+            opts.x_initial_edge = true;
+            ++i;
         } else {
             return usage();
         }
