@@ -9925,6 +9925,54 @@ static void wave268_regressions() {
           "W268-1: default two-state compatibility emission succeeds cleanly");
 }
 
+static void wave269_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W269-1: Fixed/sequence comparison with string, real, >64b, and VpiMultiConcatOp patterns.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  int a[4];\n"
+            "  string sq[$];\n"
+            "  real ra[2];\n"
+            "  logic [95:0] wa[2];\n"
+            "  logic ok;\n"
+            "  initial begin\n"
+            "    ok = (a == '{4{10}}) && (sq == '{\"x\", \"y\"}) && (ra == '{1.5, 2.5}) && (wa == '{96'd1, 96'd2});\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "std::vector<std::string>") &&
+              contains(r.header_source, "std::bit_cast<double>"),
+              "W269-1: positional_comparison supports string, real, >64b, and replicated patterns");
+    }
+    // W269-2: Class-field fixed array of derived handles coerced to base-class dynamic-array formal.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  class Base; endclass\n"
+            "  class Der extends Base; endclass\n"
+            "  class Holder;\n"
+            "    Der arr[2];\n"
+            "    function void take(Base b[]); endfunction\n"
+            "    function void go(); take(arr); endfunction\n"
+            "  endclass\n"
+            "  initial begin automatic Holder h = new; h.go(); end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "std::vector<std::shared_ptr<"),
+              "W269-2: derived class fixed array coerces to base dynamic-array formal");
+    }
+    // W269-3: Conditional whole-array assignment (t_mem_slice) emits cleanly.
+    {
+        auto r = emit_text(
+            "module t(input logic sel);\n"
+            "  logic [1:0] a[4], b[4], y[4];\n"
+            "  assign y = sel ? a : b;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "if ("),
+              "W269-3: conditional whole-fixed-array ContAssign emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9979,6 +10027,7 @@ int main() {
     wave266_regressions();
     wave267_regressions();
     wave268_regressions();
+    wave269_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

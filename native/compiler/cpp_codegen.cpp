@@ -7787,44 +7787,101 @@ protected:
         // Sequences compare by length and position. Handle equality is
         // pointer identity. Never let a whole sequence reach scalar lowering.
         const auto sequence = [](const Arr* x) { return x && (x->akind == 1 || x->akind == 2); };
-        auto supported = [](const Arr* x) {
-            if (!x || x->akind || x->elem_cls || x->elem_is_str || x->depth <= 0 || x->ew > 64) return false;
+        auto supported = [&](const Arr* x) {
+            if (!x || x->akind || x->elem_cls || x->depth <= 0) return false;
+            if (four && (x->elem_is_str || x->elem_is_real || x->ew > 64)) return false;
             const uint64_t span = static_cast<uint64_t>(std::max(x->left, x->right)) -
                                   static_cast<uint64_t>(std::min(x->left, x->right));
             return span == static_cast<uint64_t>(x->depth - 1);
+        };
+        auto expand_pat_ops = [&](Node* pat, std::vector<Node*>& out) -> bool {
+            if (!pat || pat->object_type() != OT::Operation) return false;
+            const int64_t pt = pat->get_field_int("VpiOpType");
+            if (pt != V::VpiAssignmentPatternOp && pt != V::VpiConcatOp && pt != V::VpiMultiConcatOp) return false;
+            std::function<bool(Node*, int)> walk = [&](Node* cur, int depth) -> bool {
+                if (!cur || depth > 8) return false;
+                if (cur->object_type() == OT::Operation && cur->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
+                    auto mops = lst(cur, "Operands");
+                    if (mops.size() != 2) return false;
+                    ConstVal cv = parse_const(mops[0]);
+                    if (!cv.ok || cv.fill) return false;
+                    const int64_t cnt = const_s64(cv);
+                    if (cnt < 0 || cnt > 65536) return false;
+                    if (cnt == 0) return true;
+                    Node* inner = mops[1];
+                    if (inner && inner->object_type() == OT::Operation &&
+                        (inner->get_field_int("VpiOpType") == V::VpiConcatOp ||
+                         inner->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp)) {
+                        auto iops = lst(inner, "Operands");
+                        if (out.size() + static_cast<size_t>(cnt) * iops.size() > 65536) return false;
+                        for (int64_t c = 0; c < cnt; ++c)
+                            for (Node* sub : iops)
+                                if (!walk(sub, depth + 1)) return false;
+                    } else {
+                        if (out.size() + static_cast<size_t>(cnt) > 65536) return false;
+                        for (int64_t c = 0; c < cnt; ++c) out.push_back(inner);
+                    }
+                    return true;
+                }
+                if (out.size() >= 65536) return false;
+                out.push_back(cur);
+                return true;
+            };
+            if (pt == V::VpiMultiConcatOp) return walk(pat, 0);
+            for (Node* op : lst(pat, "Operands"))
+                if (!walk(op, 0)) return false;
+            return true;
+        };
+        auto elem_eq_lambda = [](const Arr* x) -> std::string {
+            if (x->elem_is_real) {
+                if (x->elem_is_shortreal)
+                    return ", [](const auto& _x, const auto& _y){ return vsim_rt::sv_bits_to_shortreal(_x) == vsim_rt::sv_bits_to_shortreal(_y); }";
+                return ", [](const auto& _x, const auto& _y){ return std::bit_cast<double>(static_cast<uint64_t>(_x)) == std::bit_cast<double>(static_cast<uint64_t>(_y)); }";
+            }
+            return {};
         };
         if (!four && valid && ((a != nullptr) != (b != nullptr))) {
             Arr* arr = a ? a : b;
             Node* arr_node = a ? lhs : rhs;
             Node* pat = a ? rhs : lhs;
             if (pat && pat->object_type() == OT::Operation &&
-                (pat->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || pat->get_field_int("VpiOpType") == V::VpiConcatOp)) {
-                auto ops = lst(pat, "Operands");
+                (pat->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp ||
+                 pat->get_field_int("VpiOpType") == V::VpiConcatOp ||
+                 pat->get_field_int("VpiOpType") == V::VpiMultiConcatOp)) {
+                std::vector<Node*> ops;
+                const bool pat_ok = expand_pat_ops(pat, ops);
                 const std::string et = arr_elem_cpp_type(arr);
                 auto build_pat = [&]() {
                     std::string items;
                     for (size_t k = 0; k < ops.size(); ++k) {
                         if (k) items += ", ";
-                        SW rs = self(ops[k]);
-                        uint32_t W = std::max(arr->ew, rs.w);
-                        items += "static_cast<" + et + ">(" + fit(gen(ops[k], W, rs.s), W, false, arr->ew) + ")";
+                        if (arr->elem_is_str) {
+                            items += gen_str_expr(ops[k]);
+                        } else if (arr->elem_is_real) {
+                            items += "static_cast<" + et + ">(" + real_store_expr(arr->elem_is_shortreal, gen_real(ops[k])) + ")";
+                        } else {
+                            SW rs = self(ops[k]);
+                            uint32_t W = std::max(arr->ew, rs.w);
+                            std::string ev = fit(gen(ops[k], W, rs.s), W, false, arr->ew);
+                            items += arr->ew > 64 ? ev : ("static_cast<" + et + ">(" + ev + ")");
+                        }
                     }
                     return items;
                 };
                 if (sequence(arr)) {
-                    if (!arr->axes.empty() || arr->elem_cls || arr->elem_is_str || arr->elem_is_real || arr->ew > 64) {
+                    if (!pat_ok || !arr->axes.empty() || arr->elem_cls) {
                         unsupported(n, "unsupported or incompatible sequence comparison");
                         return "0ULL";
                     }
                     if (cur_rw_) cur_rw_->reads.insert(arr->id);
                     const std::string arr_e = arr_expr_cpp(arr_node);
                     const std::string items = build_pat();
-                    return std::string("[&]{ const auto& _a = ") + arr_e + "; const std::array<" + et + ", " +
-                           std::to_string(ops.size()) + "> _p{" + items + "}; return static_cast<uint64_t>(" +
-                           (ne ? "!" : "") + "std::equal(_a.begin(), _a.end(), _p.begin(), _p.end())); }()";
+                    return std::string("[&]{ const auto& _a = ") + arr_e + "; const std::vector<" + et + "> _p{" +
+                           items + "}; return static_cast<uint64_t>(" + (ne ? "!" : "") +
+                           "std::equal(_a.begin(), _a.end(), _p.begin(), _p.end()" + elem_eq_lambda(arr) + ")); }()";
                 }
                 if (arr->akind == 0) {
-                    if (!supported(arr) || static_cast<int64_t>(ops.size()) != arr->depth) {
+                    if (!pat_ok || !supported(arr) || static_cast<int64_t>(ops.size()) != arr->depth) {
                         unsupported(n, "unsupported or incompatible fixed array comparison");
                         return "0ULL";
                     }
@@ -7832,9 +7889,9 @@ protected:
                     const std::string arr_e = arr_expr_cpp(arr_node);
                     const std::string items = build_pat();
                     const std::string abeg = (arr->left > arr->right) ? "_a.rbegin()" : "_a.begin()";
-                    return std::string("[&]{ const auto& _a = ") + arr_e + "; const std::array<" + et + ", " +
-                           std::to_string(ops.size()) + "> _p{" + items + "}; return static_cast<uint64_t>(" +
-                           (ne ? "!" : "") + "std::equal(_p.begin(), _p.end(), " + abeg + ")); }()";
+                    return std::string("[&]{ const auto& _a = ") + arr_e + "; const std::vector<" + et + "> _p{" +
+                           items + "}; return static_cast<uint64_t>(" + (ne ? "!" : "") +
+                           "std::equal(_p.begin(), _p.end(), " + abeg + elem_eq_lambda(arr) + ")); }()";
                 }
             }
         }
@@ -7842,8 +7899,9 @@ protected:
             if (four || !valid || !sequence(a) || !sequence(b) ||
                 !a->axes.empty() || !b->axes.empty() || a->elem_cls != b->elem_cls ||
                 a->elem_is_str != b->elem_is_str || a->elem_is_real != b->elem_is_real ||
-                (!a->elem_cls && !a->elem_is_str &&
-                 (a->ew != b->ew || a->esgn != b->esgn || a->ew > 64))) {
+                a->elem_is_shortreal != b->elem_is_shortreal ||
+                (!a->elem_cls && !a->elem_is_str && !a->elem_is_real &&
+                 (a->ew != b->ew || a->esgn != b->esgn))) {
                 unsupported(n, "unsupported or incompatible sequence comparison");
                 return four ? "vsim_rt::lv_x1()" : "0ULL";
             }
@@ -7855,11 +7913,13 @@ protected:
             // comparisons and reject equal prefixes of unequal lengths.
             return std::string("static_cast<uint64_t>(") + (ne ? "!" : "") +
                    "([](const auto& _a, const auto& _b){ return std::equal(_a.begin(), _a.end(), "
-                   "_b.begin(), _b.end()); })(" + arr_expr_cpp(lhs) + ", " + arr_expr_cpp(rhs) + "))";
+                   "_b.begin(), _b.end()" + elem_eq_lambda(a) + "); })(" + arr_expr_cpp(lhs) + ", " + arr_expr_cpp(rhs) + "))";
         }
         if ((!a || a->akind) && (!b || b->akind)) return {};
         if (!valid || !supported(a) || !supported(b) || a->depth != b->depth ||
-            a->ew != b->ew || a->esgn != b->esgn) {
+            a->elem_is_str != b->elem_is_str || a->elem_is_real != b->elem_is_real ||
+            a->elem_is_shortreal != b->elem_is_shortreal ||
+            (!a->elem_is_str && !a->elem_is_real && (a->ew != b->ew || a->esgn != b->esgn))) {
             unsupported(n, "unsupported or incompatible fixed array comparison");
             return four ? "vsim_rt::lv_x1()" : "0ULL";
         }
@@ -7881,7 +7941,7 @@ protected:
         const std::string end = reverse ? "_b.rbegin()" : "_b.begin()";
         return std::string("static_cast<uint64_t>(") + (ne ? "!" : "") +
                "([](const auto& _a, const auto& _b){ return std::equal(_a.begin(), _a.end(), " +
-               end + "); })" + args + ")";
+               end + elem_eq_lambda(a) + "); })" + args + ")";
     }
 
     // All call paths need the same unpacked input binding. Copy a supplied

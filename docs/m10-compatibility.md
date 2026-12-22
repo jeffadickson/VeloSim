@@ -517,6 +517,10 @@ Paired C# frontend `aa3b53ab0bd49d721324e932e762c6923e44730f` (`VFE-M10-INTERVAL
 
 Paired C# frontend `bad1cf47e7c692980308442017eec27e8171b286` (`VFE-M10-INTERVAL-263`) with `VeloSim` Wave 268 changes in `tools/M10Qualification/velosim_backend.py` and `tests/native/compiler_tests.cpp`: `is_safe_wno()` accepting `-Wall`/`-Wno-<CODE>` (excluding `-Wno-fatal` and `-Wno-CONSTRAINTIGN`), `safe_pass_flags` (`-O0`..`-O3`, `-fno-dfg`, `-fno-expand`, `--fno-expand`, `-fno-case-table`, `-fno-case-decoder`, `-fgate`, `--no-sched-zero-delay`), and nonnegative integer `safe_limit_flags` (`--unroll-stmts`, `-unroll-count`, `--unroll-count`) skipped without forwarding to `vfe-cs`, preserving strict rejection of `--stats`, `--coverage*`, `--no-json-edit-nums`, `--hierarchical`, `--compiler`, `--dump-tree`, `--debug`, `--output-split*`, `+access+rwc`, and `-Wno-fatal`. Added `W268-1` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
 
+## QUAL-428 | Wave 269 positional_comparison string/real/>64b/replicated patterns (compile-verified, tests deferred)
+
+Paired C# frontend `0758ff9004bff5ed20364e12f6095cd9a7742bd9` (`VFE-M10-INTERVAL-264`) with `VeloSim` Wave 269 changes in `native/compiler/cpp_codegen.cpp` and `tests/native/compiler_tests.cpp`: extended `positional_comparison` in two-state mode for `ew > 64`, `elem_is_str`, `elem_is_real` (IEEE numeric equality), and bounded `VpiMultiConcatOp` pattern expansion with empty-safe `std::vector` storage (`t_assign_pattern_cmp`), keeping unsupported four-state domains rejected; confirmed conditional whole-fixed-array assignment (`t_mem_slice`) and derived-class fixed-array coercion (`t_queue_inherit_call`). Added `W269-1..3` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
 
 
 
