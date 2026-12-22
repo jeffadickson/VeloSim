@@ -497,5 +497,9 @@ Paired C# frontend `78ac91b13730adfabc303b6c09ad06b1ec518bff` (`VFE-M10-INTERVAL
 
 Paired C# frontend `4ffdaffeed2acbe69c17f4a8519a3c9123f8cd5a` (`VFE-M10-INTERVAL-258`) with native `VeloSim` Wave 263 fixes in `native/compiler/{velosim_verilated.hpp,cpp_codegen.cpp}` and `tools/M10Qualification/velosim_backend.py`: `FmtArg::lib_scope`/`with_lib`, `%l`/`%L` formatting across both print/sformat loops, `format_lib_scope()` reading `VpiLibrary` or `lib@def` `VpiDefName` (`t_config_work`, `t_config_default`), and backend forwarding for `--work`/`-libmap`/positional HDL sources in `verilator_flags2` (restoring `--work work` before `top_filename`). Added `W263-1..3` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
 
+## QUAL-423 | Wave 264 native interface/generate concurrent assertions, Active-before-NBA loop & genblk %m regressions (compile-verified, tests deferred)
+
+Paired C# frontend `690e12eed4e5e6e2c7910c5ffdfd8a26d861e613` (`VFE-M10-INTERVAL-259`) with native `VeloSim` Wave 264 regressions `W264-1..3` in `tests/native/compiler_tests.cpp` verifying `walk_scope` concurrent `AssertStmt` collection inside `InterfaceInst`/`GenScope`, the nested Active-before-NBA loop (`t_clk_gen`), and indexed `genblk` `%m` formatting (`t_gen_genblk`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
 
 

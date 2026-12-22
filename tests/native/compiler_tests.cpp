@@ -9481,6 +9481,132 @@ static void wave263_regressions() {
     }
 }
 
+static void wave264_regressions() {
+    auto mk_opts = [] {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.assertions = true;
+        return o;
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* owner, const char* nm, int64_t sz) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = owner; v->set_string("VpiName", nm); v->set_int("VpiSize", sz);
+        return v;
+    };
+    auto make_int_const = [](UhdmDatabase& db, UhdmNode* owner, uint64_t val, int64_t sz, bool sgn) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = owner; c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_int("VpiSize", sz); c->set_bool("VpiSigned", sgn);
+        c->set_string("VpiValue", "INT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* owner, const char* nm, UhdmNode* target) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = owner; r->set_string("VpiName", nm); r->set_ref("Actual_group", target);
+        return r;
+    };
+    // W264-1: Concurrent AssertStmt inside an InterfaceInst and child GenScope are emitted.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design);
+        des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* rst = make_var(db, top, "rst", 1);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", rst);
+        auto* iface = db.create(UhdmObjectType::InterfaceInst);
+        iface->parent = top; iface->set_string("VpiName", "u_if"); iface->set_string("VpiDefName", "my_if");
+        auto add_conc = [&](UhdmNode* owner, const char* aname) {
+            auto* asr = db.create(UhdmObjectType::AssertStmt);
+            asr->parent = owner; asr->set_string("VpiName", aname);
+            auto* ps = db.create(UhdmObjectType::PropertySpec);
+            ps->parent = asr;
+            auto* ec = db.create(UhdmObjectType::EventControl);
+            ec->parent = ps;
+            auto* pe = db.create(UhdmObjectType::Operation);
+            pe->parent = ec; pe->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+            pe->add_list_ref("Operands", make_ref(db, pe, "clk", clk));
+            ec->set_ref("VpiCondition", pe);
+            ps->set_ref("VpiClockingEvent", ec);
+            ps->set_ref("VpiDisableCondition", make_ref(db, ps, "rst", rst));
+            ps->set_ref("VpiPropertyExpr", make_int_const(db, ps, 1, 1, false));
+            asr->set_ref("VpiProperty", ps);
+            owner->add_list_ref("Assertions", asr);
+        };
+        add_conc(iface, "a_if");
+        auto* gsa = db.create(UhdmObjectType::GenScopeArray);
+        gsa->parent = iface; gsa->set_string("VpiName", "g_inherit");
+        auto* gs = db.create(UhdmObjectType::GenScope);
+        gs->parent = gsa; gs->set_string("VpiName", "g_inherit");
+        add_conc(gs, "a_gen");
+        gsa->add_list_ref("Gen_scopes", gs);
+        iface->add_list_ref("Gen_scope_arrays", gsa);
+        top->add_list_ref("Modules", iface);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "a_if") && contains(r.header_source, "a_gen"),
+              "W264-1: concurrent AssertStmt in InterfaceInst and child GenScope are emitted");
+    }
+    // W264-2: Clocked always + timed process emits nested Active-before-NBA loop.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design);
+        des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* clk = make_var(db, top, "clk", 1);
+        auto* q = make_var(db, top, "q", 1);
+        top->add_list_ref("Variables", clk);
+        top->add_list_ref("Variables", q);
+        auto* alw = db.create(UhdmObjectType::Always);
+        alw->parent = top; alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
+        auto* ec = db.create(UhdmObjectType::EventControl);
+        ec->parent = alw;
+        auto* pe = db.create(UhdmObjectType::Operation);
+        pe->parent = ec; pe->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        pe->add_list_ref("Operands", make_ref(db, pe, "clk", clk));
+        ec->set_ref("VpiCondition", pe);
+        auto* nb = db.create(UhdmObjectType::Assignment);
+        nb->parent = ec; nb->set_bool("VpiBlocking", false);
+        nb->set_ref("Lhs", make_ref(db, nb, "q", q));
+        nb->set_ref("Rhs", make_int_const(db, nb, 1, 1, false));
+        ec->set_ref("Stmt", nb);
+        alw->set_ref("Stmt", ec);
+        top->add_list_ref("Process", alw);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "for (int _nba") && contains(r.header_source, "for (int _act"),
+              "W264-2: clocked always emits nested Active-before-NBA loop");
+    }
+    // W264-3: Indexed GenScope emits %m with its genblk index.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design);
+        des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* gsa = db.create(UhdmObjectType::GenScopeArray);
+        gsa->parent = top; gsa->set_string("VpiName", "genblk3");
+        auto* gs = db.create(UhdmObjectType::GenScope);
+        gs->parent = gsa; gs->set_string("VpiName", "genblk3[1]"); gs->set_bool("VpiArrayMember", true);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = gs;
+        auto* call = db.create(UhdmObjectType::SysTaskCall); call->parent = ini; call->set_string("VpiName", "$display");
+        auto* fc = db.create(UhdmObjectType::Constant); fc->parent = call; fc->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        fc->set_string("VpiValue", "STRING:%m");
+        call->add_list_ref("Tf_call_args", fc);
+        ini->set_ref("Stmt", call);
+        gs->add_list_ref("Process", ini);
+        gsa->add_list_ref("Gen_scopes", gs);
+        top->add_list_ref("Gen_scope_arrays", gsa);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "top.genblk3[1]"),
+              "W264-3: indexed GenScope %m includes genblk index");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9530,6 +9656,7 @@ int main() {
     wave261_regressions();
     wave262_regressions();
     wave263_regressions();
+    wave264_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -4310,3 +4310,11 @@ TITLE: Wave 263 native %l/%L library-qualified formatting and --work/-libmap bac
 STATEMENT: >>>
 Pair C# frontend ``4ffdaffeed2acbe69c17f4a8519a3c9123f8cd5a`` (``VFE-M10-INTERVAL-258``) with native ``VeloSim`` Wave 263 changes on ``codex/m10-completion`` across ``native/compiler/{velosim_verilated.hpp,cpp_codegen.cpp}`` and ``tools/M10Qualification/velosim_backend.py``: (1) add ``FmtArg::lib_scope`` / ``with_lib()`` and update both ``%l``/``%L`` formatting loops in ``velosim_verilated.hpp``; (2) add ``format_lib_scope()`` in ``cpp_codegen.cpp`` reading ``VpiLibrary`` or ``lib@def`` ``VpiDefName`` and attach ``.with_lib(...)`` in ``gen_fmt_list`` (``t_config_work``, ``t_config_default``); and (3) accept and forward ``--work``/``-work``, ``-libmap``/``--libmap``, and positional HDL files from ``verilator_flags2`` in ``velosim_backend.py``, appending ``--work work`` before ``top_filename`` when ``--work`` appeared. Added ``W263-1`` through ``W263-3`` in ``wave263_regressions()`` in ``tests/native/compiler_tests.cpp``. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``py_compile`` clean; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-423
+STATUS: Draft
+TITLE: Wave 264 native interface/generate concurrent assertions, Active-before-NBA loop, and indexed genblk %m regressions (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``690e12eed4e5e6e2c7910c5ffdfd8a26d861e613`` (``VFE-M10-INTERVAL-259``) with native ``VeloSim`` Wave 264 regressions in ``tests/native/compiler_tests.cpp`` (``wave264_regressions()``, ``W264-1`` through ``W264-3``) after confirming ``cpp_codegen.cpp`` already walks ``Assertions`` on ``InterfaceInst``/``vfe.interface_inst.1`` scopes in ``Modules`` and child ``GenScope``s via ``walk_scope`` and emits the nested Active-before-NBA loop (``t_default_disable_iff_scope``, ``t_clk_gen``, ``t_gen_genblk``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<
