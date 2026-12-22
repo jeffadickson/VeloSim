@@ -1334,7 +1334,8 @@ protected:
     // type from the leaf out so a queue of arrays is distinct from an
     // array of queues, including when the outer container is empty.
     std::string sequence_type(const Arr* a, size_t first) const {
-        std::string type = a->elem_is_str ? "std::string" : stype(a->ew);
+        std::string type = a->elem_cls ? ("std::shared_ptr<" + a->elem_cls->cpp + ">")
+                         : a->elem_is_str ? "std::string" : stype(a->ew);
         for (size_t i = a->axes.size(); i > first; --i) {
             const auto& axis = a->axes[i - 1];
             if (axis.kind == V::VpiStaticArray)
@@ -1842,8 +1843,13 @@ protected:
                 }
                 const bool fixed_queue = !member && atype==V::VpiQueueArray &&
                     a->axes.size()==2 && a->axes[1].kind==V::VpiStaticArray;
+                const bool fixed_outer_cls_seq = !member && atype==V::VpiStaticArray &&
+                    a->axes.size()==2 && (a->axes[1].kind==V::VpiQueueArray || a->axes[1].kind==V::VpiDynamicArray) &&
+                    leaf->object_type()==OT::ClassVar && resolve_class_of_var(leaf)!=nullptr;
                 const auto width=leaf->get_field_int("VpiSize");
-                if (leaf->object_type()==OT::StringVar ? !fixed_queue :
+                if (fixed_outer_cls_seq) {
+                    // Fixed array of class-handle queues/dynamic arrays (e.g. t_queue_unknown_sel).
+                } else if (leaf->object_type()==OT::StringVar ? !fixed_queue :
                     (width<=0 || width>(fixed_queue ? kMaxWidth : 64) ||
                      leaf->object_type()==OT::ClassVar || leaf->object_type()==OT::RealVar ||
                      leaf->object_type()==OT::ShortRealVar || leaf->object_type()==OT::NamedEvent)) {
@@ -1867,6 +1873,10 @@ protected:
             if (leaf_event) {
                 a->elem_is_event = true;
                 has_named_events_ = true;
+            } else if (leaf->object_type() == OT::ClassVar) {
+                a->elem_cls = resolve_class_of_var(leaf);
+                a->ew = 64;
+                any_oop_ = true;
             } else if (elems[0]->object_type() == OT::ClassVar) {
                 a->elem_cls = resolve_class_of_var(elems[0]);
                 any_oop_ = true;
@@ -5965,6 +5975,9 @@ protected:
             }
             case OT::MethodFuncCall: {
                 if (n->name() == "new") return scoped_constructor(n);
+                if (n->name() == "pop_front" || n->name() == "pop_back") {
+                    if (Arr* sq = sequence_row(ref1(n, "Prefix")); sq && sq->elem_cls) return sq->elem_cls;
+                }
                 Cls* pc = infer_cls(ref1(n, "Prefix"));
                 if (pc) {
                     if (Fn* m = pc->find_method(n->name())) return m->ret_cls;
@@ -7684,6 +7697,19 @@ protected:
         }
         std::string arr_lit;
         if (resolve_concrete_iface_array(arg, dst, arr_lit)) return arr_lit;
+        if ((dst->akind == 1 || dst->akind == 2) && dst->elem_mixed_rec && dst->axes.empty() &&
+            arg->object_type() == OT::Operation &&
+            (arg->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp ||
+             arg->get_field_int("VpiOpType") == V::VpiConcatOp)) {
+            std::string body = "[&]() { " + local_storage(dst) + " _v;\n";
+            const std::string et = arr_elem_cpp_type(dst);
+            for (Node* op : lst(arg, "Operands")) {
+                body += "  { " + et + " _el{};\n";
+                emit_mixed_record_assign("_el", dst->elem_mixed_rec, op, cur_scope_, body, "    ");
+                body += "    _v.push_back(std::move(_el)); }\n";
+            }
+            return body + "  return _v; }()";
+        }
         if (dst->akind == 0 && dst->fixed_axes.empty() && dst->axes.empty() && dst->elem_vif_def.empty() &&
             arg->object_type() == OT::Operation &&
             (arg->get_field_int("VpiOpType") == V::VpiConcatOp ||
@@ -8330,6 +8356,19 @@ protected:
             if (!a->bounded_queue && a->axes[1].kind==V::VpiQueueArray &&
                 ((push && args.size()==1) || (pop && args.empty()))) {
                 if (cur_rw_) cur_rw_->writes.insert(a->id);
+                if (a->elem_cls) {
+                    const std::string cty = "std::shared_ptr<" + a->elem_cls->cpp + ">";
+                    if (push) {
+                        std::string code = "[&]() -> uint64_t { const " + cty + " _value = " +
+                            gen_cls_expr(args[0], a->elem_cls) + "; auto* _row=" + access.pointer(true) +
+                            "; if (_row) _row->" + mname + "(_value); return 0ULL; }()";
+                        return code;
+                    }
+                    const std::string acc = (mname == "pop_back") ? "back()" : "front()";
+                    return "[&]() -> " + cty + " { auto* _row=" + access.pointer(false) +
+                           "; if (!_row || _row->empty()) return nullptr; " + cty +
+                           " _mv = std::move(_row->" + acc + "); _row->" + mname + "(); return _mv; }()";
+                }
                 std::string code = "[&]() -> uint64_t { ";
                 if (push) {
                     const auto sw = self(args[0]);
@@ -14684,7 +14723,7 @@ protected:
                     }
                     const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
                         la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && la->elem_vif_def.empty();
+                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
                     if (!blocking && !nba_ok) {
                         unsupported(rhs, "nonblocking fixed array pattern store");
                         cur_scope_ = save;
@@ -14715,6 +14754,8 @@ protected:
                                 o += I + qnm + ".push_back({static_cast<uint32_t>(" + slot + "), " + ev + "});\n";
                             else
                                 o += I + qnm + ".push_back({static_cast<uint32_t>(" + slot + "), " + lit(maskv(la->ew)) + ", static_cast<uint64_t>(" + ev + ")});\n";
+                        } else if (la->elem_mixed_rec) {
+                            emit_mixed_record_assign(target + "[" + slot + "]", la->elem_mixed_rec, flat_ops[idx_i], rscope, o, I);
                         } else if (la->elem_is_str) {
                             o += I + target + "[" + slot + "] = " + gen_str_expr(flat_ops[idx_i]) + ";\n";
                         } else if (la->elem_cls) {

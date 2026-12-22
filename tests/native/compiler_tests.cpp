@@ -8234,6 +8234,213 @@ void wave255_regressions() {
     }
 }
 
+void wave256_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_str_const = [](UhdmDatabase& db, UhdmNode* p, const char* s) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        c->set_string("VpiValue", std::string("STRING:") + s);
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W256-1: fixed array of class-handle queues (size/push_back/pop_front; t_queue_unknown_sel).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = des; cls->set_string("VpiName", "txn");
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = cls; cts->set_string("VpiName", "txn"); cts->set_ref("Class_defn", cls);
+        cls->add_list_ref("Class_typespecs", cts);
+        des->add_list_ref("AllClasses", cls);
+        auto* outer = db.create(UhdmObjectType::ArrayVar);
+        outer->parent = top; outer->set_string("VpiName", "qs");
+        outer->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* rng = db.create(UhdmObjectType::Range);
+        rng->parent = outer;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32));
+        rng->set_ref("Right_expr", make_const(db, rng, 1, 32));
+        outer->add_list_ref("Ranges", rng);
+        auto* inner = db.create(UhdmObjectType::ArrayVar);
+        inner->parent = outer; inner->set_string("VpiName", "qs");
+        inner->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
+        auto* leaf = db.create(UhdmObjectType::ClassVar);
+        leaf->parent = inner; leaf->set_string("VpiName", "qs"); leaf->set_int("VpiSize", 64);
+        leaf->set_ref("Typespec", cts);
+        inner->add_list_ref("Variables", leaf);
+        outer->add_list_ref("Variables", inner);
+        top->add_list_ref("Variables", outer);
+        auto* cur = db.create(UhdmObjectType::ClassVar);
+        cur->parent = top; cur->set_string("VpiName", "cur"); cur->set_int("VpiSize", 64); cur->set_ref("Typespec", cts);
+        top->add_list_ref("Variables", cur);
+        auto* ini = db.create(UhdmObjectType::Initial);
+        ini->parent = top;
+        auto* beg = db.create(UhdmObjectType::Begin);
+        beg->parent = ini;
+        auto row0 = [&](UhdmNode* p) {
+            auto* bs = db.create(UhdmObjectType::BitSelect);
+            bs->parent = p; bs->set_string("VpiName", "qs");
+            bs->set_ref("Actual_group", outer); bs->set_ref("VpiIndex", make_const(db, bs, 0, 32));
+            return bs;
+        };
+        auto* pb = db.create(UhdmObjectType::MethodTaskCall);
+        pb->parent = beg; pb->set_string("VpiName", "push_back");
+        pb->set_ref("Prefix", row0(pb)); pb->add_list_ref("Tf_call_args", make_ref(db, pb, "cur", cur));
+        auto* pf = db.create(UhdmObjectType::Assignment);
+        pf->parent = beg; pf->set_bool("VpiBlocking", true);
+        pf->set_ref("Lhs", make_ref(db, pf, "cur", cur));
+        auto* pfc = db.create(UhdmObjectType::MethodFuncCall);
+        pfc->parent = pf; pfc->set_string("VpiName", "pop_front"); pfc->set_ref("Prefix", row0(pfc));
+        pf->set_ref("Rhs", pfc);
+        beg->add_list_ref("Stmts", pb);
+        beg->add_list_ref("Stmts", pf);
+        ini->set_ref("Stmt", beg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "std::deque<std::shared_ptr<"),
+              "W256-1: fixed array of class queues supports push_back and pop_front");
+    }
+    // W256-2: 2D unpacked array of mixed_record struct elements assigned via nested replication (t_struct_pat).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* sts = db.create(UhdmObjectType::StructTypespec);
+        sts->set_string("VpiName", "rec_t"); sts->set_bool("VpiPacked", false);
+        auto* m0 = db.create(UhdmObjectType::TypespecMember);
+        m0->parent = sts; m0->set_string("VpiName", "tag");
+        auto* s_ts = db.create(UhdmObjectType::StringTypespec); s_ts->parent = m0; m0->set_ref("Typespec", s_ts);
+        auto* m1 = db.create(UhdmObjectType::TypespecMember);
+        m1->parent = sts; m1->set_string("VpiName", "val");
+        auto* i_ts = db.create(UhdmObjectType::IntTypespec); i_ts->parent = m1; i_ts->set_int("VpiSize", 32); m1->set_ref("Typespec", i_ts);
+        sts->add_list_ref("Members", m0);
+        sts->add_list_ref("Members", m1);
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = top; arr->set_string("VpiName", "recs"); arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* r0 = db.create(UhdmObjectType::Range); r0->parent = arr;
+        r0->set_ref("Left_expr", make_const(db, r0, 0, 32)); r0->set_ref("Right_expr", make_const(db, r0, 1, 32));
+        arr->add_list_ref("Ranges", r0);
+        auto* el = db.create(UhdmObjectType::StructVar);
+        el->parent = arr; el->set_string("VpiName", "recs"); el->set_ref("Typespec", sts);
+        arr->add_list_ref("Variables", el);
+        top->add_list_ref("Variables", arr);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
+        asg->set_ref("Lhs", make_ref(db, asg, "recs", arr));
+        auto* pat = db.create(UhdmObjectType::Operation); pat->parent = asg; pat->set_int("VpiOpType", UhdmVpi::VpiAssignmentPatternOp);
+        for (int i = 0; i < 2; ++i) {
+            auto* row = db.create(UhdmObjectType::Operation); row->parent = pat; row->set_int("VpiOpType", UhdmVpi::VpiAssignmentPatternOp);
+            row->add_list_ref("Operands", make_str_const(db, row, "hi"));
+            row->add_list_ref("Operands", make_const(db, row, 7, 32));
+            pat->add_list_ref("Operands", row);
+        }
+        asg->set_ref("Rhs", pat);
+        ini->set_ref("Stmt", asg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W256-2: fixed array of mixed_record structs assigns positional patterns cleanly");
+    }
+    // W256-3: blocking & NBA conditional fixed-array ternary (t_mem_cond).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto mk_fa = [&](const char* nm) {
+            auto* a = db.create(UhdmObjectType::ArrayVar);
+            a->parent = top; a->set_string("VpiName", nm); a->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+            auto* r = db.create(UhdmObjectType::Range); r->parent = a;
+            r->set_ref("Left_expr", make_const(db, r, 0, 32)); r->set_ref("Right_expr", make_const(db, r, 0, 32));
+            a->add_list_ref("Ranges", r);
+            auto* ev = db.create(UhdmObjectType::LogicVar); ev->parent = a; ev->set_string("VpiName", nm); ev->set_int("VpiSize", 1);
+            a->add_list_ref("Variables", ev);
+            return a;
+        };
+        auto* en = db.create(UhdmObjectType::LogicVar); en->parent = top; en->set_string("VpiName", "en"); en->set_int("VpiSize", 1);
+        auto* clk = db.create(UhdmObjectType::LogicVar); clk->parent = top; clk->set_string("VpiName", "clk"); clk->set_int("VpiSize", 1);
+        auto* a = mk_fa("a"); auto* b = mk_fa("b");
+        top->add_list_ref("Variables", clk); top->add_list_ref("Variables", en);
+        top->add_list_ref("Variables", a); top->add_list_ref("Variables", b);
+        auto* alw = db.create(UhdmObjectType::Always); alw->parent = top; alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlwaysFF);
+        auto* ec = db.create(UhdmObjectType::EventControl); ec->parent = alw;
+        auto* pos = db.create(UhdmObjectType::Operation); pos->parent = ec; pos->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        pos->add_list_ref("Operands", make_ref(db, pos, "clk", clk));
+        ec->set_ref("VpiCondition", pos);
+        auto* nba = db.create(UhdmObjectType::Assignment); nba->parent = ec; nba->set_bool("VpiBlocking", false);
+        nba->set_ref("Lhs", make_ref(db, nba, "b", b));
+        auto* cond = db.create(UhdmObjectType::Operation); cond->parent = nba; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
+        cond->add_list_ref("Operands", make_ref(db, cond, "en", en));
+        cond->add_list_ref("Operands", make_ref(db, cond, "a", a));
+        cond->add_list_ref("Operands", make_ref(db, cond, "b", b));
+        nba->set_ref("Rhs", cond);
+        ec->set_ref("Stmt", nba);
+        alw->set_ref("Stmt", ec);
+        top->add_list_ref("Process", alw);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "q_"), "W256-3: NBA conditional fixed-array ternary compiles cleanly");
+    }
+    // W256-4: dynamic mixed_record array formal passed positional pattern actual (t_cast_string).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* sts = db.create(UhdmObjectType::StructTypespec);
+        sts->set_string("VpiName", "slice_t"); sts->set_bool("VpiPacked", false);
+        auto* m0 = db.create(UhdmObjectType::TypespecMember); m0->parent = sts; m0->set_string("VpiName", "path");
+        auto* s_ts = db.create(UhdmObjectType::StringTypespec); s_ts->parent = m0; m0->set_ref("Typespec", s_ts);
+        auto* m1 = db.create(UhdmObjectType::TypespecMember); m1->parent = sts; m1->set_string("VpiName", "offset");
+        auto* i_ts = db.create(UhdmObjectType::IntTypespec); i_ts->parent = m1; i_ts->set_int("VpiSize", 32); m1->set_ref("Typespec", i_ts);
+        sts->add_list_ref("Members", m0); sts->add_list_ref("Members", m1);
+        auto* ats = db.create(UhdmObjectType::ArrayTypespec);
+        ats->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
+        ats->set_ref("Elem_typespec", sts);
+        auto* fn = db.create(UhdmObjectType::Function); fn->parent = top; fn->set_string("VpiName", "add_path");
+        auto* io = db.create(UhdmObjectType::IoDecl); io->parent = fn; io->set_string("VpiName", "slices");
+        io->set_int("VpiDirection", UhdmVpi::VpiInput); io->set_ref("Typespec", ats);
+        fn->add_list_ref("Io_decls", io);
+        auto* nb = db.create(UhdmObjectType::Begin); nb->parent = fn;
+        fn->set_ref("Stmt", nb);
+        top->add_list_ref("Task_funcs", fn);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* call = db.create(UhdmObjectType::TaskCall); call->parent = ini; call->set_string("VpiName", "add_path");
+        call->set_ref("Task", fn);
+        auto* outer_p = db.create(UhdmObjectType::Operation); outer_p->parent = call; outer_p->set_int("VpiOpType", UhdmVpi::VpiAssignmentPatternOp);
+        auto* inner_p = db.create(UhdmObjectType::Operation); inner_p->parent = outer_p; inner_p->set_int("VpiOpType", UhdmVpi::VpiAssignmentPatternOp);
+        inner_p->add_list_ref("Operands", make_str_const(db, inner_p, "C[0]"));
+        inner_p->add_list_ref("Operands", make_const(db, inner_p, 1, 32));
+        outer_p->add_list_ref("Operands", inner_p);
+        call->add_list_ref("Tf_call_args", outer_p);
+        ini->set_ref("Stmt", call);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W256-4: dynamic mixed_record array formal accepts positional pattern argument");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -8275,6 +8482,7 @@ int main() {
     wave253_regressions();
     wave254_regressions();
     wave255_regressions();
+    wave256_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

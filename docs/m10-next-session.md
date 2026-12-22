@@ -3050,3 +3050,7 @@ Wave 254 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: 
 ## Wave 255 Pushed (VSIM-M10-QUAL-414 / VFE-M10-INTERVAL-250) — Next Steps
 
 Wave 255 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `224e5d2c2fb290541f84f675470cbb7412cee4d4`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` zero warnings). Honest IEEE divergences documented (`t_string_byte`, `t_param_avec`, `t_display_p_elab`). Next: Waves 256–257.
+
+## Wave 256 Pushed (VSIM-M10-QUAL-415 / VFE-M10-INTERVAL-251) — Next Steps
+
+Wave 256 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `f8ca4d0b068d4d35b6e476f8d0343bf9dbbd06ea`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` zero warnings). Next: Wave 257.
