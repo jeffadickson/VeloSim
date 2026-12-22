@@ -54,6 +54,8 @@ struct EmitOptions {
     /// Optional include basename for executable, untimed initial blocks.
     /// The caller must put the returned fragment on the include path.
     std::string initial_source_filename;
+    /// Optional basename for generated DPI-C header (e.g. "Vt__Dpi.h").
+    std::string dpi_header_filename;
 };
 
 struct EmitStats {
@@ -83,6 +85,8 @@ struct EmitResult {
     std::vector<ClassSource> class_sources;
     /// Empty for delayed models and models without initial processes.
     std::string initial_source;
+    /// Generated IEEE 1800 DPI-C header declarations when DPI is present or requested.
+    std::string dpi_header_source;
     bool ok() const noexcept { return errors.empty(); }
 };
 

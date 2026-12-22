@@ -10,8 +10,14 @@ typedef int32_t PLI_INT32;
 typedef uint32_t PLI_UINT32;
 typedef char PLI_BYTE8;
 typedef PLI_UINT32* vpiHandle;
+#ifndef VPI_TIME
+#define VPI_TIME
 typedef struct t_vpi_time { PLI_INT32 type; PLI_UINT32 high, low; double real; } s_vpi_time, *p_vpi_time;
+#endif
+#ifndef VPI_VECVAL
+#define VPI_VECVAL
 typedef struct t_vpi_vecval { PLI_INT32 aval, bval; } s_vpi_vecval, *p_vpi_vecval;
+#endif
 struct t_vpi_strengthval;
 typedef struct t_vpi_value {
     PLI_INT32 format;
@@ -88,9 +94,15 @@ typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8** argv; PLI_BYTE8 *pr
 #define vpi1 1
 #define vpiZ 2
 #define vpiX 3
+#ifndef vpiScaledRealTime
 #define vpiScaledRealTime 1
+#endif
+#ifndef vpiSimTime
 #define vpiSimTime 2
+#endif
+#ifndef vpiSuppressTime
 #define vpiSuppressTime 3
+#endif
 #define vpiRun 3
 #define vpiError 3
 #define vpiFinish 67

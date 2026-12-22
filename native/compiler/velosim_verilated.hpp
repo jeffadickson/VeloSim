@@ -50,6 +50,7 @@
 #endif
 
 #include "velosim_vpi_decls.h"
+#include "svdpi.h"
 
 // Embedded HeapForge static_indexed_heap (bounded, stable D-ary indexed min-heap from J:/dev/HeapForge).
 namespace heapforge {
@@ -4265,6 +4266,237 @@ inline VS_VPI_EXPORT int32_t velosim_fast_step_cycles(uint32_t clk_id, uint64_t 
     return 0;
 }
 } // extern "C"
+
+// ---------------------------------------------------------------------------------------------------------------
+// IEEE 1800-2023 DPI-C runtime (scopes, user data, bit/part-select helpers)
+// ---------------------------------------------------------------------------------------------------------------
+namespace vsim_rt {
+
+struct DpiScope {
+    std::string name;
+    void* model = nullptr;
+    int32_t timeunit = -12;
+    int32_t timeprec = -12;
+    std::unordered_map<void*, void*> user_data;
+};
+
+struct DpiRuntime {
+    static DpiRuntime& instance() { static DpiRuntime r; return r; }
+    static DpiScope*& active_scope_slot() { thread_local DpiScope* s = nullptr; return s; }
+    static const char*& caller_file_slot() { thread_local const char* f = nullptr; return f; }
+    static int& caller_line_slot() { thread_local int l = 0; return l; }
+    static void keep_exports();
+
+    std::deque<DpiScope> scopes;
+    std::unordered_map<std::string, DpiScope*> by_name;
+    std::unordered_set<const void*> valid_scopes;
+    void* default_model = nullptr;
+
+    DpiScope* register_scope(const char* name, void* model, int32_t tu = -12, int32_t tp = -12) {
+        if (!name) return nullptr;
+        if (auto it = by_name.find(name); it != by_name.end()) {
+            it->second->model = model;
+            it->second->timeunit = tu;
+            it->second->timeprec = tp;
+            if (!default_model) default_model = model;
+            return it->second;
+        }
+        scopes.push_back(DpiScope{name, model, tu, tp, {}});
+        DpiScope* p = &scopes.back();
+        by_name.emplace(p->name, p);
+        valid_scopes.insert(p);
+        if (!default_model) default_model = model;
+        return p;
+    }
+    void clear_model(void* model) {
+        if (default_model == model) default_model = nullptr;
+        for (auto& sc : scopes) {
+            if (sc.model == model) sc.model = nullptr;
+            if (active_scope_slot() == &sc && sc.model == nullptr) active_scope_slot() = nullptr;
+        }
+    }
+    DpiScope* find_scope(const char* name) const {
+        if (!name) return nullptr;
+        if (auto it = by_name.find(name); it != by_name.end()) return it->second;
+        return nullptr;
+    }
+    bool is_valid(svScope sc) const {
+        return sc && valid_scopes.contains(sc);
+    }
+};
+
+struct SvScopeGuard {
+    DpiScope* prev_scope = nullptr;
+    const char* prev_file = nullptr;
+    int prev_line = 0;
+    SvScopeGuard(DpiScope* sc, const char* file = nullptr, int line = 0)
+        : prev_scope(DpiRuntime::active_scope_slot()),
+          prev_file(DpiRuntime::caller_file_slot()),
+          prev_line(DpiRuntime::caller_line_slot()) {
+        if (sc) DpiRuntime::active_scope_slot() = sc;
+        DpiRuntime::caller_file_slot() = file;
+        DpiRuntime::caller_line_slot() = line;
+    }
+    ~SvScopeGuard() {
+        DpiRuntime::active_scope_slot() = prev_scope;
+        DpiRuntime::caller_file_slot() = prev_file;
+        DpiRuntime::caller_line_slot() = prev_line;
+    }
+};
+
+} // namespace vsim_rt
+
+extern "C" {
+
+inline VS_VPI_EXPORT const char* svDpiVersion(void) { return "1800-2005"; }
+
+inline VS_VPI_EXPORT svScope svGetScope(void) {
+    return static_cast<svScope>(vsim_rt::DpiRuntime::active_scope_slot());
+}
+
+inline VS_VPI_EXPORT svScope svSetScope(const svScope scope) {
+    auto*& cur = vsim_rt::DpiRuntime::active_scope_slot();
+    svScope prev = static_cast<svScope>(cur);
+    cur = (scope && vsim_rt::DpiRuntime::instance().is_valid(scope)) ? static_cast<vsim_rt::DpiScope*>(scope) : nullptr;
+    return prev;
+}
+
+inline VS_VPI_EXPORT const char* svGetNameFromScope(const svScope scope) {
+    if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
+    return static_cast<const vsim_rt::DpiScope*>(scope)->name.c_str();
+}
+
+inline VS_VPI_EXPORT svScope svGetScopeFromName(const char* scopeName) {
+    return static_cast<svScope>(vsim_rt::DpiRuntime::instance().find_scope(scopeName));
+}
+
+inline VS_VPI_EXPORT int svPutUserData(const svScope scope, void* userKey, void* userData) {
+    if (!userKey || !userData || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    static_cast<vsim_rt::DpiScope*>(scope)->user_data[userKey] = userData;
+    return 0;
+}
+
+inline VS_VPI_EXPORT void* svGetUserData(const svScope scope, void* userKey) {
+    if (!userKey || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
+    auto& ud = static_cast<vsim_rt::DpiScope*>(scope)->user_data;
+    auto it = ud.find(userKey);
+    return it == ud.end() ? nullptr : it->second;
+}
+
+inline VS_VPI_EXPORT int svGetCallerInfo(const char** fileName, int* lineNumber) {
+    const char* f = vsim_rt::DpiRuntime::caller_file_slot();
+    int l = vsim_rt::DpiRuntime::caller_line_slot();
+    if (!f) return 0;
+    if (fileName) *fileName = f;
+    if (lineNumber) *lineNumber = l;
+    return 1;
+}
+
+inline VS_VPI_EXPORT int svIsDisabledState(void) { return 0; }
+inline VS_VPI_EXPORT void svAckDisabledState(void) {}
+
+inline VS_VPI_EXPORT svBit svGetBitselBit(const svBitVecVal* s, int i) {
+    if (!s || i < 0) return 0;
+    return static_cast<svBit>((s[i >> 5] >> (i & 31)) & 1U);
+}
+
+inline VS_VPI_EXPORT svLogic svGetBitselLogic(const svLogicVecVal* s, int i) {
+    if (!s || i < 0) return sv_x;
+    const uint32_t a = (static_cast<uint32_t>(s[i >> 5].aval) >> (i & 31)) & 1U;
+    const uint32_t b = (static_cast<uint32_t>(s[i >> 5].bval) >> (i & 31)) & 1U;
+    return static_cast<svLogic>(a | (b << 1));
+}
+
+inline VS_VPI_EXPORT void svPutBitselBit(svBitVecVal* d, int i, svBit s) {
+    if (!d || i < 0) return;
+    const uint32_t m = 1U << (i & 31);
+    if (s & 1U) d[i >> 5] |= m;
+    else d[i >> 5] &= ~m;
+}
+
+inline VS_VPI_EXPORT void svPutBitselLogic(svLogicVecVal* d, int i, svLogic s) {
+    if (!d || i < 0) return;
+    const uint32_t m = 1U << (i & 31);
+    uint32_t av = static_cast<uint32_t>(d[i >> 5].aval);
+    uint32_t bv = static_cast<uint32_t>(d[i >> 5].bval);
+    if (s & 1U) av |= m; else av &= ~m;
+    if (s & 2U) bv |= m; else bv &= ~m;
+    d[i >> 5].aval = static_cast<decltype(d[0].aval)>(av);
+    d[i >> 5].bval = static_cast<decltype(d[0].bval)>(bv);
+}
+
+inline VS_VPI_EXPORT void svGetPartselBit(svBitVecVal* d, const svBitVecVal* s, int i, int w) {
+    if (!d || !s || i < 0 || w <= 0 || w > 32) return;
+    const int idx = i >> 5, sh = i & 31;
+    uint32_t v = s[idx] >> sh;
+    if (sh > 0 && sh + w > 32) v |= s[idx + 1] << (32 - sh);
+    *d = SV_GET_UNSIGNED_BITS(v, w);
+}
+
+inline VS_VPI_EXPORT void svGetPartselLogic(svLogicVecVal* d, const svLogicVecVal* s, int i, int w) {
+    if (!d || !s || i < 0 || w <= 0 || w > 32) return;
+    const int idx = i >> 5, sh = i & 31;
+    uint32_t av = static_cast<uint32_t>(s[idx].aval) >> sh;
+    uint32_t bv = static_cast<uint32_t>(s[idx].bval) >> sh;
+    if (sh > 0 && sh + w > 32) {
+        av |= static_cast<uint32_t>(s[idx + 1].aval) << (32 - sh);
+        bv |= static_cast<uint32_t>(s[idx + 1].bval) << (32 - sh);
+    }
+    d->aval = static_cast<decltype(d->aval)>(SV_GET_UNSIGNED_BITS(av, w));
+    d->bval = static_cast<decltype(d->bval)>(SV_GET_UNSIGNED_BITS(bv, w));
+}
+
+inline VS_VPI_EXPORT void svPutPartselBit(svBitVecVal* d, const svBitVecVal s, int i, int w) {
+    if (!d || i < 0 || w <= 0 || w > 32) return;
+    const int idx = i >> 5, sh = i & 31;
+    const uint32_t m = SV_MASK(w);
+    const uint32_t v = s & m;
+    d[idx] = (d[idx] & ~(m << sh)) | (v << sh);
+    if (sh > 0 && sh + w > 32) {
+        const uint32_t hm = m >> (32 - sh);
+        d[idx + 1] = (d[idx + 1] & ~hm) | (v >> (32 - sh));
+    }
+}
+
+inline VS_VPI_EXPORT void svPutPartselLogic(svLogicVecVal* d, const svLogicVecVal s, int i, int w) {
+    if (!d || i < 0 || w <= 0 || w > 32) return;
+    const int idx = i >> 5, sh = i & 31;
+    const uint32_t m = SV_MASK(w);
+    const uint32_t sav = static_cast<uint32_t>(s.aval) & m;
+    const uint32_t sbv = static_cast<uint32_t>(s.bval) & m;
+    uint32_t dav = static_cast<uint32_t>(d[idx].aval);
+    uint32_t dbv = static_cast<uint32_t>(d[idx].bval);
+    dav = (dav & ~(m << sh)) | (sav << sh);
+    dbv = (dbv & ~(m << sh)) | (sbv << sh);
+    d[idx].aval = static_cast<decltype(d[0].aval)>(dav);
+    d[idx].bval = static_cast<decltype(d[0].bval)>(dbv);
+    if (sh > 0 && sh + w > 32) {
+        const uint32_t hm = m >> (32 - sh);
+        uint32_t dav2 = static_cast<uint32_t>(d[idx + 1].aval);
+        uint32_t dbv2 = static_cast<uint32_t>(d[idx + 1].bval);
+        dav2 = (dav2 & ~hm) | (sav >> (32 - sh));
+        dbv2 = (dbv2 & ~hm) | (sbv >> (32 - sh));
+        d[idx + 1].aval = static_cast<decltype(d[0].aval)>(dav2);
+        d[idx + 1].bval = static_cast<decltype(d[0].bval)>(dbv2);
+    }
+}
+
+} // extern "C"
+
+inline void vsim_rt::DpiRuntime::keep_exports() {
+    static const void* const keep[] = {
+        reinterpret_cast<const void*>(&svDpiVersion), reinterpret_cast<const void*>(&svGetScope),
+        reinterpret_cast<const void*>(&svSetScope), reinterpret_cast<const void*>(&svGetNameFromScope),
+        reinterpret_cast<const void*>(&svGetScopeFromName), reinterpret_cast<const void*>(&svPutUserData),
+        reinterpret_cast<const void*>(&svGetUserData), reinterpret_cast<const void*>(&svGetCallerInfo),
+        reinterpret_cast<const void*>(&svIsDisabledState), reinterpret_cast<const void*>(&svAckDisabledState),
+        reinterpret_cast<const void*>(&svGetBitselBit), reinterpret_cast<const void*>(&svGetBitselLogic),
+        reinterpret_cast<const void*>(&svPutBitselBit), reinterpret_cast<const void*>(&svPutBitselLogic),
+        reinterpret_cast<const void*>(&svGetPartselBit), reinterpret_cast<const void*>(&svGetPartselLogic),
+        reinterpret_cast<const void*>(&svPutPartselBit), reinterpret_cast<const void*>(&svPutPartselLogic)};
+    static const void* const* volatile sink = keep;
+    (void)sink;
+}
 
 inline void vsim_rt::Runtime::keep_exports() {
     static const void* const keep[] = {

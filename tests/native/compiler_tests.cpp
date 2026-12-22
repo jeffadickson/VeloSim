@@ -9607,6 +9607,110 @@ static void wave264_regressions() {
     }
 }
 
+static void wave265_regressions() {
+    auto mk_opts = [] {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.dpi_header_filename = "Vt__Dpi.h";
+        return o;
+    };
+    auto add_attr = [](UhdmDatabase& db, UhdmNode* n, const char* k, const char* v) {
+        auto* a = db.create(UhdmObjectType::Attribute);
+        a->parent = n; a->set_string("VpiName", k); a->set_string("VpiValue", v);
+        n->add_list_ref("Attributes", a);
+    };
+    // W265-1: chandle emits void* and initializes null literal as nullptr.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* ch = db.create(UhdmObjectType::ChandleVar);
+        ch->parent = top; ch->set_string("VpiName", "h"); ch->set_int("VpiSize", 64);
+        auto* nl = db.create(UhdmObjectType::Constant);
+        nl->parent = ch; nl->set_int("VpiConstType", UhdmVpi::VpiIntConst); nl->set_int("VpiSize", 64);
+        nl->set_string("VpiValue", "INT:0"); nl->set_string("VpiDecompile", "null");
+        ch->set_ref("Expr", nl);
+        top->add_list_ref("Variables", ch);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "void*") && contains(r.header_source, "nullptr"),
+              "W265-1: chandle maps to void* and null literal to nullptr");
+    }
+    // W265-2: DPI import emits extern "C", SvScopeGuard, and dpi_header_source declaration.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top; fn->set_string("VpiName", "sv_imp"); fn->set_int("VpiSize", 32);
+        fn->set_bool("VpiDPIContext", true); fn->set_string("VpiDPICIdentifier", "c_imp");
+        add_attr(db, fn, "vfe.dpi_import.1", "1");
+        add_attr(db, fn, "vfe.dpi_cname", "c_imp");
+        auto* ret = db.create(UhdmObjectType::IntVar);
+        ret->parent = fn; ret->set_string("VpiName", "sv_imp"); ret->set_int("VpiSize", 32); ret->set_bool("VpiSigned", true);
+        fn->set_ref("Return", ret);
+        auto* io = db.create(UhdmObjectType::IoDecl);
+        io->parent = fn; io->set_string("VpiName", "x"); io->set_int("VpiDirection", UhdmVpi::VpiInput);
+        io->set_int("VpiSize", 32); io->set_bool("VpiSigned", true);
+        fn->add_list_ref("Io_decls", io);
+        top->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "extern \"C\"") && contains(r.header_source, "SvScopeGuard") &&
+              contains(r.header_source, "_register_dpi_scopes();") && contains(r.dpi_header_source, "c_imp("),
+              "W265-2: DPI import emits extern C, SvScopeGuard, early scope registration, and Dpi.h");
+    }
+    // W265-3: DPI export emits global extern "C" trampoline and dpi_header_source entry.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top; fn->set_string("VpiName", "sv_exp"); fn->set_int("VpiSize", 32);
+        fn->set_string("VpiDPICIdentifier", "c_exp");
+        add_attr(db, fn, "vfe.dpi_export.1", "1");
+        add_attr(db, fn, "vfe.dpi_cname", "c_exp");
+        auto* ret = db.create(UhdmObjectType::IntVar);
+        ret->parent = fn; ret->set_string("VpiName", "sv_exp"); ret->set_int("VpiSize", 32); ret->set_bool("VpiSigned", true);
+        fn->set_ref("Return", ret);
+        auto* body = db.create(UhdmObjectType::Begin); body->parent = fn;
+        fn->set_ref("Stmt", body);
+        top->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "inline VS_VPI_EXPORT") && contains(r.header_source, "c_exp(") &&
+              contains(r.dpi_header_source, "c_exp("),
+              "W265-3: DPI export emits extern C trampoline and Dpi.h declaration");
+    }
+    // W265-4: $unit DPI export task on Design.Task_funcs emits trampoline.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "tb"); top->set_string("VpiDefName", "tb");
+        auto* tk = db.create(UhdmObjectType::Task);
+        tk->parent = des; tk->set_string("VpiName", "readHEX"); tk->set_string("VpiDPICIdentifier", "readHEX");
+        add_attr(db, tk, "vfe.dpi_export.1", "1");
+        add_attr(db, tk, "vfe.dpi_cname", "readHEX");
+        auto* io = db.create(UhdmObjectType::IoDecl);
+        io->parent = tk; io->set_string("VpiName", "file"); io->set_int("VpiDirection", UhdmVpi::VpiInput);
+        auto* sts = db.create(UhdmObjectType::StringTypespec); sts->parent = io;
+        io->set_ref("Typespec", sts);
+        tk->add_list_ref("Io_decls", io);
+        auto* body = db.create(UhdmObjectType::Begin); body->parent = tk;
+        tk->set_ref("Stmt", body);
+        des->add_list_ref("Task_funcs", tk);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "void readHEX(const char*") &&
+              contains(r.dpi_header_source, "void readHEX(const char*"),
+              "W265-4: $unit DPI export task emits trampoline and Dpi.h");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9657,6 +9761,7 @@ int main() {
     wave262_regressions();
     wave263_regressions();
     wave264_regressions();
+    wave265_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

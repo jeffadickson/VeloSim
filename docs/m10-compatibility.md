@@ -501,5 +501,9 @@ Paired C# frontend `4ffdaffeed2acbe69c17f4a8519a3c9123f8cd5a` (`VFE-M10-INTERVAL
 
 Paired C# frontend `690e12eed4e5e6e2c7910c5ffdfd8a26d861e613` (`VFE-M10-INTERVAL-259`) with native `VeloSim` Wave 264 regressions `W264-1..3` in `tests/native/compiler_tests.cpp` verifying `walk_scope` concurrent `AssertStmt` collection inside `InterfaceInst`/`GenScope`, the nested Active-before-NBA loop (`t_clk_gen`), and indexed `genblk` `%m` formatting (`t_gen_genblk`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
 
+## QUAL-424 | Wave 265 native DPI-C Part 1 (svdpi.h, DpiRuntime, chandle void*, import/export wrappers) (compile-verified, tests deferred)
+
+Paired C# frontend `14c30462f8076ad89945530e0457bf054f453ba6` (`VFE-M10-INTERVAL-260`) with native `VeloSim` Wave 265 changes across `native/compiler/{velosim_vpi_decls.h,svdpi.h,velosim_verilated.hpp,cpp_codegen.hpp,cpp_codegen.cpp}`: header guards in `velosim_vpi_decls.h`, Annex I `svdpi.h`, `DpiScope`/`DpiRuntime`/`SvScopeGuard` and context/bit-select/part-select `extern "C"` APIs, `dpi_header_filename`/`dpi_header_source`, `chandle` `vkind=7` (`void*`/`nullptr`), DPI import wrappers with `SvScopeGuard`, global export trampolines, and early `_register_dpi_scopes()`. Added `W265-1..4` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
 
 
