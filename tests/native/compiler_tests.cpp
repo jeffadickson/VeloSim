@@ -8082,6 +8082,158 @@ void wave254_regressions() {
     }
 }
 
+void wave255_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_var = [](UhdmDatabase& db, UhdmNode* p, const char* nm, int bits) {
+        auto* v = db.create(UhdmObjectType::LogicVar);
+        v->parent = p; v->set_string("VpiName", nm); v->set_int("VpiSize", bits);
+        return v;
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W255-1: fixed-array input port binding from VpiAssignmentPatternOp (t_param_passed_to_port).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top; sub->set_string("VpiName", "u_hw_sel"); sub->set_string("VpiDefName", "sub");
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = sub; arr->set_string("VpiName", "region_attrs_i");
+        arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* elem = db.create(UhdmObjectType::IntVar);
+        elem->parent = arr; elem->set_string("VpiName", "region_attrs_i"); elem->set_int("VpiSize", 32);
+        arr->add_list_ref("Variables", elem);
+        auto* rng = db.create(UhdmObjectType::Range);
+        rng->parent = arr;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32));
+        rng->set_ref("Right_expr", make_const(db, rng, 0, 32));
+        arr->add_list_ref("Ranges", rng);
+        sub->add_list_ref("Variables", arr);
+        auto* port = db.create(UhdmObjectType::Port);
+        port->parent = sub; port->set_string("VpiName", "region_attrs_i");
+        port->set_int("VpiDirection", UhdmVpi::VpiInput);
+        port->set_ref("Low_conn", make_ref(db, port, "region_attrs_i", arr));
+        auto* pat = db.create(UhdmObjectType::Operation);
+        pat->parent = port; pat->set_int("VpiOpType", UhdmVpi::VpiAssignmentPatternOp);
+        pat->add_list_ref("Operands", make_const(db, pat, 1, 32));
+        port->set_ref("High_conn", pat);
+        sub->add_list_ref("Ports", port);
+        top->add_list_ref("Modules", sub);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && r.stats.bindings == 1,
+              "W255-1: fixed-array input port bound from VpiAssignmentPatternOp compiles cleanly");
+    }
+    // W255-2: nested named generate block containing indexed genblk1[0]/genblk1[1] (t_gen_intdot2).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* out = make_var(db, top, "out", 1);
+        top->add_list_ref("Variables", out);
+        auto* gsa_outer = db.create(UhdmObjectType::GenScopeArray);
+        gsa_outer->parent = top; gsa_outer->set_string("VpiName", "genfor");
+        auto* gs_outer = db.create(UhdmObjectType::GenScope);
+        gs_outer->parent = gsa_outer; gs_outer->set_string("VpiName", "genfor");
+        auto* gsa_in = db.create(UhdmObjectType::GenScopeArray);
+        gsa_in->parent = gs_outer; gsa_in->set_string("VpiName", "genblk1");
+        UhdmNode* cells[2] = {nullptr, nullptr};
+        for (int i = 0; i < 2; ++i) {
+            std::string gn = "genblk1[" + std::to_string(i) + "]";
+            auto* gsi = db.create(UhdmObjectType::GenScope);
+            gsi->parent = gsa_in; gsi->set_string("VpiName", gn); gsi->set_bool("VpiArrayMember", true);
+            auto* cell = db.create(UhdmObjectType::ModuleInst);
+            cell->parent = gsi; cell->set_string("VpiName", "cellfor20"); cell->set_string("VpiDefName", "One");
+            auto* one = make_var(db, cell, "one", 1);
+            cell->add_list_ref("Variables", one);
+            gsi->add_list_ref("Modules", cell);
+            gsa_in->add_list_ref("Gen_scopes", gsi);
+            cells[i] = cell;
+        }
+        gs_outer->add_list_ref("Gen_scope_arrays", gsa_in);
+        gsa_outer->add_list_ref("Gen_scopes", gs_outer);
+        top->add_list_ref("Gen_scope_arrays", gsa_outer);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top;
+        ca->set_ref("Lhs", make_ref(db, ca, "out", out));
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = ca;
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "genfor", gs_outer));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "genblk1[0]", nullptr));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "cellfor20", cells[0]));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "one", nullptr));
+        ca->set_ref("Rhs", hp);
+        top->add_list_ref("Cont_assigns", ca);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W255-2: nested genfor.genblk1[0].cellfor20.one resolves via indexed child_scopes_");
+    }
+    // W255-3: hierarchical member select on a packed struct Parameter (t_iface_nested_width2).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* out = make_var(db, top, "out", 32);
+        top->add_list_ref("Variables", out);
+        auto* soc = db.create(UhdmObjectType::ModuleInst);
+        soc->parent = top; soc->set_string("VpiName", "soc_top"); soc->set_string("VpiDefName", "soc");
+        auto* sts = db.create(UhdmObjectType::StructTypespec);
+        sts->set_string("VpiName", "cfg_t"); sts->set_bool("VpiPacked", true);
+        auto* m0 = db.create(UhdmObjectType::TypespecMember);
+        m0->parent = sts; m0->set_string("VpiName", "XdatSize");
+        auto* its = db.create(UhdmObjectType::IntTypespec);
+        its->parent = m0; its->set_int("VpiSize", 32);
+        m0->set_ref("Typespec", its);
+        sts->add_list_ref("Members", m0);
+        auto* prm = db.create(UhdmObjectType::Parameter);
+        prm->parent = soc; prm->set_string("VpiName", "cb_cfg"); prm->set_bool("VpiLocalParam", true);
+        prm->set_int("VpiSize", 32); prm->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        prm->set_string("VpiValue", "UINT:525");
+        prm->set_ref("Typespec", sts);
+        auto* pa = db.create(UhdmObjectType::ParamAssign);
+        pa->parent = soc; pa->set_ref("Lhs", prm); pa->set_ref("Rhs", make_const(db, pa, 525, 32));
+        soc->add_list_ref("Parameters", prm);
+        soc->add_list_ref("Param_assigns", pa);
+        top->add_list_ref("Modules", soc);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top;
+        ca->set_ref("Lhs", make_ref(db, ca, "out", out));
+        auto* hp = db.create(UhdmObjectType::HierPath);
+        hp->parent = ca;
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "soc_top", soc));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "cb_cfg", prm));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "XdatSize", nullptr));
+        ca->set_ref("Rhs", hp);
+        top->add_list_ref("Cont_assigns", ca);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "0x20dULL"),
+              "W255-3: hierarchical struct Parameter field soc_top.cb_cfg.XdatSize slices to 525");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -8122,6 +8274,7 @@ int main() {
     wave252_regressions();
     wave253_regressions();
     wave254_regressions();
+    wave255_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

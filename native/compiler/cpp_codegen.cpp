@@ -2884,7 +2884,10 @@ protected:
         for (Node* gsa : lst(scope, "Gen_scope_arrays")) {
             std::string gsan = tail_name(gsa->name());
             for (Node* gs : lst(gsa, "Gen_scopes")) {
-                if (!gsan.empty()) child_scopes_[scope][gsan] = gs;
+                std::string gsn = tail_name(gs->name());
+                if (!gsn.empty()) child_scopes_[scope][gsn] = gs;
+                if (!gsan.empty() && !gs->get_field_bool("VpiArrayMember") && !child_scopes_[scope].contains(gsan))
+                    child_scopes_[scope][gsan] = gs;
                 walk_scope(gs, scope);
             }
         }
@@ -5271,9 +5274,9 @@ protected:
                     auto nit = scope_names_.find(sc);
                     if (nit != scope_names_.end()) {
                         auto kt = nit->second.find(elems[idx]->name());
-                        if (kt != nit->second.end() && kt->second.param && idx + 1 == elems.size()) {
+                        if (kt != nit->second.end() && kt->second.param) {
                             root = kt->second;
-                            start_i = elems.size();
+                            start_i = (idx + 1 == elems.size()) ? elems.size() : (idx + 1);
                             return true;
                         }
                         if (kt != nit->second.end() &&
@@ -5295,7 +5298,11 @@ protected:
                                     start_i = j + 1;
                                     return true;
                                 }
-                                if (jt->second.param && j + 1 == elems.size()) { root = jt->second; start_i = elems.size(); return true; }
+                                if (jt->second.param) {
+                                    root = jt->second;
+                                    start_i = (j + 1 == elems.size()) ? elems.size() : (j + 1);
+                                    return true;
+                                }
                             }
                         }
                     }
