@@ -6703,6 +6703,16 @@ protected:
             if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
             return ma.expr + " = " + value + "; ";
         }
+        if (lhs->object_type() == OT::HierPath) {
+            auto elems = path_elems(lhs);
+            if (elems.size() >= 2) {
+                const auto cr = class_root(elems);
+                if (cr.storage && cr.storage->cls && cr.next == elems.size()) {
+                    if (!cr.storage->local && cur_rw_) cur_rw_->writes.insert(cr.storage->id);
+                    return rd_raw(cr.storage) + " = " + value + "; ";
+                }
+            }
+        }
         if (lhs->object_type() != OT::BitSelect)
             return gen_cls_expr(lhs) + " = " + value + "; ";
         Arr* a = base_of(lhs).arr;
@@ -7255,6 +7265,20 @@ protected:
                     return "nullptr";
                 }
                 if (ca.ok) return ca.expr;
+                auto elems = path_elems(n);
+                if (elems.size() >= 2) {
+                    const auto cr = class_root(elems);
+                    if (cr.storage && cr.storage->cls && cr.next == elems.size()) {
+                        if (expected_cls && !class_assignable(cr.storage->cls, expected_cls)) {
+                            unsupported(n, "incompatible hierarchical class handle conversion");
+                            return "nullptr";
+                        }
+                        if (!cr.storage->local && cur_rw_) cur_rw_->reads.insert(cr.storage->id);
+                        if (expected_cls && cr.storage->cls != expected_cls)
+                            return "std::dynamic_pointer_cast<" + expected_cls->cpp + ">(" + rd_raw(cr.storage) + ")";
+                        return rd_raw(cr.storage);
+                    }
+                }
                 unsupported(n, "unresolved hierarchical class handle");
                 return "nullptr";
             }

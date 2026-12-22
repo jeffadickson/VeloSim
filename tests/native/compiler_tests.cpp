@@ -10709,6 +10709,83 @@ static void wave280_regressions() {
     }
 }
 
+static void wave281_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W281-1: Clsgen#(virtual PBus) array field access and vif equality (t_interface_virtual).
+    // Note: illegal writes through modport phy(input addr) are intentionally rejected per IEEE §25.5 / QUAL-313.
+    {
+        auto r = emit_text(
+            "interface PBus;\n"
+            "  logic req, grant;\n"
+            "  logic [7:0] addr, data;\n"
+            "  modport phy(input addr, ref data);\n"
+            "endinterface\n"
+            "class Clsgen #(type T = logic);\n"
+            "  T x[0:3];\n"
+            "endclass\n"
+            "module t;\n"
+            "  PBus ia (), ib ();\n"
+            "  virtual PBus va, vb;\n"
+            "  Clsgen #(virtual PBus) gen;\n"
+            "  initial begin\n"
+            "    va = ia; vb = ib;\n"
+            "    if (va != ia) $stop;\n"
+            "    if (va == vb) $stop;\n"
+            "    gen = new;\n"
+            "    gen.x[0] = va; gen.x[1] = vb;\n"
+            "    gen.x[0].addr = 8'haa; gen.x[1].addr = 8'hbb;\n"
+            "    if (ia.addr != 8'haa || ib.addr != 8'hbb) $stop;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W281-1: Clsgen#(virtual PBus) array field and vif equality emit cleanly");
+    }
+    // W281-2: interface-owned ClassVar (t.i.m = new), virtual interface task call, and NBA to vif.b triggering always @(*) (t_virtual_interface_method_sched).
+    {
+        auto r = emit_text(
+            "class msg;\n"
+            "  string context_name;\n"
+            "  function void set_context(string name); context_name = name; endfunction\n"
+            "endclass\n"
+            "interface intf (output logic a, output logic b);\n"
+            "  msg m;\n"
+            "  event e;\n"
+            "  task go(); go_helper(); go_helper(); endtask\n"
+            "  task go_helper(); m.set_context(\"go_helper\"); ->e; a <= 1; endtask\n"
+            "endinterface\n"
+            "class driver;\n"
+            "  virtual intf vif;\n"
+            "  function new(virtual intf vif); this.vif = vif; endfunction\n"
+            "  task go(); vif.go(); endtask\n"
+            "endclass\n"
+            "module t;\n"
+            "  wire a, b;\n"
+            "  virtual intf vif;\n"
+            "  intf i (a, b);\n"
+            "  initial begin\n"
+            "    driver d;\n"
+            "    vif = t.i;\n"
+            "    t.i.m = new;\n"
+            "    d = new(t.i);\n"
+            "    d.go();\n"
+            "  end\n"
+            "  always @(posedge a) vif.b <= 1;\n"
+            "  always @(*) if (a && b) $finish;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W281-2: t.i.m = new, vif.go(), and vif.b NBA scheduling emit cleanly");
+    }
+    // W281-3: input modport write remains honestly rejected (IEEE §25.5 / QUAL-313).
+    {
+        auto r = emit_text(
+            "interface PBus; logic [7:0] addr, data; modport phy(input addr, ref data); endinterface\n"
+            "module t;\n"
+            "  PBus ia (); virtual PBus.phy pa;\n"
+            "  initial begin pa = ia; pa.addr = 8'ha0; end\n"
+            "endmodule\n", "t", o);
+        CHECK(!r.ok(), "W281-3: writing to input modport member through vif is rejected per IEEE §25.5");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10775,6 +10852,7 @@ int main() {
     wave278_regressions();
     wave279_regressions();
     wave280_regressions();
+    wave281_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
