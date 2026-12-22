@@ -4360,3 +4360,11 @@ Pair C# frontend ``0758ff9004bff5ed20364e12f6095cd9a7742bd9`` (``VFE-M10-INTERVA
 <<<
 
 
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-429
+STATUS: Draft
+TITLE: Wave 270 virtual interface bound sub-interface roots, constant param indices, and proto sub-interfaces (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``9d086920842fa5a2727de7166567f964b76dfde2`` (``VFE-M10-INTERVAL-265``) with ``VeloSim`` Wave 270 changes in ``native/compiler/cpp_codegen.cpp`` and ``tests/native/compiler_tests.cpp``: resolve bound virtual interface roots from ``cur_fn_->bindings`` directly into ``_vifs_<def>[idx]`` with ``finish_sub_ifcs(vr)`` in ``resolve_vif_root``, remove the ``Constant``-only guard in ``scope_elem_name`` so constant ``RefObj`` parameter indices fold through ``parse_const``, and register ``Modules`` sub-interface children under ``child_scopes_[pifc]`` during the ``AllInterfaces`` walk (for ``vfe.vif_proto.1`` prototypes emitted from the worklist in FE). Added ``wave270_regressions()`` (``W270-1`` through ``W270-3``) in ``tests/native/compiler_tests.cpp``. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

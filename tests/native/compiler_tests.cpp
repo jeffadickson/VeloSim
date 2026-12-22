@@ -9973,6 +9973,63 @@ static void wave269_regressions() {
     }
 }
 
+static void wave270_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W270-1: Uninstantiated interface prototype with nested sub-interface in Design.AllInterfaces.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* inner = db.create(UhdmObjectType::InterfaceInst);
+        inner->parent = des; inner->set_string("VpiName", "inner_if"); inner->set_string("VpiDefName", "work@inner_if");
+        auto* inner_d = db.create(UhdmObjectType::LogicVar);
+        inner_d->parent = inner; inner_d->set_string("VpiName", "data"); inner_d->set_int("VpiSize", 1);
+        inner->add_list_ref("Variables", inner_d);
+        auto* outer = db.create(UhdmObjectType::InterfaceInst);
+        outer->parent = des; outer->set_string("VpiName", "outer_if"); outer->set_string("VpiDefName", "work@outer_if");
+        auto* attr = db.create(UhdmObjectType::Attribute);
+        attr->parent = outer; attr->set_string("VpiName", "vfe.vif_proto.1"); attr->set_string("VpiValue", "1");
+        outer->add_list_ref("Attributes", attr);
+        auto* sub = db.create(UhdmObjectType::InterfaceInst);
+        sub->parent = outer; sub->set_string("VpiName", "a"); sub->set_string("VpiDefName", "work@inner_if");
+        outer->add_list_ref("Modules", sub);
+        des->add_list_ref("AllInterfaces", inner);
+        des->add_list_ref("AllInterfaces", outer);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, o);
+        CHECK(r.ok(), "W270-1: prototype interface with nested sub-interface emits cleanly");
+    }
+    // W270-2: Virtual interface sub-interface method and member access.
+    {
+        auto r = emit_text(
+            "interface inner_if; logic [7:0] cnt; function void bump(); cnt = cnt + 8'd1; endfunction endinterface\n"
+            "interface outer_if; inner_if a (); endinterface\n"
+            "class drv; virtual outer_if vif; function void go(); vif.a.bump(); endfunction endclass\n"
+            "module t;\n"
+            "  outer_if oif ();\n"
+            "  drv d;\n"
+            "  initial begin d = new; d.vif = oif; d.go(); end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "._s_a"),
+              "W270-2: chained virtual sub-interface method call emits _s_a");
+    }
+    // W270-3: Concrete interface instance array assigned to virtual interface array.
+    {
+        auto r = emit_text(
+            "interface A; logic x; endinterface\n"
+            "typedef virtual A a_t;\n"
+            "module t;\n"
+            "  A a[2] ();\n"
+            "  a_t g[2];\n"
+            "  initial begin g = a; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_vifs_A"),
+              "W270-3: concrete interface array assigns to virtual interface array");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10028,6 +10085,7 @@ int main() {
     wave267_regressions();
     wave268_regressions();
     wave269_regressions();
+    wave270_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

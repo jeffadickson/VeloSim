@@ -4528,15 +4528,31 @@ protected:
         };
         if (elems[0]->object_type() == OT::RefObj) {
             Ref r = resolve_ref(elems[0]);
-            if (r.sig && r.sig->vkind == 6 && !(cur_fn_ && cur_fn_->bindings.contains(r.sig))) {
-                vr.ok = true;
-                vr.def = r.sig->vif_def;
-                vr.handle_expr = rd_raw(r.sig);
-                vr.next_idx = 1;
-                vr.root_is_modport = r.sig->vif_is_modport;
-                vr.root_modport = r.sig->vif_modport;
-                finish_sub_ifcs(vr);
-                return vr;
+            if (r.sig && r.sig->vkind == 6) {
+                if (cur_fn_ && cur_fn_->bindings.contains(r.sig)) {
+                    Node* inst = cur_fn_->bindings.at(r.sig);
+                    const int idx = find_iface_inst_idx(inst, r.sig->vif_def);
+                    if (idx >= 0) {
+                        used_vif_defs_.insert(r.sig->vif_def);
+                        vr.ok = true;
+                        vr.def = r.sig->vif_def;
+                        vr.handle_expr = std::string(cur_cls_ ? "_g_top->" : "") + "_vifs_" + sanitize(r.sig->vif_def) + "[" + std::to_string(idx) + "]";
+                        vr.next_idx = 1;
+                        vr.root_is_modport = r.sig->vif_is_modport;
+                        vr.root_modport = r.sig->vif_modport;
+                        finish_sub_ifcs(vr);
+                        return vr;
+                    }
+                } else {
+                    vr.ok = true;
+                    vr.def = r.sig->vif_def;
+                    vr.handle_expr = rd_raw(r.sig);
+                    vr.next_idx = 1;
+                    vr.root_is_modport = r.sig->vif_is_modport;
+                    vr.root_modport = r.sig->vif_modport;
+                    finish_sub_ifcs(vr);
+                    return vr;
+                }
             }
         }
         if (elems[0]->object_type() == OT::BitSelect) {
@@ -5366,9 +5382,9 @@ protected:
             std::string bn = base ? base->name() : e->name();
             if (auto br = bn.find('['); br != std::string::npos) bn.resize(br);
             Node* ixn = ref1(e, "VpiIndex");
-            ConstVal ix = (ixn && ixn->object_type() == OT::Constant) ? parse_const(ixn) : ConstVal{};
-            if (bn.empty() || !ix.ok) return e->name();
-            return bn + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]";
+            ConstVal ix = ixn ? parse_const(ixn) : ConstVal{};
+            if (bn.empty() || !ix.ok || ix.fill) return e->name();
+            return bn + "[" + std::to_string(const_s64(ix)) + "]";
         }
         return e->name();
     }
@@ -27125,6 +27141,9 @@ EmitResult Gen::run() {
         for (Node* ev : lst(pifc, "Named_events")) register_var(ev, pifc, false, nullptr);
         for (Node* net : lst(pifc, "Nets")) register_var(net, pifc, false, nullptr);
         for (Node* fn : lst(pifc, "Task_funcs")) register_fn(fn, pifc, false);
+        for (Node* sub : lst(pifc, "Modules")) {
+            if (sub && !sub->name().empty()) child_scopes_[pifc][sub->name()] = sub;
+        }
         proto_ifaces_by_def_[dname].push_back(pifc);
     }
     std::unordered_set<Sig*> seen_top_ports;

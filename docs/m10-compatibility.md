@@ -525,3 +525,7 @@ Paired C# frontend `0758ff9004bff5ed20364e12f6095cd9a7742bd9` (`VFE-M10-INTERVAL
 
 
 
+
+## QUAL-429 | Wave 270 virtual interface bound sub-interfaces, param indices, and proto children (compile-verified, tests deferred)
+
+Paired C# frontend `9d086920842fa5a2727de7166567f964b76dfde2` (`VFE-M10-INTERVAL-265`, worklist-based `vfe.vif_proto.1` prototype emission with nested sub-interfaces and normalized `bind` target matching) with `VeloSim` Wave 270 changes in `native/compiler/cpp_codegen.cpp` and `tests/native/compiler_tests.cpp`: resolved bound vif roots in `resolve_vif_root` via `cur_fn_->bindings` into `_vifs_<def>[idx]` with `finish_sub_ifcs`, accepted constant `RefObj` indices in `scope_elem_name` via `parse_const`, and registered prototype `Modules` sub-interfaces in `child_scopes_` during `AllInterfaces`. Added `W270-1..3` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
