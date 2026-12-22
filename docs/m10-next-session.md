@@ -3059,3 +3059,7 @@ Wave 256 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: 
 
 Wave 257 is committed and pushed on `codex/m10-completion` (`velosim-frontend`: `93d3cc650b379091cc0c25bcc088cfc2464cb0b6`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452` zero warnings). Honest IEEE 1800-2023 divergence documented (`t_param_type5.v:37`: `"logic"` vs `"MEMBERDTYPE 'a'"`). Next: run deferred unit/fuzz/compiler/contract test suites and Inventory Y when directed by the user.
 
+
+## Wave 258 Local Commit (VSIM-M10-QUAL-417 / VFE-M10-INTERVAL-253) — Next Steps
+
+Wave 258 is locally committed on `codex/m10-completion` (push deferred until end of Wave 267; `velosim-frontend`: `8e24ac564231acaa967edd93b41d7ede09fde71b`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings). Next: Waves 259–267.

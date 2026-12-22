@@ -8625,6 +8625,269 @@ void wave257_regressions() {
     }
 }
 
+void wave258_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        o.assert_case = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_z_const = [](UhdmDatabase& db, UhdmNode* p, const char* vstr, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
+        c->set_string("VpiValue", vstr);
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W258-1: multi-level inout tri1/tri0 net_type propagates upward through alias_sig (t_tri_gen).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* z1 = db.create(UhdmObjectType::LogicNet);
+        z1->parent = top; z1->set_string("VpiName", "z1"); z1->set_int("VpiSize", 1); z1->set_int("VpiNetType", UhdmVpi::VpiTri);
+        auto* z0 = db.create(UhdmObjectType::LogicNet);
+        z0->parent = top; z0->set_string("VpiName", "z0"); z0->set_int("VpiSize", 1); z0->set_int("VpiNetType", UhdmVpi::VpiTri);
+        top->add_list_ref("Nets", z1); top->add_list_ref("Nets", z0);
+        auto mk_chain = [&](const char* mid_nm, const char* leaf_nm, UhdmNode* top_net, int leaf_nt) {
+            auto* mid = db.create(UhdmObjectType::ModuleInst);
+            mid->parent = top; mid->set_string("VpiName", mid_nm); mid->set_string("VpiDefName", mid_nm);
+            auto* mn = db.create(UhdmObjectType::LogicNet);
+            mn->parent = mid; mn->set_string("VpiName", "z"); mn->set_int("VpiSize", 1); mn->set_int("VpiNetType", UhdmVpi::VpiWire);
+            mid->add_list_ref("Nets", mn);
+            auto* mp = db.create(UhdmObjectType::Port);
+            mp->parent = mid; mp->set_string("VpiName", "z"); mp->set_int("VpiDirection", UhdmVpi::VpiInout);
+            mp->set_ref("Low_conn", make_ref(db, mp, "z", mn));
+            mp->set_ref("High_conn", make_ref(db, mp, top_net->name().c_str(), top_net));
+            mid->add_list_ref("Ports", mp);
+            auto* leaf = db.create(UhdmObjectType::ModuleInst);
+            leaf->parent = mid; leaf->set_string("VpiName", leaf_nm); leaf->set_string("VpiDefName", leaf_nm);
+            auto* ln = db.create(UhdmObjectType::LogicNet);
+            ln->parent = leaf; ln->set_string("VpiName", "z"); ln->set_int("VpiSize", 1); ln->set_int("VpiNetType", leaf_nt);
+            leaf->add_list_ref("Nets", ln);
+            auto* lp = db.create(UhdmObjectType::Port);
+            lp->parent = leaf; lp->set_string("VpiName", "z"); lp->set_int("VpiDirection", UhdmVpi::VpiInout);
+            lp->set_ref("Low_conn", make_ref(db, lp, "z", ln));
+            lp->set_ref("High_conn", make_ref(db, lp, "z", mn));
+            leaf->add_list_ref("Ports", lp);
+            mid->add_list_ref("Modules", leaf);
+            top->add_list_ref("Modules", mid);
+        };
+        mk_chain("updown1", "t_up", z1, UhdmVpi::VpiTri1);
+        mk_chain("updown0", "t_down", z0, UhdmVpi::VpiTri0);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_z1 = static_cast<uint8_t>(1ULL)") &&
+              contains(r.header_source, "_z0 = static_cast<uint8_t>(0ULL)"),
+              "W258-1: multi-level inout tri1/tri0 propagates to top net init_static");
+    }
+    // W258-2: concat inout port forwards tristate driver bit-slices into pulldown-backed parent bits (t_tri_various Test6).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* oe = db.create(UhdmObjectType::LogicVar);
+        oe->parent = top; oe->set_string("VpiName", "oe"); oe->set_int("VpiSize", 1);
+        auto* z10 = db.create(UhdmObjectType::LogicNet);
+        z10->parent = top; z10->set_string("VpiName", "z10"); z10->set_int("VpiSize", 2); z10->set_int("VpiNetType", UhdmVpi::VpiWire);
+        top->add_list_ref("Variables", oe); top->add_list_ref("Nets", z10);
+        for (int b = 0; b < 2; ++b) {
+            auto* pd = db.create(UhdmObjectType::Gate);
+            pd->parent = top; pd->set_string("VpiDefName", "pulldown");
+            auto* pt = db.create(UhdmObjectType::PrimTerm); pt->parent = pd; pt->set_int("VpiTermIndex", 0);
+            auto* bs = db.create(UhdmObjectType::BitSelect); bs->parent = pt; bs->set_string("VpiName", "z10");
+            bs->set_ref("Actual_group", z10); bs->set_ref("VpiIndex", make_const(db, bs, b, 32));
+            pt->set_ref("Expr", bs);
+            pd->add_list_ref("Prim_terms", pt);
+            top->add_list_ref("Primitive", pd);
+        }
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top; sub->set_string("VpiName", "a"); sub->set_string("VpiDefName", "Test6a");
+        auto* soe = db.create(UhdmObjectType::LogicNet);
+        soe->parent = sub; soe->set_string("VpiName", "OE"); soe->set_int("VpiSize", 1);
+        auto* sz = db.create(UhdmObjectType::LogicNet);
+        sz->parent = sub; sz->set_string("VpiName", "Z"); sz->set_int("VpiSize", 2); sz->set_int("VpiNetType", UhdmVpi::VpiWire);
+        sub->add_list_ref("Nets", soe); sub->add_list_ref("Nets", sz);
+        auto* poe = db.create(UhdmObjectType::Port);
+        poe->parent = sub; poe->set_string("VpiName", "OE"); poe->set_int("VpiDirection", UhdmVpi::VpiInput);
+        poe->set_ref("Low_conn", make_ref(db, poe, "OE", soe)); poe->set_ref("High_conn", make_ref(db, poe, "oe", oe));
+        auto* pz = db.create(UhdmObjectType::Port);
+        pz->parent = sub; pz->set_string("VpiName", "Z"); pz->set_int("VpiDirection", UhdmVpi::VpiInout);
+        pz->set_ref("Low_conn", make_ref(db, pz, "Z", sz));
+        auto* cat = db.create(UhdmObjectType::Operation); cat->parent = pz; cat->set_int("VpiOpType", UhdmVpi::VpiConcatOp);
+        for (int b = 0; b < 2; ++b) {
+            auto* bs = db.create(UhdmObjectType::BitSelect); bs->parent = cat; bs->set_string("VpiName", "z10");
+            bs->set_ref("Actual_group", z10); bs->set_ref("VpiIndex", make_const(db, bs, b, 32));
+            cat->add_list_ref("Operands", bs);
+        }
+        pz->set_ref("High_conn", cat);
+        sub->add_list_ref("Ports", poe); sub->add_list_ref("Ports", pz);
+        auto* ca = db.create(UhdmObjectType::ContAssign); ca->parent = sub;
+        ca->set_ref("Lhs", make_ref(db, ca, "Z", sz));
+        auto* cond = db.create(UhdmObjectType::Operation); cond->parent = ca; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
+        cond->add_list_ref("Operands", make_ref(db, cond, "OE", soe));
+        cond->add_list_ref("Operands", make_const(db, cond, 1, 2));
+        cond->add_list_ref("Operands", make_z_const(db, cond, "BIN:zz", 2));
+        ca->set_ref("Rhs", cond);
+        sub->add_list_ref("Cont_assign", ca);
+        top->add_list_ref("Modules", sub);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64"),
+              "W258-2: concat inout forwards child tristate driver bits into pulldown strength resolution");
+    }
+    // W258-3: inout pullup net driven by child tristate assign resolves via sv_tri_resolve_u64 (t_tri_inout2).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* a = db.create(UhdmObjectType::LogicNet);
+        a->parent = top; a->set_string("VpiName", "a"); a->set_int("VpiSize", 1); a->set_int("VpiNetType", UhdmVpi::VpiWire);
+        auto* en = db.create(UhdmObjectType::LogicVar);
+        en->parent = top; en->set_string("VpiName", "en"); en->set_int("VpiSize", 1);
+        auto* y = db.create(UhdmObjectType::LogicNet);
+        y->parent = top; y->set_string("VpiName", "y"); y->set_int("VpiSize", 1);
+        top->add_list_ref("Nets", a); top->add_list_ref("Variables", en); top->add_list_ref("Nets", y);
+        auto* pu = db.create(UhdmObjectType::Gate);
+        pu->parent = top; pu->set_string("VpiDefName", "pullup");
+        auto* pt = db.create(UhdmObjectType::PrimTerm); pt->parent = pu; pt->set_int("VpiTermIndex", 0);
+        pt->set_ref("Expr", make_ref(db, pt, "a", a));
+        pu->add_list_ref("Prim_terms", pt);
+        top->add_list_ref("Primitive", pu);
+        auto* ca = db.create(UhdmObjectType::ContAssign); ca->parent = top;
+        ca->set_ref("Lhs", make_ref(db, ca, "y", y));
+        ca->set_ref("Rhs", make_ref(db, ca, "a", a));
+        top->add_list_ref("Cont_assign", ca);
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top; sub->set_string("VpiName", "childa"); sub->set_string("VpiDefName", "ChildA");
+        auto* sa = db.create(UhdmObjectType::LogicNet);
+        sa->parent = sub; sa->set_string("VpiName", "A"); sa->set_int("VpiSize", 1); sa->set_int("VpiNetType", UhdmVpi::VpiWire);
+        auto* sen = db.create(UhdmObjectType::LogicNet);
+        sen->parent = sub; sen->set_string("VpiName", "en"); sen->set_int("VpiSize", 1);
+        sub->add_list_ref("Nets", sa); sub->add_list_ref("Nets", sen);
+        auto* pa = db.create(UhdmObjectType::Port);
+        pa->parent = sub; pa->set_string("VpiName", "A"); pa->set_int("VpiDirection", UhdmVpi::VpiInout);
+        pa->set_ref("Low_conn", make_ref(db, pa, "A", sa)); pa->set_ref("High_conn", make_ref(db, pa, "a", a));
+        auto* pen = db.create(UhdmObjectType::Port);
+        pen->parent = sub; pen->set_string("VpiName", "en"); pen->set_int("VpiDirection", UhdmVpi::VpiInput);
+        pen->set_ref("Low_conn", make_ref(db, pen, "en", sen)); pen->set_ref("High_conn", make_ref(db, pen, "en", en));
+        sub->add_list_ref("Ports", pa); sub->add_list_ref("Ports", pen);
+        auto* d = db.create(UhdmObjectType::ContAssign); d->parent = sub;
+        d->set_ref("Lhs", make_ref(db, d, "A", sa));
+        auto* cond = db.create(UhdmObjectType::Operation); cond->parent = d; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
+        cond->add_list_ref("Operands", make_ref(db, cond, "en", sen));
+        cond->add_list_ref("Operands", make_const(db, cond, 0, 1));
+        cond->add_list_ref("Operands", make_z_const(db, cond, "BIN:z", 1));
+        d->set_ref("Rhs", cond);
+        sub->add_list_ref("Cont_assign", d);
+        top->add_list_ref("Modules", sub);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(1u, true"),
+              "W258-3: pullup inout net aliases child tristate assign into sv_tri_resolve_u64");
+    }
+    // W258-4: interface plain wire driven internally by tristate and externally via HierPath merges both drivers.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* va = db.create(UhdmObjectType::LogicVar);
+        va->parent = top; va->set_string("VpiName", "va"); va->set_int("VpiSize", 2);
+        top->add_list_ref("Variables", va);
+        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
+        ifc->parent = top; ifc->set_string("VpiName", "u_a"); ifc->set_string("VpiDefName", "ifc");
+        auto* w = db.create(UhdmObjectType::LogicNet);
+        w->parent = ifc; w->set_string("VpiName", "w"); w->set_int("VpiSize", 2); w->set_int("VpiNetType", UhdmVpi::VpiWire);
+        auto* en = db.create(UhdmObjectType::LogicVar);
+        en->parent = ifc; en->set_string("VpiName", "en"); en->set_int("VpiSize", 1);
+        ifc->add_list_ref("Nets", w); ifc->add_list_ref("Variables", en);
+        auto* ca_in = db.create(UhdmObjectType::ContAssign); ca_in->parent = ifc;
+        ca_in->set_ref("Lhs", make_ref(db, ca_in, "w", w));
+        auto* cond = db.create(UhdmObjectType::Operation); cond->parent = ca_in; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
+        cond->add_list_ref("Operands", make_ref(db, cond, "en", en));
+        cond->add_list_ref("Operands", make_const(db, cond, 3, 2));
+        cond->add_list_ref("Operands", make_z_const(db, cond, "BIN:zz", 2));
+        ca_in->set_ref("Rhs", cond);
+        ifc->add_list_ref("Cont_assign", ca_in);
+        top->add_list_ref("Interface", ifc);
+        auto* ca_ext = db.create(UhdmObjectType::ContAssign); ca_ext->parent = top;
+        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = ca_ext; hp->set_string("VpiName", "u_a.w");
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "u_a", ifc));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "w", w));
+        ca_ext->set_ref("Lhs", hp);
+        ca_ext->set_ref("Rhs", make_ref(db, ca_ext, "va", va));
+        top->add_list_ref("Cont_assign", ca_ext);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(2u, false"),
+              "W258-4: interface plain wire merges internal tristate and external HierPath driver");
+    }
+    // W258-5: full-width PartSelect inout aliases parent net and undriven output net preserves pullup polarity.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* z10 = db.create(UhdmObjectType::LogicNet);
+        z10->parent = top; z10->set_string("VpiName", "z10"); z10->set_int("VpiSize", 4); z10->set_int("VpiNetType", UhdmVpi::VpiWire);
+        auto* z4 = db.create(UhdmObjectType::LogicNet);
+        z4->parent = top; z4->set_string("VpiName", "z4"); z4->set_int("VpiSize", 1); z4->set_int("VpiNetType", UhdmVpi::VpiWire);
+        top->add_list_ref("Nets", z10); top->add_list_ref("Nets", z4);
+        auto* pu = db.create(UhdmObjectType::Gate);
+        pu->parent = top; pu->set_string("VpiDefName", "pullup");
+        auto* pt = db.create(UhdmObjectType::PrimTerm); pt->parent = pu; pt->set_int("VpiTermIndex", 0);
+        pt->set_ref("Expr", make_ref(db, pt, "z4", z4));
+        pu->add_list_ref("Prim_terms", pt);
+        top->add_list_ref("Primitive", pu);
+        auto* t6 = db.create(UhdmObjectType::ModuleInst);
+        t6->parent = top; t6->set_string("VpiName", "test6"); t6->set_string("VpiDefName", "Test6");
+        auto* sz10 = db.create(UhdmObjectType::LogicNet);
+        sz10->parent = t6; sz10->set_string("VpiName", "Z10"); sz10->set_int("VpiSize", 4); sz10->set_int("VpiNetType", UhdmVpi::VpiWire);
+        t6->add_list_ref("Nets", sz10);
+        auto* pz10 = db.create(UhdmObjectType::Port);
+        pz10->parent = t6; pz10->set_string("VpiName", "Z10"); pz10->set_int("VpiDirection", UhdmVpi::VpiInout);
+        pz10->set_ref("Low_conn", make_ref(db, pz10, "Z10", sz10));
+        auto* ps = db.create(UhdmObjectType::PartSelect);
+        ps->parent = pz10; ps->set_string("VpiName", "z10");
+        ps->set_ref("VpiParent", make_ref(db, ps, "z10", z10));
+        ps->set_ref("Left_range", make_const(db, ps, 3, 32));
+        ps->set_ref("Right_range", make_const(db, ps, 0, 32));
+        pz10->set_ref("High_conn", ps);
+        t6->add_list_ref("Ports", pz10);
+        top->add_list_ref("Modules", t6);
+        auto* t4 = db.create(UhdmObjectType::ModuleInst);
+        t4->parent = top; t4->set_string("VpiName", "test4"); t4->set_string("VpiDefName", "Test4");
+        auto* sz4 = db.create(UhdmObjectType::LogicNet);
+        sz4->parent = t4; sz4->set_string("VpiName", "Z4"); sz4->set_int("VpiSize", 1); sz4->set_int("VpiNetType", UhdmVpi::VpiWire);
+        t4->add_list_ref("Nets", sz4);
+        auto* pz4 = db.create(UhdmObjectType::Port);
+        pz4->parent = t4; pz4->set_string("VpiName", "Z4"); pz4->set_int("VpiDirection", UhdmVpi::VpiOutput);
+        pz4->set_ref("Low_conn", make_ref(db, pz4, "Z4", sz4));
+        pz4->set_ref("High_conn", make_ref(db, pz4, "z4", z4));
+        t4->add_list_ref("Ports", pz4);
+        top->add_list_ref("Modules", t4);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && !contains(r.header_source, "_Z10 =") &&
+              contains(r.header_source, "_z4 = static_cast<uint8_t>(1ULL)"),
+              "W258-5: full-width PartSelect inout aliases and undriven output preserves pullup polarity");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -8668,6 +8931,7 @@ int main() {
     wave255_regressions();
     wave256_regressions();
     wave257_regressions();
+    wave258_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

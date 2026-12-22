@@ -278,6 +278,7 @@ struct Item {
     bool is_static = false;
     bool is_event_init = false;
     bool from_always = false;
+    bool is_inout_bind = false;
     int part = 0; // partition index, -1 = epilogue
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
@@ -294,12 +295,18 @@ struct Item {
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
+    int64_t rhs_bit = -1;
+    uint32_t rhs_w = 0;
+    uint32_t rhs_src_w = 0;
     struct StrengthItem {
         Node* rhs = nullptr;
         Node* prim = nullptr;
         Node* scope = nullptr;
         uint8_t s0 = 0;
         uint8_t s1 = 0;
+        int64_t rhs_bit = -1;
+        uint32_t rhs_w = 0;
+        uint32_t rhs_src_w = 0;
     };
     std::vector<StrengthItem> strength_drivers;
     bool is_seq_udp = false;
@@ -725,6 +732,7 @@ protected:
     std::unordered_map<const Node*, int> force_stmt_ids_;
     bool any_mixed_force_ = false;
     std::unordered_set<int> driven_cont_sigs_;
+    std::unordered_set<int> driven_any_sigs_;
     std::unordered_set<int> pure_z_sigs_;
     std::unordered_set<int> tri_driven_sigs_;
 
@@ -3174,6 +3182,22 @@ protected:
                 if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w &&
                     (allow_var || sl.sig->is_net) && !sl.sig->local && sl.sig->vkind == 0)
                     sg = sl.sig;
+            } else if (e->object_type() == OT::PartSelect) {
+                Ref b = base_of(e);
+                Node* le = ref1(e, "Left_range");
+                Node* re = ref1(e, "Right_range");
+                if (b.sig && !b.sig->local && b.sig->vkind == 0 && (allow_var || b.sig->is_net) && le && re) {
+                    ConstVal lv = parse_const(le), rv = parse_const(re);
+                    if (lv.ok && rv.ok && !lv.fill && !rv.fill && lv.w <= 64 && rv.w <= 64) {
+                        const int64_t l = const_s64(lv), r = const_s64(rv);
+                        const int64_t lo_i = std::min(l, r), hi_i = std::max(l, r);
+                        const int64_t sig_lo = b.sig->has_range ? b.sig->left_range : 0;
+                        const int64_t sig_hi = b.sig->has_range ? b.sig->right_range : static_cast<int64_t>(b.sig->w) - 1;
+                        if (lo_i == std::min(sig_lo, sig_hi) && hi_i == std::max(sig_lo, sig_hi) &&
+                            static_cast<uint64_t>(hi_i - lo_i + 1) == b.sig->w)
+                            sg = b.sig;
+                    }
+                }
             }
             while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
             cur_scope_ = saved;
@@ -3218,6 +3242,7 @@ protected:
                 it->rhs = high;
                 it->lscope = child;
                 it->rscope = parent;
+                it->is_inout_bind = true;
             } else {
                 err("unsupported port direction on '" + port->name() + "' (ref)");
                 continue;
@@ -19255,14 +19280,16 @@ protected:
                     if (!lv.concat && lv.sig && lv.w <= 64 && lv.sig->vkind == 0) {
                         const uint64_t full_mask = maskv(lv.w);
                         const std::string fullm = lit(full_mask);
-                        std::function<std::pair<std::string, std::string>(Node*)> str_pair =
-                            [&](Node* e) -> std::pair<std::string, std::string> {
-                                if (!e || is_all_z_const(e, lv.w)) return {"0ULL", "0ULL"};
+                        std::function<std::pair<std::string, std::string>(Node*, uint32_t)> str_pair =
+                            [&](Node* e, uint32_t eval_w) -> std::pair<std::string, std::string> {
+                                const uint64_t eval_mask = maskv(eval_w);
+                                const std::string eval_m = lit(eval_mask);
+                                if (!e || is_all_z_const(e, eval_w)) return {"0ULL", "0ULL"};
                                 if (e->object_type() == OT::Constant) {
                                     ConstVal cv = parse_const(e);
                                     if (cv.ok) {
-                                        const uint64_t vm = const_valid_mask(e, lv.w);
-                                        return {lit(cv.v() & vm & full_mask), lit(vm & full_mask)};
+                                        const uint64_t vm = const_valid_mask(e, eval_w);
+                                        return {lit(cv.v() & vm & eval_mask), lit(vm & eval_mask)};
                                     }
                                 }
                                 if (e->object_type() == OT::RefObj) {
@@ -19272,22 +19299,22 @@ protected:
                                 if (e->object_type() == OT::Operation && e->get_field_int("VpiOpType") == V::VpiConditionOp) {
                                     auto ops = lst(e, "Operands");
                                     if (ops.size() == 3) {
-                                        const bool z1 = is_all_z_const(ops[1], lv.w);
-                                        const bool z2 = is_all_z_const(ops[2], lv.w);
+                                        const bool z1 = is_all_z_const(ops[1], eval_w);
+                                        const bool z2 = is_all_z_const(ops[2], eval_w);
                                         if (z1 && z2) return {"0ULL", "0ULL"};
                                         SW sc = self(ops[0]);
                                         const std::string ce = nz(gen(ops[0], std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1));
-                                        if (z1) { auto [v2, e2] = str_pair(ops[2]); return {v2, "(" + ce + " ? 0ULL : (" + e2 + "))"}; }
-                                        if (z2) { auto [v1, e1] = str_pair(ops[1]); return {v1, "(" + ce + " ? (" + e1 + ") : 0ULL)"}; }
-                                        auto [v1, e1] = str_pair(ops[1]);
-                                        auto [v2, e2] = str_pair(ops[2]);
+                                        if (z1) { auto [v2, e2] = str_pair(ops[2], eval_w); return {v2, "(" + ce + " ? 0ULL : (" + e2 + "))"}; }
+                                        if (z2) { auto [v1, e1] = str_pair(ops[1], eval_w); return {v1, "(" + ce + " ? (" + e1 + ") : 0ULL)"}; }
+                                        auto [v1, e1] = str_pair(ops[1], eval_w);
+                                        auto [v2, e2] = str_pair(ops[2], eval_w);
                                         return {"(" + ce + " ? (" + v1 + ") : (" + v2 + "))",
                                                 "(" + ce + " ? (" + e1 + ") : (" + e2 + "))"};
                                     }
                                 }
                                 SW rs = self(e);
-                                const uint32_t W = std::max(lv.w, rs.w);
-                                return {"static_cast<uint64_t>(" + fit(gen(e, W, rs.s), W, false, lv.w) + ")", fullm};
+                                const uint32_t W = std::max(eval_w, rs.w);
+                                return {"static_cast<uint64_t>(" + fit(gen(e, W, rs.s), W, false, eval_w) + ")", eval_m};
                             };
                         auto eval_gate_bit = [&](Node* gp) -> std::string {
                             std::string gk = tail_name(gp->def_name());
@@ -19325,8 +19352,17 @@ protected:
                             const auto& sd = it.strength_drivers[di];
                             cur_scope_ = sd.scope ? sd.scope : it.rscope;
                             std::pair<std::string, std::string> ve;
-                            if (sd.prim) ve = {eval_gate_bit(sd.prim), fullm};
-                            else ve = str_pair(sd.rhs);
+                            if (sd.prim) {
+                                ve = {eval_gate_bit(sd.prim), fullm};
+                            } else {
+                                const uint32_t ew = (sd.rhs_bit >= 0 && sd.rhs_src_w > 0) ? sd.rhs_src_w : lv.w;
+                                ve = str_pair(sd.rhs, ew);
+                                if (sd.rhs_bit >= 0) {
+                                    const std::string sh = std::to_string(sd.rhs_bit) + "u";
+                                    ve.first = "(((" + ve.first + ") >> " + sh + ") & " + fullm + ")";
+                                    ve.second = "(((" + ve.second + ") >> " + sh + ") & " + fullm + ")";
+                                }
+                            }
                             if (di) list += ", ";
                             list += "vsim_rt::StrengthDriver{" + ve.first + ", " + ve.second + ", " +
                                     std::to_string(sd.s0) + "u, " + std::to_string(sd.s1) + "u}";
@@ -19484,7 +19520,9 @@ protected:
                         cur_scope_ = it.rscope;
                         bool rhs_z = is_all_z_const(it.rhs, ls->w);
                         if (!rhs_z && it.rhs && it.rhs->object_type() == OT::RefObj) {
-                            if (Sig* rs = resolve_ref(it.rhs).sig; rs && pure_z_sigs_.contains(rs->id))
+                            if (Sig* rs = resolve_ref(it.rhs).sig;
+                                rs && (pure_z_sigs_.contains(rs->id) ||
+                                       (rs->is_net && !driven_any_sigs_.contains(rs->id))))
                                 rhs_z = true;
                         }
                         cur_scope_ = it.lscope;
@@ -26345,15 +26383,117 @@ EmitResult Gen::run() {
             return osig && osig->is_net && !osig->local && osig->w <= 64 && osig->vkind == 0;
         };
 
-        // Pre-scan for explicit drive strengths or pullup/pulldown competing on bit-selects/multi-driver nets.
+        // Sub-pass 0: in two-state mode, forward child inout ContAssign drivers through concat port connections
+        // to the corresponding parent net bit-slices so pullup/pulldown and multi-driver resolution see them.
+        auto resolve_whole_lhs_sig = [&](Node* e, Node* sc) -> Sig* {
+            if (!e) return nullptr;
+            cur_scope_ = sc;
+            if (e->object_type() == OT::RefObj) return resolve_ref(e).sig;
+            if (e->object_type() == OT::HierPath) {
+                const size_t nerr = res_.errors.size();
+                Slice sl = resolve_hier(e, /*quiet=*/true);
+                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w) return sl.sig;
+            }
+            return nullptr;
+        };
+        if (!opts_.four_state) {
+            std::unordered_map<Sig*, std::vector<Item*>> cont_by_sig;
+            for (auto& it : items_) {
+                if (it->k == IK::Cont && !it->prim && (!it->continuous || !ref1(it->continuous, "Delay"))) {
+                    if (Sig* ls = resolve_whole_lhs_sig(it->lhs, it->lscope);
+                        ls && ls->is_net && !ls->local && ls->w <= 64 && ls->vkind == 0)
+                        cont_by_sig[ls].push_back(it.get());
+                }
+            }
+            std::unordered_set<Item*> drop_cont;
+            std::vector<std::unique_ptr<Item>> synth;
+            for (auto& it : items_) {
+                if (it->k != IK::Bind || !it->is_inout_bind || !it->lhs || !it->rhs) continue;
+                if (it->lhs->object_type() != OT::RefObj ||
+                    it->rhs->object_type() != OT::Operation ||
+                    it->rhs->get_field_int("VpiOpType") != V::VpiConcatOp)
+                    continue;
+                cur_scope_ = it->lscope;
+                Sig* csig = resolve_ref(it->lhs).sig;
+                if (!csig || !csig->is_net || csig->local || csig->vkind != 0 || csig->w > 64) continue;
+                auto dit = cont_by_sig.find(csig);
+                if (dit == cont_by_sig.end() || dit->second.empty()) continue;
+                auto ops = lst(it->rhs, "Operands");
+                if (ops.empty()) continue;
+                struct SliceOp { Node* op; uint32_t lo; uint32_t w; };
+                std::vector<SliceOp> slices;
+                slices.reserve(ops.size());
+                uint32_t bit_off = 0;
+                bool ok_cat = true;
+                cur_scope_ = it->rscope;
+                for (size_t i = ops.size(); i-- > 0;) {
+                    Node* op = ops[i];
+                    if (!op || (op->object_type() != OT::RefObj && op->object_type() != OT::BitSelect && op->object_type() != OT::HierPath)) {
+                        ok_cat = false; break;
+                    }
+                    uint32_t ow = self(op).w;
+                    if (ow == 0 || bit_off + ow > csig->w) { ok_cat = false; break; }
+                    slices.push_back({op, bit_off, ow});
+                    bit_off += ow;
+                }
+                if (!ok_cat || bit_off != csig->w) continue;
+                for (Item* drv : dit->second) {
+                    for (const auto& sl : slices) {
+                        auto ni = std::make_unique<Item>();
+                        ni->k = IK::Cont;
+                        ni->continuous = drv->continuous;
+                        ni->lhs = sl.op;
+                        ni->lscope = it->rscope;
+                        ni->rhs = drv->rhs;
+                        ni->rscope = drv->rscope;
+                        ni->rhs_bit = static_cast<int64_t>(sl.lo);
+                        ni->rhs_w = sl.w;
+                        ni->rhs_src_w = csig->w;
+                        synth.push_back(std::move(ni));
+                    }
+                    drop_cont.insert(drv);
+                }
+            }
+            if (!drop_cont.empty() || !synth.empty()) {
+                std::vector<std::unique_ptr<Item>> rebuilt;
+                rebuilt.reserve(items_.size() + synth.size());
+                for (auto& it : items_)
+                    if (!drop_cont.contains(it.get())) rebuilt.push_back(std::move(it));
+                for (auto& ni : synth) rebuilt.push_back(std::move(ni));
+                items_ = std::move(rebuilt);
+            }
+        }
+
+        // Pre-scan for explicit drive strengths, concat-inout bit slices, or pullup/pulldown competing on nets.
         std::map<std::pair<Sig*, int64_t>, int> drv_count;
         std::map<std::pair<Sig*, int64_t>, bool> drv_has_pull;
         std::set<std::pair<Sig*, int64_t>> strength_targets;
+        std::unordered_set<const Node*> proc_scopes;
         for (const auto& it : items_) {
+            if (it->k == IK::Comb || it->k == IK::Seq || it->k == IK::Initial || it->k == IK::Periodic) {
+                if (it->lscope) proc_scopes.insert(it->lscope);
+            } else if (it->k == IK::Bind && it->lhs) {
+                if (Sig* ls = resolve_whole_lhs_sig(it->lhs, it->lscope)) driven_any_sigs_.insert(ls->id);
+            } else if (it->k == IK::Cont) {
+                if (!it->prim && it->lhs) {
+                    if (Sig* ls = resolve_whole_lhs_sig(it->lhs, it->lscope)) driven_any_sigs_.insert(ls->id);
+                } else if (it->prim) {
+                    const std::string gk = it->prim->object_type() == OT::Gate ? gate_kind(it->prim) : std::string();
+                    if (gk != "pullup" && gk != "pulldown") {
+                        const auto terms = ordered_prim_terms(it->prim);
+                        if (!terms.empty()) {
+                            Node* out_e = ref1(terms[0], "Expr");
+                            if (Sig* os = resolve_whole_lhs_sig(out_e, it->lscope)) driven_any_sigs_.insert(os->id);
+                        }
+                    }
+                }
+            }
             Sig* osig = nullptr; int64_t obit = -1;
             if (!resolve_drv_target(*it, osig, obit)) continue;
             const auto key = std::make_pair(osig, obit);
             ++drv_count[key];
+            if (it->rhs_bit >= 0) strength_targets.insert(key);
             if (it->prim) {
                 const std::string gk = gate_kind(it->prim);
                 if (gk == "pullup" || gk == "pulldown") drv_has_pull[key] = true;
@@ -26362,6 +26502,10 @@ EmitResult Gen::run() {
             } else if (has_explicit_strength(it->continuous)) {
                 strength_targets.insert(key);
             }
+        }
+        for (const auto& sp : sigs_) {
+            if (sp->is_net && sp->node && sp->node->parent && proc_scopes.contains(sp->node->parent))
+                driven_any_sigs_.insert(sp->id);
         }
         for (const auto& [key, has_p] : drv_has_pull) {
             if (has_p && drv_count[key] > 1) strength_targets.insert(key);
@@ -26395,18 +26539,6 @@ EmitResult Gen::run() {
         items_ = std::move(after_pull);
 
         // Sub-pass B: identify pure-'z and tristate-driven scalar nets across ContAssign drivers.
-        auto resolve_whole_lhs_sig = [&](Node* e, Node* sc) -> Sig* {
-            if (!e) return nullptr;
-            cur_scope_ = sc;
-            if (e->object_type() == OT::RefObj) return resolve_ref(e).sig;
-            if (e->object_type() == OT::HierPath) {
-                const size_t nerr = res_.errors.size();
-                Slice sl = resolve_hier(e, /*quiet=*/true);
-                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                if (sl.ok && sl.sig && sl.lo == 0 && sl.w == sl.sig->w) return sl.sig;
-            }
-            return nullptr;
-        };
         struct ContInfo { int count = 0; bool any_tri = false; bool all_z = true; };
         std::unordered_map<Sig*, ContInfo> cinfo;
         for (auto& it : items_) {
@@ -26451,10 +26583,11 @@ EmitResult Gen::run() {
             Sig* st_sig = nullptr; int64_t st_bit = -1;
             if (resolve_drv_target(*it, st_sig, st_bit) &&
                 strength_targets.contains({st_sig, st_bit}) &&
-                drv_count[{st_sig, st_bit}] > 1) {
+                (drv_count[{st_sig, st_bit}] > 1 || it->rhs_bit >= 0)) {
                 if (!it->prim) driven_cont_sigs_.insert(st_sig->id);
                 auto [s0, s1] = get_str_pair(*it);
-                Item::StrengthItem si{it->prim ? nullptr : it->rhs, it->prim, it->rscope, s0, s1};
+                Item::StrengthItem si{it->prim ? nullptr : it->rhs, it->prim, it->rscope, s0, s1,
+                                      it->rhs_bit, it->rhs_w, it->rhs_src_w};
                 const auto key = std::make_pair(st_sig, st_bit);
                 auto mit = merged_str.find(key);
                 if (mit != merged_str.end()) {

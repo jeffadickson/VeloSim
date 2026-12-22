@@ -1999,10 +1999,10 @@ inline uint64_t sv_strength_resolve_u64(std::initializer_list<StrengthDriver> dr
         }
         if (best_r < 0) {
             if (pull_high) out |= bm;
-        } else if (has1 && !has0) {
+        } else if (has1) {
             out |= bm;
         }
-        // Equal-strength 0/1 conflict resolves to 0 in two-state mode.
+        // Equal-strength 0/1 conflict matches sv_tri_resolve_u64 two-state OR resolution (Verilator V3Tristate).
     }
     return out & mask;
 }
