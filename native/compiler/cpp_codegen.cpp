@@ -541,7 +541,19 @@ protected:
         std::vector<MixedRecMember> members;
     };
     std::unordered_map<Node*, MixedRecDef> mixed_rec_defs_;
+    std::unordered_map<std::string, std::string> mixed_rec_by_sig_;
     std::vector<Node*> mixed_rec_order_;
+
+    bool same_mixed_record(Node* a, Node* b) const {
+        a = unwrap_ts(a);
+        b = unwrap_ts(b);
+        if (!a || !b) return false;
+        if (a == b) return true;
+        auto ia = mixed_rec_defs_.find(a);
+        auto ib = mixed_rec_defs_.find(b);
+        return ia != mixed_rec_defs_.end() && ib != mixed_rec_defs_.end() &&
+               ia->second.cpp_name == ib->second.cpp_name;
+    }
 
     bool read_node_timescale(const Node* scope, int& unit, int& prec) const {
         if (!scope) return false;
@@ -688,7 +700,25 @@ protected:
             }
             def.members.push_back(std::move(mf));
         }
+        std::string sig;
+        for (const auto& mf : def.members) {
+            sig += mf.sv_name + ":" + mf.cpp_field + ":" + std::to_string(mf.seq_akind) + ":" +
+                   std::to_string(mf.is_str ? 1 : 0) + ":" + std::to_string(mf.is_real ? 1 : 0) + ":" +
+                   std::to_string(mf.is_shortreal ? 1 : 0) + ":" + std::to_string(mf.is_unsupported_arr ? 1 : 0) + ":" +
+                   std::to_string(mf.w) + ":" + std::to_string(mf.sgn ? 1 : 0) + ":" +
+                   (mf.cls ? mf.cls->cpp : "") + ":" +
+                   (mf.nested_rec && mixed_rec_defs_.contains(mf.nested_rec) ? mixed_rec_defs_.at(mf.nested_rec).cpp_name : "") + ":";
+            for (const auto& [dl, dr] : mf.arr_dims)
+                sig += std::to_string(dl) + "," + std::to_string(dr) + ";";
+            sig += "|";
+        }
+        if (auto sit = mixed_rec_by_sig_.find(sig); sit != mixed_rec_by_sig_.end()) {
+            def.cpp_name = sit->second;
+            mixed_rec_defs_[ts] = std::move(def);
+            return mixed_rec_defs_.at(ts).cpp_name;
+        }
         def.cpp_name = "_VRec_" + std::to_string(mixed_rec_order_.size());
+        mixed_rec_by_sig_[sig] = def.cpp_name;
         mixed_rec_defs_[ts] = std::move(def);
         mixed_rec_order_.push_back(ts);
         return mixed_rec_defs_.at(ts).cpp_name;
@@ -3260,10 +3290,7 @@ protected:
             from->vkind != 0 || to->vkind != 0)
             return false;
         if (from->mixed_record || to->mixed_record) {
-            if (!from->mixed_record || !to->mixed_record) return false;
-            Node* ft = unwrap_ts(ref1(from->node, "Typespec"));
-            Node* tt = unwrap_ts(ref1(to->node, "Typespec"));
-            if (!ft || !tt || (ft != tt && ft->name() != tt->name())) return false;
+            if (!same_mixed_record(from->mixed_record, to->mixed_record)) return false;
         } else if (from->w != to->w) {
             return false;
         }
@@ -5731,6 +5758,14 @@ protected:
                 ma.root_sig = root.sig;
                 ma.expr = (cur_cls_ && !root.sig->local) ? ("_g_top->" + root.sig->cpp) : root.sig->cpp;
                 cur_ts = root.sig->mixed_record;
+            } else if (cur_fn_ && cur_fn_->ret && cur_fn_->ret->mixed_record &&
+                       elems[0]->object_type() == OT::RefObj &&
+                       (ref1(elems[0], "Actual_group") == cur_fn_->ret->node ||
+                        (cur_fn_->node && elems[0]->name() == cur_fn_->node->name()))) {
+                ma.root_sig = cur_fn_->ret;
+                ma.expr = rd_raw(cur_fn_->ret);
+                cur_ts = cur_fn_->ret->mixed_record;
+                start_i = 1;
             } else {
                 const auto cr = class_root(elems);
                 Cls* c = cr.type;
@@ -5978,7 +6013,7 @@ protected:
         if (rscope) cur_scope_ = rscope;
         if (rhs->object_type() == OT::RefObj) {
             Ref rr = resolve_ref(rhs);
-            if (rr.sig && rr.sig->mixed_record == ts) {
+            if (rr.sig && same_mixed_record(rr.sig->mixed_record, ts)) {
                 o += I + lhs_cpp + " = " + rd_raw(rr.sig) + ";\n";
                 cur_scope_ = saved_sc;
                 return;
@@ -5986,7 +6021,7 @@ protected:
         }
         if (rhs->object_type() == OT::HierPath) {
             MixedRecAccess ra = resolve_mixed_record_hier(rhs);
-            if (ra.ok && ra.nested_rec == ts) {
+            if (ra.ok && same_mixed_record(ra.nested_rec, ts)) {
                 if (ra.root_sig && !ra.root_sig->local && cur_rw_) cur_rw_->reads.insert(ra.root_sig->id);
                 o += I + lhs_cpp + " = " + ra.expr + ";\n";
                 cur_scope_ = saved_sc;
@@ -5994,7 +6029,7 @@ protected:
             }
         }
         if (rhs->object_type() == OT::FuncCall || rhs->object_type() == OT::MethodFuncCall) {
-            if (Fn* rf = resolve_any_fn_call(rhs); rf && rf->ret && rf->ret->mixed_record == ts) {
+            if (Fn* rf = resolve_any_fn_call(rhs); rf && rf->ret && same_mixed_record(rf->ret->mixed_record, ts)) {
                 o += I + lhs_cpp + " = " + gen_self(rhs, self(rhs)) + ";\n";
                 cur_scope_ = saved_sc;
                 return;
@@ -9406,7 +9441,9 @@ protected:
                 Resolved rp = resolve_path(n);
                 while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
                 if (rp.kind == RK::ClsField && rp.ca.field_sig && rp.ca.field_sig->is_shortreal) return true;
-                if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->is_shortreal) return true;
+                if (rp.kind == RK::SigSlice &&
+                    ((rp.sl.sig && rp.sl.sig->is_shortreal) ||
+                     (rp.sl.leaf_ts && rp.sl.leaf_ts->object_type() == OT::ShortRealTypespec))) return true;
                 return false;
             }
             case OT::FuncCall:
@@ -9630,8 +9667,10 @@ protected:
                 // A direct class member carries the same binary64/binary32 storage
                 // as a scalar variable. Relational operators compare its value.
                 if (rp.kind == RK::ClsField && rp.ca.field_sig->vkind == 1) return true;
-                if (rp.kind == RK::SigSlice && rp.sl.sig && rp.sl.sig->vkind == 1 &&
-                    (rp.sl.w == 64 || rp.sl.sig->is_shortreal)) return true;
+                if (rp.kind == RK::SigSlice &&
+                    ((rp.sl.sig && rp.sl.sig->vkind == 1 && (rp.sl.w == 64 || rp.sl.sig->is_shortreal)) ||
+                     (rp.sl.leaf_ts && (rp.sl.leaf_ts->object_type() == OT::RealTypespec ||
+                                        rp.sl.leaf_ts->object_type() == OT::ShortRealTypespec)))) return true;
                 return false;
             }
             case OT::FuncCall:
@@ -12882,7 +12921,7 @@ protected:
                     };
                     auto [lt, ls, le] = resolve_mr(op(0));
                     auto [rt, rs, re] = resolve_mr(op(1));
-                    if (lt && lt == rt) {
+                    if (same_mixed_record(lt, rt)) {
                         if (ls && !ls->local && cur_rw_) cur_rw_->reads.insert(ls->id);
                         if (rs && !rs->local && cur_rw_) cur_rw_->reads.insert(rs->id);
                         const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
@@ -15801,8 +15840,9 @@ protected:
             cur_scope_ = save;
             return;
         }
-        const bool lhs_real_member = lhs && lhs->object_type() == OT::PartSelect &&
-                                     lhs->get_field_bool("VpiStructMember") && is_real_expr(lhs);
+        const bool lhs_real_member = lhs && ((lhs->object_type() == OT::PartSelect && lhs->get_field_bool("VpiStructMember")) ||
+                                             (lhs->object_type() == OT::HierPath && lv.sig && !lv.arr)) &&
+                                     is_real_expr(lhs);
         if (!lv.concat && ((!lv.slice && ((lv.sig && lv.sig->vkind == 1) ||
                                           (lv.arr && lv.arr->elem_is_real))) ||
                            lhs_real_member)) {

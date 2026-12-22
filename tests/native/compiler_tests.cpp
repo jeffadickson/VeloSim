@@ -10129,6 +10129,47 @@ static void wave271_regressions() {
     }
 }
 
+static void wave272_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W272-1: Unpacked union with real member reads/writes IEEE bits via RK::SigSlice leaf_ts.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  union { bit [7:0] val1; bit [3:0] val2; real r; } u;\n"
+            "  initial begin u.r = 1.24; if (u.r != 1.24) $stop; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "bit_cast<double>"),
+              "W272-1: unpacked union real member uses IEEE bit_cast");
+    }
+    // W272-2: Struct with queue member and implicit return var push_back.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef struct { int b[$]; } st_t;\n"
+            "  typedef struct { int v; } st_in_t;\n"
+            "  function automatic st_t bar();\n"
+            "    for (int i = 0; i < 4; ++i) bar.b.push_back(i);\n"
+            "  endfunction\n"
+            "  st_t res; st_in_t q[$];\n"
+            "  initial begin res = bar(); q.push_back(st_in_t'{15}); end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "push_back"),
+              "W272-2: implicit return var mixed_record queue push_back emits cleanly");
+    }
+    // W272-3: Structurally identical mixed_record typespecs share one _VRec_N type.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef struct { string a; string b; } pair_t;\n"
+            "  function automatic pair_t mk(string x, string y); return '{x, y}; endfunction\n"
+            "  initial begin pair_t p; p = mk(\"hi\", \"lo\"); if (p.a != \"hi\") $stop; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_VRec_0") && !contains(r.header_source, "struct _VRec_1"),
+              "W272-3: mixed_record canonicalization avoids duplicate _VRec_N structs");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10186,6 +10227,7 @@ int main() {
     wave269_regressions();
     wave270_regressions();
     wave271_regressions();
+    wave272_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
