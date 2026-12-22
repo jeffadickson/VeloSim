@@ -18557,7 +18557,7 @@ protected:
         sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0, " + kseq + " = 0; bool " + prev +
                      " = false, " + sample + " = false, " + hit + " = false;\n";
         sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    " + prev + " = " + clk + ";\n";
-        const auto transition = "(" + std::string(edge == 1 ? "!" + prev + " && c" : prev + " && !c") + ")" +
+        const auto transition = "(" + (edge == 1 ? "!" + prev + " && c" : edge == 3 ? prev + " != c" : prev + " && !c") + ")" +
                                 (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
         sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
                      transition + "; " + prev + " = c; " + hit + " = " + sample + " && (" + expr + "); }\n";
@@ -18676,7 +18676,7 @@ protected:
                      "  bool " + prev + " = false, " + sample + " = false, " + va + " = false, " +
                      vp + " = false, " + vq + " = false;\n";
         sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    " + prev + " = " + clk + ";\n";
-        const auto transition = "(" + std::string(edge == 1 ? "!" + prev + " && c" : prev + " && !c") + ")" +
+        const auto transition = "(" + (edge == 1 ? "!" + prev + " && c" : edge == 3 ? prev + " != c" : prev + " && !c") + ")" +
                                 (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
         sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
                      transition + "; " + prev + " = c; if (" + sample + ") { " +
@@ -18730,8 +18730,7 @@ protected:
             SvaCtx base_cx; base_cx.idx = idx; sva_ctx_ = &base_cx;
             Node* pspec = ref1(a, "VpiProperty");
             if (!pspec) { err("assertion without a property"); continue; }
-            std::string clk, clk_iff, ev_clk_expr; int edge = 0;
-            bool is_ev_clk = false;
+            std::string clk, clk_iff; int edge = 0;
             Node* ev = ref1(pspec, "VpiClockingEvent");
             if (!ev) ev = ref1(a, "Clocking_event");
             std::vector<Node*> dc_nodes;
@@ -18811,42 +18810,142 @@ protected:
                     }
                 }
             }
+            struct SvaClkTerm {
+                int kind = 0; // 1=posedge, 2=negedge, 3=edge(1-bit), 4=bare value change, 5=VEvent
+                std::string expr;
+                std::string iff;
+                std::string prev_ty;
+                bool wide = false;
+            };
+            std::vector<SvaClkTerm> clk_terms;
+            auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
+                for (int hop = 0; hop < 16 && e && e->object_type() == OT::RefObj; ++hop) {
+                    Node* saved = cur_scope_;
+                    cur_scope_ = sc;
+                    Ref r = resolve_ref(e);
+                    cur_scope_ = saved;
+                    if (!r.sig || r.sig->vkind != 0 || r.sig->top_port || r.sig->nba || driven_cont_sigs_.contains(r.sig->id))
+                        break;
+                    Node* next_e = nullptr;
+                    Node* next_sc = nullptr;
+                    int bind_cnt = 0;
+                    bool other_writer = false;
+                    for (const auto& it : items_) {
+                        if (it->k == IK::Bind && it->lhs && it->lhs->object_type() == OT::RefObj) {
+                            Node* sv2 = cur_scope_;
+                            cur_scope_ = it->lscope;
+                            Ref lr = resolve_ref(it->lhs);
+                            cur_scope_ = sv2;
+                            if (lr.sig == r.sig) {
+                                ++bind_cnt;
+                                if (it->rhs && it->rhs->object_type() == OT::RefObj) {
+                                    next_e = it->rhs;
+                                    next_sc = it->rscope;
+                                } else {
+                                    other_writer = true;
+                                }
+                            }
+                        } else if ((it->k == IK::Cont || it->k == IK::Seq || it->k == IK::Comb) &&
+                                   it->rw.writes.contains(r.sig->id)) {
+                            other_writer = true;
+                            break;
+                        }
+                    }
+                    if (other_writer || bind_cnt != 1 || !next_e) break;
+                    e = next_e;
+                    sc = next_sc;
+                }
+                return {e, sc};
+            };
+            auto combine_iff = [](const std::string& a, const std::string& b) -> std::string {
+                if (a.empty()) return b;
+                if (b.empty()) return a;
+                return "(" + a + ") && (" + b + ")";
+            };
+            std::function<void(Node*, Node*, const std::string&)> collect_sva_clk_terms =
+                [&](Node* cnode, Node* sc, const std::string& inh_iff) {
+                    if (!cnode) return;
+                    std::string eff_iff = inh_iff;
+                    if (cnode->object_type() == OT::Operation &&
+                        cnode->get_field_int("VpiOpType") == V::VpiIffOp) {
+                        auto iops = lst(cnode, "Operands");
+                        if (iops.size() >= 2) {
+                            Node* sv = cur_scope_;
+                            cur_scope_ = sc;
+                            SW isw = self(iops[1]);
+                            std::string loc_iff = nz(gen(iops[1], std::max<uint32_t>(isw.w, 1), false), std::max<uint32_t>(isw.w, 1));
+                            cur_scope_ = sv;
+                            eff_iff = combine_iff(eff_iff, loc_iff);
+                            cnode = iops[0];
+                        }
+                    }
+                    if (cnode && cnode->object_type() == OT::Operation) {
+                        const int64_t t = cnode->get_field_int("VpiOpType");
+                        auto ops = lst(cnode, "Operands");
+                        if (t == V::VpiEventOrOp) {
+                            for (Node* sub : ops) collect_sva_clk_terms(sub, sc, eff_iff);
+                            return;
+                        }
+                        if (!ops.empty() && (t == V::VpiPosedgeOp || t == V::VpiNegedgeOp)) {
+                            auto [cn, csc] = resolve_sva_clk_bind(ops[0], sc);
+                            Node* sv = cur_scope_;
+                            cur_scope_ = csc;
+                            SW sw = self(cn);
+                            std::string cexpr = "(static_cast<uint64_t>(" + gen(cn, std::max<uint32_t>(sw.w, 1), false) + ") & 1ULL)";
+                            cur_scope_ = sc;
+                            if (ops.size() > 1 && ops[1]) {
+                                SW isw = self(ops[1]);
+                                std::string loc_iff = nz(gen(ops[1], std::max<uint32_t>(isw.w, 1), false), std::max<uint32_t>(isw.w, 1));
+                                eff_iff = combine_iff(eff_iff, loc_iff);
+                            }
+                            cur_scope_ = sv;
+                            clk_terms.push_back({t == V::VpiPosedgeOp ? 1 : 2, std::move(cexpr), std::move(eff_iff), "uint8_t", false});
+                            return;
+                        }
+                    }
+                    Node* sv = cur_scope_;
+                    cur_scope_ = sc;
+                    if (is_event_expr(cnode)) {
+                        std::string ev_e = gen_event_expr(cnode);
+                        cur_scope_ = sv;
+                        if (!ev_e.empty())
+                            clk_terms.push_back({5, std::move(ev_e), std::move(eff_iff), "uint64_t", false});
+                        return;
+                    }
+                    auto [cn, csc] = resolve_sva_clk_bind(cnode, sc);
+                    cur_scope_ = csc;
+                    SW sw = self(cn);
+                    const uint32_t w = std::max<uint32_t>(sw.w, 1);
+                    const bool wide = w > 64;
+                    if (wide) any_wide_ = true;
+                    std::string cexpr = gen(cn, w, false);
+                    cur_scope_ = sv;
+                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), wide ? ty(w) : "uint64_t", wide});
+                };
             if (ev) {
                 Node* cond = ref1(ev, "VpiCondition");
                 Node* ev_sc = cur_scope_;
                 if (cond) std::tie(cond, ev_sc) = resolve_clocking_event(cond, cur_scope_);
-                Node* prev_sc = cur_scope_;
-                cur_scope_ = ev_sc;
-                Node* iff_node = nullptr;
-                if (cond && cond->object_type() == OT::Operation &&
-                    cond->get_field_int("VpiOpType") == V::VpiIffOp) {
-                    auto iops = lst(cond, "Operands");
-                    if (iops.size() >= 2) {
-                        cond = iops[0];
-                        iff_node = iops[1];
-                    }
-                }
-                if (cond && cond->object_type() == OT::Operation) {
-                    const int64_t t = cond->get_field_int("VpiOpType");
-                    auto ops = lst(cond, "Operands");
-                    if (!ops.empty() && (t == V::VpiPosedgeOp || t == V::VpiNegedgeOp)) {
-                        SW sw = self(ops[0]);
-                        clk = "(static_cast<uint64_t>(" + gen(ops[0], std::max<uint32_t>(sw.w, 1), false) + ") & 1ULL)";
-                        edge = t == V::VpiPosedgeOp ? 1 : 2;
-                        if (!iff_node && ops.size() > 1) iff_node = ops[1];
-                    }
-                }
-                if (clk.empty() && cond && is_event_expr(cond)) {
-                    ev_clk_expr = gen_event_expr(cond);
-                    is_ev_clk = !ev_clk_expr.empty();
-                }
-                if (iff_node) {
-                    SW isw = self(iff_node);
-                    clk_iff = nz(gen(iff_node, std::max<uint32_t>(isw.w, 1), false), std::max<uint32_t>(isw.w, 1));
-                }
-                cur_scope_ = prev_sc;
+                collect_sva_clk_terms(cond, ev_sc, std::string());
             }
-            if (clk.empty() && !is_ev_clk) { err("unsupported SVA clocking event (need @(posedge/negedge sig))"); continue; }
+            if (clk_terms.size() == 2 &&
+                ((clk_terms[0].kind == 1 && clk_terms[1].kind == 2) ||
+                 (clk_terms[0].kind == 2 && clk_terms[1].kind == 1)) &&
+                clk_terms[0].expr == clk_terms[1].expr &&
+                clk_terms[0].iff == clk_terms[1].iff) {
+                clk_terms[0].kind = 3;
+                clk_terms.pop_back();
+            }
+            if (clk_terms.empty()) { err("unsupported SVA clocking event"); continue; }
+            const bool all_ev_clk = std::all_of(clk_terms.begin(), clk_terms.end(),
+                                                [](const SvaClkTerm& t) { return t.kind == 5; });
+            if (clk_terms.size() == 1) {
+                if (clk_terms[0].kind != 5) {
+                    clk = clk_terms[0].expr;
+                    edge = clk_terms[0].kind;
+                }
+                clk_iff = clk_terms[0].iff;
+            }
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
                 std::string dc_all;
@@ -18998,7 +19097,8 @@ protected:
                     cx.leaves.push_back("[this](const std::vector<uint64_t>&) -> bool { return true; }");
                     cx.cons.push_back({0, 0, 0, 1, 1, true, 0});
                 } else {
-                    if (br.guard.empty() && abort_list.empty() && br.shift_d < 0 && !is_ev_clk && prop_local_vars.empty()) {
+                    if (br.guard.empty() && abort_list.empty() && br.shift_d < 0 &&
+                        clk_terms.size() == 1 && clk_terms[0].kind >= 1 && clk_terms[0].kind <= 3 && prop_local_vars.empty()) {
                         if (gen_eventually(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
                         if (gen_until(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
                     }
@@ -19030,9 +19130,20 @@ protected:
                     if (stp.rep_kind != 0) { ante_isolate = true; break; }
                 const std::string I = std::to_string(idx);
                 std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
-                std::string& tick_dst = is_ev_clk ? sva_tick_ev_ : sva_tick_;
-                sva_decl_ += "  vsim_rt::sva::Prop _sva" + I + ";\n" +
-                             (is_ev_clk ? ("  uint64_t _svaev" + I + " = 0;\n") : ("  uint8_t _svaprev" + I + " = 0;\n"));
+                std::string& tick_dst = all_ev_clk ? sva_tick_ev_ : sva_tick_;
+                sva_decl_ += "  vsim_rt::sva::Prop _sva" + I + ";\n";
+                if (clk_terms.size() == 1) {
+                    const auto& ct = clk_terms[0];
+                    if (ct.kind == 5) sva_decl_ += "  uint64_t _svaev" + I + " = 0;\n";
+                    else sva_decl_ += "  " + ct.prev_ty + " _svaprev" + I + "{};\n";
+                } else {
+                    for (size_t ti = 0; ti < clk_terms.size(); ++ti) {
+                        const auto& ct = clk_terms[ti];
+                        const std::string ts = I + "_" + std::to_string(ti);
+                        if (ct.kind == 5) sva_decl_ += "  uint64_t _svaev" + ts + " = 0;\n";
+                        else sva_decl_ += "  " + ct.prev_ty + " _svaprev" + ts + "{};\n";
+                    }
+                }
                 if (cx.uses_future) sva_decl_ += "  bool _svf_valid" + I + " = false;\n";
                 if (kind == 2) sva_decl_ += "  uint64_t _sva_cov_done" + I + " = 0;\n";
                 for (size_t k = 0; k < cx.hist.size(); ++k)
@@ -19065,16 +19176,58 @@ protected:
                 }
                 if (!br.guard.empty()) sva_init_ += "      P.enabled = [this]() -> bool { return " + br.guard + "; };\n";
                 sva_init_ += "      P.last_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
-                if (is_ev_clk) sva_init_ += "      _svaev" + I + " = (" + ev_clk_expr + ").gen();\n    }\n";
-                else sva_init_ += "      _svaprev" + I + " = static_cast<uint8_t>(" + clk + ");\n    }\n";
-                if (is_ev_clk) {
-                    const std::string cond = "(_g != _svaev" + I + ")" + (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
-                    tick_dst += "    {\n      const uint64_t _g = (" + ev_clk_expr + ").gen();\n      const bool edge = " + cond + ";\n      _svaev" + I + " = _g;\n      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && _ctx->assertOn()) {\n        const bool f = " + (cx.uses_future ? ("(_svf_valid" + I + " ? _sva" + I + ".tick() : false)") : ("_sva" + I + ".tick()")) + ";\n";
+                auto emit_term_init = [&](const SvaClkTerm& ct, const std::string& ts) {
+                    if (ct.kind == 5) sva_init_ += "      _svaev" + ts + " = (" + ct.expr + ").gen();\n";
+                    else if (ct.kind == 4) sva_init_ += "      _svaprev" + ts + " = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n";
+                    else sva_init_ += "      _svaprev" + ts + " = static_cast<uint8_t>(" + ct.expr + ");\n";
+                };
+                if (clk_terms.size() == 1) emit_term_init(clk_terms[0], I);
+                else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
+                sva_init_ += "    }\n";
+                const std::string tick_call = cx.uses_future ? ("(_svf_valid" + I + " ? _sva" + I + ".tick() : false)") : ("_sva" + I + ".tick()");
+                tick_dst += "    {\n";
+                if (clk_terms.size() == 1) {
+                    const auto& ct = clk_terms[0];
+                    if (ct.kind == 5) {
+                        const std::string cond = "(_g != _svaev" + I + ")" + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
+                        tick_dst += "      const uint64_t _g = (" + ct.expr + ").gen();\n      const bool edge = " + cond + ";\n      _svaev" + I + " = _g;\n";
+                    } else if (ct.kind == 4) {
+                        const std::string cmp = ct.wide ? ("!(c == _svaprev" + I + ")") : ("(c != _svaprev" + I + ")");
+                        const std::string cond = cmp + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
+                        tick_dst += "      const " + ct.prev_ty + " c = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n";
+                    } else {
+                        const std::string raw_e = ct.kind == 1 ? ("(!_svaprev" + I + " && c)")
+                                                : ct.kind == 3 ? ("(_svaprev" + I + " != c)")
+                                                : ("(_svaprev" + I + " && !c)");
+                        const std::string cond = raw_e + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
+                        tick_dst += "      const uint8_t c = static_cast<uint8_t>(" + ct.expr + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n";
+                    }
                 } else {
-                    std::string cond = (edge == 1 ? "(!_svaprev" + I + " && c)" : "(_svaprev" + I + " && !c)") +
-                                       (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
-                    tick_dst += "    {\n      const uint8_t c = static_cast<uint8_t>(" + clk + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && _ctx->assertOn()) {\n        const bool f = " + (cx.uses_future ? ("(_svf_valid" + I + " ? _sva" + I + ".tick() : false)") : ("_sva" + I + ".tick()")) + ";\n";
+                    std::string any_e;
+                    for (size_t ti = 0; ti < clk_terms.size(); ++ti) {
+                        const auto& ct = clk_terms[ti];
+                        const std::string tis = std::to_string(ti);
+                        const std::string ts = I + "_" + tis;
+                        const std::string ev_flag = "_e_" + tis;
+                        if (ct.kind == 5) {
+                            const std::string cond = "(_g_" + tis + " != _svaev" + ts + ")" + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
+                            tick_dst += "      const uint64_t _g_" + tis + " = (" + ct.expr + ").gen();\n      const bool " + ev_flag + " = " + cond + ";\n      _svaev" + ts + " = _g_" + tis + ";\n";
+                        } else if (ct.kind == 4) {
+                            const std::string cmp = ct.wide ? ("!(_c_" + tis + " == _svaprev" + ts + ")") : ("(_c_" + tis + " != _svaprev" + ts + ")");
+                            const std::string cond = cmp + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
+                            tick_dst += "      const " + ct.prev_ty + " _c_" + tis + " = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n      const bool " + ev_flag + " = " + cond + ";\n      _svaprev" + ts + " = _c_" + tis + ";\n";
+                        } else {
+                            const std::string raw_e = ct.kind == 1 ? ("(!_svaprev" + ts + " && _c_" + tis + ")")
+                                                    : ct.kind == 3 ? ("(_svaprev" + ts + " != _c_" + tis + ")")
+                                                    : ("(_svaprev" + ts + " && !_c_" + tis + ")");
+                            const std::string cond = raw_e + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
+                            tick_dst += "      const uint8_t _c_" + tis + " = static_cast<uint8_t>(" + ct.expr + ");\n      const bool " + ev_flag + " = " + cond + ";\n      _svaprev" + ts + " = _c_" + tis + ";\n";
+                        }
+                        any_e = any_e.empty() ? ev_flag : (any_e + " || " + ev_flag);
+                    }
+                    tick_dst += "      const bool edge = " + any_e + ";\n";
                 }
+                tick_dst += "      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && _ctx->assertOn()) {\n        const bool f = " + tick_call + ";\n";
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
                 for (size_t k = 0; k < cx.hist.size(); ++k) {
                     const std::string h = "_svh" + I + "_" + std::to_string(k);

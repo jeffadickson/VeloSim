@@ -10333,6 +10333,89 @@ static void wave275_regressions() {
     }
 }
 
+static void wave276_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W276-1: checker mutex with ports and SVA clock following VpiInput bind to top clk (t_checker).
+    {
+        auto r = emit_text(
+            "checker mutex(input logic [31:0] sig, input bit clk, output bit failure);\n"
+            "  logic [31:0] last_sig;\n"
+            "  assert property (@(negedge clk) $onehot0(sig))\n"
+            "    failure = 1'b0; else failure = 1'b1;\n"
+            "  always_ff @(posedge clk) last_sig <= sig;\n"
+            "endchecker\n"
+            "module t(input clk);\n"
+            "  integer cyc = 0;\n"
+            "  bit failure;\n"
+            "  mutex check_bus(cyc, clk, failure);\n"
+            "  always @(posedge clk) cyc <= cyc + 1;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_sva0") &&
+                  contains(r.header_source, "_sva_react") &&
+                  contains(r.header_source, "static_cast<uint64_t>(clk)"),
+              "W276-1: checker mutex SVA emits cleanly and samples top clk directly");
+    }
+    // W276-2: SVA @(edge clk), bare @(sig), and @(posedge clk1 or negedge clk2).
+    {
+        auto r = emit_text(
+            "module t(input clk1, input clk2, input logic [3:0] bus);\n"
+            "  a_edge: assert property (@(edge clk1) bus != 4'hf);\n"
+            "  a_bare: assert property (@(bus) bus != 4'he);\n"
+            "  a_or:   assert property (@(posedge clk1 or negedge clk2) bus != 4'hd);\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_svaprev0") &&
+                  contains(r.header_source, "_svaprev1") &&
+                  contains(r.header_source, "_svaprev2_0") &&
+                  contains(r.header_source, "_svaprev2_1"),
+              "W276-2: SVA @(edge), bare @(sig), and @(posedge or negedge) emit cleanly");
+    }
+    // W276-3: $inferred_disable with default disable iff and without (1'b0 fallback) in 2-state and 4-state.
+    {
+        const char* src =
+            "module Sub(output logic d);\n"
+            "  initial d = $inferred_disable;\n"
+            "endmodule\n"
+            "module t(input clk);\n"
+            "  int cyc = 0;\n"
+            "  logic sd;\n"
+            "  Sub s(.d(sd));\n"
+            "  default disable iff (cyc[0]);\n"
+            "  a1: assert property (@(posedge clk) disable iff ($inferred_disable) (cyc < 4 || cyc > 9));\n"
+            "  always @(posedge clk) cyc <= cyc + 1;\n"
+            "endmodule\n";
+        auto r2 = emit_text(src, "t", o);
+        CHECK(r2.ok() && contains(r2.header_source, "P.disable ="),
+              "W276-3a: $inferred_disable emits cleanly in 2-state");
+        auto o4 = o;
+        o4.four_state = true;
+        auto r4 = emit_text(
+            "module Sub(output logic d);\n"
+            "  initial d = $inferred_disable;\n"
+            "endmodule\n", "Sub", o4);
+        CHECK(r4.ok(), "W276-3b: $inferred_disable 1'b0 fallback emits cleanly in 4-state");
+    }
+    // W276-4: unique case inside in always_comb guards qualifier violations with _init_done (t_assert_inside_cond).
+    {
+        auto r = emit_text(
+            "module t(input clk);\n"
+            "  logic [31:0] addr;\n"
+            "  logic hit;\n"
+            "  initial addr = 32'h380;\n"
+            "  always_comb begin\n"
+            "    hit = 0;\n"
+            "    unique case (addr[11:0]) inside\n"
+            "      [12'h380 : 12'h388]: hit = 1;\n"
+            "    endcase\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_init_done") &&
+                  (contains(r.header_source, "qualifierCaseNoneViolation") ||
+                   contains(r.header_source, "qualifierViolation")),
+              "W276-4: always_comb unique case inside guards qualifier violation with _init_done");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10394,6 +10477,7 @@ int main() {
     wave273_regressions();
     wave274_regressions();
     wave275_regressions();
+    wave276_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
