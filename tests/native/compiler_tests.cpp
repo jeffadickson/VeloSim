@@ -10416,6 +10416,96 @@ static void wave276_regressions() {
     }
 }
 
+static void wave277_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W277-1: const-fn multi-dim packed return and '1 fill context width (t_gen_self_return).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  localparam int WIDTH = 32;\n"
+            "  localparam int NUM_RAM_BLOCKS = 2;\n"
+            "  typedef logic [NUM_RAM_BLOCKS:0][31:0] block_index_t;\n"
+            "  function automatic block_index_t index_calc(input int w, int n);\n"
+            "    index_calc[0] = '0;\n"
+            "    for (int i = 0; i < n; i++)\n"
+            "      index_calc[i+1] = w / n + {31'h0, (i < (w % n))};\n"
+            "    for (int i = 0; i < n; i++)\n"
+            "      index_calc[i+1] = index_calc[i+1] + index_calc[i];\n"
+            "    return index_calc;\n"
+            "  endfunction\n"
+            "  function automatic logic [31:0] fill_ones();\n"
+            "    fill_ones = '1;\n"
+            "    return fill_ones;\n"
+            "  endfunction\n"
+            "  localparam block_index_t RAM_BLOCK_INDEX = index_calc(WIDTH, NUM_RAM_BLOCKS);\n"
+            "  localparam logic [31:0] FILL32 = fill_ones();\n"
+            "  initial begin\n"
+            "    if (RAM_BLOCK_INDEX != {32'd32, 32'd16, 32'd0}) $stop;\n"
+            "    if (FILL32 != 32'hffffffff) $stop;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && (contains(r.header_source, "0xffffffffULL") || contains(r.header_source, "0xffffffff")),
+              "W277-1: const-fn multi-dim return and '1 fill context width emit cleanly");
+    }
+    // W277-2: wide IndexedPartSelect scaling (t_math_insert_bound) and time array init (t_scheduling_initial_event).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  logic [11:0][7:0] d_data = '1, d_data_next;\n"
+            "  logic [3:0] d_used = 4'd1;\n"
+            "  time pEdgeTime[3] = '{-1, -1, -1};\n"
+            "  always_comb begin\n"
+            "    d_data_next = d_data;\n"
+            "    d_data_next[d_used+:4] = 32'd0;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "set_u64(") && contains(r.header_source, ", 32,") &&
+                  contains(r.header_source, "pEdgeTime"),
+              "W277-2: wide IndexedPartSelect 32-bit write and time array init emit cleanly");
+    }
+    // W277-3: 4-state VpiInsideOp reversed range [4'd5:4'd3] emits _valid = lv_rel guard (IEEE §11.4.13).
+    {
+        auto o4 = o;
+        o4.four_state = true;
+        auto r = emit_text(
+            "module t(input logic [3:0] x, output logic hit);\n"
+            "  function automatic logic f(input logic [3:0] v);\n"
+            "    return v inside {[4'd5 : 4'd3]};\n"
+            "  endfunction\n"
+            "  always_comb hit = f(x);\n"
+            "endmodule\n", "t", o4);
+        CHECK(r.ok() && contains(r.header_source, "_valid = vsim_rt::lv_rel"),
+              "W277-3: 4-state reversed inside range emits lv_rel validity guard");
+    }
+    // W277-4: class return var shadowing and circular %p via __sv_type_label (t_class_format).
+    {
+        auto r = emit_text(
+            "class Base;\n"
+            "  virtual function string fs(input string add = \"d\");\n"
+            "    static string s_f = \"foo\";\n"
+            "    fs = {s_f, add};\n"
+            "  endfunction\n"
+            "  virtual function string other(input string add = \"d\");\n"
+            "    string other = \"other\";\n"
+            "    other = {other, fs(add)};\n"
+            "  endfunction\n"
+            "endclass\n"
+            "class ClsA extends Base; Base m_b; endclass\n"
+            "class ClsB extends Base; Base m_a; endclass\n"
+            "module t;\n"
+            "  initial begin\n"
+            "    ClsA ca = new; ClsB cb = new;\n"
+            "    ca.m_b = cb; cb.m_a = ca;\n"
+            "    if (ca.other(\"-o\") != \"otherfoo-o\") $stop;\n"
+            "    $display(\"'%p'\", ca);\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "__sv_type_label()"),
+              "W277-4: shadowed return var and circular class %p emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10478,6 +10568,7 @@ int main() {
     wave274_regressions();
     wave275_regressions();
     wave276_regressions();
+    wave277_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -596,13 +596,17 @@ private:
                             SW slo = self(lo), shi = self(hi);
                             const uint32_t Wlo = std::max(Wsub, slo.w);
                             const uint32_t Whi = std::max(Wsub, shi.w);
+                            const uint32_t Wlh = std::max(slo.w, shi.w);
                             const bool Slo = sa.s && slo.s;
                             const bool Shi = sa.s && shi.s;
-                            const std::string sub_lo = fit4("_sub", Wsub, Slo, Wlo);
-                            const std::string sub_hi = fit4("_sub", Wsub, Shi, Whi);
-                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_land(vsim_rt::lv_rel(" + sub_lo + ", " +
-                                    gen4(lo, Wlo, Slo) + ", " + BL(Slo) + ", 3), vsim_rt::lv_rel(" + sub_hi + ", " +
-                                    gen4(hi, Whi, Shi) + ", " + BL(Shi) + ", 1)));\n";
+                            const bool Slh = slo.s && shi.s;
+                            code += "  { const auto _lo = " + gen4(lo, slo.w, slo.s) + "; const auto _hi = " + gen4(hi, shi.w, shi.s) + ";\n";
+                            code += "    const auto _valid = vsim_rt::lv_rel(" + fit4("_lo", slo.w, Slh, Wlh) + ", " +
+                                    fit4("_hi", shi.w, Slh, Wlh) + ", " + BL(Slh) + ", 1);\n";
+                            code += "    const auto _in = vsim_rt::lv_land(vsim_rt::lv_rel(" + fit4("_sub", Wsub, Slo, Wlo) + ", " +
+                                    fit4("_lo", slo.w, Slo, Wlo) + ", " + BL(Slo) + ", 3), vsim_rt::lv_rel(" +
+                                    fit4("_sub", Wsub, Shi, Whi) + ", " + fit4("_hi", shi.w, Shi, Whi) + ", " + BL(Shi) + ", 1));\n";
+                            code += "    _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_land(_valid, _in)); }\n";
                         }
                     } else {
                         if (resolve_arr_expr(it) || is_str_expr(it))
