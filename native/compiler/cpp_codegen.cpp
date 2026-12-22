@@ -14276,7 +14276,18 @@ protected:
                  dst + " = std::move(_ds); }\n";
             return true;
         }
+        if (item->object_type() == OT::RefObj) {
+            Ref lr = resolve_ref(item);
+            if (lr.sig && lr.sig->mixed_record) {
+                if (!lr.sig->local && cur_rw_) cur_rw_->writes.insert(lr.sig->id);
+                return emit_mixed_record_stream_unpack(rd_raw(lr.sig), lr.sig->mixed_record, bs, pos, o, I);
+            }
+        }
         if (item->object_type() == OT::HierPath) {
+            if (MixedRecAccess ma = resolve_mixed_rec_access(item); ma.ok && ma.nested_rec) {
+                if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
+                return emit_mixed_record_stream_unpack(ma.expr, ma.nested_rec, bs, pos, o, I);
+            }
             ClsAccess ca = resolve_cls_hier(item);
             if (ca.ok && ca.field_sig && !ca.is_slice) {
                 const uint32_t fw = ca.field_sig->w;
@@ -15686,11 +15697,21 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
-                if (lhs_op == V::VpiStreamRLOp)
+                auto lops = lst(lhs, "Operands");
+                if (lhs_op == V::VpiStreamRLOp) {
+                    uint64_t dst_total_w = 0;
+                    bool fixed_dst = !lops.empty();
+                    for (Node* lop : lops) {
+                        const uint64_t lw = stream_item_w(lop);
+                        if (lw == 0) { fixed_dst = false; break; }
+                        dst_total_w += lw;
+                    }
+                    if (fixed_dst && dst_total_w > 0)
+                        o += I + "  _bs.bits.resize(" + std::to_string(dst_total_w) + "u, 0u);\n";
                     o += I + "  _bs.reverse_slices(" + std::to_string(sliceW) + "u);\n";
+                }
                 o += I + "  size_t _pos = 0;\n";
                 cur_scope_ = lscope;
-                auto lops = lst(lhs, "Operands");
                 for (size_t li = 0; li < lops.size(); ++li) {
                     if (!emit_stream_unpack(lops[li], "_bs", "_pos", o, I + "  ", li + 1 == lops.size()))
                         unsupported(lops[li], "unsupported streaming unpack target");

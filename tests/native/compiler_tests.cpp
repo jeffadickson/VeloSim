@@ -10221,6 +10221,46 @@ static void wave273_regressions() {
     }
 }
 
+static void wave274_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W274-1: {<<{dst_1}} = src_1 aligns stream to fixed destination width before reversing slices (IEEE §11.4.14.3).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  logic [7:0] src_1 = 8'b1010_0011;\n"
+            "  logic [1:0] dst_1[3];\n"
+            "  initial begin {<<{dst_1}} = src_1; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "bits.resize(6u, 0u)") &&
+                  contains(r.header_source, "reverse_slices(1u)"),
+              "W274-1: {<<{dst}} resizes to fixed LHS width before reverse_slices");
+    }
+    // W274-2: Unpacked struct left-aligned MSB padding when streaming to wider integral target.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef struct { byte a; logic [3:0] b; } simple_t;\n"
+            "  simple_t s;\n"
+            "  logic [31:0] wide;\n"
+            "  initial begin s.a = 8'h12; s.b = 4'ha; wide = {>>{s}}; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && (contains(r.header_source, "pop_u64(32u") || contains(r.header_source, "vsim_shl")),
+              "W274-2: unpacked struct streams left-aligned into wider target");
+    }
+    // W274-3: Unpacking into a mixed_record struct containing a string/queue member.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef struct { byte a; int b[$]; } ms_t;\n"
+            "  ms_t dst;\n"
+            "  initial begin {>>{dst}} = 40'h12_00000034; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "VBitStream"),
+              "W274-3: stream unpack into mixed_record struct emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10280,6 +10320,7 @@ int main() {
     wave271_regressions();
     wave272_regressions();
     wave273_regressions();
+    wave274_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
