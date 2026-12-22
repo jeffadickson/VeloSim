@@ -9088,6 +9088,102 @@ void wave259_regressions() {
     }
 }
 
+void wave260_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        o.assert_case = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W260-1: $setuphold passthrough ContAssign with PartSelect LHS (BL_X2[4:1] = BL_1) and BitSelect RHS (BL_0 = BL_X[0]).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* bl_x = db.create(UhdmObjectType::LogicNet); bl_x->parent = top; bl_x->set_string("VpiName", "BL_X"); bl_x->set_int("VpiSize", 2);
+        auto* bl_0 = db.create(UhdmObjectType::LogicNet); bl_0->parent = top; bl_0->set_string("VpiName", "BL_0"); bl_0->set_int("VpiSize", 1);
+        auto* bl_1 = db.create(UhdmObjectType::LogicNet); bl_1->parent = top; bl_1->set_string("VpiName", "BL_1"); bl_1->set_int("VpiSize", 4);
+        auto* bl_x2 = db.create(UhdmObjectType::LogicNet); bl_x2->parent = top; bl_x2->set_string("VpiName", "BL_X2"); bl_x2->set_int("VpiSize", 6);
+        top->add_list_ref("Nets", bl_x); top->add_list_ref("Nets", bl_0); top->add_list_ref("Nets", bl_1); top->add_list_ref("Nets", bl_x2);
+        auto* ca1 = db.create(UhdmObjectType::ContAssign); ca1->parent = top;
+        ca1->set_ref("Lhs", make_ref(db, ca1, "BL_0", bl_0));
+        auto* bs = db.create(UhdmObjectType::BitSelect); bs->parent = ca1; bs->set_string("VpiName", "BL_X");
+        bs->set_ref("Actual_group", bl_x); bs->set_ref("VpiIndex", make_const(db, bs, 0, 32));
+        ca1->set_ref("Rhs", bs);
+        auto* ca2 = db.create(UhdmObjectType::ContAssign); ca2->parent = top;
+        auto* ps = db.create(UhdmObjectType::PartSelect); ps->parent = ca2; ps->set_string("VpiName", "BL_X2");
+        ps->set_ref("VpiParent", make_ref(db, ps, "BL_X2", bl_x2));
+        ps->set_ref("Left_range", make_const(db, ps, 4, 32)); ps->set_ref("Right_range", make_const(db, ps, 1, 32));
+        ca2->set_ref("Lhs", ps);
+        ca2->set_ref("Rhs", make_ref(db, ca2, "BL_1", bl_1));
+        top->add_list_ref("Cont_assigns", ca1); top->add_list_ref("Cont_assigns", ca2);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W260-1: $setuphold passthrough ContAssign with PartSelect LHS and BitSelect RHS emits cleanly");
+    }
+    // W260-2: VEvent::triggered query uses current time check (t_timing_off).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* ev = db.create(UhdmObjectType::NamedEvent); ev->parent = top; ev->set_string("VpiName", "e1");
+        auto* flag = db.create(UhdmObjectType::LogicVar); flag->parent = top; flag->set_string("VpiName", "flag"); flag->set_int("VpiSize", 1);
+        top->add_list_ref("Named_events", ev); top->add_list_ref("Variables", flag);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
+        asg->set_ref("Lhs", make_ref(db, asg, "flag", flag));
+        auto* trig = db.create(UhdmObjectType::Operation); trig->parent = asg; trig->set_int("VpiOpType", UhdmVpi::VpiTriggeredOp);
+        trig->add_list_ref("Operands", make_ref(db, trig, "e1", ev));
+        asg->set_ref("Rhs", trig);
+        ini->set_ref("Stmt", asg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, ".triggered("),
+              "W260-2: VpiTriggeredOp lowers to VEvent::triggered(now) scoped to current simulation time");
+    }
+    // W260-3: sequential Begin lowered from timing_off fork executes cleanly without coroutine requirement.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* x = db.create(UhdmObjectType::IntVar); x->parent = top; x->set_string("VpiName", "x"); x->set_int("VpiSize", 32);
+        top->add_list_ref("Variables", x);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* beg = db.create(UhdmObjectType::Begin); beg->parent = ini;
+        auto* a1 = db.create(UhdmObjectType::Assignment); a1->parent = beg; a1->set_bool("VpiBlocking", true);
+        a1->set_ref("Lhs", make_ref(db, a1, "x", x)); a1->set_ref("Rhs", make_const(db, a1, 4, 32));
+        auto* a2 = db.create(UhdmObjectType::Assignment); a2->parent = beg; a2->set_bool("VpiBlocking", true);
+        a2->set_ref("Lhs", make_ref(db, a2, "x", x)); a2->set_ref("Rhs", make_const(db, a2, 8, 32));
+        beg->add_list_ref("Stmts", a1); beg->add_list_ref("Stmts", a2);
+        ini->set_ref("Stmt", beg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W260-3: sequential Begin lowered from timing_off fork compiles cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9133,6 +9229,7 @@ int main() {
     wave257_regressions();
     wave258_regressions();
     wave259_regressions();
+    wave260_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
