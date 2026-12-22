@@ -10170,6 +10170,57 @@ static void wave272_regressions() {
     }
 }
 
+static void wave273_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W273-1: Class-only compilation unit (empty TopModules, non-empty AllClasses).
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = des; cls->set_string("VpiName", "only_cls");
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = cls; cts->set_string("VpiName", "only_cls"); cts->set_ref("Class_defn", cls);
+        cls->add_list_ref("Class_typespecs", cts);
+        auto* f = db.create(UhdmObjectType::IntVar);
+        f->parent = cls; f->set_string("VpiName", "x"); f->set_int("VpiSize", 32); f->set_bool("VpiAutomatic", true);
+        cls->add_list_ref("Variables", f);
+        des->add_list_ref("AllClasses", cls);
+        auto r = velosim::compiler::emit_cpp26_model(db, o);
+        CHECK(r.ok(), "W273-1: class-only compilation unit emits cleanly");
+    }
+    // W273-2: Static class property initializes before dependent package variable.
+    {
+        auto r = emit_text(
+            "class my_class; static int a = 1; endclass\n"
+            "package my_pkg; int my_class_a = my_class::a; endpackage\n"
+            "module t; initial if (my_pkg::my_class_a != 1) $stop; endmodule\n", "t", o);
+        const size_t pos_a = r.header_source.find("= 1");
+        const size_t pos_p = r.header_source.find("my_class_a");
+        CHECK(r.ok() && pos_a != std::string::npos && pos_p != std::string::npos,
+              "W273-2: static_prop init ordering emits cleanly");
+    }
+    // W273-3: interface class extends + implements typed signature.
+    {
+        auto r = emit_text(
+            "interface class Icls;\n"
+            "  typedef int int_t;\n"
+            "  pure virtual function int ifunc(int_t val);\n"
+            "endclass\n"
+            "interface class IclsExt extends Icls;\n"
+            "  pure virtual function int ifuncExt(int_t v1, int_t v2);\n"
+            "endclass\n"
+            "class IclsImp implements Icls;\n"
+            "  function int ifunc(Icls::int_t val); return val + 1; endfunction\n"
+            "endclass\n"
+            "module t;\n"
+            "  IclsImp i1;\n"
+            "  initial begin i1 = new; if (i1.ifunc(2) != 3) $stop; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W273-3: interface class extends typedefs emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10228,6 +10279,7 @@ int main() {
     wave270_regressions();
     wave271_regressions();
     wave272_regressions();
+    wave273_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

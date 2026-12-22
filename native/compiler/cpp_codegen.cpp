@@ -430,6 +430,7 @@ public:
 
 protected:
     const UhdmDatabase& db_;
+    UhdmDatabase synth_db_;
     EmitOptions opts_;
     EmitResult res_;
     std::set<std::string> errset_;
@@ -26978,10 +26979,14 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 unsupported(init, "static associative property requires a literal pattern");
             cur_scope_ = saved;
         }
-        for (Node* v : init_exprs_) {
-            auto it=sig_by_node_.find(v);
-            if (!startup_inits_.contains(v) && it!=sig_by_node_.end() && !it->second->blk_init && !it->second->local)
-                emit_scalar_init(v,o);
+        for (bool want_static_prop : {true, false}) {
+            for (Node* v : init_exprs_) {
+                auto it = sig_by_node_.find(v);
+                if (!startup_inits_.contains(v) && it != sig_by_node_.end() &&
+                    !it->second->blk_init && !it->second->local &&
+                    it->second->static_prop == want_static_prop)
+                    emit_scalar_init(v, o);
+            }
         }
         for (const auto& sp : sigs_) {
             if (!sp->local && sp->vkind == 5 && !sp->init && has_attr(sp->node, "vfe.event.init_null.1"))
@@ -27186,6 +27191,13 @@ EmitResult Gen::run() {
         tops.assign(tl.begin(), tl.end());
         is_multitop_ = (tops.size() > 1);
         if (!tops.empty()) top = tops[0];
+    }
+    if (!top && !designs.empty() && !lst(designs[0], "AllClasses").empty()) {
+        Node* st = synth_db_.create(UhdmObjectType::ModuleInst);
+        st->set_string("VpiName", "$unit_top");
+        st->set_string("VpiDefName", "$unit_top");
+        tops.push_back(st);
+        top = st;
     }
     if (!top) {
         err("no top module in the elaborated design");
