@@ -8888,6 +8888,206 @@ void wave258_regressions() {
     }
 }
 
+void wave259_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        o.assert_case = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W259-1: modport clocking block accessed through VpiRef interface-scope port (t_mod_interface_clocking).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
+        ifc->parent = top; ifc->set_string("VpiName", "axi_vi"); ifc->set_string("VpiDefName", "axi_if");
+        auto* clk = db.create(UhdmObjectType::LogicVar);
+        clk->parent = ifc; clk->set_string("VpiName", "clk"); clk->set_int("VpiSize", 1);
+        auto* rlast = db.create(UhdmObjectType::LogicNet);
+        rlast->parent = ifc; rlast->set_string("VpiName", "rlast"); rlast->set_int("VpiSize", 1);
+        ifc->add_list_ref("Variables", clk); ifc->add_list_ref("Nets", rlast);
+        auto* cb = db.create(UhdmObjectType::ClockingBlock);
+        cb->parent = ifc; cb->set_string("VpiName", "cb");
+        auto* ec = db.create(UhdmObjectType::EventControl); ec->parent = cb;
+        auto* pos = db.create(UhdmObjectType::Operation); pos->parent = ec; pos->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
+        pos->add_list_ref("Operands", make_ref(db, pos, "clk", clk));
+        ec->set_ref("VpiCondition", pos);
+        cb->set_ref("Clocking_event", ec);
+        auto* cio = db.create(UhdmObjectType::ClockingIoDecl);
+        cio->parent = cb; cio->set_string("VpiName", "rlast"); cio->set_int("VpiDirection", UhdmVpi::VpiInout);
+        cio->set_ref("Expr", make_ref(db, cio, "rlast", rlast));
+        cb->add_list_ref("Clocking_io_decls", cio);
+        ifc->add_list_ref("Clocking_blocks", cb);
+        top->add_list_ref("Interfaces", ifc);
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top; sub->set_string("VpiName", "i_sub"); sub->set_string("VpiDefName", "sub");
+        auto* sp = db.create(UhdmObjectType::Port);
+        sp->parent = sub; sp->set_string("VpiName", "axi2"); sp->set_int("VpiDirection", UhdmVpi::VpiRef);
+        sp->set_ref("Low_conn", make_ref(db, sp, "axi2", nullptr));
+        sp->set_ref("High_conn", make_ref(db, sp, "axi_vi", ifc));
+        sub->add_list_ref("Ports", sp);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = sub;
+        auto* nba = db.create(UhdmObjectType::Assignment); nba->parent = ini; nba->set_bool("VpiBlocking", false);
+        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = nba; hp->set_string("VpiName", "axi2.cb.rlast");
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "axi2", nullptr));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "cb", nullptr));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "rlast", nullptr));
+        nba->set_ref("Lhs", hp);
+        nba->set_ref("Rhs", make_const(db, nba, 1, 1));
+        ini->set_ref("Stmt", nba);
+        sub->add_list_ref("Process", ini);
+        top->add_list_ref("Modules", sub);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W259-1: modport clocking block drive resolves through VpiRef interface-scope port");
+    }
+    // W259-2: hierarchical packed-struct-array BitSelect slicing (t_iface_param_type_derived_range).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* meta = db.create(UhdmObjectType::StructTypespec);
+        meta->set_string("VpiName", "meta_t"); meta->set_bool("VpiPacked", true);
+        auto* m_en = db.create(UhdmObjectType::TypespecMember); m_en->parent = meta; m_en->set_string("VpiName", "en");
+        auto* lt1 = db.create(UhdmObjectType::LogicTypespec); lt1->set_int("VpiSize", 1); m_en->set_ref("Typespec", lt1);
+        auto* m_tag = db.create(UhdmObjectType::TypespecMember); m_tag->parent = meta; m_tag->set_string("VpiName", "tag");
+        auto* lt4 = db.create(UhdmObjectType::LogicTypespec); lt4->set_int("VpiSize", 4); m_tag->set_ref("Typespec", lt4);
+        meta->add_list_ref("Members", m_en); meta->add_list_ref("Members", m_tag);
+        auto* pkt = db.create(UhdmObjectType::StructTypespec);
+        pkt->set_string("VpiName", "pkt_t"); pkt->set_bool("VpiPacked", true);
+        auto* p_meta = db.create(UhdmObjectType::TypespecMember); p_meta->parent = pkt; p_meta->set_string("VpiName", "meta");
+        p_meta->set_ref("Typespec", meta);
+        auto* p_dat = db.create(UhdmObjectType::TypespecMember); p_dat->parent = pkt; p_dat->set_string("VpiName", "data");
+        auto* lt8 = db.create(UhdmObjectType::LogicTypespec); lt8->set_int("VpiSize", 8); p_dat->set_ref("Typespec", lt8);
+        pkt->add_list_ref("Members", p_meta); pkt->add_list_ref("Members", p_dat);
+        auto* wrap = db.create(UhdmObjectType::ModuleInst);
+        wrap->parent = top; wrap->set_string("VpiName", "u_wrapper"); wrap->set_string("VpiDefName", "wrapper");
+        auto* out_pkt = db.create(UhdmObjectType::LogicVar);
+        out_pkt->parent = wrap; out_pkt->set_string("VpiName", "out_pkt"); out_pkt->set_int("VpiSize", 26);
+        auto* pats = db.create(UhdmObjectType::PackedArrayTypespec);
+        pats->set_ref("Elem_typespec", pkt);
+        auto* rng = db.create(UhdmObjectType::Range); rng->parent = pats;
+        rng->set_ref("Left_expr", make_const(db, rng, 1, 32)); rng->set_ref("Right_expr", make_const(db, rng, 0, 32));
+        pats->add_list_ref("Ranges", rng);
+        out_pkt->set_ref("Typespec", pats);
+        wrap->add_list_ref("Variables", out_pkt);
+        top->add_list_ref("Modules", wrap);
+        auto* dst = db.create(UhdmObjectType::LogicVar);
+        dst->parent = top; dst->set_string("VpiName", "dst"); dst->set_int("VpiSize", 4);
+        top->add_list_ref("Variables", dst);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
+        asg->set_ref("Lhs", make_ref(db, asg, "dst", dst));
+        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = asg; hp->set_string("VpiName", "u_wrapper.out_pkt[0].meta.tag");
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "u_wrapper", wrap));
+        auto* bs = db.create(UhdmObjectType::BitSelect); bs->parent = hp; bs->set_string("VpiName", "out_pkt");
+        bs->set_ref("VpiIndex", make_const(db, bs, 0, 32));
+        hp->add_list_ref("Path_elems", bs);
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "meta", nullptr));
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "tag", nullptr));
+        asg->set_ref("Rhs", hp);
+        ini->set_ref("Stmt", asg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W259-2: hierarchical packed-struct-array BitSelect resolves cleanly");
+    }
+    // W259-3: 3D class-handle array (static, dynamic, queue) resize, construct, and field read (t_func_ref_arg).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = des; cls->set_string("VpiName", "MyInt");
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = cls; cts->set_string("VpiName", "MyInt"); cts->set_ref("Class_defn", cls);
+        cls->add_list_ref("Class_typespecs", cts);
+        auto* xf = db.create(UhdmObjectType::IntVar);
+        xf->parent = cls; xf->set_string("VpiName", "x"); xf->set_int("VpiSize", 32); xf->set_bool("VpiSigned", true);
+        cls->add_list_ref("Variables", xf);
+        auto* ctor = db.create(UhdmObjectType::Function);
+        ctor->parent = cls; ctor->set_string("VpiName", "new");
+        auto* ai = db.create(UhdmObjectType::IoDecl);
+        ai->parent = ctor; ai->set_string("VpiName", "a"); ai->set_int("VpiDirection", UhdmVpi::VpiInput); ai->set_int("VpiSize", 32);
+        ctor->add_list_ref("Io_decls", ai);
+        auto* casg = db.create(UhdmObjectType::Assignment); casg->parent = ctor; casg->set_bool("VpiBlocking", true);
+        casg->set_ref("Lhs", make_ref(db, casg, "x", xf)); casg->set_ref("Rhs", make_ref(db, casg, "a", ai));
+        ctor->set_ref("Stmt", casg);
+        cls->add_list_ref("Task_funcs", ctor);
+        des->add_list_ref("AllClasses", cls);
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = top; arr->set_string("VpiName", "arr3d"); arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* rng = db.create(UhdmObjectType::Range); rng->parent = arr;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32)); rng->set_ref("Right_expr", make_const(db, rng, 1, 32));
+        arr->add_list_ref("Ranges", rng);
+        auto* qt = db.create(UhdmObjectType::ArrayTypespec);
+        qt->set_int("VpiArrayType", UhdmVpi::VpiQueueArray); qt->set_ref("Elem_typespec", cts);
+        auto* dt = db.create(UhdmObjectType::ArrayTypespec);
+        dt->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray); dt->set_ref("Elem_typespec", qt);
+        auto* ev = db.create(UhdmObjectType::ClassVar);
+        ev->parent = arr; ev->set_string("VpiName", "arr3d"); ev->set_int("VpiSize", 64); ev->set_ref("Typespec", dt);
+        arr->add_list_ref("Variables", ev);
+        auto* outv = db.create(UhdmObjectType::IntVar);
+        outv->parent = top; outv->set_string("VpiName", "outv"); outv->set_int("VpiSize", 32);
+        top->add_list_ref("Variables", arr); top->add_list_ref("Variables", outv);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* beg = db.create(UhdmObjectType::Begin); beg->parent = ini;
+        auto* b1 = db.create(UhdmObjectType::BitSelect); b1->parent = beg; b1->set_string("VpiName", "arr3d");
+        b1->set_ref("Actual_group", arr); b1->set_ref("VpiIndex", make_const(db, b1, 1, 32));
+        auto* a1 = db.create(UhdmObjectType::Assignment); a1->parent = beg; a1->set_bool("VpiBlocking", true);
+        a1->set_ref("Lhs", b1);
+        auto* na = db.create(UhdmObjectType::FuncCall); na->parent = a1; na->set_string("VpiName", "__new_array__");
+        na->add_list_ref("Tf_call_args", make_const(db, na, 3, 32));
+        a1->set_ref("Rhs", na);
+        beg->add_list_ref("Stmts", a1);
+        auto* b2a = db.create(UhdmObjectType::BitSelect); b2a->set_string("VpiName", "arr3d");
+        b2a->set_ref("Actual_group", arr); b2a->set_ref("VpiIndex", make_const(db, b2a, 1, 32));
+        auto* b2b = db.create(UhdmObjectType::BitSelect); b2b->set_string("VpiName", "arr3d");
+        b2b->set_ref("Actual_group", b2a); b2b->set_ref("VpiIndex", make_const(db, b2b, 2, 32));
+        auto* b2c = db.create(UhdmObjectType::BitSelect); b2c->set_string("VpiName", "arr3d");
+        b2c->set_ref("Actual_group", b2b); b2c->set_ref("VpiIndex", make_const(db, b2c, 0, 32));
+        auto* a2 = db.create(UhdmObjectType::Assignment); a2->parent = beg; a2->set_bool("VpiBlocking", true);
+        a2->set_ref("Lhs", b2c);
+        auto* nw = db.create(UhdmObjectType::FuncCall); nw->parent = a2; nw->set_string("VpiName", "new");
+        nw->add_list_ref("Tf_call_args", make_const(db, nw, 10, 32));
+        a2->set_ref("Rhs", nw);
+        beg->add_list_ref("Stmts", a2);
+        auto* a3 = db.create(UhdmObjectType::Assignment); a3->parent = beg; a3->set_bool("VpiBlocking", true);
+        a3->set_ref("Lhs", make_ref(db, a3, "outv", outv));
+        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = a3;
+        hp->add_list_ref("Path_elems", b2c);
+        hp->add_list_ref("Path_elems", make_ref(db, hp, "x", xf));
+        a3->set_ref("Rhs", hp);
+        beg->add_list_ref("Stmts", a3);
+        ini->set_ref("Stmt", beg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W259-3: 3D class-handle array resize, construct, and field read emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -8932,6 +9132,7 @@ int main() {
     wave256_regressions();
     wave257_regressions();
     wave258_regressions();
+    wave259_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

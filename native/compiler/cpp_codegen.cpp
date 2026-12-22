@@ -2926,6 +2926,71 @@ protected:
                 Node* high = ref1(port, "High_conn");
                 Node* low = ref1(port, "Low_conn");
                 Node* lowv = low ? (low->object_type() == OT::RefObj ? ref1(low, "Actual_group") : low) : nullptr;
+                if (high && port->name().find('.') == std::string::npos &&
+                    (!lowv || (!sig_by_node_.count(lowv) && !arr_by_node_.count(lowv)))) {
+                    Node* iface_inst = nullptr;
+                    if (high->object_type() == OT::RefObj) {
+                        if (Node* ha = ref1(high, "Actual_group"); ha && ha->object_type() == OT::InterfaceInst) {
+                            iface_inst = ha;
+                        } else {
+                            const std::string hn = tail_name(high->name());
+                            for (Node* p = parent; p && !iface_inst; p = p->parent) {
+                                if (auto cs = child_scopes_.find(p); cs != child_scopes_.end()) {
+                                    if (auto it = cs->second.find(hn); it != cs->second.end() && it->second->object_type() == OT::InterfaceInst)
+                                        iface_inst = it->second;
+                                }
+                                if (!iface_inst) {
+                                    if (auto ips = iface_port_scopes_.find(p); ips != iface_port_scopes_.end()) {
+                                        if (auto it = ips->second.find(hn); it != ips->second.end() && it->second->object_type() == OT::InterfaceInst)
+                                            iface_inst = it->second;
+                                    }
+                                }
+                            }
+                        }
+                    } else if (high->object_type() == OT::HierPath) {
+                        auto helems = path_elems(high);
+                        Node* cur = nullptr;
+                        size_t hi_idx = 0;
+                        if (!helems.empty() && top_node_ &&
+                            (helems[0]->name() == top_node_->name() || helems[0]->name() == tail_name(top_node_->def_name()))) {
+                            cur = top_node_;
+                            hi_idx = 1;
+                        } else if (!helems.empty()) {
+                            const std::string h0 = scope_elem_name(helems[0]);
+                            for (Node* p = parent; p && !cur; p = p->parent) {
+                                if (auto cs = child_scopes_.find(p); cs != child_scopes_.end()) {
+                                    if (auto it = cs->second.find(h0); it != cs->second.end()) { cur = it->second; hi_idx = 1; }
+                                }
+                                if (!cur) {
+                                    if (auto ips = iface_port_scopes_.find(p); ips != iface_port_scopes_.end()) {
+                                        if (auto it = ips->second.find(h0); it != ips->second.end()) { cur = it->second; hi_idx = 1; }
+                                    }
+                                }
+                            }
+                        }
+                        while (cur && hi_idx < helems.size()) {
+                            const std::string hn = scope_elem_name(helems[hi_idx]);
+                            Node* nx = nullptr;
+                            if (auto cs = child_scopes_.find(cur); cs != child_scopes_.end()) {
+                                if (auto it = cs->second.find(hn); it != cs->second.end()) nx = it->second;
+                            }
+                            if (!nx) {
+                                if (auto ips = iface_port_scopes_.find(cur); ips != iface_port_scopes_.end()) {
+                                    if (auto it = ips->second.find(hn); it != ips->second.end()) nx = it->second;
+                                }
+                            }
+                            if (!nx) { cur = nullptr; break; }
+                            cur = nx;
+                            ++hi_idx;
+                        }
+                        if (cur && cur->object_type() == OT::InterfaceInst) iface_inst = cur;
+                    }
+                    if (iface_inst) {
+                        iface_port_scopes_[child][port->name()] = iface_inst;
+                        aliased_ports_.insert(port);
+                        continue;
+                    }
+                }
                 if (!high || !lowv) continue;
                 if (sig_by_node_.count(lowv) || arr_by_node_.count(lowv)) continue;
                 Sig* tgt_sig = nullptr;
@@ -5310,6 +5375,25 @@ protected:
                     }
                     auto nit = scope_names_.find(sc);
                     if (nit != scope_names_.end()) {
+                        if (elems[idx]->object_type() == OT::BitSelect) {
+                            std::string bnm = elems[idx]->name();
+                            if (bnm.empty()) {
+                                if (Node* vp = ref1(elems[idx], "VpiParent")) bnm = vp->name();
+                                else if (Node* ag = ref1(elems[idx], "Actual_group")) bnm = ag->name();
+                            }
+                            if (!bnm.empty()) {
+                                auto kt = nit->second.find(bnm);
+                                if (kt != nit->second.end() && kt->second.sig) {
+                                    Node* bts = unwrap_ts(ref1(kt->second.sig->node, "Typespec"));
+                                    if (!kt->second.sig->packed_ranges.empty() ||
+                                        (bts && (bts->object_type() == OT::PackedArrayTypespec || bts->object_type() == OT::ArrayTypespec))) {
+                                        root = kt->second;
+                                        start_i = idx;
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
                         auto kt = nit->second.find(elems[idx]->name());
                         if (kt != nit->second.end() && kt->second.param) {
                             root = kt->second;
@@ -5434,6 +5518,50 @@ protected:
         s.w = root.sig->w;
         Node* ts = unwrap_ts(ref1(root.sig->node, "Typespec"));
         for (size_t i = start_i; i < elems.size(); ++i) {
+            if (elems[i]->object_type() == OT::BitSelect) {
+                Node* ix = ref1(elems[i], "VpiIndex");
+                ConstVal cv = ix ? parse_const(ix) : ConstVal{};
+                if (!cv.ok || cv.fill || cv.w > 64) {
+                    if (!quiet) err("unsupported non-constant index in hierarchical reference '" + hp->name() + "'");
+                    return s;
+                }
+                const int64_t iv = const_s64(cv);
+                if (ts && (ts->object_type() == OT::PackedArrayTypespec || ts->object_type() == OT::ArrayTypespec)) {
+                    Node* ets = ref1(ts, "Elem_typespec");
+                    uint32_t ew = static_cast<uint32_t>(std::clamp<int64_t>(ts_width(ets), 1, kMaxWidth));
+                    int64_t l = 0, r = 0;
+                    auto rngs = lst(ts, "Ranges");
+                    if (!rngs.empty()) {
+                        ConstVal lv = parse_const(ref1(rngs[0], "Left_expr"));
+                        ConstVal rv = parse_const(ref1(rngs[0], "Right_expr"));
+                        if (lv.ok && rv.ok && !lv.fill && !rv.fill) { l = const_s64(lv); r = const_s64(rv); }
+                    }
+                    const int64_t pos = (l >= r) ? (iv - r) : (r - iv);
+                    const int64_t cnt = std::abs(l - r) + 1;
+                    if (pos < 0 || pos >= cnt) {
+                        if (!quiet) err("packed array index out of bounds in hierarchical reference '" + hp->name() + "'");
+                        return s;
+                    }
+                    s.lo += static_cast<uint32_t>(pos) * ew;
+                    s.w = ew;
+                    ts = unwrap_ts(ets);
+                    continue;
+                }
+                if (i == start_i && root.sig && !root.sig->packed_ranges.empty() && ts &&
+                    (ts->object_type() == OT::StructTypespec || ts->object_type() == OT::UnionTypespec)) {
+                    const auto [l, r] = root.sig->packed_ranges[0];
+                    uint32_t ew = static_cast<uint32_t>(std::clamp<int64_t>(ts_width(ts), 1, kMaxWidth));
+                    const int64_t pos = (l >= r) ? (iv - r) : (r - iv);
+                    const int64_t cnt = std::abs(int64_t(l) - int64_t(r)) + 1;
+                    if (pos < 0 || pos >= cnt) {
+                        if (!quiet) err("packed array index out of bounds in hierarchical reference '" + hp->name() + "'");
+                        return s;
+                    }
+                    s.lo += static_cast<uint32_t>(pos) * ew;
+                    s.w = ew;
+                    continue;
+                }
+            }
             const std::string field = elems[i]->name();
             if (!ts || (ts->object_type() != OT::StructTypespec && ts->object_type() != OT::UnionTypespec)) {
                 if (!quiet) err("member access '" + field + "' on a non-struct/union type");
@@ -5992,6 +6120,9 @@ protected:
             }
             case OT::BitSelect: {
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok && ma.cls) return ma.cls;
+                std::vector<Node*> idxs;
+                if (Arr* na = sequence_chain_arr(n, idxs); na && na->elem_cls && idxs.size() == na->axes.size())
+                    return na->elem_cls;
                 Ref b = base_of(n);
                 if (b.arr && b.arr->elem_cls) return b.arr->elem_cls;
                 return nullptr;
@@ -6942,6 +7073,14 @@ protected:
                         return "std::dynamic_pointer_cast<" + expected_cls->cpp + ">(" + ma.expr + ")";
                     return ma.expr;
                 }
+                std::vector<Node*> idxs;
+                if (Arr* na = sequence_chain_arr(n, idxs); na && na->elem_cls && idxs.size() == na->axes.size()) {
+                    if (cur_rw_) cur_rw_->reads.insert(na->id);
+                    std::string expr = seq_chain_read_expr(na, idxs);
+                    if (expected_cls && na->elem_cls != expected_cls)
+                        return "std::dynamic_pointer_cast<" + expected_cls->cpp + ">(" + expr + ")";
+                    return expr;
+                }
                 Ref b = base_of(n);
                 if (b.arr && b.arr->elem_cls) {
                     Node* idx = ref1(n, "VpiIndex");
@@ -7241,6 +7380,51 @@ protected:
         auto* a = base_of(row).arr;
         if (!a || a->axes.size()!=2) return nullptr;
         return a;
+    }
+
+    Arr* sequence_chain_arr(Node* n, std::vector<Node*>& out_idxs) {
+        out_idxs.clear();
+        Node* cur = n;
+        while (cur && cur->object_type() == OT::BitSelect) {
+            out_idxs.push_back(ref1(cur, "VpiIndex"));
+            Node* base = ref1(cur, "Actual_group");
+            if (!base) base = ref1(cur, "VpiParent");
+            if (!base) return nullptr;
+            if (base->object_type() == OT::BitSelect) { cur = base; continue; }
+            Ref br = resolve_actual(base, cur->name(), cur);
+            if (!br.arr || br.arr->axes.size() < 2) return nullptr;
+            for (const auto& ax : br.arr->axes)
+                if (ax.kind == V::VpiAssocArray) return nullptr;
+            std::reverse(out_idxs.begin(), out_idxs.end());
+            if (out_idxs.empty() || out_idxs.size() > br.arr->axes.size()) return nullptr;
+            return br.arr;
+        }
+        return nullptr;
+    }
+
+    std::string axis_offset_at(const Arr* a, size_t level, Node* index) {
+        auto value = as_i64(index);
+        if (level >= a->axes.size()) return value;
+        const auto& axis = a->axes[level];
+        if (axis.kind != V::VpiStaticArray) return value;
+        const auto first = lit(static_cast<uint64_t>(axis.first));
+        value = "uint64_t(" + value + ")";
+        return "int64_t(" + (axis.descending ? first + "-" + value : value + "-" + first) + ")";
+    }
+
+    std::string seq_chain_read_expr(Arr* a, const std::vector<Node*>& idxs) {
+        std::string code = "[&]() -> std::shared_ptr<" + a->elem_cls->cpp + "> { ";
+        std::string prev = acc_arr(a);
+        for (size_t k = 0; k < idxs.size(); ++k) {
+            const std::string iv = "_si" + std::to_string(k);
+            const std::string cv = "_sc" + std::to_string(k);
+            code += "const auto& " + cv + " = " + prev + "; ";
+            code += "const int64_t " + iv + " = " + axis_offset_at(a, k, idxs[k]) + "; ";
+            code += "if (" + iv + " < 0 || static_cast<size_t>(" + iv + ") >= " + cv + ".size()) return nullptr; ";
+            prev = cv + "[static_cast<size_t>(" + iv + ")]";
+        }
+        code += "return " + prev + "; }()";
+        return code;
     }
 
     // Unsigned subtraction avoids overflow at either end of the signed
@@ -14823,6 +15007,70 @@ protected:
                     lit(a->depth)+") "+m->storage+"[_ix]=_value; }\n";
                 cur_scope_=save;
                 return;
+            }
+            {
+                std::vector<Node*> cidxs;
+                if (Arr* na = sequence_chain_arr(lhs, cidxs); na && na->axes.size() >= 3) {
+                    if (!blocking) {
+                        unsupported(lhs, "nonblocking nested sequence store");
+                        cur_scope_ = save;
+                        return;
+                    }
+                    if (cidxs.size() < na->axes.size() && rhs && rhs->object_type() == OT::FuncCall &&
+                        rhs->name() == "__new_array__" && na->axes[cidxs.size()].kind == V::VpiDynamicArray) {
+                        auto args = lst(rhs, "Tf_call_args");
+                        if (args.size() == 1) {
+                            if (cur_rw_) cur_rw_->writes.insert(na->id);
+                            o += I + "{\n";
+                            std::string prev = acc_arr(na);
+                            for (size_t k = 0; k < cidxs.size(); ++k) {
+                                const std::string iv = "_ri" + std::to_string(k);
+                                const std::string cv = "_rc" + std::to_string(k);
+                                o += I + "  auto& " + cv + " = " + prev + ";\n";
+                                o += I + "  const int64_t " + iv + " = " + axis_offset_at(na, k, cidxs[k]) + ";\n";
+                                o += I + "  if (" + iv + " >= 0 && static_cast<size_t>(" + iv + ") < " + cv + ".size()) {\n";
+                                prev = cv + "[static_cast<size_t>(" + iv + ")]";
+                            }
+                            cur_scope_ = rscope;
+                            o += I + "  const size_t _rn = static_cast<size_t>(std::max<int64_t>(0, " + as_i64(args[0]) + "));\n";
+                            o += I + "  " + prev + ".resize(_rn);\n";
+                            for (size_t k = 0; k < cidxs.size(); ++k) o += I + "  }\n";
+                            o += I + "}\n";
+                            cur_scope_ = save;
+                            return;
+                        }
+                    } else if (cidxs.size() == na->axes.size() && na->elem_cls) {
+                        if (cur_rw_) cur_rw_->writes.insert(na->id);
+                        o += I + "{\n";
+                        std::string prev = acc_arr(na);
+                        for (size_t k = 0; k + 1 < cidxs.size(); ++k) {
+                            const std::string iv = "_wi" + std::to_string(k);
+                            const std::string cv = "_wc" + std::to_string(k);
+                            o += I + "  auto& " + cv + " = " + prev + ";\n";
+                            o += I + "  const int64_t " + iv + " = " + axis_offset_at(na, k, cidxs[k]) + ";\n";
+                            o += I + "  if (" + iv + " >= 0 && static_cast<size_t>(" + iv + ") < " + cv + ".size()) {\n";
+                            prev = cv + "[static_cast<size_t>(" + iv + ")]";
+                        }
+                        const size_t last_k = cidxs.size() - 1;
+                        const std::string liv = "_wi_last";
+                        o += I + "  const int64_t " + liv + " = " + axis_offset_at(na, last_k, cidxs[last_k]) + ";\n";
+                        cur_scope_ = rscope;
+                        const std::string val = gen_cls_expr(rhs, na->elem_cls);
+                        o += I + "  auto _wv = " + val + ";\n";
+                        const auto last_kind = na->axes[last_k].kind;
+                        if (last_kind == V::VpiStaticArray) {
+                            o += I + "  if (" + liv + " >= 0 && static_cast<size_t>(" + liv + ") < " + prev + ".size()) " +
+                                 prev + "[static_cast<size_t>(" + liv + ")] = _wv;\n";
+                        } else {
+                            o += I + "  vsim_seq_wr<" + (last_kind == V::VpiQueueArray ? "true" : "false") + ">(" +
+                                 prev + ", " + liv + ", _wv);\n";
+                        }
+                        for (size_t k = 0; k + 1 < cidxs.size(); ++k) o += I + "  }\n";
+                        o += I + "}\n";
+                        cur_scope_ = save;
+                        return;
+                    }
+                }
             }
             if (auto* row = sequence_row(lhs)) {
                 if (!blocking || row->bounded_queue) unsupported(lhs,"bounded or nonblocking row store");
