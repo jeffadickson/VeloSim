@@ -14733,7 +14733,7 @@ protected:
                 if (Arr* qsrc = queue_slice(rnode)) {
                     if (!da->fixed_axes.empty() || qsrc->elem_is_str != da->elem_is_str ||
                         qsrc->elem_is_real != da->elem_is_real || qsrc->elem_is_shortreal != da->elem_is_shortreal ||
-                        qsrc->ew != da->ew || qsrc->esgn != da->esgn) {
+                        (!da->elem_is_real && (qsrc->ew != da->ew || qsrc->esgn != da->esgn))) {
                         unsupported(rnode, "incompatible unpacked array slice source");
                     } else {
                         o += ind + "{ const auto _qs = " + read_slice(rnode, qsrc) + "; _sv.assign(_qs.begin(), _qs.end()); }\n";
@@ -14744,7 +14744,7 @@ protected:
                     if (sa->fixed_axes.empty() != da->fixed_axes.empty() || sa_stride != da_stride ||
                         sa->elem_is_str != da->elem_is_str ||
                         sa->elem_is_real != da->elem_is_real || sa->elem_is_shortreal != da->elem_is_shortreal ||
-                        sa->ew != da->ew || sa->esgn != da->esgn) {
+                        (!da->elem_is_real && (sa->ew != da->ew || sa->esgn != da->esgn))) {
                         unsupported(rnode, "incompatible unpacked array slice source");
                     } else {
                         if (cur_rw_) cur_rw_->reads.insert(sa->id);
@@ -15307,7 +15307,7 @@ protected:
                     if (!blocking || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
                         sa->elem_is_str != la->elem_is_str ||
                         sa->elem_is_real != la->elem_is_real || sa->elem_is_shortreal != la->elem_is_shortreal ||
-                        sa->ew != la->ew || sa->esgn != la->esgn) {
+                        (!la->elem_is_real && (sa->ew != la->ew || sa->esgn != la->esgn))) {
                         unsupported(rhs, "incompatible unpacked array slice assignment");
                     } else {
                         if (cur_rw_) { cur_rw_->reads.insert(sa->id); cur_rw_->writes.insert(la->id); }

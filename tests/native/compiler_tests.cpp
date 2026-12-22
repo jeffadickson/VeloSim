@@ -10566,6 +10566,65 @@ static void wave278_regressions() {
     }
 }
 
+static void wave279_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W279-1: wreal declaration initializer lowered as continuous assignment (t_vams_wreal).
+    {
+        auto r = emit_text(
+            "module through(input wreal vin, output wreal vpass);\n"
+            "  assign vpass = vin;\n"
+            "endmodule\n"
+            "module within_range(input wreal vpass, input wreal gnd, output logic out);\n"
+            "  parameter real V_MIN = 0.5;\n"
+            "  parameter real V_MAX = 10.0;\n"
+            "  wreal in_int = vpass - gnd;\n"
+            "  assign out = (V_MIN <= in_int && in_int <= V_MAX);\n"
+            "endmodule\n"
+            "module t(input logic clk);\n"
+            "  real vin, gnd;\n"
+            "  wreal vpass;\n"
+            "  wire out;\n"
+            "  through u_t(.vin(vin), .vpass(vpass));\n"
+            "  within_range u_w(.vpass(vpass), .gnd(gnd), .out(out));\n"
+            "  integer cyc = 0;\n"
+            "  always @(posedge clk) begin\n"
+            "    cyc <= cyc + 1;\n"
+            "    if (cyc == 0) begin gnd = 0.0; vin = 0.2; end\n"
+            "    else if (cyc == 2) begin if (out != 0) $stop; end\n"
+            "    else if (cyc == 3) begin gnd = 0.0; vin = 0.6; end\n"
+            "    else if (cyc == 4) begin if (out != 1) $stop; end\n"
+            "    else if (cyc == 5) begin gnd = 0.6; vin = 0.8; end\n"
+            "    else if (cyc == 6) begin if (out != 0) $stop; end\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "in_int"),
+              "W279-1: wreal continuous declaration initializer updates continuously");
+    }
+    // W279-2: wreal unpacked array slice port binding and wreal-to-1-bit-wire bind.
+    {
+        auto r = emit_text(
+            "module wreal_bus(input wreal vin_bus[1:0], output wreal vout0, output wreal vout1);\n"
+            "  assign vout0 = vin_bus[0];\n"
+            "  assign vout1 = vin_bus[1];\n"
+            "endmodule\n"
+            "module second_level(in, out);\n"
+            "  input in;\n"
+            "  output out;\n"
+            "  wreal out;\n"
+            "  assign out = in ? 1.23456 : 7.8910;\n"
+            "endmodule\n"
+            "module t(input logic clk);\n"
+            "  wreal vin_upper_bus[1:0];\n"
+            "  wreal vout0, vout1;\n"
+            "  wire out2;\n"
+            "  wreal_bus u_wb(.vin_bus(vin_upper_bus[1:0]), .vout0(vout0), .vout1(vout1));\n"
+            "  second_level u_sl(.in(clk), .out(out2));\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W279-2: wreal unpacked array slice and wreal-to-wire ports emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10630,6 +10689,7 @@ int main() {
     wave276_regressions();
     wave277_regressions();
     wave278_regressions();
+    wave279_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
