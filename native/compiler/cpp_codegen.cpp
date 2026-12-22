@@ -10211,9 +10211,59 @@ protected:
         auto args = lst(call, "Tf_call_args");
         Node* type = args.size() == 1 ? unwrap_ts(ref1(args[0], "Typespec")) : nullptr;
         std::string suffix;
-        if (type && type->object_type() == OT::ArrayTypespec &&
-            type->get_field_int("VpiArrayType") == V::VpiQueueArray && lst(type,"Ranges").empty()) {
-            suffix = "$[$]";
+        auto append_range_suffix = [&](Node* rngs_owner) {
+            auto rngs = lst(rngs_owner, "Ranges");
+            if (rngs.empty()) return false;
+            std::string part;
+            for (Node* r : rngs) {
+                ConstVal lc = parse_const(ref1(r, "Left_expr"));
+                ConstVal rc = parse_const(ref1(r, "Right_expr"));
+                if (!lc.ok || !rc.ok) return false;
+                part += "[" + std::to_string(const_s64(lc)) + ":" + std::to_string(const_s64(rc)) + "]";
+            }
+            suffix += "$" + part;
+            return true;
+        };
+        if (!type && args.size() == 1 && args[0] && args[0]->object_type() == OT::RefObj) {
+            const size_t nerr = res_.errors.size();
+            Ref r = resolve_ref(args[0]);
+            while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+            if (r.arr) {
+                if (r.arr->akind == 1) suffix += "$[]";
+                else if (r.arr->akind == 2) {
+                    if (r.arr->queue_limit > 0) suffix += "$[$:" + std::to_string(r.arr->queue_limit - 1u) + "]";
+                    else suffix += "$[$]";
+                } else if (r.arr->akind == 3) {
+                    suffix += r.arr->assoc_str_key ? "$[string]" : "$[*]";
+                } else if (!r.arr->fixed_bounds.empty()) {
+                    suffix += "$";
+                    for (const auto& [l, rr] : r.arr->fixed_bounds)
+                        suffix += "[" + std::to_string(l) + ":" + std::to_string(rr) + "]";
+                } else if (r.arr->depth > 0) {
+                    suffix += "$[" + std::to_string(r.arr->left) + ":" + std::to_string(r.arr->right) + "]";
+                }
+                type = r.arr->ets;
+            } else if (r.sig && r.sig->node) {
+                type = unwrap_ts(ref1(r.sig->node, "Typespec"));
+            }
+        }
+        while (type && type->object_type() == OT::ArrayTypespec) {
+            const int64_t at = type->get_field_int("VpiArrayType");
+            if (at == V::VpiDynamicArray) {
+                suffix += "$[]";
+            } else if (at == V::VpiQueueArray) {
+                auto rngs = lst(type, "Ranges");
+                if (!rngs.empty()) {
+                    ConstVal hi = parse_const(ref1(rngs[0], "Right_expr"));
+                    if (hi.ok && const_s64(hi) >= 0 && const_s64(hi) < 2147483647LL)
+                        suffix += "$[$:" + std::to_string(const_s64(hi)) + "]";
+                    else suffix += "$[$]";
+                } else suffix += "$[$]";
+            } else if (at == V::VpiAssocArray) {
+                suffix += "$[*]";
+            } else {
+                append_range_suffix(type);
+            }
             type = unwrap_ts(ref1(type, "Elem_typespec"));
         }
         std::string name;

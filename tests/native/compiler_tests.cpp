@@ -10030,6 +10030,105 @@ static void wave270_regressions() {
     }
 }
 
+static void wave271_regressions() {
+    // W271-1: 4-state $test$plusargs and $value$plusargs (expr and stmt forms).
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.four_state = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  logic [31:0] v;\n"
+            "  logic hit;\n"
+            "  initial begin\n"
+            "    hit = $test$plusargs(\"PLUS\");\n"
+            "    if ($value$plusargs(\"INT=%d\", v)) hit = 1'b1;\n"
+            "    $value$plusargs(\"INT=%d\", v);\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "testPlusarg") && contains(r.header_source, "valuePlusarg"),
+              "W271-1: four-state $test$plusargs and $value$plusargs emit cleanly");
+    }
+    // W271-2: type_name_expr fallback on ArrayTypespec bounded queue/dyn/static/assoc.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto make_array_ts = [](UhdmDatabase& db, int64_t atype, UhdmObjectType elem_ot, int64_t lo, int64_t hi) {
+            auto* ats = db.create(UhdmObjectType::ArrayTypespec);
+            ats->set_int("VpiArrayType", atype);
+            auto* ets = db.create(elem_ot);
+            ets->parent = ats;
+            ats->set_ref("Elem_typespec", ets);
+            if (lo >= 0 && hi >= 0) {
+                auto* rng = db.create(UhdmObjectType::Range); rng->parent = ats;
+                auto* lc = db.create(UhdmObjectType::Constant); lc->parent = rng;
+                lc->set_int("VpiSize", 32); lc->set_string("VpiValue", "INT:" + std::to_string(lo));
+                auto* rc = db.create(UhdmObjectType::Constant); rc->parent = rng;
+                rc->set_int("VpiSize", 32); rc->set_string("VpiValue", "INT:" + std::to_string(hi));
+                rng->set_ref("Left_expr", lc); rng->set_ref("Right_expr", rc);
+                ats->add_list_ref("Ranges", rng);
+            }
+            return ats;
+        };
+        auto check_tn = [&](int64_t atype, int64_t lo, int64_t hi, const std::string& exp) {
+            UhdmDatabase db;
+            auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+            auto* top = db.create(UhdmObjectType::ModuleInst);
+            top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+            auto* s = db.create(UhdmObjectType::StringVar);
+            s->parent = top; s->set_string("VpiName", "s"); top->add_list_ref("Variables", s);
+            auto* proc = db.create(UhdmObjectType::Initial); proc->parent = top;
+            auto* asgn = db.create(UhdmObjectType::Assignment); asgn->parent = proc; asgn->set_bool("VpiBlocking", true);
+            auto* lhs = db.create(UhdmObjectType::RefObj); lhs->parent = asgn; lhs->set_string("VpiName", "s"); lhs->set_ref("Actual_group", s);
+            auto* call = db.create(UhdmObjectType::SysFuncCall); call->parent = asgn; call->set_string("VpiName", "$typename");
+            auto* arg = db.create(UhdmObjectType::RefObj); arg->parent = call; arg->set_string("VpiName", "a");
+            auto* ats = make_array_ts(db, atype, UhdmObjectType::IntTypespec, lo, hi);
+            ats->parent = arg; arg->set_ref("Typespec", ats);
+            call->add_list_ref("Tf_call_args", arg);
+            asgn->set_ref("Lhs", lhs); asgn->set_ref("Rhs", call);
+            proc->set_ref("Stmt", asgn); top->add_list_ref("Process", proc);
+            des->add_list_ref("Top_modules", top);
+            auto r = velosim::compiler::emit_cpp26_model(db, o);
+            return r.ok() && contains(r.header_source, exp.c_str());
+        };
+        CHECK(check_tn(UhdmVpi::VpiQueueArray, 0, 3, "int$[$:3]"), "W271-2a: bounded queue $typename fallback");
+        CHECK(check_tn(UhdmVpi::VpiDynamicArray, -1, -1, "int$[]"), "W271-2b: dynamic array $typename fallback");
+        CHECK(check_tn(UhdmVpi::VpiStaticArray, 3, 1, "int$[3:1]"), "W271-2c: static array $typename fallback");
+        CHECK(check_tn(UhdmVpi::VpiAssocArray, -1, -1, "int$[*]"), "W271-2d: assoc array $typename fallback");
+    }
+    // W271-3: $typename on RefObj resolving to an ArrayVar.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = top; arr->set_string("VpiName", "q3"); arr->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
+        auto* ets = db.create(UhdmObjectType::IntTypespec); ets->parent = arr; arr->set_ref("Typespec", ets);
+        auto* rng = db.create(UhdmObjectType::Range); rng->parent = arr;
+        auto* lc = db.create(UhdmObjectType::Constant); lc->parent = rng; lc->set_int("VpiSize", 32); lc->set_string("VpiValue", "INT:0");
+        auto* rc = db.create(UhdmObjectType::Constant); rc->parent = rng; rc->set_int("VpiSize", 32); rc->set_string("VpiValue", "INT:3");
+        rng->set_ref("Left_expr", lc); rng->set_ref("Right_expr", rc);
+        arr->add_list_ref("Ranges", rng);
+        top->add_list_ref("Variables", arr);
+        auto* s = db.create(UhdmObjectType::StringVar);
+        s->parent = top; s->set_string("VpiName", "s"); top->add_list_ref("Variables", s);
+        auto* proc = db.create(UhdmObjectType::Initial); proc->parent = top;
+        auto* asgn = db.create(UhdmObjectType::Assignment); asgn->parent = proc; asgn->set_bool("VpiBlocking", true);
+        auto* lhs = db.create(UhdmObjectType::RefObj); lhs->parent = asgn; lhs->set_string("VpiName", "s"); lhs->set_ref("Actual_group", s);
+        auto* call = db.create(UhdmObjectType::SysFuncCall); call->parent = asgn; call->set_string("VpiName", "$typename");
+        auto* arg = db.create(UhdmObjectType::RefObj); arg->parent = call; arg->set_string("VpiName", "q3"); arg->set_ref("Actual_group", arr);
+        call->add_list_ref("Tf_call_args", arg);
+        asgn->set_ref("Lhs", lhs); asgn->set_ref("Rhs", call);
+        proc->set_ref("Stmt", asgn); top->add_list_ref("Process", proc);
+        des->add_list_ref("Top_modules", top);
+        auto r = velosim::compiler::emit_cpp26_model(db, o);
+        CHECK(r.ok() && contains(r.header_source, "int$[$:3]"), "W271-3: RefObj bounded queue $typename fallback");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10086,6 +10185,7 @@ int main() {
     wave268_regressions();
     wave269_regressions();
     wave270_regressions();
+    wave271_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

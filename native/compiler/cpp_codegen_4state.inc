@@ -440,6 +440,11 @@ private:
                     const SW a = self(args[0]);
                     return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";
                 }
+                if (compat4() && (n->name() == "$test$plusargs" || n->name() == "$value$plusargs")) {
+                    std::string pe = gen_plusarg4(n, n->name(), args);
+                    if (!pe.empty()) return pe;
+                    return LT(sw.w) + "::allx()";
+                }
                 unsupported(n, "four-state system function " + n->name());
                 return LT(sw.w) + "::allx()";
             }
@@ -1147,6 +1152,9 @@ private:
                     // The boundary can be startup, a clocked eval or final.
                     // Unwind nested generated calls without exiting the host.
                     o += I + "throw ModelExit{};\n";
+                } else if (compat4() && (nm == "$test$plusargs" || nm == "$value$plusargs")) {
+                    std::string pe = gen_plusarg4(s, nm, lst(s, "Tf_call_args"));
+                    if (!pe.empty()) o += I + "(void)" + pe + ";\n";
                 } else unsupported(s, "four-state system task " + nm);
                 return;
             }
@@ -1157,6 +1165,74 @@ private:
                 err(std::string("unsupported statement ") + std::string(s->class_name()));
                 return;
         }
+    }
+
+    std::string str_arg4(Node* a) {
+        if (!a) return "std::string{}";
+        if (a->object_type() == OT::Constant) {
+            const auto value = a->get_field_string("VpiValue");
+            if (value.starts_with("STRING:"))
+                return "std::string(\"" + clit(value.substr(7)) + "\")";
+        }
+        const SW asw = self(a);
+        const uint32_t w = std::max<uint32_t>(asw.w, 1u);
+        if (w <= 64u)
+            return "vsim_rt::sv_u64_to_str((" + gen4(a, w, false) + ").low64())";
+        const uint32_t nb = (w + 7u) / 8u;
+        return "[&]() -> std::string { const auto _lv = " + gen4(a, w, false) +
+               "; std::string _s; _s.reserve(" + std::to_string(nb) + "u); "
+               "for (uint32_t _bi = " + std::to_string(nb) + "u; _bi-- > 0;) { "
+               "uint8_t _ch = 0; for (uint32_t _b = 0; _b < 8u; ++_b) { "
+               "const uint32_t _p = _bi * 8u + _b; if (_p < " + std::to_string(w) + "u && !_lv.bit_b(_p) && _lv.bit_a(_p)) "
+               "_ch |= static_cast<uint8_t>(1u << _b); } "
+               "if (_ch) _s.push_back(static_cast<char>(_ch)); } return _s; }()";
+    }
+
+    std::string gen_plusarg4(Node* n, const std::string& nm, std::span<Node* const> args) {
+        if (!compat4() || args.empty() || !args[0]) {
+            unsupported(n, "four-state system function " + nm);
+            return {};
+        }
+        if (nm == "$test$plusargs") {
+            return "(_ctx && _ctx->testPlusarg(" + str_arg4(args[0]) + ") ? vsim_rt::Lv<32>(1ULL) : vsim_rt::Lv<32>(0ULL))";
+        }
+        if (args.size() < 2 || !args[1]) {
+            unsupported(n, "four-state $value$plusargs requires target argument");
+            return {};
+        }
+        LV4 lv = parse_lv4(args[1]);
+        if ((!lv.sig && !lv.arr && !lv.concat) || lv.w == 0 || lv.w > kMaxWidth ||
+            (lv.sig && (lv.sig->vkind == 1 || lv.sig->vkind == 2))) {
+            unsupported(n, "four-state $value$plusargs target unsupported");
+            return {};
+        }
+        const std::string lvt = LT(lv.w);
+        std::string b = "[&]() -> vsim_rt::Lv<32> {\n";
+        b += "  std::string _vp_val, _vp_sp;\n";
+        b += "  if (!(_ctx && _ctx->valuePlusarg(" + str_arg4(args[0]) + ", _vp_val, _vp_sp))) return vsim_rt::Lv<32>(0ULL);\n";
+        b += "  " + lvt + " _vp_lv = " + lvt + "::zero();\n";
+        b += "  if (_vp_sp == \"%s\") {\n";
+        b += "    const size_t _n = _vp_val.size();\n";
+        b += "    for (size_t _i = 0; _i < _n; ++_i) {\n";
+        b += "      const size_t _byte = _n - 1u - _i;\n";
+        b += "      const unsigned _ch = static_cast<unsigned char>(_vp_val[_i]);\n";
+        b += "      for (unsigned _b = 0; _b < 8u; ++_b) {\n";
+        b += "        const size_t _pos = _byte * 8u + _b;\n";
+        b += "        if (_pos < " + std::to_string(lv.w) + "u) _vp_lv.set_bit(static_cast<int64_t>(_pos), (_ch >> _b) & 1u, 0u);\n";
+        b += "      }\n";
+        b += "    }\n";
+        b += "    _vp_lv.norm();\n";
+        b += "  } else {\n";
+        b += "    vsim_rt::ScanSrc _src; _src.s = &_vp_val;\n";
+        b += "    std::vector<uint32_t> _wd{" + std::to_string(lv.w) + "u};\n";
+        b += "    std::vector<vsim_rt::ScanOut> _so(1);\n";
+        b += "    (void)vsim_rt::sv_scan(_src, _vp_sp, _wd, _so);\n";
+        b += "    for (unsigned _wi = 0; _wi < " + lvt + "::N && _wi < _so[0].w.size(); ++_wi) _vp_lv.a[_wi] = _so[0].w[_wi];\n";
+        b += "    _vp_lv.norm();\n";
+        b += "  }\n";
+        emit_store4(lv, "_vp_lv", false, false, b, 1);
+        b += "  return vsim_rt::Lv<32>(1ULL);\n}()";
+        return b;
     }
 
     void gen_fn4(Fn* f) {
