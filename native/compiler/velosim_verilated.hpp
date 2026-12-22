@@ -35,6 +35,10 @@
 #include <variant>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
+
 #if defined(__cplusplus) && __cplusplus >= 202002L
 #include <coroutine>
 #endif
@@ -330,6 +334,15 @@ public:
                     static_cast<int>(file.size()), file.data(), line);
         std::fflush(stdout);
     }
+    void qualifierCaseMultiViolation(const char* kind, std::string_view file, unsigned line, const char* scope, uint32_t width, uint64_t val) const {
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but multiple matches found for '%u'h%llx'\n",
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                    scope ? scope : "", kind ? kind : "unique", width, static_cast<unsigned long long>(val));
+        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                    static_cast<int>(file.size()), file.data(), line);
+        std::fflush(stdout);
+    }
     void fatalOnError(bool) {}
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
@@ -394,7 +407,7 @@ struct Verilated {
 namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; };
-struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; int kind = 0; std::string* str_ptr = nullptr; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; bool traceable = true; int kind = 0; std::string* str_ptr = nullptr; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
@@ -1368,7 +1381,11 @@ inline void sv_assert_control(int64_t type) {
 inline int64_t sv_system(const std::string& cmd) {
     std::fflush(nullptr);
     const int r = std::system(cmd.c_str());
+#ifndef _WIN32
+    return r < 0 ? -1 : (WIFEXITED(r) ? static_cast<int64_t>(WEXITSTATUS(r)) : static_cast<int64_t>(r));
+#else
     return r >= 0 ? static_cast<int64_t>(r >> 8) : static_cast<int64_t>(r);
+#endif
 }
 
 // ---- $strobe / $monitor (postponed region, flushed at the end of each eval) ----
@@ -4360,6 +4377,7 @@ public:
         std::vector<uint64_t> cur;
         for (size_t i = 0; i < rt_->sigs.size(); ++i) {
             const auto& s = rt_->sigs[i];
+            if (!s.traceable) continue;
             const uint32_t n = vsim_rt::nwords(s.width);
             cur.assign(2u * n, 0);
             vsim_rt::v_read_ab(vsim_rt::view_of(s), cur.data(), cur.data() + n);
@@ -4394,7 +4412,7 @@ private:
         std::fprintf(f_, "$scope module %s $end\n", s.name.c_str());
         for (size_t i = 0; i < rt_->sigs.size(); ++i) {
             const auto& g = rt_->sigs[i];
-            if (g.scope != sc) continue;
+            if (g.scope != sc || !g.traceable) continue;
             if (g.width == 1 && !g.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(i).c_str(), g.name.c_str());
             else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", g.width, ident(i).c_str(), g.name.c_str(), g.left, g.right);
         }

@@ -897,12 +897,18 @@ private:
                 }
                 if (qual != 0 && opts_.assertions && opts_.assert_case) {
                     const char* qkind = qual == 2 ? "priority" : "unique";
-                    auto emit_case_violation4 = [&](std::string& dst, int d) {
+                    auto emit_case_violation4 = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
                         if (compat4()) {
                             dst += D + "if (_ctx->assertOn()) {\n";
-                            dst += D + "  _ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                                   cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                            if (multi && W <= 64) {
+                                dst += D + "  _ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
+                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + ".a[0]));\n";
+                            } else {
+                                dst += D + "  _ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                            }
                             dst += D + "  _aborted = true;\n" + D + "  _ctx->recordError();\n";
                             dst += D + "}\n";
                         } else {
@@ -929,10 +935,15 @@ private:
                         o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai)
                             o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                        const std::string vcond = (qual == 3 || has_def) ? (qm + " > 1") : (qm + " != 1");
-                        o += I + "  if (" + vcond + ") {\n";
-                        emit_case_violation4(o, in + 2);
-                        o += I + "  }\n";
+                        o += I + "  if (" + qm + " > 1) {\n";
+                        emit_case_violation4(o, in + 2, true);
+                        o += I + "  }";
+                        if (qual == 1 && !has_def) {
+                            o += " else if (" + qm + " == 0) {\n";
+                            emit_case_violation4(o, in + 2, false);
+                            o += I + "  }";
+                        }
+                        o += "\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
                             gen_stmt4(arms[ai].second, o, in + 2, comb);
@@ -1515,6 +1526,7 @@ private:
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + ".a[0]), " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + BL(s->has_range) + ", static_cast<void*>(&" + s->cpp + ".b[0]));\n";
+            if (s->trace_off) o += "    rt.sigs.back().traceable = false;\n";
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty()) continue;

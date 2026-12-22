@@ -8441,6 +8441,190 @@ void wave256_regressions() {
     }
 }
 
+void wave257_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.assertions = true;
+        o.assert_case = true;
+        o.emit_vpi = true;
+        o.emit_trace = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p; c->set_int("VpiSize", bits); c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p; r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    auto build_unique_case_db = [&](UhdmDatabase& db, bool tracing_off) {
+        auto [des, top] = make_design(db, "t");
+        auto* addr = db.create(UhdmObjectType::LogicVar);
+        addr->parent = top; addr->set_string("VpiName", "addr"); addr->set_int("VpiSize", 12);
+        auto* m0 = db.create(UhdmObjectType::LogicVar);
+        m0->parent = top; m0->set_string("VpiName", "m0"); m0->set_int("VpiSize", 12);
+        auto* m1 = db.create(UhdmObjectType::LogicVar);
+        m1->parent = top; m1->set_string("VpiName", "m1"); m1->set_int("VpiSize", 12);
+        auto* hit = db.create(UhdmObjectType::LogicVar);
+        hit->parent = top; hit->set_string("VpiName", "hit"); hit->set_int("VpiSize", 1);
+        auto* net = db.create(UhdmObjectType::LogicNet);
+        net->parent = top; net->set_string("VpiName", "clk"); net->set_int("VpiSize", 1);
+        if (tracing_off) {
+            for (UhdmNode* sig : {addr, m0, m1, hit, net}) {
+                auto* at = db.create(UhdmObjectType::Attribute);
+                at->parent = sig; at->set_string("VpiName", "vfe.tracing_off.1"); at->set_string("VpiValue", "1");
+                sig->add_list_ref("Attributes", at);
+            }
+        }
+        top->add_list_ref("Variables", addr);
+        top->add_list_ref("Variables", m0);
+        top->add_list_ref("Variables", m1);
+        top->add_list_ref("Variables", hit);
+        top->add_list_ref("Nets", net);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* cs = db.create(UhdmObjectType::CaseStmt); cs->parent = ini;
+        cs->set_int("VpiCaseType", UhdmVpi::VpiCaseExact);
+        cs->set_int("VpiQualifier", 1);
+        cs->set_ref("VpiCondition", make_ref(db, cs, "addr", addr));
+        auto mk_item = [&](UhdmNode* match_var, uint64_t val) {
+            auto* ci = db.create(UhdmObjectType::CaseItem); ci->parent = cs;
+            if (match_var) ci->add_list_ref("VpiExprs", make_ref(db, ci, match_var->name().c_str(), match_var));
+            auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ci; asg->set_bool("VpiBlocking", true);
+            asg->set_ref("Lhs", make_ref(db, asg, "hit", hit));
+            asg->set_ref("Rhs", make_const(db, asg, val, 1));
+            ci->set_ref("Stmt", asg);
+            return ci;
+        };
+        cs->add_list_ref("Case_items", mk_item(m0, 1));
+        cs->add_list_ref("Case_items", mk_item(m1, 1));
+        cs->add_list_ref("Case_items", mk_item(nullptr, 0));
+        ini->set_ref("Stmt", cs);
+        top->add_list_ref("Process", ini);
+        return des;
+    };
+    // W257-1: two-state unique case emits qualifierCaseMultiViolation on >1 matches (t_assert_unique_case_bad).
+    {
+        UhdmDatabase db;
+        (void)build_unique_case_db(db, false);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "qualifierCaseMultiViolation(\"unique\""),
+              "W257-1: two-state unique case emits qualifierCaseMultiViolation");
+    }
+    // W257-2: vfe.tracing_off.1 emits rt.sigs.back().traceable = false in two-state (t_trace_empty).
+    {
+        UhdmDatabase db;
+        (void)build_unique_case_db(db, true);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "rt.sigs.back().traceable = false;"),
+              "W257-2: two-state vfe.tracing_off.1 disables tracing in _register_vpi");
+    }
+    // W257-3: four-state vfe.tracing_off.1 and unique case emit traceable = false and qualifierCaseMultiViolation.
+    {
+        UhdmDatabase db;
+        (void)build_unique_case_db(db, true);
+        auto o4 = mk_opts();
+        o4.four_state = true;
+        auto r = velosim::compiler::emit_cpp26_model(db, o4);
+        CHECK(r.ok() && contains(r.header_source, "rt.sigs.back().traceable = false;") &&
+              contains(r.header_source, "qualifierCaseMultiViolation(\"unique\""),
+              "W257-3: four-state vfe.tracing_off.1 and unique case multi-match");
+    }
+    // W257-4: $unit fixed array accessed from a class method emits _g_top-> (t_timing_dynscope).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* pkg = db.create(UhdmObjectType::Package);
+        pkg->parent = des; pkg->set_string("VpiName", "$unit"); pkg->set_bool("VpiUnit", true);
+        auto* arr = db.create(UhdmObjectType::ArrayVar);
+        arr->parent = pkg; arr->set_string("VpiName", "tbl"); arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+        auto* rng = db.create(UhdmObjectType::Range); rng->parent = arr;
+        rng->set_ref("Left_expr", make_const(db, rng, 0, 32)); rng->set_ref("Right_expr", make_const(db, rng, 3, 32));
+        arr->add_list_ref("Ranges", rng);
+        auto* el = db.create(UhdmObjectType::LogicVar); el->parent = arr; el->set_string("VpiName", "tbl"); el->set_int("VpiSize", 32);
+        arr->add_list_ref("Variables", el);
+        pkg->add_list_ref("Variables", arr);
+        des->add_list_ref("AllPackages", pkg);
+        auto* cls = db.create(UhdmObjectType::ClassDefn);
+        cls->parent = des; cls->set_string("VpiName", "worker");
+        auto* cts = db.create(UhdmObjectType::ClassTypespec);
+        cts->parent = cls; cts->set_string("VpiName", "worker"); cts->set_ref("Class_defn", cls);
+        cls->add_list_ref("Class_typespecs", cts);
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = cls; fn->set_string("VpiName", "touch");
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = fn; asg->set_bool("VpiBlocking", true);
+        auto* bs = db.create(UhdmObjectType::BitSelect); bs->parent = asg; bs->set_string("VpiName", "tbl");
+        bs->set_ref("Actual_group", arr); bs->set_ref("VpiIndex", make_const(db, bs, 1, 32));
+        asg->set_ref("Lhs", bs);
+        asg->set_ref("Rhs", make_const(db, asg, 42, 32));
+        fn->set_ref("Stmt", asg);
+        cls->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("AllClasses", cls);
+        auto* obj = db.create(UhdmObjectType::ClassVar);
+        obj->parent = top; obj->set_string("VpiName", "w"); obj->set_int("VpiSize", 64); obj->set_ref("Typespec", cts);
+        top->add_list_ref("Variables", obj);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* call = db.create(UhdmObjectType::MethodTaskCall); call->parent = ini; call->set_string("VpiName", "touch");
+        call->set_ref("Prefix", make_ref(db, call, "w", obj)); call->set_ref("Task", fn);
+        ini->set_ref("Stmt", call);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "_g_top->"),
+              "W257-4: $unit fixed array accessed inside class method qualifies via _g_top->");
+    }
+    // W257-5: unpacked fixed-array PartSelect slice comparison a[5:3] == b[2:0] (t_slice_cmp).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto mk_fa = [&](const char* nm) {
+            auto* a = db.create(UhdmObjectType::ArrayVar);
+            a->parent = top; a->set_string("VpiName", nm); a->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
+            auto* r = db.create(UhdmObjectType::Range); r->parent = a;
+            r->set_ref("Left_expr", make_const(db, r, 7, 32)); r->set_ref("Right_expr", make_const(db, r, 0, 32));
+            a->add_list_ref("Ranges", r);
+            auto* ev = db.create(UhdmObjectType::LogicVar); ev->parent = a; ev->set_string("VpiName", nm); ev->set_int("VpiSize", 8);
+            a->add_list_ref("Variables", ev);
+            return a;
+        };
+        auto* a = mk_fa("a"); auto* b = mk_fa("b");
+        auto* eq_out = db.create(UhdmObjectType::LogicVar);
+        eq_out->parent = top; eq_out->set_string("VpiName", "eq_out"); eq_out->set_int("VpiSize", 1);
+        top->add_list_ref("Variables", a); top->add_list_ref("Variables", b); top->add_list_ref("Variables", eq_out);
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
+        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
+        asg->set_ref("Lhs", make_ref(db, asg, "eq_out", eq_out));
+        auto* eq = db.create(UhdmObjectType::Operation); eq->parent = asg; eq->set_int("VpiOpType", UhdmVpi::VpiEqOp);
+        auto* psa = db.create(UhdmObjectType::PartSelect); psa->parent = eq; psa->set_string("VpiName", "a");
+        psa->set_ref("Actual_group", a); psa->set_ref("Left_range", make_const(db, psa, 5, 32)); psa->set_ref("Right_range", make_const(db, psa, 3, 32));
+        auto* psb = db.create(UhdmObjectType::PartSelect); psb->parent = eq; psb->set_string("VpiName", "b");
+        psb->set_ref("Actual_group", b); psb->set_ref("Left_range", make_const(db, psb, 2, 32)); psb->set_ref("Right_range", make_const(db, psb, 0, 32));
+        eq->add_list_ref("Operands", psa); eq->add_list_ref("Operands", psb);
+        asg->set_ref("Rhs", eq);
+        ini->set_ref("Stmt", asg);
+        top->add_list_ref("Process", ini);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok(), "W257-5: unpacked fixed-array PartSelect slice comparison emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -8483,6 +8667,7 @@ int main() {
     wave254_regressions();
     wave255_regressions();
     wave256_regressions();
+    wave257_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -52,6 +52,7 @@ struct Sig {
     bool static_prop = false; // Scalar class statics belong to the enclosing simulation model.
     bool forced = false; // target of a procedural `force` (stores are suppressed while fz<id> is set)
     bool is_net = false;
+    bool trace_off = false;
     Node* node = nullptr;
     Node* init = nullptr;
     bool blk_init = false; // automatic local declared inside a nested block: initialised at block entry
@@ -1038,6 +1039,7 @@ protected:
         s->sgn = sgn;
         s->local = local;
         s->node = n;
+        s->trace_off = (n != nullptr && has_attr(n, "vfe.tracing_off.1"));
         if (w > 64) any_wide_ = true;
         Sig* p = s.get();
         sigs_.push_back(std::move(s));
@@ -16068,14 +16070,20 @@ protected:
                 if (qual != 0 && opts_.assertions && opts_.assert_case) {
                     const std::string owner = cur_cls_ ? "_g_top->" : "";
                     const char* qkind = qual == 2 ? "priority" : "unique";
-                    auto emit_case_violation = [&](std::string& dst, int d) {
+                    auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
                         std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
                         if (comb) en = "(" + owner + "_init_done && " + en + ")";
                         dst += D + "if (" + en + ") {\n";
                         if (compat()) {
-                            dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                                   cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                            if (multi && !is_real_case && W <= 64) {
+                                dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
+                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "));\n";
+                            } else {
+                                dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
+                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                            }
                         }
                         dst += D + "  " + owner + "_record_task(true, true);\n";
                         dst += D + "}\n";
@@ -16104,10 +16112,15 @@ protected:
                         o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai)
                             o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                        const std::string vcond = (qual == 3 || has_def) ? (qm + " > 1") : (qm + " != 1");
-                        o += I + "  if (" + vcond + ") {\n";
-                        emit_case_violation(o, in + 2);
-                        o += I + "  }\n";
+                        o += I + "  if (" + qm + " > 1) {\n";
+                        emit_case_violation(o, in + 2, true);
+                        o += I + "  }";
+                        if (qual == 1 && !has_def) {
+                            o += " else if (" + qm + " == 0) {\n";
+                            emit_case_violation(o, in + 2, false);
+                            o += I + "  }";
+                        }
+                        o += "\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
                             if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
@@ -22112,13 +22125,19 @@ protected:
         if (qual != 0 && opts_.assertions && opts_.assert_case) {
             const std::string owner = cur_cls_ ? "_g_top->" : "";
             const char* qkind = qual == 2 ? "priority" : "unique";
-            auto emit_case_violation = [&](std::string& dst, int d) {
+            auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                 const std::string D = ind_s(d);
                 const std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
                 dst += D + "if (" + en + ") {\n";
                 if (compat()) {
-                    dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                           cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                    if (multi && !is_real_case && W <= 64) {
+                        dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
+                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
+                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "));\n";
+                    } else {
+                        dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
+                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\");\n";
+                    }
                 }
                 dst += D + "  " + owner + "_record_task(true, true);\n";
                 dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
@@ -22144,10 +22163,15 @@ protected:
                 o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                 for (size_t ai = 0; ai < arms.size(); ++ai)
                     o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                const std::string vcond = (qual == 3 || has_def) ? (qm + " > 1") : (qm + " != 1");
-                o += I + "  if (" + vcond + ") {\n";
-                emit_case_violation(o, in + 2);
-                o += I + "  }\n";
+                o += I + "  if (" + qm + " > 1) {\n";
+                emit_case_violation(o, in + 2, true);
+                o += I + "  }";
+                if (qual == 1 && !has_def) {
+                    o += " else if (" + qm + " == 0) {\n";
+                    emit_case_violation(o, in + 2, false);
+                    o += I + "  }";
+                }
+                o += "\n";
                 for (size_t ai = 0; ai < arms.size(); ++ai) {
                     o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
                     gen_coro_stmt(arms[ai].second, o, in + 2);
@@ -25857,6 +25881,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
+            if (s->trace_off) o += "    rt.sigs.back().traceable = false;\n";
             if (s->vkind) o += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
             if (s->vkind == 2) o += "    rt.sigs.back().str_ptr = &" + s->cpp + ";\n";
             if (s->packed_ranges.size() > 1) {
