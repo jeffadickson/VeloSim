@@ -4864,6 +4864,7 @@ protected:
         uint32_t lo = 0;
         std::vector<Sig*> all_sigs;
         std::vector<Arr*> all_arrs;
+        Node* param_node = nullptr;
         std::string safe_read_expr() const {
             const std::string f = "_m_" + sanitize(member);
             return "((" + handle_expr + ")." + f + " ? *(" + handle_expr + ")." + f + " : 0)";
@@ -5012,6 +5013,33 @@ protected:
             va.proto_arr = va.all_arrs[0];
             va.ok = true;
             return va;
+        }
+        if (idx + 1 == elems.size()) {
+            Node* first_param = nullptr;
+            ConstVal first_cv;
+            bool consistent = true;
+            for (Node* inst : *iinsts) {
+                auto nit = scope_names_.find(inst);
+                if (nit == scope_names_.end()) continue;
+                auto jt = nit->second.find(seg);
+                if (jt == nit->second.end() || !jt->second.param) { consistent = false; break; }
+                ConstVal cv = parse_const(jt->second.param);
+                if (!cv.ok) { consistent = false; break; }
+                if (!first_param) {
+                    first_param = jt->second.param;
+                    first_cv = cv;
+                } else if (cv.w != first_cv.w || cv.sgn != first_cv.sgn || cv.words != first_cv.words) {
+                    consistent = false;
+                    break;
+                }
+            }
+            if (consistent && first_param) {
+                va.param_node = first_param;
+                va.w = first_cv.w ? first_cv.w : 32u;
+                va.sgn = first_cv.sgn;
+                va.ok = true;
+                return va;
+            }
         }
         return VifAccess{};
     }
@@ -6820,9 +6848,53 @@ protected:
                     if (!ref.sig->local && cur_rw_) cur_rw_->writes.insert(ref.sig->id);
                     return rd_raw(ref.sig) + " = " + value + "; ";
                 }
+            } else if (actual->object_type() == OT::BitSelect) {
+                Ref b = base_of(actual);
+                Node* idx = ref1(actual, "VpiIndex");
+                if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty() && b.arr->fixed_axes.empty()) {
+                    if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
+                    if (b.arr->akind == 3)
+                        return acc_arr(b.arr) + "[" + array_key(b.arr, idx) + "] = " + value + "; ";
+                    if (b.arr->akind == 0)
+                        return "{ const int64_t _ix = (" + arr_index_i64(b.arr, idx, actual) + ") - " + std::to_string(b.arr->lo) +
+                               "LL; if (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) + ") " +
+                               acc_arr(b.arr) + "[static_cast<size_t>(_ix)] = " + value + "; } ";
+                    return std::string(b.arr->akind == 2 ? "vsim_seq_wr<true>(" : "vsim_seq_wr<false>(") +
+                           acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ", " + value + "); ";
+                }
             } else if (actual->object_type() == OT::HierPath) {
                 ClsAccess ca = resolve_cls_hier(actual);
                 if (ca.ok && ca.field_sig && ca.field_sig->vkind == 6) return ca.expr + " = " + value + "; ";
+                auto elems = path_elems(actual);
+                if (elems.size() >= 2 && elems.back()->object_type() == OT::BitSelect) {
+                    const auto cr = class_root(elems);
+                    if (cr.type) {
+                        Cls* c = cr.type;
+                        std::string acc = cr.storage ? rd_raw(cr.storage) : gen_cls_expr(elems[0]);
+                        for (size_t i = cr.next; c && i < elems.size(); ++i) {
+                            if (i + 1 == elems.size() && elems[i]->object_type() == OT::BitSelect) {
+                                if (Arr* af = c->find_arr_field(elems[i]->name()); af && !af->elem_vif_def.empty() && af->axes.empty() && af->fixed_axes.empty()) {
+                                    const std::string aexpr = af->static_prop ? (cur_cls_ ? "_g_top->" + af->cpp : af->cpp) :
+                                        ((elems[0]->name() == "this" && i == 1) ? ("this->" + af->cpp) : (checked_instance(elems[i], acc) + "->" + af->cpp));
+                                    Node* idx = ref1(elems[i], "VpiIndex");
+                                    if (af->akind == 3)
+                                        return aexpr + "[" + array_key(af, idx) + "] = " + value + "; ";
+                                    if (af->akind == 0)
+                                        return "{ auto& _va = " + aexpr + "; const int64_t _ix = (" + arr_index_i64(af, idx, elems[i]) + ") - " + std::to_string(af->lo) +
+                                               "LL; if (_ix >= 0 && static_cast<size_t>(_ix) < _va.size()) _va[static_cast<size_t>(_ix)] = " + value + "; } ";
+                                    return std::string(af->akind == 2 ? "vsim_seq_wr<true>(" : "vsim_seq_wr<false>(") +
+                                           aexpr + ", " + array_key(af, idx) + ", " + value + "); ";
+                                }
+                                break;
+                            }
+                            Sig* f = c->find_field(elems[i]->name());
+                            if (!f || f->vkind != 3 || !f->cls) break;
+                            acc = f->static_prop ? rd_raw(f) :
+                                ((elems[0]->name() == "this" && i == 1) ? ("this->" + f->cpp) : (checked_instance(elems[i], acc) + "->" + f->cpp));
+                            c = f->cls;
+                        }
+                    }
+                }
                 Slice sl = resolve_hier(actual);
                 if (sl.ok && sl.sig && sl.sig->vkind == 6) {
                     if (!sl.sig->local && cur_rw_) cur_rw_->writes.insert(sl.sig->id);
@@ -11549,6 +11621,9 @@ protected:
                 return zeroc(sw.w);
             }
             case OT::HierPath: {
+                if (VifAccess va = resolve_vif_member(n); va.ok && va.param_node) {
+                    return gen(va.param_node, sw.w, sw.s);
+                }
                 if (VifAccess va = resolve_vif_member(n); va.ok && !va.all_sigs.empty()) {
                     if (cur_rw_) {
                         for (Sig* s : va.all_sigs) cur_rw_->reads.insert(s->id);

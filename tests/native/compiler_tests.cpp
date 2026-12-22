@@ -10625,6 +10625,90 @@ static void wave279_regressions() {
     }
 }
 
+static void wave280_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W280-1: interface array dearraying and class-field virtual interface array indexed writes (t_interface_dearray).
+    {
+        auto r = emit_text(
+            "interface A;\n"
+            "endinterface\n"
+            "typedef virtual A a_t;\n"
+            "typedef a_t a_array_t[6];\n"
+            "class B;\n"
+            "  function new(virtual A va); endfunction\n"
+            "endclass\n"
+            "class C;\n"
+            "  a_array_t vif;\n"
+            "  function void set(int index, a_t iface); vif[index] = iface; endfunction\n"
+            "endclass\n"
+            "module t;\n"
+            "  A a[6] ();\n"
+            "  C c, d, e;\n"
+            "  a_array_t g;\n"
+            "  initial begin\n"
+            "    static a_t aa = a[0];\n"
+            "    automatic B b = new(a[0]);\n"
+            "    c = new(); c.vif = a;\n"
+            "    d = new(); d.set(0, a[0]); d.vif[1] = a[1];\n"
+            "    g[0] = a[0]; g = a;\n"
+            "    d.vif[0] = g[0]; d.vif = g;\n"
+            "    e = new();\n"
+            "    for (int i = 0; i < 6; ++i) e.vif[i] = g[i];\n"
+            "    (void)'(aa); (void)'(b);\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W280-1: virtual interface array dearraying and indexed writes emit cleanly");
+    }
+    // W280-2: class new() taking concrete interface array for virtual interface array formal (t_interface_array_class_new).
+    {
+        auto r = emit_text(
+            "interface AXI_BUS_DV; endinterface\n"
+            "package tb_pkg;\n"
+            "  class mon #(parameter int unsigned NoMasters);\n"
+            "    int captured_count;\n"
+            "    function new(virtual AXI_BUS_DV axi_masters_vif[NoMasters-1:0]);\n"
+            "      captured_count = NoMasters;\n"
+            "    endfunction\n"
+            "  endclass\n"
+            "endpackage\n"
+            "module t;\n"
+            "  AXI_BUS_DV master_dv[5:0] ();\n"
+            "  initial begin\n"
+            "    static tb_pkg::mon #(.NoMasters(6)) m = new(master_dv);\n"
+            "    if (m.captured_count != 6) $stop;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W280-2: class new() with concrete interface array emits cleanly");
+    }
+    // W280-3: parameterized virtual interface init ordering and param reads (t_interface_virtual_param).
+    {
+        auto r = emit_text(
+            "interface Bus #(parameter int W = 1, X = 2); logic [W-1:0] data; endinterface\n"
+            "interface BusTyped #(parameter type T); T data; endinterface\n"
+            "typedef struct packed { logic x; } my_logic_t;\n"
+            "module t;\n"
+            "  Bus #(6, 3) intf1 ();\n"
+            "  virtual Bus #(6, 3) vintf1 = intf1;\n"
+            "  Bus intf2 ();\n"
+            "  virtual Bus #(.W(1), .X(2)) vintf2 = intf2;\n"
+            "  BusTyped #(my_logic_t) intf3 ();\n"
+            "  virtual BusTyped #(my_logic_t) vintf3 = intf3;\n"
+            "  initial begin\n"
+            "    intf1.data = '1;\n"
+            "    if (vintf1.data != 6'b111111) $stop;\n"
+            "    if (vintf1.X != 3) $stop;\n"
+            "    intf2.data = '1;\n"
+            "    if (vintf2.data != 1'b1) $stop;\n"
+            "    if (vintf2.X != 2) $stop;\n"
+            "    intf3.data.x = '1;\n"
+            "    if (vintf3.data.x != 1'b1) $stop;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W280-3: parameterized virtual interface reads and init ordering emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10690,6 +10774,7 @@ int main() {
     wave277_regressions();
     wave278_regressions();
     wave279_regressions();
+    wave280_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
