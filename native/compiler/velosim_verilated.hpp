@@ -1939,6 +1939,56 @@ inline uint64_t sv_tri_resolve_u64(uint32_t width, bool pull_high, std::initiali
     const uint64_t pull = pull_high ? mask : 0ULL;
     return ((res & driven_mask) | (pull & ~driven_mask)) & mask;
 }
+struct StrengthDriver {
+    uint64_t val = 0ULL;
+    uint64_t valid_mask = 0ULL;
+    uint8_t s0 = 0;
+    uint8_t s1 = 0;
+};
+inline int sv_strength_rank(uint8_t vpi_s) noexcept {
+    switch (vpi_s) {
+        case 1: return 0;   // highz
+        case 2: return 1;   // small
+        case 4: return 2;   // medium
+        case 8: return 3;   // weak
+        case 16: return 4;  // large
+        case 32: return 5;  // pull
+        case 64: return 6;  // strong
+        case 128: return 7; // supply
+        default: return 6;  // unspecified defaults to strong
+    }
+}
+inline uint64_t sv_strength_resolve_u64(std::initializer_list<StrengthDriver> drivers,
+                                        uint32_t width, bool pull_high = false) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t out = 0ULL;
+    for (uint32_t k = 0; k < width && k < 64u; ++k) {
+        const uint64_t bm = 1ULL << k;
+        int best_r = -1;
+        bool has0 = false, has1 = false;
+        for (const auto& d : drivers) {
+            if ((d.valid_mask & bm) == 0ULL) continue;
+            const bool bit = (d.val & bm) != 0ULL;
+            const int r = sv_strength_rank(bit ? d.s1 : d.s0);
+            if (r == 0) continue; // highz does not drive
+            if (r > best_r) {
+                best_r = r;
+                has0 = !bit;
+                has1 = bit;
+            } else if (r == best_r) {
+                if (bit) has1 = true;
+                else has0 = true;
+            }
+        }
+        if (best_r < 0) {
+            if (pull_high) out |= bm;
+        } else if (has1 && !has0) {
+            out |= bm;
+        }
+        // Equal-strength 0/1 conflict resolves to 0 in two-state mode.
+    }
+    return out & mask;
+}
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {

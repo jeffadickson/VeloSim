@@ -7771,6 +7771,144 @@ void wave252_regressions() {
     }
 }
 
+void wave253_regressions() {
+    auto mk_opts = []() {
+        velosim::compiler::EmitOptions o;
+        o.class_name = "Vt";
+        o.verilator_compat = true;
+        o.threads = 1;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* top_name) {
+        auto* des = db.create(UhdmObjectType::Design);
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des;
+        top->set_string("VpiName", top_name);
+        top->set_string("VpiDefName", top_name);
+        top->set_string("VpiFullName", top_name);
+        des->add_list_ref("TopModules", top);
+        des->add_list_ref("AllModules", top);
+        return std::pair{des, top};
+    };
+    auto make_net = [](UhdmDatabase& db, UhdmNode* p, const char* nm, int bits) {
+        auto* n = db.create(UhdmObjectType::LogicNet);
+        n->parent = p;
+        n->set_string("VpiName", nm);
+        n->set_int("VpiSize", bits);
+        n->set_int("VpiNetType", UhdmVpi::VpiWire);
+        return n;
+    };
+    auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int bits) {
+        auto* c = db.create(UhdmObjectType::Constant);
+        c->parent = p;
+        c->set_int("VpiSize", bits);
+        c->set_int("VpiConstType", UhdmVpi::VpiDecConst);
+        c->set_string("VpiValue", "UINT:" + std::to_string(val));
+        return c;
+    };
+    auto make_ref = [](UhdmDatabase& db, UhdmNode* p, const char* nm, UhdmNode* tgt) {
+        auto* r = db.create(UhdmObjectType::RefObj);
+        r->parent = p;
+        r->set_string("VpiName", nm);
+        if (tgt) r->set_ref("Actual_group", tgt);
+        return r;
+    };
+    // W253-1: competing ContAssign drive strengths emit sv_strength_resolve_u64.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* a = make_net(db, top, "a", 1);
+        top->add_list_ref("Nets", a);
+        auto* ca1 = db.create(UhdmObjectType::ContAssign);
+        ca1->parent = top; ca1->set_int("VpiStrength0", 8); ca1->set_int("VpiStrength1", 8);
+        ca1->set_ref("Lhs", make_ref(db, ca1, "a", a)); ca1->set_ref("Rhs", make_const(db, ca1, 0, 1));
+        auto* ca2 = db.create(UhdmObjectType::ContAssign);
+        ca2->parent = top; ca2->set_int("VpiStrength0", 32); ca2->set_int("VpiStrength1", 32);
+        ca2->set_ref("Lhs", make_ref(db, ca2, "a", a)); ca2->set_ref("Rhs", make_const(db, ca2, 1, 1));
+        top->add_list_ref("Cont_assigns", ca1);
+        top->add_list_ref("Cont_assigns", ca2);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64") &&
+                  contains(r.header_source, "8u, 8u") && contains(r.header_source, "32u, 32u"),
+              "W253-1: competing ContAssign drive strengths emit sv_strength_resolve_u64");
+    }
+    // W253-2: partial-Z constant 3'b01z produces valid_mask 0x6.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* b = make_net(db, top, "b", 3);
+        top->add_list_ref("Nets", b);
+        auto* ca1 = db.create(UhdmObjectType::ContAssign);
+        ca1->parent = top;
+        ca1->set_ref("Lhs", make_ref(db, ca1, "b", b)); ca1->set_ref("Rhs", make_const(db, ca1, 5, 3));
+        auto* ca2 = db.create(UhdmObjectType::ContAssign);
+        ca2->parent = top; ca2->set_int("VpiStrength0", 128); ca2->set_int("VpiStrength1", 128);
+        ca2->set_ref("Lhs", make_ref(db, ca2, "b", b));
+        auto* zc = db.create(UhdmObjectType::Constant);
+        zc->parent = ca2; zc->set_int("VpiSize", 3); zc->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
+        zc->set_string("VpiValue", "BIN:01z");
+        ca2->set_ref("Rhs", zc);
+        top->add_list_ref("Cont_assigns", ca1);
+        top->add_list_ref("Cont_assigns", ca2);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64") && contains(r.header_source, "6ULL"),
+              "W253-2: partial-Z constant 3'b01z emits valid_mask 6ULL");
+    }
+    // W253-3: Gate (nor pull0,weak1) merged with ContAssign (strong0,weak1).
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* a = make_net(db, top, "a", 1);
+        top->add_list_ref("Nets", a);
+        auto* g = db.create(UhdmObjectType::Gate);
+        g->parent = top; g->set_string("VpiDefName", "nor");
+        g->set_int("VpiStrength0", 32); g->set_int("VpiStrength1", 8);
+        auto* t0 = db.create(UhdmObjectType::PrimTerm); t0->parent = g; t0->set_int("VpiTermIndex", 0); t0->set_ref("Expr", make_ref(db, t0, "a", a));
+        auto* t1 = db.create(UhdmObjectType::PrimTerm); t1->parent = g; t1->set_int("VpiTermIndex", 1); t1->set_ref("Expr", make_const(db, t1, 0, 1));
+        auto* t2 = db.create(UhdmObjectType::PrimTerm); t2->parent = g; t2->set_int("VpiTermIndex", 2); t2->set_ref("Expr", make_const(db, t2, 0, 1));
+        g->add_list_ref("Prim_terms", t0); g->add_list_ref("Prim_terms", t1); g->add_list_ref("Prim_terms", t2);
+        top->add_list_ref("Primitives", g);
+        auto* ca = db.create(UhdmObjectType::ContAssign);
+        ca->parent = top; ca->set_int("VpiStrength0", 64); ca->set_int("VpiStrength1", 8);
+        ca->set_ref("Lhs", make_ref(db, ca, "a", a)); ca->set_ref("Rhs", make_const(db, ca, 0, 1));
+        top->add_list_ref("Cont_assigns", ca);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64"),
+              "W253-3: Gate and ContAssign merge under sv_strength_resolve_u64");
+    }
+    // W253-4: pullup + buf (strong0, pull1) on BitSelect bus[0].
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t");
+        auto* bus = make_net(db, top, "bus", 2);
+        auto* in = make_net(db, top, "in", 1);
+        top->add_list_ref("Nets", bus);
+        top->add_list_ref("Nets", in);
+        auto mk_bs = [&](UhdmNode* p) {
+            auto* bs = db.create(UhdmObjectType::BitSelect);
+            bs->parent = p; bs->set_ref("VpiParent", make_ref(db, bs, "bus", bus));
+            bs->set_ref("VpiIndex", make_const(db, bs, 0, 32));
+            return bs;
+        };
+        auto* pu = db.create(UhdmObjectType::Gate);
+        pu->parent = top; pu->set_string("VpiDefName", "pullup");
+        pu->set_int("VpiStrength0", 1); pu->set_int("VpiStrength1", 32);
+        auto* pt0 = db.create(UhdmObjectType::PrimTerm); pt0->parent = pu; pt0->set_int("VpiTermIndex", 0); pt0->set_ref("Expr", mk_bs(pt0));
+        pu->add_list_ref("Prim_terms", pt0);
+        top->add_list_ref("Primitives", pu);
+        auto* bf = db.create(UhdmObjectType::Gate);
+        bf->parent = top; bf->set_string("VpiDefName", "buf");
+        bf->set_int("VpiStrength0", 64); bf->set_int("VpiStrength1", 32);
+        auto* bt0 = db.create(UhdmObjectType::PrimTerm); bt0->parent = bf; bt0->set_int("VpiTermIndex", 0); bt0->set_ref("Expr", mk_bs(bt0));
+        auto* bt1 = db.create(UhdmObjectType::PrimTerm); bt1->parent = bf; bt1->set_int("VpiTermIndex", 1); bt1->set_ref("Expr", make_ref(db, bt1, "in", in));
+        bf->add_list_ref("Prim_terms", bt0); bf->add_list_ref("Prim_terms", bt1);
+        top->add_list_ref("Primitives", bf);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64"),
+              "W253-4: pullup and buf on BitSelect bus[0] merge under sv_strength_resolve_u64");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -7809,6 +7947,7 @@ int main() {
     wave250_regressions();
     wave251_regressions();
     wave252_regressions();
+    wave253_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

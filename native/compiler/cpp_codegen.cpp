@@ -293,6 +293,14 @@ struct Item {
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
+    struct StrengthItem {
+        Node* rhs = nullptr;
+        Node* prim = nullptr;
+        Node* scope = nullptr;
+        uint8_t s0 = 0;
+        uint8_t s1 = 0;
+    };
+    std::vector<StrengthItem> strength_drivers;
     bool is_seq_udp = false;
     std::vector<size_t> seq_udp_edge_cols;
     int idx_or_id = 0;
@@ -734,9 +742,28 @@ protected:
         return true;
     }
 
+    uint64_t const_valid_mask(Node* e, uint32_t w) {
+        const uint32_t eff_w = std::min<uint32_t>(std::max<uint32_t>(w, 1u), 64u);
+        const uint64_t full = maskv(eff_w);
+        if (!e || e->object_type() != OT::Constant) return full;
+        ConstVal cv = parse_const(e);
+        if (!cv.ok || cv.b4.empty()) return full;
+        if (cv.fill) return ((cv.a4.empty() || cv.a4[0] == 0ULL) && cv.b4[0] != 0ULL) ? 0ULL : full;
+        uint64_t vm = full;
+        for (uint32_t b = 0; b < eff_w; ++b) {
+            const size_t wi = b >> 6;
+            const uint64_t bm = (wi < cv.b4.size()) ? ((cv.b4[wi] >> (b & 63)) & 1ULL) : 0ULL;
+            const uint64_t am = (wi < cv.a4.size()) ? ((cv.a4[wi] >> (b & 63)) & 1ULL) : 0ULL;
+            if (bm && !am) vm &= ~(1ULL << b);
+        }
+        return vm;
+    }
+
     bool expr_has_tristate(Node* e, uint32_t w, int depth = 0) {
         if (!e || depth > 16) return false;
         if (is_all_z_const(e, w)) return true;
+        if (e->object_type() == OT::Constant && w <= 64 && const_valid_mask(e, w) != maskv(std::max<uint32_t>(w, 1u)))
+            return true;
         if (e->object_type() == OT::Operation && e->get_field_int("VpiOpType") == V::VpiConditionOp) {
             auto ops = lst(e, "Operands");
             if (ops.size() == 3)
@@ -19135,6 +19162,97 @@ protected:
         auto restore_root = [&]() { cur_root_stmt_ = save_root; };
         switch (it.k) {
             case IK::Cont:
+                if (!it.strength_drivers.empty()) {
+                    Node* lhs_e = it.prim ? ref1(ordered_prim_terms(it.prim).front(), "Expr") : it.lhs;
+                    cur_scope_ = it.lscope;
+                    LV lv = parse_lv(lhs_e);
+                    if (!lv.concat && lv.sig && lv.w <= 64 && lv.sig->vkind == 0) {
+                        const uint64_t full_mask = maskv(lv.w);
+                        const std::string fullm = lit(full_mask);
+                        std::function<std::pair<std::string, std::string>(Node*)> str_pair =
+                            [&](Node* e) -> std::pair<std::string, std::string> {
+                                if (!e || is_all_z_const(e, lv.w)) return {"0ULL", "0ULL"};
+                                if (e->object_type() == OT::Constant) {
+                                    ConstVal cv = parse_const(e);
+                                    if (cv.ok) {
+                                        const uint64_t vm = const_valid_mask(e, lv.w);
+                                        return {lit(cv.v() & vm & full_mask), lit(vm & full_mask)};
+                                    }
+                                }
+                                if (e->object_type() == OT::RefObj) {
+                                    if (Sig* rs = resolve_ref(e).sig; rs && pure_z_sigs_.contains(rs->id))
+                                        return {"0ULL", "0ULL"};
+                                }
+                                if (e->object_type() == OT::Operation && e->get_field_int("VpiOpType") == V::VpiConditionOp) {
+                                    auto ops = lst(e, "Operands");
+                                    if (ops.size() == 3) {
+                                        const bool z1 = is_all_z_const(ops[1], lv.w);
+                                        const bool z2 = is_all_z_const(ops[2], lv.w);
+                                        if (z1 && z2) return {"0ULL", "0ULL"};
+                                        SW sc = self(ops[0]);
+                                        const std::string ce = nz(gen(ops[0], std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1));
+                                        if (z1) { auto [v2, e2] = str_pair(ops[2]); return {v2, "(" + ce + " ? 0ULL : (" + e2 + "))"}; }
+                                        if (z2) { auto [v1, e1] = str_pair(ops[1]); return {v1, "(" + ce + " ? (" + e1 + ") : 0ULL)"}; }
+                                        auto [v1, e1] = str_pair(ops[1]);
+                                        auto [v2, e2] = str_pair(ops[2]);
+                                        return {"(" + ce + " ? (" + v1 + ") : (" + v2 + "))",
+                                                "(" + ce + " ? (" + e1 + ") : (" + e2 + "))"};
+                                    }
+                                }
+                                SW rs = self(e);
+                                const uint32_t W = std::max(lv.w, rs.w);
+                                return {"static_cast<uint64_t>(" + fit(gen(e, W, rs.s), W, false, lv.w) + ")", fullm};
+                            };
+                        auto eval_gate_bit = [&](Node* gp) -> std::string {
+                            std::string gk = tail_name(gp->def_name());
+                            for (char& ch : gk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                            if (gk == "pullup") return "1ULL";
+                            if (gk == "pulldown") return "0ULL";
+                            const auto terms = ordered_prim_terms(gp);
+                            auto tbit = [&](Node* t) -> std::string {
+                                Node* e = t ? ref1(t, "Expr") : nullptr;
+                                if (!e) return "0ULL";
+                                SW sw = self(e);
+                                const uint32_t gw = std::max<uint32_t>(sw.w, 1);
+                                return "(static_cast<uint64_t>(" + to64(gen(e, gw, sw.s), gw) + ") & 1ULL)";
+                            };
+                            if (gk == "buf" || gk == "not") {
+                                std::string r = terms.size() >= 2 ? tbit(terms.back()) : "0ULL";
+                                return gk == "not" ? ("(" + r + " ^ 1ULL)") : r;
+                            }
+                            const char* op = (gk == "and" || gk == "nand") ? " & "
+                                           : (gk == "or" || gk == "nor")   ? " | "
+                                                                           : " ^ ";
+                            const bool inv = (gk == "nand" || gk == "nor" || gk == "xnor");
+                            std::string ex = "(";
+                            for (size_t i = 1; i < terms.size(); ++i) {
+                                if (i > 1) ex += op;
+                                ex += tbit(terms[i]);
+                            }
+                            if (terms.size() <= 1) ex += "0ULL";
+                            ex += ")";
+                            return inv ? ("((" + ex + ") ^ 1ULL)") : ex;
+                        };
+                        Node* save_sc = cur_scope_;
+                        std::string list;
+                        for (size_t di = 0; di < it.strength_drivers.size(); ++di) {
+                            const auto& sd = it.strength_drivers[di];
+                            cur_scope_ = sd.scope ? sd.scope : it.rscope;
+                            std::pair<std::string, std::string> ve;
+                            if (sd.prim) ve = {eval_gate_bit(sd.prim), fullm};
+                            else ve = str_pair(sd.rhs);
+                            if (di) list += ", ";
+                            list += "vsim_rt::StrengthDriver{" + ve.first + ", " + ve.second + ", " +
+                                    std::to_string(sd.s0) + "u, " + std::to_string(sd.s1) + "u}";
+                        }
+                        cur_scope_ = save_sc;
+                        const bool pull_high = (lv.sig->net_type == V::VpiTri1);
+                        const std::string resolved = "vsim_rt::sv_strength_resolve_u64({" + list + "}, " +
+                                                     std::to_string(lv.w) + "u, " + (pull_high ? "true" : "false") + ")";
+                        emit_store(lv, resolved, false, true, it.code, 2);
+                        break;
+                    }
+                }
                 if (it.prim) {
                     gen_prim_item(it);
                     break;
@@ -19192,6 +19310,13 @@ protected:
                                 std::function<std::pair<std::string, std::string>(Node*)> tri_pair = [&](Node* e) -> std::pair<std::string, std::string> {
                                     const std::string fullm = lit(maskv(lv.w));
                                     if (!e || is_all_z(e)) return {"0ULL", "0ULL"};
+                                    if (e->object_type() == OT::Constant) {
+                                        ConstVal cv = parse_const(e);
+                                        if (cv.ok) {
+                                            const uint64_t vm = const_valid_mask(e, lv.w);
+                                            return {lit(cv.v() & vm & maskv(lv.w)), lit(vm & maskv(lv.w))};
+                                        }
+                                    }
                                     if (e->object_type() == OT::RefObj) {
                                         if (Sig* rs = resolve_ref(e).sig; rs && pure_z_sigs_.contains(rs->id))
                                             return {"0ULL", "0ULL"};
@@ -26054,22 +26179,95 @@ EmitResult Gen::run() {
 
     {
         Node* saved_sc = cur_scope_;
-        // Sub-pass A: absorb pullup/pulldown gates driving whole scalar nets into net_type polarity.
+        auto has_explicit_strength = [](Node* n) -> bool {
+            if (!n) return false;
+            const int64_t s0 = n->get_field_int("VpiStrength0");
+            const int64_t s1 = n->get_field_int("VpiStrength1");
+            return (s0 != 0 && s0 != 64) || (s1 != 0 && s1 != 64);
+        };
+        auto gate_kind = [](Node* p) -> std::string {
+            std::string gk = tail_name(p->def_name());
+            for (char& ch : gk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return gk;
+        };
+        auto is_std_logic_gate = [](const std::string& gk) -> bool {
+            return gk == "buf" || gk == "not" || gk == "and" || gk == "nand" ||
+                   gk == "or" || gk == "nor" || gk == "xor" || gk == "xnor" ||
+                   gk == "pullup" || gk == "pulldown";
+        };
+        auto resolve_drv_target = [&](const Item& it, Sig*& osig, int64_t& obit) -> bool {
+            osig = nullptr; obit = -1;
+            if (it.k != IK::Cont) return false;
+            Node* out_e = nullptr;
+            if (!it.prim) {
+                if (it.continuous && ref1(it.continuous, "Delay")) return false;
+                out_e = it.lhs;
+            } else if (it.prim->object_type() == OT::Gate) {
+                if (ref1(it.prim, "Delay")) return false;
+                if (!is_std_logic_gate(gate_kind(it.prim))) return false;
+                const auto terms = ordered_prim_terms(it.prim);
+                if (terms.empty()) return false;
+                out_e = ref1(terms[0], "Expr");
+            } else {
+                return false;
+            }
+            if (!out_e) return false;
+            cur_scope_ = it.lscope;
+            if (out_e->object_type() == OT::RefObj) {
+                osig = resolve_ref(out_e).sig;
+                obit = -1;
+            } else if (out_e->object_type() == OT::BitSelect) {
+                Ref b = base_of(out_e);
+                Node* ix = ref1(out_e, "VpiIndex");
+                if (b.sig && ix && ix->object_type() == OT::Constant) {
+                    ConstVal cv = parse_const(ix);
+                    if (cv.ok && !cv.fill && cv.w <= 64) {
+                        osig = b.sig;
+                        obit = const_s64(cv);
+                    }
+                }
+            }
+            return osig && osig->is_net && !osig->local && osig->w <= 64 && osig->vkind == 0;
+        };
+
+        // Pre-scan for explicit drive strengths or pullup/pulldown competing on bit-selects/multi-driver nets.
+        std::map<std::pair<Sig*, int64_t>, int> drv_count;
+        std::map<std::pair<Sig*, int64_t>, bool> drv_has_pull;
+        std::set<std::pair<Sig*, int64_t>> strength_targets;
+        for (const auto& it : items_) {
+            Sig* osig = nullptr; int64_t obit = -1;
+            if (!resolve_drv_target(*it, osig, obit)) continue;
+            const auto key = std::make_pair(osig, obit);
+            ++drv_count[key];
+            if (it->prim) {
+                const std::string gk = gate_kind(it->prim);
+                if (gk == "pullup" || gk == "pulldown") drv_has_pull[key] = true;
+                if (has_explicit_strength(it->prim) && gk != "pullup" && gk != "pulldown")
+                    strength_targets.insert(key);
+            } else if (has_explicit_strength(it->continuous)) {
+                strength_targets.insert(key);
+            }
+        }
+        for (const auto& [key, has_p] : drv_has_pull) {
+            if (has_p && drv_count[key] > 1) strength_targets.insert(key);
+        }
+
+        // Sub-pass A: absorb uncompeted pullup/pulldown gates driving whole scalar nets into net_type polarity.
         std::vector<std::unique_ptr<Item>> after_pull;
         after_pull.reserve(items_.size());
         std::unordered_set<Sig*> nonpull_gate_sigs;
         for (auto& it : items_) {
             bool drop = false;
             if (!opts_.four_state && it->k == IK::Cont && it->prim && it->prim->object_type() == OT::Gate) {
-                std::string gk = tail_name(it->prim->def_name());
-                for (char& ch : gk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                const std::string gk = gate_kind(it->prim);
                 const auto terms = ordered_prim_terms(it->prim);
                 if (!terms.empty()) {
                     Node* out_e = ref1(terms[0], "Expr");
                     cur_scope_ = it->lscope;
                     Sig* osig = (out_e && out_e->object_type() == OT::RefObj) ? resolve_ref(out_e).sig : nullptr;
                     if ((gk == "pullup" || gk == "pulldown") &&
-                        osig && osig->is_net && !osig->local && osig->w <= 64 && osig->vkind == 0) {
+                        osig && osig->is_net && !osig->local && osig->w <= 64 && osig->vkind == 0 &&
+                        !strength_targets.contains({osig, -1})) {
                         osig->net_type = (gk == "pullup") ? V::VpiTri1 : V::VpiTri0;
                         drop = true;
                     } else if (osig && !osig->local && osig->vkind == 0) {
@@ -26100,20 +26298,48 @@ EmitResult Gen::run() {
             }
         }
         for (const auto& [sg, ci] : cinfo) {
-            if (ci.count > 0 && ci.all_z && !nonpull_gate_sigs.contains(sg))
+            if (ci.count > 0 && ci.all_z && !nonpull_gate_sigs.contains(sg) && !strength_targets.contains({sg, -1}))
                 pure_z_sigs_.insert(sg->id);
             if (ci.any_tri)
                 tri_driven_sigs_.insert(sg->id);
         }
 
-        // Sub-pass C: merge wired/tri/tristate ContAssign drivers and tristate gate primitives.
+        // Sub-pass C: merge strength-resolved, wired/tri/tristate ContAssign drivers and gate primitives.
+        auto get_str_pair = [&](const Item& it) -> std::pair<uint8_t, uint8_t> {
+            Node* src = it.prim ? it.prim : it.continuous;
+            uint8_t s0 = src ? static_cast<uint8_t>(src->get_field_int("VpiStrength0")) : 0;
+            uint8_t s1 = src ? static_cast<uint8_t>(src->get_field_int("VpiStrength1")) : 0;
+            if (it.prim && s0 == 0 && s1 == 0) {
+                const std::string gk = gate_kind(it.prim);
+                if (gk == "pullup") { s0 = 1; s1 = 32; }
+                else if (gk == "pulldown") { s0 = 32; s1 = 1; }
+            }
+            return {s0, s1};
+        };
+        std::map<std::pair<Sig*, int64_t>, Item*> merged_str;
         std::unordered_map<Sig*, Item*> merged_cont;
         std::map<std::pair<Sig*, int64_t>, Item*> merged_tri_gates;
         std::vector<std::unique_ptr<Item>> kept;
         kept.reserve(items_.size());
         for (auto& it : items_) {
             bool drop = false;
-            if (it->k == IK::Cont && !it->prim && it->lhs && it->lhs->object_type() == OT::RefObj) {
+            Sig* st_sig = nullptr; int64_t st_bit = -1;
+            if (resolve_drv_target(*it, st_sig, st_bit) &&
+                strength_targets.contains({st_sig, st_bit}) &&
+                drv_count[{st_sig, st_bit}] > 1) {
+                if (!it->prim) driven_cont_sigs_.insert(st_sig->id);
+                auto [s0, s1] = get_str_pair(*it);
+                Item::StrengthItem si{it->prim ? nullptr : it->rhs, it->prim, it->rscope, s0, s1};
+                const auto key = std::make_pair(st_sig, st_bit);
+                auto mit = merged_str.find(key);
+                if (mit != merged_str.end()) {
+                    mit->second->strength_drivers.push_back(si);
+                    drop = true;
+                } else {
+                    it->strength_drivers.push_back(si);
+                    merged_str[key] = it.get();
+                }
+            } else if (it->k == IK::Cont && !it->prim && it->lhs && it->lhs->object_type() == OT::RefObj) {
                 cur_scope_ = it->lscope;
                 Ref lr = resolve_ref(it->lhs);
                 if (lr.sig && !lr.sig->local) {
@@ -26134,8 +26360,7 @@ EmitResult Gen::run() {
                     }
                 }
             } else if (it->k == IK::Cont && it->prim && it->prim->object_type() == OT::Gate) {
-                std::string gk = tail_name(it->prim->def_name());
-                for (char& ch : gk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                const std::string gk = gate_kind(it->prim);
                 if (is_tristate_gate_kind(gk)) {
                     const auto terms = ordered_prim_terms(it->prim);
                     if (terms.size() == 3) {
