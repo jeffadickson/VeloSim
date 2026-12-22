@@ -13659,15 +13659,29 @@ protected:
             rhs->get_field_int("VpiOpType")==V::VpiMultiConcatOp && lst(rhs,"Attributes").size()==1 &&
             lst(rhs,"Attributes").front()->name()=="vfe.pattern.repeat_one") {
             auto ops = lst(rhs, "Operands");
-            if (ops.size()==2 && ops[1]->object_type()==OT::Constant && !la->elem_cls &&
-                !la->elem_is_str && !la->elem_is_real) {
+            if (ops.size()==2 && !la->elem_mixed_rec) {
                 auto count = parse_const(ops[0]);
-                auto rs = self(ops[1]);
-                auto width = std::max(la->ew,rs.w);
-                if (count.ok && count.v()>1 && count.v()<=2147483647) {
-                    auto value = fit(gen(ops[1],width,rs.s),width,false,la->ew);
-                    o += I + ac + ".assign(" + std::to_string(count.v()) + ", static_cast<" +
-                         arr_elem_cpp_type(la) + ">(" + value + "));\n";
+                const bool count_ok = count.ok && !count.fill && count.v() <= 2147483647ULL &&
+                                      (!count.sgn || const_s64(count) >= 0);
+                if (count_ok) {
+                    if (count.v() == 0) {
+                        o += I + ac + ".clear();\n";
+                        return true;
+                    }
+                    std::string ev;
+                    if (la->elem_is_str) ev = gen_str_expr(ops[1]);
+                    else if (la->elem_cls) ev = gen_cls_expr(ops[1], la->elem_cls);
+                    else if (la->elem_is_real) ev = "static_cast<" + arr_elem_cpp_type(la) + ">(" +
+                                                    real_store_expr(la->elem_is_shortreal, gen_real(ops[1])) + ")";
+                    else {
+                        SW rs = self(ops[1]);
+                        uint32_t W = std::max(la->ew, rs.w);
+                        std::string v = fit(gen(ops[1], W, rs.s), W, false, la->ew);
+                        ev = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                    }
+                    const std::string rv = tmp();
+                    o += I + "{ const " + arr_elem_cpp_type(la) + " " + rv + " = " + ev + "; " +
+                         ac + ".assign(" + std::to_string(count.v()) + "u, " + rv + "); }\n";
                     return true;
                 }
             }
@@ -13704,7 +13718,9 @@ protected:
             for (Node* op : ops) {
                 if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
                     auto mops = lst(op, "Operands");
-                    if (mops.size() != 2 || !parse_const(mops[0]).ok) { ok_seq = false; break; }
+                    ConstVal rep = mops.size() == 2 ? parse_const(mops[0]) : ConstVal{};
+                    if (mops.size() != 2 || !rep.ok || rep.fill || rep.v() > 2147483647ULL ||
+                        (rep.sgn && const_s64(rep) < 0)) { ok_seq = false; break; }
                 }
             }
             if (ok_seq) {
@@ -14403,7 +14419,11 @@ protected:
                         std::to_string(W) + "u)), _pos);\n";
         } else {
             body += "  " + rty + " _rv{};\n";
-            body += "  _bs.pop_words(_rv.w, " + std::to_string(W) + "u, _pos);\n";
+            if (exact_target_w)
+                body += "  _bs.pop_words(_rv.w, " + std::to_string(W) + "u, _pos);\n";
+            else
+                body += "  _bs.pop_words(_rv.w, static_cast<uint32_t>(std::min<size_t>(_bs.size(), " +
+                        std::to_string(W) + "u)), _pos);\n";
             body += "  return _rv;\n";
         }
         return "[&]() -> " + rty + " {\n" + body + "}()";

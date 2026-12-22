@@ -10506,6 +10506,66 @@ static void wave277_regressions() {
     }
 }
 
+static void wave278_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W278-1: replicated dynamic array patterns (count=25, wide 160-bit, string, non-const expr).
+    {
+        auto r = emit_text(
+            "module t(input int x);\n"
+            "  bit [3:0] arr4[];\n"
+            "  bit [159:0] arr160[];\n"
+            "  string strs[];\n"
+            "  int dyn[];\n"
+            "  initial begin\n"
+            "    arr4 = '{25{4'b1000}};\n"
+            "    arr160 = '{2{160'h0123456789abcdef0123456789abcdef01234567}};\n"
+            "    strs = '{3{\"hi\"}};\n"
+            "    dyn = '{4{x + 1}};\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, ".assign(25u,") &&
+                  contains(r.header_source, ".assign(2u,") &&
+                  contains(r.header_source, ".assign(3u,") &&
+                  contains(r.header_source, ".assign(4u,"),
+              "W278-1: replicated dynamic patterns emit single-eval .assign cleanly");
+    }
+    // W278-2: wide unpacked streaming expression (!exact_target_w) and 2D wide unpack.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  logic [191:0] packed_192;\n"
+            "  logic [95:0] arr2d_w [1][2];\n"
+            "  logic [63:0] src_q[$];\n"
+            "  logic [127:0] out_w;\n"
+            "  initial begin\n"
+            "    src_q = '{64'hdeadbeef_cafebabe};\n"
+            "    out_w = { >> {src_q}};\n"
+            "    packed_192 = 192'h123456789abcdef012345678_9abcdef01234567812345678;\n"
+            "    arr2d_w = { >> {packed_192}};\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "pop_words(") && contains(r.header_source, "arr2d_w"),
+              "W278-2: wide unpacked streaming and 2D wide unpack emit cleanly");
+    }
+    // W278-3: negative-bound unpacked slice NBAs ascending and descending (t_unpacked_slice_range).
+    {
+        auto r = emit_text(
+            "module t(input logic clk);\n"
+            "  bit unpack_sig0[-10:-4];\n"
+            "  bit unpack_sig2[-4:-10];\n"
+            "  always @(posedge clk) begin\n"
+            "    unpack_sig0[-7] <= 1'b1;\n"
+            "    unpack_sig0[-6:-4] <= unpack_sig0[-7:-5];\n"
+            "    unpack_sig2[-7] <= 1'b1;\n"
+            "    unpack_sig2[-4:-6] <= unpack_sig2[-5:-7];\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "q_"),
+              "W278-3: negative-bound unpacked slice NBAs emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10569,6 +10629,7 @@ int main() {
     wave275_regressions();
     wave276_regressions();
     wave277_regressions();
+    wave278_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
