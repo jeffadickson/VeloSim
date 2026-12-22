@@ -10261,6 +10261,78 @@ static void wave274_regressions() {
     }
 }
 
+static void wave275_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W275-1: Non-timing NamedBegin holds cur_scope_ and named_block_stack_ across Stmts (%m & local ArrayVar).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  initial begin : blk\n"
+            "    int ca[2];\n"
+            "    int ra[2];\n"
+            "    ca[0] = 32'h1234; ca[1] = 32'h2345;\n"
+            "    ra[0] = ca[0]; ra[1] = ca[1];\n"
+            "    $display(\"%m %0x\", ra[0]);\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, ".blk"),
+              "W275-1: non-timing NamedBegin preserves block scope for %m and local ArrayVar");
+    }
+    // W275-2: Multi-dim fixed array return indexing and concat/function/method bit/part selects (t_bitsel_concat).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef int arr_t[1:0][3:0];\n"
+            "  int q[$];\n"
+            "  logic [7:0] aa, bb, s8;\n"
+            "  logic s1;\n"
+            "  int i;\n"
+            "  function arr_t valarr();\n"
+            "    return '{'{1,2,3,4}, '{5,6,7,8}};\n"
+            "  endfunction\n"
+            "  function logic [15:0] valf0ed();\n"
+            "    return 16'hf0ed;\n"
+            "  endfunction\n"
+            "  initial begin\n"
+            "    aa = 8'haa; bb = 8'hbb;\n"
+            "    s1 = {aa, bb}[8];\n"
+            "    s8 = valf0ed()[4+:8];\n"
+            "    q.push_front(32'h10ef);\n"
+            "    s8 = q.sum()[11-:8];\n"
+            "    i = valarr()[1][2];\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_farr"),
+              "W275-2: multi-dim fixed array return and concat/call/method selects emit cleanly");
+    }
+    // W275-3: ref module ports and function-local parameter/localparam disambiguation (t_var_ref, t_param_func2).
+    {
+        auto r = emit_text(
+            "module sub #(parameter WIDTH = 4) (input clk, ref int vr, ref int va[2]);\n"
+            "  function automatic [WIDTH-1:0] orer(input [WIDTH-1:0] in);\n"
+            "    parameter MASK_W = WIDTH - 2;\n"
+            "    localparam [MASK_W-1:0] MASK = '1;\n"
+            "    return in | MASK;\n"
+            "  endfunction\n"
+            "  function automatic [WIDTH-1:0] orer2(input [WIDTH-1:0] in);\n"
+            "    parameter MASK_W = WIDTH - 3;\n"
+            "    localparam [MASK_W-1:0] MASK = '1;\n"
+            "    return in | MASK;\n"
+            "  endfunction\n"
+            "  always @(posedge clk) begin\n"
+            "    vr <= int'(orer(4'b1000));\n"
+            "    va[0] <= int'(orer2(4'b1000));\n"
+            "  end\n"
+            "endmodule\n"
+            "module t(input clk);\n"
+            "  int vr; int va[2];\n"
+            "  sub #(.WIDTH(4)) u(.clk, .vr, .va);\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W275-3: ref module ports and function-local params emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -10321,6 +10393,7 @@ int main() {
     wave272_regressions();
     wave273_regressions();
     wave274_regressions();
+    wave275_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

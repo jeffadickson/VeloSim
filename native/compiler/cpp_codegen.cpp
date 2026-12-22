@@ -16578,6 +16578,11 @@ protected:
                                     ((s->object_type() == OT::NamedBegin && s->name() == "$vfe$randsequence") ||
                                      contains_disable_of(s, s));
                 if (target) block_exits_.emplace(s, "_exit_blk_" + std::to_string(next_tmp_++));
+                Node* saved_blk_scope = cur_scope_;
+                cur_scope_ = s;
+                const bool push_blk = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
+                                      !tail_name(s->name()).empty() && tail_name(s->name()) != "$vfe$randsequence";
+                if (push_blk) named_block_stack_.push_back(tail_name(s->name()));
                 for (Node* c : lst(s, "Stmts")) {
                     if (is_fork) {
                         o += I + "  {\n";
@@ -16587,6 +16592,8 @@ protected:
                         gen_stmt(c, o, in + 1, comb);
                     }
                 }
+                if (push_blk) named_block_stack_.pop_back();
+                cur_scope_ = saved_blk_scope;
                 active_block_arrays_ = outer_arrays;
                 o += I + "}\n";
                 if (target) {
