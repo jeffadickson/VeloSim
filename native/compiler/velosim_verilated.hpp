@@ -528,6 +528,8 @@ struct FmtArg {
     }
     // Generated format and scope strings have static storage duration.
     const char* scope = nullptr;
+    const char* lib_scope = nullptr;
+    FmtArg with_lib(const char* l) && { lib_scope = l; return std::move(*this); }
     const char* enum_name = nullptr; // Static literal, empty for an unnamed enum value.
     bool real_value = false; // %p needs the source type as well as its bit pattern.
     // Verilator's live packed formatter retains a final blank for a
@@ -832,7 +834,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
             if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
-            if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
+            if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
@@ -1901,7 +1903,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
             if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
-            if (sp == 'l') { out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
+            if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);

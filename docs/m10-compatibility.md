@@ -493,4 +493,9 @@ Paired C# frontend `52e2e9b7d7b9b606bdff2673beec302f798bfd22` (`VFE-M10-INTERVAL
 
 Paired C# frontend `78ac91b13730adfabc303b6c09ad06b1ec518bff` (`VFE-M10-INTERVAL-257`) with native `VeloSim` Wave 262 fixes in `native/compiler/{velosim_verilated.hpp,cpp_codegen.hpp,cpp_codegen.cpp}`, `tests/native/csharp_uhdm.cpp`, and `tools/M10Qualification/velosim_backend.py`: optional `VerilatedContext* ctx` on `sv_readmem` calling `ctx->resetBits(bpd)` for `x`/`X`/`z`/`Z`/`?` digits (`t_sys_readmem_4state`), `EmitOptions::x_initial_edge` with CLI/backend forwarding and inverted startup `prev_e` seeding (`t_initial_edge`, `t_timing_initial_edge`), and regression checks `W262-1..4` covering static class dynamic-array returns (`t_static_function_in_class`) and nested streaming queue casts (`t_stream_crc_example`). Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
 
+## QUAL-422 | Wave 263 native %l/%L library-qualified formatting & --work/-libmap backend forwarding (compile-verified, tests deferred)
+
+Paired C# frontend `4ffdaffeed2acbe69c17f4a8519a3c9123f8cd5a` (`VFE-M10-INTERVAL-258`) with native `VeloSim` Wave 263 fixes in `native/compiler/{velosim_verilated.hpp,cpp_codegen.cpp}` and `tools/M10Qualification/velosim_backend.py`: `FmtArg::lib_scope`/`with_lib`, `%l`/`%L` formatting across both print/sformat loops, `format_lib_scope()` reading `VpiLibrary` or `lib@def` `VpiDefName` (`t_config_work`, `t_config_default`), and backend forwarding for `--work`/`-libmap`/positional HDL sources in `verilator_flags2` (restoring `--work work` before `top_filename`). Added `W263-1..3` in `tests/native/compiler_tests.cpp`. Compile-only verification passed (`build452` zero warnings; `py_compile` clean; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
+
 

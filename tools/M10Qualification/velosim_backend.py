@@ -143,6 +143,7 @@ def install(namespace):
             assert_case_opt = False
             no_stop_fail = False
             x_initial_edge = False
+            has_work_opt = False
             x_assign_mode = None
             x_initial_mode = None
             top_module = None
@@ -232,6 +233,18 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         x_initial_mode = val
+                elif csharp and base_opt in ("--work", "-work", "-libmap", "--libmap"):
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if not val or val.startswith("-"):
+                        rejected_opts.append(opt)
+                    else:
+                        extra_frontend_flags.extend([base_opt, val])
+                        if base_opt in ("--work", "-work"):
+                            has_work_opt = True
+                elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh")):
+                    extra_frontend_flags.append(opt)
                 elif csharp and opt in ("-D", "-U", "-I", "-y", "-v"):
                     if oi >= len(options) or options[oi].startswith(("-", "+")):
                         rejected_opts.append(opt)
@@ -323,6 +336,13 @@ def install(namespace):
                     continue
                 elif csharp and arg == "--x-initial-edge":
                     x_initial_edge = True
+                    continue
+                elif csharp and base_arg in ("--work", "-work", "-libmap", "--libmap"):
+                    val = eq_val if eq else next(remaining, "")
+                    if not val or val.startswith("-"):
+                        self.unsupported("compile argument " + arg + " " + val)
+                    if base_arg in ("--work", "-work"):
+                        has_work_opt = True
                     continue
                 elif arg == "--exe":
                     flag_exe = True
@@ -484,6 +504,18 @@ def install(namespace):
                         if not feq and idx < len(rest):
                             idx += 1
                         continue
+                    if base_flag in ("--work", "-work", "-libmap", "--libmap"):
+                        val = feq_val if feq else (rest[idx] if idx < len(rest) else "")
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        if not val or val.startswith("-"):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        if base_flag in ("-libmap", "--libmap"):
+                            args.extend([base_flag, managed(val) if os.path.isabs(val) else val])
+                        else:
+                            args.extend([base_flag, val])
+                        continue
                     if flag == "-v":
                         if idx >= len(rest):
                             self.unsupported("C# standalone option " + flag)
@@ -550,6 +582,8 @@ def install(namespace):
                 # passed here for diagnostics and canonicalizes I/O separately.
                 # Only absolute host paths require transport conversion.
                 source = os.fspath(p["top_filename"])
+                if has_work_opt:
+                    args.extend(["--work", "work"])
                 args.append(managed(source) if os.path.isabs(source) else source)
                 if limit_check:
                     log = self.compile_log_filename

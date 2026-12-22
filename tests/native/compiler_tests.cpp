@@ -9428,6 +9428,59 @@ static void wave262_regressions() {
     }
 }
 
+static void wave263_regressions() {
+    auto mk_opts = [] {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        return o;
+    };
+    auto make_design = [](UhdmDatabase& db, const char* nm, const char* defnm, const char* lib) {
+        auto* des = db.create(UhdmObjectType::Design);
+        des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", nm); top->set_string("VpiDefName", defnm);
+        if (lib) top->set_string("VpiLibrary", lib);
+        des->add_list_ref("Top_modules", top);
+        return std::pair{des, top};
+    };
+    auto make_display_l = [](UhdmDatabase& db, UhdmNode* mod, const char* fmt) {
+        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = mod;
+        auto* call = db.create(UhdmObjectType::SysTaskCall); call->parent = ini; call->set_string("VpiName", "$display");
+        auto* fc = db.create(UhdmObjectType::Constant); fc->parent = call; fc->set_int("VpiConstType", UhdmVpi::VpiStringConst);
+        fc->set_string("VpiValue", std::string("STRING:") + fmt);
+        call->add_list_ref("Tf_call_args", fc);
+        ini->set_ref("Stmt", call);
+        mod->add_list_ref("Process", ini);
+    };
+    // W263-1: VpiLibrary emits .with_lib("liba.m1") for %l.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t", "m1", "liba");
+        make_display_l(db, top, "%l");
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, ".with_lib(\"liba.m1\")"),
+              "W263-1: %l uses VpiLibrary and def name via .with_lib");
+    }
+    // W263-2: lib@def VpiDefName splits library and cell for %L.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t", "libb@m2", nullptr);
+        make_display_l(db, top, "%L");
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, ".with_lib(\"libb.m2\")"),
+              "W263-2: %L splits lib@def VpiDefName");
+    }
+    // W263-3: missing VpiLibrary and '@' prefix defaults to work.<def>.
+    {
+        UhdmDatabase db;
+        auto [des, top] = make_design(db, "t", "plain_top", nullptr);
+        make_display_l(db, top, "%l");
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && contains(r.header_source, ".with_lib(\"work.plain_top\")"),
+              "W263-3: default %l falls back to work.<def>");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9476,6 +9529,7 @@ int main() {
     wave260_regressions();
     wave261_regressions();
     wave262_regressions();
+    wave263_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

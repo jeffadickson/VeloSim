@@ -9764,6 +9764,23 @@ protected:
         return (rooted ? "top" : "top.$unit") + suffix;
     }
 
+    std::string format_lib_scope() const {
+        for (Node* p = cur_scope_; p; p = p->parent) {
+            if (p->object_type() == OT::ModuleInst || p->object_type() == OT::InterfaceInst) {
+                std::string def = p->get_field_string("VpiDefName");
+                std::string lib = p->get_field_string("VpiLibrary");
+                if (auto at = def.find('@'); at != std::string::npos) {
+                    if (lib.empty() && at > 0) lib = def.substr(0, at);
+                    def = def.substr(at + 1);
+                }
+                if (lib.empty()) lib = "work";
+                if (def.empty()) def = tail_name(p->name());
+                return lib + "." + def;
+            }
+        }
+        return "work." + top_def_name_;
+    }
+
     // An unprojected locator produces zero or one element. Compute it
     // before replacing any destination, including the receiver itself.
     // Formatting and assignment share value selection and signed order.
@@ -10114,6 +10131,8 @@ protected:
                     if (i == first && v.find('%') != std::string::npos && v.find_first_of("mM") != std::string::npos)
                         list += ", \"" + cstr(format_scope()) + "\"";
                     list += ")";
+                    if (i == first && v.find('%') != std::string::npos && v.find_first_of("lL") != std::string::npos)
+                        list += ".with_lib(\"" + cstr(format_lib_scope()) + "\")";
                     continue;
                 }
             }
