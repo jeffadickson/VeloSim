@@ -245,6 +245,14 @@ def install(namespace):
                         extra_frontend_flags.extend([base_opt, val])
                         if base_opt in ("--work", "-work"):
                             has_work_opt = True
+                elif csharp and base_opt == "--replication-limit":
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
+                        rejected_opts.append(opt)
+                    else:
+                        extra_frontend_flags.extend(["--replication-limit", val])
                 elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh")):
                     extra_frontend_flags.append(opt)
                 elif csharp and not opt.startswith(("-", "+")) and opt.endswith(dpi_exts):
@@ -280,8 +288,13 @@ def install(namespace):
                         or options or p.get("timing_loop") or p.get("expect_filename") or p.get("fails")
                         or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
+            bad_make_flags = any(
+                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1")
+                for group in (p.get("make_flags") or [])
+                for tok in shlex.split(group)
+            )
             if ((not lint and ((not p["make_main"] and not model_main) or not p["make_top_shell"]))
-                    or p["make_pli"] or p.get("make_flags") or p.get("save_time")):
+                    or p["make_pli"] or bad_make_flags or p.get("save_time")):
                 self.unsupported("custom host or PLI")
             timed = p.get("timing_loop", False)
             limit, scale = p["sim_time"], p["main_time_multiplier"]
@@ -347,6 +360,11 @@ def install(namespace):
                         self.unsupported("compile argument " + arg + " " + val)
                     if base_arg in ("--work", "-work"):
                         has_work_opt = True
+                    continue
+                elif csharp and base_arg == "--replication-limit":
+                    val = eq_val if eq else next(remaining, "")
+                    if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
+                        self.unsupported("compile argument " + arg + " " + val)
                     continue
                 elif arg == "--exe":
                     flag_exe = True
@@ -513,7 +531,7 @@ def install(namespace):
                             idx += 1
                         continue
                     if base_flag in ("--work", "-work", "-libmap", "--libmap"):
-                        val = feq_val if feq else (rest[idx] if idx < len(rest) else "")
+                        val = fval if feq else (rest[idx] if idx < len(rest) else "")
                         if not feq and idx < len(rest):
                             idx += 1
                         if not val or val.startswith("-"):
@@ -523,6 +541,15 @@ def install(namespace):
                             args.extend([base_flag, managed(val) if os.path.isabs(val) else val])
                         else:
                             args.extend([base_flag, val])
+                        continue
+                    if base_flag == "--replication-limit":
+                        val = fval if feq else (rest[idx] if idx < len(rest) else "")
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["--replication-limit", val])
                         continue
                     if flag == "-v":
                         if idx >= len(rest):

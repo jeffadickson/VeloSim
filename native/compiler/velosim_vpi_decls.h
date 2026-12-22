@@ -33,6 +33,7 @@ typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8** argv; PLI_BYTE8 *pr
 #define vpiFile 5
 #define vpiTopModule 7
 #define vpiDefName 9
+#define vpiTimeUnit 11
 #define vpiTimePrecision 12
 #define vpiDefFile 15
 #define vpiScalar 17

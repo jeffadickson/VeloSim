@@ -964,7 +964,7 @@ protected:
     std::unordered_set<int> cyc_left_;
     int next_grp_ = 0;
     std::string init_code_;
-    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; };
+    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; };
     struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; };
     std::vector<ParamMeta> param_meta_;
     std::vector<ScopeMeta> scope_meta_;
@@ -2638,7 +2638,9 @@ protected:
             if (!pkg) continue;
             const std::string pn = tail_name(pkg->name());
             if (pn.empty()) continue;
-            scope_meta_.push_back({pn, pn, -1, true});
+            int ptu = opts_.time_unit_exponent, ptp = opts_.time_precision_exponent;
+            if (!opts_.timescale_override) read_node_timescale(pkg, ptu, ptp);
+            scope_meta_.push_back({pn, pn, -1, true, ptu, ptp});
             const int pkg_idx = static_cast<int>(scope_meta_.size()) - 1;
             auto bind_node_scope = [&](Node* n) {
                 if (!n) return;
@@ -2679,7 +2681,14 @@ protected:
             std::string def = tail_name(scope->def_name());
             if (inst.empty()) inst = def;
             if (saved_scope_idx < 0 && !def.empty()) inst = def;
-            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx});
+            int stu = (scope->object_type() == OT::GenScope && saved_scope_idx >= 0)
+                          ? scope_meta_[static_cast<size_t>(saved_scope_idx)].timeunit
+                          : opts_.time_unit_exponent;
+            int stp = (scope->object_type() == OT::GenScope && saved_scope_idx >= 0)
+                          ? scope_meta_[static_cast<size_t>(saved_scope_idx)].timeprec
+                          : opts_.time_precision_exponent;
+            if (!opts_.timescale_override) read_node_timescale(scope, stu, stp);
+            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
         }
         if (parent_scope && (scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) && !scope->def_name().empty()) {
@@ -26239,12 +26248,23 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    auto& _dr = vsim_rt::DpiRuntime::instance();\n";
             o += "    _dr.register_scope(\"$unit\", this, " + std::to_string(top_tunit_) + ", " + std::to_string(top_tprec_) + ");\n";
             std::vector<std::string> fulls(scope_meta_.size());
+            std::vector<std::string> vfulls(scope_meta_.size());
             for (size_t si = 0; si < scope_meta_.size(); ++si) {
                 const auto& sm = scope_meta_[si];
-                if (sm.pkg) fulls[si] = sm.name;
-                else if (sm.parent < 0) fulls[si] = is_multitop_ ? sm.name : std::string("top");
-                else fulls[si] = fulls[static_cast<size_t>(sm.parent)] + "." + sm.name;
-                o += "    _dr.register_scope(\"" + cstr(fulls[si]) + "\", this, " + std::to_string(top_tunit_) + ", " + std::to_string(top_tprec_) + ");\n";
+                if (sm.pkg) {
+                    fulls[si] = sm.name;
+                    vfulls[si] = sm.name;
+                } else if (sm.parent < 0) {
+                    fulls[si] = is_multitop_ ? sm.name : std::string("top");
+                    vfulls[si] = is_multitop_ ? sm.name : (std::string("top.") + sm.name);
+                } else {
+                    fulls[si] = fulls[static_cast<size_t>(sm.parent)] + "." + sm.name;
+                    vfulls[si] = is_multitop_ ? fulls[si] : (vfulls[static_cast<size_t>(sm.parent)] + "." + sm.name);
+                }
+                o += "    _dr.register_scope(\"" + cstr(fulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
+                if (!sm.pkg && !is_multitop_ && vfulls[si] != fulls[si]) {
+                    o += "    _dr.register_scope(\"" + cstr(vfulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
+                }
             }
             o += "  }\n";
         }
@@ -26686,7 +26706,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
         o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
         for (const ScopeMeta& sm : scope_meta_)
-            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true" : "") + ");\n";
+            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
             if (s->local || s->sv_name.empty() || s->mixed_record || s->vkind == 3 || s->vkind == 5 || s->vkind == 6 || s->vkind == 7) continue;
             std::string ptr_arg = (s->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + s->cpp + ")");

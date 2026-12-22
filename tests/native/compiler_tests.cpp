@@ -9841,6 +9841,75 @@ static void wave266_regressions() {
     }
 }
 
+static void wave267_regressions() {
+    auto add_attr = [](UhdmDatabase& db, UhdmNode* n, const char* k, const char* v) {
+        auto* a = db.create(UhdmObjectType::Attribute);
+        a->parent = n; a->set_string("VpiName", k); a->set_string("VpiValue", v);
+        n->add_list_ref("Attributes", a);
+    };
+    // W267-1: 2-state and 4-state _register_vpi emit per-scope add_scope(..., tu, tp).
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        add_attr(db, top, "vfe.timescale.1", "-9/-12");
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top; sub->set_string("VpiName", "u_sub"); sub->set_string("VpiDefName", "sub_m");
+        add_attr(db, sub, "vfe.timescale.1", "-6/-9");
+        top->add_list_ref("Modules", sub);
+        des->add_list_ref("Top_modules", top);
+        velosim::compiler::EmitOptions o2;
+        o2.verilator_compat = true; o2.emit_vpi = true;
+        auto r2 = velosim::compiler::emit_cpp26_model(db, o2);
+        CHECK(r2.ok() && contains(r2.header_source, "rt.add_scope(\"t\", \"t\", -1, false, -9, -12)") &&
+              contains(r2.header_source, "rt.add_scope(\"u_sub\", \"sub_m\", 0, false, -6, -9)"),
+              "W267-1a: 2-state _register_vpi emits per-scope timeunit/timeprec");
+        velosim::compiler::EmitOptions o4;
+        o4.verilator_compat = true; o4.emit_vpi = true; o4.four_state = true;
+        auto r4 = velosim::compiler::emit_cpp26_model(db, o4);
+        CHECK(r4.ok() && contains(r4.header_source, "rt.add_scope(\"t\", \"t\", -1, false, -9, -12)") &&
+              contains(r4.header_source, "rt.add_scope(\"u_sub\", \"sub_m\", 0, false, -6, -9)"),
+              "W267-1b: 4-state _register_vpi emits per-scope timeunit/timeprec");
+    }
+    // W267-2: _register_dpi_scopes emits per-scope timescales and Verilator-compat top.<top> aliases.
+    {
+        UhdmDatabase db;
+        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
+        auto* top = db.create(UhdmObjectType::ModuleInst);
+        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
+        add_attr(db, top, "vfe.timescale.1", "-9/-12");
+        auto* sub = db.create(UhdmObjectType::ModuleInst);
+        sub->parent = top; sub->set_string("VpiName", "u_sub"); sub->set_string("VpiDefName", "sub_m");
+        add_attr(db, sub, "vfe.timescale.1", "-6/-9");
+        top->add_list_ref("Modules", sub);
+        auto* fn = db.create(UhdmObjectType::Function);
+        fn->parent = top; fn->set_string("VpiName", "dpi_t"); fn->set_string("VpiDPICIdentifier", "dpi_t");
+        add_attr(db, fn, "vfe.dpi_import.1", "1");
+        add_attr(db, fn, "vfe.void_return.1", "1");
+        top->add_list_ref("Task_funcs", fn);
+        des->add_list_ref("Top_modules", top);
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true; o.dpi_header_filename = "Vt__Dpi.h";
+        auto r = velosim::compiler::emit_cpp26_model(db, o);
+        CHECK(r.ok() && contains(r.header_source, "_dr.register_scope(\"top\", this, -9, -12)") &&
+              contains(r.header_source, "_dr.register_scope(\"top.t\", this, -9, -12)") &&
+              contains(r.header_source, "_dr.register_scope(\"top.u_sub\", this, -6, -9)") &&
+              contains(r.header_source, "_dr.register_scope(\"top.t.u_sub\", this, -6, -9)"),
+              "W267-2: _register_dpi_scopes emits per-scope timescales and top.<top> aliases");
+    }
+    // W267-3: vpiTimeUnit and Annex I svGetTime* APIs are declared and reject null outputs.
+    {
+        auto* p_gt = &svGetTime;
+        auto* p_gu = &svGetTimeUnit;
+        auto* p_gp = &svGetTimePrecision;
+        (void)p_gt; (void)p_gu; (void)p_gp;
+        CHECK(vpiTimeUnit == 11 && svGetTime(nullptr, nullptr) == -1 &&
+              svGetTimeUnit(nullptr, nullptr) == -1 && svGetTimePrecision(nullptr, nullptr) == -1,
+              "W267-3: vpiTimeUnit and svGetTime* APIs declared with null-output checks");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -9893,6 +9962,7 @@ int main() {
     wave264_regressions();
     wave265_regressions();
     wave266_regressions();
+    wave267_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

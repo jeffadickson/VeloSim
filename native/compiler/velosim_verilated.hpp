@@ -435,7 +435,7 @@ struct Verilated {
 // ---------------------------------------------------------------------------------------------------------------
 namespace vsim_rt {
 
-struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; };
+struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; int32_t timeunit = -12, timeprec = -12; };
 struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; bool traceable = true; int kind = 0; std::string* str_ptr = nullptr; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
 
@@ -2345,16 +2345,18 @@ struct Runtime {
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
         sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
-    int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false) {
+    int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false, int32_t timeunit = INT32_MIN, int32_t timeprec = INT32_MIN) {
         ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
+        s.timeunit = (timeunit == INT32_MIN) ? (ctx ? ctx->timeunit() : -12) : timeunit;
+        s.timeprec = (timeprec == INT32_MIN) ? (ctx ? ctx->timeprecision() : -12) : timeprec;
         s.full = parent < 0 ? s.name : scopes[static_cast<size_t>(parent)].full + "." + s.name;
         scopes.push_back(s);
         auto h = std::make_unique<H>(); h->kind = HK_SCOPE; h->a = static_cast<int32_t>(scopes.size() - 1);
         canon.insert(h.get());
         scope_h.push_back(std::move(h));
         const int32_t id = static_cast<int32_t>(scopes.size() - 1);
-        scope_names.emplace(s.full, id); scope_names.emplace("TOP." + s.full, id);
-        if (parent < 0) scope_names.emplace("TOP", id);
+        scope_names.emplace(s.full, id); scope_names.emplace("TOP." + s.full, id); scope_names.emplace("top." + s.full, id);
+        if (parent < 0) { scope_names.emplace("TOP", id); scope_names.emplace("top", id); }
         return id;
     }
     void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false, void* b_ptr = nullptr, bool dirty_w = false) {
@@ -3944,9 +3946,12 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_compare_objects(vpiHandle l, vpiHandle r) {
 inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     if (prop == vpiTimePrecision && !object) return rt.ctx ? rt.ctx->timeprecision() : -12;
+    if (prop == vpiTimeUnit && !object) return rt.ctx ? rt.ctx->timeunit() : -12;
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return 0; }
     switch (prop) {
+        case vpiTimeUnit: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeunit : (rt.ctx ? rt.ctx->timeunit() : -12);
+        case vpiTimePrecision: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeprec : (rt.ctx ? rt.ctx->timeprecision() : -12);
         case vpiType:
             switch (h->kind) { case HK_SCOPE: return rt.scopes[static_cast<size_t>(h->a)].is_pkg ? vpiPackage : vpiModule; case HK_SIG: { const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)]; return sd.is_param ? vpiParameter : sd.kind == 1 ? vpiRealVar : sd.kind == 2 ? vpiStringVar : vpiReg; } case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
         case vpiConstType: if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) return vpiDecConst; return h->kind == HK_RANGE ? vpiIntConst : 0;
@@ -4083,11 +4088,20 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
 
 inline VS_VPI_EXPORT void vpi_get_time(vpiHandle object, p_vpi_time t) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
-    (void)object;
     if (!t) { set_err("null time"); return; }
     const uint64_t n = rt.now();
     if (t->type == vpiSimTime) { t->high = static_cast<PLI_UINT32>(n >> 32); t->low = static_cast<PLI_UINT32>(n); t->real = 0; }
-    else if (t->type == vpiScaledRealTime) { t->real = static_cast<double>(n); }
+    else if (t->type == vpiScaledRealTime) {
+        double dtime = static_cast<double>(n);
+        if (object) {
+            if (H* h = rt.find(object); h && h->kind == HK_SCOPE) {
+                const int32_t tp = rt.ctx ? rt.ctx->timeprecision() : -12;
+                const int32_t tu = rt.scopes[static_cast<size_t>(h->a)].timeunit;
+                dtime *= std::pow(10.0, static_cast<double>(tp - tu));
+            }
+        }
+        t->real = dtime;
+    }
     else set_err("unsupported time type");
 }
 
@@ -4775,6 +4789,49 @@ inline VS_VPI_EXPORT void svPutLogicArrElem3VecVal(const svOpenArrayHandle d, co
     const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, s);
 }
 
+inline VS_VPI_EXPORT int svGetTime(const svScope scope, svTimeVal* time) {
+    if (!time) return -1;
+    if (scope && !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    const auto& rt = vsim_rt::Runtime::instance();
+    const uint64_t n = rt.now();
+    time->high = static_cast<uint32_t>(n >> 32);
+    time->low = static_cast<uint32_t>(n);
+    if (time->type == sv_scaled_real_time) {
+        double dtime = static_cast<double>(n);
+        if (scope) {
+            const int32_t tp = rt.ctx ? rt.ctx->timeprecision() : -12;
+            const int32_t tu = static_cast<const vsim_rt::DpiScope*>(scope)->timeunit;
+            dtime *= std::pow(10.0, static_cast<double>(tp - tu));
+        }
+        time->real = dtime;
+    }
+    return 0;
+}
+
+inline VS_VPI_EXPORT int svGetTimeUnit(const svScope scope, int32_t* time_unit) {
+    if (!time_unit) return -1;
+    if (!scope) {
+        const auto& rt = vsim_rt::Runtime::instance();
+        *time_unit = rt.ctx ? rt.ctx->timeunit() : -12;
+        return 0;
+    }
+    if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    *time_unit = static_cast<const vsim_rt::DpiScope*>(scope)->timeunit;
+    return 0;
+}
+
+inline VS_VPI_EXPORT int svGetTimePrecision(const svScope scope, int32_t* time_precision) {
+    if (!time_precision) return -1;
+    if (!scope) {
+        const auto& rt = vsim_rt::Runtime::instance();
+        *time_precision = rt.ctx ? rt.ctx->timeprecision() : -12;
+        return 0;
+    }
+    if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    *time_precision = static_cast<const vsim_rt::DpiScope*>(scope)->timeprec;
+    return 0;
+}
+
 } // extern "C"
 
 inline void vsim_rt::DpiRuntime::keep_exports() {
@@ -4810,7 +4867,8 @@ inline void vsim_rt::DpiRuntime::keep_exports() {
         reinterpret_cast<const void*>(&svGetLogicArrElem1VecVal), reinterpret_cast<const void*>(&svGetLogicArrElem2VecVal),
         reinterpret_cast<const void*>(&svGetLogicArrElem3VecVal), reinterpret_cast<const void*>(&svPutLogicArrElemVecVal),
         reinterpret_cast<const void*>(&svPutLogicArrElem1VecVal), reinterpret_cast<const void*>(&svPutLogicArrElem2VecVal),
-        reinterpret_cast<const void*>(&svPutLogicArrElem3VecVal)};
+        reinterpret_cast<const void*>(&svPutLogicArrElem3VecVal), reinterpret_cast<const void*>(&svGetTime),
+        reinterpret_cast<const void*>(&svGetTimeUnit), reinterpret_cast<const void*>(&svGetTimePrecision)};
     static const void* const* volatile sink = keep;
     (void)sink;
 }
