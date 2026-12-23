@@ -1531,7 +1531,6 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
-- `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`: Verilator fires non-IEEE time-0 scheduling events absent under §9.4.2.
 - `t_process`: `'{m_process:process}` vs `'{}` representation difference.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
@@ -1540,6 +1539,7 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 ### Timing and suspension
 - Two-state models whose delays do not fit the static calendar are generated again with every process as a coroutine. Results are the same but such models run slower. Four-state models and `--no-timing` have no fallback.
 - `$finish` ends its own process. Processes already resumed at that time, nonblocking updates and combinational logic still complete the step. No waiting process, forked child or later time starts. This follows Verilator. IEEE 1800-2023 does not define the order.
+- A value-change process such as `always @(x)` runs once at time zero, as in Verilator. IEEE 1800-2023 9.4.2 requires a change first. This reverses the earlier divergence recorded for `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`, which now pass. `t_timing_intra_assign` depends on it.
 - A function may start a class task that consumes time. The task runs up to its first wait and continues as its own process. Tasks with output or reference arguments are rejected.
 - With `--no-timing`, a mailbox or semaphore is accepted only when nothing in the design can wait on it.
 - A block initializer of a `static` fixed array keeps zeros when it is a replicated pattern. An indexed array pattern such as `'{0: 7, default: 2}` loses its keys in an assignment.
