@@ -5422,7 +5422,9 @@ protected:
             case OT::IntTypespec:
             case OT::IntegerTypespec: return 32;
             case OT::LongIntTypespec:
-            case OT::TimeTypespec: return 64;
+            case OT::TimeTypespec:
+            case OT::RealTypespec: return 64;
+            case OT::ShortRealTypespec: return 32;
             case OT::EnumTypespec: {
                 if (Node* b = ts->get_field_ref("Base_typespec")) return ts_width(b, depth + 1);
                 return 32;
@@ -7590,14 +7592,18 @@ protected:
         if (r.ec != std::errc{} || r.ptr != sv.data() + sv.size() || k == 0) return {};
         std::vector<Node*> rev;
         Node* cur = n;
+        Node* first_sel = n;
         for (size_t i = 0; i < k; ++i) {
             if (!cur || cur->object_type() != OT::BitSelect) return {};
             Node* ix = ref1(cur, "VpiIndex");
             if (!ix) return {};
             rev.push_back(ix);
+            first_sel = cur;
             cur = ref1(cur, "Actual_group");
         }
         Arr* arr = resolve_arr_expr(cur);
+        // The packed C# graph points the first select at the array itself.
+        if (!arr) arr = base_of(first_sel).arr;
         if (!arr || arr->akind != 0 || arr->fixed_bounds.size() <= k) return {};
         std::reverse(rev.begin(), rev.end());
         const auto rem = std::span<const std::pair<int64_t, int64_t>>(arr->fixed_bounds).subspan(k);
@@ -9306,7 +9312,9 @@ protected:
                     err("non-constant indexed part-select width");
                     return {1, false};
                 }
-                return {static_cast<uint32_t>(w.v()), n->get_field_bool("VpiSigned")};
+                // The packed C# graph marks a signed level through its typespec.
+                return {static_cast<uint32_t>(w.v()), n->get_field_bool("VpiSigned") ||
+                                                          (n->get_field_bool("VpiStructMember") && ts_signed(n))};
             }
             case OT::FuncCall: {
                 if (checked_index(n)) return {64, true};
@@ -10239,9 +10247,21 @@ protected:
         return dpi_scalar_c_type(f->ret, true);
     }
 
+    // IoDecl has no serialized attributes, so a packed graph names each open
+    // formal on its function as "name:rank".
+    static bool is_dpi_open_array(const Sig* p) {
+        if (!p->node) return false;
+        if (has_attr(p->node, "vfe.dpi_open_array.1")) return true;
+        const std::string key = std::string(p->node->name()) + ":";
+        if (p->node->parent)
+            for (Node* a : lst(p->node->parent, "Attributes"))
+                if (a && a->name() == "vfe.dpi_open_array.1" && a->get_field_string("VpiValue").rfind(key, 0) == 0) return true;
+        return false;
+    }
+
     std::string dpi_param_c_type(const Sig* p, int dir) const {
         if (p->parr) {
-            if (has_attr(p->node, "vfe.dpi_open_array.1")) return "const svOpenArrayHandle";
+            if (is_dpi_open_array(p)) return "const svOpenArrayHandle";
             return dir == 1 ? "const void*" : "void*";
         }
         std::string base = dpi_scalar_c_type(p);
@@ -10295,7 +10315,7 @@ protected:
             const std::string t = "_dt" + std::to_string(i);
             const std::string ct = dpi_scalar_c_type(p);
             if (p->parr) {
-                if (has_attr(p->node, "vfe.dpi_open_array.1")) {
+                if (is_dpi_open_array(p)) {
                     Arr* pa = p->parr;
                     const bool pa_is_4state = pa->ets && (pa->ets->object_type() == OT::LogicTypespec ||
                                                           pa->ets->object_type() == OT::IntegerTypespec ||
@@ -27734,9 +27754,10 @@ EmitResult Gen::run() {
         for (Node* ev : lst(pifc, "Named_events")) register_var(ev, pifc, false, nullptr);
         for (Node* net : lst(pifc, "Nets")) register_var(net, pifc, false, nullptr);
         for (Node* fn : lst(pifc, "Task_funcs")) register_fn(fn, pifc, false);
-        for (Node* sub : lst(pifc, "Modules")) {
-            if (sub && !sub->name().empty()) child_scopes_[pifc][sub->name()] = sub;
-        }
+        // UHDM stores an interface's nested interfaces under Interfaces.
+        for (const char* rel : {"Modules", "Interfaces"})
+            for (Node* sub : lst(pifc, rel))
+                if (sub && !sub->name().empty()) child_scopes_[pifc][sub->name()] = sub;
         proto_ifaces_by_def_[dname].push_back(pifc);
     }
     std::unordered_set<Sig*> seen_top_ports;
