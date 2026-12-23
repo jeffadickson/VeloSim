@@ -28,6 +28,67 @@ def require_gate_dependencies():
                          + " unavailable in the full-gate process environment")
 
 
+# Verilator options that tune, report on or debug Verilator itself. They cannot
+# change what a correct model prints, so the C# path drops them and records the
+# drop. A driver that inspects their output still fails its own check. Options
+# with an effect on simulation results (such as --converge-limit) stay rejected.
+TOOL_FLAGS = frozenset((
+    "--stats", "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
+    "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
+    "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
+    "-fno-const-bit-op-tree", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
+    "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
+    "-fno-table",
+))
+TOOL_OPERANDS = {
+    "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+",
+    "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
+    "--reloop-limit": r"[0-9]{1,10}",
+}
+# Configuration directives that only steer Verilator's optimizer or visibility.
+VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker"))
+
+
+def tool_only_config(path):
+    """Accept a .vlt file only when every directive in it is tool-only."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    lines = [line.strip() for line in re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S).splitlines()]
+    lines = [line for line in lines if line]
+    return (lines[:1] == ["`verilator_config"]
+            and all(line.split()[0] in VLT_DIRECTIVES for line in lines[1:]))
+
+
+def split_tool_options(groups):
+    """Return the options that remain and the tool-only ones that were dropped."""
+    words = [word for group in groups for word in shlex.split(group)]
+    kept, dropped = [], []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word in TOOL_FLAGS or (word.endswith(".vlt") and not word.startswith(("-", "+"))
+                                  and tool_only_config(word)):
+            dropped.append(word)
+        elif (word in TOOL_OPERANDS and index < len(words)
+              and re.fullmatch(TOOL_OPERANDS[word], words[index])):
+            dropped.extend((word, words[index]))
+            index += 1
+        else:
+            kept.append(word)
+    return kept, dropped
+
+
+def golden_aborts(path):
+    """Report whether an upstream golden ends in Verilator's fatal-stop banner."""
+    try:
+        return re.search(rb"^Aborting\.\.\.", Path(path).read_bytes(), re.M) is not None
+    except (OSError, TypeError):
+        return False
+
+
 def install(namespace):
     """Register a simulator in both the scheduler and its forkserver workers."""
     namespace["All_Scenarios"]["velosim"] = ["simulator", "simulator_st"]
@@ -37,6 +98,7 @@ def install(namespace):
         def _read(self):
             self.events = []
             self.standalone_rejection = None
+            self.ignored_options = []
             self.trace_format = "vcd-c"
             self.binary = None
             self.phase = "driver"
@@ -55,6 +117,8 @@ def install(namespace):
                        driver_ok=bool(self.ok), qualified=False)
             if self.standalone_rejection is not None:
                 row["standalone_rejection"] = self.standalone_rejection
+            if self.ignored_options:
+                row["ignored_options"] = self.ignored_options
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
             super()._write_status()
 
@@ -117,6 +181,12 @@ def install(namespace):
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
+            if csharp and not projection:
+                for group in ("verilator_flags2", "v_flags2"):
+                    kept, dropped = split_tool_options(p.get(group, []))
+                    if dropped:
+                        p[group] = [shlex.quote(word) for word in kept]
+                        self.ignored_options.extend(dropped)
             options = [] if projection else [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
             # Both flag channels can request a generated main. Preserve all
             # other flags in their original channel, including file operands.
@@ -878,11 +948,30 @@ def install(namespace):
                 self.unsupported("custom execution environment or missing binary")
             flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
             fails = p.get("fails", False)
+            # Drivers write fails=test.vlt_all, which is false in this scenario
+            # even though the golden records a fatal stop. Take the expectation
+            # from the golden: the exact log and exit status 1 are both required.
+            expected_stop = ("VELOSIM_CSHARP_CLI" in os.environ and not fails
+                             and golden_aborts(p.get("expect_filename")))
+            fails = fails or expected_stop
             check = p.get("check_finished", False)
             self.step("simulate", 120, [self.binary, *flags], p.get("logfile", self.run_log_filename),
                       check_finished=not fails if check is None else check,
                       expect_filename=p.get("expect_filename"), fails=fails,
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
+            if expected_stop:
+                self.events[-1]["expected_stop"] = "golden"
+
+        def passes(self, *args, **kwargs):
+            # Some drivers run their failing check only when test.vlt_all is
+            # true. Building the model alone must not count as that check.
+            golden = getattr(self, "golden_filename", None)
+            if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
+                    and not any(event["checks"].get("expect_filename") == golden
+                                for event in self.events)):
+                self.error("VSIM_ORACLE: expected fatal stop was never simulated")
+                return
+            super().passes(*args, **kwargs)
 
     namespace["VlTest"] = Simulator
 
