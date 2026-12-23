@@ -9681,7 +9681,7 @@ static void wave265_regressions() {
         top->add_list_ref("Task_funcs", fn);
         des->add_list_ref("Top_modules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "inline VS_VPI_EXPORT") && contains(r.header_source, "c_exp(") &&
+        CHECK(r.ok() && contains(r.header_source, "inline VS_DPI_EXPORT") && contains(r.header_source, "c_exp(") &&
               contains(r.dpi_header_source, "c_exp("),
               "W265-3: DPI export emits extern C trampoline and Dpi.h declaration");
     }
@@ -9835,9 +9835,8 @@ static void wave266_regressions() {
         top->add_list_ref("Task_funcs", fn);
         des->add_list_ref("Top_modules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.dpi_header_source, "const void*") &&
-              contains(r.header_source, "static_cast<const void*>("),
-              "W266-4: fixed multi-dim DPI formal passes raw pointer");
+        CHECK(r.ok() && contains(r.dpi_header_source, "void md_imp(const unsigned int*"),
+              "W266-4: fixed multi-dim DPI formal passes a pointer to its element type");
     }
 }
 
