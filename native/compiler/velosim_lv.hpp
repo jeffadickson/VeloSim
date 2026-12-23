@@ -390,6 +390,10 @@ inline Idx lv_idx_add(Idx i, int64_t k) {
     if (i.x || (k > 0 && i.v > INT64_MAX - k) || (k < 0 && i.v < INT64_MIN - k)) return {0, true};
     return {i.v + k, false};
 }
+inline Idx lv_idx_sub_from(int64_t hi, const Idx& i) {
+    if (i.x || (i.v < 0 && hi > INT64_MAX + i.v) || (i.v > 0 && hi < INT64_MIN + i.v)) return {0, true};
+    return {hi - i.v, false};
+}
 inline Idx lv_idx_plus(Idx i, const Idx& j) { return j.x ? Idx{0, true} : lv_idx_add(i, j.v); }
 template <unsigned EW> Lv<EW> lv_ard(const std::vector<Lv<EW>>& arr, const Idx& i, int64_t lo) {
     if (i.x || i.v < lo) return Lv<EW>::allx();

@@ -316,6 +316,27 @@ private:
         return fit4(gen_self4(n, sw), sw.w, S && sw.s, W);
     }
 
+    std::string map_idx4(const Ref& b, const std::string& ix) {
+        int64_t lr = 0, rr = 0;
+        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr > rr && rr != 0))) return ix;
+        if (lr < rr) return "vsim_rt::lv_idx_sub_from(" + std::to_string(rr) + "LL, " + ix + ")";
+        return "vsim_rt::lv_idx_add(" + ix + ", " + std::to_string(-rr) + "LL)";
+    }
+
+    std::string map_ips_lo4(const Ref& b, const std::string& bx, uint32_t w, bool neg) {
+        const int64_t wm1 = w > 0 ? static_cast<int64_t>(w - 1) : 0LL;
+        int64_t lr = 0, rr = 0;
+        if (get_packed_range(b, lr, rr) && lr < rr) {
+            std::string hi = (!neg && wm1 != 0) ? ("vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(wm1) + "LL)") : bx;
+            return "vsim_rt::lv_idx_sub_from(" + std::to_string(rr) + "LL, " + hi + ")";
+        }
+        if (get_packed_range(b, lr, rr) && lr > rr && rr != 0) {
+            const int64_t off = neg ? (-wm1 - rr) : -rr;
+            return off == 0 ? bx : ("vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(off) + "LL)");
+        }
+        return (neg && wm1 != 0) ? ("vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(-wm1) + "LL)") : bx;
+    }
+
     std::string slice_read4(const std::string& base, uint32_t w, const std::string& idx) {
         return "(" + base + ").template slice_idx<" + std::to_string(w) + ">(" + idx + ")";
     }
@@ -384,13 +405,13 @@ private:
                 }
                 SW bw;
                 std::string base = base_value4(b, n, bw);
-                return "vsim_rt::lv_bitsel(" + base + ", " + idx4(idx) + ")";
+                return "vsim_rt::lv_bitsel(" + base + ", " + map_idx4(b, idx4(idx)) + ")";
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
-                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
+                int64_t lo = map_part_lo(b, const_s64(l), const_s64(r));
                 SW bw;
                 std::string base = base_value4(b, n, bw);
                 return slice_read4(base, sw.w, "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")");
@@ -401,7 +422,7 @@ private:
                 std::string base = base_value4(b, n, bw);
                 int64_t type = n->get_field_int("VpiIndexedPartSelectType");
                 std::string bx = idx4(ref1(n, "Base_expr"));
-                std::string lo = type == V::VpiNegIndexed ? "vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(-static_cast<int64_t>(sw.w - 1)) + ")" : bx;
+                std::string lo = map_ips_lo4(b, bx, sw.w, type == V::VpiNegIndexed);
                 return slice_read4(base, sw.w, lo);
             }
             case OT::FuncCall: {
@@ -701,22 +722,23 @@ private:
                     lv.w = b.arr->ew;
                     return lv;
                 }
-                return compose4(lv_of_base4(b, n), idx4(idx), 1);
+                return compose4(lv_of_base4(b, n), map_idx4(b, idx4(idx)), 1);
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
-                int64_t lo = static_cast<int64_t>(std::min(l.v(), r.v()));
-                int64_t hi = static_cast<int64_t>(std::max(l.v(), r.v()));
-                return compose4(lv_of_base4(b, n), "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")", static_cast<uint32_t>(hi - lo + 1));
+                const int64_t lv_b = const_s64(l), rv_b = const_s64(r);
+                int64_t lo = map_part_lo(b, lv_b, rv_b);
+                int64_t wd = std::llabs(lv_b - rv_b) + 1;
+                return compose4(lv_of_base4(b, n), "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")", static_cast<uint32_t>(wd));
             }
             case OT::IndexedPartSelect: {
                 Ref b = base_of(n);
                 ConstVal w = parse_const(ref1(n, "Width_expr"));
                 std::string bx = idx4(ref1(n, "Base_expr"));
-                std::string lo = n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed
-                                     ? "vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(-static_cast<int64_t>(w.v() - 1)) + ")" : bx;
+                std::string lo = map_ips_lo4(b, bx, static_cast<uint32_t>(w.v()),
+                                             n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed);
                 return compose4(lv_of_base4(b, n), lo, static_cast<uint32_t>(w.v()));
             }
             default: {

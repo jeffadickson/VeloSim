@@ -11599,6 +11599,112 @@ static void wave291_regressions() {
     }
 }
 
+static void wave292_regressions() {
+    const char* src =
+        "module t (\n"
+        "  input logic [2:0] idx,\n"
+        "  input logic [7:4] a_in,\n"
+        "  input logic [0:7] b_in,\n"
+        "  input logic [-1:-4] c_in,\n"
+        "  output logic o_bit,\n"
+        "  output logic [1:0] o_part,\n"
+        "  output logic [1:0] o_ips_a,\n"
+        "  output logic [1:0] o_ips_b,\n"
+        "  output logic [1:0] o_ips_c,\n"
+        "  output logic [7:4] a_out,\n"
+        "  output logic [0:7] b_out,\n"
+        "  output logic [-1:-4] c_out,\n"
+        "  output logic [7:0] x_cast,\n"
+        "  output logic [30:0] md_sel\n"
+        ");\n"
+        "  logic [7:0][30:0] md;\n"
+        "  always_comb begin\n"
+        "    o_bit = a_in[5];\n"
+        "    o_part = b_in[2:3];\n"
+        "    o_ips_a = a_in[idx+:2];\n"
+        "    o_ips_b = b_in[idx+:2];\n"
+        "    o_ips_c = c_in[-2-:2];\n"
+        "    a_out = a_in;\n"
+        "    a_out[idx+:2] = 2'b10;\n"
+        "    b_out = b_in;\n"
+        "    b_out[2:3] = 2'b01;\n"
+        "    c_out = c_in;\n"
+        "    c_out[-2-:2] = 2'b11;\n"
+        "    x_cast = 8'(4'b1010);\n"
+        "  end\n"
+        "  assign md_sel = md[idx];\n"
+        "endmodule\n";
+    // W292-1: 4-state [7:4], [0:7], [-1:-4] bit/part/indexed-part reads & writes + cast + md select.
+    {
+        velosim::compiler::EmitOptions o;
+        o.four_state = true;
+        auto r = emit_text(
+            "module t (\n"
+            "  input logic [2:0] idx,\n"
+            "  input logic [7:4] a_in,\n"
+            "  input logic [0:7] b_in,\n"
+            "  input logic [-1:-4] c_in,\n"
+            "  output logic o_bit,\n"
+            "  output logic [1:0] o_part,\n"
+            "  output logic [1:0] o_ips_a,\n"
+            "  output logic [1:0] o_ips_b,\n"
+            "  output logic [1:0] o_ips_c,\n"
+            "  output logic [7:4] a_out,\n"
+            "  output logic [0:7] b_out,\n"
+            "  output logic [-1:-4] c_out,\n"
+            "  output logic [7:0] x_cast,\n"
+            "  output logic [30:0] md_sel\n"
+            ");\n"
+            "  logic [7:0][30:0] md;\n"
+            "  always_comb begin\n"
+            "    o_bit = a_in[5];\n"
+            "    o_part = b_in[2:3];\n"
+            "    o_ips_a = a_in[idx+:2];\n"
+            "    o_ips_b = b_in[idx+:2];\n"
+            "    o_ips_c = c_in[-2-:2];\n"
+            "    a_out = a_in;\n"
+            "    a_out[idx+:2] = 2'b1x;\n"
+            "    b_out = b_in;\n"
+            "    b_out[2:3] = 2'b0z;\n"
+            "    c_out = c_in;\n"
+            "    c_out[-2-:2] = 2'bx1;\n"
+            "    x_cast = 8'(4'b10xz);\n"
+            "  end\n"
+            "  assign md_sel = md[idx];\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::lv_idx_sub_from(") &&
+                  contains(r.header_source, "vsim_rt::lv_idx_add("),
+              "W292-1: 4-state non-zero/ascending/negative-bound selects map via lv_idx_sub_from/lv_idx_add");
+    }
+    // W292-2: 4-state X-index propagation on ascending and negative-bound bit-select writes.
+    {
+        velosim::compiler::EmitOptions o;
+        o.four_state = true;
+        auto r = emit_text(
+            "module t (input logic [2:0] idx, input logic [0:7] bi, input logic [-1:-4] ci, output logic [0:7] bo, output logic [-1:-4] co);\n"
+            "  always_comb begin\n"
+            "    bo = bi;\n"
+            "    bo[idx] = 1'b1;\n"
+            "    co = ci;\n"
+            "    co[-3] = 1'b0;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::lv_idx_sub_from("),
+              "W292-2: 4-state lvalue bit-selects propagate X via lv_idx_sub_from");
+    }
+    // W292-3: Strict 2-state vs 4-state separation.
+    {
+        velosim::compiler::EmitOptions o2, o4;
+        o2.four_state = false;
+        o4.four_state = true;
+        auto r2 = emit_text(src, "t", o2);
+        auto r4 = emit_text(src, "t", o4);
+        CHECK(r2.ok() && r4.ok() && !contains(r2.header_source, "lv_idx_sub_from") &&
+                  contains(r4.header_source, "lv_idx_sub_from"),
+              "W292-3: 2-state and 4-state codegen remain strictly separated");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11676,6 +11782,7 @@ int main() {
     wave289_regressions();
     wave290_regressions();
     wave291_regressions();
+    wave292_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
