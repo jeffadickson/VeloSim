@@ -11259,6 +11259,92 @@ static void wave287_regressions() {
     }
 }
 
+static void wave288_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W288-1: t_concat_unpack 8-element unpacked slice continuous assign with packed concats.
+    {
+        auto r = emit_text(
+            "module t (input clk);\n"
+            "  wire [31:0] arr[0:7];\n"
+            "  assign arr[0:7] = {\n"
+            "    {16'hffff, 16'h0000}, {16'h0000, 16'h0000},\n"
+            "    {16'h0a0a, 16'h0000}, {16'ha0a0, 16'h0000},\n"
+            "    {16'hffff, 16'h0000}, {16'h0000, 16'h0000},\n"
+            "    {16'h0a0a, 16'h0000}, {16'ha0a0, 16'h0000}\n"
+            "  };\n"
+            "  always @(posedge clk) begin\n"
+            "    if (arr[0] !== 32'hffff0000 || arr[7] !== 32'ha0a00000) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "0xffffULL") && contains(r.header_source, "0xa0a0ULL"),
+              "W288-1: t_concat_unpack preserves 8 packed concat items in unpacked slice assign");
+    }
+    // W288-2: Replicated unpacked slice continuous assign keeping inner packed concats intact.
+    {
+        auto r = emit_text(
+            "module t (input clk);\n"
+            "  wire [31:0] rarr[0:3];\n"
+            "  assign rarr[0:3] = {2{{16'hffff, 16'h0000}, {16'h0a0a, 16'h0000}}};\n"
+            "  always @(posedge clk) begin\n"
+            "    if (rarr[0] !== 32'hffff0000 || rarr[3] !== 32'h0a0a0000) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "< 2ULL; ++"),
+              "W288-2: replicated unpacked slice continuous assign loops without flattening inner packed concats");
+    }
+    // W288-3: t_interface_tristate_plain_xhier cross-hierarchy tristate resolution.
+    {
+        auto r = emit_text(
+            "interface ifc;\n"
+            "  wire [1:0] w;\n"
+            "  logic en; logic [1:0] wint;\n"
+            "  assign en = 1'b0; assign wint = 2'b11;\n"
+            "  assign w = en ? wint : 2'bzz;\n"
+            "  function automatic logic [1:0] get_w(); return w; endfunction\n"
+            "endinterface\n"
+            "interface ifc_tri; tri [1:0] w; endinterface\n"
+            "module driver (ifc io, input logic [1:0] din); assign io.w = din; endmodule\n"
+            "module driver_tri (ifc_tri io, input logic [1:0] din); assign io.w = din; endmodule\n"
+            "module zdriver (ifc_tri io); assign io.w = 2'bzz; endmodule\n"
+            "module t;\n"
+            "  ifc u_a(), u_c(); ifc_tri u_e();\n"
+            "  logic [1:0] va = 2'b01, vc = 2'b11, ve = 2'b01;\n"
+            "  assign u_a.w = va;\n"
+            "  driver u_drv (.io(u_c), .din(vc));\n"
+            "  driver_tri u_pdrv (.io(u_e), .din(ve));\n"
+            "  zdriver u_zdrv (.io(u_e));\n"
+            "  initial begin\n"
+            "    if (u_a.get_w() !== 2'b01 || u_c.get_w() !== 2'b11 || u_e.w !== 2'b01) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64"),
+              "W288-3: cross-hierarchy interface tristate resolves via sv_tri_resolve_u64");
+    }
+    // W288-4: t_tri_pull01 tri0/tri1 + child output tri1 aliased with parent bufif1.
+    {
+        auto r = emit_text(
+            "module t_tri2 (output t2, input d, input oe);\n"
+            "  tri1 t2; bufif1 (t2, d, oe);\n"
+            "endmodule\n"
+            "module t_tri3 (output tri1 t3, input d, input oe);\n"
+            "  bufif1 (t3, d, oe);\n"
+            "endmodule\n"
+            "module t (input clk, input d1, input d2, input oe1, input oe2);\n"
+            "  tri0 t0; bufif1 (t0, d1, oe1); bufif1 (t0, d2, oe2);\n"
+            "  tri1 t1; bufif1 (t1, d1, oe1); bufif1 (t1, d2, oe2);\n"
+            "  tri t2; t_tri2 u2 (.t2, .d(d1), .oe(oe1)); bufif1 (t2, d2, oe2);\n"
+            "  tri t3; t_tri3 u3 (.t3, .d(d1), .oe(oe1)); bufif1 (t3, d2, oe2);\n"
+            "  always @(posedge clk) if ((t0 & t1 & t2 & t3) === 1'b1) $finish;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(1u, true,"),
+              "W288-4: tri1 output port aliasing merges bufif1 drivers with pull-high default");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11332,6 +11418,7 @@ int main() {
     wave285_regressions();
     wave286_regressions();
     wave287_regressions();
+    wave288_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

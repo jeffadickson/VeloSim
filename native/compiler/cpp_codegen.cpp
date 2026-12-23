@@ -14978,6 +14978,38 @@ protected:
                     } else {
                         o += vbuf;
                     }
+                } else if (da->fixed_axes.empty() && rnode && rnode->object_type() == OT::Operation &&
+                           rnode->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
+                    auto mops = lst(rnode, "Operands");
+                    ConstVal rep = mops.size() == 2 ? parse_const(mops[0]) : ConstVal{};
+                    if (mops.size() != 2 || !rep.ok || rep.fill || rep.v() > 2147483647ULL ||
+                        (rep.sgn && const_s64(rep) < 0)) {
+                        unsupported(rnode, "unsupported unpacked array slice replication");
+                    } else {
+                        std::string vbuf;
+                        int64_t static_cnt = 0;
+                        bool ok_cat = true;
+                        Node* inner = mops[1];
+                        if (inner && inner->object_type() == OT::Operation &&
+                            (inner->get_field_int("VpiOpType") == V::VpiConcatOp ||
+                             inner->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp)) {
+                            for (Node* sub : lst(inner, "Operands")) {
+                                if (!emit_unpacked_1d_item_append(da, sub, "_sv", vbuf, ind + "  ", &static_cnt, true)) {
+                                    ok_cat = false;
+                                    break;
+                                }
+                            }
+                        } else {
+                            ok_cat = emit_unpacked_1d_item_append(da, inner, "_sv", vbuf, ind + "  ", &static_cnt, true);
+                        }
+                        if (!ok_cat) {
+                            unsupported(rnode, "incompatible unpacked array slice replication item");
+                        } else {
+                            const std::string rv = tmp();
+                            o += ind + "for (uint64_t " + rv + " = 0; " + rv + " < " + std::to_string(rep.v()) + "ULL; ++" + rv + ") {\n" +
+                                 vbuf + ind + "}\n";
+                        }
+                    }
                 } else if (da->elem_is_real || !emit_sequence_pattern(&pat_arr, rnode, "_sv", o, ind)) {
                     unsupported(rnode, "expected an unpacked array, slice or positional sequence pattern");
                 }
