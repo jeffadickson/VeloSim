@@ -118,7 +118,7 @@
             // Disjoint intersect endpoints cannot produce a match. Fail a
             // consequent immediately and never start an implication from it.
             auto id = static_cast<int>(sva_ctx_->leaves.size());
-            sva_ctx_->leaves.emplace_back("[]() -> bool { return false; }");
+            sva_ctx_->leaves.emplace_back("[](const std::vector<uint64_t>&) -> bool { return false; }");
             steps.push_back({0, 0, id, 1, 1});
         }
         for (const auto& path : paths) {

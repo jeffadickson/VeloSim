@@ -71,7 +71,7 @@ set(registered_probes
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal bitlimit coupled
-  sequence ordered unsigned frontfix impure stop quiescent
+  sequence ordered unsigned frontfix backfix impure stop quiescent
   forcerelease badforce badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   wave227_2state wave227_4state uniqueif_fail wave230_2state wave230_4state

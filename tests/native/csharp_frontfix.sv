@@ -7,10 +7,16 @@ interface ci; C m; endinterface
 class D; typedef int q_t[$]; static function q_t get_q(); int local_q[$] = '{4,5,6}; return local_q; endfunction endclass
 module memory(); reg [71:0] mem[4]; logic [3:0][7:0] pmem[4]; endmodule
 module t;
+  // Array initial values in generate scopes, and constant pattern forms.
+  localparam int P=7;
+  for (genvar i=0;i<2;i++) begin : g
+    int c[2]='{i+1,i+P}; int q[$]='{5,6}; real r[2]='{1.5,2.5}; string s[2]='{"a","b"};
+  end
+  int k[1:0][2]='{'{default:1},'{2,3}}; int rep[4]='{2{5,6}};
   import "DPI-C" function int frontfix_sum(input int d[]);
   int errs=0; int da[3];
   `define CK(n,a,b) if ((a)!==(b)) begin errs++; $display("BAD %s got %0h exp %0h", n, a, b); end
-  logic [7:0] x8; logic [15:0] x16; logic [3:0][3:0] sw; 
+  logic [7:0] x8; logic [15:0] x16; logic [3:0][3:0] sw;
   typedef struct packed signed {logic signed [3:0][3:0] lv;} s_t;
   typedef logic signed [3:0] nib_t; typedef nib_t [1:0] pair_t; typedef struct packed { pair_t p; } ps_t;
   ps_t ps; int si; int idx;
@@ -42,6 +48,9 @@ module t;
     vo=o; o.a.v=77; `CK("vif",vo.a.v,77) vo.a.v=78; `CK("vif2",o.a.v,78)
     i.m=new; `CK("new",i.m.k,9)
     i_memory.mem[0]=72'h55; i_memory.pmem[0]=32'h0000_7E00; #1 `CK("mem",i_memory.mem[0][7:0],8'h55) `CK("pmem",i_memory.pmem[0][1][3:0],4'hE)
+    `CK("gc",g[1].c[0],2) `CK("gc1",g[1].c[1],8) `CK("gq",g[0].q[1],6)
+    if (g[0].r[1]!=2.5 || g[1].s[1]!="b") begin errs++; $display("BAD gen real or string"); end
+    `CK("k1",k[1][0],1) `CK("k0",k[0][1],3) `CK("rep",rep[3],6)
     if (errs==0) $display("FRONTFIX_OK"); $finish;
   end
 endmodule

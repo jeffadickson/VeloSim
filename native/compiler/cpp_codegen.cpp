@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <queue>
 #include <set>
 #include <string>
@@ -774,6 +775,16 @@ protected:
     bool any_mixed_force_ = false;
     std::unordered_set<int> driven_cont_sigs_;
     std::unordered_set<int> driven_any_sigs_;
+    // Nets that any driver may reach, even through one bit. Filled once all
+    // items are collected; nothing may be assumed undriven before that.
+    std::unordered_set<int> touched_net_sigs_;
+    bool net_drivers_known_ = false;
+
+    bool is_undriven_z_net(const Sig* s) const {
+        return net_drivers_known_ && s && s->is_net && !s->local && !s->top_port && !s->forced && !s->init && !s->alias_of &&
+               s->vkind == 0 && !touched_net_sigs_.contains(s->id) &&
+               (s->net_type == V::VpiTri || s->net_type == V::VpiWire);
+    }
     std::unordered_set<int> pure_z_sigs_;
     std::unordered_set<int> tri_driven_sigs_;
 
@@ -4957,7 +4968,7 @@ protected:
     }
     bool emit_vif_output_write(Node* arg, const std::string& wb, uint32_t src_w, bool src_sgn, std::string& out, const std::string& pad) {
         if (!arg || arg->object_type() != OT::HierPath) return false;
-        VifAccess va = resolve_vif_member(arg);
+        VifAccess va = resolve_vif_member(arg, /*write=*/true);
         if (!va.ok || va.all_sigs.empty()) return false;
         if (cur_rw_) {
             for (Sig* s : va.all_sigs) cur_rw_->writes.insert(s->id);
@@ -4978,7 +4989,19 @@ protected:
         return true;
     }
 
-    VifAccess resolve_vif_member(Node* hp) {
+    Sig* clocking_sample(Node* inst, const std::string& block, const std::string& input) const {
+        const auto scope = scope_clocking_.find(inst);
+        if (scope == scope_clocking_.end()) return nullptr;
+        const auto cb = scope->second.find(block);
+        if (cb == scope->second.end()) return nullptr;
+        const auto info = clocking_blocks_.find(cb->second);
+        if (info == clocking_blocks_.end()) return nullptr;
+        const auto sample = info->second.input_samples.find(input);
+        return sample == info->second.input_samples.end() ? nullptr : sample->second;
+    }
+
+    // A store must reach the interface signal, never a clocking input sample.
+    VifAccess resolve_vif_member(Node* hp, bool write = false) {
         VifAccess va;
         if (!hp || hp->object_type() != OT::HierPath) return va;
         auto elems = path_elems(hp);
@@ -4989,6 +5012,7 @@ protected:
         if (!iinsts || iinsts->empty()) return va;
         size_t idx = vr.next_idx;
         std::string seg = elems[idx]->name();
+        std::optional<std::string> cb_input;
         va.root_is_modport = vr.root_is_modport;
         va.root_modport = vr.root_modport;
         // Skip optional `.modport` or resolve `.cb.sig` inside interfaces of `vr.def`
@@ -5004,7 +5028,8 @@ protected:
                             const auto& ci = bit->second;
                             const std::string io_nm = elems[idx + 1]->name();
                             const std::string cb_key = "__cb_" + seg + "_" + io_nm;
-                            if (ci.input_samples.contains(io_nm) && lay.sig_idx.contains(cb_key)) {
+                            if (!write && ci.input_samples.contains(io_nm) && lay.sig_idx.contains(cb_key)) {
+                                cb_input = seg;
                                 seg = cb_key;
                                 ++idx;
                                 break;
@@ -5034,7 +5059,12 @@ protected:
         va.handle_expr = vr.handle_expr;
         va.vif_def = vr.def;
         va.member = seg;
-        for (Node* inst : *iinsts) {
+        if (cb_input) {
+            // The sampled value has no declaration of its own; it is known
+            // only to the clocking block of each instance.
+            for (Node* inst : *iinsts)
+                if (Sig* sample = clocking_sample(inst, *cb_input, elems[idx]->name())) va.all_sigs.push_back(sample);
+        } else for (Node* inst : *iinsts) {
             auto nit = scope_names_.find(inst);
             if (nit == scope_names_.end()) continue;
             auto jt = nit->second.find(seg);
@@ -5051,6 +5081,9 @@ protected:
             va.cls = s0->cls;
             if (idx + 1 < elems.size()) {
                 Node* ts = unwrap_ts(ref1(s0->node, "Typespec"));
+                if (cb_input)
+                    for (const auto& input : clocking_input_samples_)
+                        if (input.sample_sig == s0 && input.target_sig) ts = unwrap_ts(ref1(input.target_sig->node, "Typespec"));
                 for (size_t k = idx + 1; k < elems.size(); ++k) {
                     const std::string fld = elems[k]->name();
                     if (!ts || (ts->object_type() != OT::StructTypespec && ts->object_type() != OT::UnionTypespec))
@@ -10173,8 +10206,18 @@ protected:
         return out;
     }
 
+    // `object.handle` or `Class::handle` naming a chandle property.
+    std::string chandle_member(Node* n) {
+        if (!n || n->object_type() != OT::HierPath) return {};
+        const size_t nerr = res_.errors.size();
+        const ClsAccess ca = resolve_cls_hier(n);
+        while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        return ca.ok && ca.field_sig && ca.field_sig->vkind == 7 ? ca.expr : std::string{};
+    }
+
     bool is_chandle_expr(Node* n) {
         if (!n) return false;
+        if (!chandle_member(n).empty()) return true;
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
             return r.sig && r.sig->vkind == 7;
@@ -10195,8 +10238,9 @@ protected:
         }
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
-            if (r.sig && r.sig->vkind == 7) return r.sig->cpp;
+            if (r.sig && r.sig->vkind == 7) return rd_raw(r.sig);
         }
+        if (std::string member = chandle_member(n); !member.empty()) return member;
         if (n->object_type() == OT::FuncCall || n->object_type() == OT::MethodFuncCall) {
             Node* fn = ref1(n, "Function");
             if (auto it = fn_by_node_.find(fn); it != fn_by_node_.end() && it->second->ret && it->second->ret->vkind == 7)
@@ -11782,6 +11826,7 @@ protected:
                     case RK::ClsField:
                         if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
                         if (ca.field_sig->vkind == 5) return "((" + ca.expr + ").is_null() ? 0ULL : 1ULL)";
+                        if (ca.field_sig->vkind == 7) return "(" + ca.expr + " != nullptr ? 1ULL : 0ULL)";
                         return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
                     case RK::ClsZeroMethod:
                     case RK::ClsQuery:
@@ -12882,6 +12927,9 @@ protected:
             return (eq != neq) ? "1ULL" : "0ULL";
         }
         Node* other = ka.ok ? b_node : a_node;
+        // A net without any driver holds high impedance.
+        if (other && other->object_type() == OT::RefObj && is_all_z_const(ka.ok ? a_node : b_node, Wc))
+            if (const Sig* s = resolve_ref(other).sig; is_undriven_z_net(s) && s->w == Wc) return neq ? "0ULL" : "1ULL";
         const std::string other_expr = gen(other, std::max<uint32_t>(Wc, 1u), Sc);
         return "([&]() { (void)(" + other_expr + "); return " + (neq ? "1ULL" : "0ULL") + "; }())";
     }
@@ -14814,7 +14862,7 @@ protected:
         }
         // 0b. Virtual interface member write / NBA (`vif.sig = v`, `vif.sig <= v`)
         if (lhs && lhs->object_type() == OT::HierPath) {
-            VifAccess va = resolve_vif_member(lhs);
+            VifAccess va = resolve_vif_member(lhs, /*write=*/true);
             if (va.ok && !va.all_sigs.empty()) {
                 if (va.root_is_modport) {
                     if (va.root_modport.empty()) {
@@ -15279,6 +15327,11 @@ protected:
                 if (ca.field_sig->vkind == 1) {
                     o += I + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
                          real_store_expr(ca.field_sig->is_shortreal, gen_real(rhs)) + ");\n";
+                    cur_scope_ = save;
+                    return;
+                }
+                if (ca.field_sig->vkind == 7) {
+                    o += I + ca.expr + " = " + gen_chandle_expr(rhs) + ";\n";
                     cur_scope_ = save;
                     return;
                 }
@@ -16504,7 +16557,7 @@ protected:
     bool direct_fork_=false;
     bool emit_method_child(Node* fork,std::string& o,int in) {
 #if defined(VFE_UHDM_FORK_JOIN_MODES) && defined(VFE_UHDM_FORK_CONTROLS)
-        if (!cur_fn_ || !cur_cls_ || cur_fn_->is_ctor || !compat() || !opts_.require_executable_timing ||
+        if (use_coro_ || !cur_fn_ || !cur_cls_ || cur_fn_->is_ctor || !compat() || !opts_.require_executable_timing ||
             opts_.four_state || opts_.threads!=1 || fork->get_field_int("VpiJoinType")!=V::VpiJoinNone ||
             !lst(fork,"Variables").empty() || lst(fork,"Stmts").size()!=1) return false;
         auto single=[](Node* node) -> Node* {
@@ -16700,6 +16753,48 @@ protected:
         return true;
     }
 
+    // A detached child of an ordinary function outlives the C++ frame that
+    // holds the function's inputs and variables. When the fork is the last
+    // statement and has one child, that child is the only remaining user, so
+    // it can own a copy. Any other shape would need shared storage.
+    void capture_function_frame(Node* fork, const std::string& child, std::string& params, std::string& args) {
+        if (!cur_fn_ || coro_fns_.contains(cur_fn_)) return;
+        auto mentions = [&](const std::string& name) {
+            auto word = [](char ch) { return ch == '_' || std::isalnum(static_cast<unsigned char>(ch)); };
+            for (size_t at = child.find(name); at != std::string::npos; at = child.find(name, at + 1))
+                if ((at == 0 || !word(child[at - 1])) &&
+                    (at + name.size() == child.size() || !word(child[at + name.size()]))) return true;
+            return false;
+        };
+        std::vector<Sig*> used;
+        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
+            Sig* p = cur_fn_->params[i];
+            if (!p || p->is_static_formal || cur_fn_->bindings.contains(p)) continue;
+            if (!mentions(p->parr ? p->parr->cpp : p->cpp)) continue;
+            if (p->parr || (i < cur_fn_->param_dirs.size() && cur_fn_->param_dirs[i] != 1)) {
+                unsupported(fork, "FORK_FRAME: detached child uses an array, output or ref argument of a function");
+                return;
+            }
+            used.push_back(p);
+        }
+        for (Sig* l : cur_fn_->locals)
+            if (l->node && l->node->parent == cur_fn_->node && mentions(l->cpp)) used.push_back(l);
+        if (used.empty()) return;
+        Node* last = ref1(cur_fn_->node, "Stmt");
+        while (last && last != fork && (last->object_type() == OT::Begin || last->object_type() == OT::NamedBegin)) {
+            const auto stmts = lst(last, "Stmts");
+            last = stmts.empty() ? nullptr : stmts.back();
+        }
+        if (last != fork || lst(fork, "Stmts").size() != 1) {
+            unsupported(fork, "FORK_FRAME: function variables shared with a detached child require one child in a final fork");
+            return;
+        }
+        for (Sig* v : used) {
+            params += ", " + sig_cpp_type(v, false) + " " + v->cpp;
+            args += ", " + v->cpp;
+        }
+    }
+
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         struct RootScopeGuard {
@@ -16738,18 +16833,24 @@ protected:
                     cur_scope_ = s;
                     std::vector<std::string> bnames;
                     std::vector<std::string> cprocs;
+                    std::vector<std::string> frame_args;
                     for (size_t bi = 0; bi < stmts.size(); ++bi) {
                         const int hid = coro_helper_id_++;
                         const std::string hname = "_coro_fork_" + std::to_string(hid);
                         bnames.push_back(hname);
                         cprocs.push_back("_fc" + std::to_string(bi));
+                        std::string child;
+                        gen_coro_stmt(stmts[bi], child, 2);
+                        std::string frame_params, frame_arg;
+                        capture_function_frame(s, child, frame_params, frame_arg);
+                        frame_args.push_back(frame_arg);
                         std::string hb;
-                        hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" + coro_helper_params_sig(has_self) + ") {\n";
+                        hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" + coro_helper_params_sig(has_self) + frame_params + ") {\n";
                         if (has_self) hb += "    (void)_self;\n";
                         hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
                         hb += "    co_await " + top + "_coro_sched.defer_active(_proc);\n";
                         hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        gen_coro_stmt(stmts[bi], hb, 2);
+                        hb += child;
                         hb += "    co_return;\n";
                         hb += "  }\n";
                         append_coro_helper(hb);
@@ -16761,7 +16862,7 @@ protected:
                             o += I + "  if (!vsim_rt::g_active_vproc) " + top + "_coro_roots.push_back(" + cprocs[bi] + ");\n";
                     }
                     for (size_t bi = 0; bi < stmts.size(); ++bi) {
-                        o += I + "  { vsim_rt::VProcActiveGuard _ag(" + cprocs[bi] + "); (void)" + bnames[bi] + "(" + coro_helper_params_args("std::move(" + cprocs[bi] + ")", has_self) + "); }\n";
+                        o += I + "  { vsim_rt::VProcActiveGuard _ag(" + cprocs[bi] + "); (void)" + bnames[bi] + "(" + coro_helper_params_args("std::move(" + cprocs[bi] + ")", has_self) + frame_args[bi] + "); }\n";
                     }
                     active_dyn_scopes_ = std::move(saved_dyn);
                 }
@@ -22976,7 +23077,7 @@ protected:
         std::vector<std::string> lvl_types;
         for (Node* ln : level_nodes) {
             if (ln->object_type() == OT::HierPath) {
-                if (VifAccess va = resolve_vif_member(ln); va.ok && !va.all_sigs.empty() && !va.is_slice) {
+                if (VifAccess va = resolve_vif_member(ln, /*write=*/true); va.ok && !va.all_sigs.empty() && !va.is_slice) {
                     if (va.vkind == 5) {
                         std::string expr = "((" + va.handle_expr + ")._m_" + sanitize(va.member) +
                                            " ? (*(" + va.handle_expr + ")._m_" + sanitize(va.member) + ").gen() : 0ULL)";
@@ -23133,7 +23234,7 @@ protected:
         }
         for (Node* ln : level_nodes) {
             if (ln->object_type() == OT::HierPath) {
-                if (VifAccess va = resolve_vif_member(ln); va.ok && !va.all_sigs.empty() && !va.is_slice) {
+                if (VifAccess va = resolve_vif_member(ln, /*write=*/true); va.ok && !va.all_sigs.empty() && !va.is_slice) {
                     if (va.vkind == 5) {
                         lvl_types.push_back("uint64_t");
                         lvl_exprs.push_back("((" + va.handle_expr + ")._m_" + sanitize(va.member) +
@@ -24584,7 +24685,7 @@ protected:
                 auto [ec_cond, ec_scope] = ec_raw ? resolve_clocking_event(ec_raw, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
                 const bool direct_ev = ec && ec_cond && is_event_expr(ec_cond);
                 if (lhs && lhs->object_type() == OT::HierPath) {
-                    VifAccess va = resolve_vif_member(lhs);
+                    VifAccess va = resolve_vif_member(lhs, /*write=*/true);
                     if (va.ok && !va.all_sigs.empty()) {
                         for (Sig* sg : va.all_sigs) {
                             if (!blocking) sg->nba = true;
@@ -26510,6 +26611,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         else if (f->vkind == 5) o += "    vsim_rt::VEvent " + nm + ";\n";
                         else if (f->vkind == 3 && f->cls) o += "    std::shared_ptr<" + f->cls->cpp + "> " + nm + ";\n";
                         else if (f->vkind == 2) o += "    std::string " + nm + ";\n";
+                        else if (f->vkind == 7) o += "    void* " + nm + " = nullptr;\n";
                         else o += "    " + stype(f->w) + " " + nm + "{};\n";
                     }
                     for (Arr* af : c->arr_fields) {
@@ -26625,6 +26727,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
             else if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
             else if (s->vkind == 2) o += "  std::string " + s->cpp + ";\n";
+            else if (s->vkind == 7) o += "  void* " + s->cpp + " = nullptr;\n";
             else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
         for (auto& s : sigs_) {
@@ -26656,6 +26759,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     if (s->vkind == 6) o += "    " + vif_struct_name(s->vif_def) + " " + base + ";\n";
                     else if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
                     else if (s->vkind == 2) o += "    std::string " + base + ";\n";
+                    else if (s->vkind == 7) o += "    void* " + base + " = nullptr;\n";
                     else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
                 }
                 o += "  };\n  alignas(32) NbaRegs" + std::to_string(k) + " R" + std::to_string(k) + "{}, N" + std::to_string(k) + "{};\n";
@@ -27961,7 +28065,32 @@ EmitResult Gen::run() {
         std::map<std::pair<Sig*, int64_t>, bool> drv_has_pull;
         std::set<std::pair<Sig*, int64_t>> strength_targets;
         std::unordered_set<const Node*> proc_scopes;
+        net_drivers_known_ = true;
+        std::function<void(Node*, Node*)> touch_nets = [&](Node* e, Node* sc) {
+            if (!e) return;
+            cur_scope_ = sc;
+            Sig* target = nullptr;
+            switch (e->object_type()) {
+                case OT::RefObj: target = resolve_ref(e).sig; break;
+                case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: target = base_of(e).sig; break;
+                case OT::Constant: return; // A gate input, or an unused output.
+                case OT::Operation:
+                    for (Node* op : lst(e, "Operands")) touch_nets(op, sc);
+                    return;
+                default: target = resolve_whole_lhs_sig(e, sc); break;
+            }
+            if (target) touched_net_sigs_.insert(target->id);
+            else net_drivers_known_ = false; // An unidentified target could be any net.
+        };
         for (const auto& it : items_) {
+            if (it->k == IK::Bind || it->k == IK::Cont) {
+                if (it->prim) {
+                    for (Node* term : ordered_prim_terms(it->prim)) touch_nets(ref1(term, "Expr"), it->lscope);
+                } else {
+                    touch_nets(it->lhs, it->lscope);
+                    if (it->is_inout_bind) touch_nets(it->rhs, it->rscope);
+                }
+            }
             if (it->k == IK::Comb || it->k == IK::Seq || it->k == IK::Initial || it->k == IK::Periodic) {
                 if (it->lscope) proc_scopes.insert(it->lscope);
             } else if (it->k == IK::Bind && it->lhs) {
