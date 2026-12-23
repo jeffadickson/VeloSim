@@ -43,6 +43,9 @@ class Stub:
     def error(self, message):
         raise RuntimeError(message)
 
+    def passes(self, is_ok=True):
+        self.ok = is_ok
+
     def run(self, **kwargs):
         self.velosim_status = self.rc
 
@@ -90,6 +93,78 @@ class Contracts(unittest.TestCase):
             self.assertEqual(req["expect_filename"], "t/sample.out")
             self.assertEqual(req["flags"][:2], ["-f", "input.vc"])
             self.assertEqual(t.events, [])
+
+    def test_tool_only_options(self):
+        """Dropping a tool option must never hide one that affects results."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        safe = self.root / "safe.vlt"
+        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n")
+        accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
+                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", str(safe)]
+        with patch.dict(backend.os.environ, env):
+            for group in ("verilator_flags2", "v_flags2"):
+                for option in accepted:
+                    with self.subTest(group=group, option=option):
+                        t.ignored_options = []
+                        start = len(t.events)
+                        t.compile(**{group: ["+define+KEPT=1 " + option]})
+                        self.assertEqual(t.ignored_options, option.split())
+                        calls = t.events[start:]
+                        self.assertEqual([e["phase"] for e in calls], ["elaborate", "generate", "native"])
+                        self.assertIn("KEPT=1", calls[0]["argv"])
+                        for event in calls:
+                            self.assertNotIn(option.split()[0], event["argv"])
+            t._write_status()
+            row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
+            self.assertEqual(row["ignored_options"], accepted[-1].split())
+            unsafe = []
+            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\n",
+                                          "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
+                                          "inline -module \"a\"\n", "")):
+                path = self.root / f"unsafe{index}.vlt"
+                path.write_text(text)
+                unsafe.append(str(path))
+            for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
+                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1",
+                           "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
+                for group in ("verilator_flags2", "v_flags2"):
+                    with self.subTest(group=group, option=option), self.assertRaises(RuntimeError):
+                        t.compile(**{group: [option]})
+            # Without the C# path the native compiler still rejects them.
+            backend.os.environ.pop("VELOSIM_CSHARP_CLI")
+            with self.assertRaises(RuntimeError):
+                t.compile(v_flags2=["--stats"])
+
+    def test_golden_stop(self):
+        """A recorded fatal stop requires status 1 and cannot be skipped."""
+        t = self.test
+        stop, clean = self.root / "stop.out", self.root / "clean.out"
+        stop.write_text("%Error: t/x.v:1: Verilog $stop\nAborting...\n")
+        clean.write_text("%Error: printed\n*-* All Finished *-*\n")
+        t.compile()
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            t.golden_filename = str(stop)
+            with self.assertRaisesRegex(RuntimeError, "never simulated"):
+                t.passes()
+            for t.rc in (0, 2, 124, 139):
+                with self.assertRaises(RuntimeError):
+                    t.execute(expect_filename=str(stop))
+            t.rc = 1
+            t.execute(expect_filename=str(stop))
+            event = t.events[-1]
+            self.assertEqual(event["expected_stop"], "golden")
+            self.assertTrue(event["checks"]["fails"])
+            self.assertEqual(event["checks"]["expect_filename"], str(stop))
+            t.passes()
+            with self.assertRaises(RuntimeError):
+                t.execute(expect_filename=str(clean))
+            t.rc = 0
+            t.execute(expect_filename=str(clean))
+            self.assertNotIn("expected_stop", t.events[-1])
+            t.golden_filename = str(clean)
+            t.passes()
 
     def test_standalone_manifest_mismatch(self):
         with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"), patch.object(

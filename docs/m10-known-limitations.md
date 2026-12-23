@@ -1515,10 +1515,17 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 ## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
-- Reporting/stats/coverage/debug: `--stats`, `--coverage*`, `--debug*`, `--dump*`, `--no-json-edit-nums`, `--output-split*`.
-- Alternate backends/hosts: `--hierarchical`, `--compiler msvc`, `--sc` / `-sc`, `--trace-fst`, `--structs-packed`, `--pins-inout-enables`, `--public` / `-public`, `--protect-lib`, `.vlt` lint/waiver config files, custom C++/PLI/SystemC hosts, and `compile-golden` expectations.
+- Reporting/stats/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
+- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro.
+
+### Ignored tool-only options (C# path)
+The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
+- An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
+- Options that can change simulation results, such as `--converge-limit`, are still rejected.
+- Compile goldens are still rejected. They mostly record code Verilator must refuse, and accepting them would create false passes.
+- When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
