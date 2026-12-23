@@ -7071,9 +7071,37 @@ protected:
         if (param->vkind == 6) return gen_vif_expr(arg_expr, param->vif_def);
         if (param->vkind == 7) return gen_chandle_expr(arg_expr);
         if (param->vkind == 1) return real_store_expr(param->is_shortreal, gen_real(arg_expr));
+        return gen_integral_arg(arg_expr, param->w);
+    }
+
+    // Value of an actual for an integral formal of width pw. Arguments are passed as if assigned
+    // (IEEE 1800 13.5), so a real actual rounds instead of handing over its bit pattern.
+    std::string gen_integral_arg(Node* arg_expr, uint32_t pw) {
+        if (is_real_expr(arg_expr))
+            return fit("vsim_rt::sv_real_to_u64(" + gen_real(arg_expr) + ")", 64, true, pw);
         SW a = self(arg_expr);
-        uint32_t W = std::max(a.w, param->w);
-        return fit(gen(arg_expr, W, a.s), W, false, param->w);
+        uint32_t W = std::max(a.w, pw);
+        return fit(gen(arg_expr, W, a.s), W, false, pw);
+    }
+
+    // The reverse for copy-out: integral formal tv written to an actual of width W, which stores a
+    // converted value and not the formal's bits when it is real.
+    std::string copy_out_value(Node* actual, const std::string& tv, uint32_t pw, bool sgn, uint32_t W) {
+        if (!is_real_expr(actual)) return fit(tv, pw, sgn, W);
+        std::string dv = pw > 64
+            ? "(" + tv + ").to_double(" + (sgn ? "true" : "false") + ")"
+            : sgn ? "static_cast<double>(static_cast<int64_t>(" + fit(tv, pw, true, 64) + "))"
+                  : "static_cast<double>(static_cast<uint64_t>(" + tv + "))";
+        return real_store_expr(is_shortreal_expr(actual), dv);
+    }
+
+    std::string copy_out_formal(Sig* formal, Node* actual, const std::string& tv, uint32_t W) {
+        if (formal->vkind != 1) return copy_out_value(actual, tv, formal->w, formal->sgn, W);
+        const std::string dv = formal->is_shortreal
+            ? "vsim_rt::sv_bits_to_shortreal(static_cast<uint32_t>(" + tv + "))"
+            : "std::bit_cast<double>(static_cast<uint64_t>(" + tv + "))";
+        if (is_real_expr(actual)) return real_store_expr(is_shortreal_expr(actual), dv);
+        return fit("vsim_rt::sv_real_to_u64(" + dv + ")", 64, true, W);
     }
 
     std::string marshal_to_any(Node* expr) {
@@ -7459,9 +7487,7 @@ protected:
                         // Packing strings as numbers loses high bytes and length.
                         else if (f->params[i]->vkind == 2) call += gen_str_expr(args[i]);
                         else {
-                            SW a = self(args[i]);
-                            uint32_t W = std::max(a.w, f->params[i]->w);
-                            call += fit(gen(args[i], W, a.s), W, false, f->params[i]->w);
+                            call += gen_integral_arg(args[i], f->params[i]->w);
                         }
                     }
                     return call + ")";
@@ -8746,7 +8772,7 @@ protected:
                 pre += pt + " " + tv + ((dir == 3 || dir == 4) ? (" = " + gen_input_arg(proto->params[i], args[i])) : (" = " + zeroc(proto->params[i]->w))) + "; ";
                 call_args += tv;
                 LV lv = parse_lv(args[i]);
-                emit_store(lv, fit(tv, proto->params[i]->w, proto->params[i]->sgn, lv.w), false, false, post, 0);
+                emit_store(lv, copy_out_formal(proto->params[i], args[i], tv, lv.w), false, false, post, 0);
             }
         }
         const std::string inv = "(*_vh." + fn_field + ")(" + call_args + ")";
@@ -8906,7 +8932,7 @@ protected:
                                     ClsAccess ca = resolve_cls_hier(args[i]);
                                     if (ca.ok && ca.field_sig) {
                                         post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
-                                                fit(wb, m->params[i]->w, m->params[i]->sgn, ca.field_sig->w) + "); ";
+                                                copy_out_formal(m->params[i], args[i], tv, ca.field_sig->w) + "); ";
                                         done = true;
                                     } else if (emit_vif_output_write(args[i], wb, m->params[i]->w, m->params[i]->sgn, post, "")) {
                                         done = true;
@@ -8914,7 +8940,7 @@ protected:
                                 }
                                 if (!done) {
                                     LV lv = parse_lv(args[i]);
-                                    emit_store(lv, fit(wb, m->params[i]->w, m->params[i]->sgn, lv.w), false, false, post, 0);
+                                    emit_store(lv, copy_out_formal(m->params[i], args[i], tv, lv.w), false, false, post, 0);
                                 }
                             }
                         }
@@ -12023,7 +12049,7 @@ protected:
                                         ClsAccess ca = resolve_cls_hier(args[i]);
                                         if (ca.ok && ca.field_sig) {
                                             post += ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
-                                                    fit(wb, f->params[i]->w, f->params[i]->sgn, ca.field_sig->w) + "); ";
+                                                    copy_out_formal(f->params[i], args[i], tv, ca.field_sig->w) + "); ";
                                             goto done_wb_fn;
                                         }
                                         if (emit_vif_output_write(args[i], wb, f->params[i]->w, f->params[i]->sgn, post, "")) {
@@ -12032,7 +12058,7 @@ protected:
                                     }
                                     {
                                         LV lv = parse_lv(args[i]);
-                                        emit_store(lv, fit(wb, f->params[i]->w, f->params[i]->sgn, lv.w), false, false, post, 0);
+                                        emit_store(lv, copy_out_formal(f->params[i], args[i], tv, lv.w), false, false, post, 0);
                                     }
                                     done_wb_fn:;
                                 }
@@ -17741,17 +17767,20 @@ protected:
                     } else {
                         const std::string tv = tmp();
                         if ((dir == 3 || dir == 4) && i < args.size()) {
-                            SW a = self(args[i]);
-                            uint32_t W = std::max(a.w, pw);
-                            pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, pw) + ";\n";
+                            pre += I + "  " + ty(pw) + " " + tv + " = " + gen_integral_arg(args[i], pw) + ";\n";
                         } else {
                             pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
                         }
                         call += tv;
                         if (i < args.size()) {
-                            if (!emit_vif_output_write(args[i], tv, pw, f->params[i]->sgn, post, I + "  ")) {
+                            ClsAccess ca;
+                            if (args[i]->object_type() == OT::HierPath && is_real_expr(args[i])) ca = resolve_cls_hier(args[i]);
+                            if (ca.ok && ca.field_sig) {
+                                post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
+                                        copy_out_value(args[i], tv, pw, f->params[i]->sgn, ca.field_sig->w) + ");\n";
+                            } else if (!emit_vif_output_write(args[i], tv, pw, f->params[i]->sgn, post, I + "  ")) {
                                 LV lv = parse_lv(args[i]);
-                                emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, comb, post, in + 1);
+                                emit_store(lv, copy_out_value(args[i], tv, pw, f->params[i]->sgn, lv.w), false, comb, post, in + 1);
                             }
                         }
                     }
@@ -24186,16 +24215,14 @@ protected:
                                 } else {
                                     const std::string tv = tmp();
                                     if ((dir == 3 || dir == 4) && i < args.size()) {
-                                        SW a = self(args[i]);
-                                        uint32_t W = std::max(a.w, pw);
-                                        pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, pw) + ";\n";
+                                        pre += I + "  " + ty(pw) + " " + tv + " = " + gen_integral_arg(args[i], pw) + ";\n";
                                     } else {
                                         pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
                                     }
                                     call_args += tv;
                                     if (i < args.size()) {
                                         LV lv = parse_lv(args[i]);
-                                        emit_store(lv, fit(tv, pw, vf->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                        emit_store(lv, copy_out_value(args[i], tv, pw, vf->params[i]->sgn, lv.w), false, false, post, in + 1);
                                     }
                                 }
                             }
@@ -24289,9 +24316,7 @@ protected:
                             } else {
                                 const std::string tv = tmp();
                                 if ((dir == 3 || dir == 4) && i < args.size()) {
-                                    SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, pw);
-                                    pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, pw) + ";\n";
+                                    pre += I + "  " + ty(pw) + " " + tv + " = " + gen_integral_arg(args[i], pw) + ";\n";
                                 } else {
                                     pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
                                 }
@@ -24300,11 +24325,11 @@ protected:
                                     if (args[i]->object_type() == OT::HierPath && resolve_cls_hier(args[i]).ok && resolve_cls_hier(args[i]).field_sig) {
                                         ClsAccess ca = resolve_cls_hier(args[i]);
                                         post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
-                                                fit(tv, pw, m->params[i]->sgn, ca.field_sig->w) + ");\n";
+                                                copy_out_value(args[i], tv, pw, m->params[i]->sgn, ca.field_sig->w) + ");\n";
                                     } else if (emit_vif_output_write(args[i], tv, pw, m->params[i]->sgn, post, I + "  ")) {
                                     } else {
                                         LV lv = parse_lv(args[i]);
-                                        emit_store(lv, fit(tv, pw, m->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                        emit_store(lv, copy_out_value(args[i], tv, pw, m->params[i]->sgn, lv.w), false, false, post, in + 1);
                                     }
                                 }
                             }
@@ -24392,9 +24417,7 @@ protected:
                             } else {
                                 const std::string tv = tmp();
                                 if ((dir == 3 || dir == 4) && i < args.size()) {
-                                    SW a = self(args[i]);
-                                    uint32_t W = std::max(a.w, pw);
-                                    pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(args[i], W, a.s), W, false, pw) + ";\n";
+                                    pre += I + "  " + ty(pw) + " " + tv + " = " + gen_integral_arg(args[i], pw) + ";\n";
                                 } else {
                                     pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
                                 }
@@ -24403,11 +24426,11 @@ protected:
                                     if (args[i]->object_type() == OT::HierPath && resolve_cls_hier(args[i]).ok && resolve_cls_hier(args[i]).field_sig) {
                                         ClsAccess ca = resolve_cls_hier(args[i]);
                                         post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
-                                                fit(tv, pw, f->params[i]->sgn, ca.field_sig->w) + ");\n";
+                                                copy_out_value(args[i], tv, pw, f->params[i]->sgn, ca.field_sig->w) + ");\n";
                                     } else if (emit_vif_output_write(args[i], tv, pw, f->params[i]->sgn, post, I + "  ")) {
                                     } else {
                                         LV lv = parse_lv(args[i]);
-                                        emit_store(lv, fit(tv, pw, f->params[i]->sgn, lv.w), false, false, post, in + 1);
+                                        emit_store(lv, copy_out_value(args[i], tv, pw, f->params[i]->sgn, lv.w), false, false, post, in + 1);
                                     }
                                 }
                             }
@@ -25008,21 +25031,19 @@ protected:
         const uint32_t pw = param->w;
         const std::string tv = tmp();
         if (arg) {
-            SW a = self(arg);
-            uint32_t W = std::max(a.w, pw);
-            pre += I + "  " + ty(pw) + " " + tv + " = " + fit(gen(arg, W, a.s), W, false, pw) + ";\n";
+            pre += I + "  " + ty(pw) + " " + tv + " = " + gen_integral_arg(arg, pw) + ";\n";
             if (arg->object_type() == OT::HierPath) {
                 ClsAccess ca = resolve_cls_hier(arg);
                 if (ca.ok && ca.field_sig) {
                     post += I + "  " + ca.expr + " = static_cast<" + sig_cpp_type(ca.field_sig, true) + ">(" +
-                            fit(tv, pw, param->sgn, ca.field_sig->w) + ");\n";
+                            copy_out_value(arg, tv, pw, param->sgn, ca.field_sig->w) + ");\n";
                 } else {
                     LV lv = parse_lv(arg);
-                    emit_store(lv, fit(tv, pw, param->sgn, lv.w), false, false, post, in + 1);
+                    emit_store(lv, copy_out_value(arg, tv, pw, param->sgn, lv.w), false, false, post, in + 1);
                 }
             } else {
                 LV lv = parse_lv(arg);
-                emit_store(lv, fit(tv, pw, param->sgn, lv.w), false, false, post, in + 1);
+                emit_store(lv, copy_out_value(arg, tv, pw, param->sgn, lv.w), false, false, post, in + 1);
             }
         } else {
             pre += I + "  " + ty(pw) + " " + tv + " = " + zeroc(pw) + ";\n";
