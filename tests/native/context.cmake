@@ -153,10 +153,10 @@ foreach(threads IN ITEMS 1 2)
   endif()
   execute_process(COMMAND "${dir}/Vt${EXT}" RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 8)
   string(REGEX REPLACE ": [^\n]*[/\\\\]dual\\.sv:" ": dual.sv:" out "${out}")
-  set(recover "recoverable edge\ncontinued\n")
-  string(CONCAT expected "final\n%Error: dual.sv:5: Verilog $stop\nfinal\n"
+  set(recover "[0] %Error: dual.sv:7: top.t: recoverable edge\ncontinued\n")
+  string(CONCAT expected "final\n%Error: dual.sv:5: Verilog $stop\nAborting...\nfinal\n"
     "fatal edge\n%Fatal: dual.sv:6: Verilog $fatal\nfinal\n${recover}${recover}final\n"
-    "%Error: Assertion failed\nfinal\nsecond cone\n%Fatal: dual.sv:15: Verilog $fatal\nfinal\n")
+    "[0] %Error: dual.sv:8: Assertion failed in top.t: 'assert' failed.\n%Error: dual.sv:8: Verilog $stop\nAborting...\nfinal\nsecond cone\n%Fatal: dual.sv:15: Verilog $fatal\nfinal\n")
   if(NOT result STREQUAL "0" OR NOT out STREQUAL "${expected}" OR NOT err STREQUAL "")
     message(FATAL_ERROR "Two-state host (${threads} threads): ${result} [${out}] [${err}]")
   endif()

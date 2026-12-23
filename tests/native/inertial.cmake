@@ -70,9 +70,39 @@ function(reject name delay)
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")
   endif()
 endfunction()
-reject(variable "(d)")
-reject(risefall "(1,2)")
 reject(overflow "18446744073709551615")
+
+# The delay can differ for rising and falling edges, or follow a signal.
+file(WRITE "${root}/edges.sv" "module t(input bit d, input bit [2:0] n, output wire a, v); assign #(1,2) a=d; assign #n v=d; endmodule\n")
+file(WRITE "${root}/edges.cpp" [=[
+#include "Vedges.h"
+int main() {
+    VerilatedContext ctx;
+    Vedges m(&ctx);
+    m.n = 3;
+    // Inputs change at 5 and 11. The variable delay drops to 1 at 11.
+    for (int i = 0; i <= 16; i++) {
+        ctx.time(i);
+        if (i == 5) m.d = 1;
+        if (i == 11) { m.d = 0; m.n = 1; }
+        m.eval();
+        if (i < 3) continue; // Initial propagation.
+        if (m.a != (i >= 6 && i < 13)) return 10 + i;
+        if (m.v != (i >= 8 && i < 12)) return 40 + i;
+    }
+    return ctx.gotError() ? 1 : 0;
+}
+]=])
+execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --prefix Vedges --top t
+  --verilator-compat --timing --Mdir "${root}/edges" "${root}/edges.sv" "${root}/edges.cpp"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "edge delay build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/edges/Vedges${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "edge delay result ${rc} [${err}]")
+endif()
 
 # A future wakeup is not a ready effectful peer. Conversely, a body
 # resuming at the exact finish time must still trip the host guard.
