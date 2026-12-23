@@ -4576,3 +4576,11 @@ TITLE: Wave 296 dynamic/queue/assoc ternary dispatch, nonblocking fixed slice as
 STATEMENT: >>>
 Pair C# frontend ``9ae2fdd5579e8d4056e2ad1fbff5b92581d7d989`` (``VFE-M10-INTERVAL-291``, dynamic/queue ternary, NBA fixed slice, and ``int qi[$:5]`` ``[0:5]`` locks) with ``VeloSim`` Wave 296 changes in ``native/compiler/cpp_codegen.cpp`` and ``tests/native/compiler_tests.cpp``: added ``VpiConditionOp`` if/else dispatch inside the ``la->akind != 0`` assignment path; enabled nonblocking fixed unpacked array slice assignment (``a[1:3] <= b[0:2]``) when ``nba_ok`` by queueing per-element NBA pushes to ``q_<la->cpp>``; preserved ``VsimBoundedQueue<..., 6>`` for ``int qi[$:5]`` per IEEE 1800-2023 §7.10.1 (max index ``5`` holds 6 elements, honestly diverging from ``t_queue_slice.v:131`` expecting 5); and added ``wave296_regressions()`` (``W296-1..3``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-456
+STATUS: Draft
+TITLE: Wave 297 class-only graph guard and null-guarded class member event triggers (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``efde25be5f0bbe60f6cb5a9c963487230ad4b815`` (``VFE-M10-INTERVAL-292``, class/method collision and class event trigger UHDM locks) with ``VeloSim`` Wave 297 changes in ``tests/native/csharp_uhdm.cpp``, ``native/compiler/cpp_codegen.cpp``, and ``tests/native/compiler_tests.cpp``: allowed class-only compilation units in ``csharp_uhdm.cpp`` (matching Wave 273 ``$unit_top`` synthesis while still rejecting empty/errored graphs with exit 3); null-guarded class-member ``HierPath`` event ``.gen()`` reads with ``field_null_guard`` in both ``add_coro_trig`` and ``emit_coro_dyn_poll`` (saving/restoring ``res_.errors``); and added ``wave297_regressions()`` (``W297-1..3`` covering ``t_class_reference_name_colision`` and ``t_class_trigger_null``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

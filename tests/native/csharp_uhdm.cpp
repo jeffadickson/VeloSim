@@ -188,7 +188,8 @@ int main(int argc, char** argv) {
         auto db = UhdmDatabase::load(std::string(argv[1]));
         if (db.designs().size() != 1 || !db.elaboration_errors().empty() ||
             !db.designs().front()->get_field_bool("VpiElaborated") ||
-            db.designs().front()->get_field_list("TopModules").empty()) {
+            (db.designs().front()->get_field_list("TopModules").empty() &&
+             db.designs().front()->get_field_list("AllClasses").empty())) {
             std::cerr << "VSIM_INVALID_INPUT_GRAPH expected one elaborated design with at least one top and no errors\n";
             return 3;
         }

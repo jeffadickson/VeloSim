@@ -11931,6 +11931,73 @@ static void wave296_regressions() {
     }
 }
 
+static void wave297_regressions() {
+    // W297-1: Class-only compilation unit with class/method name collision emits $unit_top cleanly.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "class setup_coefficients;\n"
+            "  static function int create();\n"
+            "    return 1;\n"
+            "  endfunction\n"
+            "endclass\n"
+            "class biquad_vseq;\n"
+            "  int c_setup = setup_coefficients::create();\n"
+            "  function void setup_coefficients();\n"
+            "  endfunction\n"
+            "endclass\n", "", o);
+        CHECK(r.ok() && contains(r.header_source, "cls_") && contains(r.header_source, "biquad_vseq"),
+              "W297-1: class-only t_class_reference_name_colision emits cleanly");
+    }
+    // W297-2: always @(drv.my_event) routes to periodic coroutine with null-wait guard.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.require_executable_timing = true;
+        auto r = emit_text(
+            "package my_pkg;\n"
+            "  class my_driver;\n"
+            "    event my_event;\n"
+            "  endclass\n"
+            "endpackage\n"
+            "module t;\n"
+            "  my_pkg::my_driver drv;\n"
+            "  int cnt = 0;\n"
+            "  always @(drv.my_event) cnt++;\n"
+            "  initial begin\n"
+            "    drv = new();\n"
+            "    #0 ->drv.my_event;\n"
+            "    #1 $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "await_poll") && contains(r.header_source, "await_trigger"),
+              "W297-2: always @(drv.my_event) emits periodic coroutine with null-wait guard");
+    }
+    // W297-3: Compound @(drv.my_event or sig) trigger null-guards class event .gen().
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.require_executable_timing = true;
+        auto r = emit_text(
+            "package my_pkg;\n"
+            "  class my_driver;\n"
+            "    event my_event;\n"
+            "  endclass\n"
+            "endpackage\n"
+            "module t(input logic sig);\n"
+            "  my_pkg::my_driver drv;\n"
+            "  int cnt = 0;\n"
+            "  initial begin\n"
+            "    @(drv.my_event or sig) cnt++;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, ".gen() : 0ULL"),
+              "W297-3: compound @(drv.my_event or sig) null-guards .gen()");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -12013,6 +12080,7 @@ int main() {
     wave294_regressions();
     wave295_regressions();
     wave296_regressions();
+    wave297_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

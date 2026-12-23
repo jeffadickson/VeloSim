@@ -22976,7 +22976,15 @@ protected:
                 }
             }
             if (is_event_expr(ln)) {
-                std::string expr = "(" + gen_event_expr(ln) + ").gen()";
+                std::string expr;
+                if (ln->object_type() == OT::HierPath) {
+                    const size_t nerr = res_.errors.size();
+                    ClsAccess ca = resolve_cls_hier(ln);
+                    while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                    if (ca.ok && ca.field_sig && ca.field_sig->vkind == 5 && !ca.field_null_guard.empty())
+                        expr = "((" + ca.field_null_guard + ") ? (" + ca.expr + ").gen() : 0ULL)";
+                }
+                if (expr.empty()) expr = "(" + gen_event_expr(ln) + ").gen()";
                 key += "L:uint64_t:" + expr + ";";
                 lvl_types.push_back("uint64_t");
                 lvl_exprs.push_back(std::move(expr));
@@ -23120,8 +23128,17 @@ protected:
                 }
             }
             if (is_event_expr(ln)) {
+                std::string expr;
+                if (ln->object_type() == OT::HierPath) {
+                    const size_t nerr = res_.errors.size();
+                    ClsAccess ca = resolve_cls_hier(ln);
+                    while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+                    if (ca.ok && ca.field_sig && ca.field_sig->vkind == 5 && !ca.field_null_guard.empty())
+                        expr = "((" + ca.field_null_guard + ") ? (" + ca.expr + ").gen() : 0ULL)";
+                }
+                if (expr.empty()) expr = "(" + gen_event_expr(ln) + ").gen()";
                 lvl_types.push_back("uint64_t");
-                lvl_exprs.push_back("(" + gen_event_expr(ln) + ").gen()");
+                lvl_exprs.push_back(std::move(expr));
                 continue;
             }
             SW lsw = self(ln);
