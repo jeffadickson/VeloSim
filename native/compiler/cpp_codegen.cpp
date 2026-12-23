@@ -15137,74 +15137,85 @@ protected:
                     o += ind + "if (" + dpfx + "_ok) " + qnm + ".push_back({static_cast<uint32_t>(" + slot_e + "), " + lit(maskv(da->ew)) + ", static_cast<uint64_t>(" + val_expr + ")});\n";
                 }
             };
-            if (auto rsub = resolve_fixed_subarray(rhs)) {
-                if (rsub->sub_depth != dsub->sub_depth || rsub->rem_bounds.size() != dsub->rem_bounds.size() ||
-                    rsub->arr->ew != da->ew || rsub->arr->esgn != da->esgn ||
-                    rsub->arr->elem_is_str != da->elem_is_str || rsub->arr->elem_is_real != da->elem_is_real ||
-                    rsub->arr->elem_cls != da->elem_cls) {
-                    unsupported(rhs, "incompatible fixed sub-array store source");
-                } else {
+            // Every source is read in full, in declaration order, before the row
+            // is written, so a row may be built from its own old elements.
+            o += I + "  std::array<" + et + ", " + std::to_string(dsub->sub_depth) + "> _tmp{};\n";
+            auto load_tmp = [&](auto&& self_load, Node* src, const std::string& ind) -> void {
+                if (auto rsub = resolve_fixed_subarray(src)) {
+                    if (rsub->sub_depth != dsub->sub_depth || rsub->rem_bounds.size() != dsub->rem_bounds.size() ||
+                        rsub->arr->ew != da->ew || rsub->arr->esgn != da->esgn ||
+                        rsub->arr->elem_is_str != da->elem_is_str || rsub->arr->elem_is_real != da->elem_is_real ||
+                        rsub->arr->elem_cls != da->elem_cls) {
+                        unsupported(src, "incompatible fixed sub-array store source");
+                        return;
+                    }
                     if (cur_rw_) cur_rw_->reads.insert(rsub->arr->id);
                     const std::string spfx = "_fs_" + std::to_string(next_name_++);
-                    emit_fixed_subarray_base(*rsub, spfx, o, I + "  ");
-                    o += I + "  const auto& _src = " + acc_arr(rsub->arr) + ";\n";
-                    o += I + "  std::array<" + et + ", " + std::to_string(dsub->sub_depth) + "> _tmp{};\n";
+                    emit_fixed_subarray_base(*rsub, spfx, o, ind);
+                    o += ind + "const auto& _src = " + acc_arr(rsub->arr) + ";\n";
                     for (int64_t ord = 0; ord < dsub->sub_depth; ++ord) {
                         const int64_t soff = map_fixed_ordinal_to_slot(rsub->rem_bounds, ord);
-                        o += I + "  if (" + spfx + "_ok) _tmp[" + std::to_string(ord) + "] = _src[static_cast<size_t>(" + spfx + "_base + " + std::to_string(soff) + "LL)];\n";
+                        o += ind + "if (" + spfx + "_ok) _tmp[" + std::to_string(ord) + "] = _src[static_cast<size_t>(" + spfx + "_base + " + std::to_string(soff) + "LL)];\n";
                     }
-                    for (int64_t ord = 0; ord < dsub->sub_depth; ++ord) {
-                        const int64_t doff = map_fixed_ordinal_to_slot(dsub->rem_bounds, ord);
-                        emit_dst_wr(doff, "_tmp[" + std::to_string(ord) + "]", I + "  ");
+                } else if (Arr* rarr = resolve_arr_expr(src); rarr && rarr->akind == 0 && rarr->depth == dsub->sub_depth &&
+                           rarr->ew == da->ew && rarr->esgn == da->esgn && rarr->elem_is_str == da->elem_is_str &&
+                           rarr->elem_is_real == da->elem_is_real && rarr->elem_cls == da->elem_cls) {
+                    if (cur_rw_) cur_rw_->reads.insert(rarr->id);
+                    std::pair<int64_t, int64_t> single_rb{rarr->left, rarr->right};
+                    const auto eff_rb = !rarr->fixed_bounds.empty()
+                        ? std::span<const std::pair<int64_t, int64_t>>(rarr->fixed_bounds)
+                        : std::span<const std::pair<int64_t, int64_t>>(&single_rb, 1);
+                    o += ind + "const auto _src = " + arr_expr_cpp(src) + ";\n";
+                    for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
+                        o += ind + "_tmp[" + std::to_string(ord) + "] = _src[" + std::to_string(map_fixed_ordinal_to_slot(eff_rb, ord)) + "];\n";
+                } else if (src && src->object_type() == OT::Operation &&
+                           (src->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp ||
+                            src->get_field_int("VpiOpType") == V::VpiConcatOp ||
+                            src->get_field_int("VpiOpType") == V::VpiMultiConcatOp)) {
+                    std::vector<Node*> flat_ops;
+                    if (!flatten_fixed_pattern(src, dsub->rem_bounds, 0, flat_ops) ||
+                        static_cast<int64_t>(flat_ops.size()) != dsub->sub_depth) {
+                        unsupported(src, "fixed sub-array pattern length mismatch");
+                        return;
                     }
-                }
-            } else if (Arr* rarr = resolve_arr_expr(rhs); rarr && rarr->akind == 0 && rarr->depth == dsub->sub_depth &&
-                       rarr->ew == da->ew && rarr->esgn == da->esgn && rarr->elem_is_str == da->elem_is_str &&
-                       rarr->elem_is_real == da->elem_is_real && rarr->elem_cls == da->elem_cls) {
-                if (cur_rw_) cur_rw_->reads.insert(rarr->id);
-                std::pair<int64_t, int64_t> single_rb{rarr->left, rarr->right};
-                const auto eff_rb = !rarr->fixed_bounds.empty()
-                    ? std::span<const std::pair<int64_t, int64_t>>(rarr->fixed_bounds)
-                    : std::span<const std::pair<int64_t, int64_t>>(&single_rb, 1);
-                o += I + "  const auto _tmp = " + arr_expr_cpp(rhs) + ";\n";
-                for (int64_t ord = 0; ord < dsub->sub_depth; ++ord) {
-                    const int64_t soff = map_fixed_ordinal_to_slot(eff_rb, ord);
-                    const int64_t doff = map_fixed_ordinal_to_slot(dsub->rem_bounds, ord);
-                    emit_dst_wr(doff, "_tmp[" + std::to_string(soff) + "]", I + "  ");
-                }
-            } else if (rhs && rhs->object_type() == OT::Operation &&
-                       (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp ||
-                        rhs->get_field_int("VpiOpType") == V::VpiConcatOp ||
-                        rhs->get_field_int("VpiOpType") == V::VpiMultiConcatOp)) {
-                std::vector<Node*> flat_ops;
-                if (!flatten_fixed_pattern(rhs, dsub->rem_bounds, 0, flat_ops) ||
-                    static_cast<int64_t>(flat_ops.size()) != dsub->sub_depth) {
-                    unsupported(rhs, "fixed sub-array pattern length mismatch");
-                } else {
-                    o += I + "  std::array<" + et + ", " + std::to_string(dsub->sub_depth) + "> _tmp{};\n";
                     for (size_t ord = 0; ord < flat_ops.size(); ++ord) {
+                        const std::string slot = ind + "_tmp[" + std::to_string(ord) + "] = ";
                         if (da->elem_is_str) {
-                            o += I + "  _tmp[" + std::to_string(ord) + "] = " + gen_str_expr(flat_ops[ord]) + ";\n";
+                            o += slot + gen_str_expr(flat_ops[ord]) + ";\n";
                         } else if (da->elem_cls) {
-                            o += I + "  _tmp[" + std::to_string(ord) + "] = " + gen_cls_expr(flat_ops[ord], da->elem_cls) + ";\n";
+                            o += slot + gen_cls_expr(flat_ops[ord], da->elem_cls) + ";\n";
                         } else if (da->elem_is_real) {
-                            o += I + "  _tmp[" + std::to_string(ord) + "] = static_cast<" + et + ">(" +
+                            o += slot + "static_cast<" + et + ">(" +
                                  real_store_expr(da->elem_is_shortreal, gen_real(flat_ops[ord])) + ");\n";
                         } else {
                             SW rs = self(flat_ops[ord]);
                             uint32_t W = std::max(da->ew, rs.w);
                             std::string ev = fit(gen(flat_ops[ord], W, rs.s), W, false, da->ew);
-                            o += I + "  _tmp[" + std::to_string(ord) + "] = " + (da->ew > 64 ? ev : ("static_cast<" + et + ">(" + ev + ")")) + ";\n";
+                            o += slot + (da->ew > 64 ? ev : ("static_cast<" + et + ">(" + ev + ")")) + ";\n";
                         }
                     }
-                    for (int64_t ord = 0; ord < dsub->sub_depth; ++ord) {
-                        const int64_t doff = map_fixed_ordinal_to_slot(dsub->rem_bounds, ord);
-                        emit_dst_wr(doff, "_tmp[" + std::to_string(ord) + "]", I + "  ");
+                } else if (src && !opts_.four_state && src->object_type() == OT::Operation &&
+                           src->get_field_int("VpiOpType") == V::VpiConditionOp && lst(src, "Operands").size() == 3) {
+                    // Only the selected arm is evaluated. With an unknown condition
+                    // four-state arms would merge per element, so that stays rejected.
+                    const auto arms = lst(src, "Operands");
+                    if (is_real_expr(arms[0])) {
+                        o += ind + "if (" + gen_real(arms[0]) + " != 0.0) {\n";
+                    } else {
+                        const SW cs = self(arms[0]);
+                        o += ind + "if (" + nz(gen(arms[0], cs.w, false), cs.w) + ") {\n";
                     }
+                    self_load(self_load, arms[1], ind + "  ");
+                    o += ind + "} else {\n";
+                    self_load(self_load, arms[2], ind + "  ");
+                    o += ind + "}\n";
+                } else {
+                    unsupported(src, "unsupported fixed sub-array store RHS");
                 }
-            } else {
-                unsupported(rhs, "unsupported fixed sub-array store RHS");
-            }
+            };
+            load_tmp(load_tmp, rhs, I + "  ");
+            for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
+                emit_dst_wr(map_fixed_ordinal_to_slot(dsub->rem_bounds, ord), "_tmp[" + std::to_string(ord) + "]", I + "  ");
             o += I + "}\n";
             cur_scope_ = save;
             return;
