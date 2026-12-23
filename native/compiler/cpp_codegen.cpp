@@ -12066,7 +12066,9 @@ protected:
                         SW a = self(args[0]);
                         return and_mask(to64(gen(args[0], std::max<uint32_t>(a.w, 1), false), std::max<uint32_t>(a.w, 1)), 32);
                     }
-                    if ((fnm == "$realtobits" || fnm == "$bitstoreal") && !args.empty()) {
+                    if (fnm == "$realtobits" && !args.empty())
+                        return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))";
+                    if (fnm == "$bitstoreal" && !args.empty()) {
                         SW a = self(args[0]); return gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
                     }
                     if (fnm == "vfe.process.self")

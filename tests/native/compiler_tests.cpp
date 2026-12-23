@@ -11066,6 +11066,73 @@ static void wave285_regressions() {
     }
 }
 
+static void wave286_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W286-1: t_math_yosys packed vs untyped real localparams and real ternary conversions.
+    {
+        auto r = emit_text(
+            "module demo_001 (output [7:0] y1, y2, y3, y4);\n"
+            "  localparam [7:0] P1 = 123.45;\n"
+            "  localparam real P2 = 123.45;\n"
+            "  localparam real P3 = 123;\n"
+            "  localparam P4 = 123.45;\n"
+            "  assign y1 = P1 + 0.2;\n"
+            "  assign y2 = P2 + 0.2;\n"
+            "  assign y3 = P3 + 0.2;\n"
+            "  assign y4 = P4 + 0.2;\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  wire [7:0] y1, y2, y3, y4;\n"
+            "  wire [31:0] z1, z2, z3;\n"
+            "  demo_001 d1 (.y1(y1), .y2(y2), .y3(y3), .y4(y4));\n"
+            "  assign z1 = 1 ? 1 ? -1 : 'd0 : 0.0;\n"
+            "  assign z2 = 1 ? -1 : 1 ? 'd0 : 0.0;\n"
+            "  assign z3 = 1 ? -1 : 'd0;\n"
+            "  always @(posedge clk) begin\n"
+            "    if (y1 !== 8'h7b || y2 !== 8'h7c || y3 !== 8'h7b || y4 !== 8'h7c) $stop;\n"
+            "    if (z1 !== 32'hffffffff || z2 !== 32'hffffffff || z3 !== 32'hffffffff) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W286-1: t_math_yosys packed vs untyped real localparams and ternary emit cleanly");
+    }
+    // W286-2: $realtobits(shortreal) converts 32-bit float to IEEE-754 double bits (IEEE 1800-2023 20.5).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  shortreal sr;\n"
+            "  real dr;\n"
+            "  logic [63:0] b;\n"
+            "  initial begin\n"
+            "    sr = 1.5;\n"
+            "    b = $realtobits(sr);\n"
+            "    dr = $bitstoreal(b);\n"
+            "    if (dr != 1.5) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "std::bit_cast<uint64_t>(static_cast<double>(vsim_rt::sv_bits_to_shortreal("),
+              "W286-2: $realtobits(shortreal) promotes float to IEEE-754 double bits");
+    }
+    // W286-3: $realtobits(int) converts integral operand to IEEE-754 double bits.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  int n;\n"
+            "  logic [63:0] b;\n"
+            "  initial begin\n"
+            "    n = -7;\n"
+            "    b = $realtobits(n);\n"
+            "    if ($bitstoreal(b) != -7.0) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "std::bit_cast<uint64_t>(static_cast<double>(static_cast<double>(vsim_sext("),
+              "W286-3: $realtobits(int) promotes signed int to IEEE-754 double bits");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11137,6 +11204,7 @@ int main() {
     wave283_regressions();
     wave284_regressions();
     wave285_regressions();
+    wave286_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
