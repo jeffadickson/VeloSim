@@ -806,6 +806,43 @@ inline uint64_t sv_time_units(uint64_t ticks, uint64_t scale) {
     return ticks / scale + (ticks % scale >= (scale + 1) / 2);
 }
 inline uint64_t sv_real_to_u64(double d);
+inline void fmt_append_uz(std::string& out, const FmtArg& a, bool is_4state) {
+    const uint32_t lbits = a.w ? a.w : 32u;
+    const uint32_t nchunks = (lbits + 31u) / 32u;
+    const size_t nwords = (a.w + 63u) / 64u;
+    out.reserve(out.size() + static_cast<size_t>(nchunks) * (is_4state ? 8u : 4u));
+    for (uint32_t ci = 0; ci < nchunks; ++ci) {
+        uint64_t aw = 0, bw = 0;
+        if (a.k == FmtArg::LogicBits) {
+            const size_t wi = ci / 2u;
+            if (wi < nwords) {
+                aw = a.p[wi] >> ((ci & 1u) * 32u);
+                bw = a.p[nwords + wi] >> ((ci & 1u) * 32u);
+            }
+        } else if (a.k == FmtArg::W) {
+            const size_t wi = ci / 2u;
+            if (wi < nwords) aw = a.p[wi] >> ((ci & 1u) * 32u);
+        } else if (a.k == FmtArg::U) {
+            aw = ci == 0 ? a.u : (ci == 1 ? (a.u >> 32u) : 0ULL);
+        }
+        const uint32_t rem = lbits - ci * 32u;
+        const uint32_t m = rem >= 32u ? 0xffffffffu : ((1u << rem) - 1u);
+        const uint32_t av = is_4state ? (static_cast<uint32_t>(aw) & m)
+                                      : (static_cast<uint32_t>(aw & ~bw) & m);
+        out.push_back(static_cast<char>(av & 0xffu));
+        out.push_back(static_cast<char>((av >> 8u) & 0xffu));
+        out.push_back(static_cast<char>((av >> 16u) & 0xffu));
+        out.push_back(static_cast<char>((av >> 24u) & 0xffu));
+        if (is_4state) {
+            const uint32_t bv = static_cast<uint32_t>(bw) & m;
+            out.push_back(static_cast<char>(bv & 0xffu));
+            out.push_back(static_cast<char>((bv >> 8u) & 0xffu));
+            out.push_back(static_cast<char>((bv >> 16u) & 0xffu));
+            out.push_back(static_cast<char>((bv >> 24u) & 0xffu));
+        }
+    }
+}
+inline bool& sv_autoflush_flag() { static bool f = false; return f; }
 inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
     std::vector<FmtArg> args(list);
     std::string out;
@@ -887,41 +924,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     break;
                 }
                 case 'u': case 'z': {
-                    const bool is_4state = (sp == 'z');
-                    const uint32_t lbits = a.w ? a.w : 32u;
-                    const uint32_t nchunks = (lbits + 31u) / 32u;
-                    const size_t nwords = (a.w + 63u) / 64u;
-                    out.reserve(out.size() + static_cast<size_t>(nchunks) * (is_4state ? 8u : 4u));
-                    for (uint32_t ci = 0; ci < nchunks; ++ci) {
-                        uint64_t aw = 0, bw = 0;
-                        if (a.k == FmtArg::LogicBits) {
-                            const size_t wi = ci / 2u;
-                            if (wi < nwords) {
-                                aw = a.p[wi] >> ((ci & 1u) * 32u);
-                                bw = a.p[nwords + wi] >> ((ci & 1u) * 32u);
-                            }
-                        } else if (a.k == FmtArg::W) {
-                            const size_t wi = ci / 2u;
-                            if (wi < nwords) aw = a.p[wi] >> ((ci & 1u) * 32u);
-                        } else if (a.k == FmtArg::U) {
-                            aw = ci == 0 ? a.u : (ci == 1 ? (a.u >> 32u) : 0ULL);
-                        }
-                        const uint32_t rem = lbits - ci * 32u;
-                        const uint32_t m = rem >= 32u ? 0xffffffffu : ((1u << rem) - 1u);
-                        const uint32_t av = is_4state ? (static_cast<uint32_t>(aw) & m)
-                                                      : (static_cast<uint32_t>(aw & ~bw) & m);
-                        out.push_back(static_cast<char>(av & 0xffu));
-                        out.push_back(static_cast<char>((av >> 8u) & 0xffu));
-                        out.push_back(static_cast<char>((av >> 16u) & 0xffu));
-                        out.push_back(static_cast<char>((av >> 24u) & 0xffu));
-                        if (is_4state) {
-                            const uint32_t bv = static_cast<uint32_t>(bw) & m;
-                            out.push_back(static_cast<char>(bv & 0xffu));
-                            out.push_back(static_cast<char>((bv >> 8u) & 0xffu));
-                            out.push_back(static_cast<char>((bv >> 16u) & 0xffu));
-                            out.push_back(static_cast<char>((bv >> 24u) & 0xffu));
-                        }
-                    }
+                    fmt_append_uz(out, a, sp == 'z');
                     break;
                 }
                 case 't': {
@@ -950,6 +953,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
 inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
     const std::string out = sv_print_s(nl, radix, list, now, scale);
     std::fwrite(out.data(), 1, out.size(), stdout);
+    if (sv_autoflush_flag()) std::fflush(stdout);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1023,14 +1027,26 @@ inline void sv_fflush(uint32_t fd, bool all) {
 }
 inline void sv_fwrite(uint32_t fd, const std::string& s) {
     auto& F = sv_files();
+    const bool flush = sv_autoflush_flag();
     if (fd & 0x80000000u) {
         const uint32_t i = fd & 0x7fffffffu;
         if (i == 0) return;
-        if (FILE* f = sv_fp(fd)) std::fwrite(s.data(), 1, s.size(), f);
+        if (FILE* f = sv_fp(fd)) {
+            std::fwrite(s.data(), 1, s.size(), f);
+            if (flush) std::fflush(f);
+        }
         return;
     }
-    if (fd & 1u) std::fwrite(s.data(), 1, s.size(), stdout);
-    for (int b = 1; b <= 30; ++b) if (((fd >> b) & 1u) && F.mcd[b]) std::fwrite(s.data(), 1, s.size(), F.mcd[b]);
+    if (fd & 1u) {
+        std::fwrite(s.data(), 1, s.size(), stdout);
+        if (flush) std::fflush(stdout);
+    }
+    for (int b = 1; b <= 30; ++b) {
+        if (((fd >> b) & 1u) && F.mcd[b]) {
+            std::fwrite(s.data(), 1, s.size(), F.mcd[b]);
+            if (flush) std::fflush(F.mcd[b]);
+        }
+    }
 }
 inline int64_t sv_feof(uint32_t fd) {
     FILE* f = sv_fp(fd);
@@ -1932,14 +1948,14 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 append_string_field(out, a, zpad && minw == 0, minw, left);
             } else if (sp == 'c') {
                 out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.low_word() & 0xffu));
-            } else if (sp == 'p' || sp == 'd' || sp == 'u' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
+            } else if (sp == 'p' || sp == 'd' || sp == 'u' || sp == 'z' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
                 if (a.k == FmtArg::R && (sp == 'x' || sp == 'h' || sp == 'o' || sp == 'b')) {
                     // string argument in a numeric radix: the bytes as a packed value
                     const char* dg = "0123456789abcdef";
                     for (unsigned char ch : a.r) { if (sp == 'b') { for (int q = 7; q >= 0; --q) out += ((ch >> q) & 1) ? '1' : '0'; } else if (sp == 'o') { out += static_cast<char>('0' + ((ch >> 6) & 3)); out += static_cast<char>('0' + ((ch >> 3) & 7)); out += static_cast<char>('0' + (ch & 7)); } else { out += dg[ch >> 4]; out += dg[ch & 15]; } }
                 }
                 else if (a.k == FmtArg::R) out += a.r;
-                else if (sp == 'u') { const uint32_t nb = (a.w + 7) / 8; for (uint32_t k = 0; k < nb; ++k) out += static_cast<char>(((a.k == FmtArg::W ? a.p[k / 8] : a.u) >> ((k % 8) * 8)) & 0xffu); }
+                else if (sp == 'u' || sp == 'z') fmt_append_uz(out, a, sp == 'z');
                 else if (sp == 'p' && a.has_object_pattern()) out += a.r;
                 else if (sp == 'p' && a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
                 else if (sp == 'p') out += zpad ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);

@@ -1712,6 +1712,7 @@ private:
         } else {
             o += "  " + cls + "() {\n";
         }
+        if (opts_.autoflush) o += "    vsim_rt::sv_autoflush_flag() = true;\n";
         for (auto& a : arrs_) {
             const bool two = false;
             (void)two;

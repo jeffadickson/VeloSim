@@ -26886,6 +26886,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         } else {
             o += "  " + cls + "() {\n" + bind_owner;
         }
+        if (opts_.autoflush) o += "    vsim_rt::sv_autoflush_flag() = true;\n";
         if (has_dpi_) o += "    _register_dpi_scopes();\n";
         for (auto& a : arrs_)
             if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";

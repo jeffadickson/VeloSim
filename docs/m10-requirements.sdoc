@@ -4560,3 +4560,11 @@ TITLE: Wave 294 ANSI output net port initializers and unconnected_drive regressi
 STATEMENT: >>>
 Pair C# frontend ``8b7fcfca6160b0c1bea3dd306b638b8db50b193b`` (``VFE-M10-INTERVAL-289``, emitting ``ContAssign`` for ANSI ``output wire``/net port initializers and auditing ``unconnectedDriveByInst`` from commit ``53d2435``) with ``VeloSim`` Wave 294 regressions in ``tests/native/compiler_tests.cpp`` (``wave294_regressions()``, ``W294-1..2`` covering ``t_var_tieout`` and ``t_unconnected``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-454
+STATUS: Draft
+TITLE: Wave 295 IEEE %u/%z in sv_format_str and --autoflush runtime support (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``6e51b17e6780ccdab600a5180164a226d301e21d`` (``VFE-M10-INTERVAL-290``, ``%u``/``%z`` I/O UHDM locks) with ``VeloSim`` Wave 295 changes in ``native/compiler/velosim_verilated.hpp``, ``native/compiler/cpp_codegen.hpp``, ``native/compiler/cpp_codegen.cpp``, ``native/compiler/cpp_codegen_4state.inc``, ``native/compiler/main.cpp``, ``tests/native/csharp_uhdm.cpp``, and ``tests/native/compiler_tests.cpp``: extracted IEEE 1800-2023 §21.2.1.1 32-bit chunk helper ``fmt_append_uz`` shared by ``sv_print_s`` and ``sv_format_str`` (adding ``%z`` and 4-state ``LogicBits`` handling); added ``sv_autoflush_flag()``, ``EmitOptions::autoflush``, constructor wiring in 2-state and 4-state modes, flushing in ``sv_print`` and ``sv_fwrite``, ``--autoflush`` in ``csharp_uhdm.cpp`` and ``main.cpp``, and ``wave295_regressions()`` (``W295-1..3`` covering ``t_sys_file_null``, ``t_sys_file_basic_uz``, and ``t_sys_file_autoflush``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

@@ -44,7 +44,7 @@ int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
-                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode]\n";
+                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush]\n";
     return 2;
 }
 
@@ -145,6 +145,9 @@ int main(int argc, char** argv) {
             ++i;
         } else if (arg == "--no-stop-fail") {
             opts.stop_fail = false;
+            ++i;
+        } else if (arg == "--autoflush") {
+            opts.autoflush = true;
             ++i;
         } else if (arg == "--x-assign") {
             if (seen_x_assign || i + 1 >= argc) return usage();

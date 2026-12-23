@@ -625,3 +625,7 @@ Paired C# frontend `f35f729e99626bff1dbf1589d1a1fb3bd33cbacc` (`VFE-M10-INTERVAL
 ## QUAL-453 | Wave 294 ANSI output net port initializers and unconnected_drive regressions (compile-verified, tests deferred)
 
 Paired C# frontend `8b7fcfca6160b0c1bea3dd306b638b8db50b193b` (`VFE-M10-INTERVAL-289`, `ContAssign` for ANSI `output wire` initializers and `unconnectedDriveByInst` audit) with `VeloSim` Wave 294 regressions `W294-1..2` (`t_var_tieout`, `t_unconnected`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
+## QUAL-454 | Wave 295 IEEE %u/%z in sv_format_str and --autoflush runtime support (compile-verified, tests deferred)
+
+Paired C# frontend `6e51b17e6780ccdab600a5180164a226d301e21d` (`VFE-M10-INTERVAL-290`, `%u`/`%z` UHDM locks) with `VeloSim` Wave 295 changes: shared `fmt_append_uz` for `sv_print_s` and `sv_format_str`, `sv_autoflush_flag()` / `EmitOptions::autoflush` wired into 2-state and 4-state ctors, `sv_print`, `sv_fwrite`, `csharp_uhdm.cpp`, and `main.cpp`, plus `W295-1..3` (`t_sys_file_null`, `t_sys_file_basic_uz`, `t_sys_file_autoflush`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.

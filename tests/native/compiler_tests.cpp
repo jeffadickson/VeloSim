@@ -11810,6 +11810,67 @@ static void wave294_regressions() {
     }
 }
 
+static void wave295_regressions() {
+    // W295-1: IEEE %u/%z with $fwrite/$sformatf/$fscanf including byte and 32-bit 0 NUL bytes.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  integer fd, rc;\n"
+            "  byte b;\n"
+            "  logic [31:0] w;\n"
+            "  string su, sz;\n"
+            "  initial begin\n"
+            "    fd = $fopen(\"zeros.bin\", \"w\");\n"
+            "    $fwrite(fd, \"%c\", 8'd0);\n"
+            "    $fwrite(fd, \"%u\", 32'd0);\n"
+            "    $fwrite(fd, \"%z\", w);\n"
+            "    su = $sformatf(\"%u\", 8'ha5);\n"
+            "    sz = $sformatf(\"%z\", w);\n"
+            "    $fclose(fd);\n"
+            "    fd = $fopen(\"zeros.bin\", \"rb\");\n"
+            "    rc = $fscanf(fd, \"%u\", w);\n"
+            "    rc = $fscanf(fd, \"%z\", b);\n"
+            "    $fclose(fd);\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W295-1: t_sys_file_null / t_sys_file_basic_uz %u/%z I/O emit cleanly");
+    }
+    // W295-2: --autoflush emits sv_autoflush_flag() = true in 2-state model constructor.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.autoflush = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  initial begin\n"
+            "    $display(\"hi\");\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
+              "W295-2: autoflush emits sv_autoflush_flag() = true in 2-state constructor");
+    }
+    // W295-3: --autoflush emits sv_autoflush_flag() = true in 4-state model constructor.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.four_state = true;
+        o.autoflush = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  initial begin\n"
+            "    $display(\"hi4\");\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
+              "W295-3: autoflush emits sv_autoflush_flag() = true in 4-state constructor");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11890,6 +11951,7 @@ int main() {
     wave292_regressions();
     wave293_regressions();
     wave294_regressions();
+    wave295_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

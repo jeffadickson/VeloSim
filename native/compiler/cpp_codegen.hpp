@@ -56,6 +56,8 @@ struct EmitOptions {
     std::string initial_source_filename;
     /// Optional basename for generated DPI-C header (e.g. "Vt__Dpi.h").
     std::string dpi_header_filename;
+    /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
+    bool autoflush = false;
 };
 
 struct EmitStats {

@@ -403,6 +403,7 @@ int main(int argc, char** argv) {
     bool inline_processes = true;
     bool generated_main = false;
     bool assertions = true;
+    bool autoflush = false;
     bool reference_time = false;
     std::optional<vfe::numeric::TimeScale> fallback_scale;
     uint32_t threads = 1;
@@ -514,8 +515,9 @@ int main(int argc, char** argv) {
         else if (a == "-fno-inline" || a == "--fno-inline") inline_processes = false;
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
         else if (a == "--assert" || a == "--no-assert") assertions = a == "--assert";
+        else if (a == "--autoflush") autoflush = true;
         else if (a == "--coverage" || a == "--stats" ||
-                 a == "--autoflush" || a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
+                 a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
         else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
         else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
         else if (ends_with_any(a, {".cpp", ".cc", ".cxx", ".c"})) cpp_files.push_back(a);
@@ -656,6 +658,7 @@ int main(int argc, char** argv) {
         }
     }
     eopt.emit_trace = trace;
+    eopt.autoflush = autoflush;
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
     for (const auto& e : r.errors) std::cerr << "codegen error: " << e << "\n";
