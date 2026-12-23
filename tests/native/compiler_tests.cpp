@@ -11762,6 +11762,54 @@ static void wave293_regressions() {
     }
 }
 
+static void wave294_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W294-1: t_var_tieout ANSI output wire/integer/var/logic port initializers.
+    {
+        auto r = emit_text(
+            "module Test (\n"
+            "  output wire out1 = 1'b1,\n"
+            "  output integer out18 = 32'h18,\n"
+            "  output var out1b = 1'b1,\n"
+            "  output var logic out19 = 1'b1\n"
+            ");\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  wire out1, out1b, out19;\n"
+            "  integer out18;\n"
+            "  Test test (.out1(out1), .out18(out18), .out1b(out1b), .out19(out19));\n"
+            "  always @(posedge clk) begin\n"
+            "    if (out1 !== 1'b1 || out18 !== 32'h18 || out1b !== 1'b1 || out19 !== 1'b1) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W294-1: t_var_tieout ANSI output net and variable initializers emit cleanly");
+    }
+    // W294-2: t_unconnected `unconnected_drive pull0/pull1 on omitted input ports.
+    {
+        auto r = emit_text(
+            "`unconnected_drive pull0\n"
+            "module sub_0 (input i, output wire o_0);\n"
+            "  assign o_0 = i;\n"
+            "endmodule\n"
+            "`unconnected_drive pull1\n"
+            "module sub_1 (input i, output wire o_1);\n"
+            "  assign o_1 = i;\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  wire o_0, o_1;\n"
+            "  sub_0 sub_0 (.o_0(o_0));\n"
+            "  sub_1 sub_1 (.o_1(o_1));\n"
+            "  always @(posedge clk) begin\n"
+            "    if (o_0 !== 1'b0 || o_1 !== 1'b1) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W294-2: t_unconnected pull0/pull1 tie-offs emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11841,6 +11889,7 @@ int main() {
     wave291_regressions();
     wave292_regressions();
     wave293_regressions();
+    wave294_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

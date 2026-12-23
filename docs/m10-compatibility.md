@@ -621,3 +621,7 @@ Paired C# frontend `198c2c1657a16bc20afc135b7af505fc4f1ac776` (`VFE-M10-INTERVAL
 ## QUAL-452 | Wave 293 real/shortreal/string/named-typedef cast const-fold fix and wide to_double regressions (compile-verified, tests deferred)
 
 Paired C# frontend `f35f729e99626bff1dbf1589d1a1fb3bd33cbacc` (`VFE-M10-INTERVAL-288`, `ConstBits.ToDouble()` and `TryEvalConstBits` `CastExpressionSyntax` guards) with `VeloSim` Wave 293 regressions `W293-1..3` (`t_math_real`, `t_stream_bitqueue`, runtime `Wide::to_double(sgn)`). Audited `Wide<W>::to_double` (`cpp_codegen.cpp:25690-25695`) as exact. Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
+## QUAL-453 | Wave 294 ANSI output net port initializers and unconnected_drive regressions (compile-verified, tests deferred)
+
+Paired C# frontend `8b7fcfca6160b0c1bea3dd306b638b8db50b193b` (`VFE-M10-INTERVAL-289`, `ContAssign` for ANSI `output wire` initializers and `unconnectedDriveByInst` audit) with `VeloSim` Wave 294 regressions `W294-1..2` (`t_var_tieout`, `t_unconnected`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
