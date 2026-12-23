@@ -615,8 +615,10 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "unsigned")
     set(emission --no-inline Vcase "${dir}")
     set(native_flags -fno-inline)
-  elseif(probe STREQUAL "wave227_4state" OR probe STREQUAL "wave230_4state")
+  elseif(probe MATCHES "_4state$")
     set(emission --four-state)
+  elseif(probe STREQUAL "consolidated")
+    set(emission --autoflush)
   endif()
   execute_process(COMMAND "${READER}" "${dir}/input.uhdm" "${dir}/Vt.h" ${emission}
     TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
@@ -1812,6 +1814,24 @@ foreach(probe IN LISTS selected_probes)
        NOT "${out}" MATCHES "wave230 4-state info" OR NOT "${out}" MATCHES "wave230 4-state warn" OR
        NOT "${out}" MATCHES "WAVE230_4STATE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wave 230 4-state probe mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe MATCHES "^(streamfit|textcalls|ifacehandles|ifacesched|genclass|statictask|classevents|pulls|consolidated|insidebounds_4state|hiermembers|eventorder|portnets|svaforms)$")
+    # These probes check themselves and print their own name.
+    string(TOUPPER "${probe}_OK" expected)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "${probe} probe mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "objectprint")
+    set(expected "'{name:\"n\", r:1.5, child:$unit::Sub, arr:'{'h0, 'h0}}\nOBJECTPRINT_OK")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Object printing mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe MATCHES "^unique0_fail(_4state)?$")
+    if(NOT rc STREQUAL "1" OR NOT "${out}" MATCHES "BEFORE_FAIL top[.]t" OR
+       NOT "${out}" MATCHES "Assertion failed in top[.]t: unique0 case, but multiple matches found for '1'h1'" OR
+       NOT "${out}" MATCHES "csharp_${probe}[.]sv:12: Verilog [$]stop" OR
+       "${out}${err}" MATCHES "UNREACHABLE")
+      message(FATAL_ERROR "Incorrect unique0 case handling ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "uniqueif_fail")
     if(NOT rc STREQUAL "1" OR NOT "${out}" MATCHES "BEFORE_FAIL" OR

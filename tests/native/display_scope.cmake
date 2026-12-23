@@ -43,7 +43,9 @@ if(NOT rc STREQUAL "0")
 endif()
 execute_process(COMMAND "${root}/gen/Vprobe${EXT}" RESULT_VARIABLE rc
   OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
-set(expected "top.t %m\nunit top.$unit.C.path\npackage top.P.C.path\nnested top.$unit.C.Nested.path\nlocal top.t.a.C.path\nlocal top.t.b.C.path\n")
+# --binary leaves the model unnamed, as Verilator's generated main does.
+# Scopes therefore start at the top module, without a "top." prefix.
+set(expected "t %m\nunit $unit.C.path\npackage P.C.path\nnested $unit.C.Nested.path\nlocal t.a.C.path\nlocal t.b.C.path\n")
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
   message(FATAL_ERROR "scope mismatch: ${rc} [${out}] [${err}]")
 endif()

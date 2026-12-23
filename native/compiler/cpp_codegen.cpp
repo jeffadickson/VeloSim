@@ -3024,6 +3024,12 @@ protected:
         cur_scope_idx_ = saved_scope_idx;
     }
 
+    // An elaborated interface arrives as an interface instance or, from the
+    // C# front end, as a module instance carrying this attribute.
+    static bool is_iface_scope(Node* n) {
+        return n->object_type() == OT::InterfaceInst || has_attr(n, "vfe.interface_inst.1");
+    }
+
     // Interface ports are flattened by the frontend into one port per member (`isub.value`). Bidirectional
     // member access needs one storage location, so alias the child's flattened member to the actual signal
     // the parent connects (the interface instance's member, or the parent's own flattened member) instead
@@ -3040,18 +3046,18 @@ protected:
                     (!lowv || (!sig_by_node_.count(lowv) && !arr_by_node_.count(lowv)))) {
                     Node* iface_inst = nullptr;
                     if (high->object_type() == OT::RefObj) {
-                        if (Node* ha = ref1(high, "Actual_group"); ha && ha->object_type() == OT::InterfaceInst) {
+                        if (Node* ha = ref1(high, "Actual_group"); ha && is_iface_scope(ha)) {
                             iface_inst = ha;
                         } else {
                             const std::string hn = tail_name(high->name());
                             for (Node* p = parent; p && !iface_inst; p = p->parent) {
                                 if (auto cs = child_scopes_.find(p); cs != child_scopes_.end()) {
-                                    if (auto it = cs->second.find(hn); it != cs->second.end() && it->second->object_type() == OT::InterfaceInst)
+                                    if (auto it = cs->second.find(hn); it != cs->second.end() && is_iface_scope(it->second))
                                         iface_inst = it->second;
                                 }
                                 if (!iface_inst) {
                                     if (auto ips = iface_port_scopes_.find(p); ips != iface_port_scopes_.end()) {
-                                        if (auto it = ips->second.find(hn); it != ips->second.end() && it->second->object_type() == OT::InterfaceInst)
+                                        if (auto it = ips->second.find(hn); it != ips->second.end() && is_iface_scope(it->second))
                                             iface_inst = it->second;
                                     }
                                 }
@@ -3093,7 +3099,7 @@ protected:
                             cur = nx;
                             ++hi_idx;
                         }
-                        if (cur && cur->object_type() == OT::InterfaceInst) iface_inst = cur;
+                        if (cur && is_iface_scope(cur)) iface_inst = cur;
                     }
                     if (iface_inst) {
                         iface_port_scopes_[child][port->name()] = iface_inst;
@@ -9293,6 +9299,12 @@ protected:
                 }
             }
         }
+        // Read-only methods on a computed string, such as `item.name().len()`.
+        // The local copy must not hide a write to an array element.
+        if (is_computed_str(pfx) && mname != "putc" && !mname.ends_with("toa")) {
+            std::string res_m = emit_str_method_on("_text");
+            if (!res_m.empty()) return "([&] { std::string _text = " + gen_str_expr(pfx) + "; return " + res_m + "; }())";
+        }
         unsupported(n, "unresolved method " + mname);
         return "0ULL";
     }
@@ -10057,6 +10069,12 @@ protected:
         return real_store_expr(is_shortreal_expr(n), gen_real(n));
     }
 
+    // A string that is a call result or an array element, not a named variable.
+    bool is_computed_str(Node* n) {
+        return n && (n->object_type() == OT::MethodFuncCall || n->object_type() == OT::FuncCall ||
+                     n->object_type() == OT::SysFuncCall || n->object_type() == OT::BitSelect) && is_str_expr(n);
+    }
+
     bool is_str_expr(Node* n) {
         if (!n) return false;
         switch (n->object_type()) {
@@ -10122,7 +10140,7 @@ protected:
                     if (r.sig && r.sig->vkind == 2 && (mn == "toupper" || mn == "tolower" || mn == "substr")) return true;
                     if (r.sig && !r.sig->enum_vals.empty() && mn == "name") return true;
                 }
-                return false;
+                return is_computed_str(pfx) && (mn == "toupper" || mn == "tolower" || mn == "substr");
             }
             case OT::Operation: {
                 int64_t t = n->get_field_int("VpiOpType");
@@ -10187,9 +10205,12 @@ protected:
             if (std::find(scope_blocks.begin(), scope_blocks.end(), bname) == scope_blocks.end())
                 suffix += "." + bname;
         }
-        if (!rooted && suffix.empty()) return "top." + top_def_name_;
-        if (is_multitop_ && rooted && !suffix.empty() && suffix[0] == '.') return suffix.substr(1);
-        return (rooted ? "top" : "top.$unit") + suffix;
+        const std::string root = opts_.scope_root.empty() ? std::string() : opts_.scope_root + ".";
+        if (!rooted && suffix.empty()) return root + top_def_name_;
+        if (!rooted) return root + "$unit" + suffix;
+        if (is_multitop_ && !suffix.empty()) return suffix.substr(1);
+        // A rooted scope's suffix always starts with the separator.
+        return suffix.empty() ? opts_.scope_root : root + suffix.substr(1);
     }
 
     std::string format_lib_scope() const {
@@ -14181,7 +14202,35 @@ protected:
         auto dit = mixed_rec_defs_.find(ts);
         if (dit == mixed_rec_defs_.end()) return false;
         for (const auto& mf : dit->second.members) {
-            if (mf.is_unsupported_arr || mf.cls || mf.seq_akind != 0) return false;
+            if (mf.is_unsupported_arr || mf.cls || (mf.seq_akind != 0 && mf.seq_akind != 1 && mf.seq_akind != 2)) return false;
+            if (mf.seq_akind != 0) {
+                // IEEE 1800-2023 11.4.14.4: the first dynamically sized
+                // target takes all remaining data; later ones become empty.
+                if (!mf.arr_dims.empty()) return false;
+                const std::string seq = tmp(), ev = tmp();
+                o += I + "{ auto& " + seq + " = " + expr + "." + mf.cpp_field + "; " + seq + ".clear();\n";
+                const std::string before = tmp();
+                o += I + "  while (" + pos + " < " + bs + ".size()) {\n";
+                o += I + "    const size_t " + before + " = " + pos + ";\n";
+                o += I + "    typename std::remove_reference_t<decltype(" + seq + ")>::value_type " + ev + "{};\n";
+                if (mf.nested_rec) {
+                    if (!emit_mixed_record_stream_unpack(ev, mf.nested_rec, bs, pos, o, I + "    ", depth + 1)) return false;
+                } else if (mf.is_str) {
+                    return false; // No element boundary exists in the stream.
+                } else if (mf.is_real) {
+                    return false;
+                } else if (mf.w > 64) {
+                    any_wide_ = true;
+                    o += I + "    " + bs + ".pop_words(" + ev + ".w, " + std::to_string(mf.w) + "u, " + pos + ");\n";
+                } else {
+                    o += I + "    " + ev + " = static_cast<" + stype(mf.w) + ">(" + bs + ".pop_u64(" +
+                         std::to_string(mf.w) + "u, " + pos + "));\n";
+                }
+                // An element with no fixed-size field cannot advance the stream.
+                o += I + "    if (" + pos + " == " + before + ") break;\n";
+                o += I + "    " + seq + ".push_back(std::move(" + ev + "));\n" + I + "  } }\n";
+                continue;
+            }
             std::function<bool(size_t, const std::string&, const std::string&)> walk =
                 [&](size_t di, const std::string& cur_expr, const std::string& ind) -> bool {
                 if (di < mf.arr_dims.size()) {
@@ -17315,7 +17364,7 @@ protected:
                     const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
                                       : sfull ? "synthesis full_case"
                                       : spar ? "synthesis parallel_case"
-                                      : (qual == 2 ? "priority" : "unique");
+                                      : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
                     const char* stop_s = opts_.stop_fail ? "true" : "false";
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
@@ -17363,7 +17412,7 @@ protected:
                         o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai)
                             o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                        if (qual == 1 || spar) {
+                        if (qual == 1 || qual == 3 || spar) {
                             o += I + "  if (" + qm + " > 1) {\n";
                             emit_case_violation(o, in + 2, true);
                             o += I + "  }";
@@ -23618,7 +23667,7 @@ protected:
             const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
                               : sfull ? "synthesis full_case"
                               : spar ? "synthesis parallel_case"
-                              : (qual == 2 ? "priority" : "unique");
+                              : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
             const char* stop_s = opts_.stop_fail ? "true" : "false";
             auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                 const std::string D = ind_s(d);
@@ -23664,7 +23713,7 @@ protected:
                 o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                 for (size_t ai = 0; ai < arms.size(); ++ai)
                     o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                if (qual == 1 || spar) {
+                if (qual == 1 || qual == 3 || spar) {
                     o += I + "  if (" + qm + " > 1) {\n";
                     emit_case_violation(o, in + 2, true);
                     o += I + "  }";

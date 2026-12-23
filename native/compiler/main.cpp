@@ -659,6 +659,7 @@ int main(int argc, char** argv) {
     }
     eopt.emit_trace = trace;
     eopt.autoflush = autoflush;
+    if (generated_main) eopt.scope_root.clear();
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
     for (const auto& e : r.errors) std::cerr << "codegen error: " << e << "\n";
