@@ -11133,6 +11133,132 @@ static void wave286_regressions() {
     }
 }
 
+static void wave287_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W287-1: Clsgen#(virtual PBus) member array gen.x[0].addr read/write (t_interface_virtual / _inl).
+    {
+        auto r = emit_text(
+            "interface PBus;\n"
+            "  logic [7:0] addr, data;\n"
+            "endinterface\n"
+            "class Clsgen #(type T = logic);\n"
+            "  T x[0:3];\n"
+            "endclass\n"
+            "module t;\n"
+            "  PBus ia(), ib();\n"
+            "  virtual PBus va, vb;\n"
+            "  Clsgen #(virtual PBus) gen;\n"
+            "  initial begin\n"
+            "    gen = new;\n"
+            "    va = ia; vb = ib;\n"
+            "    gen.x[0] = va; gen.x[1] = vb;\n"
+            "    gen.x[0].addr = 8'haa;\n"
+            "    if (gen.x[0].addr !== 8'haa) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_VIfc_PBus"),
+              "W287-1: class virtual interface array element path gen.x[0].addr lowers cleanly");
+    }
+    // W287-2: Uninstantiated interface prototype with scalar and array members (t_interface_virtual_unused2).
+    {
+        auto r = emit_text(
+            "interface QBus (input logic k);\n"
+            "  logic data;\n"
+            "  logic [7:0] arr[0:1];\n"
+            "endinterface\n"
+            "class cls;\n"
+            "  virtual QBus vif1;\n"
+            "  function void foo(virtual QBus vif2);\n"
+            "    vif2.data = 1;\n"
+            "  endfunction\n"
+            "endclass\n"
+            "module t;\n"
+            "  cls bar;\n"
+            "  initial $finish;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_VIfc_QBus"),
+              "W287-2: uninstantiated QBus prototype retains scalar and Array_vars members");
+    }
+    // W287-3: Sub-interface select and method dispatch via virtual interface (t_interface_virtual_sub_iface / _method).
+    {
+        auto r = emit_text(
+            "interface inner_if;\n"
+            "  logic [7:0] cnt = 0;\n"
+            "  function automatic void bump(); cnt = cnt + 1; endfunction\n"
+            "  function automatic logic [7:0] get(); return cnt; endfunction\n"
+            "endinterface\n"
+            "interface outer_if;\n"
+            "  inner_if a();\n"
+            "endinterface\n"
+            "class driver_c;\n"
+            "  virtual outer_if vif;\n"
+            "  virtual inner_if ivif;\n"
+            "  task run();\n"
+            "    ivif = vif.a;\n"
+            "    vif.a.bump();\n"
+            "  endtask\n"
+            "  function logic [7:0] read_a(); return vif.a.get(); endfunction\n"
+            "endclass\n"
+            "module t;\n"
+            "  outer_if oif();\n"
+            "  driver_c drv;\n"
+            "  initial begin\n"
+            "    drv = new();\n"
+            "    drv.vif = oif;\n"
+            "    drv.run();\n"
+            "    if (drv.read_a() !== 8'd1) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "_s_a"),
+              "W287-3: sub-interface virtual handle select and method dispatch");
+    }
+    // W287-4: Bind targets inside parameterized module / generate-for + interface array param access.
+    {
+        auto r = emit_text(
+            "interface b_if; int x = 1; endinterface\n"
+            "interface test_if #(parameter integer FOO = 1);\n"
+            "  logic data;\n"
+            "  localparam integer BAR = FOO + 1;\n"
+            "  modport mp(output data);\n"
+            "endinterface\n"
+            "module bound_m; endmodule\n"
+            "module child_c;\n"
+            "  genvar gi;\n"
+            "  generate for (gi = 0; gi < 1; gi++) begin : second_gen\n"
+            "    bound_m i_bound();\n"
+            "  end endgenerate\n"
+            "endmodule\n"
+            "module param_m #(parameter p = 1) (); endmodule\n"
+            "module testmod (input clk, test_if.mp intf_array[1:0]);\n"
+            "  localparam THE_ARRAY_FOO = intf_array[0].FOO;\n"
+            "  always @(posedge clk) begin\n"
+            "    if (THE_ARRAY_FOO != 7) $stop;\n"
+            "    if (intf_array[0].FOO != 7) $stop;\n"
+            "    if (intf_array[0].BAR != 8) $stop;\n"
+            "  end\n"
+            "endmodule\n"
+            "module t (input clk);\n"
+            "  bind param_m b_if if_bind();\n"
+            "  bind bound_m b_if if_bind_g();\n"
+            "  param_m #(.p(2)) pm();\n"
+            "  child_c ic();\n"
+            "  test_if #(.FOO(7)) ai[1:0] ();\n"
+            "  testmod tm (.clk(clk), .intf_array(ai));\n"
+            "  typedef virtual b_if vif_t;\n"
+            "  initial begin\n"
+            "    automatic vif_t v1 = t.pm.if_bind;\n"
+            "    automatic vif_t v2 = t.ic.second_gen[0].i_bound.if_bind_g;\n"
+            "    if (v1.x != 1 || v2.x != 1) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W287-4: bind targets under param/gen-for and intf_array[0].FOO/BAR emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11205,6 +11331,7 @@ int main() {
     wave284_regressions();
     wave285_regressions();
     wave286_regressions();
+    wave287_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

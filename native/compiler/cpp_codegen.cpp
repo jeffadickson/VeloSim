@@ -4551,6 +4551,50 @@ protected:
         std::string root_modport;
     };
 
+    bool resolve_cls_vif_arr_select(Node* bs, std::string& out_def, std::string& out_handle,
+                                    bool& out_is_mp, std::string& out_mp) {
+        if (!bs || bs->object_type() != OT::BitSelect) return false;
+        Ref b = base_of(bs);
+        if (b.arr || !b.expr || b.expr->object_type() != OT::HierPath) return false;
+        auto be = path_elems(b.expr);
+        if (be.size() < 2) return false;
+        const auto cr = class_root(be);
+        if (!cr.type) return false;
+        Cls* c = cr.type;
+        std::string acc = cr.storage ? rd_raw(cr.storage) : gen_cls_expr(be[0]);
+        for (size_t i = cr.next; c && i + 1 < be.size(); ++i) {
+            Sig* f = c->find_field(be[i]->name());
+            if (!f || f->vkind != 3 || !f->cls) return false;
+            acc = f->static_prop
+                ? rd_raw(f)
+                : ((be[0]->name() == "this" && i == 1)
+                    ? ("this->" + f->cpp)
+                    : (checked_instance(be[i], acc) + "->" + f->cpp));
+            c = f->cls;
+        }
+        Arr* af = c ? c->find_arr_field(be.back()->name()) : nullptr;
+        if (!af || af->elem_vif_def.empty() || !af->axes.empty() || !af->fixed_axes.empty()) return false;
+        used_vif_defs_.insert(af->elem_vif_def);
+        const std::string vt = vif_struct_name(af->elem_vif_def);
+        const std::string aexpr = af->static_prop
+            ? (cur_cls_ ? "_g_top->" + af->cpp : af->cpp)
+            : ((be[0]->name() == "this" && be.size() == 2)
+                ? ("this->" + af->cpp)
+                : (checked_instance(be.back(), acc) + "->" + af->cpp));
+        const std::string ix = array_key(af, ref1(bs, "VpiIndex"));
+        if (af->akind == 0) {
+            out_handle = "[&]() -> " + vt + " { const auto& _va = " + aexpr + "; const int64_t _i = (" + ix + ") - (" + std::to_string(af->lo) + "LL); return (_i >= 0 && static_cast<size_t>(_i) < _va.size()) ? _va[static_cast<size_t>(_i)] : " + vt + "{}; }()";
+        } else if (af->akind == 1 || af->akind == 2) {
+            out_handle = "[&]() -> " + vt + " { const auto& _va = " + aexpr + "; const int64_t _i = (" + ix + "); return (_i >= 0 && static_cast<size_t>(_i) < _va.size()) ? _va[static_cast<size_t>(_i)] : " + vt + "{}; }()";
+        } else {
+            out_handle = "[&]() -> " + vt + " { const auto& _va = " + aexpr + "; auto _it = _va.find(" + ix + "); return _it != _va.end() ? _it->second : " + vt + "{}; }()";
+        }
+        out_def = af->elem_vif_def;
+        out_is_mp = af->elem_vif_is_modport;
+        out_mp = af->elem_vif_modport;
+        return true;
+    }
+
     VifRoot resolve_vif_root(std::span<Node* const> elems) {
         VifRoot vr;
         if (elems.empty()) return vr;
@@ -4619,6 +4663,12 @@ protected:
                 vr.next_idx = 1;
                 vr.root_is_modport = b.arr->elem_vif_is_modport;
                 vr.root_modport = b.arr->elem_vif_modport;
+                finish_sub_ifcs(vr);
+                return vr;
+            }
+            if (!b.arr && resolve_cls_vif_arr_select(elems[0], vr.def, vr.handle_expr, vr.root_is_modport, vr.root_modport)) {
+                vr.ok = true;
+                vr.next_idx = 1;
                 finish_sub_ifcs(vr);
                 return vr;
             }
@@ -4708,7 +4758,9 @@ protected:
             Ref b = base_of(n);
             if (b.sig) return b.sig->vkind == 6 ? b.sig->vif_def : std::string{};
             if (b.arr) return b.arr->elem_vif_def;
-            std::string d;
+            std::string d, h, mp;
+            bool is_mp = false;
+            if (resolve_cls_vif_arr_select(n, d, h, is_mp, mp)) return d;
             if (resolve_concrete_iface(n, &d)) return d;
             return {};
         }
@@ -4812,7 +4864,15 @@ protected:
                     return "[&]() -> " + vt + " { const auto& _va = " + ac + "; const int64_t _i = (" + ix + "); return (_i >= 0 && static_cast<size_t>(_i) < _va.size()) ? _va[static_cast<size_t>(_i)] : " + vt + "{}; }()";
                 return "[&]() -> " + vt + " { const auto& _va = " + ac + "; auto _it = _va.find(" + ix + "); return _it != _va.end() ? _it->second : " + vt + "{}; }()";
             }
-            std::string cd;
+            std::string cd, ch, cmp;
+            bool cis_mp = false;
+            if (!b.arr && resolve_cls_vif_arr_select(n, cd, ch, cis_mp, cmp)) {
+                if (!expected_def.empty() && cd != expected_def) {
+                    unsupported(n, "virtual interface input mismatched interface type '" + cd + "' for '" + expected_def + "'");
+                    return vtype + "{}";
+                }
+                return ch;
+            }
             if (Node* inst = resolve_concrete_iface(n, &cd)) {
                 if (!expected_def.empty() && cd != expected_def) {
                     unsupported(n, "virtual interface input mismatched interface type '" + cd + "' for '" + expected_def + "'");
@@ -27594,6 +27654,7 @@ EmitResult Gen::run() {
         std::string dname = tail_name(pifc->def_name().empty() ? pifc->name() : pifc->def_name());
         if (dname.empty() || ifaces_by_def_.contains(dname) || proto_ifaces_by_def_.contains(dname)) continue;
         for (Node* v : lst(pifc, "Variables")) register_var(v, pifc, false, nullptr);
+        for (Node* av : lst(pifc, "Array_vars")) register_var(av, pifc, false, nullptr);
         for (Node* ev : lst(pifc, "Named_events")) register_var(ev, pifc, false, nullptr);
         for (Node* net : lst(pifc, "Nets")) register_var(net, pifc, false, nullptr);
         for (Node* fn : lst(pifc, "Task_funcs")) register_fn(fn, pifc, false);
