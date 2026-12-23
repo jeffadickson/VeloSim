@@ -52,6 +52,17 @@
 #include "velosim_vpi_decls.h"
 #include "svdpi.h"
 
+namespace vsim_rt {
+// A model constructed with an empty name prints its scopes without the
+// default "top." prefix, like the main program Verilator writes for --main.
+// Generated scope text always starts with that prefix for a single top.
+inline bool& sv_unnamed_model() { static bool unnamed = false; return unnamed; }
+inline const char* sv_scope_text(const char* scope) {
+    if (!scope) return "";
+    return sv_unnamed_model() && std::strncmp(scope, "top.", 4) == 0 ? scope + 4 : scope;
+}
+} // namespace vsim_rt
+
 // Embedded HeapForge static_indexed_heap (bounded, stable D-ary indexed min-heap from J:/dev/HeapForge).
 namespace heapforge {
 enum class [[nodiscard]] status { ok, empty, full, invalid_handle, counter_exhausted, invalid_owner };
@@ -320,7 +331,7 @@ public:
         }
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '$cast' failed.\n",
-                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line, scope);
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line, vsim_rt::sv_scope_text(scope));
         std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                     static_cast<int>(file.size()), file.data(), line);
         std::fflush(stdout);
@@ -330,7 +341,7 @@ public:
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '%s %s' statement violated\n",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                    scope ? scope : "", kind ? kind : "unique", stmt ? stmt : "if");
+                    vsim_rt::sv_scope_text(scope), kind ? kind : "unique", stmt ? stmt : "if");
         if (stop) {
             std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                         static_cast<int>(file.size()), file.data(), line);
@@ -343,7 +354,7 @@ public:
         const bool is_synth = (std::strncmp(k, "synthesis", 9) == 0);
         std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found for '%u'h%llx'\n",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                    scope ? scope : "", k, is_synth ? "" : " case", width, static_cast<unsigned long long>(val));
+                    vsim_rt::sv_scope_text(scope), k, is_synth ? "" : " case", width, static_cast<unsigned long long>(val));
         if (stop) {
             std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                         static_cast<int>(file.size()), file.data(), line);
@@ -356,15 +367,15 @@ public:
         if (std::strncmp(k, "synthesis", 9) == 0) {
             std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found for '%u'h%llx'\n",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                        scope ? scope : "", k, width, static_cast<unsigned long long>(val));
+                        vsim_rt::sv_scope_text(scope), k, width, static_cast<unsigned long long>(val));
         } else if (std::strcmp(k, "priority") == 0) {
             std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found\n",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                        scope ? scope : "");
+                        vsim_rt::sv_scope_text(scope));
         } else {
             std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but none matched\n",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                        scope ? scope : "", k);
+                        vsim_rt::sv_scope_text(scope), k);
         }
         if (stop) {
             std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
@@ -871,7 +882,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = prec * 10 + (f[c] - '0'); ++c; } }
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
-            if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
+            if (sp == 'm') { out += sv_scope_text(args[0].scope ? args[0].scope : sv_modname().c_str()); continue; }
             if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
@@ -1919,7 +1930,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = prec * 10 + (f[++c] - '0'); }
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
-            if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
+            if (sp == 'm') { out += sv_scope_text(args[0].scope ? args[0].scope : sv_modname().c_str()); continue; }
             if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) continue;
             const FmtArg& a = args[i++];

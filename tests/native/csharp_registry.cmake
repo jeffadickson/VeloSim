@@ -67,6 +67,8 @@ set(registered_probes
   badelementorder tuples shapes words wordbudget wordcast retained
   badretained columns protected stream each rows soft
   graphstate methods bits pure badpure externals resetx
+  generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox
+  latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
   typebase functionbounds functioncycle scopeset seeded badseed process

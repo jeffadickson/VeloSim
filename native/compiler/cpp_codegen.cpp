@@ -427,8 +427,14 @@ void limbs_mask(std::vector<uint64_t>& v, uint32_t w) {
 
 class Gen {
 public:
-    Gen(const UhdmDatabase& db, const EmitOptions& opts) : db_(db), opts_(opts) {}
+    Gen(const UhdmDatabase& db, const EmitOptions& opts, bool general_timing = false)
+        : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
+    // True when every error came from the compile-time calendar, so the
+    // coroutine scheduler may still be able to run the design.
+    bool calendar_limited(const EmitResult& result) const {
+        return calendar_limits_ != 0 && calendar_limits_ == result.errors.size();
+    }
 
 protected:
     const UhdmDatabase& db_;
@@ -436,6 +442,11 @@ protected:
     EmitOptions opts_;
     EmitResult res_;
     std::set<std::string> errset_;
+    // Lower every process as a suspendable coroutine. The default instead
+    // resolves simple delays and clocks at compile time and enables coroutines
+    // only for constructs known to need them.
+    const bool general_timing_;
+    size_t calendar_limits_ = 0;
 
     int next_id_ = 0;
     int next_name_ = 0;
@@ -869,26 +880,12 @@ protected:
     std::vector<ClockingInputSample> clocking_input_samples_;
     std::unordered_map<Node*, ClockingInfo> clocking_blocks_;
 
-    bool parse_skew_ticks(Node* skew, Node* scope, uint64_t& ticks) const {
+    bool parse_skew_ticks(Node* skew, uint64_t& ticks) const {
         if (!skew) return false;
         const std::string sk = skew->get_field_string("VpiDelay");
         if (sk.empty() || sk == "#1step") return false;
         if (sk == "#0") { ticks = 0; return true; }
         if (!literal_ticks(skew, ticks)) return false;
-        if (scope && !opts_.timescale_override && scope->object_type() == OT::ModuleInst) {
-            std::string_view sv(sk);
-            sv.remove_prefix(1);
-            if (sv.size() >= 2 && sv.front() == '(' && sv.back() == ')') sv = sv.substr(1, sv.size() - 2);
-            if (sv.find_first_not_of("0123456789.") == std::string_view::npos) {
-                int unit = opts_.time_unit_exponent, prec = opts_.time_precision_exponent;
-                read_node_timescale(scope, unit, prec);
-                if (unit > top_tunit_) {
-                    for (int k = top_tunit_; k < unit; ++k) ticks *= 10ULL;
-                } else if (unit < top_tunit_) {
-                    for (int k = unit; k < top_tunit_; ++k) ticks /= 10ULL;
-                }
-            }
-        }
         return true;
     }
 
@@ -1087,6 +1084,13 @@ protected:
         const auto where = loc ? loc->file + ":" + std::to_string(loc->line_no) + ":" +
             std::to_string(loc->column_no) : "<unknown>:0:0";
         err("VSIM_UNSUPPORTED " + where + " " + feature);
+    }
+
+    // Reject a construct that only the compile-time calendar cannot schedule.
+    void calendar_limit(Node* node, const std::string& feature) {
+        const size_t before = res_.errors.size();
+        unsupported(node, feature);
+        calendar_limits_ += res_.errors.size() - before;
     }
 
     // ---------------- registration ----------------
@@ -1848,6 +1852,8 @@ protected:
             a->cpp = "a" + std::to_string(next_name_++) + "_" + sanitize(name);
             for (auto* attr : lst(v,"Attributes"))
                 if (attr->name()=="vfe.bounded_queue.1") a->bounded_queue = true;
+            for (Node* control : lst(v, "Variable_drivers"))
+                if (control->object_type() == OT::DelayControl) net_controls_[v] = control;
             if (has_attr(v, "vfe.net_delay.1") && opts_.four_state) {
                 unsupported(v, "four-state unpacked net delay");
                 return;
@@ -2779,7 +2785,7 @@ protected:
                     uint64_t oticks = 0;
                     if (Node* osk = ref1(cio, "Output_skew")) {
                         uint64_t parsed = 0;
-                        if (parse_skew_ticks(osk, scope, parsed)) oticks = parsed;
+                        if (parse_skew_ticks(osk, parsed)) oticks = parsed;
                     }
                     ci.output_skew_ticks[cio->name()] = oticks;
                     if (cex) ci.output_target_expr[cio->name()] = cex;
@@ -2798,7 +2804,7 @@ protected:
                     } else if (sk == "#0") {
                         sample_ok = true;
                         is_zero = true;
-                    } else if (skew && parse_skew_ticks(skew, scope, st)) {
+                    } else if (skew && parse_skew_ticks(skew, st)) {
                         sample_ok = true;
                         if (st == 0) is_zero = true;
                         else is_pos = true;
@@ -3711,6 +3717,26 @@ protected:
         return {cond, scope};
     }
 
+    // Recognize a body that certainly reads no variable. Any construct not
+    // listed here may read one.
+    bool writes_constants_only(Node* s) const {
+        if (!s) return true;
+        switch (s->object_type()) {
+            case OT::NullStmt: return true;
+            case OT::Begin:
+            case OT::NamedBegin: {
+                const auto stmts = lst(s, "Stmts");
+                return std::all_of(stmts.begin(), stmts.end(), [&](Node* c) { return writes_constants_only(c); });
+            }
+            case OT::Assignment: {
+                Node* lhs = ref1(s, "Lhs");
+                Node* rhs = ref1(s, "Rhs");
+                return lhs && lhs->object_type() == OT::RefObj && rhs && rhs->object_type() == OT::Constant;
+            }
+            default: return false;
+        }
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -3778,7 +3804,8 @@ protected:
         auto needs_coro_periodic = [&](Node* root) -> bool {
             if (!root || at != V::VpiAlways || !opts_.enable_coroutines || opts_.four_state || !compat() ||
                 !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
-                !opts_.uniform_timescale || mixed_clock_scope_ || !net_controls_.empty())
+                !opts_.uniform_timescale ||
+                (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
                 return false;
             bool found = false;
             auto scan = [&](auto&& self_s, Node* cur, bool top_ec) -> void {
@@ -3851,7 +3878,8 @@ protected:
             items_.push_back(std::move(it));
             return;
         }
-        if (at == V::VpiAlwaysComb || at == V::VpiAlwaysLatch) {
+        const bool listed_latch = at == V::VpiAlwaysLatch && st && st->object_type() == OT::EventControl;
+        if (at == V::VpiAlwaysComb || (at == V::VpiAlwaysLatch && !listed_latch)) {
             it->k = IK::Comb;
             it->body = st;
         } else if (st && st->object_type() == OT::EventControl) {
@@ -3868,6 +3896,8 @@ protected:
             }
             it->iff = iffg;
             if (!cond) {
+                // An empty implicit list never wakes, not even at time zero.
+                if (at == V::VpiAlways && writes_constants_only(ref1(st, "Stmt"))) return;
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
             } else if (!edges.empty() && !level) {
@@ -11397,6 +11427,12 @@ protected:
         else return nullptr;
         for (const auto& nm : names) if (nm.empty()) return nullptr;
         if (names.empty() || names[0].empty()) return nullptr;
+        // The front end folds a path that ends in an array element into one name.
+        for (size_t i = 0; i < names.size(); ++i)
+            if (const auto dot = names[i].find('.'); dot != std::string::npos && dot != 0) {
+                names.insert(names.begin() + static_cast<std::ptrdiff_t>(i) + 1, names[i].substr(dot + 1));
+                names[i].resize(dot);
+            }
         // a variable/class handle prefix is not a scope
         if (pfx->object_type() == OT::RefObj) { Ref r = resolve_ref(pfx); if (r.found()) return nullptr; }
         auto walk = [&](Node* sc, size_t i) -> Fn* {
@@ -11413,8 +11449,15 @@ protected:
             auto kt = nit->second.find(call->name());
             return kt != nit->second.end() ? kt->second.fn : nullptr;
         };
-        for (Node* p = cur_scope_; p; p = p->parent)
+        // Each enclosing scope is searched for a child of that name first. An
+        // enclosing instance then also answers to its own instance and module
+        // names (IEEE 1800-2023 23.8).
+        for (Node* p = cur_scope_; p; p = p->parent) {
             if (Fn* f = walk(p, 0)) return f;
+            if ((p->object_type() == OT::ModuleInst || p->object_type() == OT::InterfaceInst) &&
+                (names[0] == tail_name(p->name()) || names[0] == tail_name(p->def_name())))
+                if (Fn* f = walk(p, 1)) return f;
+        }
         if (top_node_) {
             if (Fn* f = walk(top_node_, 0)) return f;
             if (names[0] == tail_name(top_node_->name()))
@@ -12114,7 +12157,7 @@ protected:
                         if (!compat()) return std::string("0ULL");
                         const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
                         const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
-                        const std::string scale = std::to_string(ticks_per_unit()) + "ULL";
+                        const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
                         if (fnm == "$realtime")
                             return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
                         return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
@@ -17606,7 +17649,7 @@ protected:
             }
             case OT::Assignment: {
                 if ((ref1(s, "Delay_control") || ref1(s, "Event_control")) && opts_.allow_delays) {
-                    unsupported(s, "intra-assignment timing control requires two-state coroutine execution");
+                    calendar_limit(s, "intra-assignment timing control requires two-state coroutine execution");
                     return;
                 }
                 const bool blocking = s->get_field_bool("VpiBlocking");
@@ -17649,6 +17692,10 @@ protected:
                     return;
                 }
                 if (!resolve_scope_fn(s)) {
+                    if (Fn* m = use_coro_ ? resolve_coro_call(s, cur_cls_) : nullptr; m && coro_fns_.contains(m)) {
+                        spawn_method_task(s, m, o, I);
+                        return;
+                    }
                     o += I + "(void)(" + gen_method_call_expr(s) + ");\n";
                     return;
                 }
@@ -17835,6 +17882,7 @@ protected:
                     return;
                 }
                 if (nm == "$finish" || nm == "$exit") {
+                    clean_finish_ = true;
                     o += I + ctx_owner + "_record_task(false, true);\n";
                     return;
                 }
@@ -17850,10 +17898,10 @@ protected:
                             return out_s;
                         };
                         const std::string pfx = "[%0t] %%Error: " + esc_pct(bf) + ":" +
-                                                std::to_string(s->line_no) + ": " + esc_pct(format_scope()) +
+                                                std::to_string(s->line_no) + ": %m" +
                                                 (args.empty() ? "" : ": ");
                         o += I + "vsim_rt::sv_print(" + (args.empty() ? "true" : "false") + ", 'd', {vsim_rt::FmtArg::str(\"" +
-                             cstr(pfx) + "\"), vsim_rt::FmtArg::str(\"\")}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n";
+                             cstr(pfx) + "\", \"" + cstr(format_scope()) + "\"), vsim_rt::FmtArg::str(\"\")}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n";
                     }
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
                     if (nm != "$error") {
@@ -17915,7 +17963,7 @@ protected:
                         std::string ticks = "0ULL";
                         if (args.size() >= 2 && args[1]) {
                             if (is_real_expr(args[1])) {
-                                ticks = "static_cast<uint64_t>(std::llround(std::max(0.0, static_cast<double>(" + gen_real(args[1]) + ")) * static_cast<double>(" + std::to_string(ticks_per_unit()) + "ULL)))";
+                                ticks = real_ticks(gen_real(args[1]));
                             } else {
                                 SW dsw = self(args[1]);
                                 uint32_t dw = std::max<uint32_t>(dsw.w, 1);
@@ -17923,7 +17971,7 @@ protected:
                                 std::string te = (dsw.s && dsw.w <= 64)
                                     ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(args[1]) + "))")
                                     : ("static_cast<uint64_t>(" + to64(dv, dw) + ")");
-                                ticks = "((" + te + ") * " + std::to_string(ticks_per_unit()) + "ULL)";
+                                ticks = "((" + te + ") * " + std::to_string(scope_ticks_per_unit()) + "ULL)";
                             }
                         }
                         o += I + "(" + ev_c + ").nbtrigger(" + top + "_coro_now(), " + ticks + ", &" + top + "_coro_sched);\n";
@@ -17945,10 +17993,10 @@ protected:
                     };
                     const char* sev = (nm == "$info") ? "-Info" : "%%Warning";
                     const std::string pfx = "[%0t] " + std::string(sev) + ": " + esc_pct(bf) + ":" +
-                                            std::to_string(s->line_no) + ": " + esc_pct(format_scope()) +
+                                            std::to_string(s->line_no) + ": %m" +
                                             (args.empty() ? "" : ": ");
                     o += I + "vsim_rt::sv_print(" + (args.empty() ? "true" : "false") + ", 'd', {vsim_rt::FmtArg::str(\"" +
-                         cstr(pfx) + "\"), vsim_rt::FmtArg::str(\"\")}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n";
+                         cstr(pfx) + "\", \"" + cstr(format_scope()) + "\"), vsim_rt::FmtArg::str(\"\")}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n";
                     if (!args.empty()) o += gen_print(args, 0, true, 'd', I);
                     return;
                 }
@@ -18039,22 +18087,22 @@ protected:
                 return;
             }
             case OT::EventControl:
-                unsupported(s, "event_control requires a direct scalar initial-process suspension");
+                calendar_limit(s, "event_control requires a direct scalar initial-process suspension");
                 return;
             case OT::WaitStmt:
-                unsupported(s, "conditional wait requires a straight-line timed initial process");
+                calendar_limit(s, "conditional wait requires a straight-line timed initial process");
                 return;
             case OT::DelayControl:
                 if (synchronous_forever_depth_) {
-                    unsupported(s,"FOREVER_TIMING: cannot suspend a synchronous forever loop");
+                    calendar_limit(s,"FOREVER_TIMING: cannot suspend a synchronous forever loop");
                     return;
                 }
                 if (active_block_arrays_) {
-                    unsupported(s, "delay across automatic map lifetime or sequence lifetime");
+                    calendar_limit(s, "delay across automatic map lifetime or sequence lifetime");
                     return;
                 }
                 if (opts_.require_executable_timing) {
-                    unsupported(s, "procedural delay context=" + delay_context(s));
+                    calendar_limit(s, "procedural delay context=" + delay_context(s));
                     return;
                 }
                 gen_stmt(ref1(s, "Stmt"), o, in, comb);
@@ -18810,8 +18858,9 @@ protected:
         const std::string ctx = owner + "_ctx";
         return ind + "++" + owner + "_sva_fail_count;\n" +
                ind + "std::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
-                     ": Assertion failed in " + cstr(format_scope()) + ": '" + akw +
-                     "' failed.\\n\", static_cast<unsigned long long>(" + ctx + " ? " + ctx + "->time() : 0ULL));\n" +
+                     ": Assertion failed in %s: '" + akw +
+                     "' failed.\\n\", static_cast<unsigned long long>(" + ctx + " ? " + ctx + "->time() : 0ULL), vsim_rt::sv_scope_text(\"" +
+                     cstr(format_scope()) + "\"));\n" +
                ind + "std::printf(\"%%Error: " + cstr(ffull) + ":" + line +
                      ": Verilog $stop\\nAborting...\\n\");\n" +
                ind + "std::fflush(stdout);\n" +
@@ -20031,6 +20080,12 @@ protected:
         SW s = is_s ? SW{1, false} : self(expr);
         std::string c = is_s ? gen_str_expr(expr) : gen(expr, s.w, s.s);
         std::string t = is_s ? "std::string" : stype(s.w);
+        // A whole fixed array changes when any of its elements does.
+        if (expr->object_type() == OT::RefObj)
+            if (const Arr* a = resolve_ref(expr).arr; a && a->akind == 0) {
+                c = acc_arr(a);
+                t = "decltype(" + c + ")";
+            }
         cur_scope_ = save;
         std::string key = t + ":" + c;
         PartInfo& p = parts_[static_cast<size_t>(cur_part_)];
@@ -20064,11 +20119,71 @@ protected:
                lit(submask) + ") << " + std::to_string(stage.bit_lo) + "));";
     }
 
-    bool lower_inertial(Item& it) {
+    Node* net_control(Node* lhs) const {
+        const auto found = net_controls_.find(lhs ? ref1(lhs, "Actual_group") : nullptr);
+        return found == net_controls_.end() ? nullptr : found->second;
+    }
+
+    // A driver delay holds back the whole concatenation. Each net then adds
+    // the delay of its own declaration to its part of the value.
+    bool lower_inertial_concat(Item& it) {
+        Node* driver = ref1(it.continuous, "Delay");
+        const auto parts = lst(it.lhs, "Operands");
+        if (!driver && std::none_of(parts.begin(), parts.end(), [&](Node* part) { return net_control(part); }))
+            return false;
+        if (!opts_.allow_delays && !opts_.require_executable_timing) return false;
+        uint32_t total = 0;
+        for (Node* part : parts) total += self(part).w;
+        const SW rs = self(it.rhs);
+        const auto w = std::max(total, rs.w);
+        bool rise_fall = false;
+        uint64_t delay = 0, fall = 0;
+        if (w > 64 || is_real_expr(it.rhs) || opts_.four_state || opts_.threads != 1 || !compat() ||
+            !opts_.allow_delays || !opts_.uniform_timescale || (mixed_clock_scope_ && !general_timing_) ||
+            (driver && (!parse_delay_pair(driver, rise_fall, delay, fall) || rise_fall))) {
+            calendar_limit(driver ? driver : it.lhs, "delayed concatenation requires up to 64 two-state bits and one constant delay");
+            return true;
+        }
+        const auto whole = tmp();
+        it.code += "    const uint64_t " + whole + " = static_cast<uint64_t>(" + gen(it.rhs, w, rs.s) + ");\n";
+        auto value = whole;
+        if (driver) {
+            value = "_inertial" + std::to_string(inertial_.size());
+            inertial_.push_back({value, "", "", 0, 0});
+            it.code += "    if (!" + value + ".schedule(" + whole + ", _ctx->time(), " + std::to_string(delay) +
+                       "ULL)) { _osc_error(); return; }\n";
+            value += ".value";
+        }
+        auto lo = total;
+        for (Node* part : parts) {
+            const auto pw = self(part).w;
+            lo -= pw;
+            const auto bits = "((" + value + " >> " + std::to_string(lo) + ") & " + lit(pw >= 64 ? ~0ULL : (1ULL << pw) - 1ULL) + ")";
+            if (net_control(part)) {
+                lower_inertial(it, part, bits);
+                continue;
+            }
+            LV lv = parse_lv(part);
+            if (lv.concat || (!lv.sig && !lv.arr)) {
+                unsupported(part, "unsupported delayed concatenation target");
+                return true;
+            }
+            it.rw.writes.insert(lv.sig ? lv.sig->id : lv.arr->id);
+            emit_store(lv, bits, false, true, it.code, 2);
+        }
+        return true;
+    }
+
+    // PART and PART_VALUE describe one net of a concatenation whose driver
+    // delay, if any, is already part of the value.
+    bool lower_inertial(Item& it, Node* part = nullptr, const std::string& part_value = {}) {
         Node* ca = it.continuous;
         if (!ca) return false;
-        Node* driver = ref1(ca, "Delay");
-        Node* actual = it.lhs ? ref1(it.lhs, "Actual_group") : nullptr;
+        Node* const lhs = part ? part : it.lhs;
+        if (lhs && lhs->object_type() == OT::Operation && lhs->get_field_int("VpiOpType") == V::VpiConcatOp)
+            return lower_inertial_concat(it);
+        Node* driver = part ? nullptr : ref1(ca, "Delay");
+        Node* actual = lhs ? ref1(lhs, "Actual_group") : nullptr;
         auto found = net_controls_.find(actual);
         Node* declaration = found == net_controls_.end() ? nullptr : found->second;
         if (!driver && !declaration) return false;
@@ -20087,11 +20202,11 @@ protected:
             return (w == 0u || w >= 64u) ? static_cast<int64_t>(v)
                                          : (static_cast<int64_t>(v << (64u - w)) >> (64u - w));
         };
-        if (it.lhs && it.lhs->object_type() == OT::RefObj) {
-            dest = resolve_ref(it.lhs).sig;
-        } else if (it.lhs && it.lhs->object_type() == OT::BitSelect) {
-            Ref b = base_of(it.lhs);
-            ConstVal idx = parse_const(ref1(it.lhs, "VpiIndex"));
+        if (lhs && lhs->object_type() == OT::RefObj) {
+            dest = resolve_ref(lhs).sig;
+        } else if (lhs && lhs->object_type() == OT::BitSelect) {
+            Ref b = base_of(lhs);
+            ConstVal idx = parse_const(ref1(lhs, "VpiIndex"));
             if (b.sig && idx.ok && !idx.fill) {
                 Sig* s = b.sig;
                 const int64_t ci = idx.sgn ? sxt(idx.v(), idx.w) : static_cast<int64_t>(idx.v());
@@ -20106,7 +20221,7 @@ protected:
             } else if (b.arr && idx.ok && !idx.fill &&
                        b.arr->akind == 0 && b.arr->ew <= 64 &&
                        !b.arr->elem_is_str && !b.arr->elem_is_real && !b.arr->elem_cls &&
-                       !b.arr->nba && !b.arr->forced) {
+                       (!b.arr->nba || general_timing_) && !b.arr->forced) {
                 const int64_t ci = idx.sgn ? sxt(idx.v(), idx.w) : static_cast<int64_t>(idx.v());
                 const int64_t off = ci - b.arr->lo;
                 if (off >= 0 && off < static_cast<int64_t>(b.arr->depth)) {
@@ -20117,10 +20232,10 @@ protected:
                     dest_id = b.arr->id;
                 }
             }
-        } else if (it.lhs && it.lhs->object_type() == OT::PartSelect) {
-            Sig* s = base_of(it.lhs).sig;
-            ConstVal l = parse_const(ref1(it.lhs, "Left_range"));
-            ConstVal r = parse_const(ref1(it.lhs, "Right_range"));
+        } else if (lhs && lhs->object_type() == OT::PartSelect) {
+            Sig* s = base_of(lhs).sig;
+            ConstVal l = parse_const(ref1(lhs, "Left_range"));
+            ConstVal r = parse_const(ref1(lhs, "Right_range"));
             if (s && l.ok && r.ok && !l.fill && !r.fill) {
                 const int64_t lv = l.sgn ? sxt(l.v(), l.w) : static_cast<int64_t>(l.v());
                 const int64_t rv = r.sgn ? sxt(r.v(), r.w) : static_cast<int64_t>(r.v());
@@ -20137,7 +20252,7 @@ protected:
             }
         }
         if (dest) {
-            if (dest->w > 64 || dest->vkind || dest->nba || dest->forced) dest = nullptr;
+            if (dest->w > 64 || dest->vkind || (dest->nba && !general_timing_) || dest->forced) dest = nullptr;
             else {
                 dest_cpp = dest->cpp;
                 dest_type = ty(dest->w);
@@ -20147,15 +20262,18 @@ protected:
         }
         if ((!dest && !arr_dest) ||
             opts_.four_state || opts_.threads != 1 || !compat() || !opts_.allow_delays ||
-            !opts_.uniform_timescale || mixed_clock_scope_ || is_real_expr(it.rhs)) {
-            unsupported(loc, "inertial delay requires direct integral two-state uniform single-thread timing");
+            !opts_.uniform_timescale || (mixed_clock_scope_ && !general_timing_) || is_real_expr(it.rhs)) {
+            calendar_limit(loc, "inertial delay requires direct integral two-state uniform single-thread timing");
             return true;
         }
         const uint32_t eff_w = bit_w ? bit_w : dest_w;
-        SW rs = self(it.rhs);
-        auto w = std::max(eff_w, rs.w);
-        auto value = gen(it.rhs, w, rs.s);
-        if (w > eff_w) value = fit(value, w, false, eff_w);
+        auto value = part_value;
+        if (!part) {
+            SW rs = self(it.rhs);
+            auto w = std::max(eff_w, rs.w);
+            value = gen(it.rhs, w, rs.s);
+            if (w > eff_w) value = fit(value, w, false, eff_w);
+        }
         it.rw.writes.insert(dest_id);
         auto emit_imm = [&](const std::string& vexpr) {
             if (bit_w > 0) {
@@ -20292,7 +20410,7 @@ protected:
             if (ndelay) consumed_net_controls_.insert(actual);
             if ((gdelay || ndelay) && lv.sig && lv.sig->w <= 64 && !lv.sig->vkind && !lv.slice &&
                 !opts_.four_state && opts_.threads == 1 && compat() && opts_.allow_delays &&
-                opts_.uniform_timescale && !mixed_clock_scope_) {
+                opts_.uniform_timescale && (!mixed_clock_scope_ || general_timing_)) {
                 std::string cur_val = val_expr;
                 it.rw.writes.insert(lv.sig->id);
                 for (Node* control : {gdelay, ndelay}) {
@@ -20983,7 +21101,7 @@ protected:
                 if (it.wait_process >= 0) {
                     Sig* signal = resolve_ref(it.edges.front().second).sig;
                     if (!signal || signal->w != 1 || signal->vkind) {
-                        unsupported(it.body, "initial wait requires a one-bit signal");
+                        calendar_limit(it.body, "initial wait requires a one-bit signal");
                         break;
                     }
                     const auto id = std::to_string(it.wait_process);
@@ -21164,24 +21282,24 @@ protected:
         for (const auto& osc : oscillators_) {
             if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || !opts_.allow_delays ||
                 mixed_clock_scope_ || !opts_.uniform_timescale || osc.target->forced || osc.target->nba)
-                unsupported(osc.item->body, "oscillator requires single-thread uniform timing without force, delayed or NBA clock writes");
+                calendar_limit(osc.item->body, "oscillator requires single-thread uniform timing without force, delayed or NBA clock writes");
             for (const auto& other : items_)
                 if (other.get() != osc.item && other->k != IK::Initial && other->rw.writes.contains(osc.target->id))
-                    unsupported(osc.item->body, "multiple oscillator drivers");
+                    calendar_limit(osc.item->body, "multiple oscillator drivers");
         }
         for (const auto& [net, control] : net_controls_)
             if (!consumed_net_controls_.contains(net))
                 unsupported(control, "inertial net delay needs a direct continuous driver");
         if (!inertial_.empty() && !conditional_.empty())
-            unsupported(top_node_, "inertial delay with conditional waits");
+            calendar_limit(top_node_, "inertial delay with conditional waits");
         classify_startup_edges();
         if (delayed_edges_ && oscillators_.empty())
-            unsupported(top_node_, "delayed edge requires an internal periodic clock");
+            calendar_limit(top_node_, "delayed edge requires an internal periodic clock");
         if (!conditional_.empty() && (!oscillators_.empty() || opts_.four_state))
-            unsupported(conditional_.front().front().node, "conditional wait with periodic clocks or four-state scheduling");
+            calendar_limit(conditional_.front().front().node, "conditional wait with periodic clocks or four-state scheduling");
         if (has_delay_) {
-            if (mixed_clock_scope_)
-                unsupported(mixed_clock_scope_, "mixed scope timescales");
+            if (mixed_clock_scope_ && !general_timing_)
+                calendar_limit(mixed_clock_scope_, "mixed scope timescales");
             if (!opts_.allow_delays || !opts_.uniform_timescale)
                 unsupported(top_node_, "disabled timing or mixed source timescales");
             bool only_chg_seq_with_inertial = !inertial_.empty();
@@ -21207,7 +21325,7 @@ protected:
             }
             if (opts_.threads != 1 ||
                 (res_.stats.seq_procs != 0 && oscillators_.empty() && !startup_edges_ && !only_chg_seq_with_inertial))
-                unsupported(top_node_, "timed startup with workers or external-only edge processes");
+                calendar_limit(top_node_, "timed startup with workers or external-only edge processes");
         }
         if (unsupported_live_force_)
             unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
@@ -21257,11 +21375,24 @@ protected:
     std::map<StartupSlot, std::vector<std::string>> startup_;
     std::set<int> delayed_writes_;
     Node* mixed_clock_scope_ = nullptr;
+    // One tick must be fine enough for every instance below scope.
+    void finest_precision(const Node* scope, int& precision) const {
+        for (const char* relation : {"Modules", "Interfaces", "Gen_scope_arrays", "Gen_scopes"})
+            for (const Node* child : lst(scope, relation)) {
+                if (!child) continue;
+                int unit = 0, own = precision;
+                if (read_node_timescale(child, unit, own)) precision = std::min(precision, own);
+                finest_precision(child, precision);
+            }
+    }
     // The scheduler, context and VCD header must agree on the same tick.
     bool set_time_scale(Node* top) {
         top_tunit_ = opts_.time_unit_exponent;
         top_tprec_ = opts_.time_precision_exponent;
-        if (!opts_.timescale_override) read_node_timescale(top, top_tunit_, top_tprec_);
+        if (!opts_.timescale_override) {
+            read_node_timescale(top, top_tunit_, top_tprec_);
+            finest_precision(top, top_tprec_);
+        }
         if (top_tprec_ < -15 || top_tunit_ > 2 || top_tprec_ > top_tunit_) {
             unsupported(top, "invalid timing exponents");
             return false;
@@ -21272,32 +21403,46 @@ protected:
     bool has_delay_ = false;
     bool timed_masks_ = false; // Fixed after discovery, before emitting any method.
 
-    uint64_t ticks_per_unit() const {
+    static uint64_t pow10(int exponent) {
         uint64_t scale = 1;
-        for (int exponent = top_tprec_; exponent < top_tunit_; ++exponent) scale *= 10;
+        for (; exponent > 0; --exponent) scale *= 10;
         return scale;
     }
 
-    uint64_t scope_ticks_per_unit() const {
-        Node* scope = cur_scope_;
-        while (scope && scope->object_type() != OT::ModuleInst && scope->object_type() != OT::Package) {
+    // The unit and precision that apply to delays and times written in scope.
+    struct TimeScale { int unit, precision; };
+    TimeScale time_scale(const Node* scope) const {
+        while (scope && scope->object_type() != OT::ModuleInst && scope->object_type() != OT::InterfaceInst &&
+               scope->object_type() != OT::Package) {
             if ((scope->object_type() == OT::Function || scope->object_type() == OT::Task) && ref1(scope, "Instance"))
                 scope = ref1(scope, "Instance");
             else
                 scope = scope->parent;
         }
-        int unit = top_tunit_;
-        int prec = top_tprec_;
-        if (scope && !opts_.timescale_override) read_node_timescale(scope, unit, prec);
-        uint64_t scale = 1;
-        for (int exponent = top_tprec_; exponent < unit; ++exponent) scale *= 10;
+        TimeScale scale{top_tunit_, top_tprec_};
+        if (opts_.timescale_override || !scope) return scale;
+        if (!read_node_timescale(scope, scale.unit, scale.precision) && scope != top_node_)
+            scale = {opts_.time_unit_exponent, opts_.time_precision_exponent};
+        scale.precision = std::max(scale.precision, top_tprec_);
         return scale;
+    }
+
+    uint64_t scope_ticks_per_unit() const { return pow10(time_scale(cur_scope_).unit - top_tprec_); }
+
+    // A real delay rounds to the precision of its own scope, not to the
+    // finer tick that another scope may impose on the whole design.
+    std::string real_ticks(const std::string& value) const {
+        const auto scale = time_scale(cur_scope_);
+        const auto rounded = "static_cast<uint64_t>(std::max<int64_t>(0, std::llround((" + value + ") * " +
+                             std::to_string(pow10(scale.unit - scale.precision)) + ".0)))";
+        const auto step = pow10(scale.precision - top_tprec_);
+        return step == 1 ? rounded : "(" + rounded + " * " + std::to_string(step) + "ULL)";
     }
 
     // Place the decimal point directly in precision ticks. Retain the first
     // discarded digit for half-up rounding, even when the explicit unit is
     // smaller than one tick. UINT64_MAX is reserved by the host calendar.
-    bool literal_ticks_text(std::string_view value, uint64_t& ticks) const {
+    bool literal_ticks_text(std::string_view value, const TimeScale& scale, uint64_t& ticks) const {
         while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
         while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.remove_suffix(1);
         if (value.starts_with('#')) value.remove_prefix(1);
@@ -21307,7 +21452,7 @@ protected:
             value = value.substr(1,value.size()-2);
         while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
         while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.remove_suffix(1);
-        int unit = top_tunit_;
+        int unit = scale.unit;
         const auto suffix = value.find_first_not_of("0123456789.");
         if (suffix!=std::string_view::npos) {
             const auto parsed = vfe::numeric::parse_time_unit(value.substr(suffix));
@@ -21320,7 +21465,7 @@ protected:
             (dot!=std::string_view::npos && value.find('.',dot+1)!=std::string_view::npos)) return false;
         const auto whole = dot==std::string_view::npos ? value.size() : dot;
         const auto count = value.size() - (dot!=std::string_view::npos);
-        const auto cut = static_cast<int64_t>(whole) + unit - top_tprec_;
+        const auto cut = static_cast<int64_t>(whole) + unit - scale.precision;
         auto digit = [&](size_t index) -> unsigned {
             if (index>=count) return 0;
             return value[index + (index>=whole)] - '0';
@@ -21332,8 +21477,9 @@ protected:
             result = result*10 + d;
         }
         if (cut>=0 && digit(static_cast<size_t>(cut))>=5) ++result;
-        if (result==UINT64_MAX) return false;
-        ticks = result;
+        const uint64_t step = pow10(scale.precision - top_tprec_);
+        if (result > (UINT64_MAX-1)/step) return false;
+        ticks = result * step;
         return true;
     }
 
@@ -21342,7 +21488,7 @@ protected:
         const auto text = delay->get_field_string("VpiDelay");
         std::string_view value(text);
         if (!value.starts_with('#')) return false;
-        return literal_ticks_text(value, ticks);
+        return literal_ticks_text(value, time_scale(delay), ticks);
     }
 
     bool parse_delay_pair(Node* delay, bool& is_rf, uint64_t& d_rise, uint64_t& d_fall) const {
@@ -21363,7 +21509,8 @@ protected:
                 std::string_view rest = inner.substr(c1 + 1);
                 const size_t c2 = rest.find(',');
                 std::string_view p2 = c2 == std::string_view::npos ? rest : rest.substr(0, c2);
-                if (!literal_ticks_text(p1, d_rise) || !literal_ticks_text(p2, d_fall)) return false;
+                const auto scale = time_scale(delay);
+                if (!literal_ticks_text(p1, scale, d_rise) || !literal_ticks_text(p2, scale, d_fall)) return false;
                 if (d_rise == 0 && d_fall == 0) return false;
                 is_rf = true;
                 return true;
@@ -21381,11 +21528,10 @@ protected:
         Node* saved_sc = cur_scope_;
         cur_scope_ = scope ? scope : cur_scope_;
         const uint64_t scale = scope_ticks_per_unit();
+        const bool real = is_real_expr(de);
+        const std::string real_expr = real ? real_ticks(gen_real(de)) : std::string{};
         cur_scope_ = saved_sc;
-        if (is_real_expr(de)) {
-            return "static_cast<uint64_t>(std::max<int64_t>(0, std::llround((" + gen_real(de) + ") * " +
-                   std::to_string(scale) + ".0)))";
-        }
+        if (real) return real_expr;
         SW sw = self(de);
         const uint32_t w = std::max<uint32_t>(sw.w, 1);
         return "(static_cast<uint64_t>(" + to64(gen(de, w, sw.s), w) + ") * " + std::to_string(scale) + "ULL)";
@@ -21438,7 +21584,7 @@ protected:
             while (stmt && stmt->object_type() == OT::DelayControl) {
                 uint64_t ticks = 0;
                 if (!edge_ticks(stmt, ticks)) {
-                    unsupported(stmt, "edge delay requires a positive decimal literal at simulation precision");
+                    calendar_limit(stmt, "edge delay requires a positive decimal literal at simulation precision");
                     return true;
                 }
                 const auto delta = std::to_string(ticks) + "ULL";
@@ -21471,7 +21617,7 @@ protected:
         if (!target || target != source || target->w == 0 || target->vkind || target->is_net ||
             target->dir == 1 || target->dir == 3 || target->dir == 4 || !stmt->get_field_bool("VpiBlocking") ||
             !advance_startup(it.body, slot) || !slot.first) {
-            unsupported(it.body, "periodic process requires positive literal delay and blocking self-inversion");
+            calendar_limit(it.body, "periodic process requires positive literal delay and blocking self-inversion");
             return;
         }
         oscillators_.push_back({&it, target, slot.first});
@@ -21617,7 +21763,10 @@ protected:
                             "      if (_ctx->time() < " + due + ") return advanced;\n"
                             "      " + due + " = ~0ULL;\n";
                 } else code += "      if (!(" + stage.predicate + ")) return advanced;\n";
-                code += "      ++" + pc + "; advanced = true;\n" + stage.body + "    }\n";
+                code += "      ++" + pc + "; advanced = true;\n" +
+                        (drains_finish() ? "      try {\n" + stage.body + "      } catch (const ModelExit&) { " + pc +
+                                               " = 0; if (_finished) throw; }\n"
+                                         : stage.body) + "    }\n";
             }
             code += "    return advanced;\n  }\n";
             calls += "      if (_resume_condition" + id + "()) { progressed = true; eval_comb0(); }\n";
@@ -21662,7 +21811,7 @@ protected:
             while (!stages && stmt && stmt->object_type() == OT::DelayControl) {
                 has_delay_ = true;
                 if (!advance_startup(stmt, slot)) {
-                    unsupported(stmt, "nonliteral or overflowing procedural delay context=" + delay_context(stmt));
+                    calendar_limit(stmt, "nonliteral or overflowing procedural delay context=" + delay_context(stmt));
                     return;
                 }
                 stmt = ref1(stmt, "Stmt");
@@ -21686,7 +21835,7 @@ protected:
                             timed |= part && part->object_type()==OT::DelayControl;
                     if (timed) {
                         if (active_tasks.size()>=128 || ++expanded>4096 || !active_tasks.insert(task).second) {
-                            unsupported(stmt,"recursive or excessive timed task expansion");
+                            calendar_limit(stmt,"recursive or excessive timed task expansion");
                             return;
                         }
                         auto* saved = cur_scope_;
@@ -21699,7 +21848,7 @@ protected:
                 }
             }
             if (!active_tasks.empty() && stmt && stmt->object_type()==OT::WaitStmt) {
-                unsupported(stmt,"conditional wait in a timed task requires a runtime frame");
+                calendar_limit(stmt,"conditional wait in a timed task requires a runtime frame");
                 return;
             }
             // A do/while with a literal false condition executes exactly
@@ -21717,7 +21866,7 @@ protected:
                 stmt->object_type() != OT::Assignment &&
                 stmt->object_type() != OT::NullStmt && stmt->object_type() != OT::SysTaskCall &&
                 stmt->object_type() != OT::IfStmt && stmt->object_type() != OT::IfElse) {
-                unsupported(stmt, "fork child requires straight-line statements and constant delays");
+                calendar_limit(stmt, "fork child requires straight-line statements and constant delays");
                 return;
             }
             std::string body;
@@ -21729,7 +21878,7 @@ protected:
             if (!child && stmt && stmt->object_type() == OT::WaitStmt) {
                 auto* condition = ref1(stmt, "VpiCondition");
                 if (saw_fork || !wait_predicate(condition)) {
-                    unsupported(stmt, "conditional wait requires a pure predicate and no fork in this process");
+                    calendar_limit(stmt, "conditional wait requires a pure predicate and no fork in this process");
                     cur_rw_ = process;
                     return;
                 }
@@ -21747,7 +21896,7 @@ protected:
                 while (stmt && stmt->object_type() == OT::DelayControl) {
                     StartupSlot relative{};
                     if (!advance_startup(stmt, relative) || !relative.first) {
-                        unsupported(stmt, "delay after wait requires a positive literal tick interval");
+                        calendar_limit(stmt, "delay after wait requires a positive literal tick interval");
                         cur_rw_ = process;
                         return;
                     }
@@ -21858,12 +22007,12 @@ protected:
             if (kind == OT::ForkStmt || kind == OT::NamedFork || kind == OT::WaitFork) {
                 saw_fork = true;
                 if (stages) {
-                    unsupported(stmt, "fork control after conditional wait");
+                    calendar_limit(stmt, "fork control after conditional wait");
                     return;
                 }
             }
             if (kind == OT::DisableFork) {
-                unsupported(stmt, "disable fork requires cancellable children");
+                calendar_limit(stmt, "disable fork requires cancellable children");
                 return;
             }
             if (kind == OT::WaitFork) {
@@ -21878,13 +22027,13 @@ protected:
                 return;
             }
             if (kind == OT::NamedFork && contains_disable_of(stmt, stmt)) {
-                unsupported(stmt, "FORK_FRAME: timed named fork disable requires cancellable runtime");
+                calendar_limit(stmt, "FORK_FRAME: timed named fork disable requires cancellable runtime");
                 return;
             }
 #if defined(VFE_UHDM_FORK_JOIN_MODES) && defined(VFE_UHDM_FORK_CONTROLS)
             const auto mode = stmt->get_field_int("VpiJoinType");
             if (!lst(stmt, "Variables").empty() || (mode != V::VpiJoin && mode != V::VpiJoinNone)) {
-                unsupported(stmt, "fork requires join or join_none without local storage");
+                calendar_limit(stmt, "fork requires join or join_none without local storage");
             } else if (mode == V::VpiJoinNone) {
                 deferred.push_back(stmt);
             } else {
@@ -21902,9 +22051,9 @@ protected:
                 if (stmt->object_type() == OT::DelayControl) {
                     has_delay_ = true;
                     if (!advance_startup(stmt, slot) || slot.second)
-                        unsupported(stmt, "edge wait prefix requires a positive constant delay");
+                        calendar_limit(stmt, "edge wait prefix requires a positive constant delay");
                 } else if (stmt->object_type() == OT::WaitStmt || stmt->object_type() == OT::ForkStmt || stmt->object_type() == OT::NamedFork) {
-                    unsupported(stmt, "conditional or fork prefix before event control");
+                    calendar_limit(stmt, "conditional or fork prefix before event control");
                 } else append(stmt, false);
             }
             append(nullptr, false);
@@ -21912,6 +22061,15 @@ protected:
             for (Node* stmt : lst(it.body, "Stmts")) dispatch(stmt);
         } else dispatch(it.body);
         release();
+    }
+
+    // $finish ends the calling process. Its peers in the current time step still
+    // run, as in Verilator, and the model stops when the step is complete.
+    bool clean_finish_ = false;
+    bool drains_finish() const { return clean_finish_ && compat() && !opts_.four_state && opts_.threads == 1; }
+    // Contain a clean finish within one process. A fatal stop still unwinds.
+    std::string run_process(const std::string& code) const {
+        return drains_finish() ? "try { " + code + " } catch (const ModelExit&) { if (_finished) throw; }" : code;
     }
 
     // Drain inactive work before committing sampled assignments. Deadline
@@ -21978,7 +22136,7 @@ protected:
         for (size_t i = 0; i < init_items.size(); ++i) {
             code += (i + 1 < init_items.size()) ? "    _startup_peer_pending = true;\n"
                                                 : "    _startup_peer_pending = false;\n";
-            code += "    {\n" + init_items[i]->code + "    }\n";
+            code += "    {\n" + run_process(init_items[i]->code) + "    }\n";
         }
         unsigned index = 0;
         previous = 0;
@@ -21994,7 +22152,7 @@ protected:
             for (size_t i = 0; i < ordered.size(); ++i) {
                 code += i + 1 < ordered.size() ? "      _startup_peer_pending = true;\n" :
                                                  "      _startup_peer_pending = false;\n";
-                code += ordered[i];
+                code += run_process(ordered[i]);
             }
         }
         return code + "    break; }\n    }\n  }\n";
@@ -22015,6 +22173,7 @@ protected:
         std::string code = "    try {\n";
         for (const Item* it : init_items) {
             code += "    {\n";
+            if (drains_finish()) code += "      try {\n";
             // A task or constructor called by this initial shares its engine.
             if (process_type_) {
                 code += "      _current=std::make_shared<" + process_type_->cpp + ">();\n"
@@ -22028,6 +22187,7 @@ protected:
                 "      struct ResetChildren { _ChildList*& slot; ~ResetChildren(){ slot=nullptr; } } reset{_children};\n";
             code += it->code;
             if (method_fork_site_) code+="      _release_children();\n";
+            if (drains_finish()) code += "      } catch (const ModelExit&) { if (_finished) throw; }\n";
             code += "    }\n";
         }
         return code + "    } catch (const ModelExit&) {}\n";
@@ -22092,6 +22252,46 @@ protected:
             default:
                 break;
         }
+    }
+
+    // Verilator accepts a function that calls a task which consumes time. A
+    // function here cannot suspend, so the task runs up to its first wait and
+    // then continues as a process of its own.
+    void spawn_method_task(Node* call, Fn* task, std::string& out, const std::string& indent) {
+        Node* receiver = ref1(call, "Prefix");
+        const bool is_super = receiver && receiver->object_type() == OT::RefObj && receiver->name() == "super";
+        const Cls* owner = task->owner_cls;
+        bool inputs = owner && !owner->is_mailbox && !owner->is_semaphore && !owner->is_process &&
+                      !task->is_static && !is_super;
+        for (size_t i = 0; inputs && i < task->params.size(); ++i)
+            inputs = !task->bindings.contains(task->params[i]) && !task->params[i]->parr &&
+                     (i >= task->param_dirs.size() || task->param_dirs[i] == 1);
+        if (!inputs) {
+            unsupported(call, "coroutine task called from non-coroutine context");
+            return;
+        }
+        gen_fn(task);
+        const auto name = "_coro_call_" + std::to_string(coro_helper_id_++);
+        const auto args = lst(call, "Tf_call_args");
+        std::string formals = "std::shared_ptr<vsim_rt::VProc> _proc, auto _receiver", actuals = "_proc", values;
+        for (size_t i = 0; i < task->params.size(); ++i) {
+            const auto arg = "_a" + std::to_string(i);
+            formals += ", " + sig_cpp_type(task->params[i], false) + " " + arg;
+            actuals += ", " + arg;
+            values += ", " + gen_input_arg(task->params[i], i < args.size() ? args[i] : nullptr);
+        }
+        append_coro_helper("  vsim_rt::VCoro " + name + "(" + formals + ") {\n"
+                           "    vsim_rt::VProcFinishGuard _fg{_proc};\n"
+                           "    co_await _receiver->" + task->cpp + "(" + actuals + ");\n"
+                           "    co_return;\n  }\n");
+        const std::string top = cur_cls_ ? "_g_top->" : "";
+        const auto proc = tmp(), object = tmp();
+        out += indent + "{ auto " + object + " = " + checked_instance(call, gen_cls_expr(receiver)) + ";\n" +
+               indent + "  auto " + proc + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n" +
+               indent + "  " + top + "_coro_roots.push_back(" + proc + ");\n" +
+               indent + "  { vsim_rt::VProcActiveGuard _ag(" + proc + "); (void)" + name + "(std::move(" + proc + "), " + object + values + "); }\n" +
+               indent + "  " + top + "_coro_check_triggers();\n" +
+               indent + "}\n";
     }
 
     Fn* resolve_coro_call(Node* s, Cls* owner_hint) {
@@ -22211,6 +22411,32 @@ protected:
         proc_sva_conds_.clear();
     }
 
+    // Mailboxes and semaphores also work without timing support, as long as
+    // no process can wait: not on time, an event or a fork, nor in a method.
+    bool untimed_ipc() {
+        if (!has_ipc_ || has_named_events_) return false;
+        const auto builtin = [](const Cls* c) { return c && (c->is_mailbox || c->is_semaphore || c->is_process); };
+        const auto waits = [&](Node* body, Cls* owner) {
+            if (stmt_has_any_timing_or_fork(body)) return true;
+            bool blocks = false;
+            walk_coro_ast(body, [&](Node* s) {
+                if (Fn* f = blocks ? nullptr : resolve_coro_call(s, owner); f && f->is_task && builtin(f->owner_cls)) blocks = true;
+            });
+            return blocks;
+        };
+        for (const auto& item : items_)
+            if (waits(item->body, nullptr)) return false;
+        for (const auto& fn : fns_)
+            if (waits(ref1(fn->node, "Stmt"), nullptr)) return false;
+        for (const auto& cls : classes_) {
+            if (cls->is_process) return false;
+            if (builtin(cls.get())) continue;
+            for (Fn* m : cls->methods)
+                if (waits(ref1(m->node, "Stmt"), cls.get())) return false;
+        }
+        return true;
+    }
+
     void detect_coro_mode() {
         use_coro_ = false;
         coro_fns_.clear();
@@ -22233,10 +22459,10 @@ protected:
             }
         }
 
+        const bool timing = opts_.require_executable_timing && opts_.allow_delays;
         if (!opts_.enable_coroutines || opts_.four_state || opts_.threads != 1 || !compat() ||
-            !opts_.require_executable_timing || !opts_.allow_delays ||
-            !opts_.uniform_timescale || mixed_clock_scope_ ||
-            !net_controls_.empty()) {
+            !(timing || untimed_ipc()) || !opts_.uniform_timescale ||
+            (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty()))) {
             return;
         }
 
@@ -22447,7 +22673,7 @@ protected:
         }
 
         // Check activation triggers: activate coroutine backend when non-trivial fork/disable/timed/event/IPC constructs exist.
-        bool trigger = has_named_events_ || has_ipc_;
+        bool trigger = general_timing_ || has_named_events_ || has_ipc_;
         for (const auto& cs : clocking_input_samples_) {
             if (cs.is_positive_skew) { trigger = true; break; }
         }
@@ -23926,8 +24152,7 @@ protected:
                          std::to_string(ticks) + "ULL, _proc);\n";
                 } else if (Node* de = ref1(s, "Delay")) {
                     if (is_real_expr(de)) {
-                        std::string tick_expr = "static_cast<uint64_t>(std::max<int64_t>(0, static_cast<int64_t>(std::llround((" +
-                                                gen_real(de) + ") * " + std::to_string(ticks_per_unit()) + ".0))))";
+                        const std::string tick_expr = real_ticks(gen_real(de));
                         o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + tick_expr + ", _proc);\n";
                     } else {
                         SW dsw = self(de);
@@ -23936,7 +24161,7 @@ protected:
                             ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
                             : ("static_cast<uint64_t>(" + dv + ")");
                         o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), (" + tick_expr + ") * " +
-                             std::to_string(ticks_per_unit()) + "ULL, _proc);\n";
+                             std::to_string(scope_ticks_per_unit()) + "ULL, _proc);\n";
                     }
                 } else {
                     unsupported(s, "procedural delay in coroutine");
@@ -24700,8 +24925,7 @@ protected:
                     if (Node* de = ref1(dc, "Delay")) {
                         const uint64_t sc = scope_ticks_per_unit();
                         if (is_real_expr(de)) {
-                            dly_expr = "static_cast<uint64_t>(std::max<int64_t>(0, static_cast<int64_t>(std::llround((" +
-                                       gen_real(de) + ") * " + std::to_string(sc) + ".0))))";
+                            dly_expr = real_ticks(gen_real(de));
                         } else {
                             SW dsw = self(de);
                             std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
@@ -24852,7 +25076,6 @@ protected:
                             }
                             const std::string kt = tmp(), vt = tmp();
                             o += I + "{\n";
-                            o += I + "  const auto " + kt + " = " + ix + ";\n";
                             o += I + "  const auto " + vt + " = " + val_expr + ";\n";
                             std::string dly_t;
                             if (!dly_expr.empty()) {
@@ -24871,6 +25094,8 @@ protected:
                                 o += I + "}\n";
                                 return;
                             }
+                            // The target is chosen when the process resumes (IEEE 1800-2023 4.9.3).
+                            o += I + "  const auto " + kt + " = " + ix + ";\n";
                             if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
                             if (b.arr->akind == 3 && !b.arr->record_owner.empty())
                                 o += I + "  { const auto _value = " + vt + "; const auto _key = " + kt + "; " +
@@ -24946,6 +25171,12 @@ protected:
                         o += I + "  vsim_rt::VEvent " + cev_t + " = " + gen_event_expr(ec_cond) + ";\n";
                         cur_scope_ = save_sc;
                     }
+                    if (!emit_intra_wait(o, in + 1, dly_t, cev_t)) {
+                        o += I + "}\n";
+                        return;
+                    }
+                    // The target is chosen when the process resumes, unlike a nonblocking
+                    // assignment's (IEEE 1800-2023 4.9.3).
                     if (cap_idx) {
                         const std::string it = tmp();
                         o += I + "  const int64_t " + it + " = static_cast<int64_t>(" + idx_init + ");\n";
@@ -24955,10 +25186,6 @@ protected:
                         const std::string lt = tmp();
                         o += I + "  const int64_t " + lt + " = static_cast<int64_t>(" + lo_init + ");\n";
                         lv.lo = lt;
-                    }
-                    if (!emit_intra_wait(o, in + 1, dly_t, cev_t)) {
-                        o += I + "}\n";
-                        return;
                     }
                     if (is_str_tgt) o += I + "  " + rd_raw(lv.sig) + " = " + vt + ";\n";
                     else emit_store(lv, vt, false, false, o, in + 1);
@@ -25485,33 +25712,36 @@ protected:
             o += "    any |= _ctrig_" + std::to_string(tr.id) + ".resume_ready();\n";
         o += "    any |= _coro_sched.resume_dyn_triggers();\n";
         o += "    return any;\n  }\n";
+        // A finish starts no more waiting processes: those already resumed end
+        // the step and the rest are released with the model.
+        const std::string wake = drains_finish() ? "!_finishing && " : "";
         o += "  void _coro_settle() {\n";
         if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
         o += "      bool _zero_or_wait = false;\n";
         o += "      for (unsigned _act = 0; _act < 1000000u && !_finished; ++_act) {\n";
         o += "        bool _s = false;\n";
-        o += "        if (_coro_sched.resume_deferred()) _s = true;\n";
+        o += "        if (" + wake + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
-        o += "        if (_coro_resume_triggers()) _s = true;\n";
+        o += "        if (" + wake + "_coro_resume_triggers()) _s = true;\n";
         if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
         o += "        if (!_finished) { eval_p0(); eval_comb0(); }\n";
         if (!sva_tick_ev_.empty()) o += "        if (!_finished) _sva_tick_ev();\n";
-        o += "        if (_coro_sched.resume_deferred()) _s = true;\n";
+        o += "        if (" + wake + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
-        o += "        if (_coro_resume_triggers()) _s = true;\n";
+        o += "        if (" + wake + "_coro_resume_triggers()) _s = true;\n";
         o += "        if (!_s) break;\n";
         o += "      }\n";
         o += "      if (_finished) break;\n";
         if (coro_has_wait_) {
-            o += "      if (!_coro_wait_sched.waiting.empty()) {\n";
+            o += "      if (" + wake + "!_coro_wait_sched.waiting.empty()) {\n";
             o += "        _coro_wait_advanced = false;\n";
             o += "        _coro_wait_sched.resume_all();\n";
             o += "        if (_coro_wait_advanced) { _zero_or_wait = true; }\n";
             o += "      }\n";
             o += "      if (_zero_or_wait) continue;\n";
         }
-        o += "      if (_coro_sched.resume_zero()) { _zero_or_wait = true; }\n";
+        o += "      if (" + wake + "_coro_sched.resume_zero()) { _zero_or_wait = true; }\n";
         o += "      if (_zero_or_wait) continue;\n";
         if (coro_has_nba_) {
             o += "      bool _nba_step = false;\n";
@@ -26847,6 +27077,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (has_seq_udp_) o += "  uint8_t old_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
             }
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
+            // A change control wakes on the first evaluation. Its initial value
+            // counts as a change, as in Verilator.
+            if (!parts_[k].chg_code.empty()) o += "  bool _first_change" + std::to_string(k) + " = true;\n";
             o += "  bool _chg" + std::to_string(k) + " = false;\n";
             o += "  bool _dirty" + std::to_string(k) + " = true;\n";
             for (Sig* s : parts_[k].pins) o += "  " + stype(s->w) + " _pin" + std::to_string(k) + "_" + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
@@ -26857,6 +27090,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             o += "    return c;\n  }\n";
         }
+        if (drains_finish()) o += "  bool _finishing = false;\n";
         o += "  bool _finished = false;\n  bool _aborted = false;\n  bool _init_done = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n";
         // Only concurrent partitions need synchronization. The scheduler reads
         // failure state after the completion barrier, never mid-dispatch.
@@ -26866,6 +27100,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "    if (failed) { _aborted = true;";
         if (compat()) o += " _ctx->recordError();";
         o += " }\n    if (halt) {";
+        if (drains_finish()) o += "\n      if (!failed) { _finishing = true; _ctx->gotFinish(true); throw ModelExit{}; }\n";
         if (startup_edges_) {
             // A blocking clock assignment followed by finish can unwind
             // before the next edge dispatch. Preserve that evidence.
@@ -27080,7 +27315,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") : _vlSymsp_obj(*this) {\n" + bind_owner + "    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") : _vlSymsp_obj(*this) {\n" + bind_owner + "    vsim_rt::sv_unnamed_model() = " + std::string(is_multitop_ ? "false" : "nm && !*nm") + ";\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
             o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n" + bind_owner;
@@ -27141,7 +27376,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
                 o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
         }
+        // A finish during startup leaves no later evaluation to drain the step.
+        if (drains_finish()) o += "    if (_finishing) eval_p0();\n";
         o += "    }\n    } catch (const ModelExit&) {}\n";
+        if (drains_finish()) o += "    if (_finishing) _finished = true;\n";
         if (uses_post_) o += "    if (_finished && !_aborted) vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
         if (use_coro_) o += "    if (_finished) _coro_clear();\n";
         if (mt) o += "    if (!_finished) start_workers();\n";
@@ -27239,6 +27477,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         if (!t.empty()) t += " || ";
                         t += "!(cc" + std::to_string(cid) + " == prev_c" + K + "_" + std::to_string(cid) + ")";
                     }
+                    if (!it.chg_use.empty()) t = "_first_change" + K + " || " + t;
                     if (it.delayed_edge >= 0) {
                         const auto due = "_edge_due" + std::to_string(it.delayed_edge);
                         t = "(" + due + " == ~0ULL ? (" + t + ") : " + due + " == _ctx->time())";
@@ -27271,6 +27510,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     o += "        prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
                 }
                 for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
+                if (!P.chg_code.empty()) o += "        _first_change" + K + " = false;\n";
                 // Snapshot once per NBA wave for coincident edges and timed continuations.
                 // The slot advances before dispatch so delta cycles cannot replay it.
                 const bool calendar = has_delay_ && !oscillators_.empty();
@@ -27297,7 +27537,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (auto& [lj, sq] : run) {
                     o += "        if (t" + std::to_string(lj) + ") { ";
                     if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) o += "_startup_peer_pending = --ready != 0; ";
-                    o += "seq" + std::to_string(sq) + "(); }\n";
+                    o += run_process("seq" + std::to_string(sq) + "();") + " }\n";
                 }
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 o += "        eval_comb" + K + "();\n      }\n";
@@ -27316,7 +27556,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             (sva_observe_.empty() ? std::string() : " _sva_observe();") +
             " if (!_finished && _sva_pending) _sva_react();");
         const std::string finish_sva = (!sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
-            ? ("    if (_finished && !_aborted) { try { " +
+            ? ("    if (_finished && !_aborted" + std::string(drains_finish() ? " && !_drained" : "") + ") { try { " +
                std::string(sva_tick_ev_.empty() ? "" : "_sva_tick_ev(); ") +
                std::string(sva_observe_.empty() ? "" : "_sva_observe(); ") +
                std::string(sva_actions_.empty() ? "" : "if (_sva_pending) _sva_react(); ") +
@@ -27327,21 +27567,26 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
-            o += "  void eval() {\n    if (_finished) return;\n    try {\n      " + vsync;
+            const std::string drained = drains_finish() ? "\n      _drained = true;" : "";
+            const std::string finishing = drains_finish() ? "    if (_finishing) _finished = true;\n" : "";
+            o += "  void eval() {\n    if (_finished) return;\n" +
+                 std::string(drains_finish() ? "    [[maybe_unused]] bool _drained = false;\n" : "") + "    try {\n      " + vsync;
             if (use_coro_) {
+                const std::string wake = drains_finish() ? "!_finishing && " : "";
                 o += "const uint64_t _now = _coro_now();\n      _coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      "      if (!_finished) eval_p0();\n"
                      "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
-                     "        if (_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
-                     "        if (_coro_sched.has_active() || _coro_sched.has_zero() || !_coro_sched.nba_events.empty()) { _coro_settle(); continue; }\n"
+                     "        if (" + wake + "_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
+                     "        if (" + (wake.empty() ? "_coro_sched.has_active() || _coro_sched.has_zero()" : "(!_finishing && (_coro_sched.has_active() || _coro_sched.has_zero()))") +
+                     " || !_coro_sched.nba_events.empty()) { _coro_settle(); continue; }\n"
                      "        break;\n"
-                     "      } }" + react + "\n    } catch (const ModelExit&) {}\n";
+                     "      } }" + react + drained + "\n    } catch (const ModelExit&) {}\n" + finishing;
                 o += finish_sva;
                 o += "    if (_finished) _coro_clear();\n";
             } else {
                 if (has_delay_ && (oscillators_.empty() || (parts_[0].edge_code.empty() && parts_[0].chg_code.empty()))) o += "resume_initial(); ";
-                o += "if (!_finished) eval_p0();" + react + "\n    } catch (const ModelExit&) {}\n";
+                o += "if (!_finished) eval_p0();" + react + drained + "\n    } catch (const ModelExit&) {}\n" + finishing;
                 o += finish_sva;
             }
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
@@ -28387,7 +28632,7 @@ EmitResult Gen::run() {
 
     detect_coro_mode();
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
-        unsupported(top_node_, "named events and IPC primitives require two-state coroutine execution");
+        calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");
     }
     std::stable_partition(items_.begin(), items_.end(), [](const std::unique_ptr<Item>& it) {
         return it->is_event_init;
@@ -28422,7 +28667,7 @@ EmitResult Gen::run() {
         for (const auto& part : parts_)
             for (Sig* sig : part.nba_sigs)
                 if (sig->w > 64 || sig->vkind != 0)
-                    unsupported(top_node_, "timed NBA to wide or nonintegral variable");
+                    calendar_limit(top_node_, "timed NBA to wide or nonintegral variable");
     // Final pass: emit code with the final names and partition-local edge tables.
     reset_coro_emit();
     for (auto& f : fns_) f->generated = false;
@@ -28453,8 +28698,18 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
         Gen4 g4(db, opts);
         return g4.run4();
     }
-    Gen g(db, opts);
-    return g.run();
+    // Schedule delays at compile time where possible. A design outside that
+    // subset runs its processes as coroutines instead. Report the original
+    // limits when the coroutine scheduler cannot run the design either.
+    EmitResult result;
+    {
+        Gen g(db, opts);
+        result = g.run();
+        if (!g.calendar_limited(result) || !opts.enable_coroutines) return result;
+    }
+    Gen general(db, opts, true);
+    EmitResult retried = general.run();
+    return retried.ok() ? std::move(retried) : std::move(result);
 }
 
 } // namespace velosim::compiler
