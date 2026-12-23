@@ -1980,16 +1980,6 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
 inline uint64_t sv_sformatf_u64(std::initializer_list<FmtArg> list, uint64_t now = 0) {
     return sv_str_to_u64(sv_format_str(list, now));
 }
-inline uint64_t sv_wired_resolve_u64(bool is_and, std::initializer_list<uint64_t> drivers, uint32_t width) {
-    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
-    uint64_t acc = is_and ? mask : 0ULL;
-    bool any = false;
-    for (uint64_t d : drivers) {
-        any = true;
-        acc = is_and ? (acc & d) : (acc | d);
-    }
-    return (any ? acc : 0ULL) & mask;
-}
 inline uint64_t sv_tri_pull_u64(uint32_t width, bool pull_high) {
     const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
     return pull_high ? mask : 0ULL;

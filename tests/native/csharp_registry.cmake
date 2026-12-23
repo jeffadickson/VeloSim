@@ -62,6 +62,7 @@ set(registered_probes
   baddomain castdomains overlay badoverlay shrink rowslice portslice
   paircall handlemap widemapops recordmap enummap wildkeys nestedif
   labels hierarray ifshape generic projection poscopy fixedinit
+  tristate
   mapalias typedmap aliasstate crosslink badgrowth grid badgrid
   packedset badpackedset rowdomain badrowdomain guardtree badguardtree elementorder
   badelementorder tuples shapes words wordbudget wordcast retained
