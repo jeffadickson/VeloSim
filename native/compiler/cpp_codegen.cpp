@@ -12144,7 +12144,7 @@ protected:
                     if (fnm == "$sformatf" || fnm == "$psprintf") {
                         return "0ULL";
                     }
-                    { std::string io = gen_io_func(fnm, args); if (!io.empty()) return io; }
+                    { std::string io = gen_io_func(fnm, args, n); if (!io.empty()) return io; }
                     if ((fnm == "$left" || fnm == "$right" || fnm == "$low" || fnm == "$high" || fnm == "$size" || fnm == "$dimensions" || fnm == "$unpacked_dimensions") && !args.empty()) {
                         Ref r = args[0]->object_type() == OT::RefObj ? resolve_ref(args[0]) : Ref{};
                         if (r.arr) {
@@ -17595,10 +17595,14 @@ protected:
                             if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) code += a->get_field_string("VpiValue").substr(7);
                             else { SW sw = self(a); code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")"; }
                         }
+                        if (is_verilator_internal_c(code)) {
+                            unsupported(s, "Verilator-internal $c code is not supported");
+                            return;
+                        }
                         o += I + code + ";\n";
                         return;
                     }
-                    std::string io = gen_io_func(nm, args);
+                    std::string io = gen_io_func(nm, args, s);
                     if (!io.empty()) { o += I + "(void)" + io + ";\n"; return; }
                 }
                 if (nm == "vfe.event.trigger" || nm == "vfe.event.nbtrigger") {
@@ -18209,8 +18213,34 @@ protected:
         return true;
     }
 
+    static bool is_verilator_internal_c(const std::string& code) {
+        if (code.find("this->") != std::string::npos ||
+            code.find("VL_") != std::string::npos ||
+            code.find("vlSymsp") != std::string::npos ||
+            code.find("vlSelf") != std::string::npos) {
+            return true;
+        }
+        auto is_ident = [](unsigned char ch) {
+            return std::isalnum(ch) || ch == '_';
+        };
+        static constexpr std::string_view kVerilatedTypes[] = {
+            "WDataInP", "WData", "EData", "QData", "IData", "SData", "CData"
+        };
+        for (std::string_view tok : kVerilatedTypes) {
+            size_t pos = 0;
+            while ((pos = code.find(tok, pos)) != std::string::npos) {
+                const bool left_ok = (pos == 0) || !is_ident(static_cast<unsigned char>(code[pos - 1]));
+                const size_t end = pos + tok.size();
+                const bool right_ok = (end == code.size()) || !is_ident(static_cast<unsigned char>(code[end]));
+                if (left_ok && right_ok) return true;
+                pos = end;
+            }
+        }
+        return false;
+    }
+
     // Returns the C++ expression for an I/O-style system function/task, or "" when `fnm` is not one of them.
-    std::string gen_io_func(const std::string& fnm, std::span<Node* const> args) {
+    std::string gen_io_func(const std::string& fnm, std::span<Node* const> args, Node* call_node = nullptr) {
         auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
         const std::string cp = ctx_ptr();
         auto blk = [&](const std::string& body) { return "[&]() -> uint64_t { " + body + " return 0ULL; }()"; };
@@ -18235,6 +18265,10 @@ protected:
             for (Node* a : args) {
                 if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) code += a->get_field_string("VpiValue").substr(7);
                 else { SW sw = self(a); code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")"; }
+            }
+            if (is_verilator_internal_c(code)) {
+                unsupported(call_node, "Verilator-internal $c code is not supported");
+                return "0ULL";
             }
             return "static_cast<uint64_t>(" + code + ")";
         }

@@ -11001,6 +11001,40 @@ static void wave283_regressions() {
     }
 }
 
+static void wave284_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W284-1: Verilator-internal $c / $c32 references are honestly rejected (t_func_public).
+    {
+        auto r1 = emit_text(
+            "module t;\n"
+            "  initial $c(\"this->publicNoArgs();\");\n"
+            "endmodule\n", "t", o);
+        CHECK(!r1.ok() && !r1.errors.empty() && contains(r1.errors.front(), "Verilator-internal $c"),
+              "W284-1a: $c(\"this->publicNoArgs();\") is rejected as Verilator-internal $c");
+        auto r2 = emit_text(
+            "module t;\n"
+            "  int x;\n"
+            "  initial x = $c32(\"this->publicInstNum()\");\n"
+            "endmodule\n", "t", o);
+        CHECK(!r2.ok() && !r2.errors.empty() && contains(r2.errors.front(), "Verilator-internal $c"),
+              "W284-1b: $c32(\"this->publicInstNum()\") is rejected as Verilator-internal $c");
+    }
+    // W284-2: portable $c32 expression continues to compile cleanly.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  int x;\n"
+            "  initial begin\n"
+            "    x = $c32(\"40 + 2\");\n"
+            "    if (x != 42) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W284-2: portable $c32(\"40 + 2\") emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11070,6 +11104,7 @@ int main() {
     wave281_regressions();
     wave282_regressions();
     wave283_regressions();
+    wave284_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
