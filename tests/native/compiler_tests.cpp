@@ -11345,6 +11345,89 @@ static void wave288_regressions() {
     }
 }
 
+static void wave289_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W289-1: t_array_packed_sysfunct runtime dim queries on 3D packed arrays.
+    {
+        auto r = emit_text(
+            "module t (input clk, input integer dim, output integer q_l, output integer q_e, output integer q_h);\n"
+            "  localparam WA = 4, WB = 6, WC = 8;\n"
+            "  logic [WA+1:2][WB+1:2][WC+1:2] array_dsc;\n"
+            "  always @(posedge clk) begin\n"
+            "    q_l <= $left(array_dsc, dim);\n"
+            "    q_e <= $left(array_dsc[2], dim);\n"
+            "    q_h <= $size(array_dsc[WA/2+1:2], dim);\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W289-1: t_array_packed_sysfunct runtime dim queries emit cleanly");
+    }
+    // W289-2: t_select_mul_extend narrow unsigned wrap and narrow signed negative index.
+    {
+        auto r = emit_text(
+            "module t (input clk, input [31:0] in, input logic cond, input [2:0] cnt, input logic signed [3:0] sidx, output [30:0] o1, output [30:0] o2);\n"
+            "  logic [7:0][30:0] q;\n"
+            "  always_comb begin\n"
+            "    for (int i = 0; i < 8; i++) q[i] = (i == 0) ? 31'(in) : '0;\n"
+            "  end\n"
+            "  assign o1 = q[cond ? (3'd2 - cnt) : 3'd0];\n"
+            "  assign o2 = q[sidx];\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "extract_u64("),
+              "W289-2: multi-dim packed select handles narrow unsigned wrap and signed negative index");
+    }
+    // W289-3: t_type_param packed struct and package typedef array overrides + generate loop.
+    {
+        auto r = emit_text(
+            "package some_package; typedef logic [15:0] two_bytes_t; endpackage\n"
+            "module foo #(parameter type bar = logic) (output int bar_size);\n"
+            "  localparam baz = $bits(bar);\n"
+            "  assign bar_size = baz;\n"
+            "endmodule\n"
+            "module t;\n"
+            "  typedef struct packed { logic a; logic b; } some_struct_t;\n"
+            "  int s4, s5, s6;\n"
+            "  foo #(.bar(some_struct_t[7:0])) fi4 (.bar_size(s4));\n"
+            "  foo #(.bar(some_struct_t[2:0][5:0])) fi5 (.bar_size(s5));\n"
+            "  foo #(.bar(some_package::two_bytes_t[4-1:0])) fi6 (.bar_size(s6));\n"
+            "  genvar m;\n"
+            "  generate for (m = 1; m <= 4; m += 1) begin : gen_m\n"
+            "    foo #(.bar(logic [m-1:0])) fi (.bar_size());\n"
+            "  end endgenerate\n"
+            "  initial begin\n"
+            "    if (s4 != 16 || s5 != 36 || s6 != 64) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W289-3: t_type_param packed struct/package/gen-loop type overrides emit cleanly");
+    }
+    // W289-4: t_select_plus [83:4] indexed +/-: reads/writes and 32-bit 3*(b[2:0]+0) index expansion.
+    {
+        auto r = emit_text(
+            "module t (input clk, input [79:0] from, input [6:0] bitn, input [3:0] cyc, output [3:0] np, output [3:0] nm, output [79:0] to);\n"
+            "  reg [83:4] r_from, r_to;\n"
+            "  reg [23:0] a; reg [3:0] b;\n"
+            "  always @* begin\n"
+            "    r_from = from;\n"
+            "    np = r_from[bitn+:4];\n"
+            "    nm = r_from[bitn-:4];\n"
+            "    r_to = r_from;\n"
+            "    r_to[bitn+:4] = cyc;\n"
+            "    r_to[bitn-:4] = cyc;\n"
+            "    to = r_to;\n"
+            "  end\n"
+            "  initial begin\n"
+            "    a = 24'd0; b = 4'b0111;\n"
+            "    a[3*(b[2:0]+0)+:3] = 3'd7;\n"
+            "    if (a != 24'b11100000_00000000_00000000) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "set_u64("),
+              "W289-4: t_select_plus [83:4] indexed part-select and 32-bit index expansion emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11419,6 +11502,7 @@ int main() {
     wave286_regressions();
     wave287_regressions();
     wave288_regressions();
+    wave289_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

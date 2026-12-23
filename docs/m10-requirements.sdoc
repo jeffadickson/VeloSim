@@ -4512,3 +4512,11 @@ TITLE: Wave 288 unpacked slice VpiMultiConcatOp replication and cross-hierarchy 
 STATEMENT: >>>
 Pair C# frontend ``8b4e8c80170f1b208cf98dadd046681530f6a058`` (``VFE-M10-INTERVAL-283``, ``ArrayNet`` guard and ``MultipleConcatenationExpressionSyntax`` via ``QueueValues``) with ``VeloSim`` Wave 288 changes in ``native/compiler/cpp_codegen.cpp`` and ``tests/native/compiler_tests.cpp``: handle ``VpiMultiConcatOp`` in unpacked-slice ``fill_sv`` by looping over single-level ``mops[1]`` items via ``emit_unpacked_1d_item_append`` so inner packed concats (``{16'hffff, 16'h0000}``) are not flattened (``t_concat_unpack``). Audited ``emit_sequence_pattern`` (single-level), ``Sub-pass B/C`` (``HierPath`` tristates for ``t_interface_tristate_plain_xhier``), and ``add_bindings``/``alias_sig`` (``VpiTri1`` propagation for ``t_tri_pull01``). Added ``wave288_regressions()`` (``W288-1..4``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-448
+STATUS: Draft
+TITLE: Wave 289 packed array queries, signed multi-dim select arithmetic, type-param overrides, and honest t_select_plus note (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``3075f735a620998358e6cece07a0f153e3deada3`` (``VFE-M10-INTERVAL-284``, signed 32-bit offset/stride constants on multi-dim packed ``IndexedPartSelect``) with ``VeloSim`` Wave 289 regressions in ``tests/native/compiler_tests.cpp`` (``wave289_regressions()``, ``W289-1..4`` covering ``t_array_packed_sysfunct``, ``t_select_mul_extend``, ``t_type_param``, and ``t_select_plus``). **Honest IEEE divergence**: on ``t_select_plus.v:65`` (``to[4-:4] = 4'b0011`` on ``reg [83:4]``), IEEE 1800-2023 §11.5.1 writes the in-bounds bit ``to[4] = 0`` yielding ``to^from == 80'h0f``, whereas Verilator drops the partial-negative-index write yielding ``80'h0e``. Preserve IEEE partial-out-of-bounds write behavior. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<
