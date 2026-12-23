@@ -3232,3 +3232,13 @@ Wave 298 is locally committed on `codex/m10-completion` (push deferred until end
 ## Wave 299 Local Commit (VSIM-M10-QUAL-458 / VFE-M10-INTERVAL-294) — Next Steps
 
 Wave 299 is locally committed on `codex/m10-completion` (push deferred until end of Wave 300; `velosim-frontend`: `375801806857b4adba9947700ff53e1035253275`). Both repos compile-verified only (`py_compile` exit `0`; `dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings). Next: Wave 300 consolidation, push, and consolidated `#58` comment.
+
+## Wave 300 Complete (VSIM-M10-QUAL-459 / VFE-M10-INTERVAL-295) — Next Steps
+
+Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are complete and pushed on `codex/m10-completion` (`velosim-frontend`: `71696aa3d9859c81eb049ee77243777712e318a8`; `VeloSim`: Wave 300 commit). All 23 waves were compile-verified only per user direction (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings; `velosim_backend.py`: `py_compile` exit `0`).
+
+**Next when runtime verification is requested:**
+1. Run C# test suites (`Vfe.Tests`, `Vfe.FuzzTests` with `VFE_FUZZ_ITER=256`).
+2. Run native `velosim_compiler_tests` and `compiler_csharp_packed` probes.
+3. Run Python adapter/host contracts (`velosim_contracts.py`, `host_contracts.py`).
+4. Run the full 2,238-driver Verilator v5.050 Inventory Y campaign using the freshly built `vfe-cs.dll`, `velosim_csharp_uhdm`, `velosim_verilated.hpp`, `velosim_lv.hpp`, and `velosim_backend.py`, then reconcile any regressions against the honest out-of-scope and IEEE-divergence ledger in `docs/m10-known-limitations.md`.

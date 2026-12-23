@@ -4600,3 +4600,11 @@ TITLE: Wave 299 backend CLI forwarding, safe warning/pass flags, .vg support, an
 STATEMENT: >>>
 Pair C# frontend ``375801806857b4adba9947700ff53e1035253275`` (``VFE-M10-INTERVAL-294``, ``LexerFacts.ParseLanguageSpec``, ``InitialKeywordVersion``, ``--language``/``-language``, ``--Wall``/``-Wpedantic``/``--Wno-*``/``-Wwarn-*``/``--D``) with ``VeloSim`` Wave 299 updates to ``tools/M10Qualification/velosim_backend.py`` (``.vg`` source extension, expanded ``is_safe_wno``/``safe_pass_flags``/``safe_limit_flags``, ``--autoflush`` forwarding to ``generate``, ``-notrace``/``--no-trace``, ``-G``/``--param``, ``--language``/``-language``, and ``--D``/``--D<def>`` while keeping semantic/out-of-scope flags honestly rejected) and ``wave299_regressions()`` (``W299-1..2``). Verification is compile-only per user direction (``python3 -m py_compile`` exit ``0``; ``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-459
+STATUS: Draft
+TITLE: Wave 300 Milestone 10 consolidation across Waves 278-300 (QUAL-437..459, compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``71696aa3d9859c81eb049ee77243777712e318a8`` (``VFE-M10-INTERVAL-295``) with ``VeloSim`` Wave 300 consolidation in ``tests/native/compiler_tests.cpp`` (``wave300_regressions()``, ``W300-1..2`` verifying strict 2-state vs 4-state separation alongside Wave 295-299 surfaces) and documentation updates in ``docs/m10-known-limitations.md``, ``docs/m10-development-status.md``, ``docs/m10-compatibility.md``, and ``docs/m10-next-session.md``. All 23 waves (Waves 278-300, ``INTERVAL-273..295`` / ``QUAL-437..459``) are compile-verified only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``; ``py_compile`` exit ``0``). Runtime test suites and Inventory Y remain deferred until explicitly requested.
+<<<

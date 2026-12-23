@@ -1511,3 +1511,23 @@ Across Inventory V (`1,068` failures remaining): `640` `unsupported-failure` (CL
 
 Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_clocking_iff_class`, `t_timing_at_class`), deep ternary bracket exhaustion (`t_math_cond_huge`), event `iff` (`t_iff`, `t_assert_iff_clk`), `unique`/`unique0`/`priority` `if` checks (`t_uniqueif`, `t_uniqueif_else`), IEEE 1800 direct streaming (`t_stream`, `t_stream2`, `t_stream3`), wildcard/impure `inside` (`t_inside_wild`, `t_inside_impure_unsized`), and 4-state `**`/wildcard/`inside`/inline-assign parity. Unpacked `bit_q_t` queue streaming (`t_stream_bitqueue` -> `VFE_STREAM_SLICE`), negative `fails=test.vlt_all` driver behavior (`t_uniqueif_fail1..4`), full 316-probe `compiler_csharp_packed`, `velosim_reach.py`, and all remaining Inventory V failure clusters carry into Wave 228+ (tests deferred per user instruction).
 
+
+## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
+
+### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
+- Reporting/stats/coverage/debug: `--stats`, `--coverage*`, `--debug*`, `--dump*`, `--no-json-edit-nums`, `--output-split*`.
+- Alternate backends/hosts: `--hierarchical`, `--compiler msvc`, `--sc` / `-sc`, `--trace-fst`, `--structs-packed`, `--pins-inout-enables`, `--public` / `-public`, `--protect-lib`, `.vlt` lint/waiver config files, custom C++/PLI/SystemC hosts, and `compile-golden` expectations.
+- Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
+- Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro.
+
+### IEEE 1800 vs. Verilator divergences preserved intentionally
+- `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
+- `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
+- `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
+- `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`: Verilator fires non-IEEE time-0 scheduling events absent under §9.4.2.
+- `t_process`: `'{m_process:process}` vs `'{}` representation difference.
+- `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
+- `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
+
+### Deferred verification
+All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.

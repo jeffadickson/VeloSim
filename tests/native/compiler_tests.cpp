@@ -12131,6 +12131,69 @@ static void wave299_regressions() {
     }
 }
 
+static void wave300_regressions() {
+    // W300-1: Strict 2-state consolidation smoke check across Waves 295-299 surfaces.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.autoflush = true;
+        o.four_state = false;
+        auto r = emit_text(
+            "typedef int u_int_t;\n"
+            "class u_cls;\n"
+            "  static int k = 5;\n"
+            "endclass\n"
+            "package p;\n"
+            "  int pk = u_cls::k;\n"
+            "  int pw = $bits(u_int_t);\n"
+            "endpackage\n"
+            "interface bus_if #(parameter int W = 8);\n"
+            "  logic d;\n"
+            "  localparam int W2 = W * 2;\n"
+            "  modport mp(output d);\n"
+            "endinterface\n"
+            "module leaf(input logic clk, bus_if.mp b[1:0], output wire tie = 1'b1);\n"
+            "  localparam int BW = b[0].W2;\n"
+            "  int q[$:5];\n"
+            "  int d1[] = '{1, 2}, d2[] = '{3, 4}, dout[];\n"
+            "  logic [7:0] a[0:3], c[0:3];\n"
+            "  string su;\n"
+            "  always_ff @(posedge clk) begin\n"
+            "    a[1:3] <= c[0:2];\n"
+            "    dout = clk ? d1 : d2;\n"
+            "  end\n"
+            "  initial begin\n"
+            "    su = $sformatf(\"%u\", p::pk + p::pw + BW);\n"
+            "    q.push_back(1);\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n"
+            "module t(input logic clk);\n"
+            "  bus_if #(.W(4)) ba[1:0] ();\n"
+            "  wire tie;\n"
+            "  leaf u(.clk(clk), .b(ba), .tie(tie));\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;") &&
+              contains(r.header_source, "VsimBoundedQueue<") && contains(r.header_source, ", 6>") &&
+              !contains(r.header_source, "LogicBits"),
+              "W300-1: 2-state Wave 300 consolidation preserves strict 2-state emission");
+    }
+    // W300-2: Strict 4-state consolidation smoke check keeps LogicBits separate from 2-state mode.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.four_state = true;
+        o.autoflush = true;
+        auto r = emit_text(
+            "module t(input logic [7:0] a, input logic [7:0] b, output logic [7:0] y);\n"
+            "  assign y = a + b;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;") &&
+              contains(r.header_source, "LogicBits"),
+              "W300-2: 4-state Wave 300 consolidation retains distinct LogicBits emission");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -12216,6 +12279,7 @@ int main() {
     wave297_regressions();
     wave298_regressions();
     wave299_regressions();
+    wave300_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
