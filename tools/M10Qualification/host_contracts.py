@@ -30,6 +30,7 @@ struct VerilatedContext {
 struct Vt {
     VerilatedContext* c;
     bool _aborted = false;
+    explicit Vt(VerilatedContext* context, const char* = "TOP") : c(context) {}
 #ifdef CLOCK
     bool clk = true;
 #else
