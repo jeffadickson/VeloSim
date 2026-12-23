@@ -4592,3 +4592,11 @@ TITLE: Wave 298 $unit-in-package, interface array port params, and mixed-record 
 STATEMENT: >>>
 Pair C# frontend ``30bb1d53322c248f81d2d3092e37a141b8d1a160`` (``VFE-M10-INTERVAL-293``, ``$unit``-in-package visibility/shadowing, interface array port parameter folding, and mixed-record queue UHDM locks) with ``VeloSim`` Wave 298 regressions in ``tests/native/compiler_tests.cpp`` (``wave298_regressions()``, ``W298-1..4`` covering ``t_package_using_dollar_unit``, ``t_interface_parameter_access``, ``bar.b.push_back(i)``, and ``q[0].v++`` for ``t_queue_struct``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-458
+STATUS: Draft
+TITLE: Wave 299 backend CLI forwarding, safe warning/pass flags, .vg support, and --autoflush (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``375801806857b4adba9947700ff53e1035253275`` (``VFE-M10-INTERVAL-294``, ``LexerFacts.ParseLanguageSpec``, ``InitialKeywordVersion``, ``--language``/``-language``, ``--Wall``/``-Wpedantic``/``--Wno-*``/``-Wwarn-*``/``--D``) with ``VeloSim`` Wave 299 updates to ``tools/M10Qualification/velosim_backend.py`` (``.vg`` source extension, expanded ``is_safe_wno``/``safe_pass_flags``/``safe_limit_flags``, ``--autoflush`` forwarding to ``generate``, ``-notrace``/``--no-trace``, ``-G``/``--param``, ``--language``/``-language``, and ``--D``/``--D<def>`` while keeping semantic/out-of-scope flags honestly rejected) and ``wave299_regressions()`` (``W299-1..2``). Verification is compile-only per user direction (``python3 -m py_compile`` exit ``0``; ``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

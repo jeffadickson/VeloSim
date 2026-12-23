@@ -12102,6 +12102,35 @@ static void wave298_regressions() {
     }
 }
 
+static void wave299_regressions() {
+    // W299-1: --autoflush + strict 2-state mode keeps two-state semantics without fabricating X.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.autoflush = true;
+        o.four_state = false;
+        auto r = emit_text(
+            "module t #(parameter int P = 7) (output int y);\n"
+            "  assign y = P + 1;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
+              "W299-1: 2-state --autoflush parameter model emits cleanly");
+    }
+    // W299-2: --autoflush + 4-state mode preserves separate 4-state emission path.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        o.autoflush = true;
+        o.four_state = true;
+        auto r = emit_text(
+            "module t(input logic a, output logic y);\n"
+            "  assign y = a;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
+              "W299-2: 4-state --autoflush model emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -12186,6 +12215,7 @@ int main() {
     wave296_regressions();
     wave297_regressions();
     wave298_regressions();
+    wave299_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

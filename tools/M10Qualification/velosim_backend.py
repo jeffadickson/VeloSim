@@ -143,6 +143,7 @@ def install(namespace):
             assert_case_opt = False
             no_stop_fail = False
             x_initial_edge = False
+            autoflush_opt = False
             has_work_opt = False
             dpi_sources = []
             dpi_exts = (".c", ".cpp", ".cc", ".cxx")
@@ -155,17 +156,33 @@ def install(namespace):
                 "+1800-2009ext+", "+1800-2012ext+", "+1800-2017ext+", "+1800-2023ext+",
                 "+systemverilogext+", "+verilog2001ext+", "+1364-2005ext+",
             )
+            valid_langs = {
+                "1364-1995", "1364-2001-noconfig", "1364-2001", "1364-2005",
+                "1800-2005", "1800-2009", "1800-2012", "1800-2017", "1800-2023", "VAMS-2.3",
+            }
             rejected_opts = []
             def is_safe_wno(flag):
-                return flag == "-Wall" or (
-                    flag.startswith("-Wno-") and len(flag) > 5
-                    and flag not in ("-Wno-fatal", "-Wno-CONSTRAINTIGN")
-                )
+                if flag in ("-Wall", "--Wall", "-Wpedantic", "--Wpedantic"):
+                    return True
+                if flag in ("-Wno-fatal", "--Wno-fatal", "-Wno-CONSTRAINTIGN", "--Wno-CONSTRAINTIGN"):
+                    return False
+                return ((flag.startswith("-Wno-") and len(flag) > 5) or
+                        (flag.startswith("--Wno-") and len(flag) > 6) or
+                        (flag.startswith("-Wwarn-") and len(flag) > 7) or
+                        (flag.startswith("--Wwarn-") and len(flag) > 8))
             safe_pass_flags = {
                 "-O0", "-O1", "-O2", "-O3", "-fno-dfg", "-fno-expand", "--fno-expand",
                 "-fno-case-table", "-fno-case-decoder", "-fgate", "--no-sched-zero-delay",
+                "-fno-split", "--fno-split", "-fno-localize", "--fno-localize",
+                "-fno-gate", "--fno-gate", "-fno-slice", "--fno-slice",
+                "-fno-life", "--fno-life", "-fno-reorder", "--fno-reorder",
+                "-fno-dead-assigns", "--fno-dead-assigns", "-fno-case", "-fno-case-tree",
+                "-fno-combine", "--ftaskify-all-forked", "--no-skip-identical", "--no-fourstate",
             }
-            safe_limit_flags = ("--unroll-stmts", "-unroll-count", "--unroll-count")
+            safe_limit_flags = (
+                "--unroll-stmts", "-unroll-count", "--unroll-count",
+                "--comp-limit-blocks", "--func-recursion-depth",
+            )
             simple_supported = {
                 "--binary", "--cc", "--timing", "--no-timing", "--assert",
                 "-fno-inline", "--fno-inline", "-fno-inline-funcs", "--fno-inline-funcs",
@@ -198,6 +215,10 @@ def install(namespace):
                     else:
                         rejected_opts.append(opt)
                         model_main_ok = False
+                elif csharp and opt == "--autoflush":
+                    autoflush_opt = True
+                elif csharp and opt in ("-notrace", "--no-trace"):
+                    has_trace = False
                 elif csharp and (is_safe_wno(opt) or opt in safe_pass_flags):
                     continue
                 elif csharp and base_opt in safe_limit_flags:
@@ -254,6 +275,27 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         x_initial_mode = val
+                elif csharp and base_opt in ("--language", "-language"):
+                    val = eq_val if eq else (options[oi] if oi < len(options) else "")
+                    if not eq and oi < len(options):
+                        oi += 1
+                    if val not in valid_langs:
+                        rejected_opts.append(opt)
+                    else:
+                        extra_frontend_flags.extend(["--language", val])
+                elif csharp and (base_opt in ("-G", "--param") or (opt.startswith("-G") and len(opt) > 2)):
+                    if opt.startswith("-G") and len(opt) > 2 and base_opt != "-G":
+                        val = opt[2:]
+                    elif eq:
+                        val = eq_val
+                    else:
+                        val = options[oi] if oi < len(options) else ""
+                        if oi < len(options):
+                            oi += 1
+                    if "=" not in val or val.startswith("="):
+                        rejected_opts.append(opt)
+                    else:
+                        extra_frontend_flags.extend(["-G", val])
                 elif csharp and base_opt in ("--work", "-work", "-libmap", "--libmap"):
                     val = eq_val if eq else (options[oi] if oi < len(options) else "")
                     if not eq and oi < len(options):
@@ -272,16 +314,18 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         extra_frontend_flags.extend(["--replication-limit", val])
-                elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh")):
+                elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
                     extra_frontend_flags.append(opt)
                 elif csharp and not opt.startswith(("-", "+")) and opt.endswith(dpi_exts):
                     dpi_sources.append(opt)
-                elif csharp and opt in ("-D", "-U", "-I", "-y", "-v"):
+                elif csharp and opt in ("-D", "--D", "-U", "-I", "-y", "-v"):
                     if oi >= len(options) or options[oi].startswith(("-", "+")):
                         rejected_opts.append(opt)
                     else:
-                        extra_frontend_flags.extend([opt, options[oi]])
+                        extra_frontend_flags.extend(["-D" if opt == "--D" else opt, options[oi]])
                         oi += 1
+                elif csharp and opt.startswith("--D") and len(opt) > 3:
+                    extra_frontend_flags.extend(["-D", opt[3:]])
                 elif csharp and (opt.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", "-v", *lang_ext_prefixes))):
                     extra_frontend_flags.append(opt)
                 else:
@@ -373,11 +417,32 @@ def install(namespace):
                 elif csharp and arg == "--x-initial-edge":
                     x_initial_edge = True
                     continue
+                elif csharp and arg == "--autoflush":
+                    autoflush_opt = True
+                    continue
+                elif csharp and arg in ("-notrace", "--no-trace"):
+                    has_trace = False
+                    continue
                 elif csharp and (is_safe_wno(arg) or arg in safe_pass_flags):
                     continue
                 elif csharp and base_arg in safe_limit_flags:
                     val = eq_val if eq else next(remaining, "")
                     if not re.fullmatch(r"[0-9]{1,10}", val) or int(val) > 2147483647:
+                        self.unsupported("compile argument " + arg + " " + val)
+                    continue
+                elif csharp and base_arg in ("--language", "-language"):
+                    val = eq_val if eq else next(remaining, "")
+                    if val not in valid_langs:
+                        self.unsupported("compile argument " + arg + " " + val)
+                    continue
+                elif csharp and (base_arg in ("-G", "--param") or (arg.startswith("-G") and len(arg) > 2)):
+                    if arg.startswith("-G") and len(arg) > 2 and base_arg != "-G":
+                        val = arg[2:]
+                    elif eq:
+                        val = eq_val
+                    else:
+                        val = next(remaining, "")
+                    if "=" not in val or val.startswith("="):
                         self.unsupported("compile argument " + arg + " " + val)
                     continue
                 elif csharp and base_arg in ("--work", "-work", "-libmap", "--libmap"):
@@ -434,7 +499,14 @@ def install(namespace):
                     if arg not in dpi_sources:
                         dpi_sources.append(arg)
                     continue
-                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh")):
+                elif csharp and arg == "--D":
+                    operand = next(remaining, "")
+                    if not operand or operand.startswith(("-", "+")):
+                        self.unsupported("compile argument " + arg + " " + operand)
+                    continue
+                elif csharp and arg.startswith("--D") and len(arg) > 3:
+                    continue
+                elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
                     self.unsupported("compile argument " + arg)
             if flag_exe != flag_main:
                 self.unsupported("unpaired --exe/--main")
@@ -540,7 +612,7 @@ def install(namespace):
                     flag = rest[idx]
                     idx += 1
                     base_flag, feq, fval = flag.partition("=")
-                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", "--no-assert-case", "--no-assert", "--assert-case", "--no-stop-fail", "--x-initial-edge", *trace_opts):
+                    if flag in ("-fno-inline", "--fno-inline", *function_flags, "--cc", "--exe", "--main", "--no-assert-case", "--no-assert", "--assert-case", "--no-stop-fail", "--x-initial-edge", "--autoflush", "-notrace", "--no-trace", *trace_opts):
                         continue  # Handled at process emission and native compilation below.
                     if flag in ("--binary", "--timing", "--no-timing"):
                         continue  # Implemented by reader/host timing flags below.
@@ -565,6 +637,29 @@ def install(namespace):
                     if base_flag in ("--x-assign", "-x-assign", "--x-initial", "-x-initial"):
                         if not feq and idx < len(rest):
                             idx += 1
+                        continue
+                    if base_flag in ("--language", "-language"):
+                        val = fval if feq else (rest[idx] if idx < len(rest) else "")
+                        if not feq and idx < len(rest):
+                            idx += 1
+                        if val not in valid_langs:
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["--language", val])
+                        continue
+                    if base_flag in ("-G", "--param") or (flag.startswith("-G") and len(flag) > 2):
+                        if flag.startswith("-G") and len(flag) > 2 and base_flag != "-G":
+                            val = flag[2:]
+                        elif feq:
+                            val = fval
+                        else:
+                            val = rest[idx] if idx < len(rest) else ""
+                            if idx < len(rest):
+                                idx += 1
+                        if "=" not in val or val.startswith("="):
+                            self.unsupported("C# standalone option " + flag)
+                            return
+                        args.extend(["-G", val])
                         continue
                     if base_flag in ("--work", "-work", "-libmap", "--libmap"):
                         val = fval if feq else (rest[idx] if idx < len(rest) else "")
@@ -627,12 +722,14 @@ def install(namespace):
                             return
                         for d in defs:
                             args.extend(["-D", d])
-                    elif flag == "-D":
+                    elif flag in ("-D", "--D"):
                         if idx >= len(rest):
                             self.unsupported("C# standalone option " + flag)
                             return
                         args.extend(["-D", rest[idx]])
                         idx += 1
+                    elif flag.startswith("--D") and len(flag) > 3:
+                        args.extend(["-D", flag[3:]])
                     elif flag.startswith("-D") and len(flag) > 2:
                         args.extend(["-D", flag[2:]])
                     elif flag == "-U":
@@ -643,7 +740,7 @@ def install(namespace):
                         idx += 1
                     elif flag.startswith("-U") and len(flag) > 2:
                         args.extend(["-U", flag[2:]])
-                    elif flag.endswith((".v", ".sv", ".vh", ".svh")):
+                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
                         args.append(managed(flag) if os.path.isabs(flag) else flag)
                     elif flag.endswith(dpi_exts):
                         continue
@@ -714,6 +811,8 @@ def install(namespace):
                     generate.append("--no-stop-fail")
                 if x_initial_edge:
                     generate.append("--x-initial-edge")
+                if autoflush_opt:
+                    generate.append("--autoflush")
                 if x_assign_mode is not None:
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:
