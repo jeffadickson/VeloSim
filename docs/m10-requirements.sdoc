@@ -4544,3 +4544,11 @@ TITLE: Wave 292 four-state packed range mapping, X-propagating lv_idx_sub_from, 
 STATEMENT: >>>
 Pair C# frontend ``198c2c1657a16bc20afc135b7af505fc4f1ac776`` (``VFE-M10-INTERVAL-287``, UHDM roundtrip locks for ``[7:4]``, ``[0:7]``, ``[-1:-4]`` bit/part/indexed-part selects, 4-state casts, and multi-dim packed selects) with ``VeloSim`` Wave 292 changes in ``native/compiler/velosim_lv.hpp``, ``native/compiler/cpp_codegen_4state.inc``, and ``tests/native/compiler_tests.cpp``: added overflow-safe ``lv_idx_sub_from(int64_t hi, const Idx& i)`` (propagating ``i.x`` and overflow to ``{0, true}``), added ``map_idx4`` and ``map_ips_lo4``, updated ``Gen4::gen_self4`` and ``Gen4::parse_lv4`` (also switching ``PartSelect`` to ``const_s64`` for negative bounds), and added ``wave292_regressions()`` (``W292-1..3``, keeping 2-state and 4-state strictly separated). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-452
+STATUS: Draft
+TITLE: Wave 293 real/shortreal/string/named-typedef cast const-fold fix and wide to_double regressions (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``f35f729e99626bff1dbf1589d1a1fb3bd33cbacc`` (``VFE-M10-INTERVAL-288``, exact multi-word ``ConstBits.ToDouble()`` in ``EvalConstReal`` and ``TryEvalConstBits`` ``CastExpressionSyntax`` guards for non-integral and ``NamedTypeSyntax`` casts) with ``VeloSim`` Wave 293 regressions in ``tests/native/compiler_tests.cpp`` (``wave293_regressions()``, ``W293-1..3`` covering ``t_math_real``, ``t_stream_bitqueue``, and runtime ``Wide::to_double(sgn)``; audited ``Wide<W>::to_double`` at ``cpp_codegen.cpp:25690-25695`` as exact). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

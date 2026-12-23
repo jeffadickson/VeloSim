@@ -11705,6 +11705,63 @@ static void wave292_regressions() {
     }
 }
 
+static void wave293_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W293-1: t_math_real signed narrow and >64-bit signed/unsigned real'() casts and $itor.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  localparam real RP_U96 = real'(96'hf0000000_00000000_00000000);\n"
+            "  localparam real RP_S96 = real'(96'shf0000000_00000000_00000000);\n"
+            "  real r;\n"
+            "  initial begin\n"
+            "    r = real'(4'sb1111);\n"
+            "    if (r != -1.0) $stop;\n"
+            "    r = $itor(4'sb1111);\n"
+            "    if (r != -1.0) $stop;\n"
+            "    r = real'(96'hf0000000_00000000_00000000);\n"
+            "    if (r != 74276402357122816493947453440.0) $stop;\n"
+            "    r = real'(96'shf0000000_00000000_00000000);\n"
+            "    if (r != -4951760157141521099596496896.0) $stop;\n"
+            "    if (RP_U96 != 74276402357122816493947453440.0) $stop;\n"
+            "    if (RP_S96 != -4951760157141521099596496896.0) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W293-1: t_math_real signed narrow and wide real'() / $itor / localparam real emit cleanly");
+    }
+    // W293-2: t_stream_bitqueue typed queue cast bit_q_t'(4'he) and streaming cast bit_q_t'({>>{4'hd}}).
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef bit bit_q_t[$];\n"
+            "  initial begin\n"
+            "    bit_q_t q;\n"
+            "    q = bit_q_t'(4'he);\n"
+            "    if (q[0] != 1'b1 || q[3] != 1'b0) $stop;\n"
+            "    q = bit_q_t'({>>{4'hd}});\n"
+            "    if (q[0] != 1'b1 || q[2] != 1'b0 || q[3] != 1'b1) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W293-2: t_stream_bitqueue bit_q_t'() casts emit cleanly");
+    }
+    // W293-3: Wide signed/unsigned variable to_double() conversion.
+    {
+        auto r = emit_text(
+            "module t (input logic [95:0] u96, input logic signed [95:0] s96, output real ru, output real rs);\n"
+            "  always_comb begin\n"
+            "    ru = real'(u96);\n"
+            "    rs = real'(s96);\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, ".to_double(false)") &&
+                  contains(r.header_source, ".to_double(true)"),
+              "W293-3: runtime wide unsigned/signed real'() uses Wide::to_double(sgn)");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11783,6 +11840,7 @@ int main() {
     wave290_regressions();
     wave291_regressions();
     wave292_regressions();
+    wave293_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
