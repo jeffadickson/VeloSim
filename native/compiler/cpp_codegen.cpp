@@ -3335,10 +3335,10 @@ protected:
                 it->lscope = child;
                 it->rscope = parent;
             } else if (dir == V::VpiOutput) {
-                // The graph stores every ANSI port as a variable. Only a port
-                // with an explicit data type has a located typespec.
+                // The graph stores every ANSI port as a variable. One declared
+                // without a data type has a logic typespec with no location.
                 if (Sig* csig = resolve_whole_sig(low, child, true); csig && !csig->is_net)
-                    if (Node* ts = unwrap_ts(ref1(csig->node, "Typespec")); ts && !ts->line_no) implicit_net_ports_.insert(csig->id);
+                    if (Node* ts = unwrap_ts(ref1(csig->node, "Typespec")); ts && ts->object_type() == OT::LogicTypespec && !ts->line_no) implicit_net_ports_.insert(csig->id);
                 it->lhs = high;
                 it->rhs = low;
                 it->lscope = parent;

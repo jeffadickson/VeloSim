@@ -22,6 +22,10 @@ endmodule
 module loose (output open, output logic settled, inout [1:0] half);
   assign half[0] = 1'b1;
 endmodule
+module rows (output logic [3:0] r [2]);
+  assign r[0] = 4'h3;
+  assign r[1] = 4'hc;
+endmodule
 module reader (output logic [7:0] seen);
   assign seen = $root.t.bus;
 endmodule
@@ -86,6 +90,11 @@ module t;
   loose l0 (open, settled, half);
   assign part[1:0] = 2'b01;
 
+  // An unpacked array spread over slices of a net with another driver.
+  wire [8:0] spread;
+  rows a0 (.r({spread[7:4], spread[3:0]}));
+  assign spread[8] = e0 ? 1'b1 : 1'bz;
+
   wires i0 ();
   device #(8'h81) d0 (i0, e0);
   device #(8'h18) d1 (.w(i0), .en(e1));
@@ -122,6 +131,7 @@ module t;
     `check(feeble, 1'b1)
     `check(open_drain, 1'b1)
     `check(i0.d, 8'h81)
+    `check(spread, 9'h13c)
     `check(i0.ack, 1'b0)
 
     e1 = 1; en = 8'hf0;

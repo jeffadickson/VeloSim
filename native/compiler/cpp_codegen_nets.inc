@@ -329,6 +329,20 @@ bool array_target(Node* e) {
     return false;
 }
 
+// Sources that only the assignment lowering can pack into the target.
+bool needs_assignment(Node* rhs) {
+    if (rhs->object_type() == OT::Operation) {
+        const int64_t op = rhs->get_field_int("VpiOpType");
+        if (op == V::VpiAssignmentPatternOp || op == V::VpiStreamLROp || op == V::VpiStreamRLOp) return true;
+        if (op == V::VpiConditionOp) {
+            auto ops = lst(rhs, "Operands");
+            return ops.size() == 3 && ((ops[1] && needs_assignment(ops[1])) || (ops[2] && needs_assignment(ops[2])));
+        }
+        return false;
+    }
+    return quietly([&] { return resolve_arr_expr(rhs) != nullptr; });
+}
+
 // Split a target into constant slices. Every signal reached is recorded in
 // `sigs`, even when its bits are not known here.
 bool net_targets(Node* e, uint32_t& at, std::vector<NetTarget>& out, std::vector<Sig*>& sigs) {
@@ -405,7 +419,7 @@ void resolve_nets() {
         if (!it->prim) {
             collect(use, it->lhs, it->lscope);
             cur_scope_ = it->rscope ? it->rscope : it->lscope;
-            if (!it->rhs || is_str_expr(it->rhs) || is_real_expr(it->rhs)) use.ok = false;
+            if (!it->rhs || is_str_expr(it->rhs) || is_real_expr(it->rhs) || needs_assignment(it->rhs)) use.ok = false;
         } else {
             const auto terms = ordered_prim_terms(it->prim);
             const std::string kind = prim_kind(it->prim);
