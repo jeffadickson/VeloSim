@@ -3216,3 +3216,7 @@ Wave 294 is locally committed on `codex/m10-completion` (push deferred until end
 ## Wave 295 Local Commit (VSIM-M10-QUAL-454 / VFE-M10-INTERVAL-290) — Next Steps
 
 Wave 295 is locally committed on `codex/m10-completion` (push deferred until end of Wave 300; `velosim-frontend`: `6e51b17e6780ccdab600a5180164a226d301e21d`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings). Next: Waves 296–300.
+
+## Wave 296 Local Commit (VSIM-M10-QUAL-455 / VFE-M10-INTERVAL-291) — Next Steps
+
+Wave 296 is locally committed on `codex/m10-completion` (push deferred until end of Wave 300; `velosim-frontend`: `9ae2fdd5579e8d4056e2ad1fbff5b92581d7d989`). Both repos compile-verified only (`dotnet build -c Release --no-restore`: `0 Warning(s), 0 Error(s)`; `build452`: zero warnings). Next: Waves 297–300.

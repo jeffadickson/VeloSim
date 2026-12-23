@@ -11871,6 +11871,66 @@ static void wave295_regressions() {
     }
 }
 
+static void wave296_regressions() {
+    // W296-1: Dynamic/queue/associative ternary RHS assignment emits if/else branch dispatch.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "module t(input logic sel);\n"
+            "  int d1[] = '{1, 2};\n"
+            "  int d2[] = '{3, 4};\n"
+            "  int d_out[];\n"
+            "  int q1[$] = '{10, 20};\n"
+            "  int q2[$] = '{30, 40};\n"
+            "  int q_out[$];\n"
+            "  int a1[int];\n"
+            "  int a2[int];\n"
+            "  int a_out[int];\n"
+            "  initial begin\n"
+            "    a1[1] = 11;\n"
+            "    a2[2] = 22;\n"
+            "    d_out = sel ? d1 : d2;\n"
+            "    q_out = sel ? q1 : q2;\n"
+            "    a_out = sel ? a1 : a2;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "if (") && contains(r.header_source, "} else {"),
+              "W296-1: dynamic/queue/assoc ternary RHS dispatches through if/else");
+    }
+    // W296-2: Nonblocking fixed unpacked array slice assignment queues NBA updates.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "module t(input logic clk);\n"
+            "  logic [7:0] a [0:3];\n"
+            "  logic [7:0] b [0:3];\n"
+            "  always_ff @(posedge clk) begin\n"
+            "    a[1:3] <= b[0:2];\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "q_"),
+              "W296-2: nonblocking unpacked slice assignment emits NBA queue push");
+    }
+    // W296-3: Bounded queue int qi[$:5] preserves IEEE 1800-2023 §7.10.1 max index 5 => 6 elements.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  int qi[$:5];\n"
+            "  initial begin\n"
+            "    qi.push_back(1);\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "VsimBoundedQueue<") && contains(r.header_source, ", 6>"),
+              "W296-3: int qi[$:5] emits VsimBoundedQueue with capacity 6 (IEEE 1800-2023 §7.10.1)");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11952,6 +12012,7 @@ int main() {
     wave293_regressions();
     wave294_regressions();
     wave295_regressions();
+    wave296_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

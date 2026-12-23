@@ -15317,6 +15317,21 @@ protected:
                 return;
             }
             if (la->akind != 0) {
+                if (rhs && rhs->object_type() == OT::Operation && rhs->get_field_int("VpiOpType") == V::VpiConditionOp) {
+                    auto cops = lst(rhs, "Operands");
+                    if (cops.size() == 3) {
+                        cur_scope_ = rscope;
+                        SW csw = self(cops[0]);
+                        const std::string cexpr = nz(gen(cops[0], csw.w, false), csw.w);
+                        cur_scope_ = save;
+                        o += I + "if (" + cexpr + ") {\n";
+                        gen_assign(lhs, cops[1], blocking, comb, o, in + 1, lscope, rscope);
+                        o += I + "} else {\n";
+                        gen_assign(lhs, cops[2], blocking, comb, o, in + 1, lscope, rscope);
+                        o += I + "}\n";
+                        return;
+                    }
+                }
                 if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__new_array__") {
                     if (!blocking) unsupported(lhs,"nonblocking dynamic allocation");
                     else emit_dynamic_allocation(la,rhs,ac,o,I);
@@ -15513,14 +15528,19 @@ protected:
                     return;
                 }
                 if (Arr* sa = unpacked_arr_slice(rhs)) {
-                    if (!blocking || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
+                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
+                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
+                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
+                    if ((!blocking && !nba_ok) || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
                         sa->elem_is_str != la->elem_is_str ||
                         sa->elem_is_real != la->elem_is_real || sa->elem_is_shortreal != la->elem_is_shortreal ||
                         (!la->elem_is_real && (sa->ew != la->ew || sa->esgn != la->esgn))) {
                         unsupported(rhs, "incompatible unpacked array slice assignment");
                     } else {
+                        if (!blocking) la->nba = true;
                         if (cur_rw_) { cur_rw_->reads.insert(sa->id); cur_rw_->writes.insert(la->id); }
                         const std::string src_ac = acc_arr(sa);
+                        const std::string qnm = std::string(cur_cls_ ? "_g_top->" : "") + "q_" + la->cpp;
                         o += I + "{\n";
                         o += I + "  std::vector<" + arr_elem_cpp_type(la) + "> _sv;\n";
                         emit_unpacked_slice_bounds(rhs, sa, "_us", o, I + "  ");
@@ -15535,7 +15555,13 @@ protected:
                         o += I + "  size_t _k = 0;\n";
                         o += I + "  for (int64_t _di = " + std::to_string(la->left) + "; (_dstep > 0 ? _di <= " + std::to_string(la->right) + " : _di >= " + std::to_string(la->right) + ") && _k < _sv.size(); _di += _dstep, ++_k) {\n";
                         o += I + "    const int64_t _dp = _di - " + std::to_string(la->lo) + ";\n";
-                        o += I + "    if (_dp >= 0 && static_cast<size_t>(_dp) < _dst.size()) _dst[static_cast<size_t>(_dp)] = _sv[_k];\n";
+                        if (blocking) {
+                            o += I + "    if (_dp >= 0 && static_cast<size_t>(_dp) < _dst.size()) _dst[static_cast<size_t>(_dp)] = _sv[_k];\n";
+                        } else if (la->ew > 64) {
+                            o += I + "    if (_dp >= 0 && static_cast<size_t>(_dp) < _dst.size()) " + qnm + ".push_back({static_cast<uint32_t>(_dp), _sv[_k]});\n";
+                        } else {
+                            o += I + "    if (_dp >= 0 && static_cast<size_t>(_dp) < _dst.size()) " + qnm + ".push_back({static_cast<uint32_t>(_dp), " + lit(maskv(la->ew)) + ", static_cast<uint64_t>(_sv[_k])});\n";
+                        }
                         o += I + "  }\n";
                         o += I + "}\n";
                     }
