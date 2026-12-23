@@ -11428,6 +11428,106 @@ static void wave289_regressions() {
     }
 }
 
+static void wave290_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W290-1: t_assert_disable_count $inferred_disable and default disable iff.
+    {
+        auto r = emit_text(
+            "module Sub (output logic d);\n"
+            "  initial d = $inferred_disable;\n"
+            "endmodule\n"
+            "module t (input logic clk);\n"
+            "  int cyc = 0;\n"
+            "  logic sub_d;\n"
+            "  Sub sub (.d(sub_d));\n"
+            "  default disable iff (cyc[0]);\n"
+            "  int a0_false = 0, a1_false = 0, a2_false = 0;\n"
+            "  a0 : assert property (@(posedge clk) disable iff (cyc[0]) (cyc < 4 || cyc > 9)) else a0_false = a0_false + 1;\n"
+            "  a1 : assert property (@(posedge clk) disable iff ($inferred_disable) (cyc < 4 || cyc > 9)) else a1_false = a1_false + 1;\n"
+            "  a2 : assert property (@(posedge clk) (cyc < 4 || cyc > 9)) else a2_false = a2_false + 1;\n"
+            "  always @(posedge clk) cyc <= cyc + 1;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W290-1: t_assert_disable_count $inferred_disable and default disable iff emit cleanly");
+    }
+    // W290-2: t_gen_genblk per-scope genblk1/genblk2 numbering and %m display.
+    {
+        auto r = emit_text(
+            "module show #(parameter int LINE = 0) ();\n"
+            "  initial $display(\"%0d:%m\", LINE);\n"
+            "endmodule\n"
+            "module t;\n"
+            "  generate\n"
+            "    begin : direct_ignored\n"
+            "      show #(1) show1 ();\n"
+            "      if (1) begin\n"
+            "        show #(2) show2 ();\n"
+            "      end\n"
+            "    end\n"
+            "    begin : case_named_counts\n"
+            "      case (1)\n"
+            "        0: begin : subnamed show #(3) show1a (); end\n"
+            "        1: begin : subnamed show #(4) show1b (); end\n"
+            "      endcase\n"
+            "      if (1) begin\n"
+            "        show #(5) show2 ();\n"
+            "      end\n"
+            "    end\n"
+            "    begin : if_direct_counts\n"
+            "      if (0);\n"
+            "      else if (0);\n"
+            "      else if (1) show #(6) show1 ();\n"
+            "      if (1) begin\n"
+            "        show #(7) show2 ();\n"
+            "      end\n"
+            "    end\n"
+            "  endgenerate\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W290-2: t_gen_genblk per-scope genblk1/genblk2 numbering and %m emit cleanly");
+    }
+    // W290-3: t_gate_array 8 gate array kinds with scalar broadcast and comma instances.
+    {
+        auto r = emit_text(
+            "module t (input [7:0] a, input [7:0] b, output [63:0] out, output [63:0] out2);\n"
+            "  and u0a[7:0] (out[7:0], a[7:0], b[7:0]), u0b[7:0] (out2[7:0], a[7:0], b[7:0]);\n"
+            "  and u1a[7:0] (out[15:8], a[0], b[7:0]), u1b[7:0] (out2[15:8], a[0], b[7:0]);\n"
+            "  and u2a[7:0] (out[23:16], a[0], b[0]), u2b[7:0] (out2[23:16], a[0], b[0]);\n"
+            "  nand u3a[7:0] (out[31:24], a[0], b[7:0]), u3b[7:0] (out2[31:24], a[0], b[7:0]);\n"
+            "  or u4a[7:0] (out[39:32], a[0], b[7:0]), u4b[7:0] (out2[39:32], a[0], b[7:0]);\n"
+            "  nor u5a[7:0] (out[47:40], a[0], b[7:0]), u5b[7:0] (out2[47:40], a[0], b[7:0]);\n"
+            "  xor u6a[7:0] (out[55:48], a[0], b[7:0]), u6b[7:0] (out2[55:48], a[0], b[7:0]);\n"
+            "  xnor u7a[7:0] (out[63:56], a[0], b[7:0]), u7b[7:0] (out2[63:56], a[0], b[7:0]);\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W290-3: t_gate_array 8 gate kinds, scalar broadcast, and comma instances emit cleanly");
+    }
+    // W290-4: t_math_signed5 bug768/773/774/776/828 (2-state; bug772 0/0 X-check documented as honest divergence).
+    {
+        auto r = emit_text(
+            "module t (input logic [3:0] in4, input logic [4:0] in5, input logic [5:0] in6, output logic [31:0] o32, output logic [4:0] o5, output logic [3:0] o4);\n"
+            "  logic signed [3:0] w4_s;\n"
+            "  logic [3:0] w4_u;\n"
+            "  logic [4:0] w5_u;\n"
+            "  logic signed [4:0] w5_s;\n"
+            "  logic [5:0] w6_u;\n"
+            "  logic [31:0] w32_u;\n"
+            "  always_comb begin\n"
+            "    w4_s = in4;\n"
+            "    w4_u = $signed(5'd1 > w4_s - w4_s);\n"
+            "    w5_u = in5;\n"
+            "    w5_s = w5_u >> ((w5_u ? 1 : 2) << w5_u);\n"
+            "    w6_u = in6;\n"
+            "    w4_u = 64'd0 | (w4_u << w6_u);\n"
+            "    w4_u = (w4_u >> w4_u) ^~ (w4_u >> w4_u);\n"
+            "    w32_u = 32'(signed'({4'b0011, 5'b10000}) << 3);\n"
+            "    o32 = w32_u;\n"
+            "    o5 = w5_s;\n"
+            "    o4 = w4_u;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W290-4: t_math_signed5 bug768/773/774/776/828 emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11503,6 +11603,7 @@ int main() {
     wave287_regressions();
     wave288_regressions();
     wave289_regressions();
+    wave290_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

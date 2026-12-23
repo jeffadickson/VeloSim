@@ -4520,3 +4520,11 @@ TITLE: Wave 289 packed array queries, signed multi-dim select arithmetic, type-p
 STATEMENT: >>>
 Pair C# frontend ``3075f735a620998358e6cece07a0f153e3deada3`` (``VFE-M10-INTERVAL-284``, signed 32-bit offset/stride constants on multi-dim packed ``IndexedPartSelect``) with ``VeloSim`` Wave 289 regressions in ``tests/native/compiler_tests.cpp`` (``wave289_regressions()``, ``W289-1..4`` covering ``t_array_packed_sysfunct``, ``t_select_mul_extend``, ``t_type_param``, and ``t_select_plus``). **Honest IEEE divergence**: on ``t_select_plus.v:65`` (``to[4-:4] = 4'b0011`` on ``reg [83:4]``), IEEE 1800-2023 §11.5.1 writes the in-bounds bit ``to[4] = 0`` yielding ``to^from == 80'h0f``, whereas Verilator drops the partial-negative-index write yielding ``80'h0e``. Preserve IEEE partial-out-of-bounds write behavior. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-449
+STATUS: Draft
+TITLE: Wave 290 $inferred_disable, per-scope genblk numbering, gate instance arrays, and signed5 regressions (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``81ea135df7b8d34b6b9ae7f99cc1392886cb9b79`` (``VFE-M10-INTERVAL-285``, locking ``$inferred_disable``, per-scope ``parent.GenBlockCounter`` superseding X514's global counter, and ``LowerPrimTermBit`` comma-separated gate arrays) with ``VeloSim`` Wave 290 regressions in ``tests/native/compiler_tests.cpp`` (``wave290_regressions()``, ``W290-1..4`` covering ``t_assert_disable_count``, ``t_gen_genblk``, ``t_gate_array``, and ``t_math_signed5`` ``bug768``/``773``/``774``/``776``/``828``). **Honest 2-state vs 4-state divergence**: on ``t_math_signed5.v:150-152`` (``ifndef VERILATOR``: ``0 / 0`` expects ``4'bxxxx``), 2-state mode yields ``0`` (``4'he``) whereas 4-state mode produces ``4'bxxxx``; never fabricate ``X`` in 2-state mode. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<
