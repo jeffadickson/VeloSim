@@ -883,6 +883,8 @@ def install(namespace):
                     generate.append("--x-initial-edge")
                 if autoflush_opt:
                     generate.append("--autoflush")
+                if self_driven:
+                    generate.append("--self-driven")
                 if x_assign_mode is not None:
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:

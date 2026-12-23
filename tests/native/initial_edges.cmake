@@ -53,7 +53,18 @@ reject(dynamic "repeat (bus) @(posedge c);")
 reject(mixed "@(posedge c); #1 $finish;")
 reject(workers "@(posedge c);" --threads 2)
 
-reject(prefix "bus <= 1; @(posedge c);")
+# A nonblocking update before the first wait lands while the process waits.
+file(WRITE "${root}/prefix.sv" "module t; bit c; bit [3:0] n; initial begin n <= 1; if (n != 0) $stop; @(posedge c); $display(\"%0d\", n); $finish; end initial #3 c = 1; endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --binary --timing --verilator-compat --top t
+  --Mdir "${root}/prefix" "${root}/prefix.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "prefix build ${rc} [${err}]")
+endif()
+execute_process(COMMAND "${root}/prefix/Vt${EXT}" RESULT_VARIABLE rc
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "1\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "prefix trace ${rc} [${out}] [${err}]")
+endif()
 
 # Coincident changes must not wake a second wait armed by this same sample.
 file(WRITE "${root}/ports.sv" [=[

@@ -1,10 +1,18 @@
 // Unit tests for the direct C++26 RTL compiler (emission-level checks; behavior is covered by end-to-end differential runs).
+#include <algorithm>
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
+#include <source_location>
 #include <sstream>
 #include <string>
+#include <string_view>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 
 #include "cpp_codegen.hpp"
 #include "velosim_verilated.hpp"
@@ -27,6 +35,17 @@ int failures = 0;
             ++failures;                                                        \
         }                                                                      \
     } while (0)
+
+// Run one group of checks. An exception fails that group only; the groups after it still run.
+template <typename Body>
+void section(Body&& body, std::source_location where = std::source_location::current()) {
+    try {
+        body();
+    } catch (const std::exception& e) {
+        std::cerr << "FAIL: uncaught exception in " << where.function_name() << " at line " << where.line() << " [" << e.what() << "]\n";
+        ++failures;
+    }
+}
 
 velosim::compiler::EmitResult emit_text(const std::string& text, const std::string& top, velosim::compiler::EmitOptions opts = {}) {
     auto sm = std::make_shared<SourceManager>();
@@ -240,8 +259,6 @@ void incompatible_class_cast() {
         "module t; C c; I i; initial begin c=new; i=c; end endmodule",
         "interface class I; pure virtual function int f(); endclass "
         "class C implements I; endclass module t; endmodule",
-        "interface class I; pure virtual function int f(); endclass "
-        "class C implements I; function int f(); return 1; endfunction endclass module t; endmodule",
         "interface class I; endclass module t; I i; initial i=new; endmodule",
         "interface class I; pure virtual function int f(); endclass "
         "class C implements I; virtual function bit f(); return 1; endfunction endclass "
@@ -261,6 +278,11 @@ void incompatible_class_cast() {
               contains(unsupported.errors.front(), "VSIM_UNSUPPORTED test.sv:1:"),
               "missing interface conversion or scoped constructor must reject generation with a location");
     }
+    // The method overrides a virtual one, so it is virtual without the keyword
+    // (IEEE 1800-2023 8.20 and 8.26). Verilator accepts it too.
+    auto implied = emit_text("interface class I; pure virtual function int f(); endclass "
+                             "class C implements I; function int f(); return 1; endfunction endclass module t; endmodule", "t");
+    CHECK(implied.ok(), "an interface method can be implemented without the virtual keyword");
 }
 
 void sva_assertions() {
@@ -286,9 +308,9 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
     CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");
     auto goto_ok = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[->2] |-> a);\nendmodule\n", "b", o);
-    CHECK(goto_ok.ok() && contains(goto_ok.header_source, "steps.push_back({0, 0, 0, 2, 2, false, 1})"), "goto repetition emits rep_kind=1");
+    CHECK(goto_ok.ok() && contains(goto_ok.header_source, "steps.push_back({0, 0, 0, 2, 2, false, 1, -1})"), "goto repetition emits rep_kind=1");
     auto nonconsec_ok = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) a[=2] |-> a);\nendmodule\n", "b", o);
-    CHECK(nonconsec_ok.ok() && contains(nonconsec_ok.header_source, ", false, 2})"), "non-consecutive repetition emits rep_kind=2");
+    CHECK(nonconsec_ok.ok() && contains(nonconsec_ok.header_source, ", false, 2, -1})"), "non-consecutive repetition emits rep_kind=2");
     auto bad = emit_text("module b(input logic clk, input logic a);\n  assert property (@(posedge clk) (a[*1:$] intersect a) |-> a);\nendmodule\n", "b", o);
     CHECK(!bad.ok(), "unsupported SVA construct is rejected explicitly");
 }
@@ -652,7 +674,8 @@ void qualification_boundaries() {
         CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
     }
     auto no_delay_slice = emit_text("module top; logic [3:0] a, b; initial begin force a[1:0] = b[1:0]; end endmodule", "top", opts);
-    CHECK(!no_delay_slice.ok(), "non-delayed dynamic slice force must fail honestly");
+    CHECK(no_delay_slice.ok() && contains(no_delay_slice.header_source, "_force_settle()"),
+          "a slice force with a dynamic source keeps following the source");
     opts.four_state = true;
     auto four_force = emit_text("module top; logic a; initial begin force a = 1; end endmodule", "top", opts);
     CHECK(!four_force.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
@@ -741,7 +764,7 @@ void wave231_regressions() {
     };
 
     // 1. #1step literal delay emits 1 precision tick in coroutine mode.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t", 1, 0);
         auto* init = db.create(UhdmObjectType::Initial);
@@ -769,10 +792,10 @@ void wave231_regressions() {
         CHECK(r.ok(), "#1step emission succeeds");
         CHECK(contains(r.header_source, "_coro_sched.delay(") && contains(r.header_source, "1ULL, _proc)"),
               "#1step emits 1-tick delay");
-    }
+    });
 
     // 2. Blocking and non-blocking intra-assignment delay and event controls.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t", -9, -12);
         auto* a = make_var(db, top, "a");
@@ -827,10 +850,10 @@ void wave231_regressions() {
         CHECK(r.ok(), "intra-assignment delay/event control emission succeeds");
         CHECK(contains(r.header_source, "_coro_intra_"), "non-blocking intra-assign emits detached helper");
         CHECK(contains(r.header_source, "_coro_sched.delay("), "intra-assign delay emits scheduler delay");
-    }
+    });
 
     // 3. $unit package named event pre-registration and trigger.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t", -9, -12);
         auto* pkg = db.create(UhdmObjectType::Package);
@@ -858,10 +881,10 @@ void wave231_regressions() {
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "$unit named event emission succeeds");
-    }
+    });
 
     // 4. $printtimescale inside a $unit task resolves package name and timescale.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t", -9, -12);
         auto* pkg = db.create(UhdmObjectType::Package);
@@ -895,10 +918,10 @@ void wave231_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "$printtimescale in $unit emission succeeds");
         CHECK(contains(r.header_source, "Time scale of $unit is "), "$printtimescale prints $unit name");
-    }
+    });
 
     // 5. always process::self() emits persistent handle (direct UHDM matching C# std::process).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t", -9, -12);
         auto* pdefn = db.create(UhdmObjectType::ClassDefn);
@@ -947,10 +970,10 @@ void wave231_regressions() {
         opts.require_executable_timing = false;
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "_always_proc_"), "always process::self() emits persistent handle");
-    }
+    });
 
     // 6. _VRec_ unpacked struct equality and $assertcontrol(100).
-    {
+    section([&] {
         auto opts = mk_opts();
         auto eq = emit_text("module top; typedef struct { string txt; bit [3:0] b; } S; S s1, s2; "
                             "initial if (s1 == s2) $finish; endmodule", "top", opts);
@@ -961,10 +984,10 @@ void wave231_regressions() {
         auto ac = emit_text("module top; initial begin $assertcontrol(100); $finish; end endmodule", "top", opts);
         CHECK(ac.ok() && contains(ac.header_source, "_ctx->assertControl(") &&
               contains(ac.header_source, "0x64ULL"), "$assertcontrol(100) calls context assertControl");
-    }
+    });
 
     // 7. B1: Non-coro class method NBA sets _g_top->_coro_nba_pending in coroutine mode.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t", -9, -12);
         auto* x = make_var(db, top, "x");
@@ -1003,10 +1026,10 @@ void wave231_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_g_top->_coro_nba_pending = true;"),
               "B1: non-coro class method NBA sets _g_top->_coro_nba_pending");
-    }
+    });
 
     // 8. B2: Multi-top sibling task resolution and %m without synthetic top. prefix.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m1] = make_design(db, "m1", -9, -12);
         auto* m2 = db.create(UhdmObjectType::ModuleInst);
@@ -1048,20 +1071,20 @@ void wave231_regressions() {
         CHECK(r.ok(), "B2: multi-top sibling task call emits cleanly");
         CHECK(contains(r.header_source, "\"m2.fin\"") && !contains(r.header_source, "\"top.m2.fin\""),
               "B2: multi-top %m omits synthetic top. prefix");
-    }
+    });
 
     // 9. B3: Level-sensitive always @(expr) with NBA uses change-detection prev_c.
-    {
+    section([&] {
         auto opts = mk_opts();
         opts.enable_coroutines = false;
         opts.require_executable_timing = false;
         auto r = emit_text("module top; int a, b, last; always @(a + b) last <= a + b; endmodule", "top", opts);
         CHECK(r.ok() && contains(r.header_source, "prev_c0_"),
               "B3: always @(expr) with NBA emits prev_c change detection");
-    }
+    });
 
     // 10. P3-1: Clocking input #0 sampled on named event @e emits _cb_evg_ and _cb_obs_.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -3, -9);
         auto* ev = db.create(UhdmObjectType::NamedEvent);
@@ -1093,10 +1116,10 @@ void wave231_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "_cb_evg_") && contains(r.header_source, "_cb_obs_"),
               "P3-1: clocking @e input #0 emits event-gen sampling and observed commit");
-    }
+    });
 
     // 11. P3-2: 4-state constant parameter ===/!== in 2-state mode.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* pxx = db.create(UhdmObjectType::Parameter);
@@ -1159,20 +1182,20 @@ void wave231_regressions() {
               contains(r.header_source, "s1_o1 = static_cast<uint8_t>(1ULL);") &&
               contains(r.header_source, "s2_o2 = static_cast<uint8_t>(0ULL);"),
               "P3-2: 4-state parameter === compares 4-state planes (0, 1, 0)");
-    }
+    });
 
     // 12. P3-3: Coroutine mode honors --split-initial.
-    {
+    section([&] {
         auto opts = mk_opts();
         opts.initial_source_filename = "Vt_coro___024root__build0__Slow.cpp";
         auto r = emit_text("module top; event e; initial begin @e; $finish; end endmodule", "top", opts);
         CHECK(r.ok() && !r.initial_source.empty() &&
               contains(r.header_source, "\n#include \"Vt_coro___024root__build0__Slow.cpp\"\n"),
               "P3-3: coroutine _coro_start emits split initial include at column 0");
-    }
+    });
 
-    // 13. P3-4: Delayed bit-select continuous assigns emit masked _inertial commits and reject --no-timing.
-    {
+    // 13. P3-4: Delayed bit-select continuous assigns emit masked _inertial commits, or no delay with --no-timing.
+    section([&] {
         auto opts = mk_opts();
         auto r = emit_text("module top; reg in; wire [2:0] w; assign #1 w[0] = 0, w[1] = w[2], w[2] = in; endmodule", "top", opts);
         CHECK(r.ok() && contains(r.header_source, "_inertial") && contains(r.header_source, ".commit() & 0x1ULL"),
@@ -1180,8 +1203,10 @@ void wave231_regressions() {
         opts.allow_delays = false;
         opts.require_executable_timing = false;
         auto r_nt = emit_text("module top; reg in; wire [2:0] w; assign #1 w[0] = 0, w[1] = w[2], w[2] = in; endmodule", "top", opts);
-        CHECK(!r_nt.ok(), "P3-4: delayed bit-select continuous assign rejects --no-timing");
-    }
+        // --no-timing drops assignment delays, as Verilator does (wave 252).
+        CHECK(r_nt.ok() && !contains(r_nt.header_source, "_inertial"),
+              "P3-4: delayed bit-select continuous assign ignores its delay with --no-timing");
+    });
 }
 
 void wave232_regressions() {
@@ -1209,7 +1234,7 @@ void wave232_regressions() {
     };
 
     // B1: Coroutine task scalar `ref` uses VScalarRef by value (no copy-out temp).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* int_ts = db.create(UhdmObjectType::IntTypespec);
@@ -1278,10 +1303,10 @@ void wave232_regressions() {
               contains(r.header_source, "VScalarRef::of(") &&
               contains(r.header_source, ".store("),
               "B1: coroutine scalar ref parameter lowers to VScalarRef");
-    }
+    });
 
     // B2: Negative runtime lo in slice_read and partial-overlap narrow write.
-    {
+    section([&] {
         auto opts = mk_opts();
         opts.enable_coroutines = false;
         auto r = emit_text(
@@ -1292,10 +1317,10 @@ void wave232_regressions() {
               contains(r.header_source, "l < 0 ? ((-l >= 64) ? 0ULL") &&
               contains(r.header_source, "static_cast<uint64_t>(-"),
               "B2: negative runtime lo supported in vsim_slice_shr and narrow emit_store");
-    }
+    });
 
     // B3: Plain case with X/Z item emits false in 2-state mode.
-    {
+    section([&] {
         auto opts = mk_opts();
         opts.enable_coroutines = false;
         auto r = emit_text(
@@ -1304,10 +1329,10 @@ void wave232_regressions() {
             "top", opts);
         CHECK(r.ok() && contains(r.header_source, "if (false)"),
               "B3: plain case X/Z item emits false in 2-state mode");
-    }
+    });
 
     // B4: Mixed-record unpacked fixed array member generates std::array inside _VRec.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto make_uconst = [&](UhdmNode* parent, uint64_t v) {
@@ -1379,10 +1404,10 @@ void wave232_regressions() {
         CHECK(r.ok() && contains(r.header_source, "std::array<std::array<uint8_t, 3>, 2>") &&
               contains(r.header_source, "== ("),
               "B4: mixed-record unpacked fixed 2D array emits nested std::array and equality");
-    }
+    });
 
     // B5: Clocking ##0, positive input skew history deque, and output skew drive helper.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* clk = db.create(UhdmObjectType::BitVar);
@@ -1471,10 +1496,10 @@ void wave232_regressions() {
               contains(r.header_source, "_cb_hist_") &&
               contains(r.header_source, "_coro_cb_drv_"),
               "B5: clocking ##0, positive input skew deque, and output skew coroutine emitted");
-    }
+    });
 
     // B6: $info and $warning emit Verilator-compatible prefix in compat mode.
-    {
+    section([&] {
         auto opts = mk_opts();
         opts.enable_coroutines = false;
         auto r = emit_text(
@@ -1483,10 +1508,10 @@ void wave232_regressions() {
         CHECK(r.ok() && contains(r.header_source, "[%0t] -Info:") &&
               contains(r.header_source, "[%0t] %%Warning:"),
               "B6: $info and $warning emit compat location/scope prefixes");
-    }
+    });
 
     // B7: Packed union/struct member with non-zero range [6:1] remaps PartSelect [6:5] to shift 4.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto make_uconst = [&](UhdmNode* parent, uint64_t v) {
@@ -1547,10 +1572,10 @@ void wave232_regressions() {
         CHECK(r.ok() && contains(r.header_source, "static_cast<int64_t>(4)") &&
               !contains(r.header_source, "static_cast<int64_t>(5)"),
               "B7: HierPath PartSelect on packed member [6:1] shifts [6:5] by 4");
-    }
+    });
 
     // B8: 32-bit unsigned IndexedPartSelect base interprets as signed int32_t; narrow unsigned stays positive.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto make_sconst = [&](UhdmNode* parent, int64_t v, int sz = 32) {
@@ -1626,7 +1651,7 @@ void wave232_regressions() {
         CHECK(r.ok() && contains(r.header_source, cast32) &&
               !contains(r.header_source, "static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint64_t>(R0.s1_u5))"),
               "B8: 32-bit unsigned IndexedPartSelect sign-extends int32_t; 5-bit unsigned stays positive");
-    }
+    });
 }
 
 void wave233_regressions() {
@@ -1666,7 +1691,7 @@ void wave233_regressions() {
     };
 
     // W233-1: Builtin mailbox m_get keeps _MbElem& (never rewritten to VScalarRef).
-    {
+    section([&] {
         // Direct-UHDM builtin mailbox check for m_get signature and call site.
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
@@ -1715,10 +1740,10 @@ void wave233_regressions() {
         CHECK(r2.ok() && contains(r2.header_source, "m_get(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg)") &&
               !contains(r2.header_source, "VScalarRef::of("),
               "W233-1: builtin mailbox m_get keeps _MbElem& without VScalarRef");
-    }
+    });
 
     // W233-2: HierPath packed array-of-struct does not double-remap PartSelect.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* ab = db.create(UhdmObjectType::StructTypespec);
@@ -1767,10 +1792,10 @@ void wave233_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && !contains(r.header_source, "static_cast<int64_t>(-16)"),
               "W233-2: HierPath packed array-of-struct avoids bogus range remap");
-    }
+    });
 
     // W233-3: 68-bit HEX:x... !== DEC:x folds to 0ULL under IEEE 1800 §5.7.1.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* out = db.create(UhdmObjectType::LogicVar);
@@ -1795,10 +1820,10 @@ void wave233_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "s0_out = static_cast<uint8_t>(0ULL);"),
               "W233-3: 68-bit HEX:x !== DEC:x folds to 0ULL");
-    }
+    });
 
     // W233-4: --no-timing accepts intra-assignment #delay.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* v = db.create(UhdmObjectType::LogicVar);
@@ -1821,10 +1846,10 @@ void wave233_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "s0_v = static_cast<uint8_t>(0x5ULL);"),
               "W233-4: --no-timing ignores intra-assignment delay");
-    }
+    });
 
     // W233-5: VpiInout clocking block drives underlying target and samples shadow signal via rd_raw.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* clk = db.create(UhdmObjectType::BitVar); clk->parent = m; clk->set_string("VpiName", "clk"); clk->set_int("VpiSize", 1);
@@ -1876,10 +1901,10 @@ void wave233_regressions() {
               contains(r.header_source, "R0.s1_bar") &&
               contains(r.header_source, "_cb_hist_"),
               "W233-5: VpiInout clocking drives N0.s1_bar and samples via R0.s1_bar");
-    }
+    });
 
     // W233-6: VifAccess intra-assignment NBA emits _coro_intra_ helper.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* ifc = db.create(UhdmObjectType::ModuleInst);
@@ -1916,10 +1941,10 @@ void wave233_regressions() {
         CHECK(r.ok() && contains(r.header_source, "_coro_intra_") &&
               contains(r.header_source, "._n_ready"),
               "W233-6: VifAccess intra-assignment NBA lowers to _coro_intra_ helper");
-    }
+    });
 
     // W233-7: VpiStructMember PartSelect with 2-D LogicTypespec does not remap slice via outer range.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* sv = db.create(UhdmObjectType::StructVar);
@@ -1962,10 +1987,10 @@ void wave233_regressions() {
         CHECK(r.ok() && !contains(r.header_source, "-2") &&
               contains(r.header_source, "+ 2"),
               "W233-7: 2-D LogicTypespec on VpiStructMember PartSelect skips outer range remap");
-    }
+    });
 
     // W233-8: TimeVar initialized from VpiRealConst converts via sv_real_to_u64.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* tv = db.create(UhdmObjectType::TimeVar);
@@ -1983,7 +2008,7 @@ void wave233_regressions() {
         CHECK(r.ok() && contains(r.header_source, "s0_TA = static_cast<uint64_t>(vsim_rt::sv_real_to_u64(") &&
               !contains(r.header_source, "s0_TA = static_cast<uint64_t>(0x4014000000000000ULL)"),
               "W233-8: TimeVar initialized from REAL:5 converts via sv_real_to_u64");
-    }
+    });
 }
 
 void wave234_regressions() {
@@ -2024,7 +2049,7 @@ void wave234_regressions() {
     };
 
     // W234-1: ClockingBlock input driven by VpiConcatOp samples concatenated expression.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* clk = make_var(db, m, "clk", 1);
@@ -2088,10 +2113,10 @@ void wave234_regressions() {
         CHECK(r.ok() && contains(r.header_source, "cb_cb_ab = static_cast<uint8_t>(") &&
               contains(r.header_source, "s1_a") && contains(r.header_source, "s2_b"),
               "W234-1: ClockingBlock input VpiConcatOp samples concatenated expression");
-    }
+    });
 
     // W234-2: string.compare() returns signed 32-bit int so compare("c") >= 0 is false.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top", -9, -12);
         auto* sv = db.create(UhdmObjectType::StringVar);
@@ -2129,12 +2154,12 @@ void wave234_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "int32_t") && contains(r.header_source, "sv_str_compare("),
               "W234-2: string.compare() uses signed 32-bit comparison");
-    }
+    });
 }
 
 void wave235_regressions() {
     // W235-1: enum .name() on a class-member HierPath receiver lowers via enum_receiver().
-    {
+    section([&] {
         UhdmDatabase db;
         auto* design = db.create(UhdmObjectType::Design);
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -2206,7 +2231,7 @@ void wave235_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "ENUM_VALUE"),
               "W235-1: enum .name() on class-member HierPath lowers ENUM_VALUE");
-    }
+    });
 }
 
 void wave236_regressions() {
@@ -2260,7 +2285,7 @@ void wave236_regressions() {
     };
 
     // W236-1: %u / %z binary sv_print_s + sv_scan round-trip with embedded NUL and CRLF (t_sys_file_null, t_sys_file_basic_uz).
-    {
+    section([&] {
         const uint64_t v32 = 0x0a0d005aULL;
         const std::string bin_u32 = vsim_rt::sv_print_s(false, 'd', {vsim_rt::FmtArg::str("%u"), vsim_rt::FmtArg::u64(v32, 32, false)}, 0, 1);
         vsim_rt::ScanSrc src_u32; src_u32.s = &bin_u32;
@@ -2285,10 +2310,10 @@ void wave236_regressions() {
         CHECK(bin_z72.size() == 24 && n_z72 == 1 && out_z72[0].set && out_z72[0].w.size() >= 2 &&
               out_z72[0].w[0] == w72[0] && out_z72[0].w[1] == w72[1],
               "W236-1c: %z 72-bit 4-state raw binary round-trip skips bval words");
-    }
+    });
 
     // W236-2: VerilatedContext::testPlusarg/valuePlusarg and $value$plusargs SysTaskCall emission (t_sys_plusargs).
-    {
+    section([&] {
         VerilatedContext ctx;
         const char* argv[] = {"sim", "+PLUS", "+INT=1234", "+IP%P101"};
         ctx.commandArgs(4, argv);
@@ -2320,10 +2345,10 @@ void wave236_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "valuePlusarg("),
               "W236-2f: $value$plusargs SysTaskCall lowers via valuePlusarg");
-    }
+    });
 
     // W236-3: always_comb unique case qualifierViolation gated by _init_done (t_assert_inside_cond).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* sel = make_var(db, m, "sel", 2);
@@ -2357,10 +2382,10 @@ void wave236_regressions() {
               contains(r.header_source, "_init_done = true;") &&
               contains(r.header_source, "_init_done &&"),
               "W236-3: always_comb unique case guards qualifierViolation with _init_done");
-    }
+    });
 
     // W236-4: Nonblocking fixed unpacked array slice store + VpiAssignmentPatternOp comparison (t_unpacked_slice, t_assign_pattern_cmp).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* clk = make_var(db, m, "clk", 1);
@@ -2432,72 +2457,9 @@ void wave236_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "q_"),
               "W236-4: NBA fixed unpacked array slice store and pattern comparison emit cleanly");
-    }
+    });
 
-    // W236-5: %p class formatting emits __sv_pattern and __sv_type_label (t_class_format).
-    {
-        UhdmDatabase db;
-        auto [design, m] = make_design(db, "top");
-        auto* base_cls = db.create(UhdmObjectType::ClassDefn);
-        base_cls->parent = design; base_cls->set_string("VpiName", "Base"); base_cls->set_string("VpiFullName", "Base");
-        design->add_list_ref("AllClasses", base_cls);
-        auto* sub_cls = db.create(UhdmObjectType::ClassDefn);
-        sub_cls->parent = design; sub_cls->set_string("VpiName", "Sub"); sub_cls->set_string("VpiFullName", "Sub");
-        auto* base_ts = db.create(UhdmObjectType::ClassTypespec);
-        base_ts->parent = sub_cls; base_ts->set_string("VpiName", "Base"); base_ts->set_ref("Class_defn", base_cls);
-        auto* ext = db.create(UhdmObjectType::Extends);
-        ext->parent = sub_cls; ext->set_ref("Class_typespec", base_ts);
-        sub_cls->set_ref("Extends", ext);
-        design->add_list_ref("AllClasses", sub_cls);
-
-        auto* holder = db.create(UhdmObjectType::ClassDefn);
-        holder->parent = design; holder->set_string("VpiName", "Holder"); holder->set_string("VpiFullName", "Holder");
-        design->add_list_ref("AllClasses", holder);
-        auto* f_str = db.create(UhdmObjectType::StringVar);
-        f_str->parent = holder; f_str->set_string("VpiName", "name"); f_str->set_int("VpiSize", 64);
-        holder->add_list_ref("Variables", f_str);
-        auto* f_real = db.create(UhdmObjectType::RealVar);
-        f_real->parent = holder; f_real->set_string("VpiName", "r"); f_real->set_int("VpiSize", 64);
-        holder->add_list_ref("Variables", f_real);
-        auto* f_h = db.create(UhdmObjectType::ClassVar);
-        f_h->parent = holder; f_h->set_string("VpiName", "child"); f_h->set_int("VpiSize", 64);
-        f_h->set_ref("Typespec", base_ts);
-        holder->add_list_ref("Variables", f_h);
-        auto* f_arr = db.create(UhdmObjectType::ArrayVar);
-        f_arr->parent = holder; f_arr->set_string("VpiName", "arr");
-        f_arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
-        auto* rg = db.create(UhdmObjectType::Range);
-        rg->parent = f_arr;
-        rg->set_ref("Left_expr", make_int_const(db, rg, 0));
-        rg->set_ref("Right_expr", make_int_const(db, rg, 1));
-        f_arr->add_list_ref("Ranges", rg);
-        auto* ev = db.create(UhdmObjectType::BitVar);
-        ev->parent = f_arr; ev->set_int("VpiSize", 16);
-        f_arr->add_list_ref("Variables", ev);
-        holder->add_list_ref("Variables", f_arr);
-
-        auto* hts = db.create(UhdmObjectType::ClassTypespec);
-        hts->parent = m; hts->set_string("VpiName", "Holder"); hts->set_ref("Class_defn", holder);
-        auto* obj = db.create(UhdmObjectType::ClassVar);
-        obj->parent = m; obj->set_string("VpiName", "h"); obj->set_int("VpiSize", 64);
-        obj->set_ref("Typespec", hts);
-        m->add_list_ref("Variables", obj);
-
-        auto* init = db.create(UhdmObjectType::Initial);
-        init->parent = m;
-        auto* disp = db.create(UhdmObjectType::SysTaskCall);
-        disp->parent = init; disp->set_string("VpiName", "$display");
-        disp->add_list_ref("Tf_call_args", make_str_const(db, disp, "%p"));
-        disp->add_list_ref("Tf_call_args", make_ref(db, disp, "h", obj));
-        init->set_ref("Stmt", disp);
-        m->add_list_ref("Process", init);
-
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "__sv_pattern") &&
-              contains(r.header_source, "__sv_type_label") &&
-              contains(r.header_source, "$unit::Sub"),
-              "W236-5: %p emits __sv_pattern and __sv_type_label for extended class handles");
-    }
+    // W236-5 is simulated by csharp_objectprint.sv.
 }
 
 static void wave237_regressions() {
@@ -2549,7 +2511,7 @@ static void wave237_regressions() {
     };
 
     // W237-1: Non-zero-LSB function return and input range extraction (t_func_twocall).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* out = make_var(db, m, "out", 34);
@@ -2605,10 +2567,10 @@ static void wave237_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && !contains(r.header_source, ">> 59"),
               "W237-1: non-zero-LSB function return and input ranges normalize bit offsets");
-    }
+    });
 
     // W237-2: Unpacked struct with class handle + int returned from function and compared against null (t_class_null_struct).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* cls = db.create(UhdmObjectType::ClassDefn);
@@ -2692,10 +2654,10 @@ static void wave237_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_VRec_") && contains(r.header_source, "std::shared_ptr<"),
               "W237-2: mixed_record struct with class handle emits _VRec_ using std::shared_ptr");
-    }
+    });
 
     // W237-3: 1-D unpacked fixed-array slice equality and mixed concatenation (t_slice_cmp, t_unpacked_concat).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* eq_out = make_var(db, m, "eq_out", 1);
@@ -2765,10 +2727,10 @@ static void wave237_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "std::equal("),
               "W237-3: unpacked slice comparison and mixed concatenation emit cleanly");
-    }
+    });
 
     // W237-4: Multi-D fixed array nested pattern, partial sub-array store, and NBA sub-array copy (t_slice_init, t_array_mda).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* clk = make_var(db, m, "clk", 1);
@@ -2857,10 +2819,10 @@ static void wave237_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "q_"),
               "W237-4: multi-D nested pattern, partial sub-array store, and NBA sub-array copy emit cleanly");
-    }
+    });
 
     // W237-5: Uninstantiated interface prototype in Design.AllInterfaces accessed via virtual interface (t_interface_virtual_unused2).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* qbus = db.create(UhdmObjectType::InterfaceInst);
@@ -2907,7 +2869,7 @@ static void wave237_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_VIfc_QBus"),
               "W237-5: uninstantiated AllInterfaces prototype enables virtual interface member access");
-    }
+    });
 }
 
 static void wave238_regressions() {
@@ -2959,7 +2921,7 @@ static void wave238_regressions() {
     };
 
     // W238-1: Nested associative array dict[int][] calling dict.next(k) (t_math_shortcircuit_dynsel).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* k = db.create(UhdmObjectType::IntVar);
@@ -2974,7 +2936,10 @@ static void wave238_regressions() {
         auto* dict = db.create(UhdmObjectType::ArrayVar);
         dict->parent = m; dict->set_string("VpiName", "dict");
         dict->set_int("VpiArrayType", UhdmVpi::VpiAssocArray);
-        dict->set_ref("Index_typespec", its);
+        auto* dts = db.create(UhdmObjectType::ArrayTypespec);
+        dts->parent = dict; dts->set_int("VpiArrayType", UhdmVpi::VpiAssocArray);
+        dts->set_ref("Index_typespec", its);
+        dict->set_ref("Typespec", dts);
         auto* inner = db.create(UhdmObjectType::ArrayVar);
         inner->parent = dict; inner->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
         auto* elem = db.create(UhdmObjectType::IntVar);
@@ -3000,10 +2965,10 @@ static void wave238_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "upper_bound("),
               "W238-1: nested associative array supports next(k) traversal");
-    }
+    });
 
     // W238-2: Class field/method returning mixed_record and dynamic array of mixed_record (t_struct_unpacked, t_cast_string).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* sts = db.create(UhdmObjectType::StructTypespec);
@@ -3098,10 +3063,10 @@ static void wave238_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_VRec_"),
               "W238-2: class field/method returning mixed_record and mixed_record dynamic array emit cleanly");
-    }
+    });
 
     // W238-3: IoDecl formals for string[], Base[], and ref int af[2] (t_unpacked_to_queue, t_queue_inherit_call, t_var_ref).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* base_cls = db.create(UhdmObjectType::ClassDefn);
@@ -3202,10 +3167,10 @@ static void wave238_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "std::array<") && contains(r.header_source, "std::vector<std::string>"),
               "W238-3: IoDecl formals handle string[], Derived-to-Base[], and ref fixed unpacked arrays");
-    }
+    });
 
     // W238-4: Class method returning fixed unpacked array, automatic fixed-array cond init, and NBA fixed-array copy (t_mem_cond).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* clk = make_var(db, m, "clk", 1);
@@ -3292,10 +3257,10 @@ static void wave238_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "std::array<"),
               "W238-4: class fixed-array return, automatic conditional init, and NBA fixed-array copy emit cleanly");
-    }
+    });
 
     // W238-5: Streaming left-justification, bit_q_t'({<<{p}}) cast ceiling resize, and mixed_record stream pack/unpack.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, m] = make_design(db, "top");
         auto* src3 = make_var(db, m, "src_3", 20);
@@ -3386,7 +3351,7 @@ static void wave238_regressions() {
               contains(r.header_source, "12ULL") &&
               contains(r.header_source, "_bs.size() + 7u"),
               "W238-5: streaming left-justification, bit_q_t cast ceiling resize, and mixed_record streaming emit cleanly");
-    }
+    });
 }
 
 static void wave239_regressions() {
@@ -3465,7 +3430,7 @@ static void wave239_regressions() {
     };
 
     // W239-1: Top-module qualified concrete interface `t.i` and nested `t.m_i.if_bind` assigned to vif handles.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         (void)design;
@@ -3504,10 +3469,10 @@ static void wave239_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_vifs_intf[0]") && contains(r.header_source, "_vifs_b_if[0]"),
               "W239-1: top-module qualified concrete interfaces t.i and t.m_i.if_bind bind to vif handles");
-    }
+    });
 
     // W239-2: Sub-interfaces inside _VIfc_ emitted in topological order + single-driver interface VpiOutput aliasing.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         auto* wire_tx = make_var(db, t, "wire_Tx", 1);
@@ -3618,10 +3583,10 @@ static void wave239_regressions() {
               contains(r.header_source, "._s_tx = _vifs_inner_if[") &&
               contains(r.header_source, "._m_Tx = &"),
               "W239-2: topological _VIfc_ sub-interfaces, _s_sub init, and single-driver output port aliasing");
-    }
+    });
 
     // W239-3: Virtual interface arrays, class arr_fields, %p formatting, concrete iface array assign, and new(a).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         auto* a0 = make_iface_inst(db, t, "a[0]", "PBus");
@@ -3748,10 +3713,10 @@ static void wave239_regressions() {
               contains(r.header_source, "_vifs_PBus[1]") &&
               contains(r.header_source, "virtual interface"),
               "W239-3: vif arrays, class arr_fields, new(a), concrete array copy, and %p formatting");
-    }
+    });
 
     // W239-4: Distinct parameterized virtual interface specializations (Bus__W_6_X_3 vs Bus__W_1_X_2).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         (void)design;
@@ -3786,10 +3751,10 @@ static void wave239_regressions() {
         CHECK(r.ok() && contains(r.header_source, "struct _VIfc_Bus__W_6_X_3") &&
               contains(r.header_source, "struct _VIfc_Bus__W_1_X_2"),
               "W239-4: parameterized virtual interface emits distinct specialization structs");
-    }
+    });
 
     // W239-5: `class IclsImp implements Icls` with non-virtual `ifunc` accepted and emitted `virtual`.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         (void)t;
@@ -3799,7 +3764,7 @@ static void wave239_regressions() {
         tag->parent = icls; tag->set_string("VpiName", "vfe.interface_class"); tag->set_string("VpiValue", "1");
         icls->add_list_ref("Attributes", tag);
         auto* pfn = db.create(UhdmObjectType::Function);
-        pfn->parent = icls; pfn->set_string("VpiName", "ifunc"); pfn->set_bool("VpiVirtual", true);
+        pfn->parent = icls; pfn->set_string("VpiName", "ifunc"); pfn->set_bool("VpiVirtual", true); pfn->set_bool("VpiAutomatic", true);
         auto* pret = make_var(db, pfn, "ifunc", 32); pret->set_bool("VpiSigned", true);
         pfn->set_ref("Return", pret);
         auto* pio = db.create(UhdmObjectType::IoDecl);
@@ -3815,7 +3780,7 @@ static void wave239_regressions() {
         its->parent = imp; its->set_string("VpiName", "Icls"); its->set_ref("Class_defn", icls);
         imp->add_list_ref("Class_typespecs", its);
         auto* ifn = db.create(UhdmObjectType::Function);
-        ifn->parent = imp; ifn->set_string("VpiName", "ifunc"); ifn->set_bool("VpiVirtual", false);
+        ifn->parent = imp; ifn->set_string("VpiName", "ifunc"); ifn->set_bool("VpiVirtual", false); ifn->set_bool("VpiAutomatic", true);
         auto* iret = make_var(db, ifn, "ifunc", 32); iret->set_bool("VpiSigned", true);
         ifn->set_ref("Return", iret);
         auto* iio = db.create(UhdmObjectType::IoDecl);
@@ -3836,10 +3801,10 @@ static void wave239_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "virtual ") && contains(r.header_source, "ifunc"),
               "W239-5: interface class implementation without virtual keyword accepted and emitted virtual");
-    }
+    });
 
     // W239-6: Unpacked mixed_record struct containing `int b[$]` (t_queue_struct).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         (void)design;
@@ -3914,7 +3879,7 @@ static void wave239_regressions() {
               contains(r.header_source, ".push_back(") &&
               contains(r.header_source, ".clear();"),
               "W239-6: unpacked mixed_record struct with int queue supports push_back, indexing, and pattern assign");
-    }
+    });
 }
 
 static void wave240_regressions() {
@@ -3972,194 +3937,12 @@ static void wave240_regressions() {
         return hp;
     };
 
-    // W240-1: Hierarchical unpacked array read/bit-slice (`i_memory.mem[0]`, `i_memory.mem[0][7:0]`)
-    // and child-module unpacked struct-array element member read (`u_wrapper.out_pkt[0].meta.tag`).
-    {
-        UhdmDatabase db;
-        auto [design, t] = make_design(db, "t");
-        auto* i_mem = db.create(UhdmObjectType::ModuleInst);
-        i_mem->parent = t;
-        i_mem->set_string("VpiName", "i_memory");
-        i_mem->set_string("VpiDefName", "work@memory");
-        t->add_list_ref("Modules", i_mem);
+    // W240-1 is simulated by csharp_hiermembers.sv.
 
-        auto* mem_arr = db.create(UhdmObjectType::ArrayVar);
-        mem_arr->parent = i_mem;
-        mem_arr->set_string("VpiName", "mem");
-        mem_arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
-        mem_arr->add_list_ref("Ranges", make_range(db, mem_arr, 71, 0));
-        auto* mem_elem = make_var(db, mem_arr, "", 72);
-        auto* mem_ets = db.create(UhdmObjectType::LogicTypespec);
-        mem_ets->parent = mem_elem;
-        mem_ets->add_list_ref("Ranges", make_range(db, mem_ets, 71, 0));
-        mem_elem->set_ref("Typespec", mem_ets);
-        mem_arr->add_list_ref("Variables", mem_elem);
-        i_mem->add_list_ref("Variables", mem_arr);
-
-        auto* u_wrap = db.create(UhdmObjectType::ModuleInst);
-        u_wrap->parent = t;
-        u_wrap->set_string("VpiName", "u_wrapper");
-        u_wrap->set_string("VpiDefName", "work@wrapper");
-        t->add_list_ref("Modules", u_wrap);
-
-        auto* meta_ts = db.create(UhdmObjectType::StructTypespec);
-        meta_ts->parent = u_wrap; meta_ts->set_string("VpiName", "meta_t"); meta_ts->set_bool("VpiPacked", true);
-        auto* tag_m = db.create(UhdmObjectType::TypespecMember);
-        tag_m->parent = meta_ts; tag_m->set_string("VpiName", "tag");
-        auto* tag_ts = db.create(UhdmObjectType::LogicTypespec);
-        tag_ts->parent = tag_m; tag_ts->add_list_ref("Ranges", make_range(db, tag_ts, 3, 0));
-        tag_m->set_ref("Typespec", tag_ts);
-        meta_ts->add_list_ref("Members", tag_m);
-
-        auto* pkt_ts = db.create(UhdmObjectType::StructTypespec);
-        pkt_ts->parent = u_wrap; pkt_ts->set_string("VpiName", "pkt_t"); pkt_ts->set_bool("VpiPacked", true);
-        auto* meta_m = db.create(UhdmObjectType::TypespecMember);
-        meta_m->parent = pkt_ts; meta_m->set_string("VpiName", "meta");
-        meta_m->set_ref("Typespec", meta_ts);
-        pkt_ts->add_list_ref("Members", meta_m);
-
-        auto* pkt_arr = db.create(UhdmObjectType::ArrayVar);
-        pkt_arr->parent = u_wrap; pkt_arr->set_string("VpiName", "out_pkt");
-        pkt_arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
-        pkt_arr->add_list_ref("Ranges", make_range(db, pkt_arr, 1, 0));
-        auto* pkt_elem = db.create(UhdmObjectType::StructVar);
-        pkt_elem->parent = pkt_arr; pkt_elem->set_int("VpiSize", 4);
-        pkt_elem->set_ref("Typespec", pkt_ts);
-        pkt_arr->add_list_ref("Variables", pkt_elem);
-        u_wrap->add_list_ref("Variables", pkt_arr);
-
-        auto* ctrl = make_var(db, t, "ctrl", 72);
-        auto* cl = make_var(db, t, "cl", 8);
-        auto* tag_out = make_var(db, t, "tag_out", 4);
-        t->add_list_ref("Variables", ctrl);
-        t->add_list_ref("Variables", cl);
-        t->add_list_ref("Variables", tag_out);
-
-        auto* ca1 = db.create(UhdmObjectType::ContAssign);
-        ca1->parent = t;
-        ca1->set_ref("Lhs", make_ref(db, ca1, "ctrl", ctrl));
-        auto* bs1 = db.create(UhdmObjectType::BitSelect);
-        bs1->parent = ca1; bs1->set_string("VpiName", "i_memory.mem");
-        bs1->set_ref("Actual_group", make_hp(db, bs1, {"i_memory", "mem"}));
-        bs1->set_ref("VpiIndex", make_int_const(db, bs1, 0));
-        ca1->set_ref("Rhs", bs1);
-        t->add_list_ref("Cont_assigns", ca1);
-
-        auto* ca2 = db.create(UhdmObjectType::ContAssign);
-        ca2->parent = t;
-        ca2->set_ref("Lhs", make_ref(db, ca2, "cl", cl));
-        auto* ps = db.create(UhdmObjectType::PartSelect);
-        ps->parent = ca2;
-        auto* bs2 = db.create(UhdmObjectType::BitSelect);
-        bs2->parent = ps; bs2->set_string("VpiName", "i_memory.mem");
-        bs2->set_ref("Actual_group", make_hp(db, bs2, {"i_memory", "mem"}));
-        bs2->set_ref("VpiIndex", make_int_const(db, bs2, 0));
-        ps->set_ref("VpiParent", bs2);
-        ps->set_ref("Left_range", make_int_const(db, ps, 7));
-        ps->set_ref("Right_range", make_int_const(db, ps, 0));
-        ca2->set_ref("Rhs", ps);
-        t->add_list_ref("Cont_assigns", ca2);
-
-        auto* ca3 = db.create(UhdmObjectType::ContAssign);
-        ca3->parent = t;
-        ca3->set_ref("Lhs", make_ref(db, ca3, "tag_out", tag_out));
-        auto* php = db.create(UhdmObjectType::HierPath);
-        php->parent = ca3;
-        php->add_list_ref("Path_elems", make_ref(db, php, "u_wrapper", nullptr));
-        auto* pbs = db.create(UhdmObjectType::BitSelect);
-        pbs->parent = php; pbs->set_string("VpiName", "out_pkt");
-        pbs->set_ref("VpiIndex", make_int_const(db, pbs, 0));
-        php->add_list_ref("Path_elems", pbs);
-        php->add_list_ref("Path_elems", make_ref(db, php, "meta", nullptr));
-        php->add_list_ref("Path_elems", make_ref(db, php, "tag", nullptr));
-        ca3->set_ref("Rhs", php);
-        t->add_list_ref("Cont_assigns", ca3);
-
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "vsim_ard_w(") && contains(r.header_source, "extract_u64("),
-              "W240-1: hierarchical unpacked array read/slice and child struct-array member slice compile cleanly");
-    }
-
-    // W240-2: Virtual interface clocking block input sampling and @(t.mod0.cb) / @(t.mod1.cb) event waits.
-    {
-        UhdmDatabase db;
-        auto [design, t] = make_design(db, "t");
-        auto* mod0 = db.create(UhdmObjectType::ModuleInst);
-        mod0->parent = t; mod0->set_string("VpiName", "mod0"); mod0->set_string("VpiDefName", "work@Iface");
-        auto* if_attr = db.create(UhdmObjectType::Attribute);
-        if_attr->parent = mod0; if_attr->set_string("VpiName", "vfe.interface_inst.1"); if_attr->set_string("VpiValue", "1");
-        mod0->add_list_ref("Attributes", if_attr);
-        t->add_list_ref("Modules", mod0);
-
-        auto* clk = make_var(db, mod0, "clk", 1);
-        auto* inp = make_var(db, mod0, "inp", 1);
-        auto* io = make_var(db, mod0, "io", 1);
-        mod0->add_list_ref("Variables", clk);
-        mod0->add_list_ref("Variables", inp);
-        mod0->add_list_ref("Variables", io);
-
-        auto* cb = db.create(UhdmObjectType::ClockingBlock);
-        cb->parent = mod0; cb->set_string("VpiName", "cb");
-        auto* cev = db.create(UhdmObjectType::EventControl);
-        cev->parent = cb;
-        auto* pose = db.create(UhdmObjectType::Operation);
-        pose->parent = cev; pose->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
-        pose->add_list_ref("Operands", make_ref(db, pose, "clk", clk));
-        cev->set_ref("VpiCondition", pose);
-        cb->set_ref("Clocking_event", cev);
-
-        auto* cio_in = db.create(UhdmObjectType::ClockingIoDecl);
-        cio_in->parent = cb; cio_in->set_string("VpiName", "inp"); cio_in->set_int("VpiDirection", UhdmVpi::VpiInput);
-        cio_in->set_ref("Expr", make_ref(db, cio_in, "inp", inp));
-        cb->add_list_ref("Clocking_io_decls", cio_in);
-
-        auto* cio_io = db.create(UhdmObjectType::ClockingIoDecl);
-        cio_io->parent = cb; cio_io->set_string("VpiName", "io"); cio_io->set_int("VpiDirection", UhdmVpi::VpiInout);
-        cio_io->set_ref("Expr", make_ref(db, cio_io, "io", io));
-        cb->add_list_ref("Clocking_io_decls", cio_io);
-        mod0->add_list_ref("Clocking_blocks", cb);
-
-        auto* its = db.create(UhdmObjectType::InterfaceTypespec);
-        its->parent = t; its->set_string("VpiName", "Iface"); its->set_string("VpiDefName", "work@Iface");
-        auto* mod1 = make_var(db, t, "mod1", 64);
-        mod1->set_ref("Typespec", its);
-        mod1->set_ref("Expr", make_ref(db, mod1, "mod0", mod0));
-        auto* out_v = make_var(db, t, "out_v", 1);
-        t->add_list_ref("Variables", mod1);
-        t->add_list_ref("Variables", out_v);
-
-        auto* init = db.create(UhdmObjectType::Initial);
-        init->parent = t;
-        auto* bg = db.create(UhdmObjectType::Begin);
-        bg->parent = init;
-        auto* ec1 = db.create(UhdmObjectType::EventControl);
-        ec1->parent = bg;
-        ec1->set_ref("VpiCondition", make_hp(db, ec1, {"t", "mod0", "cb"}));
-        auto* a1 = db.create(UhdmObjectType::Assignment);
-        a1->parent = ec1; a1->set_bool("VpiBlocking", true);
-        a1->set_ref("Lhs", make_ref(db, a1, "out_v", out_v));
-        a1->set_ref("Rhs", make_hp(db, a1, {"t", "mod1", "cb", "inp"}));
-        ec1->set_ref("Stmt", a1);
-        bg->add_list_ref("Stmts", ec1);
-        auto* ec2 = db.create(UhdmObjectType::EventControl);
-        ec2->parent = bg;
-        ec2->set_ref("VpiCondition", make_hp(db, ec2, {"t", "mod1", "cb"}));
-        auto* a2 = db.create(UhdmObjectType::Assignment);
-        a2->parent = ec2; a2->set_bool("VpiBlocking", true);
-        a2->set_ref("Lhs", make_ref(db, a2, "out_v", out_v));
-        a2->set_ref("Rhs", make_hp(db, a2, {"t", "mod1", "cb", "io"}));
-        ec2->set_ref("Stmt", a2);
-        bg->add_list_ref("Stmts", ec2);
-        init->set_ref("Stmt", bg);
-        t->add_list_ref("Process", init);
-
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "_m___cb_cb_inp") && contains(r.header_source, "_m___cb_cb_io"),
-              "W240-2: virtual interface clocking input samples bind __cb_<cb>_<io> slots in _init_vifs()");
-    }
+    // W240-2 is simulated by csharp_hiermembers.sv.
 
     // W240-3: Unpacked real/wreal array slice succeeds while mismatched real vs integral slice is rejected.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         auto make_real_arr = [&](const char* nm) {
@@ -4179,7 +3962,7 @@ static void wave240_regressions() {
         ca->set_ref("Lhs", make_ref(db, ca, "vin_bus", dst_r));
         auto* ps = db.create(UhdmObjectType::PartSelect);
         ps->parent = ca;
-        ps->set_ref("VpiParent", make_ref(db, ps, "vin_upper_bus", src_r));
+        ps->set_ref("Actual_group", make_ref(db, ps, "vin_upper_bus", src_r));
         ps->set_ref("Left_range", make_int_const(db, ps, 1));
         ps->set_ref("Right_range", make_int_const(db, ps, 0));
         ca->set_ref("Rhs", ps);
@@ -4187,8 +3970,8 @@ static void wave240_regressions() {
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W240-3a: unpacked real/wreal array slice assignment compiles cleanly");
-    }
-    {
+    });
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         auto* src_r = db.create(UhdmObjectType::ArrayVar);
@@ -4208,7 +3991,7 @@ static void wave240_regressions() {
         ca->set_ref("Lhs", make_ref(db, ca, "dst_i", dst_i));
         auto* ps = db.create(UhdmObjectType::PartSelect);
         ps->parent = ca;
-        ps->set_ref("VpiParent", make_ref(db, ps, "src_r", src_r));
+        ps->set_ref("Actual_group", make_ref(db, ps, "src_r", src_r));
         ps->set_ref("Left_range", make_int_const(db, ps, 1));
         ps->set_ref("Right_range", make_int_const(db, ps, 0));
         ca->set_ref("Rhs", ps);
@@ -4216,10 +3999,10 @@ static void wave240_regressions() {
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(!r.ok(), "W240-3b: mismatched real vs integral unpacked array slice assignment is rejected");
-    }
+    });
 
     // W240-4: Fixed-array port binding from VpiAssignmentPatternOp initializes cleanly in init_static().
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, t] = make_design(db, "t");
         auto* sub = db.create(UhdmObjectType::ModuleInst);
@@ -4246,7 +4029,7 @@ static void wave240_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "init_static()"),
               "W240-4: fixed-array input port bound to VpiAssignmentPatternOp compiles cleanly");
-    }
+    });
 }
 
 static void wave241_regressions() {
@@ -4290,7 +4073,7 @@ static void wave241_regressions() {
     };
 
     // W241-1: Synchronous initial NBA (`a <= 22;`) is bracketed by snap0() and commit0().
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -4334,10 +4117,10 @@ static void wave241_regressions() {
         auto commit_pos = r.header_source.find("    commit0();\n");
         CHECK(r.ok() && snap_pos != std::string::npos && commit_pos != std::string::npos && snap_pos < commit_pos,
               "W241-1: synchronous initial NBA bracketed by snap0() and commit0()");
-    }
+    });
 
     // W241-2: Synchronous process::self() tracks _state and marks FINISHED on initial exit.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* pdefn = db.create(UhdmObjectType::ClassDefn);
@@ -4421,88 +4204,12 @@ static void wave241_regressions() {
               contains(r.header_source, "VProc::FINISHED") &&
               contains(r.header_source, "_init_pg"),
               "W241-2: synchronous process::self() tracks _state and marks FINISHED via _init_pg");
-    }
+    });
 
-    // W241-3: Part-select write to class field (`m_val.m_sus[1:0] = v;`) emits read-modify-write.
-    {
-        UhdmDatabase db;
-        auto [design, top] = make_design(db, "t");
-        auto* baz = db.create(UhdmObjectType::ClassDefn);
-        baz->parent = design;
-        baz->set_string("VpiName", "Baz");
-        auto* baz_ts = db.create(UhdmObjectType::ClassTypespec);
-        baz_ts->parent = baz;
-        baz_ts->set_string("VpiName", "Baz");
-        baz_ts->set_ref("Class_defn", baz);
-        auto* sus = make_var(db, baz_ts, "m_sus", 4);
-        baz_ts->add_list_ref("Variables", sus);
-        baz->add_list_ref("Class_typespecs", baz_ts);
-        design->add_list_ref("AllClasses", baz);
-
-        auto* foo = db.create(UhdmObjectType::ClassDefn);
-        foo->parent = design;
-        foo->set_string("VpiName", "Foo");
-        auto* foo_ts = db.create(UhdmObjectType::ClassTypespec);
-        foo_ts->parent = foo;
-        foo_ts->set_string("VpiName", "Foo");
-        foo_ts->set_ref("Class_defn", foo);
-        auto* m_val = db.create(UhdmObjectType::ClassVar);
-        m_val->parent = foo_ts;
-        m_val->set_string("VpiName", "m_val");
-        m_val->set_ref("Typespec", baz_ts);
-        foo_ts->add_list_ref("Variables", m_val);
-        foo->add_list_ref("Class_typespecs", foo_ts);
-
-        auto* upd = db.create(UhdmObjectType::Task);
-        upd->parent = foo;
-        upd->set_string("VpiName", "update");
-        upd->set_bool("VpiAutomatic", true);
-        auto* io_v = db.create(UhdmObjectType::IoDecl);
-        io_v->parent = upd;
-        io_v->set_string("VpiName", "v");
-        io_v->set_int("VpiDirection", UhdmVpi::VpiInput);
-        io_v->set_int("VpiSize", 2);
-        upd->add_list_ref("Io_decls", io_v);
-        auto* blk = db.create(UhdmObjectType::Begin);
-        blk->parent = upd;
-        auto* asgn = db.create(UhdmObjectType::Assignment);
-        asgn->parent = blk;
-        asgn->set_bool("VpiBlocking", true);
-        auto* ps = db.create(UhdmObjectType::PartSelect);
-        ps->parent = asgn;
-        ps->set_bool("VpiConstantSelect", true);
-        ps->set_ref("Left_range", make_int_const(db, ps, 1));
-        ps->set_ref("Right_range", make_int_const(db, ps, 0));
-        auto* hp = db.create(UhdmObjectType::HierPath);
-        hp->parent = ps;
-        hp->set_string("VpiName", "m_val.m_sus");
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "m_val", m_val));
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "m_sus", sus));
-        ps->set_ref("Actual_group", hp);
-        asgn->set_ref("Lhs", ps);
-        asgn->set_ref("Rhs", make_ref(db, asgn, "v", io_v));
-        blk->add_list_ref("Stmts", asgn);
-        upd->set_ref("Stmt", blk);
-        foo->add_list_ref("Task_funcs", upd);
-        design->add_list_ref("AllClasses", foo);
-
-        auto* fv = db.create(UhdmObjectType::ClassVar);
-        fv->parent = top;
-        fv->set_string("VpiName", "f");
-        fv->set_ref("Typespec", foo_ts);
-        top->add_list_ref("Variables", fv);
-
-        auto opts = mk_opts();
-        opts.verilator_compat = true;
-        auto r = velosim::compiler::emit_cpp26_model(db, opts);
-        auto mpos = r.header_source.find("m_update(");
-        auto fpos = mpos != std::string::npos ? r.header_source.find("f_m_sus", mpos) : std::string::npos;
-        CHECK(r.ok() && mpos != std::string::npos && fpos != std::string::npos,
-              "W241-3: part-select write to class field emits f_m_sus read-modify-write in m_update");
-    }
+    // W241-3 is simulated by csharp_hiermembers.sv.
 
     // W241-4: Unpacked union real member PartSelect uses bit_cast<uint64_t>/<double>, never sv_real_to_u64.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* ut = db.create(UhdmObjectType::UnionTypespec);
@@ -4589,7 +4296,7 @@ static void wave241_regressions() {
               contains(r.header_source, "std::bit_cast<double>") &&
               !contains(r.header_source, "sv_real_to_u64"),
               "W241-4: unpacked union real member preserves IEEE-754 bits on write and read");
-    }
+    });
 }
 
 static void wave242_regressions() {
@@ -4633,7 +4340,7 @@ static void wave242_regressions() {
     };
 
     // W242-1: Exact case statement with integer selector and real item compares as double.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* hit = make_var(db, top, "hit", 1);
@@ -4668,10 +4375,10 @@ static void wave242_regressions() {
         CHECK(r.ok() && contains(r.header_source, "const double ") &&
               contains(r.header_source, "== std::bit_cast<double>"),
               "W242-1: case with real item evaluates selector and items as double");
-    }
+    });
 
     // W242-2: %p recursively formats nested unpacked structs with fixed ArrayTypespec members.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* inner_s = db.create(UhdmObjectType::StructTypespec);
@@ -4749,7 +4456,7 @@ static void wave242_regressions() {
               contains(r.header_source, "next:") &&
               contains(r.header_source, "pattern_hex"),
               "W242-2: %p recursively formats nested unpacked structs with fixed arrays");
-    }
+    });
 }
 
 static void wave243_regressions() {
@@ -4800,7 +4507,7 @@ static void wave243_regressions() {
     };
 
     // W243-1: $fread preserves omitted start argument (VpiNullOp) before explicit count.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* mem = db.create(UhdmObjectType::ArrayVar);
@@ -4849,10 +4556,10 @@ static void wave243_regressions() {
               contains(r.header_source, ", false, 0, true,") &&
               !contains(r.header_source, ", true, vsim_sext(0x1ULL, 32), false, 0"),
               "W243-1: $fread treats VpiNullOp placeholder as omitted start argument");
-    }
+    });
 
     // W243-2: Self-determined VpiCastOp preserves inner operand width and signedness.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* u_in = make_var(db, top, "u_in", 3, false);
@@ -4881,9 +4588,10 @@ static void wave243_regressions() {
             sub->add_list_ref("Operands", make_ref(db, sub, src_var->name().c_str(), src_var));
             cast->add_list_ref("Operands", sub);
             mul->add_list_ref("Operands", cast);
-            mul->add_list_ref("Operands", make_int_const(db, mul, 31, 32, false));
+            // One unsigned operand would make the product unsigned (IEEE 1800-2023 11.8.1).
+            mul->add_list_ref("Operands", make_int_const(db, mul, 31, 32, sgn_sub));
             ca->set_ref("Rhs", mul);
-            top->add_list_ref("Cont_assign", ca);
+            top->add_list_ref("Cont_assigns", ca);
         };
         emit_ca(u_out, u_in, false);
         emit_ca(s_out, s_in, true);
@@ -4893,10 +4601,10 @@ static void wave243_regressions() {
               contains(r.header_source, "vsim_sext(") &&
               contains(r.header_source, ", 3)"),
               "W243-2: untyped VpiCastOp acts as self-determined width/signedness barrier");
-    }
+    });
 
     // W243-3: VpiStringConst decodes UTF-8 encoded Latin-1 bytes (0x80..0xFF) back to raw bytes.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* strv = make_var(db, top, "str", 32, false);
@@ -4919,75 +4627,12 @@ static void wave243_regressions() {
         CHECK(r.ok() && contains(r.header_source, "0xbf110aULL") &&
               !contains(r.header_source, "0xc2bf110aULL"),
               "W243-3: VpiStringConst decodes UTF-8 U+00BF to raw byte 0xBF");
-    }
+    });
 
-    // W243-4: always @(drv.my_event) compiles as periodic coroutine with null-safe wait guard.
-    {
-        UhdmDatabase db;
-        auto [design, top] = make_design(db, "t");
-        auto* cls = db.create(UhdmObjectType::ClassDefn);
-        cls->parent = design;
-        cls->set_string("VpiName", "Drv");
-        cls->set_string("VpiFullName", "Drv");
-        auto* ev = db.create(UhdmObjectType::NamedEvent);
-        ev->parent = cls;
-        ev->set_string("VpiName", "my_event");
-        cls->add_list_ref("Variables", ev);
-        design->add_list_ref("AllClasses", cls);
-
-        auto* cts = db.create(UhdmObjectType::ClassTypespec);
-        cts->parent = top;
-        cts->set_string("VpiName", "Drv");
-        cts->set_ref("Class_defn", cls);
-        auto* drv = db.create(UhdmObjectType::ClassVar);
-        drv->parent = top;
-        drv->set_string("VpiName", "drv");
-        drv->set_int("VpiSize", 64);
-        drv->set_ref("Typespec", cts);
-        top->add_list_ref("Variables", drv);
-        auto* cnt = make_var(db, top, "cnt", 32, true);
-        top->add_list_ref("Variables", cnt);
-
-        auto* alw = db.create(UhdmObjectType::Always);
-        alw->parent = top;
-        alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
-        auto* ec = db.create(UhdmObjectType::EventControl);
-        ec->parent = alw;
-        auto* hp = db.create(UhdmObjectType::HierPath);
-        hp->parent = ec;
-        hp->set_string("VpiName", "drv.my_event");
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "drv", drv));
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "my_event", ev));
-        ec->set_ref("VpiCondition", hp);
-        auto* inc = db.create(UhdmObjectType::Assignment);
-        inc->parent = ec;
-        inc->set_bool("VpiBlocking", true);
-        inc->set_ref("Lhs", make_ref(db, inc, "cnt", cnt));
-        auto* add = db.create(UhdmObjectType::Operation);
-        add->parent = inc;
-        add->set_int("VpiOpType", UhdmVpi::VpiAddOp);
-        add->add_list_ref("Operands", make_ref(db, add, "cnt", cnt));
-        add->add_list_ref("Operands", make_int_const(db, add, 1));
-        inc->set_ref("Rhs", add);
-        ec->set_ref("Stmt", inc);
-        alw->set_ref("Stmt", ec);
-        top->add_list_ref("Process", alw);
-
-        auto opts = mk_opts();
-        opts.verilator_compat = true;
-        opts.enable_coroutines = true;
-        opts.require_executable_timing = true;
-        opts.allow_delays = true;
-        opts.uniform_timescale = true;
-        auto r = velosim::compiler::emit_cpp26_model(db, opts);
-        CHECK(r.ok() && contains(r.header_source, "_coro_per_") &&
-              contains(r.header_source, "while (!(static_cast<bool>(") &&
-              contains(r.header_source, "await_trigger("),
-              "W243-4: always @(drv.my_event) defers null handle in periodic coroutine");
-    }
+    // W243-4 is simulated by csharp_classevents.sv.
 
     // W243-5: always @* with #1 delay executes once at time 0 before awaiting _ctrig_.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* cnt = make_var(db, top, "cnt", 32, true);
@@ -5030,15 +4675,14 @@ static void wave243_regressions() {
               contains(r.header_source, "bool _first = true;") &&
               contains(r.header_source, "if (!_first)"),
               "W243-5: always @* with timing delay executes initial pass at time 0");
-    }
+    });
 
     // W243-6: Fixed-size unpacked array input formals accept VpiConcatOp of arrays and scalars.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* int_ts = db.create(UhdmObjectType::IntTypespec);
         int_ts->parent = design;
-        int_ts->set_int("VpiSize", 32);
         int_ts->set_bool("VpiSigned", true);
 
         auto make_fixed_arr_ts = [&](UhdmNode* parent, int hi) {
@@ -5174,7 +4818,7 @@ static void wave243_regressions() {
               contains(r.header_source, "_sv.insert(") &&
               contains(r.header_source, "_sv.push_back("),
               "W243-6: fixed-size unpacked array input formals materialize VpiConcatOp");
-    }
+    });
 }
 
 static void wave244_regressions() {
@@ -5235,7 +4879,7 @@ static void wave244_regressions() {
     };
 
     // W244-1: vfe.md_index per-axis bounds checking in 2-state and 4-state.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* arr = db.create(UhdmObjectType::ArrayVar);
@@ -5288,10 +4932,10 @@ static void wave244_regressions() {
         auto r4 = velosim::compiler::emit_cpp26_model(db, opts4);
         CHECK(r4.ok() && contains(r4.header_source, "_valid &= (!_ix.x && _axis <"),
               "W244-1b: 4-state vfe.md_index emits per-axis 4-state bounds check");
-    }
+    });
 
     // W244-2: Fixed unpacked array RHS packs into VpiConcatOp LHS instead of silent 0ULL.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* arr = db.create(UhdmObjectType::ArrayVar);
@@ -5330,10 +4974,10 @@ static void wave244_regressions() {
         CHECK(r.ok() && contains(r.header_source, "<< 8u") &&
               contains(r.header_source, "out1"),
               "W244-2: fixed unpacked array RHS packs MSB-to-LSB into VpiConcatOp LHS");
-    }
+    });
 
     // W244-3: eval_const_4state in $isunknown, $countbits({66{1'bx}}, 1'bx), and VpiWildEqOp/VpiWildNeqOp.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* unk = make_var(db, top, "unk", 1, false);
@@ -5394,98 +5038,19 @@ static void wave244_regressions() {
         top->add_list_ref("Process", init);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && (contains(r.header_source, "unk = 0x1ULL") || contains(r.header_source, "unk = 1ULL")),
+        CHECK(r.ok() && contains(r.header_source, "_unk = static_cast<uint8_t>(1ULL);"),
               "W244-3a: constant $isunknown folds X literal to 1");
         CHECK(r.ok() && contains(r.header_source, "66ULL"),
               "W244-3b: constant $countbits({66{1'bx}}, 1'bx) folds to 66ULL");
         CHECK(r.ok() && contains(r.header_source, "weq") && contains(r.header_source, "wne") &&
               !contains(r.header_source, "0x1010"),
               "W244-3c: constant wildcard equality folds via eval_const_4state");
-    }
+    });
 
-    // W244-4: SVA 1-arm VpiIfOp vacuous pass branch and CaseProperty deferred default.
-    {
-        UhdmDatabase db;
-        auto [design, top] = make_design(db, "t");
-        auto* clk = make_var(db, top, "clk", 1, false);
-        auto* sel = make_var(db, top, "sel", 2, false);
-        auto* pass_cnt = make_var(db, top, "pass_cnt", 32, true);
-        top->add_list_ref("Variables", clk);
-        top->add_list_ref("Variables", sel);
-        top->add_list_ref("Variables", pass_cnt);
-
-        auto make_clk_ev = [&](UhdmNode* parent) {
-            auto* pos = db.create(UhdmObjectType::Operation);
-            pos->parent = parent;
-            pos->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
-            pos->add_list_ref("Operands", make_ref(db, pos, "clk", clk));
-            return pos;
-        };
-        auto make_inc = [&](UhdmNode* parent) {
-            auto* a = db.create(UhdmObjectType::Assignment);
-            a->parent = parent;
-            a->set_bool("VpiBlocking", true);
-            a->set_ref("Lhs", make_ref(db, a, "pass_cnt", pass_cnt));
-            auto* add = db.create(UhdmObjectType::Operation);
-            add->parent = a;
-            add->set_int("VpiOpType", UhdmVpi::VpiAddOp);
-            add->add_list_ref("Operands", make_ref(db, add, "pass_cnt", pass_cnt));
-            add->add_list_ref("Operands", make_int_const(db, add, 1));
-            a->set_ref("Rhs", add);
-            return a;
-        };
-        {
-            auto* asr = db.create(UhdmObjectType::AssertStmt);
-            asr->parent = top;
-            asr->set_string("VpiName", "a_if");
-            auto* ps = db.create(UhdmObjectType::PropertySpec);
-            ps->parent = asr;
-            ps->set_ref("VpiClockingEvent", make_clk_ev(ps));
-            auto* ifp = db.create(UhdmObjectType::Operation);
-            ifp->parent = ps;
-            ifp->set_int("VpiOpType", UhdmVpi::VpiIfOp);
-            ifp->add_list_ref("Operands", make_ref(db, ifp, "sel", sel));
-            ifp->add_list_ref("Operands", make_int_const(db, ifp, 1, 1, false));
-            ps->set_ref("VpiPropertyExpr", ifp);
-            asr->set_ref("VpiProperty", ps);
-            asr->set_ref("Stmt", make_inc(asr));
-            top->add_list_ref("Assertions", asr);
-        }
-        {
-            auto* asr = db.create(UhdmObjectType::AssertStmt);
-            asr->parent = top;
-            asr->set_string("VpiName", "a_case");
-            auto* ps = db.create(UhdmObjectType::PropertySpec);
-            ps->parent = asr;
-            ps->set_ref("VpiClockingEvent", make_clk_ev(ps));
-            auto* cp = db.create(UhdmObjectType::CaseProperty);
-            cp->parent = ps;
-            cp->set_ref("VpiCondition", make_ref(db, cp, "sel", sel));
-            auto* def_it = db.create(UhdmObjectType::CasePropertyItem);
-            def_it->parent = cp;
-            def_it->set_ref("Property_expr", make_int_const(db, def_it, 0, 1, false));
-            cp->add_list_ref("Case_property_items", def_it);
-            auto* arm2 = db.create(UhdmObjectType::CasePropertyItem);
-            arm2->parent = cp;
-            arm2->add_list_ref("Expressions", make_int_const(db, arm2, 2, 2, false));
-            arm2->set_ref("Property_expr", make_int_const(db, arm2, 1, 1, false));
-            cp->add_list_ref("Case_property_items", arm2);
-            ps->set_ref("VpiPropertyExpr", cp);
-            asr->set_ref("VpiProperty", ps);
-            top->add_list_ref("Assertions", asr);
-        }
-
-        auto opts = mk_opts();
-        opts.verilator_compat = true;
-        auto r = velosim::compiler::emit_cpp26_model(db, opts);
-        CHECK(r.ok() && contains(r.header_source, "P.enabled = [this]() -> bool { return !(") &&
-              contains(r.header_source, "return true;") &&
-              contains(r.header_source, "== (0x2ULL)"),
-              "W244-4: 1-arm VpiIfOp emits vacuous pass and CaseProperty defers default past later arms");
-    }
+    // W244-4 is simulated by csharp_svaforms.sv.
 
     // W244-5: nmos/pmos switches and multi-driver bufif1 gate merging.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* a = make_var(db, top, "a", 1, false);
@@ -5516,10 +5081,10 @@ static void wave244_regressions() {
         CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(1u, false,") &&
               contains(r.header_source, "== 0ULL"),
               "W244-5: merged bufif1 and nmos/pmos switches emit sv_tri_resolve_u64");
-    }
+    });
 
     // W244-6: Sequential UDP (VpiPrimType == 2) with edge rows and Initial emits old_e0_.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1, false);
@@ -5562,10 +5127,10 @@ static void wave244_regressions() {
         CHECK(r.ok() && contains(r.header_source, "old_e0_") &&
               contains(r.header_source, "sv_udp_match_2state"),
               "W244-6: sequential UDP emits old_e0_ history and edge table matcher");
-    }
+    });
 
     // W244-7: Wide periodic oscillator (always #10 wide_sig = ~wide_sig;, w == 96).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* ws = make_var(db, top, "wide_sig", 96, false);
@@ -5596,10 +5161,10 @@ static void wave244_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "_osc_tick()"),
               "W244-7: wide 96-bit periodic oscillator is accepted");
-    }
+    });
 
     // W244-8: Non-$finish startup peer ordering runs checks before $finish in same slot.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* done = make_var(db, top, "done", 1, false);
@@ -5643,10 +5208,10 @@ static void wave244_regressions() {
         const auto pos_fin = (pos_case == std::string::npos) ? std::string::npos : r.header_source.find("_record_task(false, true)", pos_case);
         CHECK(r.ok() && pos_done != std::string::npos && pos_fin != std::string::npos && pos_done < pos_fin,
               "W244-8: non-$finish startup peer runs before $finish in same slot");
-    }
+    });
 
     // W244-9: Split-always read-before-write sensitivity feedback marks comb_cyclic.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* in_a = make_var(db, top, "in_a", 8, false);
@@ -5677,10 +5242,10 @@ static void wave244_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && r.stats.comb_cyclic,
               "W244-9: split-always read-before-write preserves sensitivity feedback cycle");
-    }
+    });
 
     // W244-10: eval_p0() emits Active-before-NBA nested settle loop.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1, false);
@@ -5736,7 +5301,7 @@ static void wave244_regressions() {
         CHECK(r.ok() && contains(r.header_source, "_did_snap") &&
               pos_act != std::string::npos && pos_cmt != std::string::npos && pos_act < pos_cmt,
               "W244-10: eval_p0() runs inner Active loop before commit0()");
-    }
+    });
 }
 
 static void wave245_regressions() {
@@ -5780,7 +5345,7 @@ static void wave245_regressions() {
         return r;
     };
     // W245-1: eval_const_4state folds unary/arith/bitwise/logical/rel/inside X-expressions with !==.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* hit = make_var(db, top, "hit", 1, false);
@@ -5793,6 +5358,7 @@ static void wave245_regressions() {
             c->parent = p;
             c->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
             c->set_string("VpiValue", txt);
+            c->set_int("VpiSize", 4);
             return c;
         };
 
@@ -5805,7 +5371,7 @@ static void wave245_regressions() {
         auto* add = db.create(UhdmObjectType::Operation);
         add->parent = neq;
         add->set_int("VpiOpType", UhdmVpi::VpiAddOp);
-        add->add_list_ref("Operands", mk_x(add, "BIN:4'b000x"));
+        add->add_list_ref("Operands", mk_x(add, "BIN:000x"));
         add->add_list_ref("Operands", make_int_const(db, add, 1, 4, false));
         neq->add_list_ref("Operands", add);
         neq->add_list_ref("Operands", make_int_const(db, neq, 1, 4, false));
@@ -5821,20 +5387,20 @@ static void wave245_regressions() {
         auto* ins = db.create(UhdmObjectType::Operation);
         ins->parent = neq2;
         ins->set_int("VpiOpType", UhdmVpi::VpiInsideOp);
-        ins->add_list_ref("Operands", mk_x(ins, "BIN:4'b10x1"));
-        ins->add_list_ref("Operands", mk_x(ins, "BIN:4'b1011"));
+        ins->add_list_ref("Operands", mk_x(ins, "BIN:10x1"));
+        ins->add_list_ref("Operands", mk_x(ins, "BIN:1011"));
         neq2->add_list_ref("Operands", ins);
         neq2->add_list_ref("Operands", make_int_const(db, neq2, 0, 1, false));
         ca2->set_ref("Rhs", neq2);
         top->add_list_ref("Cont_assigns", ca2);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "hit = 1ULL;") && contains(r.header_source, "inside_hit = 1ULL;"),
+        CHECK(r.ok() && contains(r.header_source, "s0_hit = static_cast<uint8_t>(1ULL);") && contains(r.header_source, "s1_inside_hit = static_cast<uint8_t>(1ULL);"),
               "W245-1: eval_const_4state folds X-bearing arithmetic and inside with !==");
-    }
+    });
 
-    // W245-2: PartSelect with VpiSigned=true emits signed arithmetic right-shift in 2-state codegen.
-    {
+    // W245-2: PartSelect lowered from a signed packed struct member emits signed arithmetic right-shift in 2-state codegen.
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* a = make_var(db, top, "a", 16, false);
@@ -5850,8 +5416,12 @@ static void wave245_regressions() {
         asr->set_int("VpiOpType", UhdmVpi::VpiArithRShiftOp);
         auto* ps = db.create(UhdmObjectType::PartSelect);
         ps->parent = asr;
-        ps->set_bool("VpiSigned", true);
-        ps->set_ref("VpiParent", make_ref(db, ps, "a", a));
+        auto* member_ts = db.create(UhdmObjectType::ByteTypespec);
+        member_ts->parent = ps;
+        member_ts->set_bool("VpiSigned", true);
+        ps->set_ref("Typespec", member_ts);
+        ps->set_bool("VpiStructMember", true);
+        ps->set_ref("Actual_group", make_ref(db, ps, "a", a));
         ps->set_ref("Left_range", make_int_const(db, ps, 15, 32, true));
         ps->set_ref("Right_range", make_int_const(db, ps, 8, 32, true));
         asr->add_list_ref("Operands", ps);
@@ -5861,122 +5431,15 @@ static void wave245_regressions() {
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, ">>") && contains(r.header_source, "int64_t"),
-              "W245-2: VpiSigned PartSelect drives signed arithmetic right-shift");
-    }
+              "W245-2: signed struct-member PartSelect drives signed arithmetic right-shift");
+    });
 
-    // W245-3: Coroutine always wrapper checks KILLED, _coro_settle calls resume_deferred, eval settles post-eval_p0.
-    {
-        UhdmDatabase db;
-        auto [design, top] = make_design(db, "t");
-        auto* clk = make_var(db, top, "clk", 1, false);
-        auto* ev = db.create(UhdmObjectType::NamedEvent);
-        ev->parent = top;
-        ev->set_string("VpiName", "ev");
-        auto* y = make_var(db, top, "y", 8, false);
-        for (auto* v : {clk, ev, y}) top->add_list_ref("Variables", v);
+    // W245-3 is simulated by csharp_eventorder.sv.
 
-        auto* alw = db.create(UhdmObjectType::Always);
-        alw->parent = top;
-        alw->set_int("VpiAlwaysType", UhdmVpi::VpiAlways);
-        auto* ec = db.create(UhdmObjectType::EventControl);
-        ec->parent = alw;
-        ec->set_ref("VpiCondition", make_ref(db, ec, "ev", ev));
-        auto* asgn = db.create(UhdmObjectType::Assignment);
-        asgn->parent = ec;
-        asgn->set_bool("VpiBlocking", true);
-        asgn->set_ref("Lhs", make_ref(db, asgn, "y", y));
-        asgn->set_ref("Rhs", make_int_const(db, asgn, 7, 8, false));
-        ec->set_ref("Stmt", asgn);
-        alw->set_ref("Stmt", ec);
-        top->add_list_ref("Process", alw);
-
-        auto opts = mk_opts();
-        opts.verilator_compat = true;
-        opts.allow_delays = true;
-        opts.require_executable_timing = true;
-        auto r = velosim::compiler::emit_cpp26_model(db, opts);
-        CHECK(r.ok() &&
-              contains(r.header_source, "->state != vsim_rt::VProc::KILLED") &&
-              contains(r.header_source, "if (_coro_sched.resume_deferred()) _s = true;") &&
-              contains(r.header_source, "if (!_finished && (_coro_sched.has_active() || _coro_sched.has_zero())) _coro_settle();"),
-              "W245-3: coroutine always KILLED guard and deferred settle after eval_p0");
-    }
-
-    // W245-4: Non-automatic non-recursive task uses persistent _sf_* formal storage.
-    {
-        UhdmDatabase db;
-        auto [design, top] = make_design(db, "t");
-        auto* a = make_var(db, top, "a", 8, false);
-        auto* b = make_var(db, top, "b", 8, false);
-        auto* c = make_var(db, top, "c", 8, false);
-        for (auto* v : {a, b, c}) top->add_list_ref("Variables", v);
-
-        auto* tk = db.create(UhdmObjectType::Task);
-        tk->parent = top;
-        tk->set_string("VpiName", "st_task");
-        tk->set_bool("VpiAutomatic", false);
-        auto* io_in = db.create(UhdmObjectType::IoDecl);
-        io_in->parent = tk;
-        io_in->set_string("VpiName", "in_x");
-        io_in->set_int("VpiDirection", UhdmVpi::VpiInput);
-        io_in->set_int("VpiSize", 8);
-        auto* io_out = db.create(UhdmObjectType::IoDecl);
-        io_out->parent = tk;
-        io_out->set_string("VpiName", "out_y");
-        io_out->set_int("VpiDirection", UhdmVpi::VpiOutput);
-        io_out->set_int("VpiSize", 8);
-        auto* io_io = db.create(UhdmObjectType::IoDecl);
-        io_io->parent = tk;
-        io_io->set_string("VpiName", "io_z");
-        io_io->set_int("VpiDirection", UhdmVpi::VpiInout);
-        io_io->set_int("VpiSize", 8);
-        tk->add_list_ref("Io_decls", io_in);
-        tk->add_list_ref("Io_decls", io_out);
-        tk->add_list_ref("Io_decls", io_io);
-        auto* blk = db.create(UhdmObjectType::Begin);
-        blk->parent = tk;
-        auto* st1 = db.create(UhdmObjectType::Assignment);
-        st1->parent = blk;
-        st1->set_bool("VpiBlocking", true);
-        st1->set_ref("Lhs", make_ref(db, st1, "out_y", io_out));
-        st1->set_ref("Rhs", make_ref(db, st1, "in_x", io_in));
-        blk->add_list_ref("Stmts", st1);
-        auto* st2 = db.create(UhdmObjectType::Assignment);
-        st2->parent = blk;
-        st2->set_bool("VpiBlocking", true);
-        st2->set_ref("Lhs", make_ref(db, st2, "io_z", io_io));
-        st2->set_ref("Rhs", make_ref(db, st2, "out_y", io_out));
-        blk->add_list_ref("Stmts", st2);
-        tk->set_ref("Stmt", blk);
-        top->add_list_ref("Task_funcs", tk);
-
-        auto* init = db.create(UhdmObjectType::Initial);
-        init->parent = top;
-        auto* tc = db.create(UhdmObjectType::TaskCall);
-        tc->parent = init;
-        tc->set_string("VpiName", "st_task");
-        tc->add_list_ref("Tf_call_args", make_ref(db, tc, "a", a));
-        tc->add_list_ref("Tf_call_args", make_ref(db, tc, "b", b));
-        tc->add_list_ref("Tf_call_args", make_ref(db, tc, "c", c));
-        init->set_ref("Stmt", tc);
-        top->add_list_ref("Process", init);
-
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        const bool has_sf_in = contains(r.header_source, "_in_x{};");
-        const bool has_sf_out = contains(r.header_source, "_out_y{};");
-        const bool has_sf_io = contains(r.header_source, "_io_z{};");
-        const bool copies_in = contains(r.header_source, "_in_x = _arg_0;");
-        const bool skips_out_in = !contains(r.header_source, "_out_y = _arg_1;");
-        const bool copies_io_in = contains(r.header_source, "_io_z = _arg_2;");
-        const bool copies_out_out = contains(r.header_source, "_arg_1 = _sf_");
-        const bool copies_io_out = contains(r.header_source, "_arg_2 = _sf_");
-        CHECK(r.ok() && has_sf_in && has_sf_out && has_sf_io &&
-              copies_in && skips_out_in && copies_io_in && copies_out_out && copies_io_out,
-              "W245-4: static non-recursive task emits _sf_* formals with proper copy-in/out");
-    }
+    // W245-4 is simulated by csharp_statictask.sv.
 
     // W245-5: Recursive non-automatic task keeps formals stack-local (no _sf_* fields).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* a = make_var(db, top, "a", 8, false);
@@ -6025,7 +5488,7 @@ static void wave245_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && !contains(r.header_source, "_sf_"),
               "W245-5: recursive non-automatic task omits _sf_* static formal storage");
-    }
+    });
 }
 
 static void wave246_regressions() {
@@ -6082,7 +5545,7 @@ static void wave246_regressions() {
     };
 
     // W246-1: OT::Restrict is silently accepted at module scope without emitting assertions.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6101,10 +5564,10 @@ static void wave246_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && !contains(r.header_source, "_sva0"),
               "W246-1: OT::Restrict is accepted without generating assertion runtime");
-    }
+    });
 
     // W246-2: Verilator-format default SVA failure and pass-only gating (no abort when pass action exists).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6140,14 +5603,20 @@ static void wave246_regressions() {
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() &&
-              contains(r.header_source, "Assertion failed in t: 'assert' failed.") &&
+              contains(r.header_source, "Assertion failed in top.t: 'assert' failed.") &&
               contains(r.header_source, "Verilog $stop\\nAborting...") &&
               contains(r.header_source, "if (f) { ++_sva_fail_count; }"),
               "W246-2: default SVA fail matches Verilator format and pass-only assert does not abort");
-    }
+        // Verilator leaves the model unnamed when it also generates main.
+        auto self_driven = mk_opts();
+        self_driven.scope_root.clear();
+        auto own = velosim::compiler::emit_cpp26_model(db, self_driven);
+        CHECK(own.ok() && contains(own.header_source, "Assertion failed in t: 'assert' failed."),
+              "W246-2: a self-driven model reports the scope without the host's name");
+    });
 
     // W246-3: Associative-array struct-member slice RMW emits map lookup without fixed `< 0ULL` check.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* sts = db.create(UhdmObjectType::StructTypespec);
@@ -6159,7 +5628,6 @@ static void wave246_regressions() {
         m0->set_string("VpiName", "fails");
         auto* t0 = db.create(UhdmObjectType::IntTypespec);
         t0->parent = m0;
-        t0->set_int("VpiSize", 32);
         m0->set_ref("Typespec", t0);
         sts->add_list_ref("Members", m0);
         auto* m1 = db.create(UhdmObjectType::TypespecMember);
@@ -6167,7 +5635,6 @@ static void wave246_regressions() {
         m1->set_string("VpiName", "passs");
         auto* t1 = db.create(UhdmObjectType::IntTypespec);
         t1->parent = m1;
-        t1->set_int("VpiSize", 32);
         m1->set_ref("Typespec", t1);
         sts->add_list_ref("Members", m1);
 
@@ -6177,9 +5644,12 @@ static void wave246_regressions() {
         arr->set_int("VpiArrayType", UhdmVpi::VpiAssocArray);
         auto* kt = db.create(UhdmObjectType::IntTypespec);
         kt->parent = arr;
-        kt->set_int("VpiSize", 32);
         kt->set_bool("VpiSigned", true);
-        arr->set_ref("Index_typespec", kt);
+        auto* ats = db.create(UhdmObjectType::ArrayTypespec);
+        ats->parent = arr;
+        ats->set_int("VpiArrayType", UhdmVpi::VpiAssocArray);
+        ats->set_ref("Index_typespec", kt);
+        arr->set_ref("Typespec", ats);
         auto* el = make_var(db, arr, "", 64, false);
         el->set_ref("Typespec", sts);
         arr->add_list_ref("Variables", el);
@@ -6207,10 +5677,10 @@ static void wave246_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && !contains(r.header_source, "< 0ULL"),
               "W246-3: assoc-array struct-member slice RMW avoids fixed-array < 0ULL guard");
-    }
+    });
 
     // W246-4: Procedural if-gated concurrent assertion records P.enabled guard.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6238,12 +5708,12 @@ static void wave246_regressions() {
         top->add_list_ref("Process", alw);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "P.enabled = [this]() -> bool { return ((en != 0)); };"),
+        CHECK(r.ok() && contains(r.header_source, "P.enabled = [this]() -> bool { return ((static_cast<uint64_t>(s1_en) != 0)); };"),
               "W246-4: procedural if-gated concurrent assertion preserves P.enabled guard");
-    }
+    });
 
     // W246-5: Nested #-#/#=#, nested PropertySpec multi-disable iff, and double VpiNotOp peel.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6286,44 +5756,12 @@ static void wave246_regressions() {
         top->add_list_ref("Assertions", asr);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "d1 != 0") && contains(r.header_source, "d2 != 0") &&
+        CHECK(r.ok() && contains(r.header_source, "_d1) != 0") && contains(r.header_source, "_d2) != 0") &&
               contains(r.header_source, "P.neg = false;"),
               "W246-5: nested PropertySpec merges disable iff, peels double not, and lowers nested #=#");
-    }
+    });
 
-    // W246-6 & W246-7: Named-event @e clocking emits _sva_tick_ev() via VEvent::gen() and end-of-eval flush.
-    {
-        UhdmDatabase db;
-        auto [design, top] = make_design(db, "t");
-        auto* ev = db.create(UhdmObjectType::NamedEvent);
-        ev->parent = top;
-        ev->set_string("VpiName", "ev");
-        auto* ok = make_var(db, top, "ok", 1);
-        top->add_list_ref("Variables", ev);
-        top->add_list_ref("Variables", ok);
-
-        auto* asr = db.create(UhdmObjectType::AssertStmt);
-        asr->parent = top;
-        auto* ps = db.create(UhdmObjectType::PropertySpec);
-        ps->parent = asr;
-        auto* ec = db.create(UhdmObjectType::EventControl);
-        ec->parent = ps;
-        ec->set_ref("VpiCondition", make_ref(db, ec, "ev", ev));
-        ps->set_ref("VpiClockingEvent", ec);
-        ps->set_ref("VpiPropertyExpr", make_ref(db, ps, "ok", ok));
-        asr->set_ref("VpiProperty", ps);
-        top->add_list_ref("Assertions", asr);
-
-        auto opts = mk_opts();
-        opts.allow_delays = true;
-        opts.require_executable_timing = true;
-        auto r = velosim::compiler::emit_cpp26_model(db, opts);
-        CHECK(r.ok() &&
-              contains(r.header_source, "void _sva_tick_ev()") &&
-              contains(r.header_source, ").gen()") &&
-              contains(r.header_source, "if (_finished && !_aborted) { try { _sva_tick_ev();"),
-              "W246-6/7: named-event @e emits _sva_tick_ev() and end-of-eval flush before _coro_clear");
-    }
+    // W246-6 is simulated by csharp_eventorder.sv.
 }
 
 static void wave247_regressions() {
@@ -6405,7 +5843,7 @@ static void wave247_regressions() {
 
     // W247-1: alias_sig merges child inout and output tri1 net ports onto parent net
     // without emitting one-way IK::Bind and propagates VpiTri1 polarity.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* t_p = make_net(db, top, "t_p", 1, UhdmVpi::VpiTri);
@@ -6447,14 +5885,14 @@ static void wave247_regressions() {
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() &&
-              !contains(r.header_source, "t_c") &&
-              !contains(r.header_source, "io_c") &&
+              !contains(r.header_source, "_t_c") &&
+              !contains(r.header_source, "_io_c") &&
               contains(r.header_source, "sv_tri_pull_u64(1u, true)"),
               "W247-1: alias_sig merges child output tri1 and inout net ports and propagates VpiTri1");
-    }
+    });
 
     // W247-2: pullup(tn) absorbs into VpiTri1 and IK::Bind from pure-'z wire drives pull-high (t_tri_unconn).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* z1 = make_net(db, top, "z1", 1, UhdmVpi::VpiWire);
@@ -6483,7 +5921,7 @@ static void wave247_regressions() {
         pu->parent = sub;
         pu->set_string("VpiDefName", "pullup");
         make_prim_term(db, pu, 0, make_ref(db, pu, "tn", tn));
-        sub->add_list_ref("Primitive", pu);
+        sub->add_list_ref("Primitives", pu);
         top->add_list_ref("Modules", sub);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
@@ -6491,10 +5929,10 @@ static void wave247_regressions() {
               contains(r.header_source, "sv_tri_pull_u64(1u, true)") &&
               contains(r.header_source, "1ULL"),
               "W247-2: pullup gate and pure-'z IK::Bind resolve tri1 net to pull-high");
-    }
+    });
 
     // W247-3: Multi-driver tristate ContAssign (en ? a : 1'bz) on plain tri net merges via sv_tri_resolve_u64.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* w = make_net(db, top, "w", 1, UhdmVpi::VpiTri);
@@ -6524,10 +5962,10 @@ static void wave247_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_tri_resolve_u64("),
               "W247-3: multi-driver tristate ContAssign on plain tri merges into sv_tri_resolve_u64");
-    }
+    });
 
     // W247-4: initial block with NBA before @(posedge clk) (wait_prefix_) compiles cleanly (t_initial_dlyass2).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6562,10 +6000,10 @@ static void wave247_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && !contains(r.header_source, "initial NBA before first edge wait"),
               "W247-4: initial NBA before first edge wait lowers cleanly without unsupported error");
-    }
+    });
 
     // W247-5: Class EnumVar property populates enum_vals for .name() (t_fork_join_none_class_cap).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* ets = db.create(UhdmObjectType::EnumTypespec);
@@ -6639,10 +6077,10 @@ static void wave247_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "FOO") && contains(r.header_source, "BAR"),
               "W247-5: class EnumVar property populates enum_vals for .name() queries");
-    }
+    });
 
     // W247-6: Class method returning unpacked string-struct (mixed_record) supports c.get_cstr().m_strg (t_struct_unpacked).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* sts = db.create(UhdmObjectType::StructTypespec);
@@ -6723,7 +6161,7 @@ static void wave247_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "m_strg"),
               "W247-6: class method returning mixed_record supports member selection .m_strg");
-    }
+    });
 }
 
 static void wave248_regressions() {
@@ -6795,7 +6233,7 @@ static void wave248_regressions() {
     };
 
     // W248-1: Outer reject_on precedes inner accept_on in emitted P.aborts order.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6826,10 +6264,10 @@ static void wave248_regressions() {
         auto p_acc = r.header_source.find("P.aborts.push_back({true,");
         CHECK(r.ok() && p_rej != std::string::npos && p_acc != std::string::npos && p_rej < p_acc,
               "W248-1: nested reject_on/accept_on emits outermost-first P.aborts order");
-    }
+    });
 
     // W248-2: Non-consecutive repetition antecedent sets P.ante_isolate = true.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6857,10 +6295,10 @@ static void wave248_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "P.ante_isolate = true"),
               "W248-2: non-consecutive repetition antecedent sets P.ante_isolate = true");
-    }
+    });
 
     // W248-3: Unbounded sequence AND splits into cons and cons2 (P.has_and_rhs = true).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6897,11 +6335,11 @@ static void wave248_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "P.has_and_rhs = true") && contains(r.header_source, "P.cons2.steps.push_back"),
               "W248-3: unbounded sequence AND emits P.has_and_rhs and P.cons2.steps");
-    }
+    });
 
     // W248-4 & W248-5: $future_gclk(a) != a emits _svf_valid gating and _svh previous-tick sampling;
     // $rising_gclk/$falling_gclk/$steady_gclk/$changing_gclk compile cleanly.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [design, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -6942,7 +6380,7 @@ static void wave248_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_svf_valid0") && contains(r.header_source, "_svh0_0[0]"),
               "W248-4/5: $future_gclk gates tick 0 with _svf_valid and shifts bare RefObj; $rising_gclk compiles");
-    }
+    });
 }
 
 static void wave249_regressions() {
@@ -6998,7 +6436,7 @@ static void wave249_regressions() {
         return ec;
     };
     // W249-1: SVA PropertyDecl local var + vfe.sva.match_item lowering.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -7067,9 +6505,9 @@ static void wave249_regressions() {
                   contains(r.header_source, "P.match_fns.push_back(") &&
                   contains(r.header_source, "_lv[0]"),
               "W249-1: SVA PropertyDecl local vars and match items emit init_locals/match_fns/_lv");
-    }
+    });
     // W249-2/3/4: immediate assert default fail, $stop Aborting..., $error prefix, NamedBegin %m.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* init = db.create(UhdmObjectType::Initial);
@@ -7095,7 +6533,7 @@ static void wave249_regressions() {
         st->line_no = 7;
         st->set_string("VpiName", "$stop");
         nb->add_list_ref("Stmts", st);
-        init->set_ref("VpiStmt", nb);
+        init->set_ref("Stmt", nb);
         top->add_list_ref("Process", init);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
@@ -7103,9 +6541,9 @@ static void wave249_regressions() {
                   contains(r.header_source, "[%0t] %%Error: w249.sv:6: top.t.blk_a") &&
                   contains(r.header_source, "Verilog $stop\\nAborting..."),
               "W249-2/3/4: immediate assert, $error prefix, $stop Aborting..., and NamedBegin %m");
-    }
+    });
     // W249-5: $printtimescale uses ModuleInst def_name and child checker/program MethodTaskCall resolves.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "mod");
         auto* chk = db.create(UhdmObjectType::ModuleInst);
@@ -7119,7 +6557,7 @@ static void wave249_regressions() {
         auto* pts = db.create(UhdmObjectType::SysTaskCall);
         pts->parent = fn;
         pts->set_string("VpiName", "$printtimescale");
-        fn->set_ref("VpiStmt", pts);
+        fn->set_ref("Stmt", pts);
         chk->add_list_ref("Task_funcs", fn);
         top->add_list_ref("Modules", chk);
         auto* init = db.create(UhdmObjectType::Initial);
@@ -7131,13 +6569,13 @@ static void wave249_regressions() {
         pfx->parent = mc;
         pfx->set_string("VpiName", "chk");
         mc->set_ref("Prefix", pfx);
-        init->set_ref("VpiStmt", mc);
+        init->set_ref("Stmt", mc);
         top->add_list_ref("Process", init);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "Time scale of CHK is "),
               "W249-5: child ModuleInst method call resolves and $printtimescale uses def_name CHK");
-    }
+    });
 }
 
 static void wave250_regressions() {
@@ -7181,7 +6619,7 @@ static void wave250_regressions() {
         return r;
     };
     // W250-1: wide (>64-bit) part-select force/release emits per-word fz/fv.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* wb = make_var(db, top, "wb", 96);
@@ -7194,7 +6632,7 @@ static void wave250_regressions() {
         f->parent = beg;
         auto* ps = db.create(UhdmObjectType::PartSelect);
         ps->parent = f;
-        ps->set_ref("VpiParent", make_ref(db, ps, "wb", wb));
+        ps->set_ref("Actual_group", make_ref(db, ps, "wb", wb));
         ps->set_ref("Left_range", make_const(db, ps, 95, 32));
         ps->set_ref("Right_range", make_const(db, ps, 1, 32));
         f->set_ref("Lhs", ps);
@@ -7204,19 +6642,19 @@ static void wave250_regressions() {
         rel->parent = beg;
         auto* ps2 = db.create(UhdmObjectType::PartSelect);
         ps2->parent = rel;
-        ps2->set_ref("VpiParent", make_ref(db, ps2, "wb", wb));
+        ps2->set_ref("Actual_group", make_ref(db, ps2, "wb", wb));
         ps2->set_ref("Left_range", make_const(db, ps2, 95, 32));
         ps2->set_ref("Right_range", make_const(db, ps2, 1, 32));
         rel->set_ref("Lhs", ps2);
         beg->add_list_ref("Stmts", rel);
-        init->set_ref("VpiStmt", beg);
+        init->set_ref("Stmt", beg);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "fz0{}, fv0{}") && contains(r.header_source, ".w[1]"),
               "W250-1: wide part-select force/release emits per-word fz/fv");
-    }
+    });
     // W250-2: live force from non-startup driver is accepted (no rejection).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -7247,15 +6685,15 @@ static void wave250_regressions() {
         f->set_ref("Lhs", make_ref(db, f, "dst", dst));
         f->set_ref("Rhs", make_ref(db, f, "src", src));
         beg->add_list_ref("Stmts", f);
-        ec->set_ref("VpiStmt", beg);
-        alw->set_ref("VpiStmt", ec);
+        ec->set_ref("Stmt", beg);
+        alw->set_ref("Stmt", ec);
         top->add_list_ref("Process", alw);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_force_from"),
               "W250-2: live force from non-startup driver compiles cleanly");
-    }
+    });
     // W250-3: live slice force on <=64-bit scalar emits _sfact_.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* s = make_var(db, top, "s", 4);
@@ -7268,62 +6706,17 @@ static void wave250_regressions() {
         f->parent = init;
         auto* bs = db.create(UhdmObjectType::BitSelect);
         bs->parent = f;
-        bs->set_ref("VpiParent", make_ref(db, bs, "s", s));
+        bs->set_ref("Actual_group", make_ref(db, bs, "s", s));
         bs->set_ref("VpiIndex", make_const(db, bs, 1, 32));
         f->set_ref("Lhs", bs);
         f->set_ref("Rhs", make_ref(db, f, "b", b));
-        init->set_ref("VpiStmt", f);
+        init->set_ref("Stmt", f);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "bool _sfact_"),
               "W250-3: live slice force emits _sfact_ flag and applies in eval_comb");
-    }
-    // W250-4: fixed unpacked array element force/release emits _afm_/_afv_.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* arr = db.create(UhdmObjectType::ArrayVar);
-        arr->parent = top;
-        arr->set_string("VpiName", "mem");
-        arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
-        auto* el = db.create(UhdmObjectType::LogicVar);
-        el->parent = arr;
-        el->set_int("VpiSize", 8);
-        arr->add_list_ref("Variables", el);
-        auto* rng = db.create(UhdmObjectType::Range);
-        rng->parent = arr;
-        rng->set_ref("Left_expr", make_const(db, rng, 0, 32));
-        rng->set_ref("Right_expr", make_const(db, rng, 3, 32));
-        arr->add_list_ref("Ranges", rng);
-        top->add_list_ref("Array_vars", arr);
-        auto* init = db.create(UhdmObjectType::Initial);
-        init->parent = top;
-        auto* beg = db.create(UhdmObjectType::Begin);
-        beg->parent = init;
-        auto* f = db.create(UhdmObjectType::Force);
-        f->parent = beg;
-        auto* bs = db.create(UhdmObjectType::BitSelect);
-        bs->parent = f;
-        bs->set_ref("VpiParent", make_ref(db, bs, "mem", arr));
-        bs->set_ref("VpiIndex", make_const(db, bs, 1, 32));
-        f->set_ref("Lhs", bs);
-        f->set_ref("Rhs", make_const(db, f, 0x5a, 8, false));
-        beg->add_list_ref("Stmts", f);
-        auto* rel = db.create(UhdmObjectType::Release);
-        rel->parent = beg;
-        auto* bs2 = db.create(UhdmObjectType::BitSelect);
-        bs2->parent = rel;
-        bs2->set_ref("VpiParent", make_ref(db, bs2, "mem", arr));
-        bs2->set_ref("VpiIndex", make_const(db, bs2, 1, 32));
-        rel->set_ref("Lhs", bs2);
-        beg->add_list_ref("Stmts", rel);
-        init->set_ref("VpiStmt", beg);
-        top->add_list_ref("Process", init);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "_afm_") && contains(r.header_source, "_afv_") &&
-                  contains(r.header_source, "_force_settle()"),
-              "W250-4: fixed unpacked array force/release emits _afm_/_afv_ and calls _force_settle");
-    }
+    });
+    // W250-4 is simulated by csharp_eventorder.sv.
 }
 
 void wave251_regressions() {
@@ -7354,7 +6747,6 @@ void wave251_regressions() {
         c->parent = p;
         c->set_int("VpiSize", bits);
         c->set_int("VpiConstType", is_signed ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
-        c->set_bool("VpiSigned", is_signed);
         c->set_string("VpiValue", (is_signed ? "INT:" : "UINT:") + std::to_string(val));
         c->set_string("VpiDecompile", std::to_string(val));
         return c;
@@ -7381,7 +6773,7 @@ void wave251_regressions() {
         return op;
     };
     // W251-1: non-task function with fork...join_none emits detached _coro_fork_ helper.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* y = make_var(db, top, "y", 32);
@@ -7420,14 +6812,14 @@ void wave251_regressions() {
         fc->set_string("VpiName", "fun");
         fc->set_ref("Function", fn);
         ia->set_ref("Rhs", fc);
-        init->set_ref("VpiStmt", ia);
+        init->set_ref("Stmt", ia);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_coro_fork_"),
               "W251-1: non-task function fork...join_none emits detached VCoro helper");
-    }
+    });
     // W251-2: initial block with local variable and #0 delay activates coroutine mode.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* out = make_var(db, top, "out", 8);
@@ -7448,14 +6840,14 @@ void wave251_regressions() {
         a->set_ref("Rhs", make_ref(db, a, "tmp", lv));
         dc->set_ref("Stmt", a);
         beg->add_list_ref("Stmts", dc);
-        init->set_ref("VpiStmt", beg);
+        init->set_ref("Stmt", beg);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_coro_sched"),
               "W251-2: initial block with local var and #0 activates coroutine mode");
-    }
+    });
     // W251-3: nonblocking intra-assignment delay to static task output formal queues into nba_events.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* x5 = make_var(db, top, "x5", 32);
@@ -7490,52 +6882,15 @@ void wave251_regressions() {
         tc->set_string("VpiName", "t5");
         tc->set_ref("Task", tk);
         tc->add_list_ref("Tf_call_args", make_ref(db, tc, "x5", x5));
-        init->set_ref("VpiStmt", tc);
+        init->set_ref("Stmt", tc);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_coro_sched.nba_events.push_back("),
               "W251-3: nonblocking intra-assign to static task formal defers store to nba_events");
-    }
-    // W251-4: coroutine eval() emits bounded has_timed_at(_now) drain loop after eval_p0().
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* clk = make_var(db, top, "clk", 1);
-        auto* q = make_var(db, top, "q", 1);
-        top->add_list_ref("Variables", clk);
-        top->add_list_ref("Variables", q);
-        auto* init = db.create(UhdmObjectType::Initial);
-        init->parent = top;
-        auto* dc = db.create(UhdmObjectType::DelayControl);
-        dc->parent = init;
-        dc->set_ref("Delay", make_const(db, dc, 1, 32));
-        auto* a = db.create(UhdmObjectType::Assignment);
-        a->parent = dc;
-        a->set_bool("VpiBlocking", true);
-        a->set_ref("Lhs", make_ref(db, a, "clk", clk));
-        a->set_ref("Rhs", make_const(db, a, 1, 1));
-        dc->set_ref("Stmt", a);
-        init->set_ref("VpiStmt", dc);
-        top->add_list_ref("Process", init);
-        auto* alw = db.create(UhdmObjectType::Always);
-        alw->parent = top;
-        auto* ec = db.create(UhdmObjectType::EventControl);
-        ec->parent = alw;
-        ec->set_ref("VpiCondition", make_posedge(db, ec, "clk", clk));
-        auto* qa = db.create(UhdmObjectType::Assignment);
-        qa->parent = ec;
-        qa->set_bool("VpiBlocking", true);
-        qa->set_ref("Lhs", make_ref(db, qa, "q", q));
-        qa->set_ref("Rhs", make_const(db, qa, 1, 1));
-        ec->set_ref("VpiStmt", qa);
-        alw->set_ref("VpiStmt", ec);
-        top->add_list_ref("Process", alw);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "has_timed_at(_now)"),
-              "W251-4: coroutine eval() drains timed/active/zero/NBA events at _now after eval_p0()");
-    }
+    });
+    // W251-4 is simulated by csharp_eventorder.sv.
     // W251-5: emit_vpi=true allows initial edge wait inside loop via coroutine mode.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -7563,16 +6918,16 @@ void wave251_regressions() {
         ec->set_ref("VpiCondition", make_posedge(db, ec, "clk", clk));
         auto* ns = db.create(UhdmObjectType::NullStmt);
         ns->parent = ec;
-        ec->set_ref("VpiStmt", ns);
+        ec->set_ref("Stmt", ns);
         lp->set_ref("VpiStmt", ec);
-        init->set_ref("VpiStmt", lp);
+        init->set_ref("Stmt", lp);
         top->add_list_ref("Process", init);
         auto opts = mk_opts();
         opts.emit_vpi = true;
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "_register_vpi()") && contains(r.header_source, "_coro_sched"),
               "W251-5: emit_vpi=true coexists with coroutine initial edge wait inside loop");
-    }
+    });
 }
 
 void wave252_regressions() {
@@ -7620,7 +6975,7 @@ void wave252_regressions() {
         return r;
     };
     // W252-1: --no-timing lowers delayed continuous assign as undelayed (t_order.v:68).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* a = make_var(db, top, "a", 1);
@@ -7639,9 +6994,9 @@ void wave252_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts(false, false));
         CHECK(r.ok() && !contains(r.header_source, "_inertial"),
               "W252-1: --no-timing bypasses continuous assign inertial delay");
-    }
+    });
     // W252-2: rise/fall #(5,3) emits schedule_rf() on continuous assign and Gate primitive.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* in = make_var(db, top, "in", 1);
@@ -7676,9 +7031,9 @@ void wave252_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "schedule_rf("),
               "W252-2: rise/fall #(5,3) emits schedule_rf() on ContAssign and Gate");
-    }
+    });
     // W252-3: dynamic delay expression on continuous assign lowers to runtime ticks.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* in = make_var(db, top, "in", 1);
@@ -7700,44 +7055,10 @@ void wave252_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_inertial0.schedule("),
               "W252-3: dynamic delay expression on continuous assign compiles with runtime ticks");
-    }
-    // W252-4: constant BitSelect on fixed unpacked Arr* accepts inertial delay.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* arr = db.create(UhdmObjectType::ArrayVar);
-        arr->parent = top;
-        arr->set_string("VpiName", "val");
-        arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
-        auto* el = db.create(UhdmObjectType::LogicVar);
-        el->parent = arr;
-        el->set_int("VpiSize", 4);
-        arr->add_list_ref("Variables", el);
-        auto* rng = db.create(UhdmObjectType::Range);
-        rng->parent = arr;
-        rng->set_ref("Left_expr", make_const(db, rng, 0, 32));
-        rng->set_ref("Right_expr", make_const(db, rng, 2, 32));
-        arr->add_list_ref("Ranges", rng);
-        top->add_list_ref("Array_vars", arr);
-        auto* ca = db.create(UhdmObjectType::ContAssign);
-        ca->parent = top;
-        auto* dc = db.create(UhdmObjectType::DelayControl);
-        dc->parent = ca;
-        dc->set_string("VpiDelay", "#4");
-        ca->set_ref("Delay", dc);
-        auto* lbs = db.create(UhdmObjectType::BitSelect);
-        lbs->parent = ca; lbs->set_ref("VpiParent", make_ref(db, lbs, "val", arr)); lbs->set_ref("VpiIndex", make_const(db, lbs, 1, 32));
-        auto* rbs = db.create(UhdmObjectType::BitSelect);
-        rbs->parent = ca; rbs->set_ref("VpiParent", make_ref(db, rbs, "val", arr)); rbs->set_ref("VpiIndex", make_const(db, rbs, 0, 32));
-        ca->set_ref("Lhs", lbs);
-        ca->set_ref("Rhs", rbs);
-        top->add_list_ref("Cont_assigns", ca);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "_inertial0.schedule("),
-              "W252-4: constant BitSelect on fixed unpacked Arr* lowers inertial delay");
-    }
+    });
+    // W252-4 is simulated by csharp_eventorder.sv.
     // W252-5: mixed edge/level sensitivity (posedge clk or data) lowers cleanly into IK::Seq.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* clk = make_var(db, top, "clk", 1);
@@ -7762,13 +7083,13 @@ void wave252_regressions() {
         a->parent = ec; a->set_bool("VpiBlocking", false);
         a->set_ref("Lhs", make_ref(db, a, "q", q));
         a->set_ref("Rhs", make_ref(db, a, "data", data));
-        ec->set_ref("VpiStmt", a);
-        alw->set_ref("VpiStmt", ec);
+        ec->set_ref("Stmt", a);
+        alw->set_ref("Stmt", ec);
         top->add_list_ref("Process", alw);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "prev_e0_0") && contains(r.header_source, "prev_c0_0"),
               "W252-5: mixed edge/level sensitivity emits both edge and change triggers");
-    }
+    });
 }
 
 void wave253_regressions() {
@@ -7814,7 +7135,7 @@ void wave253_regressions() {
         return r;
     };
     // W253-1: competing ContAssign drive strengths emit sv_strength_resolve_u64.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* a = make_net(db, top, "a", 1);
@@ -7831,9 +7152,9 @@ void wave253_regressions() {
         CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64") &&
                   contains(r.header_source, "8u, 8u") && contains(r.header_source, "32u, 32u"),
               "W253-1: competing ContAssign drive strengths emit sv_strength_resolve_u64");
-    }
+    });
     // W253-2: partial-Z constant 3'b01z produces valid_mask 0x6.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* b = make_net(db, top, "b", 3);
@@ -7853,9 +7174,9 @@ void wave253_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64") && contains(r.header_source, "6ULL"),
               "W253-2: partial-Z constant 3'b01z emits valid_mask 6ULL");
-    }
+    });
     // W253-3: Gate (nor pull0,weak1) merged with ContAssign (strong0,weak1).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* a = make_net(db, top, "a", 1);
@@ -7875,9 +7196,9 @@ void wave253_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64"),
               "W253-3: Gate and ContAssign merge under sv_strength_resolve_u64");
-    }
+    });
     // W253-4: pullup + buf (strong0, pull1) on BitSelect bus[0].
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* bus = make_net(db, top, "bus", 2);
@@ -7886,7 +7207,7 @@ void wave253_regressions() {
         top->add_list_ref("Nets", in);
         auto mk_bs = [&](UhdmNode* p) {
             auto* bs = db.create(UhdmObjectType::BitSelect);
-            bs->parent = p; bs->set_ref("VpiParent", make_ref(db, bs, "bus", bus));
+            bs->parent = p; bs->set_ref("Actual_group", make_ref(db, bs, "bus", bus));
             bs->set_ref("VpiIndex", make_const(db, bs, 0, 32));
             return bs;
         };
@@ -7906,7 +7227,7 @@ void wave253_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64"),
               "W253-4: pullup and buf on BitSelect bus[0] merge under sv_strength_resolve_u64");
-    }
+    });
 }
 
 void wave254_regressions() {
@@ -7950,103 +7271,11 @@ void wave254_regressions() {
         c->set_string("VpiValue", "UINT:" + std::to_string(val));
         return c;
     };
-    // W254-1: two-state VpiInout non-net variable port aliases child directly to parent.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* pi = make_var(db, top, "pi", 8);
-        auto* po = make_var(db, top, "po", 8);
-        top->add_list_ref("Variables", pi);
-        top->add_list_ref("Variables", po);
-        auto* ch = db.create(UhdmObjectType::ModuleInst);
-        ch->parent = top; ch->set_string("VpiName", "u"); ch->set_string("VpiDefName", "sub");
-        auto* ci = make_var(db, ch, "ci", 8);
-        auto* co = make_var(db, ch, "co", 8);
-        ch->add_list_ref("Variables", ci);
-        ch->add_list_ref("Variables", co);
-        auto* p0 = db.create(UhdmObjectType::Port);
-        p0->parent = ch; p0->set_string("VpiName", "ci"); p0->set_int("VpiDirection", UhdmVpi::VpiInout);
-        p0->set_ref("High_conn", make_ref(db, p0, "pi", pi)); p0->set_ref("Low_conn", make_ref(db, p0, "ci", ci));
-        auto* p1 = db.create(UhdmObjectType::Port);
-        p1->parent = ch; p1->set_string("VpiName", "co"); p1->set_int("VpiDirection", UhdmVpi::VpiInout);
-        p1->set_ref("High_conn", make_ref(db, p1, "po", po)); p1->set_ref("Low_conn", make_ref(db, p1, "co", co));
-        ch->add_list_ref("Ports", p0); ch->add_list_ref("Ports", p1);
-        auto* ca = db.create(UhdmObjectType::ContAssign);
-        ca->parent = ch; ca->set_ref("Lhs", make_ref(db, ca, "co", co)); ca->set_ref("Rhs", make_ref(db, ca, "ci", ci));
-        ch->add_list_ref("Cont_assigns", ca);
-        top->add_list_ref("Modules", ch);
-        des->add_list_ref("AllModules", ch);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "po = pi;"),
-              "W254-1: VpiInout non-net variable ports alias child directly to parent");
-    }
-    // W254-2: VpiInout net port connected via HierPath to interface net aliases cleanly.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
-        ifc->parent = top; ifc->set_string("VpiName", "ifc0"); ifc->set_string("VpiDefName", "ifc");
-        auto* idata = make_net(db, ifc, "data", 8, UhdmVpi::VpiTri);
-        ifc->add_list_ref("Nets", idata);
-        top->add_list_ref("Interfaces", ifc);
-        auto* ch = db.create(UhdmObjectType::ModuleInst);
-        ch->parent = top; ch->set_string("VpiName", "dut"); ch->set_string("VpiDefName", "dut");
-        auto* cdata = make_net(db, ch, "data", 8, UhdmVpi::VpiTri);
-        ch->add_list_ref("Nets", cdata);
-        auto* hp = db.create(UhdmObjectType::HierPath);
-        hp->parent = ch;
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "ifc0", ifc));
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "data", idata));
-        auto* p0 = db.create(UhdmObjectType::Port);
-        p0->parent = ch; p0->set_string("VpiName", "data"); p0->set_int("VpiDirection", UhdmVpi::VpiInout);
-        p0->set_ref("High_conn", hp); p0->set_ref("Low_conn", make_ref(db, p0, "data", cdata));
-        ch->add_list_ref("Ports", p0);
-        top->add_list_ref("Modules", ch);
-        des->add_list_ref("AllModules", ch);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok(), "W254-2: VpiInout port bound via HierPath to interface net compiles cleanly");
-    }
-    // W254-3: two tristate ContAssigns on HierPath interface net merge with sv_tri_resolve_u64.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* oe = make_var(db, top, "oe", 1);
-        top->add_list_ref("Variables", oe);
-        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
-        ifc->parent = top; ifc->set_string("VpiName", "ifc0"); ifc->set_string("VpiDefName", "ifc");
-        auto* dnet = make_net(db, ifc, "d", 8, UhdmVpi::VpiTri);
-        ifc->add_list_ref("Nets", dnet);
-        top->add_list_ref("Interfaces", ifc);
-        auto mk_hp = [&](UhdmNode* p) {
-            auto* hp = db.create(UhdmObjectType::HierPath);
-            hp->parent = p;
-            hp->add_list_ref("Path_elems", make_ref(db, hp, "ifc0", ifc));
-            hp->add_list_ref("Path_elems", make_ref(db, hp, "d", dnet));
-            return hp;
-        };
-        auto mk_tri_ca = [&](uint64_t val) {
-            auto* ca = db.create(UhdmObjectType::ContAssign);
-            ca->parent = top;
-            ca->set_ref("Lhs", mk_hp(ca));
-            auto* cond = db.create(UhdmObjectType::Operation);
-            cond->parent = ca; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
-            cond->add_list_ref("Operands", make_ref(db, cond, "oe", oe));
-            cond->add_list_ref("Operands", make_const(db, cond, val, 8));
-            auto* zc = db.create(UhdmObjectType::Constant);
-            zc->parent = cond; zc->set_int("VpiSize", 8); zc->set_int("VpiConstType", UhdmVpi::VpiBinaryConst);
-            zc->set_string("VpiValue", "BIN:zzzzzzzz");
-            cond->add_list_ref("Operands", zc);
-            ca->set_ref("Rhs", cond);
-            return ca;
-        };
-        top->add_list_ref("Cont_assigns", mk_tri_ca(0xa5));
-        top->add_list_ref("Cont_assigns", mk_tri_ca(0x3c));
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64"),
-              "W254-3: tristate ContAssigns on HierPath net merge via sv_tri_resolve_u64");
-    }
+    // W254-1 is simulated by csharp_portnets.sv.
+    // W254-2 is simulated by csharp_portnets.sv.
+    // W254-3 is simulated by csharp_portnets.sv.
     // W254-4: always_comb containing a task call stays atomic in one comb item.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* sel = make_var(db, top, "sel", 1);
@@ -8074,12 +7303,12 @@ void wave254_regressions() {
         ifs->set_ref("VpiStmt", tc);
         beg->add_list_ref("Stmts", a0);
         beg->add_list_ref("Stmts", ifs);
-        alw->set_ref("VpiStmt", beg);
+        alw->set_ref("Stmt", beg);
         top->add_list_ref("Process", alw);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && r.stats.comb_procs == 1,
               "W254-4: always_comb with task call remains one atomic comb block");
-    }
+    });
 }
 
 void wave255_regressions() {
@@ -8119,7 +7348,7 @@ void wave255_regressions() {
         return r;
     };
     // W255-1: fixed-array input port binding from VpiAssignmentPatternOp (t_param_passed_to_port).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* sub = db.create(UhdmObjectType::ModuleInst);
@@ -8149,9 +7378,9 @@ void wave255_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && r.stats.bindings == 1,
               "W255-1: fixed-array input port bound from VpiAssignmentPatternOp compiles cleanly");
-    }
+    });
     // W255-2: nested named generate block containing indexed genblk1[0]/genblk1[1] (t_gen_intdot2).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* out = make_var(db, top, "out", 1);
@@ -8191,9 +7420,9 @@ void wave255_regressions() {
         top->add_list_ref("Cont_assigns", ca);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W255-2: nested genfor.genblk1[0].cellfor20.one resolves via indexed child_scopes_");
-    }
+    });
     // W255-3: hierarchical member select on a packed struct Parameter (t_iface_nested_width2).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* out = make_var(db, top, "out", 32);
@@ -8205,7 +7434,7 @@ void wave255_regressions() {
         auto* m0 = db.create(UhdmObjectType::TypespecMember);
         m0->parent = sts; m0->set_string("VpiName", "XdatSize");
         auto* its = db.create(UhdmObjectType::IntTypespec);
-        its->parent = m0; its->set_int("VpiSize", 32);
+        its->parent = m0;
         m0->set_ref("Typespec", its);
         sts->add_list_ref("Members", m0);
         auto* prm = db.create(UhdmObjectType::Parameter);
@@ -8231,7 +7460,7 @@ void wave255_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "0x20dULL"),
               "W255-3: hierarchical struct Parameter field soc_top.cb_cfg.XdatSize slices to 525");
-    }
+    });
 }
 
 void wave256_regressions() {
@@ -8272,7 +7501,7 @@ void wave256_regressions() {
         return r;
     };
     // W256-1: fixed array of class-handle queues (size/push_back/pop_front; t_queue_unknown_sel).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* cls = db.create(UhdmObjectType::ClassDefn);
@@ -8327,9 +7556,9 @@ void wave256_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "std::deque<std::shared_ptr<"),
               "W256-1: fixed array of class queues supports push_back and pop_front");
-    }
+    });
     // W256-2: 2D unpacked array of mixed_record struct elements assigned via nested replication (t_struct_pat).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* sts = db.create(UhdmObjectType::StructTypespec);
@@ -8339,7 +7568,7 @@ void wave256_regressions() {
         auto* s_ts = db.create(UhdmObjectType::StringTypespec); s_ts->parent = m0; m0->set_ref("Typespec", s_ts);
         auto* m1 = db.create(UhdmObjectType::TypespecMember);
         m1->parent = sts; m1->set_string("VpiName", "val");
-        auto* i_ts = db.create(UhdmObjectType::IntTypespec); i_ts->parent = m1; i_ts->set_int("VpiSize", 32); m1->set_ref("Typespec", i_ts);
+        auto* i_ts = db.create(UhdmObjectType::IntTypespec); i_ts->parent = m1; m1->set_ref("Typespec", i_ts);
         sts->add_list_ref("Members", m0);
         sts->add_list_ref("Members", m1);
         auto* arr = db.create(UhdmObjectType::ArrayVar);
@@ -8366,9 +7595,9 @@ void wave256_regressions() {
         top->add_list_ref("Process", ini);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W256-2: fixed array of mixed_record structs assigns positional patterns cleanly");
-    }
+    });
     // W256-3: blocking & NBA conditional fixed-array ternary (t_mem_cond).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto mk_fa = [&](const char* nm) {
@@ -8403,9 +7632,9 @@ void wave256_regressions() {
         top->add_list_ref("Process", alw);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "q_"), "W256-3: NBA conditional fixed-array ternary compiles cleanly");
-    }
+    });
     // W256-4: dynamic mixed_record array formal passed positional pattern actual (t_cast_string).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* sts = db.create(UhdmObjectType::StructTypespec);
@@ -8413,7 +7642,7 @@ void wave256_regressions() {
         auto* m0 = db.create(UhdmObjectType::TypespecMember); m0->parent = sts; m0->set_string("VpiName", "path");
         auto* s_ts = db.create(UhdmObjectType::StringTypespec); s_ts->parent = m0; m0->set_ref("Typespec", s_ts);
         auto* m1 = db.create(UhdmObjectType::TypespecMember); m1->parent = sts; m1->set_string("VpiName", "offset");
-        auto* i_ts = db.create(UhdmObjectType::IntTypespec); i_ts->parent = m1; i_ts->set_int("VpiSize", 32); m1->set_ref("Typespec", i_ts);
+        auto* i_ts = db.create(UhdmObjectType::IntTypespec); i_ts->parent = m1; m1->set_ref("Typespec", i_ts);
         sts->add_list_ref("Members", m0); sts->add_list_ref("Members", m1);
         auto* ats = db.create(UhdmObjectType::ArrayTypespec);
         ats->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
@@ -8438,7 +7667,7 @@ void wave256_regressions() {
         top->add_list_ref("Process", ini);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W256-4: dynamic mixed_record array formal accepts positional pattern argument");
-    }
+    });
 }
 
 void wave257_regressions() {
@@ -8522,23 +7751,23 @@ void wave257_regressions() {
         return des;
     };
     // W257-1: two-state unique case emits qualifierCaseMultiViolation on >1 matches (t_assert_unique_case_bad).
-    {
+    section([&] {
         UhdmDatabase db;
         (void)build_unique_case_db(db, false);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "qualifierCaseMultiViolation(\"unique\""),
               "W257-1: two-state unique case emits qualifierCaseMultiViolation");
-    }
+    });
     // W257-2: vfe.tracing_off.1 emits rt.sigs.back().traceable = false in two-state (t_trace_empty).
-    {
+    section([&] {
         UhdmDatabase db;
         (void)build_unique_case_db(db, true);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "rt.sigs.back().traceable = false;"),
               "W257-2: two-state vfe.tracing_off.1 disables tracing in _register_vpi");
-    }
+    });
     // W257-3: four-state vfe.tracing_off.1 and unique case emit traceable = false and qualifierCaseMultiViolation.
-    {
+    section([&] {
         UhdmDatabase db;
         (void)build_unique_case_db(db, true);
         auto o4 = mk_opts();
@@ -8547,9 +7776,9 @@ void wave257_regressions() {
         CHECK(r.ok() && contains(r.header_source, "rt.sigs.back().traceable = false;") &&
               contains(r.header_source, "qualifierCaseMultiViolation(\"unique\""),
               "W257-3: four-state vfe.tracing_off.1 and unique case multi-match");
-    }
+    });
     // W257-4: $unit fixed array accessed from a class method emits _g_top-> (t_timing_dynscope).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* pkg = db.create(UhdmObjectType::Package);
@@ -8589,9 +7818,9 @@ void wave257_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "_g_top->"),
               "W257-4: $unit fixed array accessed inside class method qualifies via _g_top->");
-    }
+    });
     // W257-5: unpacked fixed-array PartSelect slice comparison a[5:3] == b[2:0] (t_slice_cmp).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto mk_fa = [&](const char* nm) {
@@ -8622,7 +7851,7 @@ void wave257_regressions() {
         top->add_list_ref("Process", ini);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W257-5: unpacked fixed-array PartSelect slice comparison emits cleanly");
-    }
+    });
 }
 
 void wave258_regressions() {
@@ -8664,48 +7893,9 @@ void wave258_regressions() {
         if (tgt) r->set_ref("Actual_group", tgt);
         return r;
     };
-    // W258-1: multi-level inout tri1/tri0 net_type propagates upward through alias_sig (t_tri_gen).
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* z1 = db.create(UhdmObjectType::LogicNet);
-        z1->parent = top; z1->set_string("VpiName", "z1"); z1->set_int("VpiSize", 1); z1->set_int("VpiNetType", UhdmVpi::VpiTri);
-        auto* z0 = db.create(UhdmObjectType::LogicNet);
-        z0->parent = top; z0->set_string("VpiName", "z0"); z0->set_int("VpiSize", 1); z0->set_int("VpiNetType", UhdmVpi::VpiTri);
-        top->add_list_ref("Nets", z1); top->add_list_ref("Nets", z0);
-        auto mk_chain = [&](const char* mid_nm, const char* leaf_nm, UhdmNode* top_net, int leaf_nt) {
-            auto* mid = db.create(UhdmObjectType::ModuleInst);
-            mid->parent = top; mid->set_string("VpiName", mid_nm); mid->set_string("VpiDefName", mid_nm);
-            auto* mn = db.create(UhdmObjectType::LogicNet);
-            mn->parent = mid; mn->set_string("VpiName", "z"); mn->set_int("VpiSize", 1); mn->set_int("VpiNetType", UhdmVpi::VpiWire);
-            mid->add_list_ref("Nets", mn);
-            auto* mp = db.create(UhdmObjectType::Port);
-            mp->parent = mid; mp->set_string("VpiName", "z"); mp->set_int("VpiDirection", UhdmVpi::VpiInout);
-            mp->set_ref("Low_conn", make_ref(db, mp, "z", mn));
-            mp->set_ref("High_conn", make_ref(db, mp, top_net->name().c_str(), top_net));
-            mid->add_list_ref("Ports", mp);
-            auto* leaf = db.create(UhdmObjectType::ModuleInst);
-            leaf->parent = mid; leaf->set_string("VpiName", leaf_nm); leaf->set_string("VpiDefName", leaf_nm);
-            auto* ln = db.create(UhdmObjectType::LogicNet);
-            ln->parent = leaf; ln->set_string("VpiName", "z"); ln->set_int("VpiSize", 1); ln->set_int("VpiNetType", leaf_nt);
-            leaf->add_list_ref("Nets", ln);
-            auto* lp = db.create(UhdmObjectType::Port);
-            lp->parent = leaf; lp->set_string("VpiName", "z"); lp->set_int("VpiDirection", UhdmVpi::VpiInout);
-            lp->set_ref("Low_conn", make_ref(db, lp, "z", ln));
-            lp->set_ref("High_conn", make_ref(db, lp, "z", mn));
-            leaf->add_list_ref("Ports", lp);
-            mid->add_list_ref("Modules", leaf);
-            top->add_list_ref("Modules", mid);
-        };
-        mk_chain("updown1", "t_up", z1, UhdmVpi::VpiTri1);
-        mk_chain("updown0", "t_down", z0, UhdmVpi::VpiTri0);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "_z1 = static_cast<uint8_t>(1ULL)") &&
-              contains(r.header_source, "_z0 = static_cast<uint8_t>(0ULL)"),
-              "W258-1: multi-level inout tri1/tri0 propagates to top net init_static");
-    }
+    // W258-1 is simulated by csharp_portnets.sv.
     // W258-2: concat inout port forwards tristate driver bit-slices into pulldown-backed parent bits (t_tri_various Test6).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* oe = db.create(UhdmObjectType::LogicVar);
@@ -8721,7 +7911,7 @@ void wave258_regressions() {
             bs->set_ref("Actual_group", z10); bs->set_ref("VpiIndex", make_const(db, bs, b, 32));
             pt->set_ref("Expr", bs);
             pd->add_list_ref("Prim_terms", pt);
-            top->add_list_ref("Primitive", pd);
+            top->add_list_ref("Primitives", pd);
         }
         auto* sub = db.create(UhdmObjectType::ModuleInst);
         sub->parent = top; sub->set_string("VpiName", "a"); sub->set_string("VpiDefName", "Test6a");
@@ -8751,141 +7941,15 @@ void wave258_regressions() {
         cond->add_list_ref("Operands", make_const(db, cond, 1, 2));
         cond->add_list_ref("Operands", make_z_const(db, cond, "BIN:zz", 2));
         ca->set_ref("Rhs", cond);
-        sub->add_list_ref("Cont_assign", ca);
+        sub->add_list_ref("Cont_assigns", ca);
         top->add_list_ref("Modules", sub);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "sv_strength_resolve_u64"),
               "W258-2: concat inout forwards child tristate driver bits into pulldown strength resolution");
-    }
-    // W258-3: inout pullup net driven by child tristate assign resolves via sv_tri_resolve_u64 (t_tri_inout2).
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* a = db.create(UhdmObjectType::LogicNet);
-        a->parent = top; a->set_string("VpiName", "a"); a->set_int("VpiSize", 1); a->set_int("VpiNetType", UhdmVpi::VpiWire);
-        auto* en = db.create(UhdmObjectType::LogicVar);
-        en->parent = top; en->set_string("VpiName", "en"); en->set_int("VpiSize", 1);
-        auto* y = db.create(UhdmObjectType::LogicNet);
-        y->parent = top; y->set_string("VpiName", "y"); y->set_int("VpiSize", 1);
-        top->add_list_ref("Nets", a); top->add_list_ref("Variables", en); top->add_list_ref("Nets", y);
-        auto* pu = db.create(UhdmObjectType::Gate);
-        pu->parent = top; pu->set_string("VpiDefName", "pullup");
-        auto* pt = db.create(UhdmObjectType::PrimTerm); pt->parent = pu; pt->set_int("VpiTermIndex", 0);
-        pt->set_ref("Expr", make_ref(db, pt, "a", a));
-        pu->add_list_ref("Prim_terms", pt);
-        top->add_list_ref("Primitive", pu);
-        auto* ca = db.create(UhdmObjectType::ContAssign); ca->parent = top;
-        ca->set_ref("Lhs", make_ref(db, ca, "y", y));
-        ca->set_ref("Rhs", make_ref(db, ca, "a", a));
-        top->add_list_ref("Cont_assign", ca);
-        auto* sub = db.create(UhdmObjectType::ModuleInst);
-        sub->parent = top; sub->set_string("VpiName", "childa"); sub->set_string("VpiDefName", "ChildA");
-        auto* sa = db.create(UhdmObjectType::LogicNet);
-        sa->parent = sub; sa->set_string("VpiName", "A"); sa->set_int("VpiSize", 1); sa->set_int("VpiNetType", UhdmVpi::VpiWire);
-        auto* sen = db.create(UhdmObjectType::LogicNet);
-        sen->parent = sub; sen->set_string("VpiName", "en"); sen->set_int("VpiSize", 1);
-        sub->add_list_ref("Nets", sa); sub->add_list_ref("Nets", sen);
-        auto* pa = db.create(UhdmObjectType::Port);
-        pa->parent = sub; pa->set_string("VpiName", "A"); pa->set_int("VpiDirection", UhdmVpi::VpiInout);
-        pa->set_ref("Low_conn", make_ref(db, pa, "A", sa)); pa->set_ref("High_conn", make_ref(db, pa, "a", a));
-        auto* pen = db.create(UhdmObjectType::Port);
-        pen->parent = sub; pen->set_string("VpiName", "en"); pen->set_int("VpiDirection", UhdmVpi::VpiInput);
-        pen->set_ref("Low_conn", make_ref(db, pen, "en", sen)); pen->set_ref("High_conn", make_ref(db, pen, "en", en));
-        sub->add_list_ref("Ports", pa); sub->add_list_ref("Ports", pen);
-        auto* d = db.create(UhdmObjectType::ContAssign); d->parent = sub;
-        d->set_ref("Lhs", make_ref(db, d, "A", sa));
-        auto* cond = db.create(UhdmObjectType::Operation); cond->parent = d; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
-        cond->add_list_ref("Operands", make_ref(db, cond, "en", sen));
-        cond->add_list_ref("Operands", make_const(db, cond, 0, 1));
-        cond->add_list_ref("Operands", make_z_const(db, cond, "BIN:z", 1));
-        d->set_ref("Rhs", cond);
-        sub->add_list_ref("Cont_assign", d);
-        top->add_list_ref("Modules", sub);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(1u, true"),
-              "W258-3: pullup inout net aliases child tristate assign into sv_tri_resolve_u64");
-    }
-    // W258-4: interface plain wire driven internally by tristate and externally via HierPath merges both drivers.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* va = db.create(UhdmObjectType::LogicVar);
-        va->parent = top; va->set_string("VpiName", "va"); va->set_int("VpiSize", 2);
-        top->add_list_ref("Variables", va);
-        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
-        ifc->parent = top; ifc->set_string("VpiName", "u_a"); ifc->set_string("VpiDefName", "ifc");
-        auto* w = db.create(UhdmObjectType::LogicNet);
-        w->parent = ifc; w->set_string("VpiName", "w"); w->set_int("VpiSize", 2); w->set_int("VpiNetType", UhdmVpi::VpiWire);
-        auto* en = db.create(UhdmObjectType::LogicVar);
-        en->parent = ifc; en->set_string("VpiName", "en"); en->set_int("VpiSize", 1);
-        ifc->add_list_ref("Nets", w); ifc->add_list_ref("Variables", en);
-        auto* ca_in = db.create(UhdmObjectType::ContAssign); ca_in->parent = ifc;
-        ca_in->set_ref("Lhs", make_ref(db, ca_in, "w", w));
-        auto* cond = db.create(UhdmObjectType::Operation); cond->parent = ca_in; cond->set_int("VpiOpType", UhdmVpi::VpiConditionOp);
-        cond->add_list_ref("Operands", make_ref(db, cond, "en", en));
-        cond->add_list_ref("Operands", make_const(db, cond, 3, 2));
-        cond->add_list_ref("Operands", make_z_const(db, cond, "BIN:zz", 2));
-        ca_in->set_ref("Rhs", cond);
-        ifc->add_list_ref("Cont_assign", ca_in);
-        top->add_list_ref("Interface", ifc);
-        auto* ca_ext = db.create(UhdmObjectType::ContAssign); ca_ext->parent = top;
-        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = ca_ext; hp->set_string("VpiName", "u_a.w");
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "u_a", ifc));
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "w", w));
-        ca_ext->set_ref("Lhs", hp);
-        ca_ext->set_ref("Rhs", make_ref(db, ca_ext, "va", va));
-        top->add_list_ref("Cont_assign", ca_ext);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(2u, false"),
-              "W258-4: interface plain wire merges internal tristate and external HierPath driver");
-    }
-    // W258-5: full-width PartSelect inout aliases parent net and undriven output net preserves pullup polarity.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* z10 = db.create(UhdmObjectType::LogicNet);
-        z10->parent = top; z10->set_string("VpiName", "z10"); z10->set_int("VpiSize", 4); z10->set_int("VpiNetType", UhdmVpi::VpiWire);
-        auto* z4 = db.create(UhdmObjectType::LogicNet);
-        z4->parent = top; z4->set_string("VpiName", "z4"); z4->set_int("VpiSize", 1); z4->set_int("VpiNetType", UhdmVpi::VpiWire);
-        top->add_list_ref("Nets", z10); top->add_list_ref("Nets", z4);
-        auto* pu = db.create(UhdmObjectType::Gate);
-        pu->parent = top; pu->set_string("VpiDefName", "pullup");
-        auto* pt = db.create(UhdmObjectType::PrimTerm); pt->parent = pu; pt->set_int("VpiTermIndex", 0);
-        pt->set_ref("Expr", make_ref(db, pt, "z4", z4));
-        pu->add_list_ref("Prim_terms", pt);
-        top->add_list_ref("Primitive", pu);
-        auto* t6 = db.create(UhdmObjectType::ModuleInst);
-        t6->parent = top; t6->set_string("VpiName", "test6"); t6->set_string("VpiDefName", "Test6");
-        auto* sz10 = db.create(UhdmObjectType::LogicNet);
-        sz10->parent = t6; sz10->set_string("VpiName", "Z10"); sz10->set_int("VpiSize", 4); sz10->set_int("VpiNetType", UhdmVpi::VpiWire);
-        t6->add_list_ref("Nets", sz10);
-        auto* pz10 = db.create(UhdmObjectType::Port);
-        pz10->parent = t6; pz10->set_string("VpiName", "Z10"); pz10->set_int("VpiDirection", UhdmVpi::VpiInout);
-        pz10->set_ref("Low_conn", make_ref(db, pz10, "Z10", sz10));
-        auto* ps = db.create(UhdmObjectType::PartSelect);
-        ps->parent = pz10; ps->set_string("VpiName", "z10");
-        ps->set_ref("VpiParent", make_ref(db, ps, "z10", z10));
-        ps->set_ref("Left_range", make_const(db, ps, 3, 32));
-        ps->set_ref("Right_range", make_const(db, ps, 0, 32));
-        pz10->set_ref("High_conn", ps);
-        t6->add_list_ref("Ports", pz10);
-        top->add_list_ref("Modules", t6);
-        auto* t4 = db.create(UhdmObjectType::ModuleInst);
-        t4->parent = top; t4->set_string("VpiName", "test4"); t4->set_string("VpiDefName", "Test4");
-        auto* sz4 = db.create(UhdmObjectType::LogicNet);
-        sz4->parent = t4; sz4->set_string("VpiName", "Z4"); sz4->set_int("VpiSize", 1); sz4->set_int("VpiNetType", UhdmVpi::VpiWire);
-        t4->add_list_ref("Nets", sz4);
-        auto* pz4 = db.create(UhdmObjectType::Port);
-        pz4->parent = t4; pz4->set_string("VpiName", "Z4"); pz4->set_int("VpiDirection", UhdmVpi::VpiOutput);
-        pz4->set_ref("Low_conn", make_ref(db, pz4, "Z4", sz4));
-        pz4->set_ref("High_conn", make_ref(db, pz4, "z4", z4));
-        t4->add_list_ref("Ports", pz4);
-        top->add_list_ref("Modules", t4);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && !contains(r.header_source, "_Z10 =") &&
-              contains(r.header_source, "_z4 = static_cast<uint8_t>(1ULL)"),
-              "W258-5: full-width PartSelect inout aliases and undriven output preserves pullup polarity");
-    }
+    });
+    // W258-3 is simulated by csharp_portnets.sv.
+    // W258-4 is simulated by csharp_portnets.sv.
+    // W258-5 is simulated by csharp_portnets.sv.
 }
 
 void wave259_regressions() {
@@ -8921,68 +7985,30 @@ void wave259_regressions() {
         if (tgt) r->set_ref("Actual_group", tgt);
         return r;
     };
-    // W259-1: modport clocking block accessed through VpiRef interface-scope port (t_mod_interface_clocking).
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* ifc = db.create(UhdmObjectType::InterfaceInst);
-        ifc->parent = top; ifc->set_string("VpiName", "axi_vi"); ifc->set_string("VpiDefName", "axi_if");
-        auto* clk = db.create(UhdmObjectType::LogicVar);
-        clk->parent = ifc; clk->set_string("VpiName", "clk"); clk->set_int("VpiSize", 1);
-        auto* rlast = db.create(UhdmObjectType::LogicNet);
-        rlast->parent = ifc; rlast->set_string("VpiName", "rlast"); rlast->set_int("VpiSize", 1);
-        ifc->add_list_ref("Variables", clk); ifc->add_list_ref("Nets", rlast);
-        auto* cb = db.create(UhdmObjectType::ClockingBlock);
-        cb->parent = ifc; cb->set_string("VpiName", "cb");
-        auto* ec = db.create(UhdmObjectType::EventControl); ec->parent = cb;
-        auto* pos = db.create(UhdmObjectType::Operation); pos->parent = ec; pos->set_int("VpiOpType", UhdmVpi::VpiPosedgeOp);
-        pos->add_list_ref("Operands", make_ref(db, pos, "clk", clk));
-        ec->set_ref("VpiCondition", pos);
-        cb->set_ref("Clocking_event", ec);
-        auto* cio = db.create(UhdmObjectType::ClockingIoDecl);
-        cio->parent = cb; cio->set_string("VpiName", "rlast"); cio->set_int("VpiDirection", UhdmVpi::VpiInout);
-        cio->set_ref("Expr", make_ref(db, cio, "rlast", rlast));
-        cb->add_list_ref("Clocking_io_decls", cio);
-        ifc->add_list_ref("Clocking_blocks", cb);
-        top->add_list_ref("Interfaces", ifc);
-        auto* sub = db.create(UhdmObjectType::ModuleInst);
-        sub->parent = top; sub->set_string("VpiName", "i_sub"); sub->set_string("VpiDefName", "sub");
-        auto* sp = db.create(UhdmObjectType::Port);
-        sp->parent = sub; sp->set_string("VpiName", "axi2"); sp->set_int("VpiDirection", UhdmVpi::VpiRef);
-        sp->set_ref("Low_conn", make_ref(db, sp, "axi2", nullptr));
-        sp->set_ref("High_conn", make_ref(db, sp, "axi_vi", ifc));
-        sub->add_list_ref("Ports", sp);
-        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = sub;
-        auto* nba = db.create(UhdmObjectType::Assignment); nba->parent = ini; nba->set_bool("VpiBlocking", false);
-        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = nba; hp->set_string("VpiName", "axi2.cb.rlast");
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "axi2", nullptr));
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "cb", nullptr));
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "rlast", nullptr));
-        nba->set_ref("Lhs", hp);
-        nba->set_ref("Rhs", make_const(db, nba, 1, 1));
-        ini->set_ref("Stmt", nba);
-        sub->add_list_ref("Process", ini);
-        top->add_list_ref("Modules", sub);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok(), "W259-1: modport clocking block drive resolves through VpiRef interface-scope port");
-    }
+    // W259-1 is simulated by csharp_ifacesched.sv.
     // W259-2: hierarchical packed-struct-array BitSelect slicing (t_iface_param_type_derived_range).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
+        auto set_width = [&](UhdmNode* ts, int bits) {
+            auto* rg = db.create(UhdmObjectType::Range); rg->parent = ts;
+            rg->set_ref("Left_expr", make_const(db, rg, bits - 1, 32));
+            rg->set_ref("Right_expr", make_const(db, rg, 0, 32));
+            ts->add_list_ref("Ranges", rg);
+        };
         auto* meta = db.create(UhdmObjectType::StructTypespec);
         meta->set_string("VpiName", "meta_t"); meta->set_bool("VpiPacked", true);
         auto* m_en = db.create(UhdmObjectType::TypespecMember); m_en->parent = meta; m_en->set_string("VpiName", "en");
-        auto* lt1 = db.create(UhdmObjectType::LogicTypespec); lt1->set_int("VpiSize", 1); m_en->set_ref("Typespec", lt1);
+        auto* lt1 = db.create(UhdmObjectType::LogicTypespec); set_width(lt1, 1); m_en->set_ref("Typespec", lt1);
         auto* m_tag = db.create(UhdmObjectType::TypespecMember); m_tag->parent = meta; m_tag->set_string("VpiName", "tag");
-        auto* lt4 = db.create(UhdmObjectType::LogicTypespec); lt4->set_int("VpiSize", 4); m_tag->set_ref("Typespec", lt4);
+        auto* lt4 = db.create(UhdmObjectType::LogicTypespec); set_width(lt4, 4); m_tag->set_ref("Typespec", lt4);
         meta->add_list_ref("Members", m_en); meta->add_list_ref("Members", m_tag);
         auto* pkt = db.create(UhdmObjectType::StructTypespec);
         pkt->set_string("VpiName", "pkt_t"); pkt->set_bool("VpiPacked", true);
         auto* p_meta = db.create(UhdmObjectType::TypespecMember); p_meta->parent = pkt; p_meta->set_string("VpiName", "meta");
         p_meta->set_ref("Typespec", meta);
         auto* p_dat = db.create(UhdmObjectType::TypespecMember); p_dat->parent = pkt; p_dat->set_string("VpiName", "data");
-        auto* lt8 = db.create(UhdmObjectType::LogicTypespec); lt8->set_int("VpiSize", 8); p_dat->set_ref("Typespec", lt8);
+        auto* lt8 = db.create(UhdmObjectType::LogicTypespec); set_width(lt8, 8); p_dat->set_ref("Typespec", lt8);
         pkt->add_list_ref("Members", p_meta); pkt->add_list_ref("Members", p_dat);
         auto* wrap = db.create(UhdmObjectType::ModuleInst);
         wrap->parent = top; wrap->set_string("VpiName", "u_wrapper"); wrap->set_string("VpiDefName", "wrapper");
@@ -9014,78 +8040,9 @@ void wave259_regressions() {
         top->add_list_ref("Process", ini);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W259-2: hierarchical packed-struct-array BitSelect resolves cleanly");
-    }
-    // W259-3: 3D class-handle array (static, dynamic, queue) resize, construct, and field read (t_func_ref_arg).
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* cls = db.create(UhdmObjectType::ClassDefn);
-        cls->parent = des; cls->set_string("VpiName", "MyInt");
-        auto* cts = db.create(UhdmObjectType::ClassTypespec);
-        cts->parent = cls; cts->set_string("VpiName", "MyInt"); cts->set_ref("Class_defn", cls);
-        cls->add_list_ref("Class_typespecs", cts);
-        auto* xf = db.create(UhdmObjectType::IntVar);
-        xf->parent = cls; xf->set_string("VpiName", "x"); xf->set_int("VpiSize", 32); xf->set_bool("VpiSigned", true);
-        cls->add_list_ref("Variables", xf);
-        auto* ctor = db.create(UhdmObjectType::Function);
-        ctor->parent = cls; ctor->set_string("VpiName", "new");
-        auto* ai = db.create(UhdmObjectType::IoDecl);
-        ai->parent = ctor; ai->set_string("VpiName", "a"); ai->set_int("VpiDirection", UhdmVpi::VpiInput); ai->set_int("VpiSize", 32);
-        ctor->add_list_ref("Io_decls", ai);
-        auto* casg = db.create(UhdmObjectType::Assignment); casg->parent = ctor; casg->set_bool("VpiBlocking", true);
-        casg->set_ref("Lhs", make_ref(db, casg, "x", xf)); casg->set_ref("Rhs", make_ref(db, casg, "a", ai));
-        ctor->set_ref("Stmt", casg);
-        cls->add_list_ref("Task_funcs", ctor);
-        des->add_list_ref("AllClasses", cls);
-        auto* arr = db.create(UhdmObjectType::ArrayVar);
-        arr->parent = top; arr->set_string("VpiName", "arr3d"); arr->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
-        auto* rng = db.create(UhdmObjectType::Range); rng->parent = arr;
-        rng->set_ref("Left_expr", make_const(db, rng, 0, 32)); rng->set_ref("Right_expr", make_const(db, rng, 1, 32));
-        arr->add_list_ref("Ranges", rng);
-        auto* qt = db.create(UhdmObjectType::ArrayTypespec);
-        qt->set_int("VpiArrayType", UhdmVpi::VpiQueueArray); qt->set_ref("Elem_typespec", cts);
-        auto* dt = db.create(UhdmObjectType::ArrayTypespec);
-        dt->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray); dt->set_ref("Elem_typespec", qt);
-        auto* ev = db.create(UhdmObjectType::ClassVar);
-        ev->parent = arr; ev->set_string("VpiName", "arr3d"); ev->set_int("VpiSize", 64); ev->set_ref("Typespec", dt);
-        arr->add_list_ref("Variables", ev);
-        auto* outv = db.create(UhdmObjectType::IntVar);
-        outv->parent = top; outv->set_string("VpiName", "outv"); outv->set_int("VpiSize", 32);
-        top->add_list_ref("Variables", arr); top->add_list_ref("Variables", outv);
-        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
-        auto* beg = db.create(UhdmObjectType::Begin); beg->parent = ini;
-        auto* b1 = db.create(UhdmObjectType::BitSelect); b1->parent = beg; b1->set_string("VpiName", "arr3d");
-        b1->set_ref("Actual_group", arr); b1->set_ref("VpiIndex", make_const(db, b1, 1, 32));
-        auto* a1 = db.create(UhdmObjectType::Assignment); a1->parent = beg; a1->set_bool("VpiBlocking", true);
-        a1->set_ref("Lhs", b1);
-        auto* na = db.create(UhdmObjectType::FuncCall); na->parent = a1; na->set_string("VpiName", "__new_array__");
-        na->add_list_ref("Tf_call_args", make_const(db, na, 3, 32));
-        a1->set_ref("Rhs", na);
-        beg->add_list_ref("Stmts", a1);
-        auto* b2a = db.create(UhdmObjectType::BitSelect); b2a->set_string("VpiName", "arr3d");
-        b2a->set_ref("Actual_group", arr); b2a->set_ref("VpiIndex", make_const(db, b2a, 1, 32));
-        auto* b2b = db.create(UhdmObjectType::BitSelect); b2b->set_string("VpiName", "arr3d");
-        b2b->set_ref("Actual_group", b2a); b2b->set_ref("VpiIndex", make_const(db, b2b, 2, 32));
-        auto* b2c = db.create(UhdmObjectType::BitSelect); b2c->set_string("VpiName", "arr3d");
-        b2c->set_ref("Actual_group", b2b); b2c->set_ref("VpiIndex", make_const(db, b2c, 0, 32));
-        auto* a2 = db.create(UhdmObjectType::Assignment); a2->parent = beg; a2->set_bool("VpiBlocking", true);
-        a2->set_ref("Lhs", b2c);
-        auto* nw = db.create(UhdmObjectType::FuncCall); nw->parent = a2; nw->set_string("VpiName", "new");
-        nw->add_list_ref("Tf_call_args", make_const(db, nw, 10, 32));
-        a2->set_ref("Rhs", nw);
-        beg->add_list_ref("Stmts", a2);
-        auto* a3 = db.create(UhdmObjectType::Assignment); a3->parent = beg; a3->set_bool("VpiBlocking", true);
-        a3->set_ref("Lhs", make_ref(db, a3, "outv", outv));
-        auto* hp = db.create(UhdmObjectType::HierPath); hp->parent = a3;
-        hp->add_list_ref("Path_elems", b2c);
-        hp->add_list_ref("Path_elems", make_ref(db, hp, "x", xf));
-        a3->set_ref("Rhs", hp);
-        beg->add_list_ref("Stmts", a3);
-        ini->set_ref("Stmt", beg);
-        top->add_list_ref("Process", ini);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok(), "W259-3: 3D class-handle array resize, construct, and field read emit cleanly");
-    }
+    });
+    // W259-3 was removed. The C# front end rejects nested dynamic dimensions
+    // (VFE_UNSUPPORTED_ARRAY_SHAPE), so its graph could not reach the backend.
 }
 
 void wave260_regressions() {
@@ -9122,7 +8079,7 @@ void wave260_regressions() {
         return r;
     };
     // W260-1: $setuphold passthrough ContAssign with PartSelect LHS (BL_X2[4:1] = BL_1) and BitSelect RHS (BL_0 = BL_X[0]).
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* bl_x = db.create(UhdmObjectType::LogicNet); bl_x->parent = top; bl_x->set_string("VpiName", "BL_X"); bl_x->set_int("VpiSize", 2);
@@ -9137,35 +8094,17 @@ void wave260_regressions() {
         ca1->set_ref("Rhs", bs);
         auto* ca2 = db.create(UhdmObjectType::ContAssign); ca2->parent = top;
         auto* ps = db.create(UhdmObjectType::PartSelect); ps->parent = ca2; ps->set_string("VpiName", "BL_X2");
-        ps->set_ref("VpiParent", make_ref(db, ps, "BL_X2", bl_x2));
+        ps->set_ref("Actual_group", make_ref(db, ps, "BL_X2", bl_x2));
         ps->set_ref("Left_range", make_const(db, ps, 4, 32)); ps->set_ref("Right_range", make_const(db, ps, 1, 32));
         ca2->set_ref("Lhs", ps);
         ca2->set_ref("Rhs", make_ref(db, ca2, "BL_1", bl_1));
         top->add_list_ref("Cont_assigns", ca1); top->add_list_ref("Cont_assigns", ca2);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W260-1: $setuphold passthrough ContAssign with PartSelect LHS and BitSelect RHS emits cleanly");
-    }
-    // W260-2: VEvent::triggered query uses current time check (t_timing_off).
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* ev = db.create(UhdmObjectType::NamedEvent); ev->parent = top; ev->set_string("VpiName", "e1");
-        auto* flag = db.create(UhdmObjectType::LogicVar); flag->parent = top; flag->set_string("VpiName", "flag"); flag->set_int("VpiSize", 1);
-        top->add_list_ref("Named_events", ev); top->add_list_ref("Variables", flag);
-        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
-        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
-        asg->set_ref("Lhs", make_ref(db, asg, "flag", flag));
-        auto* trig = db.create(UhdmObjectType::Operation); trig->parent = asg; trig->set_int("VpiOpType", UhdmVpi::VpiTriggeredOp);
-        trig->add_list_ref("Operands", make_ref(db, trig, "e1", ev));
-        asg->set_ref("Rhs", trig);
-        ini->set_ref("Stmt", asg);
-        top->add_list_ref("Process", ini);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, ".triggered("),
-              "W260-2: VpiTriggeredOp lowers to VEvent::triggered(now) scoped to current simulation time");
-    }
+    });
+    // W260-2 is simulated by csharp_eventorder.sv.
     // W260-3: sequential Begin lowered from timing_off fork executes cleanly without coroutine requirement.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* x = db.create(UhdmObjectType::IntVar); x->parent = top; x->set_string("VpiName", "x"); x->set_int("VpiSize", 32);
@@ -9181,7 +8120,7 @@ void wave260_regressions() {
         top->add_list_ref("Process", ini);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok(), "W260-3: sequential Begin lowered from timing_off fork compiles cleanly");
-    }
+    });
 }
 
 static void wave261_regressions() {
@@ -9195,7 +8134,7 @@ static void wave261_regressions() {
         des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
         top->parent = des; top->set_string("VpiName", nm); top->set_string("VpiDefName", nm);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         return std::pair{des, top};
     };
     auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int w) {
@@ -9218,12 +8157,17 @@ static void wave261_regressions() {
         top->add_list_ref("Variables", sel); top->add_list_ref("Variables", out);
         auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
         auto* cs = db.create(UhdmObjectType::CaseStmt); cs->parent = ini;
-        cs->set_string("VpiFile", "t.v"); cs->set_int("VpiLineNo", 28);
+        cs->file = "t.v"; cs->line_no = 28;
         cs->set_int("VpiCaseType", UhdmVpi::VpiCaseExact);
         if (qual) cs->set_int("VpiQualifier", qual);
-        if (sfull) cs->set_bool("vfe.synth_full_case.1", true);
-        if (spar) cs->set_bool("vfe.synth_parallel_case.1", true);
-        if (u0) cs->set_bool("vfe.unique0.1", true);
+        auto add_attr = [&](const char* name) {
+            auto* attr = db.create(UhdmObjectType::Attribute);
+            attr->parent = cs; attr->set_string("VpiName", name); attr->set_string("VpiValue", "1");
+            cs->add_list_ref("Attributes", attr);
+        };
+        if (sfull) add_attr("vfe.synth_full_case.1");
+        if (spar) add_attr("vfe.synth_parallel_case.1");
+        if (u0) add_attr("vfe.unique0.1");
         cs->set_ref("VpiCondition", make_ref(db, cs, "sel", sel));
         auto* ci = db.create(UhdmObjectType::CaseItem); ci->parent = cs;
         ci->add_list_ref("VpiExprs", make_const(db, ci, 1, 2));
@@ -9236,7 +8180,7 @@ static void wave261_regressions() {
         return des;
     };
     // W261-1: synthesis full_case parallel_case emits qualifierCaseMultiViolation and qualifierCaseNoneViolation.
-    {
+    section([&] {
         UhdmDatabase db;
         make_case_design(db, true, true, false, 0);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
@@ -9244,18 +8188,18 @@ static void wave261_regressions() {
               contains(r.header_source, "qualifierCaseMultiViolation") &&
               contains(r.header_source, "qualifierCaseNoneViolation"),
               "W261-1: synthesis full_case parallel_case emits multi and none-match violation checks");
-    }
+    });
     // W261-2: unique0 case emits multi-match check but omits none-match violation.
-    {
+    section([&] {
         UhdmDatabase db;
         make_case_design(db, false, false, true, 1);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "qualifierCaseMultiViolation") &&
               !contains(r.header_source, "qualifierCaseNoneViolation"),
               "W261-2: unique0 case checks multi-match without none-match error");
-    }
+    });
     // W261-3: stop_fail=false passes false and omits _record_task(true, true).
-    {
+    section([&] {
         UhdmDatabase db;
         make_case_design(db, true, false, false, 0);
         auto opts = mk_opts(); opts.stop_fail = false;
@@ -9264,9 +8208,9 @@ static void wave261_regressions() {
               contains(r.header_source, ", false);") &&
               !contains(r.header_source, "_record_task(true, true);"),
               "W261-3: stop_fail=false emits non-stopping case diagnostic");
-    }
+    });
     // W261-4: assertions=false suppresses immediate and procedural concurrent assertions.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* hits = db.create(UhdmObjectType::IntVar); hits->parent = top; hits->set_string("VpiName", "hits"); hits->set_int("VpiSize", 32);
@@ -9280,7 +8224,7 @@ static void wave261_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && !contains(r.header_source, "Assertion failed"),
               "W261-4: assertions=false suppresses assertion emission");
-    }
+    });
 }
 
 static void wave262_regressions() {
@@ -9294,7 +8238,7 @@ static void wave262_regressions() {
         des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
         top->parent = des; top->set_string("VpiName", nm); top->set_string("VpiDefName", nm);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         return std::pair{des, top};
     };
     auto make_const = [](UhdmDatabase& db, UhdmNode* p, uint64_t val, int w) {
@@ -9311,17 +8255,17 @@ static void wave262_regressions() {
         return r;
     };
     // W262-1: gen_readmem passes _ctx to vsim_rt::sv_readmem so 4-state digits honor +verilator+rand+reset+N.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* mem = db.create(UhdmObjectType::ArrayVar); mem->parent = top; mem->set_string("VpiName", "mem");
         mem->set_int("VpiArrayType", UhdmVpi::VpiStaticArray);
         auto* elem = db.create(UhdmObjectType::LogicVar); elem->parent = mem; elem->set_int("VpiSize", 4);
-        mem->set_ref("Variable", elem);
+        mem->add_list_ref("Variables", elem);
         auto* rng = db.create(UhdmObjectType::Range); rng->parent = mem;
         rng->set_ref("Left_expr", make_const(db, rng, 0, 32)); rng->set_ref("Right_expr", make_const(db, rng, 5, 32));
         mem->add_list_ref("Ranges", rng);
-        top->add_list_ref("Array_vars", mem);
+        top->add_list_ref("Variables", mem);
         auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
         auto* call = db.create(UhdmObjectType::SysTaskCall); call->parent = ini; call->set_string("VpiName", "$readmemh");
         auto* fn = db.create(UhdmObjectType::Constant); fn->parent = call; fn->set_int("VpiConstType", UhdmVpi::VpiStringConst);
@@ -9333,9 +8277,9 @@ static void wave262_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "sv_readmem") && contains(r.header_source, "}, _ctx))"),
               "W262-1: gen_readmem forwards _ctx to vsim_rt::sv_readmem");
-    }
+    });
     // W262-2: x_initial_edge=true inverts initial prev_e seed.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
         auto* rst_n = db.create(UhdmObjectType::LogicVar); rst_n->parent = top; rst_n->set_string("VpiName", "rst_n"); rst_n->set_int("VpiSize", 1);
@@ -9355,77 +8299,9 @@ static void wave262_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "^ 1u);"),
               "W262-2: x_initial_edge inverts initial prev_e seed");
-    }
-    // W262-3: static class method returning dynamic array initializes caller's local dynamic array in __sv_new.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* strTs = db.create(UhdmObjectType::StringTypespec); strTs->parent = des;
-        auto* dynTs = db.create(UhdmObjectType::ArrayTypespec); dynTs->parent = des;
-        dynTs->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
-        dynTs->set_ref("Elem_typespec", strTs);
-        auto* cu = db.create(UhdmObjectType::ClassDefn); cu->parent = des; cu->set_string("VpiName", "string_utils");
-        auto* fn = db.create(UhdmObjectType::Function); fn->parent = cu; fn->set_string("VpiName", "split_by_dash");
-        fn->set_bool("VpiAutomatic", false);
-        auto* ret = db.create(UhdmObjectType::StringVar); ret->parent = fn; ret->set_string("VpiName", "split_by_dash");
-        ret->set_ref("Typespec", dynTs);
-        fn->set_ref("Return", ret);
-        auto* qv = db.create(UhdmObjectType::ArrayVar); qv->parent = fn; qv->set_string("VpiName", "q");
-        qv->set_int("VpiArrayType", UhdmVpi::VpiQueueArray); qv->set_bool("VpiAutomatic", true);
-        auto* qe = db.create(UhdmObjectType::StringVar); qe->parent = qv; qv->set_ref("Variable", qe);
-        fn->add_list_ref("Array_vars", qv);
-        auto* rs = db.create(UhdmObjectType::ReturnStmt); rs->parent = fn; rs->set_ref("VpiCondition", make_ref(db, rs, "q", qv));
-        fn->set_ref("Stmt", rs);
-        cu->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("AllClasses", cu);
-        auto* cf = db.create(UhdmObjectType::ClassDefn); cf->parent = des; cf->set_string("VpiName", "filter");
-        auto* ctor = db.create(UhdmObjectType::Function); ctor->parent = cf; ctor->set_string("VpiName", "new");
-        ctor->set_bool("VpiAutomatic", true);
-        auto* parts = db.create(UhdmObjectType::ArrayVar); parts->parent = ctor; parts->set_string("VpiName", "parts");
-        parts->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray); parts->set_bool("VpiAutomatic", true);
-        auto* pe = db.create(UhdmObjectType::StringVar); pe->parent = parts; parts->set_ref("Variable", pe);
-        auto* call = db.create(UhdmObjectType::FuncCall); call->parent = parts; call->set_string("VpiName", "split_by_dash");
-        call->set_ref("Function", fn);
-        parts->set_ref("Expr", call);
-        ctor->add_list_ref("Array_vars", parts);
-        auto* ns = db.create(UhdmObjectType::NullStmt); ns->parent = ctor;
-        ctor->set_ref("Stmt", ns);
-        cf->add_list_ref("Task_funcs", ctor);
-        des->add_list_ref("AllClasses", cf);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "m_split_by_dash()") && contains(r.header_source, ".assign(_rv.begin(), _rv.end())"),
-              "W262-3: static class dynamic-array return initializes local dynamic array in __sv_new");
-    }
-    // W262-4: nested VpiCastOp(VpiQueueArray) wrapping VpiStreamRLOp packs cleanly with ceiling resize.
-    {
-        UhdmDatabase db;
-        auto [des, top] = make_design(db, "t");
-        auto* p = db.create(UhdmObjectType::ArrayVar); p->parent = top; p->set_string("VpiName", "p");
-        p->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
-        auto* pe = db.create(UhdmObjectType::ByteVar); pe->parent = p; pe->set_int("VpiSize", 8); p->set_ref("Variable", pe);
-        auto* bits = db.create(UhdmObjectType::ArrayVar); bits->parent = top; bits->set_string("VpiName", "bits");
-        bits->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
-        auto* be = db.create(UhdmObjectType::BitVar); be->parent = bits; be->set_int("VpiSize", 1); bits->set_ref("Variable", be);
-        top->add_list_ref("Array_vars", p); top->add_list_ref("Array_vars", bits);
-        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = top;
-        auto* asg = db.create(UhdmObjectType::Assignment); asg->parent = ini; asg->set_bool("VpiBlocking", true);
-        asg->set_ref("Lhs", make_ref(db, asg, "bits", bits));
-        auto* outer = db.create(UhdmObjectType::Operation); outer->parent = asg; outer->set_int("VpiOpType", UhdmVpi::VpiStreamRLOp); outer->set_int("VpiSize", 8);
-        auto* cast = db.create(UhdmObjectType::Operation); cast->parent = outer; cast->set_int("VpiOpType", UhdmVpi::VpiCastOp);
-        auto* bts = db.create(UhdmObjectType::BitTypespec); bts->parent = cast;
-        auto* qts = db.create(UhdmObjectType::ArrayTypespec); qts->parent = cast; qts->set_int("VpiArrayType", UhdmVpi::VpiQueueArray); qts->set_ref("Elem_typespec", bts);
-        cast->set_ref("Typespec", qts);
-        auto* inner = db.create(UhdmObjectType::Operation); inner->parent = cast; inner->set_int("VpiOpType", UhdmVpi::VpiStreamRLOp); inner->set_int("VpiSize", 1);
-        inner->add_list_ref("Operands", make_ref(db, inner, "p", p));
-        cast->add_list_ref("Operands", inner);
-        outer->add_list_ref("Operands", cast);
-        asg->set_ref("Rhs", outer);
-        ini->set_ref("Stmt", asg);
-        top->add_list_ref("Process", ini);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, ".reverse_slices(1u)") && contains(r.header_source, ".reverse_slices(8u)"),
-              "W262-4: nested queue-cast streaming pack emits inner and outer reverse_slices");
-    }
+    });
+    // W262-3 is simulated by csharp_hiermembers.sv.
+    // W262-4 is simulated by csharp_hiermembers.sv.
 }
 
 static void wave263_regressions() {
@@ -9440,7 +8316,7 @@ static void wave263_regressions() {
         auto* top = db.create(UhdmObjectType::ModuleInst);
         top->parent = des; top->set_string("VpiName", nm); top->set_string("VpiDefName", defnm);
         if (lib) top->set_string("VpiLibrary", lib);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         return std::pair{des, top};
     };
     auto make_display_l = [](UhdmDatabase& db, UhdmNode* mod, const char* fmt) {
@@ -9453,32 +8329,32 @@ static void wave263_regressions() {
         mod->add_list_ref("Process", ini);
     };
     // W263-1: VpiLibrary emits .with_lib("liba.m1") for %l.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t", "m1", "liba");
         make_display_l(db, top, "%l");
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, ".with_lib(\"liba.m1\")"),
               "W263-1: %l uses VpiLibrary and def name via .with_lib");
-    }
+    });
     // W263-2: lib@def VpiDefName splits library and cell for %L.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t", "libb@m2", nullptr);
         make_display_l(db, top, "%L");
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, ".with_lib(\"libb.m2\")"),
               "W263-2: %L splits lib@def VpiDefName");
-    }
+    });
     // W263-3: missing VpiLibrary and '@' prefix defaults to work.<def>.
-    {
+    section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t", "plain_top", nullptr);
         make_display_l(db, top, "%l");
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, ".with_lib(\"work.plain_top\")"),
               "W263-3: default %l falls back to work.<def>");
-    }
+    });
 }
 
 static void wave264_regressions() {
@@ -9495,8 +8371,8 @@ static void wave264_regressions() {
     };
     auto make_int_const = [](UhdmDatabase& db, UhdmNode* owner, uint64_t val, int64_t sz, bool sgn) {
         auto* c = db.create(UhdmObjectType::Constant);
-        c->parent = owner; c->set_int("VpiConstType", UhdmVpi::VpiIntConst);
-        c->set_int("VpiSize", sz); c->set_bool("VpiSigned", sgn);
+        c->parent = owner; c->set_int("VpiConstType", sgn ? UhdmVpi::VpiIntConst : UhdmVpi::VpiDecConst);
+        c->set_int("VpiSize", sz);
         c->set_string("VpiValue", "INT:" + std::to_string(val));
         return c;
     };
@@ -9506,7 +8382,7 @@ static void wave264_regressions() {
         return r;
     };
     // W264-1: Concurrent AssertStmt inside an InterfaceInst and child GenScope are emitted.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design);
         des->set_string("VpiName", "d");
@@ -9544,13 +8420,13 @@ static void wave264_regressions() {
         gsa->add_list_ref("Gen_scopes", gs);
         iface->add_list_ref("Gen_scope_arrays", gsa);
         top->add_list_ref("Modules", iface);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "a_if") && contains(r.header_source, "a_gen"),
               "W264-1: concurrent AssertStmt in InterfaceInst and child GenScope are emitted");
-    }
+    });
     // W264-2: Clocked always + timed process emits nested Active-before-NBA loop.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design);
         des->set_string("VpiName", "d");
@@ -9575,36 +8451,12 @@ static void wave264_regressions() {
         ec->set_ref("Stmt", nb);
         alw->set_ref("Stmt", ec);
         top->add_list_ref("Process", alw);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "for (int _nba") && contains(r.header_source, "for (int _act"),
               "W264-2: clocked always emits nested Active-before-NBA loop");
-    }
-    // W264-3: Indexed GenScope emits %m with its genblk index.
-    {
-        UhdmDatabase db;
-        auto* des = db.create(UhdmObjectType::Design);
-        des->set_string("VpiName", "d");
-        auto* top = db.create(UhdmObjectType::ModuleInst);
-        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
-        auto* gsa = db.create(UhdmObjectType::GenScopeArray);
-        gsa->parent = top; gsa->set_string("VpiName", "genblk3");
-        auto* gs = db.create(UhdmObjectType::GenScope);
-        gs->parent = gsa; gs->set_string("VpiName", "genblk3[1]"); gs->set_bool("VpiArrayMember", true);
-        auto* ini = db.create(UhdmObjectType::Initial); ini->parent = gs;
-        auto* call = db.create(UhdmObjectType::SysTaskCall); call->parent = ini; call->set_string("VpiName", "$display");
-        auto* fc = db.create(UhdmObjectType::Constant); fc->parent = call; fc->set_int("VpiConstType", UhdmVpi::VpiStringConst);
-        fc->set_string("VpiValue", "STRING:%m");
-        call->add_list_ref("Tf_call_args", fc);
-        ini->set_ref("Stmt", call);
-        gs->add_list_ref("Process", ini);
-        gsa->add_list_ref("Gen_scopes", gs);
-        top->add_list_ref("Gen_scope_arrays", gsa);
-        des->add_list_ref("Top_modules", top);
-        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "top.genblk3[1]"),
-              "W264-3: indexed GenScope %m includes genblk index");
-    }
+    });
+    // W264-3 is simulated by csharp_objectprint.sv.
 }
 
 static void wave265_regressions() {
@@ -9620,7 +8472,7 @@ static void wave265_regressions() {
         n->add_list_ref("Attributes", a);
     };
     // W265-1: chandle emits void* and initializes null literal as nullptr.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9632,13 +8484,13 @@ static void wave265_regressions() {
         nl->set_string("VpiValue", "INT:0"); nl->set_string("VpiDecompile", "null");
         ch->set_ref("Expr", nl);
         top->add_list_ref("Variables", ch);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "void*") && contains(r.header_source, "nullptr"),
               "W265-1: chandle maps to void* and null literal to nullptr");
-    }
+    });
     // W265-2: DPI import emits extern "C", SvScopeGuard, and dpi_header_source declaration.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9656,14 +8508,14 @@ static void wave265_regressions() {
         io->set_int("VpiSize", 32); io->set_bool("VpiSigned", true);
         fn->add_list_ref("Io_decls", io);
         top->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "extern \"C\"") && contains(r.header_source, "SvScopeGuard") &&
               contains(r.header_source, "_register_dpi_scopes();") && contains(r.dpi_header_source, "c_imp("),
               "W265-2: DPI import emits extern C, SvScopeGuard, early scope registration, and Dpi.h");
-    }
+    });
     // W265-3: DPI export emits global extern "C" trampoline and dpi_header_source entry.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9679,14 +8531,14 @@ static void wave265_regressions() {
         auto* body = db.create(UhdmObjectType::Begin); body->parent = fn;
         fn->set_ref("Stmt", body);
         top->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "inline VS_VPI_EXPORT") && contains(r.header_source, "c_exp(") &&
               contains(r.dpi_header_source, "c_exp("),
               "W265-3: DPI export emits extern C trampoline and Dpi.h declaration");
-    }
+    });
     // W265-4: $unit DPI export task on Design.Task_funcs emits trampoline.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9703,12 +8555,12 @@ static void wave265_regressions() {
         auto* body = db.create(UhdmObjectType::Begin); body->parent = tk;
         tk->set_ref("Stmt", body);
         des->add_list_ref("Task_funcs", tk);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "void readHEX(const char*") &&
               contains(r.dpi_header_source, "void readHEX(const char*"),
               "W265-4: $unit DPI export task emits trampoline and Dpi.h");
-    }
+    });
 }
 
 static void wave266_regressions() {
@@ -9724,7 +8576,7 @@ static void wave266_regressions() {
         n->add_list_ref("Attributes", a);
     };
     // W266-1: Wide 2-state and 4-state packed vectors marshal via svBitVecVal*/svLogicVecVal*.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9746,14 +8598,14 @@ static void wave266_regressions() {
         io2->set_ref("Typespec", lts);
         fn->add_list_ref("Io_decls", io2);
         top->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.dpi_header_source, "const svBitVecVal*") &&
               contains(r.dpi_header_source, "svLogicVecVal*"),
               "W266-1: packed bit/logic DPI params use svBitVecVal*/svLogicVecVal*");
-    }
+    });
     // W266-2: Open-array DPI formal emits svOpenArrayHandle and stack vsim_rt::SvOpenArray.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9765,7 +8617,7 @@ static void wave266_regressions() {
         auto* io = db.create(UhdmObjectType::IoDecl);
         io->parent = fn; io->set_string("VpiName", "a"); io->set_int("VpiDirection", UhdmVpi::VpiInput);
         io->set_int("VpiSize", 32);
-        add_attr(db, io, "vfe.dpi_open_array.1", "1");
+        add_attr(db, fn, "vfe.dpi_open_array.1", "a:1");
         auto* ats = db.create(UhdmObjectType::ArrayTypespec); ats->parent = io;
         ats->set_int("VpiArrayType", UhdmVpi::VpiDynamicArray);
         auto* ets = db.create(UhdmObjectType::IntTypespec); ets->parent = ats;
@@ -9773,14 +8625,14 @@ static void wave266_regressions() {
         io->set_ref("Typespec", ats);
         fn->add_list_ref("Io_decls", io);
         top->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.dpi_header_source, "const svOpenArrayHandle") &&
               contains(r.header_source, "vsim_rt::SvOpenArray"),
               "W266-2: open-array DPI formal emits svOpenArrayHandle and SvOpenArray");
-    }
+    });
     // W266-3: Multi-scope _register_dpi_scopes registers Package, InterfaceInst, and GenScope.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* pkg = db.create(UhdmObjectType::Package); pkg->parent = des; pkg->set_string("VpiName", "my_pkg");
@@ -9799,15 +8651,15 @@ static void wave266_regressions() {
         auto* gs = db.create(UhdmObjectType::GenScope); gs->parent = gsa; gs->set_string("VpiName", "g_dpi");
         gsa->add_list_ref("Gen_scopes", gs);
         top->add_list_ref("Gen_scope_arrays", gsa);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "register_scope(\"my_pkg\"") &&
               contains(r.header_source, "register_scope(\"top.u_if\"") &&
               contains(r.header_source, "register_scope(\"top.g_dpi\""),
               "W266-3: _register_dpi_scopes registers Package, InterfaceInst, and GenScope");
-    }
+    });
     // W266-4: Fixed multi-dim array DPI formal passes raw pointer in C ABI.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9833,12 +8685,12 @@ static void wave266_regressions() {
         io->set_ref("Typespec", ats);
         fn->add_list_ref("Io_decls", io);
         top->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.dpi_header_source, "const void*") &&
               contains(r.header_source, "static_cast<const void*>("),
               "W266-4: fixed multi-dim DPI formal passes raw pointer");
-    }
+    });
 }
 
 static void wave267_regressions() {
@@ -9848,7 +8700,7 @@ static void wave267_regressions() {
         n->add_list_ref("Attributes", a);
     };
     // W267-1: 2-state and 4-state _register_vpi emit per-scope add_scope(..., tu, tp).
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9858,7 +8710,7 @@ static void wave267_regressions() {
         sub->parent = top; sub->set_string("VpiName", "u_sub"); sub->set_string("VpiDefName", "sub_m");
         add_attr(db, sub, "vfe.timescale.1", "-6/-9");
         top->add_list_ref("Modules", sub);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         velosim::compiler::EmitOptions o2;
         o2.verilator_compat = true; o2.emit_vpi = true;
         auto r2 = velosim::compiler::emit_cpp26_model(db, o2);
@@ -9871,9 +8723,9 @@ static void wave267_regressions() {
         CHECK(r4.ok() && contains(r4.header_source, "rt.add_scope(\"t\", \"t\", -1, false, -9, -12)") &&
               contains(r4.header_source, "rt.add_scope(\"u_sub\", \"sub_m\", 0, false, -6, -9)"),
               "W267-1b: 4-state _register_vpi emits per-scope timeunit/timeprec");
-    }
+    });
     // W267-2: _register_dpi_scopes emits per-scope timescales and Verilator-compat top.<top> aliases.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9888,7 +8740,7 @@ static void wave267_regressions() {
         add_attr(db, fn, "vfe.dpi_import.1", "1");
         add_attr(db, fn, "vfe.void_return.1", "1");
         top->add_list_ref("Task_funcs", fn);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true; o.dpi_header_filename = "Vt__Dpi.h";
         auto r = velosim::compiler::emit_cpp26_model(db, o);
@@ -9897,9 +8749,9 @@ static void wave267_regressions() {
               contains(r.header_source, "_dr.register_scope(\"top.u_sub\", this, -6, -9)") &&
               contains(r.header_source, "_dr.register_scope(\"top.t.u_sub\", this, -6, -9)"),
               "W267-2: _register_dpi_scopes emits per-scope timescales and top.<top> aliases");
-    }
+    });
     // W267-3: vpiTimeUnit and Annex I svGetTime* APIs are declared and reject null outputs.
-    {
+    section([&] {
         auto* p_gt = &svGetTime;
         auto* p_gu = &svGetTimeUnit;
         auto* p_gp = &svGetTimePrecision;
@@ -9907,7 +8759,7 @@ static void wave267_regressions() {
         CHECK(vpiTimeUnit == 11 && svGetTime(nullptr, nullptr) == -1 &&
               svGetTimeUnit(nullptr, nullptr) == -1 && svGetTimePrecision(nullptr, nullptr) == -1,
               "W267-3: vpiTimeUnit and svGetTime* APIs declared with null-output checks");
-    }
+    });
 }
 
 static void wave268_regressions() {
@@ -9917,11 +8769,11 @@ static void wave268_regressions() {
     auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
     auto* top = db.create(UhdmObjectType::ModuleInst);
     top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
-    des->add_list_ref("Top_modules", top);
+    des->add_list_ref("TopModules", top);
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     auto r = velosim::compiler::emit_cpp26_model(db, o);
-    CHECK(r.ok() && contains(r.header_source, "class Vt"),
+    CHECK(r.ok() && contains(r.header_source, "struct Vt"),
           "W268-1: default two-state compatibility emission succeeds cleanly");
 }
 
@@ -9929,7 +8781,7 @@ static void wave269_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W269-1: Fixed/sequence comparison with string, real, >64b, and VpiMultiConcatOp patterns.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  int a[4];\n"
@@ -9944,9 +8796,9 @@ static void wave269_regressions() {
         CHECK(r.ok() && contains(r.header_source, "std::vector<std::string>") &&
               contains(r.header_source, "std::bit_cast<double>"),
               "W269-1: positional_comparison supports string, real, >64b, and replicated patterns");
-    }
+    });
     // W269-2: Class-field fixed array of derived handles coerced to base-class dynamic-array formal.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  class Base; endclass\n"
@@ -9960,9 +8812,9 @@ static void wave269_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "std::vector<std::shared_ptr<"),
               "W269-2: derived class fixed array coerces to base dynamic-array formal");
-    }
+    });
     // W269-3: Conditional whole-array assignment (t_mem_slice) emits cleanly.
-    {
+    section([&] {
         auto r = emit_text(
             "module t(input logic sel);\n"
             "  logic [1:0] a[4], b[4], y[4];\n"
@@ -9970,14 +8822,14 @@ static void wave269_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "if ("),
               "W269-3: conditional whole-fixed-array ContAssign emits cleanly");
-    }
+    });
 }
 
 static void wave270_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W270-1: Uninstantiated interface prototype with nested sub-interface in Design.AllInterfaces.
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* top = db.create(UhdmObjectType::ModuleInst);
@@ -9994,15 +8846,15 @@ static void wave270_regressions() {
         outer->add_list_ref("Attributes", attr);
         auto* sub = db.create(UhdmObjectType::InterfaceInst);
         sub->parent = outer; sub->set_string("VpiName", "a"); sub->set_string("VpiDefName", "work@inner_if");
-        outer->add_list_ref("Modules", sub);
+        outer->add_list_ref("Interfaces", sub);
         des->add_list_ref("AllInterfaces", inner);
         des->add_list_ref("AllInterfaces", outer);
-        des->add_list_ref("Top_modules", top);
+        des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, o);
         CHECK(r.ok(), "W270-1: prototype interface with nested sub-interface emits cleanly");
-    }
+    });
     // W270-2: Virtual interface sub-interface method and member access.
-    {
+    section([&] {
         auto r = emit_text(
             "interface inner_if; logic [7:0] cnt; function void bump(); cnt = cnt + 8'd1; endfunction endinterface\n"
             "interface outer_if; inner_if a (); endinterface\n"
@@ -10014,9 +8866,9 @@ static void wave270_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "._s_a"),
               "W270-2: chained virtual sub-interface method call emits _s_a");
-    }
+    });
     // W270-3: Concrete interface instance array assigned to virtual interface array.
-    {
+    section([&] {
         auto r = emit_text(
             "interface A; logic x; endinterface\n"
             "typedef virtual A a_t;\n"
@@ -10027,12 +8879,12 @@ static void wave270_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "_vifs_A"),
               "W270-3: concrete interface array assigns to virtual interface array");
-    }
+    });
 }
 
 static void wave271_regressions() {
     // W271-1: 4-state $test$plusargs and $value$plusargs (expr and stmt forms).
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         o.four_state = true;
@@ -10048,9 +8900,9 @@ static void wave271_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "testPlusarg") && contains(r.header_source, "valuePlusarg"),
               "W271-1: four-state $test$plusargs and $value$plusargs emit cleanly");
-    }
+    });
     // W271-2: type_name_expr fallback on ArrayTypespec bounded queue/dyn/static/assoc.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto make_array_ts = [](UhdmDatabase& db, int64_t atype, UhdmObjectType elem_ot, int64_t lo, int64_t hi) {
@@ -10087,7 +8939,7 @@ static void wave271_regressions() {
             call->add_list_ref("Tf_call_args", arg);
             asgn->set_ref("Lhs", lhs); asgn->set_ref("Rhs", call);
             proc->set_ref("Stmt", asgn); top->add_list_ref("Process", proc);
-            des->add_list_ref("Top_modules", top);
+            des->add_list_ref("TopModules", top);
             auto r = velosim::compiler::emit_cpp26_model(db, o);
             return r.ok() && contains(r.header_source, exp.c_str());
         };
@@ -10095,45 +8947,15 @@ static void wave271_regressions() {
         CHECK(check_tn(UhdmVpi::VpiDynamicArray, -1, -1, "int$[]"), "W271-2b: dynamic array $typename fallback");
         CHECK(check_tn(UhdmVpi::VpiStaticArray, 3, 1, "int$[3:1]"), "W271-2c: static array $typename fallback");
         CHECK(check_tn(UhdmVpi::VpiAssocArray, -1, -1, "int$[*]"), "W271-2d: assoc array $typename fallback");
-    }
-    // W271-3: $typename on RefObj resolving to an ArrayVar.
-    {
-        velosim::compiler::EmitOptions o;
-        o.verilator_compat = true;
-        UhdmDatabase db;
-        auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
-        auto* top = db.create(UhdmObjectType::ModuleInst);
-        top->parent = des; top->set_string("VpiName", "t"); top->set_string("VpiDefName", "t");
-        auto* arr = db.create(UhdmObjectType::ArrayVar);
-        arr->parent = top; arr->set_string("VpiName", "q3"); arr->set_int("VpiArrayType", UhdmVpi::VpiQueueArray);
-        auto* ets = db.create(UhdmObjectType::IntTypespec); ets->parent = arr; arr->set_ref("Typespec", ets);
-        auto* rng = db.create(UhdmObjectType::Range); rng->parent = arr;
-        auto* lc = db.create(UhdmObjectType::Constant); lc->parent = rng; lc->set_int("VpiSize", 32); lc->set_string("VpiValue", "INT:0");
-        auto* rc = db.create(UhdmObjectType::Constant); rc->parent = rng; rc->set_int("VpiSize", 32); rc->set_string("VpiValue", "INT:3");
-        rng->set_ref("Left_expr", lc); rng->set_ref("Right_expr", rc);
-        arr->add_list_ref("Ranges", rng);
-        top->add_list_ref("Variables", arr);
-        auto* s = db.create(UhdmObjectType::StringVar);
-        s->parent = top; s->set_string("VpiName", "s"); top->add_list_ref("Variables", s);
-        auto* proc = db.create(UhdmObjectType::Initial); proc->parent = top;
-        auto* asgn = db.create(UhdmObjectType::Assignment); asgn->parent = proc; asgn->set_bool("VpiBlocking", true);
-        auto* lhs = db.create(UhdmObjectType::RefObj); lhs->parent = asgn; lhs->set_string("VpiName", "s"); lhs->set_ref("Actual_group", s);
-        auto* call = db.create(UhdmObjectType::SysFuncCall); call->parent = asgn; call->set_string("VpiName", "$typename");
-        auto* arg = db.create(UhdmObjectType::RefObj); arg->parent = call; arg->set_string("VpiName", "q3"); arg->set_ref("Actual_group", arr);
-        call->add_list_ref("Tf_call_args", arg);
-        asgn->set_ref("Lhs", lhs); asgn->set_ref("Rhs", call);
-        proc->set_ref("Stmt", asgn); top->add_list_ref("Process", proc);
-        des->add_list_ref("Top_modules", top);
-        auto r = velosim::compiler::emit_cpp26_model(db, o);
-        CHECK(r.ok() && contains(r.header_source, "int$[$:3]"), "W271-3: RefObj bounded queue $typename fallback");
-    }
+    });
+    // W271-3 is simulated by csharp_objectprint.sv.
 }
 
 static void wave272_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W272-1: Unpacked union with real member reads/writes IEEE bits via RK::SigSlice leaf_ts.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  union { bit [7:0] val1; bit [3:0] val2; real r; } u;\n"
@@ -10141,24 +8963,10 @@ static void wave272_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "bit_cast<double>"),
               "W272-1: unpacked union real member uses IEEE bit_cast");
-    }
-    // W272-2: Struct with queue member and implicit return var push_back.
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  typedef struct { int b[$]; } st_t;\n"
-            "  typedef struct { int v; } st_in_t;\n"
-            "  function automatic st_t bar();\n"
-            "    for (int i = 0; i < 4; ++i) bar.b.push_back(i);\n"
-            "  endfunction\n"
-            "  st_t res; st_in_t q[$];\n"
-            "  initial begin res = bar(); q.push_back(st_in_t'{15}); end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "push_back"),
-              "W272-2: implicit return var mixed_record queue push_back emits cleanly");
-    }
+    });
+    // W272-2 is simulated by csharp_streamfit.sv.
     // W272-3: Structurally identical mixed_record typespecs share one _VRec_N type.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  typedef struct { string a; string b; } pair_t;\n"
@@ -10167,14 +8975,14 @@ static void wave272_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "_VRec_0") && !contains(r.header_source, "struct _VRec_1"),
               "W272-3: mixed_record canonicalization avoids duplicate _VRec_N structs");
-    }
+    });
 }
 
 static void wave273_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W273-1: Class-only compilation unit (empty TopModules, non-empty AllClasses).
-    {
+    section([&] {
         UhdmDatabase db;
         auto* des = db.create(UhdmObjectType::Design); des->set_string("VpiName", "d");
         auto* cls = db.create(UhdmObjectType::ClassDefn);
@@ -10188,9 +8996,9 @@ static void wave273_regressions() {
         des->add_list_ref("AllClasses", cls);
         auto r = velosim::compiler::emit_cpp26_model(db, o);
         CHECK(r.ok(), "W273-1: class-only compilation unit emits cleanly");
-    }
+    });
     // W273-2: Static class property initializes before dependent package variable.
-    {
+    section([&] {
         auto r = emit_text(
             "class my_class; static int a = 1; endclass\n"
             "package my_pkg; int my_class_a = my_class::a; endpackage\n"
@@ -10199,45 +9007,16 @@ static void wave273_regressions() {
         const size_t pos_p = r.header_source.find("my_class_a");
         CHECK(r.ok() && pos_a != std::string::npos && pos_p != std::string::npos,
               "W273-2: static_prop init ordering emits cleanly");
-    }
-    // W273-3: interface class extends + implements typed signature.
-    {
-        auto r = emit_text(
-            "interface class Icls;\n"
-            "  typedef int int_t;\n"
-            "  pure virtual function int ifunc(int_t val);\n"
-            "endclass\n"
-            "interface class IclsExt extends Icls;\n"
-            "  pure virtual function int ifuncExt(int_t v1, int_t v2);\n"
-            "endclass\n"
-            "class IclsImp implements Icls;\n"
-            "  function int ifunc(Icls::int_t val); return val + 1; endfunction\n"
-            "endclass\n"
-            "module t;\n"
-            "  IclsImp i1;\n"
-            "  initial begin i1 = new; if (i1.ifunc(2) != 3) $stop; end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W273-3: interface class extends typedefs emit cleanly");
-    }
+    });
+    // W273-3 is simulated by csharp_ifacehandles.sv.
 }
 
 static void wave274_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
-    // W274-1: {<<{dst_1}} = src_1 aligns stream to fixed destination width before reversing slices (IEEE §11.4.14.3).
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  logic [7:0] src_1 = 8'b1010_0011;\n"
-            "  logic [1:0] dst_1[3];\n"
-            "  initial begin {<<{dst_1}} = src_1; end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "bits.resize(6u, 0u)") &&
-                  contains(r.header_source, "reverse_slices(1u)"),
-              "W274-1: {<<{dst}} resizes to fixed LHS width before reverse_slices");
-    }
+    // W274-1 is simulated by csharp_streamfit.sv.
     // W274-2: Unpacked struct left-aligned MSB padding when streaming to wider integral target.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  typedef struct { byte a; logic [3:0] b; } simple_t;\n"
@@ -10247,25 +9026,15 @@ static void wave274_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && (contains(r.header_source, "pop_u64(32u") || contains(r.header_source, "vsim_shl")),
               "W274-2: unpacked struct streams left-aligned into wider target");
-    }
-    // W274-3: Unpacking into a mixed_record struct containing a string/queue member.
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  typedef struct { byte a; int b[$]; } ms_t;\n"
-            "  ms_t dst;\n"
-            "  initial begin {>>{dst}} = 40'h12_00000034; end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "VBitStream"),
-              "W274-3: stream unpack into mixed_record struct emits cleanly");
-    }
+    });
+    // W274-3 is simulated by csharp_streamfit.sv.
 }
 
 static void wave275_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W275-1: Non-timing NamedBegin holds cur_scope_ and named_block_stack_ across Stmts (%m & local ArrayVar).
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  initial begin : blk\n"
@@ -10278,9 +9047,9 @@ static void wave275_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, ".blk"),
               "W275-1: non-timing NamedBegin preserves block scope for %m and local ArrayVar");
-    }
+    });
     // W275-2: Multi-dim fixed array return indexing and concat/function/method bit/part selects (t_bitsel_concat).
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  typedef int arr_t[1:0][3:0];\n"
@@ -10305,9 +9074,9 @@ static void wave275_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "_farr"),
               "W275-2: multi-dim fixed array return and concat/call/method selects emit cleanly");
-    }
+    });
     // W275-3: ref module ports and function-local parameter/localparam disambiguation (t_var_ref, t_param_func2).
-    {
+    section([&] {
         auto r = emit_text(
             "module sub #(parameter WIDTH = 4) (input clk, ref int vr, ref int va[2]);\n"
             "  function automatic [WIDTH-1:0] orer(input [WIDTH-1:0] in);\n"
@@ -10330,34 +9099,15 @@ static void wave275_regressions() {
             "  sub #(.WIDTH(4)) u(.clk, .vr, .va);\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W275-3: ref module ports and function-local params emit cleanly");
-    }
+    });
 }
 
 static void wave276_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
-    // W276-1: checker mutex with ports and SVA clock following VpiInput bind to top clk (t_checker).
-    {
-        auto r = emit_text(
-            "checker mutex(input logic [31:0] sig, input bit clk, output bit failure);\n"
-            "  logic [31:0] last_sig;\n"
-            "  assert property (@(negedge clk) $onehot0(sig))\n"
-            "    failure = 1'b0; else failure = 1'b1;\n"
-            "  always_ff @(posedge clk) last_sig <= sig;\n"
-            "endchecker\n"
-            "module t(input clk);\n"
-            "  integer cyc = 0;\n"
-            "  bit failure;\n"
-            "  mutex check_bus(cyc, clk, failure);\n"
-            "  always @(posedge clk) cyc <= cyc + 1;\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "_sva0") &&
-                  contains(r.header_source, "_sva_react") &&
-                  contains(r.header_source, "static_cast<uint64_t>(clk)"),
-              "W276-1: checker mutex SVA emits cleanly and samples top clk directly");
-    }
+    // W276-1 is simulated by csharp_classevents.sv.
     // W276-2: SVA @(edge clk), bare @(sig), and @(posedge clk1 or negedge clk2).
-    {
+    section([&] {
         auto r = emit_text(
             "module t(input clk1, input clk2, input logic [3:0] bus);\n"
             "  a_edge: assert property (@(edge clk1) bus != 4'hf);\n"
@@ -10369,9 +9119,9 @@ static void wave276_regressions() {
                   contains(r.header_source, "_svaprev2_0") &&
                   contains(r.header_source, "_svaprev2_1"),
               "W276-2: SVA @(edge), bare @(sig), and @(posedge or negedge) emit cleanly");
-    }
+    });
     // W276-3: $inferred_disable with default disable iff and without (1'b0 fallback) in 2-state and 4-state.
-    {
+    section([&] {
         const char* src =
             "module Sub(output logic d);\n"
             "  initial d = $inferred_disable;\n"
@@ -10394,9 +9144,9 @@ static void wave276_regressions() {
             "  initial d = $inferred_disable;\n"
             "endmodule\n", "Sub", o4);
         CHECK(r4.ok(), "W276-3b: $inferred_disable 1'b0 fallback emits cleanly in 4-state");
-    }
+    });
     // W276-4: unique case inside in always_comb guards qualifier violations with _init_done (t_assert_inside_cond).
-    {
+    section([&] {
         auto r = emit_text(
             "module t(input clk);\n"
             "  logic [31:0] addr;\n"
@@ -10413,14 +9163,14 @@ static void wave276_regressions() {
                   (contains(r.header_source, "qualifierCaseNoneViolation") ||
                    contains(r.header_source, "qualifierViolation")),
               "W276-4: always_comb unique case inside guards qualifier violation with _init_done");
-    }
+    });
 }
 
 static void wave277_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W277-1: const-fn multi-dim packed return and '1 fill context width (t_gen_self_return).
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  localparam int WIDTH = 32;\n"
@@ -10447,39 +9197,11 @@ static void wave277_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && (contains(r.header_source, "0xffffffffULL") || contains(r.header_source, "0xffffffff")),
               "W277-1: const-fn multi-dim return and '1 fill context width emit cleanly");
-    }
-    // W277-2: wide IndexedPartSelect scaling (t_math_insert_bound) and time array init (t_scheduling_initial_event).
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  logic [11:0][7:0] d_data = '1, d_data_next;\n"
-            "  logic [3:0] d_used = 4'd1;\n"
-            "  time pEdgeTime[3] = '{-1, -1, -1};\n"
-            "  always_comb begin\n"
-            "    d_data_next = d_data;\n"
-            "    d_data_next[d_used+:4] = 32'd0;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "set_u64(") && contains(r.header_source, ", 32,") &&
-                  contains(r.header_source, "pEdgeTime"),
-              "W277-2: wide IndexedPartSelect 32-bit write and time array init emit cleanly");
-    }
-    // W277-3: 4-state VpiInsideOp reversed range [4'd5:4'd3] emits _valid = lv_rel guard (IEEE §11.4.13).
-    {
-        auto o4 = o;
-        o4.four_state = true;
-        auto r = emit_text(
-            "module t(input logic [3:0] x, output logic hit);\n"
-            "  function automatic logic f(input logic [3:0] v);\n"
-            "    return v inside {[4'd5 : 4'd3]};\n"
-            "  endfunction\n"
-            "  always_comb hit = f(x);\n"
-            "endmodule\n", "t", o4);
-        CHECK(r.ok() && contains(r.header_source, "_valid = vsim_rt::lv_rel"),
-              "W277-3: 4-state reversed inside range emits lv_rel validity guard");
-    }
+    });
+    // W277-2 is simulated by csharp_streamfit.sv.
+    // W277-3 is simulated by csharp_insidebounds_4state.sv.
     // W277-4: class return var shadowing and circular %p via __sv_type_label (t_class_format).
-    {
+    section([&] {
         auto r = emit_text(
             "class Base;\n"
             "  virtual function string fs(input string add = \"d\");\n"
@@ -10503,14 +9225,14 @@ static void wave277_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "__sv_type_label()"),
               "W277-4: shadowed return var and circular class %p emit cleanly");
-    }
+    });
 }
 
 static void wave278_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W278-1: replicated dynamic array patterns (count=25, wide 160-bit, string, non-const expr).
-    {
+    section([&] {
         auto r = emit_text(
             "module t(input int x);\n"
             "  bit [3:0] arr4[];\n"
@@ -10529,27 +9251,10 @@ static void wave278_regressions() {
                   contains(r.header_source, ".assign(3u,") &&
                   contains(r.header_source, ".assign(4u,"),
               "W278-1: replicated dynamic patterns emit single-eval .assign cleanly");
-    }
-    // W278-2: wide unpacked streaming expression (!exact_target_w) and 2D wide unpack.
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  logic [191:0] packed_192;\n"
-            "  logic [95:0] arr2d_w [1][2];\n"
-            "  logic [63:0] src_q[$];\n"
-            "  logic [127:0] out_w;\n"
-            "  initial begin\n"
-            "    src_q = '{64'hdeadbeef_cafebabe};\n"
-            "    out_w = { >> {src_q}};\n"
-            "    packed_192 = 192'h123456789abcdef012345678_9abcdef01234567812345678;\n"
-            "    arr2d_w = { >> {packed_192}};\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "pop_words(") && contains(r.header_source, "arr2d_w"),
-              "W278-2: wide unpacked streaming and 2D wide unpack emit cleanly");
-    }
+    });
+    // W278-2 is simulated by csharp_streamfit.sv.
     // W278-3: negative-bound unpacked slice NBAs ascending and descending (t_unpacked_slice_range).
-    {
+    section([&] {
         auto r = emit_text(
             "module t(input logic clk);\n"
             "  bit unpack_sig0[-10:-4];\n"
@@ -10563,14 +9268,14 @@ static void wave278_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "q_"),
               "W278-3: negative-bound unpacked slice NBAs emit cleanly");
-    }
+    });
 }
 
 static void wave279_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W279-1: wreal declaration initializer lowered as continuous assignment (t_vams_wreal).
-    {
+    section([&] {
         auto r = emit_text(
             "module through(input wreal vin, output wreal vpass);\n"
             "  assign vpass = vin;\n"
@@ -10600,9 +9305,9 @@ static void wave279_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "in_int"),
               "W279-1: wreal continuous declaration initializer updates continuously");
-    }
+    });
     // W279-2: wreal unpacked array slice port binding and wreal-to-1-bit-wire bind.
-    {
+    section([&] {
         auto r = emit_text(
             "module wreal_bus(input wreal vin_bus[1:0], output wreal vout0, output wreal vout1);\n"
             "  assign vout0 = vin_bus[0];\n"
@@ -10622,14 +9327,14 @@ static void wave279_regressions() {
             "  second_level u_sl(.in(clk), .out(out2));\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W279-2: wreal unpacked array slice and wreal-to-wire ports emit cleanly");
-    }
+    });
 }
 
 static void wave280_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W280-1: interface array dearraying and class-field virtual interface array indexed writes (t_interface_dearray).
-    {
+    section([&] {
         auto r = emit_text(
             "interface A;\n"
             "endinterface\n"
@@ -10659,123 +9364,18 @@ static void wave280_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W280-1: virtual interface array dearraying and indexed writes emit cleanly");
-    }
-    // W280-2: class new() taking concrete interface array for virtual interface array formal (t_interface_array_class_new).
-    {
-        auto r = emit_text(
-            "interface AXI_BUS_DV; endinterface\n"
-            "package tb_pkg;\n"
-            "  class mon #(parameter int unsigned NoMasters);\n"
-            "    int captured_count;\n"
-            "    function new(virtual AXI_BUS_DV axi_masters_vif[NoMasters-1:0]);\n"
-            "      captured_count = NoMasters;\n"
-            "    endfunction\n"
-            "  endclass\n"
-            "endpackage\n"
-            "module t;\n"
-            "  AXI_BUS_DV master_dv[5:0] ();\n"
-            "  initial begin\n"
-            "    static tb_pkg::mon #(.NoMasters(6)) m = new(master_dv);\n"
-            "    if (m.captured_count != 6) $stop;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W280-2: class new() with concrete interface array emits cleanly");
-    }
-    // W280-3: parameterized virtual interface init ordering and param reads (t_interface_virtual_param).
-    {
-        auto r = emit_text(
-            "interface Bus #(parameter int W = 1, X = 2); logic [W-1:0] data; endinterface\n"
-            "interface BusTyped #(parameter type T); T data; endinterface\n"
-            "typedef struct packed { logic x; } my_logic_t;\n"
-            "module t;\n"
-            "  Bus #(6, 3) intf1 ();\n"
-            "  virtual Bus #(6, 3) vintf1 = intf1;\n"
-            "  Bus intf2 ();\n"
-            "  virtual Bus #(.W(1), .X(2)) vintf2 = intf2;\n"
-            "  BusTyped #(my_logic_t) intf3 ();\n"
-            "  virtual BusTyped #(my_logic_t) vintf3 = intf3;\n"
-            "  initial begin\n"
-            "    intf1.data = '1;\n"
-            "    if (vintf1.data != 6'b111111) $stop;\n"
-            "    if (vintf1.X != 3) $stop;\n"
-            "    intf2.data = '1;\n"
-            "    if (vintf2.data != 1'b1) $stop;\n"
-            "    if (vintf2.X != 2) $stop;\n"
-            "    intf3.data.x = '1;\n"
-            "    if (vintf3.data.x != 1'b1) $stop;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W280-3: parameterized virtual interface reads and init ordering emit cleanly");
-    }
+    });
+    // W280-2 is simulated by csharp_ifacehandles.sv.
+    // W280-3 is simulated by csharp_ifacehandles.sv.
 }
 
 static void wave281_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
-    // W281-1: Clsgen#(virtual PBus) array field access and vif equality (t_interface_virtual).
-    // Note: illegal writes through modport phy(input addr) are intentionally rejected per IEEE §25.5 / QUAL-313.
-    {
-        auto r = emit_text(
-            "interface PBus;\n"
-            "  logic req, grant;\n"
-            "  logic [7:0] addr, data;\n"
-            "  modport phy(input addr, ref data);\n"
-            "endinterface\n"
-            "class Clsgen #(type T = logic);\n"
-            "  T x[0:3];\n"
-            "endclass\n"
-            "module t;\n"
-            "  PBus ia (), ib ();\n"
-            "  virtual PBus va, vb;\n"
-            "  Clsgen #(virtual PBus) gen;\n"
-            "  initial begin\n"
-            "    va = ia; vb = ib;\n"
-            "    if (va != ia) $stop;\n"
-            "    if (va == vb) $stop;\n"
-            "    gen = new;\n"
-            "    gen.x[0] = va; gen.x[1] = vb;\n"
-            "    gen.x[0].addr = 8'haa; gen.x[1].addr = 8'hbb;\n"
-            "    if (ia.addr != 8'haa || ib.addr != 8'hbb) $stop;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W281-1: Clsgen#(virtual PBus) array field and vif equality emit cleanly");
-    }
-    // W281-2: interface-owned ClassVar (t.i.m = new), virtual interface task call, and NBA to vif.b triggering always @(*) (t_virtual_interface_method_sched).
-    {
-        auto r = emit_text(
-            "class msg;\n"
-            "  string context_name;\n"
-            "  function void set_context(string name); context_name = name; endfunction\n"
-            "endclass\n"
-            "interface intf (output logic a, output logic b);\n"
-            "  msg m;\n"
-            "  event e;\n"
-            "  task go(); go_helper(); go_helper(); endtask\n"
-            "  task go_helper(); m.set_context(\"go_helper\"); ->e; a <= 1; endtask\n"
-            "endinterface\n"
-            "class driver;\n"
-            "  virtual intf vif;\n"
-            "  function new(virtual intf vif); this.vif = vif; endfunction\n"
-            "  task go(); vif.go(); endtask\n"
-            "endclass\n"
-            "module t;\n"
-            "  wire a, b;\n"
-            "  virtual intf vif;\n"
-            "  intf i (a, b);\n"
-            "  initial begin\n"
-            "    driver d;\n"
-            "    vif = t.i;\n"
-            "    t.i.m = new;\n"
-            "    d = new(t.i);\n"
-            "    d.go();\n"
-            "  end\n"
-            "  always @(posedge a) vif.b <= 1;\n"
-            "  always @(*) if (a && b) $finish;\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W281-2: t.i.m = new, vif.go(), and vif.b NBA scheduling emit cleanly");
-    }
+    // W281-1 is simulated by csharp_ifacehandles.sv.
+    // W281-2 is simulated by csharp_ifacesched.sv.
     // W281-3: input modport write remains honestly rejected (IEEE §25.5 / QUAL-313).
-    {
+    section([&] {
         auto r = emit_text(
             "interface PBus; logic [7:0] addr, data; modport phy(input addr, ref data); endinterface\n"
             "module t;\n"
@@ -10783,57 +9383,15 @@ static void wave281_regressions() {
             "  initial begin pa = ia; pa.addr = 8'ha0; end\n"
             "endmodule\n", "t", o);
         CHECK(!r.ok(), "W281-3: writing to input modport member through vif is rejected per IEEE §25.5");
-    }
+    });
 }
 
 static void wave282_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
-    // W282-1: generate-scoped classes extending an abstract base with pure virtual automatic task (t_gen_class).
-    {
-        auto r = emit_text(
-            "module Child;\n"
-            "  int ch_value;\n"
-            "endmodule\n"
-            "module Parent;\n"
-            "  for (genvar i = 0; i < 4; i++) begin : gen_child\n"
-            "    Child child ();\n"
-            "  end\n"
-            "endmodule\n"
-            "module t;\n"
-            "  Parent parent ();\n"
-            "  virtual class ChildAgentBase;\n"
-            "    pure virtual task automatic preload(int value);\n"
-            "    pure virtual function string name();\n"
-            "  endclass\n"
-            "  ChildAgentBase child_agents[4];\n"
-            "  for (genvar i = 0; i < 4; i++) begin : gfor\n"
-            "    class ChildAgent extends ChildAgentBase;\n"
-            "      task automatic preload(int value);\n"
-            "        parent.gen_child[i].child.ch_value = value;\n"
-            "      endtask\n"
-            "      function string name();\n"
-            "        return $sformatf(\"%m\");\n"
-            "      endfunction\n"
-            "    endclass\n"
-            "    ChildAgent agent = new();\n"
-            "    initial child_agents[i] = agent;\n"
-            "  end\n"
-            "  task automatic preload_children;\n"
-            "    for (int i = 0; i < 4; i++) child_agents[i].preload(i);\n"
-            "  endtask\n"
-            "  initial begin\n"
-            "    #1;\n"
-            "    preload_children();\n"
-            "    if (parent.gen_child[3].child.ch_value != 3) $stop;\n"
-            "    if (child_agents[2].name().len() == 0) $stop;\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W282-1: generate-scoped ChildAgent classes emit cleanly");
-    }
+    // W282-1 is simulated by csharp_genclass.sv.
     // W282-2: packed struct typedef with outer packed array dimension inside class (t_class_packed).
-    {
+    section([&] {
         auto r = emit_text(
             "module sub #(\n"
             "    parameter WIDTH = 5\n"
@@ -10851,9 +9409,9 @@ static void wave282_regressions() {
             "  always @(posedge clk) $finish;\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W282-2: packed struct typedef with outer packed dim (80-bit) emits cleanly");
-    }
+    });
     // W282-3: parameterized class typedefs including unpacked struct with fixed array members (t_class_typedef).
-    {
+    section([&] {
         auto r = emit_text(
             "class uvm_resource_types;\n"
             "  typedef int rsrc_q_t;\n"
@@ -10891,14 +9449,14 @@ static void wave282_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W282-3: parameterized class typedefs and unpacked struct array members emit cleanly");
-    }
+    });
 }
 
 static void wave283_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W283-1: hierarchical wide array element and packed slice (t_param_mem_attr + multi-dim packed element).
-    {
+    section([&] {
         auto r = emit_text(
             "module memory #(parameter WORDS = 72, parameter BITS = 72) (input clk);\n"
             "  reg [BITS-1:0] mem[WORDS-1:0];\n"
@@ -10921,91 +9479,16 @@ static void wave283_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W283-1: hierarchical wide array element and packed slice emit cleanly");
-    }
-    // W283-2: static task output/inout formals with intra-assign delay and concurrent fork/join_none (t_static_task_args).
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  task t1(output int x);\n"
-            "    x = #1 x + 1;\n"
-            "  endtask\n"
-            "  int expected;\n"
-            "  task t2(inout int x);\n"
-            "    #5 if (x !== expected) $stop;\n"
-            "  endtask\n"
-            "  task factorial1(input [31:0] x, output [31:0] out);\n"
-            "    if (x >= 2) begin factorial1(x - 1, out); out = out * x; end\n"
-            "    else out = 1;\n"
-            "  endtask\n"
-            "  function int factorial2(input int x);\n"
-            "    if (x >= 2) factorial2 = factorial2(x - 1) * x;\n"
-            "    else factorial2 = 1;\n"
-            "  endfunction\n"
-            "  int result;\n"
-            "  initial begin\n"
-            "    result = 0;\n"
-            "    t1(result); if (result !== 1) $stop;\n"
-            "    t1(result); if (result !== 2) $stop;\n"
-            "    factorial1(5, result); if (result !== 120) $stop;\n"
-            "    if (factorial2(5) !== 120) $stop;\n"
-            "    expected = 3;\n"
-            "    fork begin static int x1 = 1; t2(x1); if (x1 !== 3) $stop; end join_none\n"
-            "    #2 fork begin static int x2 = 3; t2(x2); if (x2 !== 3) $stop; end join_none\n"
-            "    #10 $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W283-2: static task formals with intra-assign delay and fork static locals emit cleanly");
-    }
-    // W283-3: noinline queue ref/return and array ref ports (t_func_complex_noinl + t_var_ref_noinline).
-    {
-        auto r1 = emit_text(
-            "module t;\n"
-            "  typedef integer q_t[$];\n"
-            "  function void queue_set(ref q_t q);\n"
-            "    // verilator no_inline_task\n"
-            "    q.push_back(42);\n"
-            "  endfunction\n"
-            "  function q_t queue_ret();\n"
-            "    // verilator no_inline_task\n"
-            "    queue_ret = '{101};\n"
-            "  endfunction\n"
-            "  initial begin\n"
-            "    q_t iq;\n"
-            "    queue_set(iq);\n"
-            "    if (iq.size() != 1) $stop;\n"
-            "    iq = queue_ret();\n"
-            "    if (iq[0] != 101) $stop;\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        auto r2 = emit_text(
-            "module sub (input clk, ref int vr, ref int va[2]);\n"
-            "  always @(posedge clk) begin vr <= 32'h987; va[0] <= 32'ha98; va[1] <= 32'ha9b; end\n"
-            "endmodule\n"
-            "module t (input clk);\n"
-            "  // verilator no_inline_module\n"
-            "  int vr; int va[2];\n"
-            "  task fun_array(ref int af[2], const ref int cf[2]);\n"
-            "    // verilator no_inline_task\n"
-            "    af[0] = cf[0] + 1; af[1] = cf[1] + 1;\n"
-            "  endtask\n"
-            "  initial begin\n"
-            "    int ca[2]; int ra[2];\n"
-            "    ca[0] = 1; ca[1] = 2;\n"
-            "    fun_array(ra, ca);\n"
-            "    if (ra[0] != 2 || ra[1] != 3) $stop;\n"
-            "  end\n"
-            "  sub sub (.clk, .vr, .va);\n"
-            "endmodule\n", "t", o);
-        CHECK(r1.ok() && r2.ok(), "W283-3: noinline queue/array ref functions and ports emit cleanly");
-    }
+    });
+    // W283-2 is simulated by csharp_statictask.sv.
+    // W283-3 is simulated by csharp_streamfit.sv and csharp_statictask.sv.
 }
 
 static void wave284_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W284-1: Verilator-internal $c / $c32 references are honestly rejected (t_func_public).
-    {
+    section([&] {
         auto r1 = emit_text(
             "module t;\n"
             "  initial $c(\"this->publicNoArgs();\");\n"
@@ -11019,9 +9502,9 @@ static void wave284_regressions() {
             "endmodule\n", "t", o);
         CHECK(!r2.ok() && !r2.errors.empty() && contains(r2.errors.front(), "Verilator-internal $c"),
               "W284-1b: $c32(\"this->publicInstNum()\") is rejected as Verilator-internal $c");
-    }
+    });
     // W284-2: portable $c32 expression continues to compile cleanly.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  int x;\n"
@@ -11032,7 +9515,7 @@ static void wave284_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W284-2: portable $c32(\"40 + 2\") emits cleanly");
-    }
+    });
 }
 
 static void wave285_regressions() {
@@ -11040,7 +9523,7 @@ static void wave285_regressions() {
     o.verilator_compat = true;
     o.emit_trace = true;
     // W285-1: net alias chain shares one canonical storage member while registering aliases with the same pointer.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input clk);\n"
             "  wire [7:0] a, b, c;\n"
@@ -11054,23 +9537,23 @@ static void wave285_regressions() {
         CHECK(r.ok(), "W285-1: net alias chain emits cleanly with tracing enabled");
         CHECK(contains(r.header_source, "\"a\"") && contains(r.header_source, "\"b\"") && contains(r.header_source, "\"c\""),
               "W285-1b: all aliased net names register in VPI/VCD");
-    }
+    });
     // W285-2: VerilatedVcdC header contains canon_idx_ alias sharing and last_time_ duplicate suppression.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  logic a;\n"
             "  initial begin a = 1; #10; a = 0; $finish; end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W285-2: traced timing module emits cleanly");
-    }
+    });
 }
 
 static void wave286_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W286-1: t_math_yosys packed vs untyped real localparams and real ternary conversions.
-    {
+    section([&] {
         auto r = emit_text(
             "module demo_001 (output [7:0] y1, y2, y3, y4);\n"
             "  localparam [7:0] P1 = 123.45;\n"
@@ -11096,27 +9579,10 @@ static void wave286_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W286-1: t_math_yosys packed vs untyped real localparams and ternary emit cleanly");
-    }
-    // W286-2: $realtobits(shortreal) converts 32-bit float to IEEE-754 double bits (IEEE 1800-2023 20.5).
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  shortreal sr;\n"
-            "  real dr;\n"
-            "  logic [63:0] b;\n"
-            "  initial begin\n"
-            "    sr = 1.5;\n"
-            "    b = $realtobits(sr);\n"
-            "    dr = $bitstoreal(b);\n"
-            "    if (dr != 1.5) $stop;\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "std::bit_cast<uint64_t>(static_cast<double>(vsim_rt::sv_bits_to_shortreal("),
-              "W286-2: $realtobits(shortreal) promotes float to IEEE-754 double bits");
-    }
+    });
+    // W286-2 is simulated by csharp_textcalls.sv.
     // W286-3: $realtobits(int) converts integral operand to IEEE-754 double bits.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  int n;\n"
@@ -11130,59 +9596,16 @@ static void wave286_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "std::bit_cast<uint64_t>(static_cast<double>(static_cast<double>(vsim_sext("),
               "W286-3: $realtobits(int) promotes signed int to IEEE-754 double bits");
-    }
+    });
 }
 
 static void wave287_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
-    // W287-1: Clsgen#(virtual PBus) member array gen.x[0].addr read/write (t_interface_virtual / _inl).
-    {
-        auto r = emit_text(
-            "interface PBus;\n"
-            "  logic [7:0] addr, data;\n"
-            "endinterface\n"
-            "class Clsgen #(type T = logic);\n"
-            "  T x[0:3];\n"
-            "endclass\n"
-            "module t;\n"
-            "  PBus ia(), ib();\n"
-            "  virtual PBus va, vb;\n"
-            "  Clsgen #(virtual PBus) gen;\n"
-            "  initial begin\n"
-            "    gen = new;\n"
-            "    va = ia; vb = ib;\n"
-            "    gen.x[0] = va; gen.x[1] = vb;\n"
-            "    gen.x[0].addr = 8'haa;\n"
-            "    if (gen.x[0].addr !== 8'haa) $stop;\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "_VIfc_PBus"),
-              "W287-1: class virtual interface array element path gen.x[0].addr lowers cleanly");
-    }
-    // W287-2: Uninstantiated interface prototype with scalar and array members (t_interface_virtual_unused2).
-    {
-        auto r = emit_text(
-            "interface QBus (input logic k);\n"
-            "  logic data;\n"
-            "  logic [7:0] arr[0:1];\n"
-            "endinterface\n"
-            "class cls;\n"
-            "  virtual QBus vif1;\n"
-            "  function void foo(virtual QBus vif2);\n"
-            "    vif2.data = 1;\n"
-            "  endfunction\n"
-            "endclass\n"
-            "module t;\n"
-            "  cls bar;\n"
-            "  initial $finish;\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "_VIfc_QBus"),
-              "W287-2: uninstantiated QBus prototype retains scalar and Array_vars members");
-    }
+    // W287-1 is simulated by csharp_ifacehandles.sv.
+    // W287-2 is simulated by csharp_ifacehandles.sv.
     // W287-3: Sub-interface select and method dispatch via virtual interface (t_interface_virtual_sub_iface / _method).
-    {
+    section([&] {
         auto r = emit_text(
             "interface inner_if;\n"
             "  logic [7:0] cnt = 0;\n"
@@ -11214,9 +9637,9 @@ static void wave287_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "_s_a"),
               "W287-3: sub-interface virtual handle select and method dispatch");
-    }
+    });
     // W287-4: Bind targets inside parameterized module / generate-for + interface array param access.
-    {
+    section([&] {
         auto r = emit_text(
             "interface b_if; int x = 1; endinterface\n"
             "interface test_if #(parameter integer FOO = 1);\n"
@@ -11256,14 +9679,14 @@ static void wave287_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W287-4: bind targets under param/gen-for and intf_array[0].FOO/BAR emit cleanly");
-    }
+    });
 }
 
 static void wave288_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W288-1: t_concat_unpack 8-element unpacked slice continuous assign with packed concats.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input clk);\n"
             "  wire [31:0] arr[0:7];\n"
@@ -11280,9 +9703,9 @@ static void wave288_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "0xffffULL") && contains(r.header_source, "0xa0a0ULL"),
               "W288-1: t_concat_unpack preserves 8 packed concat items in unpacked slice assign");
-    }
+    });
     // W288-2: Replicated unpacked slice continuous assign keeping inner packed concats intact.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input clk);\n"
             "  wire [31:0] rarr[0:3];\n"
@@ -11294,9 +9717,9 @@ static void wave288_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "< 2ULL; ++"),
               "W288-2: replicated unpacked slice continuous assign loops without flattening inner packed concats");
-    }
+    });
     // W288-3: t_interface_tristate_plain_xhier cross-hierarchy tristate resolution.
-    {
+    section([&] {
         auto r = emit_text(
             "interface ifc;\n"
             "  wire [1:0] w;\n"
@@ -11323,33 +9746,15 @@ static void wave288_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64"),
               "W288-3: cross-hierarchy interface tristate resolves via sv_tri_resolve_u64");
-    }
-    // W288-4: t_tri_pull01 tri0/tri1 + child output tri1 aliased with parent bufif1.
-    {
-        auto r = emit_text(
-            "module t_tri2 (output t2, input d, input oe);\n"
-            "  tri1 t2; bufif1 (t2, d, oe);\n"
-            "endmodule\n"
-            "module t_tri3 (output tri1 t3, input d, input oe);\n"
-            "  bufif1 (t3, d, oe);\n"
-            "endmodule\n"
-            "module t (input clk, input d1, input d2, input oe1, input oe2);\n"
-            "  tri0 t0; bufif1 (t0, d1, oe1); bufif1 (t0, d2, oe2);\n"
-            "  tri1 t1; bufif1 (t1, d1, oe1); bufif1 (t1, d2, oe2);\n"
-            "  tri t2; t_tri2 u2 (.t2, .d(d1), .oe(oe1)); bufif1 (t2, d2, oe2);\n"
-            "  tri t3; t_tri3 u3 (.t3, .d(d1), .oe(oe1)); bufif1 (t3, d2, oe2);\n"
-            "  always @(posedge clk) if ((t0 & t1 & t2 & t3) === 1'b1) $finish;\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "sv_tri_resolve_u64(1u, true,"),
-              "W288-4: tri1 output port aliasing merges bufif1 drivers with pull-high default");
-    }
+    });
+    // W288-4 is simulated by csharp_pulls.sv.
 }
 
 static void wave289_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W289-1: t_array_packed_sysfunct runtime dim queries on 3D packed arrays.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input clk, input integer dim, output integer q_l, output integer q_e, output integer q_h);\n"
             "  localparam WA = 4, WB = 6, WC = 8;\n"
@@ -11361,9 +9766,9 @@ static void wave289_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W289-1: t_array_packed_sysfunct runtime dim queries emit cleanly");
-    }
+    });
     // W289-2: t_select_mul_extend narrow unsigned wrap and narrow signed negative index.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input clk, input [31:0] in, input logic cond, input [2:0] cnt, input logic signed [3:0] sidx, output [30:0] o1, output [30:0] o2);\n"
             "  logic [7:0][30:0] q;\n"
@@ -11375,9 +9780,9 @@ static void wave289_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "extract_u64("),
               "W289-2: multi-dim packed select handles narrow unsigned wrap and signed negative index");
-    }
+    });
     // W289-3: t_type_param packed struct and package typedef array overrides + generate loop.
-    {
+    section([&] {
         auto r = emit_text(
             "package some_package; typedef logic [15:0] two_bytes_t; endpackage\n"
             "module foo #(parameter type bar = logic) (output int bar_size);\n"
@@ -11400,9 +9805,9 @@ static void wave289_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W289-3: t_type_param packed struct/package/gen-loop type overrides emit cleanly");
-    }
+    });
     // W289-4: t_select_plus [83:4] indexed +/-: reads/writes and 32-bit 3*(b[2:0]+0) index expansion.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input clk, input [79:0] from, input [6:0] bitn, input [3:0] cyc, output [3:0] np, output [3:0] nm, output [79:0] to);\n"
             "  reg [83:4] r_from, r_to;\n"
@@ -11425,14 +9830,14 @@ static void wave289_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "set_u64("),
               "W289-4: t_select_plus [83:4] indexed part-select and 32-bit index expansion emit cleanly");
-    }
+    });
 }
 
 static void wave290_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W290-1: t_assert_disable_count $inferred_disable and default disable iff.
-    {
+    section([&] {
         auto r = emit_text(
             "module Sub (output logic d);\n"
             "  initial d = $inferred_disable;\n"
@@ -11449,9 +9854,9 @@ static void wave290_regressions() {
             "  always @(posedge clk) cyc <= cyc + 1;\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W290-1: t_assert_disable_count $inferred_disable and default disable iff emit cleanly");
-    }
+    });
     // W290-2: t_gen_genblk per-scope genblk1/genblk2 numbering and %m display.
-    {
+    section([&] {
         auto r = emit_text(
             "module show #(parameter int LINE = 0) ();\n"
             "  initial $display(\"%0d:%m\", LINE);\n"
@@ -11484,9 +9889,9 @@ static void wave290_regressions() {
             "  endgenerate\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W290-2: t_gen_genblk per-scope genblk1/genblk2 numbering and %m emit cleanly");
-    }
+    });
     // W290-3: t_gate_array 8 gate array kinds with scalar broadcast and comma instances.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input [7:0] a, input [7:0] b, output [63:0] out, output [63:0] out2);\n"
             "  and u0a[7:0] (out[7:0], a[7:0], b[7:0]), u0b[7:0] (out2[7:0], a[7:0], b[7:0]);\n"
@@ -11499,9 +9904,9 @@ static void wave290_regressions() {
             "  xnor u7a[7:0] (out[63:56], a[0], b[7:0]), u7b[7:0] (out2[63:56], a[0], b[7:0]);\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W290-3: t_gate_array 8 gate kinds, scalar broadcast, and comma instances emit cleanly");
-    }
+    });
     // W290-4: t_math_signed5 bug768/773/774/776/828 (2-state; bug772 0/0 X-check documented as honest divergence).
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input logic [3:0] in4, input logic [4:0] in5, input logic [5:0] in6, output logic [31:0] o32, output logic [4:0] o5, output logic [3:0] o4);\n"
             "  logic signed [3:0] w4_s;\n"
@@ -11525,64 +9930,16 @@ static void wave290_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W290-4: t_math_signed5 bug768/773/774/776/828 emit cleanly");
-    }
+    });
 }
 
 static void wave291_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
-    // W291-1: t_assert_cover_off covergroup ClassDefn stub new() and cover property.
-    {
-        auto r = emit_text(
-            "module t (input logic clk, input logic [7:0] cyc, input logic toggle);\n"
-            "  covergroup counter1 @(posedge clk);\n"
-            "    cp: coverpoint cyc;\n"
-            "    tg: coverpoint toggle { bins off = {0}; bins on = {1}; }\n"
-            "  endgroup\n"
-            "  counter1 c1 = new();\n"
-            "  cover property (@(posedge clk) (cyc < 10));\n"
-            "  always @(posedge clk) c1.sample();\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W291-1: t_assert_cover_off covergroup stub new()/sample() and cover property emit cleanly");
-    }
-    // W291-2: t_wait_iface_vif always @* with process::self() and always @* with #1;.
-    {
-        auto r = emit_text(
-            "interface my_if;\n"
-            "  logic clk = 0;\n"
-            "  logic clk_active = 0;\n"
-            "  realtime clk_period = 0;\n"
-            "  always @* begin\n"
-            "    if (clk_active && clk_period == 0.0) begin\n"
-            "      automatic process p = process::self();\n"
-            "      if (p == null) $stop;\n"
-            "    end\n"
-            "  end\n"
-            "  function void set_period(realtime p); clk_period = p; endfunction\n"
-            "  function void start_clk(); if (clk_period) clk_active = 1; endfunction\n"
-            "endinterface\n"
-            "class Driver;\n"
-            "  virtual my_if vif;\n"
-            "  task run(); vif.set_period(5); #10; vif.start_clk(); endtask\n"
-            "endclass\n"
-            "module t;\n"
-            "  my_if intf();\n"
-            "  int combo_timing_count = 0;\n"
-            "  always @* begin\n"
-            "    combo_timing_count = combo_timing_count + 1;\n"
-            "    #1;\n"
-            "  end\n"
-            "  initial begin\n"
-            "    automatic Driver d = new;\n"
-            "    d.vif = intf;\n"
-            "    d.run();\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W291-2: t_wait_iface_vif always @* process::self() and #1 coroutine emit cleanly");
-    }
+    // W291-1 is simulated by csharp_classevents.sv.
+    // W291-2 is simulated by csharp_ifacesched.sv.
     // W291-3: t_interface_virtual_sched_nba / t_interface_virtual_timing event sensitivity on intf/vif members.
-    {
+    section([&] {
         auto r = emit_text(
             "interface Bus;\n"
             "  logic [15:0] data;\n"
@@ -11596,7 +9953,7 @@ static void wave291_regressions() {
             "  always @(posedge clk) intf1.data <= intf1.data + 16'd1;\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W291-3: interface and virtual interface member event controls emit cleanly");
-    }
+    });
 }
 
 static void wave292_regressions() {
@@ -11635,7 +9992,7 @@ static void wave292_regressions() {
         "  assign md_sel = md[idx];\n"
         "endmodule\n";
     // W292-1: 4-state [7:4], [0:7], [-1:-4] bit/part/indexed-part reads & writes + cast + md select.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.four_state = true;
         auto r = emit_text(
@@ -11675,9 +10032,9 @@ static void wave292_regressions() {
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::lv_idx_sub_from(") &&
                   contains(r.header_source, "vsim_rt::lv_idx_add("),
               "W292-1: 4-state non-zero/ascending/negative-bound selects map via lv_idx_sub_from/lv_idx_add");
-    }
+    });
     // W292-2: 4-state X-index propagation on ascending and negative-bound bit-select writes.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.four_state = true;
         auto r = emit_text(
@@ -11691,9 +10048,9 @@ static void wave292_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::lv_idx_sub_from("),
               "W292-2: 4-state lvalue bit-selects propagate X via lv_idx_sub_from");
-    }
+    });
     // W292-3: Strict 2-state vs 4-state separation.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o2, o4;
         o2.four_state = false;
         o4.four_state = true;
@@ -11702,14 +10059,14 @@ static void wave292_regressions() {
         CHECK(r2.ok() && r4.ok() && !contains(r2.header_source, "lv_idx_sub_from") &&
                   contains(r4.header_source, "lv_idx_sub_from"),
               "W292-3: 2-state and 4-state codegen remain strictly separated");
-    }
+    });
 }
 
 static void wave293_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W293-1: t_math_real signed narrow and >64-bit signed/unsigned real'() casts and $itor.
-    {
+    section([&] {
         auto r = emit_text(
             "module t;\n"
             "  localparam real RP_U96 = real'(96'hf0000000_00000000_00000000);\n"
@@ -11730,25 +10087,10 @@ static void wave293_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W293-1: t_math_real signed narrow and wide real'() / $itor / localparam real emit cleanly");
-    }
-    // W293-2: t_stream_bitqueue typed queue cast bit_q_t'(4'he) and streaming cast bit_q_t'({>>{4'hd}}).
-    {
-        auto r = emit_text(
-            "module t;\n"
-            "  typedef bit bit_q_t[$];\n"
-            "  initial begin\n"
-            "    bit_q_t q;\n"
-            "    q = bit_q_t'(4'he);\n"
-            "    if (q[0] != 1'b1 || q[3] != 1'b0) $stop;\n"
-            "    q = bit_q_t'({>>{4'hd}});\n"
-            "    if (q[0] != 1'b1 || q[2] != 1'b0 || q[3] != 1'b1) $stop;\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok(), "W293-2: t_stream_bitqueue bit_q_t'() casts emit cleanly");
-    }
+    });
+    // W293-2 is simulated by csharp_streamfit.sv.
     // W293-3: Wide signed/unsigned variable to_double() conversion.
-    {
+    section([&] {
         auto r = emit_text(
             "module t (input logic [95:0] u96, input logic signed [95:0] s96, output real ru, output real rs);\n"
             "  always_comb begin\n"
@@ -11759,14 +10101,14 @@ static void wave293_regressions() {
         CHECK(r.ok() && contains(r.header_source, ".to_double(false)") &&
                   contains(r.header_source, ".to_double(true)"),
               "W293-3: runtime wide unsigned/signed real'() uses Wide::to_double(sgn)");
-    }
+    });
 }
 
 static void wave294_regressions() {
     velosim::compiler::EmitOptions o;
     o.verilator_compat = true;
     // W294-1: t_var_tieout ANSI output wire/integer/var/logic port initializers.
-    {
+    section([&] {
         auto r = emit_text(
             "module Test (\n"
             "  output wire out1 = 1'b1,\n"
@@ -11785,9 +10127,9 @@ static void wave294_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W294-1: t_var_tieout ANSI output net and variable initializers emit cleanly");
-    }
+    });
     // W294-2: t_unconnected `unconnected_drive pull0/pull1 on omitted input ports.
-    {
+    section([&] {
         auto r = emit_text(
             "`unconnected_drive pull0\n"
             "module sub_0 (input i, output wire o_0);\n"
@@ -11807,12 +10149,12 @@ static void wave294_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W294-2: t_unconnected pull0/pull1 tie-offs emit cleanly");
-    }
+    });
 }
 
 static void wave295_regressions() {
     // W295-1: IEEE %u/%z with $fwrite/$sformatf/$fscanf including byte and 32-bit 0 NUL bytes.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -11837,9 +10179,9 @@ static void wave295_regressions() {
             "  end\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W295-1: t_sys_file_null / t_sys_file_basic_uz %u/%z I/O emit cleanly");
-    }
+    });
     // W295-2: --autoflush emits sv_autoflush_flag() = true in 2-state model constructor.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         o.autoflush = true;
@@ -11852,9 +10194,9 @@ static void wave295_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
               "W295-2: autoflush emits sv_autoflush_flag() = true in 2-state constructor");
-    }
+    });
     // W295-3: --autoflush emits sv_autoflush_flag() = true in 4-state model constructor.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         o.four_state = true;
@@ -11868,12 +10210,12 @@ static void wave295_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
               "W295-3: autoflush emits sv_autoflush_flag() = true in 4-state constructor");
-    }
+    });
 }
 
 static void wave296_regressions() {
     // W296-1: Dynamic/queue/associative ternary RHS assignment emits if/else branch dispatch.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -11898,9 +10240,9 @@ static void wave296_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "if (") && contains(r.header_source, "} else {"),
               "W296-1: dynamic/queue/assoc ternary RHS dispatches through if/else");
-    }
+    });
     // W296-2: Nonblocking fixed unpacked array slice assignment queues NBA updates.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -11913,27 +10255,13 @@ static void wave296_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "q_"),
               "W296-2: nonblocking unpacked slice assignment emits NBA queue push");
-    }
-    // W296-3: Bounded queue int qi[$:5] preserves IEEE 1800-2023 §7.10.1 max index 5 => 6 elements.
-    {
-        velosim::compiler::EmitOptions o;
-        o.verilator_compat = true;
-        auto r = emit_text(
-            "module t;\n"
-            "  int qi[$:5];\n"
-            "  initial begin\n"
-            "    qi.push_back(1);\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "VsimBoundedQueue<") && contains(r.header_source, ", 6>"),
-              "W296-3: int qi[$:5] emits VsimBoundedQueue with capacity 6 (IEEE 1800-2023 §7.10.1)");
-    }
+    });
+    // W296-3 is simulated by csharp_streamfit.sv.
 }
 
 static void wave297_regressions() {
     // W297-1: Class-only compilation unit with class/method name collision emits $unit_top cleanly.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -11949,58 +10277,14 @@ static void wave297_regressions() {
             "endclass\n", "", o);
         CHECK(r.ok() && contains(r.header_source, "cls_") && contains(r.header_source, "biquad_vseq"),
               "W297-1: class-only t_class_reference_name_colision emits cleanly");
-    }
-    // W297-2: always @(drv.my_event) routes to periodic coroutine with null-wait guard.
-    {
-        velosim::compiler::EmitOptions o;
-        o.verilator_compat = true;
-        o.require_executable_timing = true;
-        auto r = emit_text(
-            "package my_pkg;\n"
-            "  class my_driver;\n"
-            "    event my_event;\n"
-            "  endclass\n"
-            "endpackage\n"
-            "module t;\n"
-            "  my_pkg::my_driver drv;\n"
-            "  int cnt = 0;\n"
-            "  always @(drv.my_event) cnt++;\n"
-            "  initial begin\n"
-            "    drv = new();\n"
-            "    #0 ->drv.my_event;\n"
-            "    #1 $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "await_poll") && contains(r.header_source, "await_trigger"),
-              "W297-2: always @(drv.my_event) emits periodic coroutine with null-wait guard");
-    }
-    // W297-3: Compound @(drv.my_event or sig) trigger null-guards class event .gen().
-    {
-        velosim::compiler::EmitOptions o;
-        o.verilator_compat = true;
-        o.require_executable_timing = true;
-        auto r = emit_text(
-            "package my_pkg;\n"
-            "  class my_driver;\n"
-            "    event my_event;\n"
-            "  endclass\n"
-            "endpackage\n"
-            "module t(input logic sig);\n"
-            "  my_pkg::my_driver drv;\n"
-            "  int cnt = 0;\n"
-            "  initial begin\n"
-            "    @(drv.my_event or sig) cnt++;\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, ".gen() : 0ULL"),
-              "W297-3: compound @(drv.my_event or sig) null-guards .gen()");
-    }
+    });
+    // W297-2 is simulated by csharp_classevents.sv.
+    // W297-3 is simulated by csharp_classevents.sv.
 }
 
 static void wave298_regressions() {
     // W298-1: $unit class static property visible inside my_pkg and shadowed in overwriting_pkg.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -12038,9 +10322,9 @@ static void wave298_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "cs0_") && contains(r.header_source, "cs1_"),
               "W298-1: $unit and package-shadowed static class properties emit distinct slots");
-    }
+    });
     // W298-2: Interface array port parameter access folds in localparam and runtime expressions.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -12063,28 +10347,10 @@ static void wave298_regressions() {
             "  testmod u(.clk(clk), .intf_array(array_interface));\n"
             "endmodule\n", "t", o);
         CHECK(r.ok(), "W298-2: interface array port parameters emit cleanly");
-    }
-    // W298-3: Implicit function return mixed-record queue push (bar.b.push_back(i)).
-    {
-        velosim::compiler::EmitOptions o;
-        o.verilator_compat = true;
-        auto r = emit_text(
-            "module t;\n"
-            "  typedef struct { int b[$]; } st_t;\n"
-            "  function automatic st_t bar();\n"
-            "    for (int i = 0; i < 4; ++i) bar.b.push_back(i);\n"
-            "  endfunction\n"
-            "  st_t res;\n"
-            "  initial begin\n"
-            "    res = bar();\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "push_back"),
-              "W298-3: bar.b.push_back(i) emits cleanly");
-    }
+    });
+    // W298-3 is simulated by csharp_streamfit.sv.
     // W298-4: Post-increment on field of struct queue element (q[0].v++).
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         auto r = emit_text(
@@ -12099,12 +10365,12 @@ static void wave298_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "push_back"),
               "W298-4: q[0].v++ on struct queue emits cleanly");
-    }
+    });
 }
 
 static void wave299_regressions() {
     // W299-1: --autoflush + strict 2-state mode keeps two-state semantics without fabricating X.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         o.autoflush = true;
@@ -12115,9 +10381,9 @@ static void wave299_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
               "W299-1: 2-state --autoflush parameter model emits cleanly");
-    }
+    });
     // W299-2: --autoflush + 4-state mode preserves separate 4-state emission path.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         o.autoflush = true;
@@ -12128,58 +10394,13 @@ static void wave299_regressions() {
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;"),
               "W299-2: 4-state --autoflush model emits cleanly");
-    }
+    });
 }
 
 static void wave300_regressions() {
-    // W300-1: Strict 2-state consolidation smoke check across Waves 295-299 surfaces.
-    {
-        velosim::compiler::EmitOptions o;
-        o.verilator_compat = true;
-        o.autoflush = true;
-        o.four_state = false;
-        auto r = emit_text(
-            "typedef int u_int_t;\n"
-            "class u_cls;\n"
-            "  static int k = 5;\n"
-            "endclass\n"
-            "package p;\n"
-            "  int pk = u_cls::k;\n"
-            "  int pw = $bits(u_int_t);\n"
-            "endpackage\n"
-            "interface bus_if #(parameter int W = 8);\n"
-            "  logic d;\n"
-            "  localparam int W2 = W * 2;\n"
-            "  modport mp(output d);\n"
-            "endinterface\n"
-            "module leaf(input logic clk, bus_if.mp b[1:0], output wire tie = 1'b1);\n"
-            "  localparam int BW = b[0].W2;\n"
-            "  int q[$:5];\n"
-            "  int d1[] = '{1, 2}, d2[] = '{3, 4}, dout[];\n"
-            "  logic [7:0] a[0:3], c[0:3];\n"
-            "  string su;\n"
-            "  always_ff @(posedge clk) begin\n"
-            "    a[1:3] <= c[0:2];\n"
-            "    dout = clk ? d1 : d2;\n"
-            "  end\n"
-            "  initial begin\n"
-            "    su = $sformatf(\"%u\", p::pk + p::pw + BW);\n"
-            "    q.push_back(1);\n"
-            "    $finish;\n"
-            "  end\n"
-            "endmodule\n"
-            "module t(input logic clk);\n"
-            "  bus_if #(.W(4)) ba[1:0] ();\n"
-            "  wire tie;\n"
-            "  leaf u(.clk(clk), .b(ba), .tie(tie));\n"
-            "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;") &&
-              contains(r.header_source, "VsimBoundedQueue<") && contains(r.header_source, ", 6>") &&
-              !contains(r.header_source, "LogicBits"),
-              "W300-1: 2-state Wave 300 consolidation preserves strict 2-state emission");
-    }
+    // W300-1 is simulated by csharp_consolidated.sv.
     // W300-2: Strict 4-state consolidation smoke check keeps LogicBits separate from 2-state mode.
-    {
+    section([&] {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true;
         o.four_state = true;
@@ -12189,99 +10410,156 @@ static void wave300_regressions() {
             "  assign y = a + b;\n"
             "endmodule\n", "t", o);
         CHECK(r.ok() && contains(r.header_source, "vsim_rt::sv_autoflush_flag() = true;") &&
-              contains(r.header_source, "LogicBits"),
-              "W300-2: 4-state Wave 300 consolidation retains distinct LogicBits emission");
-    }
+              contains(r.header_source, "vsim_rt::Lv<8>"),
+              "W300-2: 4-state Wave 300 consolidation keeps its own value type");
+    });
 }
 
-int main() {
-    qualification_boundaries();
-    counter();
-    name_resolution();
-    signed_fir();
-    functions_arrays();
-    hierarchy();
-    wide_signals_and_structs();
-    partitioned_multithreading();
-    riscue_soc_if_present();
-    png_axi_if_present();
-    verilator_compat_and_vpi();
-    signed_array_bounds();
-    incompatible_class_cast();
-    sva_assertions();
-    sv_oop_and_containers();
-    wave231_regressions();
-    wave232_regressions();
-    wave233_regressions();
-    wave234_regressions();
-    wave235_regressions();
-    wave236_regressions();
-    wave237_regressions();
-    wave238_regressions();
-    wave239_regressions();
-    wave240_regressions();
-    wave241_regressions();
-    wave242_regressions();
-    wave243_regressions();
-    wave244_regressions();
-    wave245_regressions();
-    wave246_regressions();
-    wave247_regressions();
-    wave248_regressions();
-    wave249_regressions();
-    wave250_regressions();
-    wave251_regressions();
-    wave252_regressions();
-    wave253_regressions();
-    wave254_regressions();
-    wave255_regressions();
-    wave256_regressions();
-    wave257_regressions();
-    wave258_regressions();
-    wave259_regressions();
-    wave260_regressions();
-    wave261_regressions();
-    wave262_regressions();
-    wave263_regressions();
-    wave264_regressions();
-    wave265_regressions();
-    wave266_regressions();
-    wave267_regressions();
-    wave268_regressions();
-    wave269_regressions();
-    wave270_regressions();
-    wave271_regressions();
-    wave272_regressions();
-    wave273_regressions();
-    wave274_regressions();
-    wave275_regressions();
-    wave276_regressions();
-    wave277_regressions();
-    wave278_regressions();
-    wave279_regressions();
-    wave280_regressions();
-    wave281_regressions();
-    wave282_regressions();
-    wave283_regressions();
-    wave284_regressions();
-    wave285_regressions();
-    wave286_regressions();
-    wave287_regressions();
-    wave288_regressions();
-    wave289_regressions();
-    wave290_regressions();
-    wave291_regressions();
-    wave292_regressions();
-    wave293_regressions();
-    wave294_regressions();
-    wave295_regressions();
-    wave296_regressions();
-    wave297_regressions();
-    wave298_regressions();
-    wave299_regressions();
-    wave300_regressions();
-    if (failures) {
-        std::cerr << failures << " check(s) failed\n";
+namespace {
+
+struct TestCase {
+    const char* name;
+    void (*run)();
+};
+
+#define TEST_CASE(fn) TestCase{#fn, fn}
+constexpr TestCase kCases[] = {
+    TEST_CASE(qualification_boundaries),
+    TEST_CASE(counter),
+    TEST_CASE(name_resolution),
+    TEST_CASE(signed_fir),
+    TEST_CASE(functions_arrays),
+    TEST_CASE(hierarchy),
+    TEST_CASE(wide_signals_and_structs),
+    TEST_CASE(partitioned_multithreading),
+    TEST_CASE(riscue_soc_if_present),
+    TEST_CASE(png_axi_if_present),
+    TEST_CASE(verilator_compat_and_vpi),
+    TEST_CASE(signed_array_bounds),
+    TEST_CASE(incompatible_class_cast),
+    TEST_CASE(sva_assertions),
+    TEST_CASE(sv_oop_and_containers),
+    TEST_CASE(wave231_regressions),
+    TEST_CASE(wave232_regressions),
+    TEST_CASE(wave233_regressions),
+    TEST_CASE(wave234_regressions),
+    TEST_CASE(wave235_regressions),
+    TEST_CASE(wave236_regressions),
+    TEST_CASE(wave237_regressions),
+    TEST_CASE(wave238_regressions),
+    TEST_CASE(wave239_regressions),
+    TEST_CASE(wave240_regressions),
+    TEST_CASE(wave241_regressions),
+    TEST_CASE(wave242_regressions),
+    TEST_CASE(wave243_regressions),
+    TEST_CASE(wave244_regressions),
+    TEST_CASE(wave245_regressions),
+    TEST_CASE(wave246_regressions),
+    TEST_CASE(wave247_regressions),
+    TEST_CASE(wave248_regressions),
+    TEST_CASE(wave249_regressions),
+    TEST_CASE(wave250_regressions),
+    TEST_CASE(wave251_regressions),
+    TEST_CASE(wave252_regressions),
+    TEST_CASE(wave253_regressions),
+    TEST_CASE(wave254_regressions),
+    TEST_CASE(wave255_regressions),
+    TEST_CASE(wave256_regressions),
+    TEST_CASE(wave257_regressions),
+    TEST_CASE(wave258_regressions),
+    TEST_CASE(wave259_regressions),
+    TEST_CASE(wave260_regressions),
+    TEST_CASE(wave261_regressions),
+    TEST_CASE(wave262_regressions),
+    TEST_CASE(wave263_regressions),
+    TEST_CASE(wave264_regressions),
+    TEST_CASE(wave265_regressions),
+    TEST_CASE(wave266_regressions),
+    TEST_CASE(wave267_regressions),
+    TEST_CASE(wave268_regressions),
+    TEST_CASE(wave269_regressions),
+    TEST_CASE(wave270_regressions),
+    TEST_CASE(wave271_regressions),
+    TEST_CASE(wave272_regressions),
+    TEST_CASE(wave273_regressions),
+    TEST_CASE(wave274_regressions),
+    TEST_CASE(wave275_regressions),
+    TEST_CASE(wave276_regressions),
+    TEST_CASE(wave277_regressions),
+    TEST_CASE(wave278_regressions),
+    TEST_CASE(wave279_regressions),
+    TEST_CASE(wave280_regressions),
+    TEST_CASE(wave281_regressions),
+    TEST_CASE(wave282_regressions),
+    TEST_CASE(wave283_regressions),
+    TEST_CASE(wave284_regressions),
+    TEST_CASE(wave285_regressions),
+    TEST_CASE(wave286_regressions),
+    TEST_CASE(wave287_regressions),
+    TEST_CASE(wave288_regressions),
+    TEST_CASE(wave289_regressions),
+    TEST_CASE(wave290_regressions),
+    TEST_CASE(wave291_regressions),
+    TEST_CASE(wave292_regressions),
+    TEST_CASE(wave293_regressions),
+    TEST_CASE(wave294_regressions),
+    TEST_CASE(wave295_regressions),
+    TEST_CASE(wave296_regressions),
+    TEST_CASE(wave297_regressions),
+    TEST_CASE(wave298_regressions),
+    TEST_CASE(wave299_regressions),
+    TEST_CASE(wave300_regressions),
+};
+#undef TEST_CASE
+
+int run_case(const TestCase& test) {
+    failures = 0;
+    section(test.run);
+    if (failures) std::cerr << test.name << ": " << failures << " check(s) failed\n";
+    return failures ? 1 : 0;
+}
+
+// Run one case in a child process, so an abort or stack overflow in it cannot hide the cases after it.
+int run_isolated(const std::string& self, const TestCase& test) {
+    std::string command = "\"" + self + "\" " + test.name;
+#ifdef _WIN32
+    command = "\"" + command + "\"";  // cmd /c strips the outermost pair of quotes
+#endif
+    return std::system(command.c_str());
+}
+
+}  // namespace
+
+// With no arguments, runs every case, each in its own process. With case names, runs those in this process.
+int main(int argc, char** argv) {
+    int failed = 0;
+    if (argc > 1) {
+        for (int i = 1; i < argc; ++i) {
+            const auto* test = std::find_if(std::begin(kCases), std::end(kCases),
+                                            [&](const TestCase& c) { return std::string_view(c.name) == argv[i]; });
+            if (test == std::end(kCases)) {
+                std::cerr << "unknown case: " << argv[i] << "\n";
+                return 2;
+            }
+            failed += run_case(*test);
+        }
+        return failed ? 1 : 0;
+    }
+    std::string failed_names;
+    for (const auto& test : kCases) {
+        const int status = run_isolated(argv[0], test);
+        if (!status) continue;
+        ++failed;
+        failed_names += std::string(" ") + test.name;
+#ifdef _WIN32
+        const bool reported = status == 1;
+#else
+        const bool reported = WIFEXITED(status) && WEXITSTATUS(status) == 1;
+#endif
+        if (!reported) std::cerr << "FAIL: " << test.name << " crashed [status " << status << "]\n";
+    }
+    if (failed) {
+        std::cerr << failed << " of " << std::size(kCases) << " case(s) failed:" << failed_names << "\n";
         return 1;
     }
     std::cout << "compiler_codegen: all checks passed\n";
