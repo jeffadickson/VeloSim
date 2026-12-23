@@ -489,6 +489,10 @@ class Contracts(unittest.TestCase):
             t.compile()
             self.assertEqual(t.events[-1]["phase"], "native")
             self.assertNotIn("--dpi-hdr", t.events[-2]["argv"])
+            self.assertNotIn("VERILATOR", t.events[-3]["argv"])
+            t.compile(v_flags2=["t/t_assoc.cpp"])
+            front = next(e for e in t.events[-4:] if e["phase"] == "elaborate")
+            self.assertIn("VERILATOR", front["argv"])
 
     def test_csharp_binary_schedule(self):
         """The executable owns time in either upstream binary flag channel."""

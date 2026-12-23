@@ -682,6 +682,9 @@ def install(namespace):
                         "-y", managed("t"), "+libext+.v"]
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
+                if dpi_sources:
+                    # The C half is compiled with -DVERILATOR. Both halves must take the same branch.
+                    args.extend(["-D", "VERILATOR", "-D", "verilator"])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 rest = [*extra_frontend_flags, *flags[2:]]
                 idx = 0
