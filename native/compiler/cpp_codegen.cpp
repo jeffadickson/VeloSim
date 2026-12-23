@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -6930,6 +6931,30 @@ protected:
 
     // A valid output must have a destination. Validate the assignment
     // from formal to actual before emitting C++ for the write-back.
+    // The whole variable that an output actual names, directly or through scopes.
+    Sig* named_sig(Node* n) {
+        if (!n) return nullptr;
+        if (n->object_type() == OT::RefObj) return resolve_ref(n).sig;
+        if (n->object_type() == OT::HierPath)
+            if (const Slice sl = resolve_hier(n); sl.ok) return sl.sig;
+        return nullptr;
+    }
+
+    // Stores a string or chandle into an array element. Empty when the actual is not one.
+    std::string element_output(Node* actual, bool str, std::string value) {
+        if (actual->object_type() != OT::BitSelect) return {};
+        Arr* a = base_of(actual).arr;
+        if (!a || !a->axes.empty() || a->elem_is_str != str || a->elem_cls || a->elem_is_event || a->elem_is_real ||
+            a->elem_mixed_rec || !a->elem_vif_def.empty() || (!str && a->ew != 64)) return {};
+        if (!str) value = chandle_bits(value);
+        if (cur_rw_) cur_rw_->writes.insert(a->id);
+        const std::string ac = acc_arr(a), ix = array_key(a, ref1(actual, "VpiIndex"));
+        if (a->akind == 3) return ac + "[" + ix + "] = " + value + "; ";
+        if (a->akind != 0) return std::string("vsim_seq_wr<") + (a->akind == 2 ? "true" : "false") + ">(" + ac + ", " + ix + ", " + value + "); ";
+        return "{ const int64_t _ix = " + ix + " - " + std::to_string(a->lo) + "; if (_ix >= 0 && _ix < " +
+               std::to_string(a->depth) + ") " + ac + "[static_cast<size_t>(_ix)] = " + value + "; } ";
+    }
+
     std::string copy_object_output(Node* actual, Sig* formal, const std::string& value) {
         if (formal->vkind == 3) {
             const auto kind = actual->object_type();
@@ -7045,6 +7070,7 @@ protected:
                     return rd_raw(sl.sig) + " = " + value + "; ";
                 }
             }
+            if (std::string store = element_output(actual, false, value); !store.empty()) return store;
             unsupported(actual, "chandle output requires a writable chandle variable");
         } else {
             if (actual->object_type() == OT::RefObj) {
@@ -7055,7 +7081,12 @@ protected:
                 ClsAccess ca = resolve_cls_hier(actual);
                 if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2)
                     return ca.expr + " = " + value + "; ";
+                if (Sig* sig = named_sig(actual); sig && sig->vkind == 2) {
+                    if (!sig->local && cur_rw_) cur_rw_->writes.insert(sig->id);
+                    return rd_raw(sig) + " = " + value + "; ";
+                }
             }
+            if (std::string store = element_output(actual, true, value); !store.empty()) return store;
             unsupported(actual, "string output requires a writable string variable");
         }
         return {};
@@ -8244,7 +8275,8 @@ protected:
     // Missing inputs and scalar arguments must never turn into empty arrays.
     static bool sequence_input(Fn* fn,size_t i) {
         auto* a=fn->params[i]->parr;
-        return fn->param_dirs[i]==1 && a && (a->akind==1 || a->akind==2);
+        return fn->param_dirs[i]==1 && a && (a->akind==1 || a->akind==2) &&
+            !is_dpi_open_array(fn->params[i]);
     }
 
     std::string sequence_argument(Node* call,Sig* param,Node* supplied) {
@@ -8292,9 +8324,66 @@ protected:
         return "[&]{ "+type+" _arg; "+init+"return _arg; }()";
     }
 
+    // A row of a fixed array, or a whole array whose declared bounds run the other way, is
+    // passed through a temporary that writes output values back after the call.
+    std::string fixed_array_copy(const FixedSubarray& sub, const std::string& type,
+                                 std::span<const std::pair<int64_t, int64_t>> formal, int dir) {
+        if (cur_rw_) {
+            cur_rw_->reads.insert(sub.arr->id);
+            if (dir != 1) cur_rw_->writes.insert(sub.arr->id);
+        }
+        std::string base = "0", dims;
+        if (!sub.indices.empty()) {
+            const std::string pfx = "_fa_" + std::to_string(next_name_++);
+            base = "[&]() -> int64_t {\n";
+            emit_fixed_subarray_base(sub, pfx, base, "  ");
+            base += "  return " + pfx + "_ok ? static_cast<int64_t>(" + pfx + "_base) : int64_t{-1}; }()";
+        }
+        for (size_t d = 0; d < formal.size(); ++d) {
+            const auto [l, rr] = sub.rem_bounds[d];
+            const bool mirrored = l != rr && (l > rr) != (formal[d].first > formal[d].second);
+            dims += (d ? ", {" : "{") + std::to_string(std::llabs(l - rr) + 1) + ", " + (mirrored ? "true" : "false") + "}";
+        }
+        return "vsim_rt::fixed_array_arg<" + type + ", " + (dir != 1 ? "true" : "false") + ">(" + acc_arr(sub.arr) +
+               ", " + base + ", {" + dims + "}).ref()";
+    }
+
     std::string gen_arr_arg(Node* /*call*/, Sig* param, int dir, Node* supplied) {
         Arr* dst = param ? param->parr : nullptr;
         if (!dst) return {};
+        if (is_dpi_open_array(param)) return gen_open_array_arg(param, dir, supplied);
+        if (dst->akind == 0 && dst->axes.empty() && dst->elem_vif_def.empty()) {
+            const std::pair<int64_t, int64_t> one{dst->left, dst->right};
+            const auto formal = dst->fixed_bounds.empty() ? std::span(&one, 1) : std::span<const std::pair<int64_t, int64_t>>(dst->fixed_bounds);
+            Node* arg = supplied ? supplied : ref1(param->node, "Expr");
+            const auto extents_match = [&](std::span<const std::pair<int64_t, int64_t>> actual) {
+                return actual.size() == formal.size() &&
+                       std::equal(actual.begin(), actual.end(), formal.begin(), [](const auto& x, const auto& y) {
+                           return std::llabs(x.first - x.second) == std::llabs(y.first - y.second);
+                       });
+            };
+            if (const auto sub = resolve_fixed_subarray(arg)) {
+                const Arr* a = sub->arr;
+                if (!extents_match(sub->rem_bounds) || a->ew != dst->ew || a->elem_is_str != dst->elem_is_str ||
+                    a->elem_is_real != dst->elem_is_real || a->elem_is_shortreal != dst->elem_is_shortreal ||
+                    a->elem_cls != dst->elem_cls) {
+                    unsupported(arg, "incompatible fixed array argument");
+                    return local_storage(dst) + "{}";
+                }
+                return fixed_array_copy(*sub, local_storage(dst), formal, dir);
+            }
+            if (Arr* a = arg && arg->object_type() == OT::RefObj ? resolve_ref(arg).arr : nullptr;
+                a && a->akind == 0 && a->axes.empty() && a->elem_vif_def.empty() && a->ew == dst->ew &&
+                arr_elem_cpp_type(a) == arr_elem_cpp_type(dst)) {
+                const std::pair<int64_t, int64_t> single{a->left, a->right};
+                const auto actual = a->fixed_bounds.empty() ? std::span(&single, 1) : std::span<const std::pair<int64_t, int64_t>>(a->fixed_bounds);
+                if (extents_match(actual) &&
+                    !std::equal(actual.begin(), actual.end(), formal.begin(), [](const auto& x, const auto& y) {
+                        return x.first == x.second || (x.first > x.second) == (y.first > y.second);
+                    }))
+                    return fixed_array_copy(FixedSubarray{a, {}, actual, a->depth}, local_storage(dst), formal, dir);
+            }
+        }
         if (dir != 1) {
             if (!supplied) return {};
             if (Arr* ra = resolve_arr_expr(supplied)) {
@@ -9651,12 +9740,17 @@ protected:
         return (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
     }
 
+    // Integral form of a chandle, which is also how unpacked arrays store it.
+    static std::string chandle_bits(const std::string& v) {
+        return "static_cast<uint64_t>(reinterpret_cast<uintptr_t>(" + v + "))";
+    }
+
     std::string rd(Sig* s) {
         std::string nm = rd_raw(s);
         if (s->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + nm + ")") : "0ULL";
         if (s->vkind == 5) return "((" + nm + ").is_null() ? 0ULL : 1ULL)";
         if (s->vkind == 6) return "(static_cast<bool>(" + nm + ") ? 1ULL : 0ULL)";
-        if (s->vkind == 7) return "(" + nm + " != nullptr ? 1ULL : 0ULL)";
+        if (s->vkind == 7) return chandle_bits(nm);
         if (s->is_scalar_ref) return and_mask(nm + ".load()", s->w);
         if (s->w > 64) return nm;
         return "static_cast<uint64_t>(" + nm + ")";
@@ -10253,6 +10347,12 @@ protected:
         return out;
     }
 
+    // Name that user C code sees. Compatible models also show the top module, as in top.t.sub.
+    std::string dpi_public_scope(const std::string& name) const {
+        if (!compat() || is_multitop_ || (name != "top" && name.rfind("top.", 0) != 0)) return name;
+        return "top." + top_def_name_ + name.substr(3);
+    }
+
     // `object.handle` or `Class::handle` naming a chandle property.
     std::string chandle_member(Node* n) {
         if (!n || n->object_type() != OT::HierPath) return {};
@@ -10290,11 +10390,22 @@ protected:
         if (std::string member = chandle_member(n); !member.empty()) return member;
         if (n->object_type() == OT::FuncCall || n->object_type() == OT::MethodFuncCall) {
             Node* fn = ref1(n, "Function");
-            if (auto it = fn_by_node_.find(fn); it != fn_by_node_.end() && it->second->ret && it->second->ret->vkind == 7)
+            if (auto it = fn_by_node_.find(fn); it != fn_by_node_.end() && it->second->ret && it->second->ret->vkind == 7 &&
+                std::all_of(it->second->param_dirs.begin(), it->second->param_dirs.end(), [](int d) { return d == 1; }))
                 return gen_call_expr_raw(n);
         }
         SW sw = self(n);
         return "reinterpret_cast<void*>(static_cast<uintptr_t>(" + gen(n, std::max<uint32_t>(sw.w, 1), false) + "))";
+    }
+
+    std::string callee(const Fn* f, const Node* call) const {
+        if (f->owner_cls)
+            return f->is_static && cur_cls_ != f->owner_cls ? f->owner_cls->cpp + "::" + f->cpp : f->cpp;
+        // svGetCallerInfo reports the call, not the import declaration.
+        if (f->is_dpi_import && f->dpi_context)
+            return "(vsim_rt::DpiRuntime::call_site(\"" + cstr(call->file) + "\", " + std::to_string(call->line_no) + "), " +
+                   (cur_cls_ ? "*_g_top" : "*this") + ")." + f->cpp;
+        return (cur_cls_ ? "_g_top->" : "") + f->cpp;
     }
 
     std::string gen_call_expr_raw(Node* n) {
@@ -10304,7 +10415,7 @@ protected:
         if (it == fn_by_node_.end()) return "nullptr";
         Fn* f = it->second;
         gen_fn(f);
-        std::string call = f->cpp + "(";
+        std::string call = callee(f, n) + "(";
         auto args = lst(n, "Tf_call_args");
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) call += ", ";
@@ -10313,35 +10424,136 @@ protected:
         return call + ")";
     }
 
-    std::string dpi_scalar_c_type(const Sig* s, bool is_ret = false) const {
-        if (!s) return "int";
-        if (s->vkind == 7) return "void*";
-        if (s->vkind == 2) return "const char*";
-        if (s->vkind == 1) return s->is_shortreal ? "float" : "double";
-        if (s->w == 1) return s->is_2state ? "svBit" : "svLogic";
-        Node* ts = s->node ? unwrap_ts(ref1(s->node, "Typespec")) : nullptr;
-        const bool is_longint = ts && ts->object_type() == OT::LongIntTypespec;
-        const bool is_packed_logic = !s->is_2state && (ts && (ts->object_type() == OT::LogicTypespec || ts->object_type() == OT::IntegerTypespec));
-        if (!is_ret) {
-            if (is_packed_logic && s->w > 1) return "svLogicVecVal*";
-            if (!is_longint && s->w > 32 && s->is_2state) return "svBitVecVal*";
+    // ---- DPI-C types (IEEE 1800-2023 35.5.6 and annex H.7) ----
+    // One mapping serves the header, the extern declarations and both wrapper directions, so a
+    // formal, an array element and a result with the same declared type cannot disagree.
+    struct DpiType {
+        enum Kind { None, Str, Ptr, Real, ShortReal, Num, Bit, Logic, BitVec, LogicVec };
+        Kind kind = None;
+        uint32_t w = 1;
+        std::string c; // C type of one element (one word of it for packed vectors)
+
+        bool vec() const { return kind == BitVec || kind == LogicVec; }
+        // Runtime converter between the model's storage and the C representation.
+        std::string conv() const {
+            const std::string n = std::to_string(w);
+            switch (kind) {
+                case Str: return "vsim_rt::DpiStr";
+                case Ptr: return "vsim_rt::DpiPtr";
+                case Real: case ShortReal: return "vsim_rt::DpiReal<" + c + ">";
+                case BitVec: return "vsim_rt::DpiBitVec<" + n + ">";
+                case LogicVec: return "vsim_rt::DpiLogicVec<" + n + ">";
+                default: return "vsim_rt::DpiNum<" + c + ", " + n + ">";
+            }
         }
-        if (s->w <= 8) return s->sgn ? "char" : "unsigned char";
-        if (s->w <= 16) return s->sgn ? "short" : "unsigned short";
-        if (s->w <= 32) return s->sgn ? "int" : "unsigned int";
-        if (s->w <= 64) return s->sgn ? "long long" : "unsigned long long";
-        return s->is_2state ? "svBitVecVal*" : "svLogicVecVal*";
+    };
+
+    static DpiType dpi_num(uint32_t w, bool sgn) {
+        const std::string base = w <= 8 ? "char" : w <= 16 ? "short" : w <= 32 ? "int" : "long long";
+        return {DpiType::Num, w, sgn ? base : "unsigned " + base};
     }
 
-    std::string dpi_ret_c_type(const Fn* f) const {
-        if (f->is_task || f->dpi_void_ret || !f->ret) return "void";
-        return dpi_scalar_c_type(f->ret, true);
+    // Whether every bit of a packed type is two-state.
+    static bool packed_2state(Node* ts) {
+        ts = unwrap_ts(ts);
+        if (!ts) return false;
+        switch (ts->object_type()) {
+            case OT::BitTypespec: case OT::ByteTypespec: case OT::ShortIntTypespec:
+            case OT::IntTypespec: case OT::LongIntTypespec: return true;
+            case OT::EnumTypespec: {
+                Node* base = ref1(ts, "Base_typespec");
+                return !base || packed_2state(base); // An enumeration without a base type is int.
+            }
+            case OT::PackedArrayTypespec: return packed_2state(ref1(ts, "Elem_typespec"));
+            case OT::StructTypespec: case OT::UnionTypespec: {
+                const auto members = lst(ts, "Members");
+                return !members.empty() && std::all_of(members.begin(), members.end(),
+                    [](Node* m) { return packed_2state(ref1(m, "Typespec")); });
+            }
+            default: return false;
+        }
+    }
+
+    static DpiType dpi_type(Node* ts, uint32_t w, bool sgn) {
+        ts = unwrap_ts(ts);
+        if (!ts) {
+            // Older graphs omit the typespec. Standard integer widths are the likeliest declarations.
+            if (w == 1) return {DpiType::Logic, 1, "svLogic"};
+            if (w == 8 || w == 16 || w == 32 || w == 64) return dpi_num(w, sgn);
+            return {DpiType::LogicVec, w, "svLogicVecVal"};
+        }
+        switch (ts->object_type()) {
+            case OT::StringTypespec: return {DpiType::Str, 64, "const char*"};
+            case OT::ChandleTypespec: return {DpiType::Ptr, 64, "void*"};
+            case OT::RealTypespec: return {DpiType::Real, 64, "double"};
+            case OT::ShortRealTypespec: return {DpiType::ShortReal, 32, "float"};
+            case OT::ByteTypespec: case OT::ShortIntTypespec:
+            case OT::IntTypespec: case OT::LongIntTypespec: return dpi_num(w, sgn);
+            case OT::IntegerTypespec: case OT::TimeTypespec: return {DpiType::LogicVec, w, "svLogicVecVal"};
+            case OT::BitTypespec:
+                if (w == 1 && lst(ts, "Ranges").empty()) return {DpiType::Bit, 1, "svBit"};
+                return {DpiType::BitVec, w, "svBitVecVal"};
+            case OT::LogicTypespec:
+                if (w == 1 && lst(ts, "Ranges").empty()) return {DpiType::Logic, 1, "svLogic"};
+                return {DpiType::LogicVec, w, "svLogicVecVal"};
+            case OT::EnumTypespec:
+                if (Node* base = ref1(ts, "Base_typespec")) return dpi_type(base, w, sgn);
+                return dpi_num(w, sgn);
+            case OT::StructTypespec: case OT::UnionTypespec:
+                if (!ts->get_field_bool("VpiPacked")) return {};
+                [[fallthrough]];
+            case OT::PackedArrayTypespec:
+                if (packed_2state(ts)) return {DpiType::BitVec, w, "svBitVecVal"};
+                return {DpiType::LogicVec, w, "svLogicVecVal"};
+            default: return {};
+        }
+    }
+
+    // Type of a scalar formal or result, or of one element of an array formal.
+    static DpiType dpi_type(const Sig* s) {
+        if (const Arr* a = s->parr) {
+            if (a->elem_cls || a->elem_mixed_rec || a->elem_is_event || !a->elem_vif_def.empty()) return {};
+            Node* ts = a->ets;
+            for (Node* u = unwrap_ts(ts); u && u->object_type() == OT::ArrayTypespec; u = unwrap_ts(ts))
+                ts = ref1(u, "Elem_typespec");
+            return dpi_type(ts, a->ew, a->esgn);
+        }
+        switch (s->vkind) {
+            case 0: return s->mixed_record || s->string_record ? DpiType{}
+                         : dpi_type(s->node ? ref1(s->node, "Typespec") : nullptr, s->w, s->sgn);
+            case 1: return s->is_shortreal ? DpiType{DpiType::ShortReal, 32, "float"} : DpiType{DpiType::Real, 64, "double"};
+            case 2: return {DpiType::Str, 64, "const char*"};
+            case 7: return {DpiType::Ptr, 64, "void*"};
+            default: return {};
+        }
+    }
+
+    // Results are small values, never pointers to vectors (35.5.5).
+    static DpiType dpi_ret_type(const Fn* f) {
+        if (f->is_task || f->dpi_void_ret || !f->ret) return {};
+        DpiType t = dpi_type(f->ret);
+        if (t.kind == DpiType::None && f->ret->vkind == 0) {
+            switch (f->ret->node ? f->ret->node->object_type() : OT::Design) {
+                case OT::IntVar: case OT::ByteVar: case OT::ShortIntVar: case OT::LongIntVar:
+                    return dpi_num(f->rw, f->rsgn);
+                default: break;
+            }
+        }
+        if (t.vec() && t.w <= 64 && (t.kind == DpiType::LogicVec || t.w > 32)) return dpi_num(t.w, f->rsgn);
+        return t;
+    }
+
+    static std::string dpi_ret_c_type(const Fn* f) {
+        // An imported task reports the disable protocol status (35.9). An exported one has none to report.
+        if (f->is_task) return f->is_dpi_import ? "int" : "void";
+        const DpiType t = dpi_ret_type(f);
+        return t.kind == DpiType::None ? "void" : t.c;
     }
 
     // IoDecl has no serialized attributes, so a packed graph names each open
     // formal on its function as "name:rank".
     static bool is_dpi_open_array(const Sig* p) {
-        if (!p->node) return false;
+        if (!p->node || !p->parr) return false;
         if (has_attr(p->node, "vfe.dpi_open_array.1")) return true;
         const std::string key = std::string(p->node->name()) + ":";
         if (p->node->parent)
@@ -10350,29 +10562,47 @@ protected:
         return false;
     }
 
-    std::string dpi_param_c_type(const Sig* p, int dir) const {
-        if (p->parr) {
-            if (is_dpi_open_array(p)) return "const svOpenArrayHandle";
-            return dir == 1 ? "const void*" : "void*";
-        }
-        std::string base = dpi_scalar_c_type(p);
-        if (base == "svBitVecVal*" || base == "svLogicVecVal*")
-            return dir == 1 ? ("const " + base) : base;
-        if (dir != 1) return base + "*";
-        return base;
+    static std::string dpi_param_c_type(const Sig* p, int dir) {
+        if (is_dpi_open_array(p)) return "const svOpenArrayHandle";
+        const DpiType t = dpi_type(p);
+        if (!p->parr && !t.vec()) return dir == 1 ? t.c : t.c + "*";
+        if (dir != 1 || t.kind == DpiType::Str) return t.c + "*";
+        return "const " + t.c + "*";
     }
 
-    std::string dpi_c_proto(const Fn* f) const {
+    static int dpi_dir(const Fn* f, size_t i) { return i < f->param_dirs.size() ? f->param_dirs[i] : 1; }
+
+    static std::string dpi_c_proto(const Fn* f) {
         std::string p = dpi_ret_c_type(f) + " " + f->dpi_cname + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) p += ", ";
-            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            p += dpi_param_c_type(f->params[i], dir) + " _dpi_a" + std::to_string(i);
+            p += dpi_param_c_type(f->params[i], dpi_dir(f, i)) + " _dpi_a" + std::to_string(i);
         }
         return p + ")";
     }
 
+    // Reports every type DPI cannot carry. Generating a call for one would misread memory in C.
+    bool dpi_types_ok(const Fn* f) {
+        bool ok = true;
+        for (const Sig* p : f->params) {
+            const bool map = p->parr && p->parr->akind == 3;
+            const bool unsized = p->parr && p->parr->akind != 0 && !is_dpi_open_array(p);
+            if (dpi_type(p).kind != DpiType::None && !map && !unsized) continue;
+            unsupported(p->node, "DPI argument type of '" + std::string(p->node->name()) + "'");
+            ok = false;
+        }
+        if (!f->is_task && !f->dpi_void_ret && f->ret) {
+            const DpiType t = dpi_ret_type(f);
+            if (f->ret_akind || t.kind == DpiType::None || (t.vec() && t.w > 32)) {
+                unsupported(f->node, "DPI function result type");
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
     std::string gen_dpi_import_fn(Fn* f) {
+        if (!dpi_types_ok(f)) return {};
         std::string rtype = (f->is_task || f->dpi_void_ret || !f->ret) ? std::string("void")
                           : f->ret->vkind == 7 ? std::string("void*")
                           : f->ret->vkind == 2 ? std::string("std::string")
@@ -10380,126 +10610,227 @@ protected:
         std::string c = "  " + rtype + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
-            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            const std::string pt = sig_cpp_type(f->params[i], false);
-            if (Arr* pa = f->params[i]->parr) {
-                const std::string et = arr_elem_cpp_type(pa);
-                c += (pa->akind == 0 ? local_storage(pa) : pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" : map_storage(pa)) +
-                     (dir != 1 ? "& " : " ") + f->params[i]->cpp;
-            } else if (dir != 1) {
-                c += pt + "& " + f->params[i]->cpp;
-            } else {
-                c += ((f->params[i]->vkind == 2) ? ("const " + pt + "& ") : (pt + " ")) + f->params[i]->cpp;
-            }
+            const int dir = dpi_dir(f, i);
+            const Sig* p = f->params[i];
+            if (is_dpi_open_array(p)) c += "const vsim_rt::SvOpenArray& " + p->cpp;
+            else if (p->parr) c += (dir == 1 ? "const " : "") + local_storage(p->parr) + "& " + p->cpp;
+            else if (dir != 1) c += sig_cpp_type(p, false) + "& " + p->cpp;
+            else c += (p->vkind == 2 ? "const std::string& " : sig_cpp_type(p, false) + " ") + p->cpp;
         }
         c += ") {\n";
         if (!f->dpi_pure) {
             c += "    vsim_rt::SvScopeGuard _dpi_sg(vsim_rt::DpiRuntime::instance().find_scope(\"" +
-                 cstr(f->dpi_scope_name) + "\"), \"" + cstr(f->node->file) + "\", " + std::to_string(f->node->line_no) + ");\n";
+                 cstr(dpi_public_scope(f->dpi_scope_name)) + "\"));\n";
         }
         std::string call_args;
         std::string post;
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) call_args += ", ";
-            Sig* p = f->params[i];
-            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            const Sig* p = f->params[i];
+            const int dir = dpi_dir(f, i);
             const std::string t = "_dt" + std::to_string(i);
-            const std::string ct = dpi_scalar_c_type(p);
-            if (p->parr) {
-                if (is_dpi_open_array(p)) {
-                    Arr* pa = p->parr;
-                    const bool pa_is_4state = pa->ets && (pa->ets->object_type() == OT::LogicTypespec ||
-                                                          pa->ets->object_type() == OT::IntegerTypespec ||
-                                                          pa->ets->object_type() == OT::TimeTypespec);
-                    c += "    vsim_rt::SvOpenArray " + t + "; " + t + ".data = const_cast<void*>(static_cast<const void*>(" + p->cpp + ".data())); " +
-                         t + ".elem_bits = " + std::to_string(pa->ew) + "; " + t + ".elem_bytes = static_cast<int32_t>(sizeof(" + arr_elem_cpp_type(pa) + ")); " +
-                         t + ".is_4state = " + (pa_is_4state ? "true" : "false") + "; " + t + ".packed_left = " + std::to_string(static_cast<int32_t>(pa->ew) - 1) + "; " + t + ".packed_right = 0;\n";
-                    if (!pa->fixed_bounds.empty()) {
-                        int64_t stride = 1;
-                        std::vector<std::string> dims_init(pa->fixed_bounds.size());
-                        for (size_t di = pa->fixed_bounds.size(); di-- > 0;) {
-                            int64_t l = pa->fixed_bounds[di].first, r = pa->fixed_bounds[di].second;
-                            int64_t sz = std::abs(l - r) + 1;
-                            dims_init[di] = "{" + std::to_string(l) + ", " + std::to_string(r) + ", " + std::to_string(sz) + ", " + std::to_string(stride) + "}";
-                            stride *= sz;
-                        }
-                        c += "    " + t + ".dims = {";
-                        for (size_t di = 0; di < dims_init.size(); ++di) { if (di) c += ", "; c += dims_init[di]; }
-                        c += "};\n";
-                    } else {
-                        c += "    " + t + ".dims = {{0, static_cast<int32_t>(" + p->cpp + ".size()) - 1, static_cast<int32_t>(" + p->cpp + ".size()), 1}};\n";
+            if (is_dpi_open_array(p)) {
+                call_args += p->cpp + ".handle()";
+                if (dir != 1) post += "    " + p->cpp + ".commit();\n";
+                continue;
+            }
+            const DpiType dt = dpi_type(p);
+            const bool by_value = dir == 1 && !p->parr && !dt.vec();
+            if (by_value) {
+                call_args += dt.conv() + "::pass(" + p->cpp + ")";
+                continue;
+            }
+            c += "    vsim_rt::DpiBuf<" + dt.conv() + ", decltype(" + p->cpp + ")> " + t + "(" + p->cpp + ");\n";
+            const bool ptrs = dt.kind == DpiType::Ptr && dir == 1;
+            call_args += ptrs ? "const_cast<const void**>(" + t + ".data())" : t + ".data()";
+            if (dir != 1) post += "    " + t + ".commit();\n";
+        }
+        const std::string call = "::" + f->dpi_cname + "(" + call_args + ")";
+        if (rtype == "void") {
+            c += std::string("    ") + (f->is_task ? "(void)" : "") + call + ";\n" + post;
+        } else {
+            c += "    const auto _dpi_r = " + call + ";\n    " + rtype + " _dpi_v = vsim_rt::dpi_result<" +
+                 dpi_ret_type(f).conv() + ", " + rtype + ">(_dpi_r);\n" + post + "    return _dpi_v;\n";
+        }
+        return c + "  }\n";
+    }
+
+    // C callers reach every instance that exports the name through one symbol. The scope set by
+    // the import (or svSetScope) selects the instance, as in 35.5.3.
+    std::string gen_dpi_export_wrappers(const std::string& cls) {
+        std::vector<std::vector<Fn*>> groups;
+        std::unordered_map<std::string, size_t> group_of;
+        for (const auto& f : fns_) {
+            if (!f->is_dpi_export || !f->generated || !dpi_types_ok(f.get())) continue;
+            const auto [it, fresh] = group_of.try_emplace(f->dpi_cname, groups.size());
+            if (fresh) groups.emplace_back();
+            groups[it->second].push_back(f.get());
+        }
+        std::string o = "\nextern \"C\" {\n";
+        for (const auto& group : groups) {
+            const Fn* f = group.front();
+            const std::string proto = dpi_c_proto(f), crt = dpi_ret_c_type(f);
+            for (const Fn* g : group)
+                if (dpi_c_proto(g) != proto) unsupported(g->node, "DPI export '" + f->dpi_cname + "' with different signatures");
+            o += "inline VS_DPI_EXPORT " + proto + " {\n";
+            o += "  auto* _sc = vsim_rt::DpiRuntime::active_scope_slot();\n";
+            o += "  auto* _m = static_cast<" + cls + "*>((_sc && _sc->model) ? _sc->model : vsim_rt::DpiRuntime::instance().default_model);\n";
+            o += crt == "void" ? "  if (!_m) return;\n" : "  if (!_m) return {};\n";
+            if (group.size() > 1) {
+                o += "  static constexpr const char* _scopes[] = {";
+                for (size_t k = 0; k < group.size(); ++k) o += (k ? ", \"" : "\"") + cstr(group[k]->dpi_scope_name) + "\"";
+                o += "};\n  const size_t _which = vsim_rt::DpiRuntime::export_index(_sc, \"" + cstr(f->dpi_cname) + "\", _scopes);\n";
+            }
+            std::string call_args, post;
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                if (i) call_args += ", ";
+                const Sig* p = f->params[i];
+                const DpiType dt = dpi_type(p);
+                const std::string an = "_dpi_a" + std::to_string(i), lt = "_et" + std::to_string(i);
+                const std::string st = p->parr ? local_storage(p->parr) : sig_cpp_type(p, false);
+                if (dpi_dir(f, i) == 1 && !p->parr && !dt.vec()) {
+                    call_args += "vsim_rt::dpi_result<" + dt.conv() + ", " + st + ">(" + an + ")";
+                    continue;
+                }
+                const std::string from_c = dt.kind == DpiType::Ptr ? "const_cast<void* const*>(" + an + ")" : an;
+                o += "  " + st + " " + lt + "{};\n";
+                // C code need not initialize an output, so its old value is never read.
+                if (dpi_dir(f, i) != 2) o += "  vsim_rt::dpi_load<" + dt.conv() + ">(" + lt + ", " + from_c + ");\n";
+                call_args += lt;
+                // A returned string must outlive this call, until the caller has used it.
+                if (dpi_dir(f, i) != 1) {
+                    std::string from = lt;
+                    if (dt.kind == DpiType::Str) {
+                        from = "_ks" + std::to_string(i);
+                        post += "  static thread_local " + st + " " + from + "; " + from + " = std::move(" + lt + ");\n";
                     }
-                    call_args += "static_cast<svOpenArrayHandle>(&" + t + ")";
-                } else {
-                    call_args += dir == 1 ? ("static_cast<const void*>(" + p->cpp + ".data())")
-                                          : ("static_cast<void*>(" + p->cpp + ".data())");
+                    post += "  vsim_rt::dpi_store<" + dt.conv() + ">(" + an + ", " + from + ");\n";
                 }
-            } else if (p->vkind == 1) {
-                const std::string rval = p->is_shortreal
-                    ? ("std::bit_cast<float>(static_cast<uint32_t>(" + p->cpp + "))")
-                    : ("std::bit_cast<double>(static_cast<uint64_t>(" + p->cpp + "))");
-                if (dir == 1) {
-                    call_args += rval;
-                } else {
-                    c += "    " + ct + " " + t + " = " + rval + ";\n";
-                    call_args += "&" + t;
-                    post += "    " + p->cpp + " = " + real_store_expr(p->is_shortreal, t) + ";\n";
-                }
-            } else if (p->vkind == 2) {
-                if (dir == 1) call_args += p->cpp + ".c_str()";
-                else {
-                    c += "    const char* " + t + " = " + p->cpp + ".c_str();\n";
-                    call_args += "&" + t;
-                    post += "    " + p->cpp + " = " + t + " ? " + t + " : \"\";\n";
-                }
-            } else if (p->vkind == 7) {
-                if (dir == 1) call_args += p->cpp;
-                else {
-                    c += "    void* " + t + " = " + p->cpp + ";\n";
-                    call_args += "&" + t;
-                    post += "    " + p->cpp + " = " + t + ";\n";
-                }
-            } else if (ct == "svBitVecVal*" || ct == "svLogicVecVal*") {
-                const bool is_bit_vec = (ct == "svBitVecVal*");
-                const uint32_t nw = (p->w + 31u) >> 5;
-                c += "    " + std::string(is_bit_vec ? "svBitVecVal " : "svLogicVecVal ") + t + "[" + std::to_string(nw) + "]{};\n";
-                for (uint32_t wi = 0; wi < nw; ++wi) {
-                    std::string word = (p->w > 64)
-                        ? ("static_cast<uint32_t>(" + p->cpp + ".w[" + std::to_string(wi >> 1) + "] >> " + std::to_string((wi & 1) * 32) + ")")
-                        : ("static_cast<uint32_t>(static_cast<uint64_t>(" + p->cpp + ") >> " + std::to_string(wi * 32) + ")");
-                    if (is_bit_vec) c += "    " + t + "[" + std::to_string(wi) + "] = " + word + ";\n";
-                    else c += "    " + t + "[" + std::to_string(wi) + "].aval = " + word + ";\n";
-                }
-                call_args += t;
-                if (dir != 1) {
-                    post += "    " + p->cpp + " = {};\n";
-                    for (uint32_t wi = 0; wi < nw; ++wi) {
-                        std::string srcw = is_bit_vec ? (t + "[" + std::to_string(wi) + "]") : ("static_cast<uint32_t>(" + t + "[" + std::to_string(wi) + "].aval)");
-                        if (p->w > 64)
-                            post += "    " + p->cpp + ".w[" + std::to_string(wi >> 1) + "] |= static_cast<uint64_t>(" + srcw + ") << " + std::to_string((wi & 1) * 32) + ";\n";
-                        else
-                            post += "    " + p->cpp + " = static_cast<" + sig_cpp_type(p, false) + ">(static_cast<uint64_t>(" + p->cpp + ") | (static_cast<uint64_t>(" + srcw + ") << " + std::to_string(wi * 32) + "));\n";
-                    }
-                }
-            } else if (dir == 1) {
-                call_args += "static_cast<" + ct + ">(" + p->cpp + ")";
+            }
+            std::string call;
+            for (size_t k = 0; k + 1 < group.size(); ++k)
+                call += "_which == " + std::to_string(k) + " ? _m->" + group[k]->cpp + "(" + call_args + ") : ";
+            call += "_m->" + group.back()->cpp + "(" + call_args + ")";
+            if (crt == "void") {
+                o += "  " + call + ";\n" + post + "}\n";
             } else {
-                c += "    " + ct + " " + t + " = static_cast<" + ct + ">(" + p->cpp + ");\n";
-                call_args += "&" + t;
-                post += "    " + p->cpp + " = static_cast<" + sig_cpp_type(p, false) + ">(" + t + ");\n";
+                const DpiType rt = dpi_ret_type(f);
+                o += rt.kind == DpiType::Str ? "  static thread_local std::string _er;\n  _er = " : "  const auto _er = ";
+                o += call + ";\n" + post + "  return " + rt.conv() + "::pass(_er);\n}\n";
             }
         }
-        if (rtype == "void") {
-            c += "    ::" + f->dpi_cname + "(" + call_args + ");\n" + post;
-        } else {
-            const std::string crt = dpi_ret_c_type(f);
-            c += "    " + crt + " _dpi_r = ::" + f->dpi_cname + "(" + call_args + ");\n" + post;
-            if (f->ret->vkind == 2) c += "    return std::string(_dpi_r ? _dpi_r : \"\");\n";
-            else if (f->ret->vkind == 1) c += "    return " + real_store_expr(f->ret->is_shortreal, "_dpi_r") + ";\n";
-            else c += "    return static_cast<" + rtype + ">(_dpi_r);\n";
+        return o + "}\n";
+    }
+
+    std::string dpi_header(const std::vector<std::unique_ptr<Fn>>& fns, std::string& externs) {
+        std::map<std::string, const Fn*> exports, imports;
+        for (const auto& f : fns) {
+            if (f->is_dpi_export) exports.try_emplace(f->dpi_cname, f.get());
+            if (f->is_dpi_import) imports.try_emplace(f->dpi_cname, f.get());
         }
-        c += "  }\n";
-        return c;
+        std::string guard = "VELOSIM_" + sanitize(std::filesystem::path(opts_.dpi_header_filename).filename().string());
+        std::string h = "// Generated by VeloSim. C prototypes of the DPI-C imports and exports.\n"
+                        "#ifndef " + guard + "\n#define " + guard + "\n\n#include \"svdpi.h\"\n\n"
+                        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n";
+        const auto section = [&](const char* title, const std::map<std::string, const Fn*>& set, bool local) {
+            if (set.empty()) return;
+            h += std::string("\n// ") + title + "\n";
+            for (const auto& [name, f] : set) {
+                h += "extern " + dpi_c_proto(f) + ";\n";
+                if (local) externs += dpi_c_proto(f) + ";\n";
+            }
+        };
+        section("Exports: defined by the model, called from C", exports, false);
+        section("Imports: defined in C, called by the model", imports, true);
+        return h + "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n";
+    }
+
+    // Declared bounds of an actual's packed range, which the C side reads as dimension zero.
+    std::pair<int64_t, int64_t> packed_bounds(Node* ts, uint32_t w) {
+        ts = unwrap_ts(ts);
+        if (ts && (ts->object_type() == OT::LogicTypespec || ts->object_type() == OT::BitTypespec)) {
+            if (const auto rs = lst(ts, "Ranges"); rs.size() == 1) {
+                const ConstVal l = parse_const(ref1(rs[0], "Left_expr")), r = parse_const(ref1(rs[0], "Right_expr"));
+                if (l.ok && r.ok) return {array_bound(l), array_bound(r)};
+            }
+        }
+        return {static_cast<int64_t>(w) - 1, 0};
+    }
+
+    // An open formal takes its bounds and element layout from the actual, so the descriptor is
+    // built where the actual is known and passed to the import wrapper by reference.
+    std::string gen_open_array_arg(Sig* param, int dir, Node* supplied) {
+        Node* arg = supplied ? supplied : ref1(param->node, "Expr");
+        const auto fail = [&](const std::string& issue) {
+            unsupported(arg ? arg : param->node, "DPI open array '" + std::string(param->node->name()) + "': " + issue);
+            return std::string("vsim_rt::SvOpenArray{}");
+        };
+        if (!arg) return fail("missing actual");
+        DpiType t = dpi_type(param);
+        if (t.kind == DpiType::None) return fail("element type");
+        const auto open = [&](const std::string& value, std::pair<int64_t, int64_t> packed, const std::string& dims) {
+            return "vsim_rt::dpi_open<" + t.conv() + ">(" + value + ", " + std::to_string(packed.first) + ", " +
+                   std::to_string(packed.second) + ", {" + dims + "}";
+        };
+        if (Arr* a = resolve_arr_expr(arg)) {
+            const Arr* formal = param->parr;
+            if (a->akind == 3) return fail("associative actual");
+            if (a->elem_is_str != formal->elem_is_str || a->elem_is_real != formal->elem_is_real ||
+                a->elem_is_shortreal != formal->elem_is_shortreal || a->elem_cls || a->elem_mixed_rec ||
+                a->elem_is_event || !a->elem_vif_def.empty() || a->ew != formal->ew)
+                return fail("incompatible element type");
+            const std::string value = arr_expr_cpp(arg);
+            if (value.empty()) return fail("unresolved actual");
+            if (cur_rw_) {
+                cur_rw_->reads.insert(a->id);
+                if (dir != 1) cur_rw_->writes.insert(a->id);
+            }
+            std::string dims;
+            const auto fixed = [&](int64_t l, int64_t r, bool reversed) {
+                dims += (dims.empty() ? "{" : ", {") + std::to_string(l) + ", " + std::to_string(r) + ", " +
+                        std::to_string(std::abs(l - r) + 1) + ", 1, " + (reversed ? "true" : "false") + "}";
+            };
+            size_t inner = 0;
+            if (a->akind != 0) {
+                dims = "vsim_rt::dpi_dynamic_dim(" + value + ")";
+                inner = 1;
+            } else if (a->axes.empty()) {
+                if (a->fixed_bounds.empty()) fixed(a->left, a->right, false);
+                for (const auto& [l, r] : a->fixed_bounds) fixed(l, r, false);
+            }
+            for (; inner < a->axes.size(); ++inner) {
+                const Arr::Axis& ax = a->axes[inner];
+                if (ax.kind != V::VpiStaticArray) return fail("actual with more than one dynamic dimension");
+                const int64_t last = ax.first + (ax.descending ? -1 : 1) * (static_cast<int64_t>(ax.count) - 1);
+                fixed(ax.first, last, ax.descending); // Inner rows are stored in declaration order.
+            }
+            return open(value, packed_bounds(a->ets, a->ew), dims) + ")";
+        }
+        if (const auto sub = resolve_fixed_subarray(arg)) {
+            const Arr* a = sub->arr;
+            const Arr* formal = param->parr;
+            if (a->elem_is_str != formal->elem_is_str || a->elem_is_real != formal->elem_is_real ||
+                a->elem_is_shortreal != formal->elem_is_shortreal || a->elem_cls || a->ew != formal->ew)
+                return fail("incompatible element type");
+            std::string dims;
+            for (const auto& [l, r] : sub->rem_bounds)
+                dims += (dims.empty() ? "{" : ", {") + std::to_string(l) + ", " + std::to_string(r) + ", " +
+                        std::to_string(std::llabs(l - r) + 1) + ", 1, false}";
+            const std::string type = "std::array<" + arr_elem_cpp_type(a) + ", " + std::to_string(sub->sub_depth) + ">";
+            return open(fixed_array_copy(*sub, type, sub->rem_bounds, dir), packed_bounds(a->ets, a->ew), dims) + ")";
+        }
+        // A packed actual has only dimension zero.
+        const SW sw = self(arg);
+        if (is_str_expr(arg) || is_real_expr(arg) || is_chandle_expr(arg) || !sw.w) return fail("actual is not an array variable");
+        t = {DpiType::BitVec, sw.w, "svBitVecVal"};
+        const auto packed = packed_bounds(ref1(arg, "Typespec"), sw.w);
+        if (dir == 1) return open(gen(arg, sw.w, sw.s), packed, "") + ")";
+        std::string store;
+        const std::string v = tmp();
+        LV lv = parse_lv(arg);
+        emit_store(lv, fit(v, sw.w, false, lv.w), false, false, store, 0);
+        return open(ty(sw.w) + "(" + (dir == 3 ? gen(arg, sw.w, sw.s) : zeroc(sw.w)) + ")", packed, "") +
+               ", [&](const " + ty(sw.w) + "& " + v + ") { " + store + " })";
     }
 
     // An unprojected locator produces zero or one element. Compute it
@@ -11873,7 +12204,7 @@ protected:
                     case RK::ClsField:
                         if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
                         if (ca.field_sig->vkind == 5) return "((" + ca.expr + ").is_null() ? 0ULL : 1ULL)";
-                        if (ca.field_sig->vkind == 7) return "(" + ca.expr + " != nullptr ? 1ULL : 0ULL)";
+                        if (ca.field_sig->vkind == 7) return chandle_bits(ca.expr);
                         return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
                     case RK::ClsZeroMethod:
                     case RK::ClsQuery:
@@ -12024,9 +12355,7 @@ protected:
                 auto args = lst(n, "Tf_call_args");
                 bool any_out = false;
                 for (int d : f->param_dirs) if (d != 1) any_out = true;
-                std::string fcpp = f->owner_cls
-                    ? (f->is_static && cur_cls_ != f->owner_cls ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp)
-                    : (cur_cls_ ? ("_g_top->" + f->cpp) : f->cpp);
+                const std::string fcpp = callee(f, n);
                 if (any_out) {
                     std::string lam = "[&]() { ";
                     std::string call = fcpp + "(";
@@ -12088,6 +12417,7 @@ protected:
                         }
                     }
                     lam += "auto _fr = " + call + "); " + post + "return _fr; }()";
+                    if (f->ret && f->ret->vkind == 7) return chandle_bits(lam);
                     return (f->ret_str && !str_ret_raw_) ? ("vsim_rt::sv_str_to_u64(" + lam + ")") : lam;
                 }
                 std::string call = fcpp + "(";
@@ -12106,6 +12436,7 @@ protected:
                     call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                 }
                 call += ")";
+                if (f->ret && f->ret->vkind == 7) return chandle_bits(call);
                 return (f->ret_str && !str_ret_raw_) ? ("vsim_rt::sv_str_to_u64(" + call + ")") : call;
             }
             case OT::SysFuncCall: {
@@ -17767,9 +18098,7 @@ protected:
                     cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
                 }
                 auto args = lst(s, "Tf_call_args");
-                std::string fcpp = f->owner_cls
-                    ? (f->is_static && cur_cls_ != f->owner_cls ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp)
-                    : (cur_cls_ ? ("_g_top->" + f->cpp) : f->cpp);
+                const std::string fcpp = callee(f, s);
                 std::string pre, post, call = fcpp + "(";
                 for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
                     if (f->bindings.contains(f->params[i])) continue;
@@ -17784,7 +18113,7 @@ protected:
                         call += gen_arr_arg(s, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                     }
                     else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
-                    else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6) {
+                    else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7) {
                         const std::string tv = tmp();
                         pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv +
                                ((dir == 3 || dir == 4) && i < args.size() ? (" = " + gen_input_arg(f->params[i], args[i])) : "") + ";\n";
@@ -17923,13 +18252,6 @@ protected:
                 if (nm == "$sformat" && args.size() >= 2 && compat()) {
                     const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                     std::string expr = "vsim_rt::sv_format_str({" + gen_fmt_list(args, 1) + "}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL)";
-                    if (args[0]->object_type() == OT::RefObj) {
-                        Ref dr = resolve_ref(args[0]);
-                        if (dr.sig && dr.sig->vkind == 2) {
-                            o += I + rd_raw(dr.sig) + " = " + expr + ";\n";
-                            return;
-                        }
-                    }
                     { TgtInfo ti = tgt_info(args[0]); store_str(ti, expr, o, in, comb); }
                     return;
                 }
@@ -18379,10 +18701,9 @@ protected:
     struct TgtInfo { bool str = false, real = false; Sig* sig = nullptr; LV lv; uint32_t w = 0; };
     TgtInfo tgt_info(Node* t) {
         TgtInfo ti;
-        if (t && t->object_type() == OT::RefObj) {
-            Ref r = resolve_ref(t);
-            if (r.sig && r.sig->vkind == 2) { ti.str = true; ti.sig = r.sig; return ti; }
-            if (r.sig && r.sig->vkind == 1) ti.real = true;
+        if (Sig* sig = named_sig(t)) {
+            if (sig->vkind == 2) { ti.str = true; ti.sig = sig; return ti; }
+            if (sig->vkind == 1) ti.real = true;
         }
         ti.lv = parse_lv(t);
         if (ti.lv.arr && !ti.lv.slice && ti.lv.arr->elem_is_real) ti.real = true;
@@ -19896,8 +20217,17 @@ protected:
     void gen_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
         if (f->is_dpi_import) {
-            f->code = gen_dpi_import_fn(f);
             f->generated = true;
+            f->code = gen_dpi_import_fn(f);
+            // C code reached through a context import may call any export.
+            if (f->dpi_context)
+                for (size_t i = 0; i < fns_.size(); ++i) {
+                    Fn* e = fns_[i].get();
+                    if (!e->is_dpi_export) continue;
+                    gen_fn(e);
+                    f->rwset.reads.insert(e->rwset.reads.begin(), e->rwset.reads.end());
+                    f->rwset.writes.insert(e->rwset.writes.begin(), e->rwset.writes.end());
+                }
             return;
         }
         if (f->owner_cls && (f->owner_cls->is_process || f->owner_cls->is_semaphore || f->owner_cls->is_mailbox)) {
@@ -24449,7 +24779,7 @@ protected:
                             if (f->params[i]->parr) call += gen_arr_arg(s, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                             else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                             else if (f->params[i]->is_scalar_ref) call += gen_coro_scalar_ref_arg(f->params[i], i < args.size() ? args[i] : nullptr, pre, post, I, in);
-                            else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6) {
+                            else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7) {
                                 const std::string tv = tmp();
                                 pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv +
                                        ((dir == 3 || dir == 4) && i < args.size() ? (" = " + gen_input_arg(f->params[i], args[i])) : "") + ";\n";
@@ -26300,23 +26630,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         const size_t wide_insert_pos = o.size();
         o += "\n";
         if (has_dpi_ || !opts_.dpi_header_filename.empty()) {
-            std::unordered_set<std::string> seen_imp, seen_exp;
-            std::string hdr = "#pragma once\n#include \"svdpi.h\"\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n";
             std::string ext;
-            for (const auto& f : fns_) {
-                if (f->is_dpi_import && seen_imp.insert(f->dpi_cname).second) {
-                    const std::string proto = dpi_c_proto(f.get()) + ";\n";
-                    hdr += proto;
-                    ext += proto;
-                }
-            }
-            for (const auto& f : fns_) {
-                if (f->is_dpi_export && seen_exp.insert(f->dpi_cname).second) {
-                    hdr += dpi_c_proto(f.get()) + ";\n";
-                }
-            }
-            hdr += "#ifdef __cplusplus\n}\n#endif\n";
-            res_.dpi_header_source = std::move(hdr);
+            res_.dpi_header_source = dpi_header(fns_, ext);
             if (!ext.empty()) o += "extern \"C\" {\n" + ext + "}\n\n";
         }
         o += "struct " + cls + " {\n";
@@ -27138,6 +27453,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "    _dr.register_scope(\"" + cstr(fulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
                 if (!sm.pkg && !is_multitop_ && vfulls[si] != fulls[si]) {
                     o += "    _dr.register_scope(\"" + cstr(vfulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
+                    o += "    _dr.link_alias(\"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
                 }
             }
             o += "  }\n";
@@ -27449,97 +27765,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         o += final_code() + "};\n";
         if (has_dpi_export_) {
-            std::unordered_set<std::string> seen_exp;
-            o += "\nextern \"C\" {\n";
-            for (const auto& f : fns_) {
-                if (!f->is_dpi_export || !f->generated || !seen_exp.insert(f->dpi_cname).second) continue;
-                const std::string crt = dpi_ret_c_type(f.get());
-                o += "inline VS_VPI_EXPORT " + dpi_c_proto(f.get()) + " {\n";
-                o += "  auto* _sc = vsim_rt::DpiRuntime::active_scope_slot();\n";
-                o += "  auto* _m = static_cast<" + cls + "*>((_sc && _sc->model) ? _sc->model : vsim_rt::DpiRuntime::instance().default_model);\n";
-                if (crt == "void") o += "  if (!_m) return;\n";
-                else o += "  if (!_m) return " + crt + "{};\n";
-                std::string call_args;
-                std::string post;
-                for (size_t i = 0; i < f->params.size(); ++i) {
-                    if (i) call_args += ", ";
-                    Sig* p = f->params[i];
-                    const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-                    const std::string an = "_dpi_a" + std::to_string(i);
-                    const std::string lt = "_et" + std::to_string(i);
-                    if (p->parr) {
-                        Arr* pa = p->parr;
-                        o += "  " + local_storage(pa) + " " + lt + "{};\n";
-                        call_args += lt;
-                    } else if (p->vkind == 1) {
-                        const std::string cast_back = p->is_shortreal
-                            ? ("std::bit_cast<float>(static_cast<uint32_t>(" + lt + "))")
-                            : ("std::bit_cast<double>(static_cast<uint64_t>(" + lt + "))");
-                        if (dir == 1) call_args += real_store_expr(p->is_shortreal, an);
-                        else {
-                            o += "  " + sig_cpp_type(p, false) + " " + lt + " = " + an + " ? " + real_store_expr(p->is_shortreal, "*" + an) + " : 0ULL;\n";
-                            call_args += lt;
-                            post += "  if (" + an + ") *" + an + " = " + cast_back + ";\n";
-                        }
-                    } else if (p->vkind == 2) {
-                        if (dir == 1) call_args += "std::string(" + an + " ? " + an + " : \"\")";
-                        else {
-                            o += "  std::string " + lt + " = (" + an + " && *" + an + ") ? *" + an + " : \"\";\n";
-                            call_args += lt;
-                            post += "  if (" + an + ") *" + an + " = " + lt + ".c_str();\n";
-                        }
-                    } else if (p->vkind == 7) {
-                        if (dir == 1) call_args += an;
-                        else {
-                            o += "  void* " + lt + " = " + an + " ? *" + an + " : nullptr;\n";
-                            call_args += lt;
-                            post += "  if (" + an + ") *" + an + " = " + lt + ";\n";
-                        }
-                    } else if (const std::string _ect = dpi_scalar_c_type(p); _ect == "svBitVecVal*" || _ect == "svLogicVecVal*") {
-                        const bool is_bv = (_ect == "svBitVecVal*");
-                        const uint32_t nw = (p->w + 31u) >> 5;
-                        const std::string svt = sig_cpp_type(p, false);
-                        o += "  " + svt + " " + lt + "{};\n";
-                        o += "  if (" + an + ") {\n";
-                        for (uint32_t wi = 0; wi < nw; ++wi) {
-                            const std::string srcw = is_bv ? (an + "[" + std::to_string(wi) + "]")
-                                                           : ("static_cast<uint32_t>(" + an + "[" + std::to_string(wi) + "].aval)");
-                            if (p->w > 64)
-                                o += "    " + lt + ".w[" + std::to_string(wi >> 1) + "] |= static_cast<uint64_t>(" + srcw + ") << " + std::to_string((wi & 1) * 32) + ";\n";
-                            else
-                                o += "    " + lt + " = static_cast<" + svt + ">(static_cast<uint64_t>(" + lt + ") | (static_cast<uint64_t>(" + srcw + ") << " + std::to_string(wi * 32) + "));\n";
-                        }
-                        o += "  }\n";
-                        call_args += lt;
-                        if (dir != 1) {
-                            post += "  if (" + an + ") {\n";
-                            for (uint32_t wi = 0; wi < nw; ++wi) {
-                                const std::string word = (p->w > 64)
-                                    ? ("static_cast<uint32_t>(" + lt + ".w[" + std::to_string(wi >> 1) + "] >> " + std::to_string((wi & 1) * 32) + ")")
-                                    : ("static_cast<uint32_t>(static_cast<uint64_t>(" + lt + ") >> " + std::to_string(wi * 32) + ")");
-                                if (is_bv) post += "    " + an + "[" + std::to_string(wi) + "] = " + word + ";\n";
-                                else post += "    " + an + "[" + std::to_string(wi) + "].aval = " + word + "; " + an + "[" + std::to_string(wi) + "].bval = 0;\n";
-                            }
-                            post += "  }\n";
-                        }
-                    } else if (dir == 1) {
-                        call_args += "static_cast<" + sig_cpp_type(p, false) + ">(" + an + ")";
-                    } else {
-                        o += "  " + sig_cpp_type(p, false) + " " + lt + " = " + an + " ? static_cast<" + sig_cpp_type(p, false) + ">(*" + an + ") : " + sig_cpp_type(p, false) + "{};\n";
-                        call_args += lt;
-                        post += "  if (" + an + ") *" + an + " = static_cast<" + dpi_scalar_c_type(p) + ">(" + lt + ");\n";
-                    }
-                }
-                if (crt == "void") {
-                    o += "  _m->" + f->cpp + "(" + call_args + ");\n" + post + "}\n";
-                } else {
-                    o += "  auto _er = _m->" + f->cpp + "(" + call_args + ");\n" + post;
-                    if (f->ret && f->ret->vkind == 2) o += "  static thread_local std::string _es; _es = _er; return _es.c_str();\n}\n";
-                    else if (f->ret && f->ret->vkind == 1) o += "  return " + (f->ret->is_shortreal ? std::string("std::bit_cast<float>(static_cast<uint32_t>(_er))") : std::string("std::bit_cast<double>(static_cast<uint64_t>(_er))")) + ";\n}\n";
-                    else o += "  return static_cast<" + crt + ">(_er);\n}\n";
-                }
-            }
-            o += "}\n";
+            o += gen_dpi_export_wrappers(cls);
         }
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
         if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {

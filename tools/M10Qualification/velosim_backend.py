@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import time
 import traceback
@@ -38,7 +39,7 @@ TOOL_FLAGS = frozenset((
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
-    "-fno-table",
+    "-fno-table", "--no-decoration", "-no-l2name", "-no-dump-tree",
 ))
 TOOL_OPERANDS = {
     "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+",
@@ -416,6 +417,12 @@ def install(namespace):
             # without a main must never be mistaken for a lint request.
             lint = csharp and p.get("verilator_flags") == [
                 "--lint-only", "-Mdir", self.obj_dir, "--debug-check"]
+            unlinked = csharp and p.get("verilator_make_gmake", True) is False
+            header_dir = None
+            if unlinked:
+                words = [word for group in p.get("verilator_flags", []) for word in shlex.split(group)]
+                if "--dpi-hdr-only" in words and "-Mdir" in words[:-1]:
+                    header_dir = Path(words[words.index("-Mdir") + 1])
             if lint:
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
                         or options or p.get("timing_loop") or p.get("expect_filename") or p.get("fails")
@@ -675,6 +682,9 @@ def install(namespace):
                         "-y", managed("t"), "+libext+.v"]
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
+                if dpi_sources:
+                    # The C half is compiled with -DVERILATOR. Both halves must take the same branch.
+                    args.extend(["-D", "VERILATOR", "-D", "verilator"])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 rest = [*extra_frontend_flags, *flags[2:]]
                 idx = 0
@@ -889,8 +899,9 @@ def install(namespace):
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:
                     generate.extend(["--x-initial", x_initial_mode])
-                if dpi_sources:
-                    generate.extend(["--dpi-hdr", str(out / (self.vm_prefix + "__Dpi.h"))])
+                dpi_header = out / (self.vm_prefix + "__Dpi.h")
+                if dpi_sources or unlinked:
+                    generate.extend(["--dpi-hdr", str(dpi_header)])
                 if keep_calls and not no_inline:
                     runtime.append("-fno-inline")
                 if no_inline:
@@ -905,13 +916,22 @@ def install(namespace):
                     generate.extend(["--split-initial", startup, self.obj_dir])
                     runtime.append("-I" + str(self.obj_dir))
                 self.step("generate", 300, generate, self.compile_log_filename)
+                if header_dir is not None:
+                    header_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(dpi_header, header_dir)
+                    return
+                # A driver that stops before linking may import C functions it never defines.
+                headers_only = (unlinked and not dpi_sources and dpi_header.is_file()
+                                and "// Imports" in dpi_header.read_text(encoding="utf-8"))
+                if headers_only:
+                    shutil.copy(dpi_header, self.obj_dir)
                 if "--split-initial" in generate:
                     part = Path(self.obj_dir) / startup
                     if part.is_file():
                         self.events[-1]["initial_source_sha256"] = digest(part)
                 if keep_calls and not no_inline:
                     self.events[-1]["function_inlining"] = "disabled"
-                if lint:
+                if lint or headers_only:
                     # Check the generated model too. Never create a binary,
                     # synthesize a run verdict or reuse a previous executable.
                     unit = out / "lint.cpp"
@@ -926,11 +946,15 @@ def install(namespace):
                           expect_filename=p.get("expect_filename"))
             dpi_objs = []
             dpi_defs = ["-DVERILATOR"] if dpi_sources else []
+            # Upstream compiles user C code with the driver's own name defined.
+            dpi_name = "-D" + self.name.upper()
+            if dpi_sources:
+                (out / "verilated.h").write_text('#pragma once\n#include "velosim_verilated.hpp"\n', encoding="utf-8")
             for di, dsrc in enumerate(dpi_sources):
                 dobj = str(out / f"dpi_{di}.o")
                 cc = ["clang-19", "-O3"] if dsrc.endswith(".c") else ["clang++-19", "-std=c++20", "-O3"]
                 self.step("dpi", 900, ["env", "TMPDIR=" + str(out.resolve()), *cc, "-c",
-                          "-DVERILATOR", "-I" + str(out), *runtime, dsrc, "-o", dobj], str(out / f"dpi_{di}.log"))
+                          "-DVERILATOR", dpi_name, "-I" + str(out), *runtime, dsrc, "-o", dobj], str(out / f"dpi_{di}.log"))
                 dpi_objs.append(dobj)
             binary = str(out / "Vt")
             # A shared /tmp made temporary-object failures hard to attribute.
