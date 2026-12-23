@@ -45,8 +45,11 @@
 
 #if defined(_WIN32)
 #define VS_VPI_EXPORT __declspec(dllexport)
+#define VS_DPI_EXPORT __declspec(dllexport)
 #else
 #define VS_VPI_EXPORT __attribute__((visibility("default")))
+// Only user C code may call an export, so the model's own unit has to emit it unasked.
+#define VS_DPI_EXPORT __attribute__((visibility("default"), used))
 #endif
 
 #include "velosim_vpi_decls.h"
@@ -428,6 +431,8 @@ struct Verilated {
     static void mkdir(const char*) {}
     static void runFlushCallbacks() {}
     static void runExitCallbacks() {}
+    static void scopesDump(); // Lists the DPI scopes on stdout.
+    static void internalsDump() { scopesDump(); }
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -4341,10 +4346,13 @@ namespace vsim_rt {
 
 struct DpiScope {
     std::string name;
+    DpiScope* canonical = nullptr; // The same instance under the generator's own name.
     void* model = nullptr;
     int32_t timeunit = -12;
     int32_t timeprec = -12;
     std::unordered_map<void*, void*> user_data;
+
+    DpiScope& owner() { return canonical ? *canonical : *this; }
 };
 
 struct DpiRuntime {
@@ -4353,6 +4361,12 @@ struct DpiRuntime {
     static const char*& caller_file_slot() { thread_local const char* f = nullptr; return f; }
     static int& caller_line_slot() { thread_local int l = 0; return l; }
     static void keep_exports();
+    static void call_site(const char* file, int line) {
+        pending_file_slot() = file;
+        pending_line_slot() = line;
+    }
+    static const char*& pending_file_slot() { thread_local const char* f = nullptr; return f; }
+    static int& pending_line_slot() { thread_local int l = 0; return l; }
 
     std::deque<DpiScope> scopes;
     std::unordered_map<std::string, DpiScope*> by_name;
@@ -4368,7 +4382,7 @@ struct DpiRuntime {
             if (!default_model) default_model = model;
             return it->second;
         }
-        scopes.push_back(DpiScope{name, model, tu, tp, {}});
+        scopes.push_back(DpiScope{name, nullptr, model, tu, tp, {}});
         DpiScope* p = &scopes.back();
         by_name.emplace(p->name, p);
         valid_scopes.insert(p);
@@ -4387,6 +4401,26 @@ struct DpiRuntime {
         if (auto it = by_name.find(name); it != by_name.end()) return it->second;
         return nullptr;
     }
+    void link_alias(const char* alias, const char* name) {
+        if (DpiScope* a = find_scope(alias)) a->canonical = find_scope(name);
+    }
+    // Selects the exporting instance for a call from C. An export that exists once needs no scope.
+    template <size_t N>
+    static size_t export_index(DpiScope* scope, const char* cname, const char* const (&owners)[N]) {
+        if (scope)
+            for (size_t i = 0; i < N; ++i)
+                if (scope->owner().name == owners[i]) return i;
+        std::fflush(stdout);
+        if (!scope) {
+            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but no scope is set; declare the DPI import 'context' or call svSetScope\nAborting...\n", cname);
+        } else {
+            const char* shown = scope->name.c_str();
+            if (std::strncmp(shown, "top.", 4) == 0) shown += 4;
+            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but this DPI export function exists only in other scopes, not scope '%s'\nAborting...\n", cname, shown);
+        }
+        std::fflush(stderr);
+        std::exit(1);
+    }
     bool is_valid(svScope sc) const {
         return sc && valid_scopes.contains(sc);
     }
@@ -4396,13 +4430,13 @@ struct SvScopeGuard {
     DpiScope* prev_scope = nullptr;
     const char* prev_file = nullptr;
     int prev_line = 0;
-    SvScopeGuard(DpiScope* sc, const char* file = nullptr, int line = 0)
+    explicit SvScopeGuard(DpiScope* sc)
         : prev_scope(DpiRuntime::active_scope_slot()),
           prev_file(DpiRuntime::caller_file_slot()),
           prev_line(DpiRuntime::caller_line_slot()) {
         if (sc) DpiRuntime::active_scope_slot() = sc;
-        DpiRuntime::caller_file_slot() = file;
-        DpiRuntime::caller_line_slot() = line;
+        DpiRuntime::caller_file_slot() = DpiRuntime::pending_file_slot();
+        DpiRuntime::caller_line_slot() = DpiRuntime::pending_line_slot();
     }
     ~SvScopeGuard() {
         DpiRuntime::active_scope_slot() = prev_scope;
@@ -4412,6 +4446,11 @@ struct SvScopeGuard {
 };
 
 } // namespace vsim_rt
+
+inline void Verilated::scopesDump() {
+    std::printf("DPI scopes:\n");
+    for (const auto& sc : vsim_rt::DpiRuntime::instance().scopes) std::printf("  %s\n", sc.name.c_str());
+}
 
 extern "C" {
 
@@ -4439,13 +4478,13 @@ inline VS_VPI_EXPORT svScope svGetScopeFromName(const char* scopeName) {
 
 inline VS_VPI_EXPORT int svPutUserData(const svScope scope, void* userKey, void* userData) {
     if (!userKey || !userData || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
-    static_cast<vsim_rt::DpiScope*>(scope)->user_data[userKey] = userData;
+    static_cast<vsim_rt::DpiScope*>(scope)->owner().user_data[userKey] = userData;
     return 0;
 }
 
 inline VS_VPI_EXPORT void* svGetUserData(const svScope scope, void* userKey) {
     if (!userKey || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
-    auto& ud = static_cast<vsim_rt::DpiScope*>(scope)->user_data;
+    auto& ud = static_cast<vsim_rt::DpiScope*>(scope)->owner().user_data;
     auto it = ud.find(userKey);
     return it == ud.end() ? nullptr : it->second;
 }
@@ -4492,31 +4531,38 @@ inline VS_VPI_EXPORT void svPutBitselLogic(svLogicVecVal* d, int i, svLogic s) {
     d[i >> 5].bval = static_cast<decltype(d[0].bval)>(bv);
 }
 
+// The width may exceed one word. The destination receives whole words, zero-filled above it.
 inline VS_VPI_EXPORT void svGetPartselBit(svBitVecVal* d, const svBitVecVal* s, int i, int w) {
-    if (!d || !s || i < 0 || w <= 0 || w > 32) return;
-    const int idx = i >> 5, sh = i & 31;
-    uint32_t v = s[idx] >> sh;
-    if (sh > 0 && sh + w > 32) v |= s[idx + 1] << (32 - sh);
-    *d = SV_GET_UNSIGNED_BITS(v, w);
+    if (!d || !s || i < 0 || w <= 0) return;
+    const int idx = i >> 5, sh = i & 31, words = SV_PACKED_DATA_NELEMS(w);
+    for (int k = 0; k < words; ++k) {
+        const int n = std::min(w - 32 * k, 32);
+        uint32_t v = s[idx + k] >> sh;
+        if (sh + n > 32) v |= s[idx + k + 1] << (32 - sh);
+        d[k] = SV_GET_UNSIGNED_BITS(v, n);
+    }
 }
 
 inline VS_VPI_EXPORT void svGetPartselLogic(svLogicVecVal* d, const svLogicVecVal* s, int i, int w) {
-    if (!d || !s || i < 0 || w <= 0 || w > 32) return;
-    const int idx = i >> 5, sh = i & 31;
-    uint32_t av = static_cast<uint32_t>(s[idx].aval) >> sh;
-    uint32_t bv = static_cast<uint32_t>(s[idx].bval) >> sh;
-    if (sh > 0 && sh + w > 32) {
-        av |= static_cast<uint32_t>(s[idx + 1].aval) << (32 - sh);
-        bv |= static_cast<uint32_t>(s[idx + 1].bval) << (32 - sh);
+    if (!d || !s || i < 0 || w <= 0) return;
+    const int idx = i >> 5, sh = i & 31, words = SV_PACKED_DATA_NELEMS(w);
+    for (int k = 0; k < words; ++k) {
+        const int n = std::min(w - 32 * k, 32);
+        uint32_t av = static_cast<uint32_t>(s[idx + k].aval) >> sh;
+        uint32_t bv = static_cast<uint32_t>(s[idx + k].bval) >> sh;
+        if (sh + n > 32) {
+            av |= static_cast<uint32_t>(s[idx + k + 1].aval) << (32 - sh);
+            bv |= static_cast<uint32_t>(s[idx + k + 1].bval) << (32 - sh);
+        }
+        d[k].aval = static_cast<decltype(d->aval)>(SV_GET_UNSIGNED_BITS(av, n));
+        d[k].bval = static_cast<decltype(d->bval)>(SV_GET_UNSIGNED_BITS(bv, n));
     }
-    d->aval = static_cast<decltype(d->aval)>(SV_GET_UNSIGNED_BITS(av, w));
-    d->bval = static_cast<decltype(d->bval)>(SV_GET_UNSIGNED_BITS(bv, w));
 }
 
 inline VS_VPI_EXPORT void svPutPartselBit(svBitVecVal* d, const svBitVecVal s, int i, int w) {
     if (!d || i < 0 || w <= 0 || w > 32) return;
     const int idx = i >> 5, sh = i & 31;
-    const uint32_t m = SV_MASK(w);
+    const uint32_t m = w == 32 ? ~0U : SV_MASK(w);
     const uint32_t v = s & m;
     d[idx] = (d[idx] & ~(m << sh)) | (v << sh);
     if (sh > 0 && sh + w > 32) {
@@ -4528,7 +4574,7 @@ inline VS_VPI_EXPORT void svPutPartselBit(svBitVecVal* d, const svBitVecVal s, i
 inline VS_VPI_EXPORT void svPutPartselLogic(svLogicVecVal* d, const svLogicVecVal s, int i, int w) {
     if (!d || i < 0 || w <= 0 || w > 32) return;
     const int idx = i >> 5, sh = i & 31;
-    const uint32_t m = SV_MASK(w);
+    const uint32_t m = w == 32 ? ~0U : SV_MASK(w);
     const uint32_t sav = static_cast<uint32_t>(s.aval) & m;
     const uint32_t sbv = static_cast<uint32_t>(s.bval) & m;
     uint32_t dav = static_cast<uint32_t>(d[idx].aval);
@@ -4557,32 +4603,38 @@ struct SvOpenDim {
     int32_t right = 0;
     int32_t size = 0;
     int32_t stride = 1;
+    bool reversed = false; // Stored from the high bound down.
 };
 
 struct SvOpenArray {
     void* data = nullptr;
     int32_t elem_bits = 32;
     int32_t elem_bytes = 4;
-    bool is_4state = false;
+    bool is_4state = false; // Elements are svLogicVecVal words.
     int32_t packed_left = 31;
     int32_t packed_right = 0;
     std::vector<SvOpenDim> dims;
 
+    SvOpenArray() = default;
+    SvOpenArray(const SvOpenArray&) = delete;
+    SvOpenArray& operator=(const SvOpenArray&) = delete;
+    virtual ~SvOpenArray() = default;
+    virtual void commit() const {} // Copies the C representation back into the actual.
+    svOpenArrayHandle handle() const { return const_cast<SvOpenArray*>(this); }
+
     int64_t total_elems() const {
-        int64_t n = 1;
+        int64_t n = 1; // A packed actual is one element.
         for (const auto& d : dims) n *= (d.size > 0 ? d.size : 0);
-        return dims.empty() ? 0 : n;
+        return n;
     }
     void* elem_ptr_v(int n, const int* idxs) const {
         if (!data || n != static_cast<int>(dims.size()) || n <= 0) return nullptr;
         int64_t off = 0;
         for (int k = 0; k < n; ++k) {
             const auto& d = dims[static_cast<size_t>(k)];
-            const int32_t lo = std::min(d.left, d.right);
-            const int32_t hi = std::max(d.left, d.right);
-            if (idxs[k] < lo || idxs[k] > hi) return nullptr;
-            const int64_t rel = d.left >= d.right ? (d.left - idxs[k]) : (idxs[k] - d.left);
-            off += rel * d.stride;
+            const int64_t rel = static_cast<int64_t>(idxs[k]) - std::min(d.left, d.right);
+            if (rel < 0 || rel >= d.size) return nullptr;
+            off += (d.reversed ? d.size - 1 - rel : rel) * d.stride;
         }
         return static_cast<uint8_t*>(data) + off * elem_bytes;
     }
@@ -4610,12 +4662,25 @@ inline void oa_read_vec_bit(const SvOpenArray* oa, const void* ep, svBitVecVal* 
     if (!oa || !ep || !d) return;
     const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
     const int nb = (oa->elem_bits + 7) >> 3;
+    if (oa->is_4state) {
+        const auto* p = static_cast<const svLogicVecVal*>(ep);
+        for (int i = 0; i < nw; ++i) d[i] = static_cast<svBitVecVal>(p[i].aval);
+        return;
+    }
     std::memset(d, 0, static_cast<size_t>(nw) * sizeof(svBitVecVal));
     std::memcpy(d, ep, static_cast<size_t>(std::min(nb, oa->elem_bytes)));
 }
 
 inline void oa_write_vec_bit(const SvOpenArray* oa, void* ep, const svBitVecVal* s) {
     if (!oa || !ep || !s) return;
+    if (oa->is_4state) {
+        auto* p = static_cast<svLogicVecVal*>(ep);
+        for (int i = 0; i < SV_PACKED_DATA_NELEMS(oa->elem_bits); ++i) {
+            p[i].aval = static_cast<decltype(p[i].aval)>(s[i]);
+            p[i].bval = 0;
+        }
+        return;
+    }
     const int nb = (oa->elem_bits + 7) >> 3;
     std::memset(ep, 0, static_cast<size_t>(oa->elem_bytes));
     std::memcpy(ep, s, static_cast<size_t>(std::min(nb, oa->elem_bytes)));
@@ -4624,6 +4689,10 @@ inline void oa_write_vec_bit(const SvOpenArray* oa, void* ep, const svBitVecVal*
 inline void oa_read_vec_logic(const SvOpenArray* oa, const void* ep, svLogicVecVal* d) {
     if (!oa || !ep || !d) return;
     const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    if (oa->is_4state) {
+        std::memcpy(d, ep, static_cast<size_t>(nw) * sizeof(svLogicVecVal));
+        return;
+    }
     const uint8_t* p = static_cast<const uint8_t*>(ep);
     for (int i = 0; i < nw; ++i) {
         uint32_t w = 0;
@@ -4637,6 +4706,10 @@ inline void oa_read_vec_logic(const SvOpenArray* oa, const void* ep, svLogicVecV
 inline void oa_write_vec_logic(const SvOpenArray* oa, void* ep, const svLogicVecVal* s) {
     if (!oa || !ep || !s) return;
     const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    if (oa->is_4state) {
+        std::memcpy(ep, s, static_cast<size_t>(nw) * sizeof(svLogicVecVal));
+        return;
+    }
     uint8_t* p = static_cast<uint8_t*>(ep);
     std::memset(p, 0, static_cast<size_t>(oa->elem_bytes));
     for (int i = 0; i < nw; ++i) {
@@ -4656,6 +4729,238 @@ inline void* oa_elem_va(const svOpenArrayHandle h, int indx1, va_list ap) {
     idx[0] = indx1;
     for (int k = 1; k < n; ++k) idx[static_cast<size_t>(k)] = va_arg(ap, int);
     return oa->elem_ptr_v(n, idx.data());
+}
+
+// ---- Conversion between model storage and the DPI-C representation (IEEE 1800-2023 H.7) ----
+// Each converter handles one element. C is the C type, N the number of C objects per element,
+// and pass() the form of a small value handed over by value.
+template <class T> concept DpiContainer = requires(T& v) { v.begin(); v.end(); v.size(); } &&
+    !std::is_same_v<std::remove_cvref_t<T>, std::string>;
+template <class T> concept DpiWide = requires(T& v) { v.w[0]; };
+
+template <class S> constexpr uint32_t dpi_word(const S& s, unsigned i) {
+    if constexpr (DpiWide<const S>) return static_cast<uint32_t>(s.w[i / 2] >> (32 * (i % 2)));
+    else return i < 2 ? static_cast<uint32_t>(static_cast<uint64_t>(s) >> (32 * i)) : 0U;
+}
+template <class S> constexpr void dpi_or_word(S& d, unsigned i, uint32_t v) {
+    if constexpr (DpiWide<S>) d.w[i / 2] |= static_cast<uint64_t>(v) << (32 * (i % 2));
+    else if (i < 2) d = static_cast<S>(static_cast<uint64_t>(d) | (static_cast<uint64_t>(v) << (32 * i)));
+}
+// C code may leave garbage above the declared width, which the model must never see.
+constexpr uint32_t dpi_top_mask(unsigned width, unsigned i) {
+    return width % 32 == 0 || i + 1 < (width + 31) / 32 ? ~0U : (1U << (width % 32)) - 1U;
+}
+
+template <class T, unsigned W> struct DpiNum {
+    using C = T;
+    static constexpr size_t N = 1;
+    static constexpr int bits = W;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = sizeof(S) == sizeof(C) && W == 8 * sizeof(C);
+    template <class S> static C pass(const S& s) { return static_cast<C>(static_cast<uint64_t>(s)); }
+    template <class S> static void put(C* d, const S& s) { *d = pass(s); }
+    template <class S> static void get(S& d, const C* s) {
+        d = static_cast<S>(static_cast<uint64_t>(*s) & (W >= 64 ? ~0ULL : (1ULL << (W % 64)) - 1ULL));
+    }
+};
+template <class T> struct DpiReal {
+    using C = T;
+    using Bits = std::conditional_t<sizeof(T) == 8, uint64_t, uint32_t>;
+    static constexpr size_t N = 1;
+    static constexpr int bits = 8 * sizeof(T);
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = sizeof(S) == sizeof(C);
+    template <class S> static C pass(const S& s) { return std::bit_cast<T>(static_cast<Bits>(s)); }
+    template <class S> static void put(C* d, const S& s) { *d = pass(s); }
+    template <class S> static void get(S& d, const C* s) { d = static_cast<S>(std::bit_cast<Bits>(*s)); }
+};
+struct DpiStr {
+    using C = const char*;
+    static constexpr size_t N = 1;
+    static constexpr int bits = 64;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = false;
+    static C pass(const std::string& s) { return s.c_str(); }
+    static void put(C* d, const std::string& s) { *d = s.c_str(); }
+    static void get(std::string& d, const C* s) {
+        // An untouched output still points into the destination itself.
+        if (*s != d.c_str()) d = *s ? std::string(*s) : std::string();
+    }
+};
+struct DpiPtr {
+    using C = void*;
+    static constexpr size_t N = 1;
+    static constexpr int bits = 64;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = std::is_pointer_v<S>;
+    template <class S> static C pass(const S& s) {
+        if constexpr (std::is_pointer_v<S>) return s;
+        else return reinterpret_cast<void*>(static_cast<uintptr_t>(s));
+    }
+    template <class S> static void put(C* d, const S& s) { *d = pass(s); }
+    template <class S> static void get(S& d, const C* s) {
+        if constexpr (std::is_pointer_v<S>) d = *s;
+        else d = static_cast<S>(reinterpret_cast<uintptr_t>(*s));
+    }
+};
+template <unsigned W> struct DpiBitVec {
+    using C = svBitVecVal;
+    static constexpr size_t N = (W + 31) / 32;
+    static constexpr int bits = W;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = false;
+    template <class S> static C pass(const S& s) { return dpi_word(s, 0); }
+    template <class S> static void put(C* d, const S& s) {
+        for (unsigned i = 0; i < N; ++i) d[i] = dpi_word(s, i);
+    }
+    template <class S> static void get(S& d, const C* s) {
+        d = S{};
+        for (unsigned i = 0; i < N; ++i) dpi_or_word(d, i, s[i] & dpi_top_mask(W, i));
+    }
+};
+template <unsigned W> struct DpiLogicVec {
+    using C = svLogicVecVal;
+    static constexpr size_t N = (W + 31) / 32;
+    static constexpr int bits = W;
+    static constexpr bool logic_words = true;
+    template <class S> static constexpr bool same_layout = false;
+    template <class S> static void put(C* d, const S& s) {
+        for (unsigned i = 0; i < N; ++i) {
+            d[i].aval = static_cast<decltype(d->aval)>(dpi_word(s, i));
+            d[i].bval = 0;
+        }
+    }
+    // Two-state storage has no X or Z, so only the value bits are kept.
+    template <class S> static void get(S& d, const C* s) {
+        d = S{};
+        for (unsigned i = 0; i < N; ++i)
+            dpi_or_word(d, i, static_cast<uint32_t>(s[i].aval) & dpi_top_mask(W, i));
+    }
+};
+
+template <class T> size_t dpi_count(T& v) {
+    if constexpr (DpiContainer<T>) {
+        if (v.size() == 0) return 0;
+        return v.size() * dpi_count(*v.begin());
+    } else return 1;
+}
+template <class F, class S> void dpi_store_next(typename F::C*& d, const S& s) {
+    if constexpr (DpiContainer<const S>) { for (const auto& e : s) dpi_store_next<F>(d, e); }
+    else { F::put(d, s); d += F::N; }
+}
+template <class F, class S> void dpi_store(typename F::C* d, const S& s) {
+    if (d) dpi_store_next<F>(d, s);
+}
+template <class F, class S> void dpi_load_next(S& d, const typename F::C*& s) {
+    if constexpr (DpiContainer<S>) { for (auto& e : d) dpi_load_next<F>(e, s); }
+    else { F::get(d, s); s += F::N; }
+}
+template <class F, class S> void dpi_load(S& d, const typename F::C* s) {
+    if (s) dpi_load_next<F>(d, s);
+}
+template <class F, class S> S dpi_result(const typename F::C& c) { S s{}; F::get(s, &c); return s; }
+
+// C-side buffer of a pointer argument. Storage that already has the C layout is passed directly,
+// so C code sees one stable address for the array.
+template <class F, class R> class DpiBuf {
+    using S = std::remove_reference_t<R>;
+    using C = typename F::C;
+    S& src_;
+    C* ptr_ = nullptr;
+    std::array<C, F::N> small_{};
+    std::vector<C> large_;
+    bool direct_ = false;
+
+    template <class T> static consteval bool contiguous() {
+        if constexpr (!DpiContainer<T>) return F::template same_layout<std::remove_cv_t<T>>;
+        else if constexpr (requires(T& v) { v.data(); })
+            return !DpiContainer<typename T::value_type> && F::template same_layout<typename T::value_type>;
+        else return false;
+    }
+public:
+    explicit DpiBuf(S& s) : src_(s) {
+        if constexpr (contiguous<S>()) {
+            direct_ = true;
+            if constexpr (DpiContainer<S>) ptr_ = reinterpret_cast<C*>(const_cast<std::remove_const_t<typename S::value_type>*>(s.data()));
+            else ptr_ = reinterpret_cast<C*>(const_cast<std::remove_const_t<S>*>(&s));
+        } else {
+            const size_t n = dpi_count(s) * F::N;
+            if (n > F::N) { large_.resize(n); ptr_ = large_.data(); }
+            else ptr_ = small_.data();
+            dpi_store<F>(ptr_, s);
+        }
+    }
+    DpiBuf(const DpiBuf&) = delete;
+    DpiBuf& operator=(const DpiBuf&) = delete;
+    C* data() const { return ptr_; }
+    void commit() const {
+        if constexpr (!std::is_const_v<S>)
+            if (!direct_) dpi_load<F>(src_, ptr_);
+    }
+};
+
+// Part of a fixed array passed as a whole fixed array. An invalid row index has base -1: it
+// reads default values and ignores writes. Mirrored axes are declared in opposite directions.
+struct FixedArrayAxis { size_t count; bool mirrored; };
+template <class D, bool Out, class S> class FixedArrayArg {
+    S& src_;
+    int64_t base_;
+    std::vector<FixedArrayAxis> axes_;
+    D value_{};
+    size_t slot(size_t i) const {
+        size_t result = 0, stride = 1;
+        for (size_t d = axes_.size(); d-- > 0; i /= axes_[d].count) {
+            const size_t k = i % axes_[d].count;
+            result += (axes_[d].mirrored ? axes_[d].count - 1 - k : k) * stride;
+            stride *= axes_[d].count;
+        }
+        return static_cast<size_t>(base_) + result;
+    }
+public:
+    FixedArrayArg(S& src, int64_t base, std::vector<FixedArrayAxis> axes) : src_(src), base_(base), axes_(std::move(axes)) {
+        if (base_ >= 0) for (size_t i = 0; i < value_.size(); ++i) value_[i] = src_[slot(i)];
+    }
+    FixedArrayArg(const FixedArrayArg&) = delete;
+    FixedArrayArg& operator=(const FixedArrayArg&) = delete;
+    ~FixedArrayArg() {
+        if constexpr (Out) if (base_ >= 0) for (size_t i = 0; i < value_.size(); ++i) src_[slot(i)] = std::move(value_[i]);
+    }
+    D& ref() { return value_; }
+};
+// The temporary, and so the write back, ends with the full expression that contains the call.
+template <class D, bool Out, class S>
+FixedArrayArg<D, Out, S> fixed_array_arg(S& src, int64_t base, std::vector<FixedArrayAxis> axes) {
+    return {src, base, std::move(axes)};
+}
+
+struct DpiNoStore { template <class T> void operator()(const T&) const {} };
+
+template <class F, class S, class Store> struct DpiOpenArray final : SvOpenArray {
+    std::remove_reference_t<S>& src;
+    DpiBuf<F, S> buf;
+    Store store;
+    DpiOpenArray(std::remove_reference_t<S>& s, int64_t left, int64_t right, std::vector<SvOpenDim> d, Store st)
+        : src(s), buf(s), store(std::move(st)) {
+        data = buf.data();
+        elem_bits = F::bits;
+        elem_bytes = static_cast<int32_t>(F::N * sizeof(typename F::C));
+        is_4state = F::logic_words;
+        packed_left = static_cast<int32_t>(left);
+        packed_right = static_cast<int32_t>(right);
+        dims = std::move(d);
+        int32_t stride = 1;
+        for (size_t i = dims.size(); i-- > 0;) { dims[i].stride = stride; stride *= dims[i].size; }
+    }
+    void commit() const override { buf.commit(); store(src); }
+};
+// A temporary actual lives until the end of the full expression that contains the call.
+template <class F, class S, class Store = DpiNoStore>
+DpiOpenArray<F, S, Store> dpi_open(S&& s, int64_t left, int64_t right, std::vector<SvOpenDim> dims, Store store = {}) {
+    return {s, left, right, std::move(dims), std::move(store)};
+}
+template <class S> SvOpenDim dpi_dynamic_dim(const S& s) {
+    const auto n = static_cast<int32_t>(s.size());
+    return {0, n - 1, n, 1, false};
 }
 
 } // namespace vsim_rt

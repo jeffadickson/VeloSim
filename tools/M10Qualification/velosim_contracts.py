@@ -470,6 +470,37 @@ class Contracts(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     t.compile(**{**lint, **wrong})
 
+    def test_csharp_dpi_headers(self):
+        """Header-only and unlinked DPI drivers get the generated header and no executable."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        target = self.root / "headers"
+        step = t.step
+
+        def generate(phase, limit, argv, *rest, **options):
+            step(phase, limit, argv, *rest, **options)
+            if phase == "generate" and "--dpi-hdr" in argv:
+                Path(argv[argv.index("--dpi-hdr") + 1]).write_text("// Imports: defined in C\n")
+
+        with patch.dict(backend.os.environ, env), patch.object(t, "step", generate):
+            t.compile(verilator_make_gmake=False,
+                      verilator_flags=["-Mdir", str(target), "--dpi-hdr-only"])
+            self.assertEqual([e["phase"] for e in t.events], ["elaborate", "generate"])
+            self.assertEqual([f.name for f in target.iterdir()], [t.vm_prefix + "__Dpi.h"])
+            self.assertIsNone(t.binary)
+            t.compile(verilator_make_gmake=False)
+            self.assertEqual(t.events[-1]["phase"], "lint")
+            self.assertTrue(Path(t.obj_dir, t.vm_prefix + "__Dpi.h").is_file())
+            self.assertIsNone(t.binary)
+            t.compile()
+            self.assertEqual(t.events[-1]["phase"], "native")
+            self.assertNotIn("--dpi-hdr", t.events[-2]["argv"])
+            self.assertNotIn("VERILATOR", t.events[-3]["argv"])
+            t.compile(v_flags2=["t/t_assoc.cpp"])
+            front = next(e for e in t.events[-4:] if e["phase"] == "elaborate")
+            self.assertIn("VERILATOR", front["argv"])
+
     def test_csharp_binary_schedule(self):
         """The executable owns time in either upstream binary flag channel."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
