@@ -1,0 +1,134 @@
+{
+  "requirement": "VSIM-M10-QUAL-148",
+  "date_utc": "2026-12-15",
+  "source_sha256": "637c142ba26fa4a134e4fef2557a36b2b988894c7a726dcc23aa7a2f68c2949b",
+  "velosim": "4f8589fbbe491a4124c60ddbdcea045732ef774a",
+  "frontend": "f2cca9f06ef517d43576d22826d492b3f219e334",
+  "compiler_sha256": "4e7118d1f89178c3f020b20a3b0f998c7ba503b5b066fa503ae51c9f8719ea3f",
+  "mode": "two-state single thread --verilator-compat Ubuntu-24.04 Clang 19 Release",
+  "reference": "Verilator 5.050 848d926ebd4addacacd294dc84e35d9d4ae8078c Z3 4.8.12",
+  "qualified": false,
+  "results": [
+    {
+      "engine": "sim",
+      "define": "ACTIVE_CHILD",
+      "phase": "build",
+      "exit": 1,
+      "first_line": "codegen error: VSIM_UNSUPPORTED object-paths.sv:31:11 object randomization needs nonstatic rand integral fields up to 64 bits: child"
+    },
+    {
+      "engine": "ref",
+      "define": "ACTIVE_CHILD",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "sim",
+      "define": "CHILD_QUALIFIED",
+      "phase": "build",
+      "exit": 1,
+      "first_line": "elaboration error: VFE_UNSUPPORTED_INLINE_CONSTRAINT object-paths.sv:34 randomize with requires an object and supported hard comparisons or decimal inside sets"
+    },
+    {
+      "engine": "ref",
+      "define": "CHILD_QUALIFIED",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "sim",
+      "define": "CHILD_RELATIVE",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "ref",
+      "define": "CHILD_RELATIVE",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "sim",
+      "define": "CALLER_INPUT",
+      "phase": "build",
+      "exit": 1,
+      "first_line": "elaboration error: VFE_UNSUPPORTED_INLINE_CONSTRAINT object-paths.sv:40 randomize with requires an object and supported hard comparisons or decimal inside sets"
+    },
+    {
+      "engine": "ref",
+      "define": "CALLER_INPUT",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "sim",
+      "define": "RECEIVER_INPUT",
+      "phase": "build",
+      "exit": 1,
+      "first_line": "elaboration error: VFE_UNSUPPORTED_INLINE_CONSTRAINT object-paths.sv:43 randomize with requires an object and supported hard comparisons or decimal inside sets"
+    },
+    {
+      "engine": "ref",
+      "define": "RECEIVER_INPUT",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "sim",
+      "define": "GUARDED_FIELD",
+      "phase": "build",
+      "exit": 1,
+      "first_line": "elaboration error: VFE_UNSUPPORTED_INLINE_CONSTRAINT object-paths.sv:46 randomize with requires an object and supported hard comparisons or decimal inside sets"
+    },
+    {
+      "engine": "ref",
+      "define": "GUARDED_FIELD",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "sim",
+      "define": "FIELD_LITERAL",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    },
+    {
+      "engine": "ref",
+      "define": "FIELD_LITERAL",
+      "phase": "run",
+      "exit": 0,
+      "first_line": "object path checked"
+    }
+  ],
+  "generated_header_coverage": {
+    "CHILD_RELATIVE": {
+      "line_percent": 54.44,
+      "guard_hits": [
+        8,
+        8
+      ],
+      "branch_percent": 31.58
+    },
+    "FIELD_LITERAL": {
+      "line_percent": 54.86,
+      "guard_hits": [
+        8,
+        8
+      ],
+      "branch_percent": 35.71
+    }
+  },
+  "negative_exit_1": [
+    "CHILD_RELATIVE reject nonnegative value line 38",
+    "FIELD_LITERAL require 12 line 50",
+    "missing define fatal"
+  ]
+}

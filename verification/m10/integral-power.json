@@ -1,0 +1,56 @@
+{
+  "prior": "AN",
+  "cases": 7,
+  "compiler": "661c6beddd342c7c1cafd975f77ed1319cffaf5f56775e3558b908dc6ebc659e",
+  "adapter": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+  "counts": {
+    "expectation-or-driver-failure": 1,
+    "driver-ok-other": 4,
+    "simulate-failure": 1,
+    "unsupported-failure": 1
+  },
+  "byId": {
+    "t_math_pow": [
+      "96933b7c9341465b625772870a4e7e3e23245e05dbaa16efaeb49ae2384fe8ff",
+      "simulate-failure",
+      "expectation-or-driver-failure",
+      1
+    ],
+    "t_math_pow2": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_math_pow3": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_math_pow4": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_math_pow5": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_math_pow6": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_math_pow7": [
+      "584f780592f93e56664d064cad735c0ef335ae377546d544da19c9ce4bba7293",
+      "unsupported-failure",
+      "unsupported-failure",
+      0
+    ]
+  }
+}

@@ -1,0 +1,102 @@
+// Direct C++26 RTL compiler back end: elaborated UHDM (in memory) -> fast 2-state C++ model header.
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "vfe/uhdm/uhdm_graph.hpp"
+
+namespace velosim::compiler {
+
+struct EmitOptions {
+    /// C++ class name of the generated model. Defaults to "V" + top module name.
+    std::string class_name;
+    /// Worker threads for automatic independent-partition evaluation (1 = single-threaded).
+    uint32_t threads = 1;
+    /// Verilator-style model API (VerilatedContext constructor, contextp(), eventsPending(), nextTimeSlot()).
+    bool verilator_compat = false;
+    /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).
+    bool emit_vpi = false;
+    /// Support VerilatedVcdC tracing (implies registration with the runtime).
+    bool emit_trace = false;
+    /// IEEE 1800 four-state (0/1/X/Z) simulation (slower than the default two-state model).
+    bool four_state = false;
+    /// Enable C++20 coroutine lowering for timed forks, wait/disable fork, and named block disable.
+    bool enable_coroutines = false;
+    /// Require an executable schedule. The CLI always enables this check.
+    /// Legacy structural emission can still inspect models with delay nodes.
+    bool require_executable_timing = false;
+    /// Decimal seconds per source unit and host tick for one uniform design.
+    int time_unit_exponent = -9;
+    int time_precision_exponent = -12;
+    bool uniform_timescale = true;
+    bool timescale_override = false;
+    bool allow_delays = true;
+    /// Keep per-instance process boundaries in native two-state code.
+    bool inline_processes = true;
+    /// Explicit compile-time assertion selection. Enabled by default.
+    bool assertions = true;
+    /// Enable runtime unique/unique0/priority case checks (--no-assert-case disables).
+    bool assert_case = true;
+    /// Halt simulation on $stop / assertion violations (--no-stop-fail continues).
+    bool stop_fail = true;
+    /// 2-state X-assignment/initial mode (0 = 0/fast, 1 = 1, 2 = unique).
+    int x_assign_mode = 0;
+    int x_initial_mode = 0;
+    /// Fire initial edge triggers on startup (--x-initial-edge).
+    bool x_initial_edge = false;
+    /// Product string reported by vpi_get_vlog_info().
+    std::string vpi_product = "VeloSim";
+    /// Optional portable basename prefix for separately inspectable SV class definitions.
+    /// The caller must write each source beside the header or on the include path.
+    std::string class_source_prefix;
+    /// Optional include basename for executable, untimed initial blocks.
+    /// The caller must put the returned fragment on the include path.
+    std::string initial_source_filename;
+    /// Optional basename for generated DPI-C header (e.g. "Vt__Dpi.h").
+    std::string dpi_header_filename;
+    /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
+    bool autoflush = false;
+    /// Name of the model above the top module in %m and violation messages.
+    /// Hosts that name the model "top" print "top.t"; a model that owns its
+    /// main (--binary) is unnamed, as in Verilator, and prints "t".
+    std::string scope_root = "top";
+};
+
+struct EmitStats {
+    size_t modules = 0;
+    size_t ports = 0;
+    size_t signals = 0;
+    size_t arrays = 0;
+    size_t functions = 0;
+    size_t cont_assigns = 0;
+    size_t comb_procs = 0;
+    size_t seq_procs = 0;
+    size_t bindings = 0;
+    size_t static_items = 0;
+    bool comb_cyclic = false;
+    size_t wide_signals = 0;
+    size_t partitions = 1;
+    size_t worker_threads = 1;
+};
+
+struct EmitResult {
+    std::string header_source;
+    std::string class_name;
+    EmitStats stats;
+    std::vector<std::string> errors;
+    /// Compiled include fragments referenced from inside the model definition.
+    struct ClassSource { std::string filename, source; };
+    std::vector<ClassSource> class_sources;
+    /// Empty for delayed models and models without initial processes.
+    std::string initial_source;
+    /// Generated IEEE 1800 DPI-C header declarations when DPI is present or requested.
+    std::string dpi_header_source;
+    bool ok() const noexcept { return errors.empty(); }
+};
+
+/// Emits a standalone, Verilator-API-compatible (public port members, eval(), final()) 2-state C++ model.
+EmitResult emit_cpp26_model(const vfe::uhdm::UhdmDatabase& db, const EmitOptions& opts = {});
+
+} // namespace velosim::compiler

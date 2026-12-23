@@ -1,0 +1,5458 @@
+// velosim_verilated.hpp - Verilator-compatible runtime for velosim_cc models.
+// Provides VerilatedContext / Verilated / VerilatedVpi / VerilatedVcdC, an IEEE 1364/1800 VPI subset that reads and
+// writes live model memory (arbitrary widths), and a zero-overhead "fast" C ABI (velosim_fast_*).
+// Self-contained C++20; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
+#pragma once
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cctype>
+#include <cstring>
+#include <cerrno>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <format>
+#include <initializer_list>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <numeric>
+#include <random>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
+
+#if defined(__cplusplus) && __cplusplus >= 202002L
+#include <coroutine>
+#endif
+
+#if defined(_WIN32)
+#define VS_VPI_EXPORT __declspec(dllexport)
+#define VS_DPI_EXPORT __declspec(dllexport)
+#else
+#define VS_VPI_EXPORT __attribute__((visibility("default")))
+// Only user C code may call an export, so the model's own unit has to emit it unasked.
+#define VS_DPI_EXPORT __attribute__((visibility("default"), used))
+#endif
+
+#include "velosim_vpi_decls.h"
+#include "svdpi.h"
+
+// Embedded HeapForge static_indexed_heap (bounded, stable D-ary indexed min-heap from J:/dev/HeapForge).
+namespace heapforge {
+enum class [[nodiscard]] status { ok, empty, full, invalid_handle, counter_exhausted, invalid_owner };
+class ownership_domain {
+  std::uint64_t next_;
+public:
+  ownership_domain() noexcept : next_(1) {}
+  ownership_domain(const ownership_domain&) = delete;
+  ownership_domain& operator=(const ownership_domain&) = delete;
+  [[nodiscard]] std::uint64_t acquire() noexcept {
+    if (next_ == 0) return 0;
+    const auto r = next_;
+    next_ = next_ == UINT64_MAX ? 0 : next_ + 1;
+    return r;
+  }
+};
+template<class P> struct less {
+  constexpr bool operator()(const P& a, const P& b) const noexcept(noexcept(a < b)) { return a < b; }
+};
+template<class T, class P, std::size_t N, std::size_t D = 4, bool Stable = true,
+         class Compare = less<P>, class Counter = std::uint64_t>
+class static_indexed_heap {
+public:
+  class handle_type {
+    friend class static_indexed_heap;
+    std::uint64_t owner_, generation_;
+    std::size_t slot_;
+    ownership_domain* domain_;
+    handle_type(std::uint64_t o, std::uint64_t g, std::size_t s, ownership_domain* d) noexcept
+      : owner_(o), generation_(g), slot_(s), domain_(d) {}
+  public:
+    handle_type() noexcept : owner_(0), generation_(0), slot_(N), domain_(nullptr) {}
+  };
+private:
+  struct slot { T value; P priority; Counter generation, sequence; std::size_t position; };
+  std::array<slot, N> slots_;
+  std::array<std::size_t, N> order_, free_;
+  std::size_t size_, free_count_;
+  std::uint64_t owner_;
+  ownership_domain* domain_;
+  Counter sequence_;
+  static constexpr auto counter_max = static_cast<Counter>(-1);
+  Compare compare_;
+  bool before(std::size_t a, std::size_t b) const noexcept {
+    if (compare_(slots_[a].priority, slots_[b].priority)) return true;
+    if constexpr (Stable) return !compare_(slots_[b].priority, slots_[a].priority) && slots_[a].sequence < slots_[b].sequence;
+    return false;
+  }
+  void exchange(std::size_t a, std::size_t b) noexcept {
+    const auto t = order_[a]; order_[a] = order_[b]; order_[b] = t;
+    slots_[order_[a]].position = a; slots_[order_[b]].position = b;
+  }
+  void up(std::size_t i) noexcept {
+    while (i > 0) { const auto p = (i - 1) / D; if (!before(order_[i], order_[p])) break; exchange(i, p); i = p; }
+  }
+  void down(std::size_t i) noexcept {
+    while (i < size_) {
+      const auto first = i * D + 1; if (first >= size_) break;
+      auto best = first;
+      const auto count = (size_ - first < D) ? size_ - first : D;
+      for (std::size_t k = 1; k < count; ++k) if (before(order_[first + k], order_[best])) best = first + k;
+      if (!before(order_[best], order_[i])) break;
+      exchange(i, best); i = best;
+    }
+  }
+  void repair(std::size_t i) noexcept { if (i > 0 && before(order_[i], order_[(i - 1) / D])) up(i); else down(i); }
+public:
+  explicit static_indexed_heap(ownership_domain& od) noexcept
+    : slots_(), order_(), free_(), size_(0), free_count_(N), owner_(od.acquire()), domain_(&od), sequence_(0), compare_() {
+    for (std::size_t i = 0; i < N; ++i) { free_[i] = N - 1 - i; slots_[i].generation = 1; slots_[i].position = N; }
+  }
+  [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+  [[nodiscard]] bool full() const noexcept { return size_ == N; }
+  [[nodiscard]] bool contains(handle_type h) const noexcept {
+    return owner_ != 0 && h.domain_ == domain_ && h.owner_ == owner_ && h.slot_ < N &&
+           slots_[h.slot_].position < N && slots_[h.slot_].generation == h.generation_;
+  }
+  status try_push(T value, P priority, handle_type& out) noexcept {
+    if (owner_ == 0) return status::invalid_owner;
+    if (full()) return status::full;
+    if constexpr (Stable) { if (sequence_ == counter_max) return status::counter_exhausted; }
+    auto s = free_[--free_count_];
+    slots_[s].value = value; slots_[s].priority = priority; slots_[s].sequence = sequence_;
+    if constexpr (Stable) ++sequence_;
+    slots_[s].position = size_; order_[size_++] = s; up(size_ - 1);
+    out = handle_type(owner_, slots_[s].generation, s, domain_);
+    return status::ok;
+  }
+  status try_peek(T& value, P& priority) const noexcept {
+    if (empty()) return status::empty;
+    value = slots_[order_[0]].value; priority = slots_[order_[0]].priority;
+    return status::ok;
+  }
+  status try_erase(handle_type h) noexcept {
+    if (!contains(h)) return status::invalid_handle;
+    slot& s = slots_[h.slot_];
+    if (s.generation == counter_max) return status::counter_exhausted;
+    const auto i = s.position; --size_;
+    if (i < size_) { order_[i] = order_[size_]; slots_[order_[i]].position = i; repair(i); }
+    s.position = N; ++s.generation; free_[free_count_++] = h.slot_;
+    return status::ok;
+  }
+  status try_pop(T& value, P& priority) noexcept {
+    if (empty()) return status::empty;
+    const auto s = order_[0];
+    if (slots_[s].generation == counter_max) return status::counter_exhausted;
+    const T v = slots_[s].value; const P p = slots_[s].priority;
+    const status r = try_erase(handle_type(owner_, slots_[s].generation, s, domain_));
+    if (r == status::ok) { value = v; priority = p; }
+    return r;
+  }
+  status try_clear() noexcept {
+    while (size_ > 0) { auto s = order_[--size_]; ++slots_[s].generation; slots_[s].position = N; free_[free_count_++] = s; }
+    return status::ok;
+  }
+};
+} // namespace heapforge
+
+
+#ifndef VSIM_VERILATOR_SCALAR_TYPEDEFS
+#define VSIM_VERILATOR_SCALAR_TYPEDEFS
+using CData = uint8_t;
+using SData = uint16_t;
+using IData = uint32_t;
+using QData = uint64_t;
+using WData = uint32_t;
+using EData = uint32_t;
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------
+// Verilated context
+// ---------------------------------------------------------------------------------------------------------------
+class VerilatedContext {
+public:
+    VerilatedContext() = default;
+    VerilatedContext(const VerilatedContext&) = delete;
+    VerilatedContext& operator=(const VerilatedContext&) = delete;
+    void commandArgs(int argc, const char* const* argv) {
+        args_.clear();
+        for (int i = 0; i < argc; ++i) args_.emplace_back(argv[i] ? argv[i] : "");
+        argv_.clear();
+        for (auto& s : args_) {
+            argv_.push_back(s.data());
+            // Only consume complete decimal values. Partial parses would
+            // make a mistyped replay silently use a different seed.
+            auto parse=[&](std::string_view prefix,int hi,auto set) {
+                if (s.compare(0,prefix.size(),prefix)!=0) return;
+                auto* end=s.data()+s.size();
+                unsigned value=0;
+                auto result=std::from_chars(s.data()+prefix.size(),end,value);
+                if (result.ec!=std::errc{} || result.ptr!=end || value>static_cast<unsigned>(hi)) {
+                    std::fprintf(stderr,"VSIM_RESET_ARGUMENT: invalid %s\n",s.c_str());
+                    recordError();
+                } else set(static_cast<int>(value));
+            };
+            parse("+verilator+rand+reset+",2,[&](int value){randReset(value);});
+            parse("+verilator+seed+",std::numeric_limits<int>::max(),[&](int value){randSeed(value);});
+        }
+        argv_.push_back(nullptr);
+    }
+    void commandArgs(int argc, char** argv) { commandArgs(argc, const_cast<const char* const*>(argv)); }
+    // $test$plusargs: true if some "+<prefix>..." argument is present.
+    bool testPlusarg(const char* prefix) const {
+        const std::string want = std::string("+") + prefix;
+        for (const auto& a : args_) if (a.compare(0, want.size(), want) == 0) return true;
+        return false;
+    }
+    bool testPlusarg(const std::string& prefix) const { return testPlusarg(prefix.c_str()); }
+    // $value$plusargs (IEEE 1800-2023 21.6): matches the first "+<prefix><value>" argument
+    // against user_string containing a single conversion specifier after literal/%% prefix.
+    bool valuePlusarg(const std::string& user_string, std::string& val_out, std::string& spec_out) const {
+        std::string prefix;
+        size_t i = 0;
+        bool found = false;
+        while (i < user_string.size()) {
+            if (user_string[i] == '%') {
+                if (i + 1 < user_string.size() && user_string[i + 1] == '%') {
+                    prefix.push_back('%');
+                    i += 2;
+                    continue;
+                }
+                ++i;
+                while (i < user_string.size() && std::isdigit(static_cast<unsigned char>(user_string[i]))) ++i;
+                if (i >= user_string.size()) return false;
+                const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(user_string[i])));
+                spec_out.assign(1, '%');
+                spec_out.push_back(sp);
+                found = true;
+                break;
+            }
+            prefix.push_back(user_string[i++]);
+        }
+        if (!found) return false;
+        const std::string want = "+" + prefix;
+        for (const auto& a : args_) {
+            if (a.compare(0, want.size(), want) == 0) {
+                val_out = a.substr(want.size());
+                return true;
+            }
+        }
+        return false;
+    }
+    uint64_t time() const { return time_; }
+    void time(uint64_t t) { time_ = t; }
+    void timeInc(uint64_t d) { time_ += d; }
+    bool gotFinish() const { return finish_; }
+    void gotFinish(bool v) { finish_ = v; }
+    // A recoverable $error records failure without requesting termination.
+    bool gotError() const { return error_; }
+    void gotError(bool v) { error_ = v; }
+    int errorCount() const { return errors_; }
+    void errorCount(int count) { errors_ = count; }
+    void errorCountInc() { if (errors_ < std::numeric_limits<int>::max()) ++errors_; }
+    void recordError() { gotError(true); errorCountInc(); }
+    // Record the HDL request separately from host-owned trace handles.
+    void requestDumpFile(const std::string& path) {
+        if (dump_requested_) {
+            std::fputs("VSIM_DUMPFILE_AFTER_DUMPVARS\n", stderr);
+            recordError();
+        } else dump_path_ = path;
+    }
+    void requestDumpVars() { dump_requested_ = true; }
+    const char* dumpPath() const { return dump_requested_ ? dump_path_.c_str() : nullptr; }
+    void traceEverOn(bool v) { trace_on_ = v; }
+    bool traceEverOn() const { return trace_on_; }
+    int timeprecision() const { return prec_; }
+    void timeprecision(int p) { prec_ = p; }
+    int timeunit() const { return unit_; }
+    void timeunit(int p) { unit_ = p; }
+    // The reset stream is context-local, independent of procedural RNGs.
+    void randReset(int mode) {
+        if (mode<0 || mode>2) { recordError(); return; }
+        reset_mode_=mode;
+    }
+    int randReset() const { return reset_mode_; }
+    void randSeed(int seed) {
+        if (seed<0) { recordError(); return; }
+        if (!seed) {
+            std::random_device entropy;
+            seed=std::uniform_int_distribution<int>(1,std::numeric_limits<int>::max())(entropy);
+        }
+        reset_seed_=seed;
+        reset_rng_.reset();
+    }
+    int randSeed() const { return reset_seed_; }
+    // Produce low bits in the target storage width, including width 64.
+    uint64_t resetBits(unsigned width) {
+        if (width==0 || width>64) { recordError(); return 0; }
+        if (!reset_mode_) return 0;
+        uint64_t mask=~uint64_t{0}>>(64-width);
+        if (reset_mode_==1) return mask;
+        if (!reset_rng_) reset_rng_=std::make_unique<std::mt19937_64>(reset_seed_);
+        return (*reset_rng_)() & mask;
+    }
+    void debug(int) {}
+    void calcUnusedSigs(bool) {}
+    // The standalone API retains recoverable task errors. A driver
+    // implementing Verilator's default assertion policy opts into a
+    // fatal cast error. The model owns termination and error accounting.
+    void fatalOnCastFailure(bool enabled) { halt_cast_ = enabled; }
+    bool reportCastFailure(std::string_view file, unsigned line, const char* scope) const {
+        if (!halt_cast_) {
+            std::fprintf(stderr, "VSIM_CAST_FAILED %.*s:%u incompatible cast source\n",
+                         static_cast<int>(file.size()), file.data(), line);
+            return false;
+        }
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '$cast' failed.\n",
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line, scope);
+        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                    static_cast<int>(file.size()), file.data(), line);
+        std::fflush(stdout);
+        return true;
+    }
+    void qualifierViolation(const char* kind, const char* stmt, std::string_view file, unsigned line, const char* scope, bool stop = true) const {
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '%s %s' statement violated\n",
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                    scope ? scope : "", kind ? kind : "unique", stmt ? stmt : "if");
+        if (stop) {
+            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                        static_cast<int>(file.size()), file.data(), line);
+        }
+        std::fflush(stdout);
+    }
+    void qualifierCaseMultiViolation(const char* kind, std::string_view file, unsigned line, const char* scope, uint32_t width, uint64_t val, bool stop = true) const {
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        const char* k = kind ? kind : "unique";
+        const bool is_synth = (std::strncmp(k, "synthesis", 9) == 0);
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found for '%u'h%llx'\n",
+                    static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                    scope ? scope : "", k, is_synth ? "" : " case", width, static_cast<unsigned long long>(val));
+        if (stop) {
+            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                        static_cast<int>(file.size()), file.data(), line);
+        }
+        std::fflush(stdout);
+    }
+    void qualifierCaseNoneViolation(const char* kind, std::string_view file, unsigned line, const char* scope, uint32_t width, uint64_t val, bool stop = true) const {
+        const auto leaf = file.substr(file.find_last_of("/\\") + 1);
+        const char* k = kind ? kind : "unique";
+        if (std::strncmp(k, "synthesis", 9) == 0) {
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found for '%u'h%llx'\n",
+                        static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                        scope ? scope : "", k, width, static_cast<unsigned long long>(val));
+        } else if (std::strcmp(k, "priority") == 0) {
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found\n",
+                        static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                        scope ? scope : "");
+        } else {
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but none matched\n",
+                        static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
+                        scope ? scope : "", k);
+        }
+        if (stop) {
+            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+                        static_cast<int>(file.size()), file.data(), line);
+        }
+        std::fflush(stdout);
+    }
+    void fatalOnError(bool) {}
+    void errorLimit(int) {}
+    void assertOn(bool enabled) { assertions_ = enabled; }
+    bool assertOn() const { return assertions_; }
+    void assertKill() { assertions_ = false; ++assert_kill_seq_; }
+    uint64_t assertKillSeq() const { return assert_kill_seq_; }
+    void assertControl(int64_t type) {
+        // IEEE 1800-2023 Table 20-5: 1..11 are valid control types; 3 off, 4 on, 5 kill, 8 failon, 9 failoff
+        if (type == 3 || type == 9) assertions_ = false;
+        else if (type == 4 || type == 8) assertions_ = true;
+        else if (type == 5) assertKill();
+        else if (type < 1 || type > 11)
+            std::printf("%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+                        static_cast<long long>(type));
+    }
+    int argc() const { return static_cast<int>(args_.size()); }
+    char** argv() { return argv_.empty() ? nullptr : argv_.data(); }
+private:
+    uint64_t time_ = 0;
+    bool finish_ = false, trace_on_ = false;
+    bool dump_requested_ = false;
+    std::string dump_path_ = "dump.vcd";
+    bool error_ = false;
+    bool halt_cast_ = false;
+    bool assertions_ = true;
+    uint64_t assert_kill_seq_ = 0;
+    int errors_ = 0;
+    int unit_ = -9, prec_ = -12;
+    int reset_mode_=0, reset_seed_=1;
+    std::unique_ptr<std::mt19937_64> reset_rng_;
+    std::vector<std::string> args_;
+    std::vector<char*> argv_;
+};
+
+struct Verilated {
+    static VerilatedContext* defaultContextp() { static VerilatedContext ctx; return &ctx; }
+    static void commandArgs(int argc, const char* const* argv) { defaultContextp()->commandArgs(argc, argv); }
+    static void commandArgs(int argc, char** argv) { defaultContextp()->commandArgs(argc, argv); }
+    static bool gotFinish() { return defaultContextp()->gotFinish(); }
+    static void gotFinish(bool v) { defaultContextp()->gotFinish(v); }
+    static bool gotError() { return defaultContextp()->gotError(); }
+    static void gotError(bool v) { defaultContextp()->gotError(v); }
+    static bool assertOn() { return defaultContextp()->assertOn(); }
+    static void assertOn(bool flag) { defaultContextp()->assertOn(flag); }
+    static void assertKill() { defaultContextp()->assertKill(); }
+    static uint64_t assertKillSeq() { return defaultContextp()->assertKillSeq(); }
+    static void assertControl(int64_t type) { defaultContextp()->assertControl(type); }
+    static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
+    static void randReset(int mode) { defaultContextp()->randReset(mode); }
+    static int randReset() { return defaultContextp()->randReset(); }
+    static void randSeed(int seed) { defaultContextp()->randSeed(seed); }
+    static int randSeed() { return defaultContextp()->randSeed(); }
+    static void debug(int) {}
+    static void mkdir(const char*) {}
+    static void runFlushCallbacks() {}
+    static void runExitCallbacks() {}
+    static void scopesDump(); // Lists the DPI scopes on stdout.
+    static void internalsDump() { scopesDump(); }
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Signal registry (live model memory)
+// ---------------------------------------------------------------------------------------------------------------
+namespace vsim_rt {
+
+struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; int32_t timeunit = -12, timeprec = -12; };
+struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; bool traceable = true; int kind = 0; std::string* str_ptr = nullptr; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
+struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
+
+struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
+// Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
+inline bool g_dirty = true;
+
+inline uint32_t nwords(uint32_t w) { return (w + 63u) >> 6; }
+inline uint64_t mask64(uint32_t w) { return w >= 64u ? ~0ULL : ((1ULL << w) - 1ULL); }
+inline uint32_t stride_of(uint32_t w) { return w <= 8 ? 1u : w <= 16 ? 2u : w <= 32 ? 4u : w <= 64 ? 8u : nwords(w) * 8u; }
+
+inline void v_read(const View& v, uint64_t* out) {
+    if (v.b_ptr) { const uint32_t n = nwords(v.width); const uint64_t* pa = static_cast<const uint64_t*>(v.ptr); const uint64_t* pb = static_cast<const uint64_t*>(v.b_ptr); for (uint32_t i = 0; i < n; ++i) out[i] = pa[i] & ~pb[i]; return; }
+    if (v.width <= 8) out[0] = *static_cast<const uint8_t*>(v.ptr);
+    else if (v.width <= 16) { uint16_t x; std::memcpy(&x, v.ptr, 2); out[0] = x; }
+    else if (v.width <= 32) { uint32_t x; std::memcpy(&x, v.ptr, 4); out[0] = x; }
+    else if (v.width <= 64) { uint64_t x; std::memcpy(&x, v.ptr, 8); out[0] = x; }
+    else std::memcpy(out, v.ptr, nwords(v.width) * 8u);
+}
+inline uint64_t v_read64(const View& v) {
+    if (v.b_ptr) return *static_cast<const uint64_t*>(v.ptr) & ~*static_cast<const uint64_t*>(v.b_ptr);
+    if (v.width <= 8) return *static_cast<const uint8_t*>(v.ptr);
+    uint64_t t[1]; if (v.width <= 64) { v_read(v, t); return t[0]; }
+    uint64_t x; std::memcpy(&x, v.ptr, 8); return x;
+}
+inline void v_write(const View& v, const uint64_t* in) {
+    if (v.dirty_w) g_dirty = true;
+    if (v.b_ptr) {
+        const uint32_t n = nwords(v.width); uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
+        const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
+        for (uint32_t i = 0; i < n; ++i) { pa[i] = in[i]; pb[i] = 0; }
+        pa[n - 1] &= tm;
+        return;
+    }
+    if (v.width <= 64) {
+        const uint64_t x = in[0] & mask64(v.width);
+        if (v.width <= 8) *static_cast<uint8_t*>(v.ptr) = static_cast<uint8_t>(x);
+        else if (v.width <= 16) { uint16_t y = static_cast<uint16_t>(x); std::memcpy(v.ptr, &y, 2); }
+        else if (v.width <= 32) { uint32_t y = static_cast<uint32_t>(x); std::memcpy(v.ptr, &y, 4); }
+        else std::memcpy(v.ptr, &x, 8);
+    } else {
+        const uint32_t n = nwords(v.width);
+        uint64_t* d = static_cast<uint64_t*>(v.ptr);
+        for (uint32_t i = 0; i + 1 < n; ++i) d[i] = in[i];
+        d[n - 1] = in[n - 1] & ((v.width % 64u) ? mask64(v.width % 64u) : ~0ULL);
+    }
+}
+
+// Four-state access: a = value/X plane, b = unknown/Z plane (0=(0,0) 1=(1,0) Z=(0,1) X=(1,1)). Two-state signals read b = 0.
+inline void v_read_ab(const View& v, uint64_t* a, uint64_t* b) {
+    const uint32_t n = nwords(v.width);
+    if (!v.b_ptr) { v_read(v, a); for (uint32_t i = 0; i < n; ++i) b[i] = 0; return; }
+    std::memcpy(a, v.ptr, n * 8u); std::memcpy(b, v.b_ptr, n * 8u);
+}
+// Small fixed-size plane buffers keep common (<= 512-bit) accesses off the heap.
+struct Planes {
+    uint64_t sa[8] = {}, sb[8] = {};
+    std::vector<uint64_t> ha, hb;
+    uint64_t* a; uint64_t* b;
+    explicit Planes(uint32_t n) { if (n <= 8) { a = sa; b = sb; } else { ha.assign(n, 0); hb.assign(n, 0); a = ha.data(); b = hb.data(); } }
+};
+inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
+    if (v.dirty_w) g_dirty = true;
+    const uint32_t n = nwords(v.width);
+    if (!v.b_ptr) { Planes t(n); for (uint32_t i = 0; i < n; ++i) t.a[i] = a[i] & ~b[i]; v_write(v, t.a); return; }
+    const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
+    uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
+    for (uint32_t i = 0; i < n; ++i) { pa[i] = a[i]; pb[i] = b[i]; }
+    pa[n - 1] &= tm; pb[n - 1] &= tm;
+}
+inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; v.dirty_w = s.dirty_w; return v; }
+
+// ---------------------------------------------------------------------------------------------------------------
+// $display / $write formatting (IEEE 1800 subset: %d %u %x %h %b %o %c %s %t %m %%, widths, bare arguments)
+// ---------------------------------------------------------------------------------------------------------------
+inline std::string& sv_modname_ref() { static std::string n = "top"; return n; }
+inline const std::string& sv_modname() { return sv_modname_ref(); }
+struct FmtArg {
+    enum Kind { S, R, U, W, LogicBits } k = U;
+    const char* s = nullptr; std::string r; uint64_t u = 0; const uint64_t* p = nullptr; uint32_t w = 0; bool sg = false;
+    // A typed string gets quotes under %p. Already rendered containers,
+    // diagnostic text and format strings must remain verbatim.
+    bool quote_pattern = false;
+    // Numeric handles can carry a separate snapshot for assignment-pattern
+    // formatting. The payload is never substituted for a numeric conversion.
+    bool has_object_pattern() const { return k==U && !r.empty(); }
+    static FmtArg string_value(std::string x) {
+        auto a = raw_str(std::move(x));
+        a.quote_pattern = true;
+        return a;
+    }
+    // Generated format and scope strings have static storage duration.
+    const char* scope = nullptr;
+    const char* lib_scope = nullptr;
+    FmtArg with_lib(const char* l) && { lib_scope = l; return std::move(*this); }
+    const char* enum_name = nullptr; // Static literal, empty for an unnamed enum value.
+    bool real_value = false; // %p needs the source type as well as its bit pattern.
+    // Verilator's live packed formatter retains a final blank for a
+    // zero-valued %0s. Its constant formatter emits the empty string.
+    bool runtime_packed = false;
+    FmtArg live_number() && {
+        runtime_packed = true;
+        return std::move(*this);
+    }
+    static FmtArg real_bits(uint64_t bits) {
+        auto arg = u64(bits, 64, true);
+        arg.real_value = true;
+        return arg;
+    }
+    static FmtArg str(const char* x, const char* path = nullptr) {
+        FmtArg a; a.k = S; a.s = x; a.scope = path; return a;
+    }
+    // Literal data already passed through the SV lexer. Keep its byte
+    // extent, including embedded zeros. Format templates use str() instead.
+    template<size_t N> static FmtArg literal(const char (&bytes)[N]) {
+        auto arg = str(bytes);
+        arg.w = static_cast<uint32_t>((N == 1 ? 1 : N - 1) * 8);
+        return arg;
+    }
+    static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
+    static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
+    static FmtArg wide(const uint64_t* p, uint32_t w, bool sg) { FmtArg a; a.k = W; a.p = p; a.w = w; a.sg = sg; return a; }
+    // Wide payloads store the least significant word first. The scalar
+    // slot is unused for them, including for %c and time conversions.
+    uint64_t low_word() const { return k == W ? p[0] : u; }
+    // Owning wide value (copies the words) for expressions that cannot hold a temporary.
+    std::vector<uint64_t> own;
+    static FmtArg wide_own(const uint64_t* p, uint32_t w, bool sg) {
+        FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
+    }
+    FmtArg() = default;
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(o.own) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
+};
+// Keep the logic type dependent so two-state users need no Lv header.
+// Copy unknown planes only when needed. Known data keeps the ordinary path.
+template <template<unsigned> class Logic, unsigned Width>
+FmtArg fmt_logic(const Logic<Width>& value, bool is_signed) {
+    if (value.has_unknown()) {
+        auto a = FmtArg::wide_own(value.a, Width, is_signed);
+        a.k = FmtArg::LogicBits;
+        a.own.insert(a.own.end(), value.b, value.b + (Width + 63) / 64);
+        a.p = a.own.data();
+        return a;
+    }
+    if constexpr (Width <= 64) return FmtArg::u64(value.a[0], Width, is_signed);
+    return FmtArg::wide_own(value.a, Width, is_signed);
+}
+inline std::string fmt_unescape(const char* s) {
+    std::string o;
+    for (; *s; ++s) {
+        if (*s == '\\' && s[1]) {
+            ++s;
+            switch (*s) { case 'n': o += '\n'; break; case 't': o += '\t'; break; case '\\': o += '\\'; break; case '"': o += '"'; break; case 'r': o += '\r'; break; default: o += '\\'; o += *s; }
+        } else o += *s;
+    }
+    return o;
+}
+// %s renders packed bytes most significant first. Only an explicit
+// minimal width skips leading zero bytes. Internal zeros occupy spaces.
+// Keep this separate from the packed-to-string cast, which discards zeros.
+inline void append_string_field(std::string& out, const FmtArg& a, bool minimal, int width, bool left) {
+    const size_t start = out.size();
+    if (a.k == FmtArg::R) {
+        out += a.r;
+    } else if (a.k == FmtArg::S && !a.w) {
+        // Older generated models used str() for both template and data.
+        out += fmt_unescape(a.s);
+    } else {
+        const bool literal = a.k == FmtArg::S;
+        const size_t bytes = (a.w + 7) / 8;
+        for (size_t i = bytes; i-- > 0;) {
+            const char ch = literal ? a.s[bytes - 1 - i] :
+                static_cast<char>(((a.k == FmtArg::U ? a.u : a.p[i / 8]) >> (8 * (i % 8))) & 255);
+            if (!ch && minimal && out.size() == start) continue;
+            out += ch ? ch : ' ';
+        }
+    }
+    if (minimal && a.runtime_packed && out.size() == start) out += ' ';
+    const size_t used = out.size() - start;
+    if (width > 0 && static_cast<size_t>(width) > used)
+        out.insert(left ? out.size() : start, static_cast<size_t>(width) - used, ' ');
+}
+struct SvDesignTime { int unit = -9, prec = -12; };
+inline SvDesignTime& sv_design_time() { static SvDesignTime d; return d; }
+struct SvTimeFmt { int tick_exp = -12; bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
+inline SvTimeFmt& sv_timefmt() { static SvTimeFmt t; return t; }
+inline std::string sv_fmt_time(uint64_t now, int width) {
+    auto& T = sv_timefmt();
+    // The model may own a context distinct from the default context.
+    const int shift = -T.units + T.prec + T.tick_exp;
+    uint64_t v = now;
+    if (shift < 0) { for (int i = 0; i < -shift; ++i) v /= 10; } else { for (int i = 0; i < shift; ++i) v *= 10; }
+    uint64_t fp = 1; for (int i = 0; i < T.prec; ++i) fp *= 10;
+    auto dec = [](uint64_t x) { std::string s; if (!x) s = "0"; while (x) { s.insert(s.begin(), static_cast<char>('0' + static_cast<int>(x % 10))); x /= 10; } return s; };
+    std::string r = dec(v / fp);
+    if (T.prec) { std::string f = dec(v % fp); r += "." + std::string(static_cast<size_t>(T.prec) - f.size(), '0') + f; }
+    r += T.suffix;
+    const int mw = width >= 0 ? width : T.minw;
+    if (static_cast<int>(r.size()) < mw) r.insert(0, static_cast<size_t>(mw) - r.size(), ' ');
+    return r;
+}
+// %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
+inline std::string fmt_real(double dv, char sp, int width, int prec) {
+    if (std::isnan(dv) || std::isinf(dv)) {
+        // portable spelling (the MSVC CRT prints "-nan(ind)"): inf / -inf / nan / -nan, right-aligned in the width
+        std::string s = std::isnan(dv) ? (std::signbit(dv) ? "-nan" : "nan") : (dv < 0 ? "-inf" : "inf");
+        if (width > static_cast<int>(s.size())) s.insert(0, static_cast<size_t>(width) - s.size(), ' ');
+        return s;
+    }
+    std::string spec = "%";
+    if (width > 0) spec += std::to_string(width);
+    if (prec >= 0) spec += "." + std::to_string(prec);
+    spec += sp;
+    char buf[512];
+    std::snprintf(buf, sizeof buf, spec.c_str(), dv);
+    return buf;
+}
+// X/Z values use the owning buffer for both planes. The first half is
+// the data plane and the second half is the unknown mask. Indexing the
+// vector keeps copies and moves independent of temporary Lv lifetimes.
+inline void check_logic_spec(const FmtArg& a, char spec) {
+    if (a.k == FmtArg::LogicBits && spec != 'b' && spec != 'o' &&
+        spec != 'h' && spec != 'x' && spec != 'd' && spec != 'u' && spec != 'z') {
+        std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
+        std::exit(1);
+    }
+}
+
+// A signed field reserves one column for the sign and needs enough
+// digits for its most negative magnitude, 2^(width-1).
+inline size_t decimal_columns(uint32_t width, bool is_signed) {
+    const auto magnitude = width - (is_signed && width != 0);
+    return static_cast<size_t>(magnitude * 0.30102999566398119521) + 1 + is_signed;
+}
+
+inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, int width, bool left = false) {
+    check_logic_spec(a, spec);
+    const uint32_t words = (a.w + 63) / 64;
+    const bool decimal = spec == 'd';
+    const uint32_t group = decimal ? a.w : spec == 'b' ? 1 : spec == 'o' ? 3 : 4;
+    std::string result;
+    // A partial top digit contains only actual bits. A homogeneous X or
+    // Z group is lowercase. Mixed groups are uppercase, with X dominant.
+    for (uint32_t digit = (a.w + group - 1) / group; digit-- > 0;) {
+        uint32_t x = 0, z = 0, value = 0;
+        const uint32_t offset = digit * group;
+        const uint32_t count = std::min(group, a.w - offset);
+        for (uint32_t bit = 0; bit < count; ++bit) {
+            const uint32_t i = offset + bit;
+            const uint64_t mask = uint64_t{1} << (i % 64);
+            const bool data = (a.own[i / 64] & mask) != 0;
+            if (a.own[words + i / 64] & mask) {
+                if (data) ++x;
+                else ++z;
+            } else if (data && !decimal) value |= 1u << bit;
+        }
+        result += x ? (x == count ? 'x' : 'X') : z ? (z == count ? 'z' : 'Z')
+                                                       : "0123456789abcdef"[value];
+    }
+    if (minimal || left) {
+        const auto start = result.find_first_not_of('0');
+        if (start != std::string::npos) result.erase(0, start);
+        else if (!result.empty()) result.erase(0, result.size() - 1);
+    }
+    const size_t target = width > 0 ? static_cast<size_t>(width)
+        : decimal && !minimal ? decimal_columns(a.w, a.sg) : 0;
+    if (result.size() < target) {
+        if (left) result.append(target - result.size(), ' ');
+        else result.insert(0, target - result.size(), minimal && !decimal ? '0' : ' ');
+    }
+    return result;
+}
+
+inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width, bool left = false) {
+    if (a.k == FmtArg::LogicBits) return fmt_unknown_digits(a, spec, minw, width, left);
+    const uint32_t w = a.w ? a.w : 1;
+    std::vector<uint64_t> v((w + 63) / 64, 0);
+    if (a.k == FmtArg::U) v[0] = a.u; else for (size_t i = 0; i < v.size(); ++i) v[i] = a.p[i];
+    if (w % 64) v.back() &= (1ULL << (w % 64)) - 1ULL;
+    std::string r;
+    if (spec == 'd' || spec == 'u') {
+        bool neg = false;
+        if (spec == 'd' && a.sg && ((v[(w - 1) / 64] >> ((w - 1) % 64)) & 1ULL)) {
+            neg = true; uint64_t carry = 1;
+            for (auto& x : v) { uint64_t nx = ~x + carry; carry = (carry && nx == 0) ? 1 : 0; x = nx; }
+            if (w % 64) v.back() &= (1ULL << (w % 64)) - 1ULL;
+        }
+        std::vector<uint64_t> t = v;
+        for (;;) {
+            bool zero = true; unsigned __int128 rem = 0;
+            for (size_t i = t.size(); i-- > 0;) { unsigned __int128 cur = (rem << 64) | t[i]; t[i] = static_cast<uint64_t>(cur / 10); rem = cur % 10; if (t[i]) zero = false; }
+            r.insert(r.begin(), static_cast<char>('0' + static_cast<int>(rem)));
+            if (zero) break;
+        }
+        if (neg) r.insert(r.begin(), '-');
+        size_t maxd = decimal_columns(w, spec == 'd' && a.sg);
+        // %0d requests minimal digits, while %04d requests at least
+        // four columns with zeroes following any leading minus sign.
+        size_t tgt = width > 0 ? static_cast<size_t>(width) : (minw ? 0 : maxd);
+        if (r.size() < tgt) {
+            if (left) r.append(tgt - r.size(), ' ');
+            else r.insert(minw && neg ? 1 : 0, tgt - r.size(), minw ? '0' : ' ');
+        }
+        return r;
+    }
+    const int bits = spec == 'b' ? 1 : spec == 'o' ? 3 : 4;
+    const char* dig = "0123456789abcdef";
+    size_t nd = (w + bits - 1) / bits;
+    for (size_t d = 0; d < nd; ++d) {
+        uint32_t lo = static_cast<uint32_t>(d * bits); unsigned x = 0;
+        for (int b = 0; b < bits; ++b) { uint32_t bi = lo + b; if (bi < w && ((v[bi / 64] >> (bi % 64)) & 1ULL)) x |= 1u << b; }
+        r.insert(r.begin(), dig[x]);
+    }
+    if (minw || left) { size_t i = 0; while (i + 1 < r.size() && r[i] == '0') ++i; r.erase(0, i); }
+    if (width > 0 && r.size() < static_cast<size_t>(width)) {
+        if (left) r.append(static_cast<size_t>(width) - r.size(), ' ');
+        else r.insert(0, static_cast<size_t>(width) - r.size(), '0');
+    }
+    return r;
+}
+// Verilator pattern output uses unpadded hexadecimal integral entries
+// and quoted string entries. The original value is never a format string.
+inline std::string enum_text(const FmtArg& a, char spec, int width, bool left, bool minimal) {
+    // %0p keeps a valid mnemonic. An unnamed encoding instead uses
+    // the same minimal hexadecimal pattern as an ordinary integer.
+    std::string result = *a.enum_name ? a.enum_name :
+        spec == 'p' && minimal ? "'h" + fmt_digits(a, 'h', true, 0) : fmt_digits(a, 'd', true, 0);
+    if (spec == 's' && width > static_cast<int>(result.size()))
+        result.insert(left ? result.size() : 0, static_cast<size_t>(width) - result.size(), ' ');
+    return result;
+}
+inline std::string pattern_hex(const FmtArg& value) {
+    return "'h" + fmt_digits(value, 'h', true, 0);
+}
+inline std::string pattern_string(const std::string& value) {
+    return "\"" + value + "\"";
+}
+// String leaves are indivisible even though std::string has iterators.
+inline std::string sequence_pattern(const std::string& value, uint32_t) {
+    return pattern_string(value);
+}
+// Recurse on actual container storage, preserving empty and singleton
+// boundaries. The generator supplies the packed width of integral leaves.
+template<class T>
+std::string sequence_pattern(const T& value, uint32_t width) {
+    if constexpr (requires { value.begin(); }) {
+        std::string text = "'{";
+        bool first = true;
+        for (const auto& item : value) {
+            if (!first) text += ", ";
+            text += sequence_pattern(item, width);
+            first = false;
+        }
+        return text + "}";
+    } else if constexpr (requires { value.w; }) {
+        return pattern_hex(FmtArg::wide(value.w, width, false));
+    } else {
+        return pattern_hex(FmtArg::u64(static_cast<uint64_t>(value), width, false));
+    }
+}
+
+// Round integer time to the nearest source unit without overflowing at the
+// upper end of the host tick range. Generated scales are positive powers of ten.
+inline uint64_t sv_time_units(uint64_t ticks, uint64_t scale) {
+    return ticks / scale + (ticks % scale >= (scale + 1) / 2);
+}
+inline uint64_t sv_real_to_u64(double d);
+inline void fmt_append_uz(std::string& out, const FmtArg& a, bool is_4state) {
+    const uint32_t lbits = a.w ? a.w : 32u;
+    const uint32_t nchunks = (lbits + 31u) / 32u;
+    const size_t nwords = (a.w + 63u) / 64u;
+    out.reserve(out.size() + static_cast<size_t>(nchunks) * (is_4state ? 8u : 4u));
+    for (uint32_t ci = 0; ci < nchunks; ++ci) {
+        uint64_t aw = 0, bw = 0;
+        if (a.k == FmtArg::LogicBits) {
+            const size_t wi = ci / 2u;
+            if (wi < nwords) {
+                aw = a.p[wi] >> ((ci & 1u) * 32u);
+                bw = a.p[nwords + wi] >> ((ci & 1u) * 32u);
+            }
+        } else if (a.k == FmtArg::W) {
+            const size_t wi = ci / 2u;
+            if (wi < nwords) aw = a.p[wi] >> ((ci & 1u) * 32u);
+        } else if (a.k == FmtArg::U) {
+            aw = ci == 0 ? a.u : (ci == 1 ? (a.u >> 32u) : 0ULL);
+        }
+        const uint32_t rem = lbits - ci * 32u;
+        const uint32_t m = rem >= 32u ? 0xffffffffu : ((1u << rem) - 1u);
+        const uint32_t av = is_4state ? (static_cast<uint32_t>(aw) & m)
+                                      : (static_cast<uint32_t>(aw & ~bw) & m);
+        out.push_back(static_cast<char>(av & 0xffu));
+        out.push_back(static_cast<char>((av >> 8u) & 0xffu));
+        out.push_back(static_cast<char>((av >> 16u) & 0xffu));
+        out.push_back(static_cast<char>((av >> 24u) & 0xffu));
+        if (is_4state) {
+            const uint32_t bv = static_cast<uint32_t>(bw) & m;
+            out.push_back(static_cast<char>(bv & 0xffu));
+            out.push_back(static_cast<char>((bv >> 8u) & 0xffu));
+            out.push_back(static_cast<char>((bv >> 16u) & 0xffu));
+            out.push_back(static_cast<char>((bv >> 24u) & 0xffu));
+        }
+    }
+}
+inline bool& sv_autoflush_flag() { static bool f = false; return f; }
+inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
+    std::vector<FmtArg> args(list);
+    std::string out;
+    size_t i = 0;
+    auto bare = [&](const FmtArg& a) {
+        if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        else if (a.k == FmtArg::R) out += a.r;
+        else if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
+        // Bare operands use their declared width. Only explicit %0
+        // conversions request minimal digits.
+        else out += fmt_digits(a, radix, false, 0);
+    };
+    if (!args.empty() && args[0].k == FmtArg::S) {
+        const std::string f = fmt_unescape(args[0].s);
+        i = 1;
+        for (size_t c = 0; c < f.size(); ++c) {
+            if (f[c] != '%') { out += f[c]; continue; }
+            ++c; if (c >= f.size()) break;
+            if (f[c] == '%') { out += '%'; continue; }
+            const bool left = f[c] == '-';
+            if (left && ++c >= f.size()) break;
+            bool minw = false; int width = 0;
+            if (f[c] == '0') { minw = true; ++c; }
+            while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
+            int prec = -1;
+            if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = prec * 10 + (f[c] - '0'); ++c; } }
+            if (c >= f.size()) break;
+            char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
+            if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
+            if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
+            if (i >= args.size()) { continue; }
+            const FmtArg& a = args[i++];
+            check_logic_spec(a, sp);
+            if (a.enum_name && (sp == 's' || sp == 'p')) {
+                out += enum_text(a, sp, width, left, minw);
+                continue;
+            }
+            if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
+            if (sp == 'h') sp = 'x';
+            if (sp == 'p') {
+                if (a.has_object_pattern()) out += a.r;
+                else if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', width, prec);
+                else if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                else if (a.k == FmtArg::R) out += a.r;
+                else out += minw ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
+                continue;
+            }
+            switch (sp) {
+                case 'p': case 'd': case 'x': case 'b': case 'o':
+                    if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                    else if (a.k == FmtArg::R) out += a.r;
+                    else if (a.real_value && sp != 'p') {
+                        const double dv = std::bit_cast<double>(a.u);
+                        const bool use64 = std::abs(dv) >= 2147483648.0;
+                        out += fmt_digits(FmtArg::u64(sv_real_to_u64(dv), use64 ? 64u : 32u, true), sp, minw, width, left);
+                    } else out += fmt_digits(a, sp, minw, width, left);
+                    break;
+                case 'v': case 'V': {
+                    const uint32_t bw = a.w ? a.w : 1u;
+                    const size_t nwords = (bw + 63u) / 64u;
+                    for (uint32_t bi = bw; bi-- > 0;) {
+                        if (bi + 1u < bw) out.push_back(' ');
+                        uint64_t av = 0, bv = 0;
+                        const size_t wi = bi / 64u;
+                        const unsigned bo = bi % 64u;
+                        if (a.k == FmtArg::LogicBits) {
+                            if (wi < nwords) {
+                                av = (a.p[wi] >> bo) & 1ULL;
+                                bv = (a.p[nwords + wi] >> bo) & 1ULL;
+                            }
+                        } else if (a.k == FmtArg::W) {
+                            if (wi < nwords) av = (a.p[wi] >> bo) & 1ULL;
+                        } else if (a.k == FmtArg::U) {
+                            av = bi < 64u ? ((a.u >> bi) & 1ULL) : 0ULL;
+                        }
+                        if (bv) out += av ? "StX" : "HiZ";
+                        else out += av ? "St1" : "St0";
+                    }
+                    break;
+                }
+                case 'u': case 'z': {
+                    fmt_append_uz(out, a, sp == 'z');
+                    break;
+                }
+                case 't': {
+                    const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
+                    if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
+                    else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', minw, width);
+                    break;
+                }
+                case 'c': out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.low_word() & 0xff)); break;
+                case 's':
+                    append_string_field(out, a, minw && width == 0, width, left);
+                    break;
+                case 'f': case 'g': case 'e': {
+                    out += fmt_real(std::bit_cast<double>(a.u), sp, width, prec);
+                    break;
+                }
+                default: out += "%"; out += f[c]; break;
+            }
+        }
+    }
+    // Adjacent arguments supply their own padding. No extra separator.
+    for (; i < args.size(); ++i) bare(args[i]);
+    if (nl) out += '\n';
+    return out;
+}
+inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
+    const std::string out = sv_print_s(nl, radix, list, now, scale);
+    std::fwrite(out.data(), 1, out.size(), stdout);
+    if (sv_autoflush_flag()) std::fflush(stdout);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// File I/O ($fopen/$fclose/$fwrite/$fscanf/...), string<->packed helpers, $strobe/$monitor postponed region.
+// FD values have bit 31 set (0x80000000|slot; slots 0/1/2 = stdin/stdout/stderr). MCDs (no-mode $fopen) are single bits 1..30
+// (bit 0 = stdout).
+// ---------------------------------------------------------------------------------------------------------------
+inline uint32_t sv_u32(int64_t v) { return static_cast<uint32_t>(v); }
+inline int sv_getc(FILE* f) {
+    int c = std::fgetc(f);
+    if (c == '\r') { const int d = std::fgetc(f); if (d == '\n') return '\n'; if (d != EOF) std::ungetc(d, f); }
+    return c;
+}
+struct SvFiles {
+    std::vector<FILE*> fd;
+    FILE* mcd[31] = {};
+    int last_errno = 0;
+    SvFiles() : fd{stdin, stdout, stderr} {}
+};
+inline SvFiles& sv_files() { static SvFiles f; return f; }
+inline FILE* sv_fp(uint32_t fd) {
+    if (!(fd & 0x80000000u)) return nullptr;
+    const uint32_t i = fd & 0x7fffffffu;
+    auto& F = sv_files();
+    return i < F.fd.size() ? F.fd[i] : nullptr;
+}
+inline uint32_t sv_fopen(const std::string& name, const std::string& mode, bool has_mode) {
+    auto& F = sv_files();
+    if (!has_mode) {
+        for (int b = 1; b <= 30; ++b) {
+            if (F.mcd[b]) continue;
+            FILE* f = std::fopen(name.c_str(), "wb");
+            if (!f) { F.last_errno = errno; return 0; }
+            F.mcd[b] = f;
+            return 1u << b;
+        }
+        return 0;
+    }
+    std::string m2 = mode; if (m2.find('b') == std::string::npos) m2.insert(m2.empty() ? 0 : 1, "b");
+    FILE* f = std::fopen(name.c_str(), m2.c_str());
+    if (!f && !mode.empty() && mode[0] == 'r') {
+        std::error_code ec;
+        if (std::filesystem::is_directory(name, ec)) f = std::fopen("NUL", "r");  // POSIX allows opening a directory read-only
+    }
+    if (!f) { F.last_errno = errno; return 0; }
+    size_t slot = 3;
+    while (slot < F.fd.size() && F.fd[slot]) ++slot;
+    if (slot == F.fd.size()) F.fd.push_back(nullptr);
+    F.fd[slot] = f;
+    return 0x80000000u | static_cast<uint32_t>(slot);
+}
+inline void sv_fclose(uint32_t fd) {
+    auto& F = sv_files();
+    if (fd & 0x80000000u) {
+        const uint32_t i = fd & 0x7fffffffu;
+        if (i >= 3 && i < F.fd.size() && F.fd[i]) { std::fclose(F.fd[i]); F.fd[i] = nullptr; }
+        return;
+    }
+    for (int b = 1; b <= 30; ++b)
+        if ((fd >> b) & 1u && F.mcd[b]) { std::fclose(F.mcd[b]); F.mcd[b] = nullptr; }
+}
+inline void sv_fflush(uint32_t fd, bool all) {
+    auto& F = sv_files();
+    if (all) {
+        std::fflush(nullptr);
+        return;
+    }
+    if (fd & 0x80000000u) { if (FILE* f = sv_fp(fd)) std::fflush(f); return; }
+    if (fd & 1u) std::fflush(stdout);
+    for (int b = 1; b <= 30; ++b) if (((fd >> b) & 1u) && F.mcd[b]) std::fflush(F.mcd[b]);
+}
+inline void sv_fwrite(uint32_t fd, const std::string& s) {
+    auto& F = sv_files();
+    const bool flush = sv_autoflush_flag();
+    if (fd & 0x80000000u) {
+        const uint32_t i = fd & 0x7fffffffu;
+        if (i == 0) return;
+        if (FILE* f = sv_fp(fd)) {
+            std::fwrite(s.data(), 1, s.size(), f);
+            if (flush) std::fflush(f);
+        }
+        return;
+    }
+    if (fd & 1u) {
+        std::fwrite(s.data(), 1, s.size(), stdout);
+        if (flush) std::fflush(stdout);
+    }
+    for (int b = 1; b <= 30; ++b) {
+        if (((fd >> b) & 1u) && F.mcd[b]) {
+            std::fwrite(s.data(), 1, s.size(), F.mcd[b]);
+            if (flush) std::fflush(F.mcd[b]);
+        }
+    }
+}
+inline int64_t sv_feof(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    return (!f || std::feof(f)) ? 1 : 0;
+}
+inline int64_t sv_fgetc(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    const int c = sv_getc(f);
+    return c == EOF ? -1 : c;
+}
+inline int64_t sv_ungetc(int64_t c, uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    return std::ungetc(static_cast<int>(c & 0xff), f) == EOF ? -1 : 0;
+}
+// Reads up to and including '\n', at most maxb bytes (0 = unlimited).
+inline std::string sv_fgets(uint32_t fd, size_t maxb) {
+    std::string s;
+    FILE* f = sv_fp(fd);
+    if (!f) return s;
+    int c;
+    while ((maxb == 0 || s.size() < maxb) && (c = sv_getc(f)) != EOF) {
+        s.push_back(static_cast<char>(c));
+        if (c == '\n') break;
+    }
+    return s;
+}
+inline int64_t sv_ftell(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    const long p = std::ftell(f);
+    return p < 0 ? -1 : p;
+}
+inline int64_t sv_fseek(uint32_t fd, int64_t off, int64_t whence) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    if (whence == 1) {  // text-mode streams cannot SEEK_CUR with an offset; convert to SEEK_SET
+        const long p = std::ftell(f);
+        if (p < 0) return -1;
+        return std::fseek(f, p + static_cast<long>(off), SEEK_SET) == 0 ? 0 : -1;
+    }
+    return std::fseek(f, static_cast<long>(off), whence == 2 ? SEEK_END : SEEK_SET) == 0 ? 0 : -1;
+}
+inline int64_t sv_rewind(uint32_t fd) {
+    FILE* f = sv_fp(fd);
+    if (!f) return -1;
+    std::rewind(f);
+    return 0;
+}
+inline int64_t sv_ferror(uint32_t fd, std::string& msg) {
+    FILE* f = sv_fp(fd);
+    if (f && !std::ferror(f)) { msg.clear(); return 0; }
+    const int e = sv_files().last_errno;
+    msg = e ? std::strerror(e) : std::string();
+    return e;
+}
+// Right-aligned (SV packed-string) <-> words conversions for any width.
+inline void sv_str_to_words(const std::string& s, uint64_t* w, unsigned bits) {
+    const unsigned nw = (bits + 63) / 64;
+    for (unsigned i = 0; i < nw; ++i) w[i] = 0;
+    // The high byte may be partial, e.g. the ninth byte of a 65-bit cast.
+    const size_t cap = bits / 8 + (bits % 8 != 0);
+    const size_t n = std::min(s.size(), cap);
+    for (size_t k = 0; k < n; ++k) {
+        const size_t byte = n - 1 - k;  // byte index from LSB
+        w[byte / 8] |= static_cast<uint64_t>(static_cast<uint8_t>(s[s.size() - 1 - byte])) << ((byte % 8) * 8);
+    }
+    if (bits % 64) w[nw - 1] &= (uint64_t{1} << (bits % 64)) - 1;
+}
+inline std::string sv_words_to_str(const uint64_t* w, unsigned bits) {
+    std::string s;
+    const unsigned nb = (bits + 7) / 8;
+    for (unsigned b = nb; b-- > 0;) {
+        const char ch = static_cast<char>((w[b / 8] >> ((b % 8) * 8)) & 0xffu);
+        if (ch) s.push_back(ch);
+    }
+    return s;
+}
+template <class T> inline T sv_str_to_wide(const std::string& s, unsigned bits) { T r; sv_str_to_words(s, r.w, bits); r.norm(); return r; }
+
+// ---- $fscanf / $sscanf ----
+struct ScanSrc {
+    FILE* f = nullptr; const std::string* s = nullptr; size_t pos = 0;
+    int get() { if (f) return sv_getc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
+    int get_raw() { if (f) return std::fgetc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
+    void unget(int c) { if (c < 0) return; if (f) std::ungetc(c, f); else if (pos) --pos; }
+};
+struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w; std::string str; double d = 0; };
+inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32_t>& widths, std::vector<ScanOut>& outs) {
+    int count = 0; size_t argi = 0; bool eof = false;
+    auto skipws = [&]() { int c; while ((c = in.get()) >= 0 && std::isspace(c)) {} if (c < 0) eof = true; in.unget(c); return c >= 0; };
+    for (size_t i = 0; i < fmt.size(); ++i) {
+        const char fc = fmt[i];
+        if (std::isspace(static_cast<unsigned char>(fc))) { skipws(); eof = false; continue; }
+        if (fc != '%') {
+            const int ch = in.get();
+            if (ch != static_cast<unsigned char>(fc)) { if (ch < 0) eof = true; in.unget(ch); goto done; }
+            continue;
+        }
+        if (++i >= fmt.size()) break;
+        bool suppress = false;
+        if (fmt[i] == '*') { suppress = true; ++i; }
+        size_t width = 0; bool hasw = false;
+        while (i < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[i]))) { width = std::min<size_t>(width * 10 + (fmt[i] - '0'), 1u << 24); hasw = true; ++i; }
+        if (i >= fmt.size()) break;
+        const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(fmt[i])));
+        if (sp == '%') { const int ch = in.get(); if (ch != '%') { in.unget(ch); goto done; } continue; }
+        ScanOut o; o.kind = sp;
+        const uint32_t bits = (argi < widths.size()) ? widths[argi] : 0;
+        const size_t lim = hasw ? width : static_cast<size_t>(-1);
+        if (sp == 'c') {
+            const int ch = in.get();
+            if (ch < 0) { eof = true; goto done; }
+            o.str.assign(1, static_cast<char>(ch)); o.w.assign(1, static_cast<uint64_t>(ch));
+        } else if (sp == 'u' || sp == 'z') {
+            const uint32_t obits = bits ? bits : 32u;
+            const uint32_t total_bytes = (obits + 7u) / 8u;
+            const size_t nw = std::max<size_t>(1, (obits + 63u) / 64u);
+            o.w.assign(nw, 0);
+            uint32_t rem_bytes = total_bytes;
+            uint32_t chunk = 0;
+            while (rem_bytes > 0) {
+                const uint32_t abytes = std::min<uint32_t>(4u, rem_bytes);
+                for (uint32_t b = 0; b < abytes; ++b) {
+                    const int ch = in.get_raw();
+                    if (ch < 0) { eof = true; goto done; }
+                    const uint32_t bit = chunk * 32u + b * 8u;
+                    o.w[bit / 64u] |= static_cast<uint64_t>(static_cast<unsigned char>(ch)) << (bit % 64u);
+                }
+                const uint32_t skip = (sp == 'z' ? 8u : 4u) - abytes;
+                for (uint32_t b = 0; b < skip; ++b) {
+                    if (in.get_raw() < 0) { eof = true; goto done; }
+                }
+                rem_bytes -= abytes;
+                ++chunk;
+            }
+            if (obits % 64u) o.w.back() &= (1ULL << (obits % 64u)) - 1ULL;
+        } else if (sp == 'd' || sp == 'b' || sp == 'o' || sp == 'x' || sp == 'h') {
+            const unsigned base = sp == 'b' ? 2 : sp == 'o' ? 8 : (sp == 'x' || sp == 'h') ? 16 : 10;
+            if (!skipws()) goto done;
+            bool neg = false; size_t used = 0, nd = 0;
+            const size_t nw = std::max<size_t>(1, (bits + 63) / 64);
+            o.w.assign(nw, 0);
+            int c = in.get();
+            if (base == 10 && (c == '-' || c == '+') && used < lim) { neg = (c == '-'); ++used; c = in.get(); }
+            double dv = 0;
+            while (c >= 0 && used < lim) {
+                int dg;
+                if (c == '_') dg = -2;
+                else if (c >= '0' && c <= '9') dg = c - '0';
+                else if (c >= 'a' && c <= 'f') dg = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') dg = c - 'A' + 10;
+                else dg = -1;
+                if (dg == -1 || (dg >= 0 && static_cast<unsigned>(dg) >= base)) break;
+                ++used;
+                if (dg >= 0) {
+                    ++nd;
+                    unsigned __int128 carry = static_cast<unsigned>(dg);
+                    for (size_t k = 0; k < nw; ++k) { unsigned __int128 p = static_cast<unsigned __int128>(o.w[k]) * base + carry; o.w[k] = static_cast<uint64_t>(p); carry = p >> 64; }
+                    dv = dv * base + dg;
+                }
+                c = in.get();
+            }
+            in.unget(c);
+            if (!nd) { if (c < 0) eof = true; goto done; }
+            if (neg) { uint64_t carry = 1; for (size_t k = 0; k < nw; ++k) { const uint64_t v = ~o.w[k] + carry; carry = (carry && v == 0) ? 1 : 0; o.w[k] = v; } dv = -dv; }
+            if (bits && bits % 64) o.w.back() &= (1ULL << (bits % 64)) - 1ULL;
+            o.d = dv;
+        } else if (sp == 's') {
+            if (!skipws()) goto done;
+            int c;
+            while ((c = in.get()) >= 0 && !std::isspace(c) && o.str.size() < lim) o.str.push_back(static_cast<char>(c));
+            in.unget(c);
+            if (o.str.empty()) goto done;
+        } else if (sp == 'e' || sp == 'f' || sp == 'g' || sp == 't') {
+            if (!skipws()) goto done;
+            std::string tok; int c;
+            while ((c = in.get()) >= 0 && tok.size() < lim && (std::isdigit(c) || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E')) tok.push_back(static_cast<char>(c));
+            in.unget(c);
+            if (tok.empty()) goto done;
+            o.d = std::strtod(tok.c_str(), nullptr);
+        } else goto done;
+        if (!suppress) {
+            o.set = true;
+            if (argi < outs.size()) outs[argi] = std::move(o);
+            ++argi; ++count;
+        }
+    }
+done:
+    return (count == 0 && eof) ? -1 : count;
+}
+// ScanOut -> storage helpers (target width in bits)
+inline uint64_t sv_so_u64(const ScanOut& o, unsigned bits) {
+    uint64_t v;
+    if (o.kind == 's') { v = 0; sv_str_to_words(o.str, &v, 64); }
+    else v = o.w.empty() ? 0 : o.w[0];
+    return bits >= 64 ? v : (v & ((1ULL << bits) - 1ULL));
+}
+template <class T> inline T sv_so_wide(const ScanOut& o, unsigned bits) {
+    T r;
+    if (o.kind == 's') sv_str_to_words(o.str, r.w, bits);
+    else for (size_t k = 0; k < o.w.size() && k * 64 < bits; ++k) r.w[k] = o.w[k];
+    r.norm();
+    return r;
+}
+inline std::string sv_so_str(const ScanOut& o) {
+    if (o.kind == 's' || o.kind == 'c') return o.str;
+    return std::to_string(o.w.empty() ? 0ULL : o.w[0]);
+}
+inline uint64_t sv_so_real(const ScanOut& o) {
+    double d = (o.kind == 'e' || o.kind == 'f' || o.kind == 'g' || o.kind == 'd' || o.kind == 't') ? o.d : static_cast<double>(o.w.empty() ? 0 : o.w[0]);
+    if (o.kind == 't') {
+        // value is in $timeformat units; result is in the design time precision
+        const int fu = sv_timefmt().set ? sv_timefmt().units : sv_design_time().prec;
+        d = std::round(d * std::pow(10.0, fu - sv_design_time().unit));
+    }
+    return std::bit_cast<uint64_t>(d);
+}
+
+inline uint64_t sv_pack64(const std::string& s, unsigned bits) {
+    uint64_t v = 0; sv_str_to_words(s, &v, 64);
+    return bits >= 64 ? v : (v & ((1ULL << bits) - 1ULL));
+}
+// $fread: raw bytes into an array (or scalar), first byte into the most-significant byte of each element.
+template <class Set>
+inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd, bool has_start, int64_t start, bool has_count, int64_t count, Set set) {
+    FILE* f = sv_fp(fd);
+    if (!f) return 0;
+    if (!has_start) start = lsb;
+    const int64_t avail = size - (start - lsb);
+    if (!has_count || count > avail) count = avail;
+    if (count <= 0 || start < lsb) return 0;
+    uint64_t nread = 0; int64_t elems = 0;
+    const int start_shift = static_cast<int>((width - 1) & ~7u);
+    int shift = start_shift;
+    while (true) {
+        const int c = std::fgetc(f);
+        if (c == EOF) break;
+        set(elems + start - lsb, shift, c, shift == start_shift);
+        ++nread; shift -= 8;
+        if (shift < 0) { shift = start_shift; if (++elems >= count) break; }
+    }
+    return nread;
+}
+// $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
+template <class Set>
+inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set, VerilatedContext* ctx = nullptr) {
+    // Report the zero-based record number used by the compatibility CLI.
+    // Reject malformed digits before invoking the model's storage callback.
+    size_t line = 0;
+    auto error = [&](const char* what) {
+        std::fprintf(stderr, "%%Error: %s:%zu: %s\nAborting...\n", fn.c_str(), line, what);
+        return false;
+    };
+    std::ifstream in(fn, std::ios::binary);
+    if (!in) {
+        std::fprintf(stderr, "%%Warning: %s:0: $readmem file not found\n", fn.c_str());
+        return true;
+    }
+    const std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    int64_t addr = has_start ? start : lo;
+    const int step = has_finish && finish < addr ? -1 : 1;
+    bool sparse = false, reached = false, overflow = false;
+    size_t i = 0;
+    while (i < txt.size()) {
+        const char c = txt[i];
+        if (std::isspace(static_cast<unsigned char>(c))) { line += c == '\n'; ++i; continue; }
+        if (c == '#' || txt.compare(i, 2, "//") == 0) {
+            while (i < txt.size() && txt[i] != '\n') ++i;
+            continue;
+        }
+        if (txt.compare(i, 2, "/*") == 0) {
+            i += 2;
+            while (i < txt.size() && txt.compare(i, 2, "*/") != 0) line += txt[i++] == '\n';
+            if (i == txt.size()) return error("$readmem unterminated comment");
+            i += 2;
+            continue;
+        }
+        const bool address = c == '@';
+        if (address) ++i;
+        const size_t begin = i;
+        uint64_t a = 0;
+        bool any = false;
+        while (i < txt.size()) {
+            const unsigned char d = txt[i];
+            if (std::isspace(d) || d == '/' || d == '#') break;
+            ++i;
+            if (d == '_') continue;
+            any = true;
+            if (d == 'x' || d == 'X' || d == 'z' || d == 'Z' || d == '?') {
+                if (address) return error("$readmem address contains 4-state characters");
+                continue;
+            }
+            if (!std::isxdigit(d)) return error("$readmem invalid character");
+            const unsigned v = std::isdigit(d) ? d - '0' : std::tolower(d) - 'a' + 10;
+            if (address) {
+                if (a > (uint64_t(INT64_MAX) - v) / 16) return error("$readmem address overflow");
+                a = a * 16 + v;
+            } else if (!hex && v > 1) return error("$readmemb (binary) file contains hex characters");
+        }
+        if (!any) return error("$readmem missing digits");
+        if (address) {
+            addr = static_cast<int64_t>(a);
+            sparse = true;
+            overflow = false;
+            continue;
+        }
+        // Compare in unsigned arithmetic so even extreme declared bounds
+        // cannot overflow an intermediate signed subtraction.
+        const auto offset = uint64_t(addr) - uint64_t(lo);
+        if (overflow || depth <= 0 || addr < lo || offset >= uint64_t(depth))
+            return error("$readmem file address beyond bounds of array");
+        if (has_finish && (step > 0 ? addr > finish : addr < finish)) break;
+        std::vector<uint64_t> w((size_t(width) + 63) / 64, 0);
+        const unsigned bpd = hex ? 4 : 1;
+        size_t bit = 0;
+        for (size_t k = i; k-- > begin && bit < width;) {
+            const unsigned char d = txt[k];
+            if (d == '_') continue;
+            // Validated four-state digits honor +verilator+rand+reset+N via ctx.
+            unsigned v = std::isdigit(d) ? d - '0' : std::isxdigit(d) ? std::tolower(d) - 'a' + 10
+                       : (ctx ? static_cast<unsigned>(ctx->resetBits(bpd)) : 0u);
+            for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit)
+                if ((v >> b) & 1u) w[bit / 64] |= 1ULL << (bit % 64);
+        }
+        set(static_cast<int64_t>(offset), w);
+        if (has_finish && addr == finish) { reached = true; break; }
+        overflow = step > 0 ? addr == INT64_MAX : addr == INT64_MIN;
+        if (!overflow) addr += step;
+    }
+    if (has_finish && !sparse && !reached)
+        std::fprintf(stderr, "%%Warning: %s:%zu: $readmem file ended before specified final address (IEEE 1800-2023 21.4)\n", fn.c_str(), line);
+    return true;
+}
+template <class Get>
+inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Get get) {
+    std::ofstream out(fn, std::ios::binary);
+    if (!out) { std::fprintf(stderr, "%%Warning: $writemem file not writable: %s\n", fn.c_str()); return; }
+    const int64_t a0 = has_start ? start : lo;
+    const int64_t a1 = has_finish ? finish : lo + depth - 1;
+    for (int64_t a = a0; a <= a1; ++a) {
+        if (a < lo || a >= lo + depth) continue;
+        const std::vector<uint64_t> w = get(a - lo);
+        std::string line;
+        const unsigned nd = hex ? (width + 3) / 4 : width, bpd = hex ? 4 : 1;
+        for (unsigned d = nd; d-- > 0;) {
+            unsigned v = 0;
+            for (unsigned b = 0; b < bpd; ++b) { const unsigned bit = d * bpd + b; if (bit < width && ((w[bit / 64] >> (bit % 64)) & 1ULL)) v |= 1u << b; }
+            line += "0123456789abcdef"[v];
+        }
+        out << line << '\n';
+    }
+}
+inline std::string sv_timescale_str(int p) {
+    // p = power of ten in seconds (-12 = 1ps) -> "1ps". Magnitudes are 1/10/100 of the unit at 3-decade steps.
+    static const char* const un[] = {"s", "ms", "us", "ns", "ps", "fs"};
+    if (p > 0) return p == 1 ? "10s" : "100s";
+    const int e = p < -15 ? 15 : -p;
+    const int g = e / 3, r = e % 3;
+    return std::string(r == 0 ? "1" : r == 1 ? "100" : "10") + un[r == 0 ? g : std::min(g + 1, 5)];
+}
+inline bool& sv_assert_flag() { static bool b = true; return b; }
+inline uint64_t& sv_assert_kill_seq() { static uint64_t seq = 0; return seq; }
+inline bool sv_assert_on() { return sv_assert_flag(); }
+inline void sv_assert_set(bool on) { sv_assert_flag() = on; }
+inline void sv_assert_kill() { sv_assert_set(false); ++sv_assert_kill_seq(); }
+inline void sv_assert_control(int64_t type) {
+    // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff (lock/unlock/pass/vacuous controls do not change failure reporting).
+    if (type < 1 || type > 11) {
+        std::fprintf(stderr, "%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+                     static_cast<long long>(type));
+        std::fflush(stderr);
+        return;
+    }
+    if (type == 3 || type == 9) sv_assert_set(false);
+    else if (type == 4 || type == 8) sv_assert_set(true);
+    else if (type == 5) sv_assert_kill();
+}
+inline int64_t sv_system(const std::string& cmd) {
+    std::fflush(nullptr);
+    const int r = std::system(cmd.c_str());
+#ifndef _WIN32
+    return r < 0 ? -1 : (WIFEXITED(r) ? static_cast<int64_t>(WEXITSTATUS(r)) : static_cast<int64_t>(r));
+#else
+    return r >= 0 ? static_cast<int64_t>(r >> 8) : static_cast<int64_t>(r);
+#endif
+}
+
+// ---- $strobe / $monitor (postponed region, flushed at the end of each eval) ----
+struct SvMon {
+    uint32_t fd;
+    std::function<void(SvMon&, uint64_t)> sample;
+    std::vector<FmtArg> last;
+    bool first = true;
+};
+
+// Compare argument values before formatting. A conversion such as %c can
+// conceal changes, and a borrowed wide signal may change in place.
+inline void sv_monitor_sample(SvMon& m, uint64_t now, uint64_t scale, char radix,
+                              std::initializer_list<FmtArg> args,
+                              std::initializer_list<size_t> time_args) {
+    bool changed = m.first;
+    size_t i = 0;
+    for (const auto& a : args) {
+        const auto index = i++;
+        if (std::find(time_args.begin(), time_args.end(), index) != time_args.end()) continue;
+        if (m.last.size() <= index) m.last.resize(index + 1);
+        auto& old = m.last[index];
+        // Constant format strings cannot change within a registration.
+        if (a.k == FmtArg::S) continue;
+        if (a.k == FmtArg::W || a.k == FmtArg::LogicBits) {
+            const size_t words = ((a.w + 63) / 64) * (a.k == FmtArg::LogicBits ? 2 : 1);
+            if (old.k == a.k && old.own.size() == words &&
+                std::equal(old.own.begin(), old.own.end(), a.p)) continue;
+            old = a;
+            if (old.own.empty()) {
+                old.own.assign(a.p, a.p + words);
+                old.p = old.own.data();
+            }
+        } else {
+            if (old.k == a.k && old.u == a.u && old.r == a.r) continue;
+            old = a;
+        }
+        changed = true;
+    }
+    m.first = false;
+    if (changed) sv_fwrite(m.fd, sv_print_s(true, radix, args, now, scale));
+}
+struct SvPost {
+    std::vector<std::function<void()>> strobes;
+    std::vector<SvMon> mons;
+    bool mon_on = true;
+};
+inline SvPost& sv_post() { static SvPost p; return p; }
+inline void sv_strobe(std::function<void()> f) { sv_post().strobes.push_back(std::move(f)); }
+inline void sv_monitor(uint32_t fd, std::function<void(SvMon&, uint64_t)> sample) {
+    auto& P = sv_post();
+    for (auto& m : P.mons) if (m.fd == fd) {
+        m = SvMon{fd, std::move(sample), {}, true};
+        return;
+    }
+    P.mons.push_back(SvMon{fd, std::move(sample), {}, true});
+}
+inline void sv_monitor_on(bool on) {
+    auto& P = sv_post();
+    if (on && !P.mon_on) for (auto& m : P.mons) m.first = true;
+    P.mon_on = on;
+}
+inline void sv_post_flush(uint64_t now) {
+    auto& P = sv_post();
+    if (!P.strobes.empty()) {
+        auto s = std::move(P.strobes);
+        P.strobes.clear();
+        for (auto& f : s) f();
+    }
+    if (!P.mon_on) return;
+    for (auto& m : P.mons) m.sample(m, now);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+inline uint64_t sv_popcnt(uint64_t x) { return static_cast<uint64_t>(std::popcount(x)); }
+inline uint64_t sv_clog2(uint64_t x) { return x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
+// One disjoint, inclusive dist item, evaluated in the original field's
+// numeric domain. Both signed and unsigned 32-bit endpoints fit in int64_t.
+// Uniform draw over (z == x || z == y) for contiguous signed int
+// domains. Disabled fields have already been intersected with live state.
+// One rectangle per equality, with the diagonal owned only by the first.
+// A branch bit and a rank avoid summing two counts as large as 2^64.
+struct EqualRange { int64_t lo, hi; };
+inline bool draw_equal_choice(std::mt19937_64& rng, EqualRange z, EqualRange x, EqualRange y,
+                              int64_t& next_z, int64_t& next_x, int64_t& next_y) {
+    const auto valid=[](EqualRange r) {
+        return r.lo>=-2147483648LL && r.hi<=2147483647LL && r.lo<=r.hi;
+    };
+    if (!valid(z) || !valid(x) || !valid(y)) return false;
+    const auto overlap=[&](EqualRange r) {
+        return EqualRange{std::max(z.lo,r.lo),std::min(z.hi,r.hi)};
+    };
+    const auto a=overlap(x), b=overlap(y);
+    if (a.lo>a.hi && b.lo>b.hi) return false;
+    const auto width=[](EqualRange r){ return uint64_t(r.hi-r.lo+1); };
+    // Inclusive last rank. Even two full-width factors fit without overflow.
+    const auto last=[&](EqualRange common, EqualRange free) -> uint64_t {
+        if (common.lo>common.hi) return 0;
+        return (width(common)-1)*width(free)+(width(free)-1);
+    };
+    const auto left=last(a,y), right=last(b,x);
+    std::uniform_int_distribution<uint64_t> rank(0,std::max(left,right));
+    for (;;) {
+        const bool second=(rng()&1)!=0;
+        const auto shared=second ? b : a;
+        const auto k=rank(rng);
+        if (shared.lo>shared.hi || k>(second ? right : left)) continue;
+        const auto other=second ? x : y;
+        const int64_t v=shared.lo+int64_t(k/width(other));
+        const int64_t w=other.lo+int64_t(k%width(other));
+        if (second && v==w) continue;
+        next_z=v;
+        next_x=second ? w : v;
+        next_y=second ? v : w;
+        return true;
+    }
+}
+
+struct DistItem {
+    int64_t lo, hi, weight;
+    bool per_range; // :/ shares the weight across the range, := repeats it per value.
+};
+
+enum class DistStatus { selected, no_mass, invalid, overlap, overflow };
+
+// Choose a weighted item and then a uniform integer within it. Integer mass
+// avoids rounding small weights to zero. Leave output and stream intact on
+// rejection. The caller decides how its mode handles an all-zero list.
+inline DistStatus draw_dist(std::mt19937_64& rng, std::initializer_list<DistItem> items,
+                            int64_t& output) {
+    if (!items.size()) return DistStatus::invalid;
+    auto mass = [](const DistItem& item) {
+        const auto span = static_cast<uint64_t>(item.hi - item.lo + 1);
+        return static_cast<uint64_t>(item.weight) * (item.per_range ? 1 : span);
+    };
+    uint64_t total = 0;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        if (it->lo < INT32_MIN || it->hi > UINT32_MAX || it->hi < it->lo ||
+            it->weight < 0 || it->weight > UINT32_MAX) return DistStatus::invalid;
+        for (auto prev = items.begin(); prev != it; ++prev)
+            if (prev->lo <= it->hi && it->lo <= prev->hi) return DistStatus::overlap;
+        const auto span = static_cast<uint64_t>(it->hi - it->lo + 1);
+        if (!it->per_range && span > (uint64_t{1} << 32)) return DistStatus::invalid;
+        const auto add = mass(*it);
+        if (add > UINT64_MAX - total) return DistStatus::overflow;
+        total += add;
+    }
+    if (!total) return DistStatus::no_mass;
+    auto rank = std::uniform_int_distribution<uint64_t>(0, total - 1)(rng);
+    // Each subtraction maintains rank < the mass of the remaining suffix.
+    auto it = items.begin();
+    while (rank >= mass(*it)) {
+        rank -= mass(*it);
+        ++it;
+    }
+    output = std::uniform_int_distribution<int64_t>(it->lo, it->hi)(rng);
+    return DistStatus::selected;
+}
+
+// Immediate SV initial blocks bind a process engine for the duration of
+// the call tree. Restore the previous model on exceptions and nested eval.
+inline thread_local std::mt19937_64* active_process_rng = nullptr;
+class ProcessRngScope {
+    std::mt19937_64* previous_;
+public:
+    explicit ProcessRngScope(std::mt19937_64& engine) noexcept
+        : previous_(active_process_rng) { active_process_rng = &engine; }
+    ProcessRngScope(const ProcessRngScope&) = delete;
+    ProcessRngScope& operator=(const ProcessRngScope&) = delete;
+    ~ProcessRngScope() { active_process_rng = previous_; }
+};
+inline std::mt19937_64& sv_rng() {
+    static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL);
+    return active_process_rng ? *active_process_rng : rng;
+}
+inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
+inline uint64_t sv_rand() { return sv_rng()(); }
+inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
+    if (lo > hi) std::swap(lo, hi);
+    return std::uniform_int_distribution<uint64_t>(lo, hi)(sv_rng());
+}
+// IEEE 1364 rtl_dist_* algorithms (seed-exact, matches Verilator's verilated_probdist.cpp). Seed is in/out.
+inline double dbase_uniform(uint32_t& seed, int32_t start, int32_t end) {
+    const double d = 0.00000011920928955078125;
+    if (seed == 0) seed = 259341593u;
+    double a, b;
+    if (start >= end) { a = 0.0; b = 2147483647.0; } else { a = static_cast<double>(start); b = static_cast<double>(end); }
+    seed = 69069u * seed + 1u;
+    uint32_t st = (seed >> 9) | 0x3f800000u;
+    float fl; std::memcpy(&fl, &st, sizeof fl);
+    double c = static_cast<double>(fl);
+    c = c + (c * d);
+    return ((b - a) * (c - 1.0)) + a;
+}
+inline double dbase_normal(uint32_t& seed, int32_t mean, int32_t dev) {
+    double v1 = 0.0, v2 = 0.0, s = 1.0;
+    while (s >= 1.0 || s == 0.0) { v1 = dbase_uniform(seed, -1, 1); v2 = dbase_uniform(seed, -1, 1); s = v1 * v1 + v2 * v2; }
+    s = v1 * std::sqrt(-2.0 * std::log(s) / s);
+    return s * static_cast<double>(dev) + static_cast<double>(mean);
+}
+inline double dbase_exponential(uint32_t& seed, int32_t mean) {
+    double n = dbase_uniform(seed, 0, 1);
+    if (n != 0) n = -std::log(n) * mean;
+    return n;
+}
+inline double dbase_chi_square(uint32_t& seed, int32_t df) {
+    double x = 0.0;
+    if (df % 2) { x = dbase_normal(seed, 0, 1); x = x * x; }
+    for (int32_t k = 2; k <= df; k += 2) x = x + 2 * dbase_exponential(seed, 1);
+    return x;
+}
+inline int32_t dist_round(double r) { if (r >= 0) return static_cast<int32_t>(r + 0.5); r = -r; return -static_cast<int32_t>(r + 0.5); }
+inline int32_t dist_chi_square(uint32_t& s, int32_t df) { return df <= 0 ? 0 : dist_round(dbase_chi_square(s, df)); }
+inline int32_t dist_erlang(uint32_t& s, int32_t k, int32_t mean) {
+    if (k <= 0) return 0;
+    double x = 1.0;
+    for (int32_t i = 1; i <= k; ++i) x = x * dbase_uniform(s, 0, 1);
+    return dist_round(-static_cast<double>(mean) * std::log(x) / static_cast<double>(k));
+}
+inline int32_t dist_exponential(uint32_t& s, int32_t mean) { return mean <= 0 ? 0 : dist_round(dbase_exponential(s, mean)); }
+inline int32_t dist_normal(uint32_t& s, int32_t mean, int32_t sd) { return dist_round(dbase_normal(s, mean, sd)); }
+inline int32_t dist_poisson(uint32_t& s, int32_t mean) {
+    if (mean <= 0) return 0;
+    int32_t i = 0;
+    const double p = std::exp(-static_cast<double>(mean));
+    double q = dbase_uniform(s, 0, 1);
+    while (p < q) { ++i; q = dbase_uniform(s, 0, 1) * q; }
+    return i;
+}
+inline int32_t dist_t(uint32_t& s, int32_t df) {
+    if (df <= 0) return 0;
+    const double chi2 = dbase_chi_square(s, df);
+    const double root = std::sqrt(chi2 / static_cast<double>(df));
+    return dist_round(dbase_normal(s, 0, 1) / root);
+}
+inline int32_t dist_uniform(uint32_t& s, int32_t start, int32_t end) {
+    if (start >= end) return start;
+    int32_t i;
+    if (end != std::numeric_limits<int32_t>::max()) {
+        ++end;
+        const double r = dbase_uniform(s, start, end);
+        i = r >= 0 ? static_cast<int32_t>(r) : static_cast<int32_t>(r - 1);
+        if (i < start) i = start;
+        if (i >= end) i = end - 1;
+    } else if (start != std::numeric_limits<int32_t>::min()) {
+        --start;
+        const double r = dbase_uniform(s, start, end) + 1.0;
+        i = r >= 0 ? static_cast<int32_t>(r) : static_cast<int32_t>(r - 1);
+        if (i <= start) i = start + 1;
+        if (i > end) i = end;
+    } else {
+        double r = (dbase_uniform(s, start, end) + 2147483648.0) / 4294967295.0;
+        r = r * 4294967296.0 - 2147483648.0;
+        i = r >= 0 ? static_cast<int32_t>(r) : static_cast<int32_t>(r - 1);
+    }
+    return i;
+}
+inline int64_t sv_dist_uniform(int64_t lo, int64_t hi) {
+    if (lo > hi) std::swap(lo, hi);
+    return std::uniform_int_distribution<int64_t>(lo, hi)(sv_rng());
+}
+inline int64_t sv_dist_normal(double mean, double stddev) {
+    return static_cast<int64_t>(std::llround(std::normal_distribution<double>(mean, stddev > 0.0 ? stddev : 1.0)(sv_rng())));
+}
+inline int64_t sv_dist_poisson(double mean) {
+    return static_cast<int64_t>(std::poisson_distribution<int64_t>(mean > 0.0 ? mean : 1.0)(sv_rng()));
+}
+inline int64_t sv_dist_exponential(double mean) {
+    return static_cast<int64_t>(std::llround(std::exponential_distribution<double>(mean > 0.0 ? 1.0 / mean : 1.0)(sv_rng())));
+}
+inline int64_t sv_dist_chi_square(double dof) {
+    return static_cast<int64_t>(std::llround(std::chi_squared_distribution<double>(dof > 0.0 ? dof : 1.0)(sv_rng())));
+}
+inline int64_t sv_dist_t(double dof) {
+    return static_cast<int64_t>(std::llround(std::student_t_distribution<double>(dof > 0.0 ? dof : 1.0)(sv_rng())));
+}
+inline uint64_t sv_rtoi(uint64_t bits) {
+    const double d = std::bit_cast<double>(bits);
+    return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL;
+}
+// real -> integral by value, rounding half away from zero; the low 64 bits of the two's-complement result even when
+// the value is outside int64 (IEEE 1800 6.12.2: the vector receives the integer, truncated to its width).
+inline uint64_t sv_real_to_u64(double d) {
+    if (std::isnan(d) || std::isinf(d)) return 0;
+    double a = std::round(std::fabs(d));
+    uint64_t m;
+    if (a < 9223372036854775808.0) m = static_cast<uint64_t>(a);
+    else m = static_cast<uint64_t>(std::fmod(a, 18446744073709551616.0));
+    return d < 0 ? (0ULL - m) : m;
+}
+inline uint64_t sv_itor(int64_t v) { return std::bit_cast<uint64_t>(static_cast<double>(v)); }
+inline uint32_t sv_shortreal_to_bits(double d) { return std::bit_cast<uint32_t>(static_cast<float>(d)); }
+inline double sv_bits_to_shortreal(uint32_t b) { return static_cast<double>(std::bit_cast<float>(b)); }
+
+struct VBitStream {
+    std::vector<uint8_t> bits;
+    size_t size() const { return bits.size(); }
+    void push_u64(uint64_t v, uint32_t w) {
+        for (uint32_t i = w; i-- > 0;)
+            bits.push_back(i < 64u ? static_cast<uint8_t>((v >> i) & 1ULL) : 0u);
+    }
+    void push_words(const uint64_t* words, uint32_t w) {
+        if (!words) {
+            for (uint32_t i = 0; i < w; ++i) bits.push_back(0u);
+            return;
+        }
+        for (uint32_t i = w; i-- > 0;)
+            bits.push_back(static_cast<uint8_t>((words[i >> 6] >> (i & 63u)) & 1ULL));
+    }
+    void push_str(std::string_view s) {
+        for (unsigned char ch : s) push_u64(ch, 8u);
+    }
+    void reverse_slices(uint32_t slice_w) {
+        const size_t n = bits.size();
+        if (slice_w == 0u || slice_w >= n) return;
+        std::vector<uint8_t> out;
+        out.reserve(n);
+        size_t rem = n;
+        while (rem > 0) {
+            const size_t chunk = std::min<size_t>(slice_w, rem);
+            const size_t lo = rem - chunk;
+            out.insert(out.end(), bits.begin() + static_cast<std::ptrdiff_t>(lo),
+                       bits.begin() + static_cast<std::ptrdiff_t>(rem));
+            rem = lo;
+        }
+        bits = std::move(out);
+    }
+    uint64_t pop_u64(uint32_t w, size_t& pos) const {
+        uint64_t v = 0;
+        const uint32_t take = std::min<uint32_t>(w, 64u);
+        for (uint32_t k = 0; k < w; ++k) {
+            const uint64_t b = (pos < bits.size()) ? static_cast<uint64_t>(bits[pos] & 1u) : 0ULL;
+            ++pos;
+            if (w - 1u - k < take) v = (v << 1) | b;
+        }
+        return v;
+    }
+    void pop_words(uint64_t* words, uint32_t w, size_t& pos) const {
+        const uint32_t nw = (w + 63u) >> 6;
+        std::fill_n(words, nw, 0ULL);
+        for (uint32_t k = 0; k < w; ++k) {
+            const uint64_t b = (pos < bits.size()) ? static_cast<uint64_t>(bits[pos] & 1u) : 0ULL;
+            ++pos;
+            if (b) {
+                const uint32_t bit = w - 1u - k;
+                words[bit >> 6] |= (1ULL << (bit & 63u));
+            }
+        }
+    }
+};
+
+struct VAnyVal {
+    std::variant<std::monostate, uint64_t, std::string, std::shared_ptr<void>, double> v;
+    VAnyVal() = default;
+    VAnyVal(uint64_t x) : v(x) {}
+    VAnyVal(int64_t x) : v(static_cast<uint64_t>(x)) {}
+    VAnyVal(uint32_t x) : v(static_cast<uint64_t>(x)) {}
+    VAnyVal(int32_t x) : v(static_cast<uint64_t>(static_cast<uint32_t>(x))) {}
+    VAnyVal(double d) : v(d) {}
+    VAnyVal(std::string s) : v(std::move(s)) {}
+    template <typename T> VAnyVal(std::shared_ptr<T> p) : v(std::static_pointer_cast<void>(std::move(p))) {}
+    VAnyVal(std::nullptr_t) : v(std::shared_ptr<void>{}) {}
+    uint64_t as_u64() const {
+        if (auto* p = std::get_if<uint64_t>(&v)) return *p;
+        if (auto* d = std::get_if<double>(&v)) return std::bit_cast<uint64_t>(*d);
+        return 0ULL;
+    }
+    double as_double() const {
+        if (auto* d = std::get_if<double>(&v)) return *d;
+        if (auto* p = std::get_if<uint64_t>(&v)) return static_cast<double>(*p);
+        return 0.0;
+    }
+    std::string as_str() const {
+        if (auto* s = std::get_if<std::string>(&v)) return *s;
+        return {};
+    }
+    template <typename T> std::shared_ptr<T> as_ptr() const {
+        if (auto* sp = std::get_if<std::shared_ptr<void>>(&v)) return std::static_pointer_cast<T>(*sp);
+        return {};
+    }
+};
+
+// Fast <charconv>-backed SV packed-string / std::string conversion helpers
+inline std::string sv_u64_to_str(uint64_t v) {
+    std::string s;
+    for (int i = 7; i >= 0; --i) {
+        const char ch = static_cast<char>((v >> (i * 8)) & 0xffu);
+        if (ch) s.push_back(ch);
+    }
+    return s;
+}
+inline uint64_t sv_str_to_u64(std::string_view s) {
+    uint64_t v = 0;
+    const size_t start = s.size() > 8 ? s.size() - 8 : 0;
+    for (size_t i = start; i < s.size(); ++i) v = (v << 8) | static_cast<uint8_t>(s[i]);
+    return v;
+}
+inline int64_t sv_str_parse_int(std::string_view s, int base) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    std::string clean;
+    clean.reserve(s.size());
+    for (char c : s) if (c != '_') clean.push_back(c);
+    int64_t val = 0;
+    std::from_chars(clean.data(), clean.data() + clean.size(), val, base);
+    return val;
+}
+inline int64_t sv_str_atoi(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 10); }
+inline int64_t sv_str_atohex(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 16); }
+inline int64_t sv_str_atobin(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 2); }
+inline int64_t sv_str_atooct(uint64_t v) { return sv_str_parse_int(sv_u64_to_str(v), 8); }
+inline int64_t sv_str_atoi(std::string_view s) { return sv_str_parse_int(s, 10); }
+inline int64_t sv_str_atohex(std::string_view s) { return sv_str_parse_int(s, 16); }
+inline int64_t sv_str_atobin(std::string_view s) { return sv_str_parse_int(s, 2); }
+inline int64_t sv_str_atooct(std::string_view s) { return sv_str_parse_int(s, 8); }
+inline uint64_t sv_str_atoreal(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    std::string clean;
+    for (char c : s) if (c != '_') clean.push_back(c);
+    double val = 0.0;
+    std::from_chars(clean.data(), clean.data() + clean.size(), val);
+    return std::bit_cast<uint64_t>(val);
+}
+inline std::string sv_str_toupper_s(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return s;
+}
+inline std::string sv_str_tolower_s(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+inline std::string sv_str_substr_s(std::string_view s, int64_t i, int64_t j) {
+    if (i < 0 || j < i || static_cast<size_t>(j) >= s.size()) return {};
+    return std::string(s.substr(static_cast<size_t>(i), static_cast<size_t>(j - i + 1)));
+}
+inline uint64_t sv_str_getc_s(std::string_view s, int64_t i) {
+    if (i < 0 || static_cast<size_t>(i) >= s.size()) return 0ULL;
+    return static_cast<uint8_t>(s[static_cast<size_t>(i)]);
+}
+inline void sv_str_putc_s(std::string& s, int64_t i, uint64_t c) {
+    if (i >= 0 && static_cast<size_t>(i) < s.size() && (c & 0xffu) != 0) s[static_cast<size_t>(i)] = static_cast<char>(c & 0xffu);
+}
+inline void sv_str_itoa_s(std::string& s, int64_t v) { s = std::format("{}", v); }
+inline void sv_str_hextoa_s(std::string& s, uint64_t v) { s = std::format("{:x}", v); }
+inline void sv_str_octtoa_s(std::string& s, uint64_t v) { s = std::format("{:o}", v); }
+inline void sv_str_bintoa_s(std::string& s, uint64_t v) { s = std::format("{:b}", v); }
+inline void sv_str_realtoa_s(std::string& s, uint64_t bits) { s = std::format("{:g}", std::bit_cast<double>(bits)); }
+inline std::string sv_str_rep_s(std::string_view s, uint64_t n) {
+    std::string out; out.reserve(s.size() * static_cast<size_t>(n));
+    for (uint64_t i = 0; i < n; ++i) out.append(s);
+    return out;
+}
+inline int64_t sv_str_compare(std::string_view a, std::string_view b) {
+    const int c = a.compare(b);
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+inline int64_t sv_str_icompare(std::string_view a, std::string_view b) {
+    const int c = sv_str_tolower_s(std::string(a)).compare(sv_str_tolower_s(std::string(b)));
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+inline uint64_t sv_str_toupper(uint64_t v) { return sv_str_to_u64(sv_str_toupper_s(sv_u64_to_str(v))); }
+inline uint64_t sv_str_tolower(uint64_t v) { return sv_str_to_u64(sv_str_tolower_s(sv_u64_to_str(v))); }
+inline uint64_t sv_str_substr(uint64_t v, int64_t i, int64_t j) { return sv_str_to_u64(sv_str_substr_s(sv_u64_to_str(v), i, j)); }
+inline int64_t sv_str_compare(uint64_t a, uint64_t b) { return sv_str_compare(sv_u64_to_str(a), sv_u64_to_str(b)); }
+inline int64_t sv_str_icompare(uint64_t a, uint64_t b) { return sv_str_icompare(sv_u64_to_str(a), sv_u64_to_str(b)); }
+inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unused]] uint64_t now = 0, uint64_t scale = 0) {
+    std::vector<FmtArg> args(list);
+    std::string out;
+    size_t i = 0;
+    if (!args.empty() && (args[0].k == FmtArg::S || args[0].k == FmtArg::R)) {
+        const std::string f = args[0].k == FmtArg::S ? fmt_unescape(args[0].s) : args[0].r;
+        i = 1;
+        for (size_t c = 0; c < f.size(); ++c) {
+            if (f[c] != '%') { out += f[c]; continue; }
+            if (c + 1 < f.size() && f[c + 1] == '%') { out += '%'; ++c; continue; }
+            const bool left = c + 1 < f.size() && f[c + 1] == '-';
+            if (left) ++c;
+            bool zpad = false; int minw = -1;
+            if (c + 1 < f.size() && f[c + 1] == '0') { zpad = true; ++c; minw = 0; }
+            while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) {
+                minw = (minw < 0 ? 0 : minw) * 10 + (f[++c] - '0');
+            }
+            int prec = -1;
+            if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = prec * 10 + (f[++c] - '0'); }
+            if (c + 1 >= f.size()) break;
+            const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
+            if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
+            if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
+            if (i >= args.size()) continue;
+            const FmtArg& a = args[i++];
+            check_logic_spec(a, sp);
+            if (a.enum_name && (sp == 's' || sp == 'p')) {
+                out += enum_text(a, sp, minw, left, zpad);
+                continue;
+            }
+            if (sp == 't') {
+                // Like a numeric conversion, %t consumes its own argument.
+                // Only an explicit time format needs conversion into ticks.
+                if (a.k==FmtArg::S || a.k==FmtArg::R || a.real_value) {
+                    std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
+                    std::exit(1);
+                }
+                if (sv_timefmt().set) {
+                    uint64_t ticks = a.low_word();
+                    if (scale) ticks *= scale;
+                    else for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
+                    out += sv_fmt_time(ticks, zpad ? 0 : minw);
+                } else out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
+                continue;
+            }
+            if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
+            if (sp == 's') {
+                append_string_field(out, a, zpad && minw == 0, minw, left);
+            } else if (sp == 'c') {
+                out += static_cast<char>(a.k == FmtArg::S ? a.s[0] : a.k == FmtArg::R ? (a.r.empty() ? '\0' : a.r[0]) : (a.low_word() & 0xffu));
+            } else if (sp == 'p' || sp == 'd' || sp == 'u' || sp == 'z' || sp == 'h' || sp == 'x' || sp == 'b' || sp == 'o') {
+                if (a.k == FmtArg::R && (sp == 'x' || sp == 'h' || sp == 'o' || sp == 'b')) {
+                    // string argument in a numeric radix: the bytes as a packed value
+                    const char* dg = "0123456789abcdef";
+                    for (unsigned char ch : a.r) { if (sp == 'b') { for (int q = 7; q >= 0; --q) out += ((ch >> q) & 1) ? '1' : '0'; } else if (sp == 'o') { out += static_cast<char>('0' + ((ch >> 6) & 3)); out += static_cast<char>('0' + ((ch >> 3) & 7)); out += static_cast<char>('0' + (ch & 7)); } else { out += dg[ch >> 4]; out += dg[ch & 15]; } }
+                }
+                else if (a.k == FmtArg::R) out += a.r;
+                else if (sp == 'u' || sp == 'z') fmt_append_uz(out, a, sp == 'z');
+                else if (sp == 'p' && a.has_object_pattern()) out += a.r;
+                else if (sp == 'p' && a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
+                else if (sp == 'p') out += zpad ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
+                else if (sp == 'd') out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
+                else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
+                else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
+            } else if (sp == 'f' || sp == 'g' || sp == 'e') {
+                out += fmt_real(std::bit_cast<double>(a.u), sp, minw, prec);
+            } else {
+                out += std::format("{}", a.u);
+            }
+        }
+    }
+    while (i < args.size()) {
+        const FmtArg& a = args[i++];
+        if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        else if (a.k == FmtArg::R) out += a.r;
+        else out += fmt_digits(a, 'd', false, 0);
+    }
+    return out;
+}
+inline uint64_t sv_sformatf_u64(std::initializer_list<FmtArg> list, uint64_t now = 0) {
+    return sv_str_to_u64(sv_format_str(list, now));
+}
+inline uint64_t sv_wired_resolve_u64(bool is_and, std::initializer_list<uint64_t> drivers, uint32_t width) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t acc = is_and ? mask : 0ULL;
+    bool any = false;
+    for (uint64_t d : drivers) {
+        any = true;
+        acc = is_and ? (acc & d) : (acc | d);
+    }
+    return (any ? acc : 0ULL) & mask;
+}
+inline uint64_t sv_tri_pull_u64(uint32_t width, bool pull_high) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    return pull_high ? mask : 0ULL;
+}
+inline uint64_t sv_tri_resolve_u64(uint32_t width, bool pull_high, std::initializer_list<std::pair<uint64_t, uint64_t>> drivers) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t driven_mask = 0ULL, res = 0ULL;
+    for (auto [val, en] : drivers) {
+        driven_mask |= en;
+        res |= (val & en);
+    }
+    const uint64_t pull = pull_high ? mask : 0ULL;
+    return ((res & driven_mask) | (pull & ~driven_mask)) & mask;
+}
+struct StrengthDriver {
+    uint64_t val = 0ULL;
+    uint64_t valid_mask = 0ULL;
+    uint8_t s0 = 0;
+    uint8_t s1 = 0;
+};
+inline int sv_strength_rank(uint8_t vpi_s) noexcept {
+    switch (vpi_s) {
+        case 1: return 0;   // highz
+        case 2: return 1;   // small
+        case 4: return 2;   // medium
+        case 8: return 3;   // weak
+        case 16: return 4;  // large
+        case 32: return 5;  // pull
+        case 64: return 6;  // strong
+        case 128: return 7; // supply
+        default: return 6;  // unspecified defaults to strong
+    }
+}
+inline uint64_t sv_strength_resolve_u64(std::initializer_list<StrengthDriver> drivers,
+                                        uint32_t width, bool pull_high = false) {
+    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t out = 0ULL;
+    for (uint32_t k = 0; k < width && k < 64u; ++k) {
+        const uint64_t bm = 1ULL << k;
+        int best_r = -1;
+        bool has0 = false, has1 = false;
+        for (const auto& d : drivers) {
+            if ((d.valid_mask & bm) == 0ULL) continue;
+            const bool bit = (d.val & bm) != 0ULL;
+            const int r = sv_strength_rank(bit ? d.s1 : d.s0);
+            if (r == 0) continue; // highz does not drive
+            if (r > best_r) {
+                best_r = r;
+                has0 = !bit;
+                has1 = bit;
+            } else if (r == best_r) {
+                if (bit) has1 = true;
+                else has0 = true;
+            }
+        }
+        if (best_r < 0) {
+            if (pull_high) out |= bm;
+        } else if (has1) {
+            out |= bm;
+        }
+        // Equal-strength 0/1 conflict matches sv_tri_resolve_u64 two-state OR resolution (Verilator V3Tristate).
+    }
+    return out & mask;
+}
+// SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
+// ---------------------------------------------------------------------------------------------------------------
+namespace sva {
+struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
+struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; bool nonconsec = false; std::vector<uint64_t> locals; };
+struct Seq {
+    std::vector<Step> steps;
+    // A normal linear sequence starts at zero. Composed sequences may
+    // have additional alternatives with their own terminal markers.
+    std::vector<uint16_t> alternatives;
+    void begin(std::vector<Thread>& threads, const std::vector<uint64_t>& init_l = {}) const {
+        Thread t0; t0.locals = init_l; threads.push_back(std::move(t0));
+        for (auto index : alternatives) {
+            Thread ti; ti.s = index; ti.locals = init_l;
+            threads.push_back(std::move(ti));
+        }
+    }
+};
+struct Group {
+    std::vector<Thread> th;
+    std::vector<Thread> th2;
+    bool m1 = false;
+    bool m2 = false;
+    std::vector<uint64_t> locals;
+};
+struct Abort {
+    bool accept = false;
+    bool sync = false;
+    std::function<bool()> cond;
+};
+struct Prop {
+    int kind = 0;  // 0 assert, 1 assume, 2 cover
+    std::string name;
+    std::vector<std::function<bool(const std::vector<uint64_t>&)>> leaf;
+    std::vector<uint64_t> init_locals;
+    std::vector<std::function<void(std::vector<uint64_t>&)>> match_fns;
+    std::function<bool()> disable;
+    std::function<bool()> accept_cond;
+    std::function<bool()> reject_cond;
+    std::vector<Abort> aborts;
+    std::function<bool()> enabled;
+    bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
+    bool ante_isolate = false, has_and_rhs = false;
+    uint64_t last_kill_seq = 0;
+    Seq ante, cons, cons2;
+    std::vector<Thread> ante_th;
+    std::vector<Group> ante_groups;
+    std::vector<Group> groups, pending;
+    uint64_t passes = 0, fails = 0;
+
+    void kill() {
+        ante_th.clear();
+        ante_groups.clear();
+        groups.clear();
+        pending.clear();
+    }
+
+    // Advances the threads of `q` by one clock tick; returns the number of sequence matches completed at this tick.
+    int advance(const Seq& q, std::vector<Thread>& th, std::vector<std::vector<uint64_t>>* matched_locals = nullptr) {
+        std::vector<Thread> out;
+        std::vector<Thread> work = th;
+        auto push_uniq = [](std::vector<Thread>& vec, const Thread& x) {
+            for (const auto& y : vec)
+                if (y.s == x.s && y.d == x.d && y.rep == x.rep && y.fresh == x.fresh &&
+                    y.nonconsec == x.nonconsec && y.locals == x.locals) return;
+            vec.push_back(x);
+        };
+        auto apply_match = [&](const Thread& src, int mfn) -> std::vector<uint64_t> {
+            std::vector<uint64_t> ml = src.locals;
+            if (mfn >= 0 && static_cast<size_t>(mfn) < match_fns.size() && match_fns[static_cast<size_t>(mfn)])
+                match_fns[static_cast<size_t>(mfn)](ml);
+            return ml;
+        };
+        int matches = 0;
+        while (!work.empty()) {
+            Thread t = std::move(work.back()); work.pop_back();
+            const Step& st = q.steps[t.s];
+            const bool is_last = st.terminal || static_cast<size_t>(t.s) + 1 == q.steps.size();
+            if (st.rep_kind != 0) {
+                if (!t.nonconsec) {
+                    if (!t.fresh) ++t.d;
+                    if (t.d > st.dmax) continue;
+                    const bool evalNow = t.d >= st.dmin;
+                    t.fresh = false;
+                    if (!evalNow) { push_uniq(out, t); continue; }
+                    if (t.d < st.dmax) push_uniq(out, t);
+                } else {
+                    t.fresh = false;
+                }
+                const bool v = leaf[static_cast<size_t>(st.leaf)](t.locals);
+                if (v) {
+                    const int rep = t.rep + 1;
+                    if (rep <= st.rmax) {
+                        if (rep >= st.rmin) {
+                            auto ml = apply_match(t, st.match_fn);
+                            if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
+                            else {
+                                Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
+                                if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
+                                else { nt.fresh = false; push_uniq(out, nt); }
+                            }
+                        }
+                        if (rep < st.rmax || st.rep_kind == 2) {
+                            Thread rt; rt.s = t.s; rt.d = 0; rt.rep = rep; rt.fresh = false; rt.nonconsec = true; rt.locals = t.locals;
+                            push_uniq(out, rt);
+                        }
+                    }
+                } else {
+                    if (st.rep_kind == 2 && t.rep >= st.rmin) {
+                        auto ml = apply_match(t, st.match_fn);
+                        if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
+                        else {
+                            Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
+                            if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
+                            else { nt.fresh = false; push_uniq(out, nt); }
+                        }
+                    }
+                    if (t.rep < st.rmax || (st.rep_kind == 2 && t.rep <= st.rmax)) {
+                        Thread rt; rt.s = t.s; rt.d = 0; rt.rep = t.rep; rt.fresh = false; rt.nonconsec = true; rt.locals = t.locals;
+                        push_uniq(out, rt);
+                    }
+                }
+                continue;
+            }
+            bool evalNow;
+            if (t.rep > 0) evalNow = true;
+            else {
+                if (!t.fresh) ++t.d;
+                if (t.d > st.dmax) continue;
+                evalNow = t.d >= st.dmin;
+            }
+            t.fresh = false;
+            if (!evalNow) { out.push_back(std::move(t)); continue; }
+            const bool v = leaf[static_cast<size_t>(st.leaf)](t.locals);
+            // A match now does not consume later legal delay choices.
+            if (t.rep == 0 && t.d < st.dmax) out.push_back(t);
+            if (!v) continue;
+            const int rep = t.rep + 1;
+            if (rep >= st.rmin) {
+                auto ml = apply_match(t, st.match_fn);
+                if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
+                else {
+                    Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
+                    if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
+                    else { nt.fresh = false; out.push_back(std::move(nt)); }
+                }
+            }
+            if (rep < st.rmax) { Thread rt = t; rt.rep = rep; rt.d = 0; out.push_back(std::move(rt)); }
+        }
+        th.swap(out);
+        return matches;
+    }
+    Group fresh_group(const std::vector<uint64_t>& lvars) const {
+        Group g;
+        g.locals = lvars;
+        cons.begin(g.th, lvars);
+        if (has_and_rhs) cons2.begin(g.th2, lvars);
+        return g;
+    }
+    // One clock tick on sampled values. Returns true if the property failed at this tick.
+    bool tick() {
+        if (disable && disable()) { kill(); return false; }
+        for (auto& g : pending) groups.push_back(std::move(g));
+        pending.clear();
+        const bool start_new = !enabled || enabled();
+        bool failed = false;
+        if (has_ante) {
+            if (followed_by || ante_isolate) {
+                if (start_new) { Group ag; ag.locals = init_locals; ante.begin(ag.th, init_locals); ante_groups.push_back(std::move(ag)); }
+                std::vector<Group> keep_ag;
+                for (auto& ag : ante_groups) {
+                    std::vector<std::vector<uint64_t>> mlocs;
+                    const int m = advance(ante, ag.th, &mlocs);
+                    for (auto& ml : mlocs) (nonoverlap ? pending : groups).push_back(fresh_group(ml));
+                    if (followed_by && m == 0 && ag.th.empty()) {
+                        if (neg) ++passes; else { ++fails; failed = true; }
+                    } else if (!ag.th.empty()) {
+                        keep_ag.push_back(std::move(ag));
+                    }
+                }
+                ante_groups.swap(keep_ag);
+            } else {
+                if (start_new) ante.begin(ante_th, init_locals);
+                if (!ante_th.empty()) {
+                    std::vector<std::vector<uint64_t>> mlocs;
+                    advance(ante, ante_th, &mlocs);
+                    for (auto& ml : mlocs) (nonoverlap ? pending : groups).push_back(fresh_group(ml));
+                }
+            }
+        } else if (start_new) {
+            groups.push_back(fresh_group(init_locals));
+        }
+        const size_t n_act = groups.size() + pending.size() + ante_groups.size();
+        if (n_act > 0) {
+            if (!aborts.empty()) {
+                for (const auto& ab : aborts) {
+                    if (ab.cond && ab.cond()) {
+                        if (ab.accept) {
+                            if (neg) { fails += n_act; failed = true; } else passes += n_act;
+                        } else {
+                            if (neg) passes += n_act; else { fails += n_act; failed = true; }
+                        }
+                        kill();
+                        return failed;
+                    }
+                }
+            } else {
+                const bool ab_acc = accept_cond && accept_cond();
+                const bool ab_rej = !ab_acc && reject_cond && reject_cond();
+                if (ab_acc) {
+                    if (neg) { fails += n_act; failed = true; } else passes += n_act;
+                    kill();
+                    return failed;
+                }
+                if (ab_rej) {
+                    if (neg) passes += n_act; else { fails += n_act; failed = true; }
+                    kill();
+                    return failed;
+                }
+            }
+        }
+        std::vector<Group> keep;
+        for (auto& g : groups) {
+            if (has_and_rhs) {
+                if (!g.m1 && !g.th.empty()) {
+                    if (advance(cons, g.th) > 0) g.m1 = true;
+                }
+                if (!g.m2 && !g.th2.empty()) {
+                    if (advance(cons2, g.th2) > 0) g.m2 = true;
+                }
+                if (g.m1 && g.m2) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
+                if ((!g.m1 && g.th.empty()) || (!g.m2 && g.th2.empty())) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
+                keep.push_back(std::move(g));
+            } else {
+                const int m = advance(cons, g.th);
+                if (m > 0) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
+                if (g.th.empty()) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
+                keep.push_back(std::move(g));
+            }
+        }
+        groups.swap(keep);
+        return failed;
+    }
+};
+}  // namespace sva
+
+enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
+
+struct H {
+    using TimerHeap = heapforge::static_indexed_heap<H*, uint64_t, 4096, 4, true>;
+    int kind = HK_SIG;
+    int32_t a = 0;      // scope / sig / arr index
+    int64_t b = 0;      // word element index or range value
+    bool dyn = false;   // user-owned (must be freed)
+    // iterator
+    std::vector<H*> items; size_t cursor = 0;
+    // callback
+    s_cb_data cb{}; s_vpi_time cbt{}; s_vpi_value cbv{}; bool active = true; uint64_t fire = 0;
+    std::vector<uint64_t> snap; std::string snap_str; uint32_t seq = 0; vpiHandle obj_user = nullptr;
+    TimerHeap::handle_type heap_h{}; bool in_heap = false;
+};
+
+struct Runtime {
+    static Runtime& instance() { static Runtime r; return r; }
+
+    VerilatedContext* ctx = nullptr;
+    std::function<void()> eval_fn;
+    const void* owner = nullptr;
+    std::string product = "VeloSim";
+    std::vector<ScopeDesc> scopes;
+    std::vector<SigDesc> sigs;
+    std::vector<ArrDesc> arrs;
+    std::unordered_map<std::string, int32_t> sig_names;
+    std::unordered_map<std::string, int32_t> arr_names;
+    std::unordered_map<std::string, int32_t> scope_names;
+    std::vector<std::unique_ptr<H>> sig_h, scope_h, arr_h;
+    std::unordered_map<H*, std::unique_ptr<H>> dyn;
+    std::unordered_set<const H*> canon;
+    std::vector<H*> cbs;
+    heapforge::ownership_domain timer_domain;
+    H::TimerHeap timer_heap{timer_domain};
+    struct Pend { View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
+    std::vector<Pend> pending;
+    std::string err, sbuf;
+    std::vector<s_vpi_vecval> vbuf;
+    uint32_t cb_seq = 0;
+    s_vpi_error_info einfo{};
+
+    // Referencing every exported entry point from code that always runs keeps the linker from dropping them,
+    // so a host (e.g. a native VPI client) can find them with GetProcAddress/dlsym on the executable.
+    static void keep_exports();
+    void attach(VerilatedContext* c, std::function<void()> ev, const void* who, const char* prod) {
+        keep_exports();
+        if (owner && owner != who) detach(owner);
+        ctx = c ? c : Verilated::defaultContextp();
+        eval_fn = std::move(ev);
+        owner = who;
+        product = prod ? prod : "VeloSim";
+        scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
+    }
+    void detach(const void* who) {
+        if (owner != who) return;
+        owner = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
+        sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
+        sig_names.clear(); arr_names.clear(); scope_names.clear();
+    }
+    int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false, int32_t timeunit = INT32_MIN, int32_t timeprec = INT32_MIN) {
+        ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
+        s.timeunit = (timeunit == INT32_MIN) ? (ctx ? ctx->timeunit() : -12) : timeunit;
+        s.timeprec = (timeprec == INT32_MIN) ? (ctx ? ctx->timeprecision() : -12) : timeprec;
+        s.full = parent < 0 ? s.name : scopes[static_cast<size_t>(parent)].full + "." + s.name;
+        scopes.push_back(s);
+        auto h = std::make_unique<H>(); h->kind = HK_SCOPE; h->a = static_cast<int32_t>(scopes.size() - 1);
+        canon.insert(h.get());
+        scope_h.push_back(std::move(h));
+        const int32_t id = static_cast<int32_t>(scopes.size() - 1);
+        scope_names.emplace(s.full, id); scope_names.emplace("TOP." + s.full, id); scope_names.emplace("top." + s.full, id);
+        if (parent < 0) { scope_names.emplace("TOP", id); scope_names.emplace("top", id); }
+        return id;
+    }
+    void add_sig(int32_t scope, const char* name, void* ptr, uint32_t width, int32_t dir, bool sgn, int32_t left = INT32_MIN, int32_t right = 0, bool has_range = false, void* b_ptr = nullptr, bool dirty_w = false) {
+        SigDesc s; s.name = name; s.scope = scope; s.ptr = ptr; s.width = width; s.dir = dir; s.sgn = sgn; s.b_ptr = b_ptr; s.dirty_w = dirty_w;
+        if (left == INT32_MIN) { s.left = static_cast<int32_t>(width) - 1; s.right = 0; s.has_range = width > 1; }
+        else { s.left = left; s.right = right; s.has_range = has_range; }
+        s.full = scopes[static_cast<size_t>(scope)].full + "." + s.name;
+        sigs.push_back(s);
+        auto h = std::make_unique<H>(); h->kind = HK_SIG; h->a = static_cast<int32_t>(sigs.size() - 1);
+        canon.insert(h.get());
+        sig_h.push_back(std::move(h));
+        const int32_t id = static_cast<int32_t>(sigs.size() - 1);
+        sig_names.emplace(s.full, id); sig_names.emplace("TOP." + s.full, id);
+        if (scope == 0) { sig_names.emplace("TOP." + s.name, id); sig_names.emplace(s.name, id); }
+    }
+    // Elaborated module parameters are exposed as read-only vpiParameter objects backed by runtime-owned storage.
+    std::deque<std::vector<uint64_t>> pstore;
+    void add_param(int32_t scope, const char* name, uint64_t value, uint32_t width, bool sgn) {
+        pstore.emplace_back(std::max<uint32_t>(1u, nwords(width)), 0ULL);
+        pstore.back()[0] = value;
+        add_sig(scope, name, pstore.back().data(), width, 0, sgn);
+        sigs.back().is_param = true;
+    }
+    void add_arr(int32_t scope, const char* name, void* base, uint32_t ew, uint32_t stride, int64_t lo, int64_t depth, bool sgn, uint32_t b_offset = 0) {
+        ArrDesc a; a.name = name; a.scope = scope; a.base = base; a.ew = ew; a.stride = stride; a.lo = lo; a.depth = depth; a.sgn = sgn; a.b_offset = b_offset;
+        a.full = scopes[static_cast<size_t>(scope)].full + "." + a.name;
+        arrs.push_back(a);
+        auto h = std::make_unique<H>(); h->kind = HK_ARR; h->a = static_cast<int32_t>(arrs.size() - 1);
+        canon.insert(h.get());
+        arr_h.push_back(std::move(h));
+        const int32_t id = static_cast<int32_t>(arrs.size() - 1);
+        arr_names.emplace(a.full, id); arr_names.emplace("TOP." + a.full, id);
+        if (scope == 0) { arr_names.emplace("TOP." + a.name, id); arr_names.emplace(a.name, id); }
+    }
+
+    // Array words are canonical: the same (array, element) always yields the same handle.
+    std::unordered_map<uint64_t, std::unique_ptr<H>> word_h;
+    H* word(int32_t arr, int64_t k) {
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(arr)) << 32) ^ static_cast<uint64_t>(k);
+        auto it = word_h.find(key);
+        if (it != word_h.end()) return it->second.get();
+        auto h = std::make_unique<H>(); h->kind = HK_WORD; h->a = arr; h->b = k;
+        H* p = h.get(); canon.insert(p); word_h.emplace(key, std::move(h)); return p;
+    }
+    H* make(int kind, int32_t a, int64_t b) {
+        auto h = std::make_unique<H>(); h->kind = kind; h->a = a; h->b = b; h->dyn = true;
+        H* p = h.get(); dyn.emplace(p, std::move(h)); return p;
+    }
+    H* find(vpiHandle v) {
+        H* p = reinterpret_cast<H*>(v);
+        if (!p) return nullptr;
+        if (canon.count(p) || dyn.count(p)) return p;
+        return nullptr;
+    }
+    View view(H* h) {
+        View v;
+        if (h->kind == HK_SIG) { const SigDesc& s = sigs[static_cast<size_t>(h->a)]; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; v.dirty_w = s.dirty_w; }
+        else if (h->kind == HK_WORD) { const ArrDesc& a = arrs[static_cast<size_t>(h->a)]; v.ptr = static_cast<char*>(a.base) + static_cast<size_t>(h->b) * a.stride; v.width = a.ew; v.sgn = a.sgn; v.dirty_w = true; if (a.b_offset) v.b_ptr = static_cast<char*>(v.ptr) + a.b_offset; }
+        return v;
+    }
+    uint64_t now() const { return ctx ? ctx->time() : 0; }
+};
+
+inline void set_err(const char* m) { Runtime::instance().err = m; }
+
+// ---- value formatting ----
+inline unsigned bit_of(const uint64_t* w, uint32_t i) { return static_cast<unsigned>((w[i >> 6] >> (i & 63)) & 1ULL); }
+inline char ab_char(unsigned a, unsigned b) { return b ? (a ? 'x' : 'z') : (a ? '1' : '0'); }
+
+inline std::string fmt_radix(const uint64_t* a, const uint64_t* b, uint32_t width, int bitsPer) {
+    std::string out;
+    const int digits = static_cast<int>((width + bitsPer - 1) / bitsPer);
+    for (int d = digits - 1; d >= 0; --d) {
+        unsigned v = 0; int total = 0, nx = 0, nz = 0;
+        for (int bit = 0; bit < bitsPer; ++bit) {
+            const uint32_t pos = static_cast<uint32_t>(d * bitsPer + bit);
+            if (pos >= width) continue;
+            ++total;
+            const unsigned ba = bit_of(a, pos), bb = bit_of(b, pos);
+            if (bb) { if (ba) ++nx; else ++nz; } else v |= ba << bit;
+        }
+        const int nu = nx + nz;
+        if (nu == 0) out += "0123456789abcdef"[v];
+        else if (nu == total) out += nz == 0 ? 'x' : nx == 0 ? 'z' : 'X';
+        else out += nx ? 'X' : 'Z';
+    }
+    return out;
+}
+inline std::string fmt_dec(const std::vector<uint64_t>& in, uint32_t width, bool sgn) {
+    // 32-bit limbs keep the long division portable (no 128-bit integer required).
+    const uint32_t n = (width + 31u) / 32u;
+    std::vector<uint32_t> w(n);
+    for (uint32_t i = 0; i < n; ++i) w[i] = static_cast<uint32_t>(in[i >> 1] >> ((i & 1u) * 32u));
+    bool neg = false;
+    if (sgn && ((w[(width - 1) >> 5] >> ((width - 1) & 31)) & 1u)) {
+        neg = true;
+        uint64_t carry = 1;
+        for (uint32_t i = 0; i < n; ++i) { const uint64_t x = static_cast<uint64_t>(~w[i]) + carry; w[i] = static_cast<uint32_t>(x); carry = x >> 32; }
+        if (width % 32u) w[n - 1] &= static_cast<uint32_t>((1ULL << (width % 32u)) - 1ULL);
+    }
+    std::string s;
+    for (;;) {
+        bool zero = true; uint64_t rem = 0;
+        for (uint32_t i = n; i-- > 0;) {
+            const uint64_t cur = (rem << 32) | w[i];
+            w[i] = static_cast<uint32_t>(cur / 1000000000ULL); rem = cur % 1000000000ULL;
+            if (w[i]) zero = false;
+        }
+        char buf[16];
+        if (zero) { std::snprintf(buf, sizeof buf, "%llu", static_cast<unsigned long long>(rem)); s = std::string(buf) + s; break; }
+        std::snprintf(buf, sizeof buf, "%09llu", static_cast<unsigned long long>(rem)); s = std::string(buf) + s;
+    }
+    return neg ? "-" + s : s;
+}
+
+inline void get_value(const View& v, p_vpi_value val) {
+    Runtime& rt = Runtime::instance();
+    const uint32_t n = nwords(v.width);
+    Planes P(n);
+    uint64_t* const a = P.a; uint64_t* const b = P.b;
+    v_read_ab(v, a, b);
+    switch (val->format) {
+        case vpiBinStrVal: {
+            rt.sbuf.assign(v.width, '0');
+            for (uint32_t i = 0; i < v.width; ++i) rt.sbuf[v.width - 1 - i] = ab_char(bit_of(a, i), bit_of(b, i));
+            val->value.str = rt.sbuf.data(); break;
+        }
+        case vpiOctStrVal: rt.sbuf = fmt_radix(a, b, v.width, 3); val->value.str = rt.sbuf.data(); break;
+        case vpiHexStrVal: rt.sbuf = fmt_radix(a, b, v.width, 4); val->value.str = rt.sbuf.data(); break;
+        case vpiDecStrVal: {
+            uint32_t nx = 0, nz = 0;
+            for (uint32_t i = 0; i < v.width; ++i) if (bit_of(b, i)) { if (bit_of(a, i)) ++nx; else ++nz; }
+            if (nx + nz) rt.sbuf = (nx + nz == v.width) ? (nz == 0 ? "x" : nx == 0 ? "z" : "X") : (nx ? "X" : "Z");
+            else rt.sbuf = fmt_dec(std::vector<uint64_t>(a, a + n), v.width, v.sgn);
+            val->value.str = rt.sbuf.data(); break;
+        }
+        case vpiIntVal: {
+            uint32_t x = static_cast<uint32_t>(a[0] & ~b[0]);
+            if (v.sgn && v.width < 32 && (((a[0] & ~b[0]) >> (v.width - 1)) & 1ULL)) x |= ~0u << v.width;
+            val->value.integer = static_cast<PLI_INT32>(x); break;
+        }
+        case vpiScalarVal: val->value.scalar = (b[0] & 1ULL) ? ((a[0] & 1ULL) ? vpiX : vpiZ) : ((a[0] & 1ULL) ? vpi1 : vpi0); break;
+        case vpiVectorVal: {
+            const uint32_t nv = (v.width + 31u) / 32u;
+            rt.vbuf.assign(nv, s_vpi_vecval{0, 0});
+            for (uint32_t i = 0; i < nv; ++i) {
+                rt.vbuf[i].aval = static_cast<PLI_INT32>(static_cast<uint32_t>(a[i >> 1] >> ((i & 1u) * 32u)));
+                rt.vbuf[i].bval = static_cast<PLI_INT32>(static_cast<uint32_t>(b[i >> 1] >> ((i & 1u) * 32u)));
+            }
+            val->value.vector = rt.vbuf.data(); break;
+        }
+        case vpiStringVal: {
+            rt.sbuf.clear();
+            const uint32_t nb = (v.width + 7u) / 8u;
+            for (uint32_t i = nb; i-- > 0;) { const char ch = static_cast<char>((a[i >> 3] >> ((i & 7u) * 8u)) & 0xffu); if (ch) rt.sbuf += ch; }
+            val->value.str = rt.sbuf.data(); break;
+        }
+        case vpiSuppressVal: break;
+        default: set_err("unsupported VPI value format");
+    }
+}
+
+inline int digit_of(char c) { if (c >= '0' && c <= '9') return c - '0'; if (c >= 'a' && c <= 'f') return c - 'a' + 10; if (c >= 'A' && c <= 'F') return c - 'A' + 10; return -1; }
+
+inline bool put_value(const View& v, p_vpi_value val) {
+    const uint32_t n = nwords(v.width);
+    const uint32_t nn = std::max<uint32_t>(n, 1u);
+    Planes P(nn);
+    uint64_t* const a = P.a; uint64_t* const b = P.b;
+    auto setbit = [&](uint32_t pos, unsigned av, unsigned bv) {
+        if (pos >= v.width) return;
+        if (av) a[pos >> 6] |= 1ULL << (pos & 63);
+        if (bv) b[pos >> 6] |= 1ULL << (pos & 63);
+    };
+    switch (val->format) {
+        case vpiStringVal: {
+            const char* s = val->value.str; if (!s) { set_err("null string"); return false; }
+            const size_t len = std::strlen(s);
+            for (size_t i = 0; i < len; ++i) {
+                const size_t bytepos = len - 1 - i;
+                if (bytepos * 8 >= v.width) continue;
+                a[bytepos >> 3] |= static_cast<uint64_t>(static_cast<unsigned char>(s[i])) << ((bytepos & 7u) * 8u);
+            }
+            break;
+        }
+        case vpiBinStrVal: {
+            const char* s = val->value.str; if (!s) { set_err("null binary string"); return false; }
+            const size_t len = std::strlen(s);
+            for (size_t i = 0; i < len; ++i) {
+                const char c = s[len - 1 - i]; const uint32_t pos = static_cast<uint32_t>(i);
+                if (c == '1') setbit(pos, 1, 0);
+                else if (c == 'x' || c == 'X') setbit(pos, 1, 1);
+                else if (c == 'z' || c == 'Z') setbit(pos, 0, 1);
+                else if (c != '0') { set_err("invalid binary digit"); return false; }
+            }
+            break;
+        }
+        case vpiOctStrVal: case vpiHexStrVal: {
+            const int bp = val->format == vpiOctStrVal ? 3 : 4; const char* s = val->value.str; if (!s) { set_err("null radix string"); return false; }
+            const size_t len = std::strlen(s);
+            for (size_t i = 0; i < len; ++i) {
+                const char c = s[len - 1 - i];
+                const bool ux = (c == 'x' || c == 'X'), uz = (c == 'z' || c == 'Z');
+                const int d = (ux || uz) ? 0 : digit_of(c);
+                if (d < 0 || d >= (1 << bp)) { set_err("invalid radix digit"); return false; }
+                for (int bit = 0; bit < bp; ++bit) {
+                    const uint32_t pos = static_cast<uint32_t>(i * static_cast<size_t>(bp) + static_cast<size_t>(bit));
+                    if (ux) setbit(pos, 1, 1); else if (uz) setbit(pos, 0, 1); else if ((d >> bit) & 1) setbit(pos, 1, 0);
+                }
+            }
+            break;
+        }
+        case vpiDecStrVal: {
+            const char* s = val->value.str; if (!s || !*s) { set_err("empty decimal string"); return false; }
+            if (s[1] == '\0' && (s[0] == 'x' || s[0] == 'X' || s[0] == 'z' || s[0] == 'Z')) {
+                const bool ux = (s[0] == 'x' || s[0] == 'X');
+                for (uint32_t i = 0; i < v.width; ++i) setbit(i, ux ? 1 : 0, 1);
+                break;
+            }
+            if (v.width <= 64) {
+                const size_t slen = std::strlen(s);
+                if (s[0] == '-') {
+                    int64_t iv = 0;
+                    auto [ptr, ec] = std::from_chars(s, s + slen, iv, 10);
+                    if (ec == std::errc{} && ptr == s + slen) { a[0] = static_cast<uint64_t>(iv); break; }
+                } else {
+                    uint64_t uv = 0;
+                    auto [ptr, ec] = std::from_chars(s, s + slen, uv, 10);
+                    if (ec == std::errc{} && ptr == s + slen) { a[0] = uv; break; }
+                }
+            }
+            bool neg = false; if (*s == '-') { neg = true; ++s; }
+            for (; *s; ++s) {
+                if (*s < '0' || *s > '9') { set_err("invalid decimal digit"); return false; }
+                uint64_t carry = static_cast<uint64_t>(*s - '0');
+                for (uint32_t i = 0; i < nn; ++i) {
+                    const uint64_t lo = (a[i] & 0xFFFFFFFFULL) * 10u + carry;
+                    const uint64_t hi = (a[i] >> 32) * 10u + (lo >> 32);
+                    a[i] = (hi << 32) | (lo & 0xFFFFFFFFULL); carry = hi >> 32;
+                }
+            }
+            if (neg) { uint64_t carry = 1; for (uint32_t i = 0; i < nn; ++i) { a[i] = ~a[i] + carry; carry = (carry && a[i] == 0) ? 1 : 0; } }
+            break;
+        }
+        case vpiIntVal: {
+            const int64_t x = val->value.integer;
+            a[0] = static_cast<uint64_t>(x);
+            if (x < 0) for (uint32_t i = 1; i < nn; ++i) a[i] = ~0ULL;
+            break;
+        }
+        case vpiScalarVal: {
+            const int s = val->value.scalar;
+            if (s == vpi1) setbit(0, 1, 0); else if (s == vpiX) setbit(0, 1, 1); else if (s == vpiZ) setbit(0, 0, 1);
+            break;
+        }
+        case vpiVectorVal: {
+            if (!val->value.vector) { set_err("null vector"); return false; }
+            for (uint32_t i = 0; i < (v.width + 31u) / 32u; ++i) {
+                const uint64_t av = static_cast<uint32_t>(val->value.vector[i].aval), bv = static_cast<uint32_t>(val->value.vector[i].bval);
+                a[i >> 1] |= av << ((i & 1u) * 32u);
+                b[i >> 1] |= bv << ((i & 1u) * 32u);
+            }
+            break;
+        }
+        default: set_err("unsupported VPI deposit format"); return false;
+    }
+    v_write_ab(v, a, b);
+    return true;
+}
+inline void fill_cb_value(H* h) {
+    Runtime& rt = Runtime::instance();
+    if (h->cb.time) { h->cbt.type = vpiSimTime; const uint64_t t = rt.now(); h->cbt.high = static_cast<PLI_UINT32>(t >> 32); h->cbt.low = static_cast<PLI_UINT32>(t); h->cbt.real = static_cast<double>(t); }
+    if (h->cb.value && h->cb.obj) { View v = rt.view(reinterpret_cast<H*>(h->cb.obj)); get_value(v, &h->cbv); }
+}
+inline void invoke_cb(H* h) {
+    fill_cb_value(h);
+    s_cb_data d = h->cb;
+    if (d.time) d.time = &h->cbt;
+    if (d.value) d.value = &h->cbv;
+    if (d.cb_rtn) d.cb_rtn(&d);
+}
+
+#if defined(__cplusplus) && __cplusplus >= 202002L
+struct VModelExit {};
+
+struct VProc;
+struct VDelaySched;
+struct VForkSyncState;
+struct VCoroSlot;
+
+inline thread_local std::shared_ptr<VProc> g_active_vproc;
+
+struct VProc : std::enable_shared_from_this<VProc> {
+    enum State : int { FINISHED = 0, RUNNING = 1, WAITING = 2, SUSPENDED = 3, KILLED = 4 };
+    int state = RUNNING;
+    bool is_scope_wrapper = false;
+    VDelaySched* sched = nullptr;
+    std::weak_ptr<VProc> parent;
+    std::vector<std::shared_ptr<VProc>> children;
+    std::vector<std::shared_ptr<VForkSyncState>> on_done_syncs;
+    std::vector<std::shared_ptr<VCoroSlot>> on_done_waiters;
+    std::weak_ptr<VCoroSlot> suspended_slot;
+    std::shared_ptr<VCoroSlot> suspended_hold;
+    std::weak_ptr<void> sv_process_handle;
+    std::mt19937_64 rng{0x9e3779b97f4a7c15ULL};
+    bool done_notified = false;
+
+    bool is_dead() const { return state == KILLED || state == FINISHED; }
+
+    bool has_live_descendant() const {
+        for (const auto& c : children) {
+            if (c && (!c->is_dead() || c->has_live_descendant())) return true;
+        }
+        return false;
+    }
+
+    static std::shared_ptr<VProc> spawn(const std::shared_ptr<VProc>& par, VDelaySched* s = nullptr,
+                                        bool scope_wrapper = false) {
+        auto p = std::make_shared<VProc>();
+        p->is_scope_wrapper = scope_wrapper;
+        p->sched = s ? s : (par ? par->sched : nullptr);
+        if (par) {
+            p->parent = par;
+            if (!scope_wrapper) {
+                if (auto owner = par->process_owner()) p->rng.seed(owner->rng());
+            }
+            std::erase_if(par->children, [](const std::shared_ptr<VProc>& c) {
+                return !c || (c->is_dead() && !c->has_live_descendant());
+            });
+            par->children.push_back(p);
+        }
+        return p;
+    }
+
+    std::shared_ptr<VProc> process_owner() {
+        auto cur = shared_from_this();
+        while (cur && cur->is_scope_wrapper) {
+            auto par = cur->parent.lock();
+            if (!par) break;
+            cur = std::move(par);
+        }
+        return cur;
+    }
+
+    static bool is_ancestor_or_eq(const VProc* anc, const VProc* desc) {
+        if (!anc || !desc) return false;
+        std::shared_ptr<const VProc> holder;
+        const VProc* cur = desc;
+        while (cur) {
+            if (cur == anc) return true;
+            holder = cur->parent.lock();
+            cur = holder.get();
+        }
+        return false;
+    }
+
+    inline void notify_done();
+    inline void finish();
+    inline void kill_tree();
+
+    void suspend() {
+        if (!is_dead() && state != SUSPENDED) state = SUSPENDED;
+    }
+    inline void resume();
+
+    struct SelfSuspendAwaitable {
+        std::shared_ptr<VProc> self_proc;
+        std::shared_ptr<VProc> leaf_proc;
+        bool await_ready() const noexcept {
+            return !self_proc || self_proc->is_dead() || self_proc->state != VProc::SUSPENDED;
+        }
+        inline bool await_suspend(std::coroutine_handle<> h);
+        void await_resume() const noexcept {}
+    };
+    SelfSuspendAwaitable await_self_suspend(std::shared_ptr<VProc> leaf = nullptr) {
+        return SelfSuspendAwaitable{shared_from_this(), std::move(leaf)};
+    }
+
+    struct DoneAwaitable {
+        std::shared_ptr<VProc> target;
+        std::shared_ptr<VProc> waiter;
+        bool await_ready() const noexcept { return !target || target->is_dead(); }
+        inline bool await_suspend(std::coroutine_handle<> h);
+        void await_resume() const noexcept {}
+    };
+    DoneAwaitable await_done(std::shared_ptr<VProc> waiter) {
+        return DoneAwaitable{shared_from_this(), std::move(waiter)};
+    }
+
+    void kill_children() {
+        auto subs = std::move(children);
+        children.clear();
+        for (auto& c : subs) {
+            if (c) c->kill_tree();
+        }
+    }
+
+    void kill_fork_children_except(const VProc* active_leaf) {
+        auto subs = std::move(children);
+        children.clear();
+        for (auto& c : subs) {
+            if (!c) continue;
+            if (c->is_scope_wrapper && is_ancestor_or_eq(c.get(), active_leaf)) {
+                children.push_back(c);
+                c->kill_fork_children_except(active_leaf);
+            } else {
+                c->kill_tree();
+            }
+        }
+    }
+
+    void collect_fork_children_except(const VProc* active_leaf,
+                                      std::vector<std::shared_ptr<VProc>>& out) const {
+        (void)active_leaf;
+        for (const auto& c : children) {
+            if (!c) continue;
+            if (c->is_scope_wrapper) {
+                c->collect_fork_children_except(active_leaf, out);
+            } else if (!c->is_dead()) {
+                out.push_back(c);
+            }
+        }
+    }
+};
+
+struct VProcActiveGuard {
+    std::shared_ptr<VProc> prev;
+    std::mt19937_64* prev_rng;
+    explicit VProcActiveGuard(std::shared_ptr<VProc> cur) noexcept
+        : prev(std::move(g_active_vproc)), prev_rng(active_process_rng) {
+        g_active_vproc = std::move(cur);
+        auto owner = g_active_vproc ? g_active_vproc->process_owner() : nullptr;
+        active_process_rng = owner ? &owner->rng : nullptr;
+    }
+    VProcActiveGuard(const VProcActiveGuard&) = delete;
+    VProcActiveGuard& operator=(const VProcActiveGuard&) = delete;
+    ~VProcActiveGuard() {
+        g_active_vproc = std::move(prev);
+        active_process_rng = prev_rng;
+    }
+};
+
+struct VProcFinishGuard {
+    std::shared_ptr<VProc> proc;
+    ~VProcFinishGuard() { if (proc) proc->finish(); }
+};
+
+struct VCoroSlot {
+    std::coroutine_handle<> coro{};
+    std::shared_ptr<VProc> proc;
+    VCoroSlot(std::coroutine_handle<> c, std::shared_ptr<VProc> p) : coro(c), proc(std::move(p)) {}
+    ~VCoroSlot() { if (coro) coro.destroy(); }
+};
+
+inline bool VProc::SelfSuspendAwaitable::await_suspend(std::coroutine_handle<> h) {
+    if (!self_proc || self_proc->is_dead() || self_proc->state != VProc::SUSPENDED) return false;
+    auto holder = leaf_proc ? leaf_proc : self_proc;
+    if (holder->state == VProc::KILLED) return false;
+    auto sl = std::make_shared<VCoroSlot>(h, holder);
+    holder->suspended_slot = sl;
+    self_proc->suspended_slot = sl;
+    self_proc->suspended_hold = std::move(sl);
+    return true;
+}
+
+inline bool VProc::DoneAwaitable::await_suspend(std::coroutine_handle<> h) {
+    if (!target || target->is_dead() || (waiter && waiter->state == VProc::KILLED)) return false;
+    auto sl = std::make_shared<VCoroSlot>(h, waiter);
+    if (waiter) {
+        waiter->suspended_slot = sl;
+        if (waiter->state != VProc::KILLED) waiter->state = VProc::WAITING;
+    }
+    target->on_done_waiters.push_back(std::move(sl));
+    return true;
+}
+
+struct VCoroHandle {
+    std::shared_ptr<VCoroSlot> slot;
+
+    VCoroHandle() = default;
+    VCoroHandle(std::coroutine_handle<> c, std::shared_ptr<VProc> p) {
+        if (c) {
+            slot = std::make_shared<VCoroSlot>(c, p);
+            if (p) {
+                p->suspended_slot = slot;
+                if (p->state != VProc::KILLED && p->state != VProc::SUSPENDED) p->state = VProc::WAITING;
+            }
+        }
+    }
+    VCoroHandle(VCoroHandle&&) noexcept = default;
+    VCoroHandle& operator=(VCoroHandle&&) noexcept = default;
+    VCoroHandle(const VCoroHandle&) = delete;
+    VCoroHandle& operator=(const VCoroHandle&) = delete;
+    ~VCoroHandle() = default;
+
+    bool empty() const {
+        return !slot || !slot->coro;
+    }
+    bool dead() const {
+        return !slot || !slot->coro || (slot->proc && slot->proc->state == VProc::KILLED);
+    }
+    bool resume() {
+        auto s = std::move(slot);
+        if (!s || !s->coro) return false;
+        auto p = s->proc;
+        if (p) {
+            auto owner = p->process_owner();
+            if (p->state == VProc::SUSPENDED || (owner && owner->state == VProc::SUSPENDED)) {
+                auto holder = (owner && owner->state == VProc::SUSPENDED) ? owner : p;
+                holder->suspended_hold = s;
+                holder->suspended_slot = s;
+                p->suspended_slot = s;
+                return false;
+            }
+        }
+        auto c = std::exchange(s->coro, nullptr);
+        if (p) {
+            if (auto cur = p->suspended_slot.lock(); cur.get() == s.get()) {
+                p->suspended_slot.reset();
+            }
+            if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
+        }
+        s.reset();
+        VProcActiveGuard _active_guard{std::move(p)};
+        c.resume();
+        return true;
+    }
+};
+
+// Waiters killed by `disable` or `disable fork` stay in the list they wait on until it next
+// fires, which may be never. add() sweeps them out each time the list has doubled since the
+// last sweep, so a list holds at most about twice its live waiters at constant average cost.
+struct VWaitList {
+    std::vector<VCoroHandle> items;
+    size_t sweep_at = 64;
+
+    void add(VCoroHandle&& h) {
+        std::vector<VCoroHandle> dead;
+        if (items.size() >= sweep_at) {
+            auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                    [](const VCoroHandle& w) { return !w.dead(); });
+            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+            items.erase(first_dead, items.end());
+            sweep_at = std::max<size_t>(64, items.size() * 2);
+        }
+        items.push_back(std::move(h));
+        // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
+    }
+    bool empty() const noexcept { return items.empty(); }
+    std::vector<VCoroHandle> take() noexcept { return std::exchange(items, {}); }
+};
+
+struct VCoro {
+    struct promise_type {
+        std::coroutine_handle<> continuation{};
+        VCoro* owner = nullptr;
+        bool aborted = false;
+
+        VCoro get_return_object() { return VCoro{this}; }
+        std::suspend_never initial_suspend() noexcept { return {}; }
+
+        struct FinalAwaiter {
+            bool await_ready() noexcept { return false; }
+            std::coroutine_handle<> await_suspend(std::coroutine_handle<promise_type> h) noexcept {
+                auto& p = h.promise();
+                auto cont = std::exchange(p.continuation, nullptr);
+                const bool ab = p.aborted;
+                if (p.owner) {
+                    p.owner->was_aborted = ab;
+                    p.owner->promise = nullptr;
+                    p.owner = nullptr;
+                }
+                h.destroy();
+                if (ab) {
+                    if (cont) cont.destroy();
+                    return std::noop_coroutine();
+                }
+                return cont ? cont : std::noop_coroutine();
+            }
+            void await_resume() noexcept {}
+        };
+        FinalAwaiter final_suspend() noexcept { return {}; }
+
+        void unhandled_exception() {
+            try { throw; }
+            catch (const VModelExit&) { aborted = true; }
+        }
+        void return_void() noexcept {}
+
+        ~promise_type() {
+            if (owner) {
+                owner->was_aborted = aborted;
+                owner->promise = nullptr;
+                owner = nullptr;
+            }
+            if (continuation) continuation.destroy();
+        }
+    };
+
+    promise_type* promise = nullptr;
+    bool was_aborted = false;
+
+    explicit VCoro(promise_type* p) : promise(p) {
+        if (promise) promise->owner = this;
+    }
+    VCoro(VCoro&& other) noexcept
+        : promise(std::exchange(other.promise, nullptr)), was_aborted(other.was_aborted) {
+        if (promise) promise->owner = this;
+    }
+    VCoro(const VCoro&) = delete;
+    VCoro& operator=(const VCoro&) = delete;
+    VCoro& operator=(VCoro&&) = delete;
+    ~VCoro() {
+        if (promise) promise->owner = nullptr;
+    }
+
+    bool await_ready() const noexcept { return !promise; }
+    void await_suspend(std::coroutine_handle<> h) noexcept {
+        if (promise) promise->continuation = h;
+    }
+    void await_resume() const {
+        if (was_aborted) throw VModelExit{};
+    }
+};
+
+struct VDelaySched {
+    std::multimap<uint64_t, VCoroHandle> timed;
+    size_t timed_sweep_at = 64;
+    std::multimap<uint64_t, std::function<void()>> timed_events;
+    std::vector<VCoroHandle> deferred;
+    std::vector<VCoroHandle> zero_delay;
+    std::vector<std::function<void()>> nba_events;
+    struct VDynTrigger {
+        std::function<bool()> poll;
+        VCoroHandle waiter;
+    };
+    std::vector<VDynTrigger> dyn_trigs;
+    std::vector<VCoroHandle> dyn_ready;
+    bool clearing = false;
+
+    struct ActiveAwaitable {
+        VDelaySched& sched;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
+                return false;
+            }
+            sched.deferred.emplace_back(h, std::move(proc));
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    struct DelayAwaitable {
+        VDelaySched& sched;
+        uint64_t deadline;
+        bool is_zero;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
+                return false;
+            }
+            if (is_zero) sched.zero_delay.emplace_back(h, std::move(proc));
+            else sched.add_timed(deadline, VCoroHandle{h, std::move(proc)});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    ActiveAwaitable defer_active(std::shared_ptr<VProc> p) {
+        return ActiveAwaitable{*this, std::move(p)};
+    }
+
+    DelayAwaitable delay(uint64_t now, uint64_t ticks, std::shared_ptr<VProc> p) {
+        if (ticks == 0) return DelayAwaitable{*this, now, true, std::move(p)};
+        return DelayAwaitable{*this, now + ticks, false, std::move(p)};
+    }
+
+    void defer_handle(VCoroHandle&& h) {
+        if (clearing || h.dead()) return;
+        deferred.emplace_back(std::move(h));
+    }
+
+    void enqueue_kill_unwind(std::coroutine_handle<> c, std::shared_ptr<VProc> p) {
+        if (clearing || !c) {
+            if (c) c.destroy();
+            return;
+        }
+        VCoroHandle h;
+        h.slot = std::make_shared<VCoroSlot>(c, std::move(p));
+        deferred.emplace_back(std::move(h));
+    }
+
+    // A killed `#delay` would otherwise hold its process until the deadline passes, so a loop that
+    // disables a long timeout grows by one process per iteration. Same policy as VWaitList.
+    void add_timed(uint64_t deadline, VCoroHandle&& h) {
+        std::vector<VCoroHandle> dead;
+        if (timed.size() >= timed_sweep_at) {
+            for (auto it = timed.begin(); it != timed.end();) {
+                if (!it->second.dead()) { ++it; continue; }
+                dead.push_back(std::move(it->second));
+                it = timed.erase(it);
+            }
+            timed_sweep_at = std::max<size_t>(64, timed.size() * 2);
+        }
+        timed.emplace(deadline, std::move(h));
+    }
+
+    void prune_killed() {
+        while (!timed.empty() && timed.begin()->second.dead()) {
+            timed.erase(timed.begin());
+        }
+    }
+
+    bool resume_deferred() {
+        if (deferred.empty()) return false;
+        auto batch = std::move(deferred);
+        deferred.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    bool resume_zero() {
+        if (zero_delay.empty()) return false;
+        auto batch = std::move(zero_delay);
+        zero_delay.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    bool resume_nba_events() {
+        if (nba_events.empty()) return false;
+        auto batch = std::move(nba_events);
+        nba_events.clear();
+        for (auto& fn : batch) {
+            if (fn) fn();
+        }
+        return true;
+    }
+
+    bool has_timed_at(uint64_t now) {
+        prune_killed();
+        if (!timed.empty() && timed.begin()->first <= now) return true;
+        return !timed_events.empty() && timed_events.begin()->first <= now;
+    }
+
+    bool resume_timed(uint64_t now) {
+        prune_killed();
+        bool any = false;
+        while (!timed_events.empty() && timed_events.begin()->first <= now) {
+            auto it = timed_events.begin();
+            auto fn = std::move(it->second);
+            timed_events.erase(it);
+            if (fn) { fn(); any = true; }
+        }
+        while (!timed.empty() && timed.begin()->first <= now) {
+            auto it = timed.begin();
+            VCoroHandle h = std::move(it->second);
+            timed.erase(it);
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    bool has_active() const {
+        for (const auto& h : deferred) if (!h.empty()) return true;
+        return false;
+    }
+
+    bool has_zero() const {
+        for (const auto& h : zero_delay) if (!h.dead()) return true;
+        return false;
+    }
+
+    uint64_t next_time(uint64_t now) const {
+        if (has_active() || has_zero() || !nba_events.empty()) return now;
+        uint64_t best = ~0ULL;
+        for (const auto& kv : timed) {
+            if (!kv.second.dead()) { best = kv.first; break; }
+        }
+        if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
+        return best;
+    }
+
+    struct DynTriggerAwaitable {
+        VDelaySched& s;
+        std::shared_ptr<VProc> proc;
+        std::function<bool()> poll;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (s.clearing || (proc && proc->state == VProc::KILLED)) {
+                return false;
+            }
+            s.dyn_trigs.push_back(VDynTrigger{std::move(poll), VCoroHandle{h, std::move(proc)}});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    DynTriggerAwaitable await_dyn_trigger(std::shared_ptr<VProc> p, std::function<bool()> poll) {
+        return DynTriggerAwaitable{*this, std::move(p), std::move(poll)};
+    }
+
+    void check_dyn_triggers() {
+        if (dyn_trigs.empty()) return;
+        auto batch = std::move(dyn_trigs);
+        dyn_trigs.clear();
+        for (auto& dt : batch) {
+            if (dt.waiter.dead()) continue;
+            if (dt.poll && dt.poll()) {
+                dyn_ready.push_back(std::move(dt.waiter));
+            } else if (!dt.waiter.dead()) {
+                dyn_trigs.push_back(std::move(dt));
+            }
+        }
+    }
+
+    bool resume_dyn_triggers() {
+        if (dyn_ready.empty()) return false;
+        auto batch = std::move(dyn_ready);
+        dyn_ready.clear();
+        bool any = false;
+        for (auto& h : batch) any |= h.resume();
+        return any;
+    }
+
+    void clear() {
+        clearing = true;
+        for (;;) {
+            if (deferred.empty() && zero_delay.empty() && timed.empty() &&
+                timed_events.empty() && nba_events.empty() &&
+                dyn_trigs.empty() && dyn_ready.empty()) break;
+            auto d = std::move(deferred); deferred.clear();
+            auto z = std::move(zero_delay); zero_delay.clear();
+            auto t = std::move(timed); timed.clear();
+            auto te = std::move(timed_events); timed_events.clear();
+            auto ne = std::move(nba_events); nba_events.clear();
+            auto dt = std::move(dyn_trigs); dyn_trigs.clear();
+            auto dr = std::move(dyn_ready); dyn_ready.clear();
+        }
+        clearing = false;
+    }
+};
+
+// Trivially copyable pointer+width view for SystemVerilog `ref` / `const ref`
+// scalar task arguments across coroutine suspension boundaries.
+struct VScalarRef {
+    void* ptr = nullptr;
+    uint8_t bytes = 0;
+
+    template <class T>
+    static VScalarRef of(T& v) noexcept {
+        return VScalarRef{const_cast<std::remove_cv_t<T>*>(&v), static_cast<uint8_t>(sizeof(T))};
+    }
+
+    uint64_t load() const noexcept {
+        if (!ptr) return 0ULL;
+        switch (bytes) {
+            case 1: return static_cast<uint64_t>(*reinterpret_cast<const uint8_t*>(ptr));
+            case 2: return static_cast<uint64_t>(*reinterpret_cast<const uint16_t*>(ptr));
+            case 4: return static_cast<uint64_t>(*reinterpret_cast<const uint32_t*>(ptr));
+            case 8: return *reinterpret_cast<const uint64_t*>(ptr);
+            default: return 0ULL;
+        }
+    }
+
+    void store(uint64_t v) const noexcept {
+        if (!ptr) return;
+        switch (bytes) {
+            case 1: *reinterpret_cast<uint8_t*>(ptr) = static_cast<uint8_t>(v); break;
+            case 2: *reinterpret_cast<uint16_t*>(ptr) = static_cast<uint16_t>(v); break;
+            case 4: *reinterpret_cast<uint32_t*>(ptr) = static_cast<uint32_t>(v); break;
+            case 8: *reinterpret_cast<uint64_t*>(ptr) = v; break;
+            default: break;
+        }
+    }
+};
+
+struct VTriggerSched {
+    VWaitList waiting;
+    std::vector<VCoroHandle> ready_q;
+    uint64_t last_fire_time = ~uint64_t{0};
+
+    struct TriggerAwaitable {
+        VTriggerSched& s;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (proc && proc->state == VProc::KILLED) {
+                return false;
+            }
+            s.waiting.add(VCoroHandle{h, std::move(proc)});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    TriggerAwaitable await_trigger(std::shared_ptr<VProc> p) {
+        return TriggerAwaitable{*this, std::move(p)};
+    }
+
+    void fire(uint64_t now = ~uint64_t{0}) {
+        if (now != ~uint64_t{0}) last_fire_time = now;
+        if (waiting.empty()) return;
+        auto batch = waiting.take();
+        for (auto& h : batch) {
+            if (!h.dead()) ready_q.emplace_back(std::move(h));
+        }
+    }
+
+    bool resume_ready() {
+        if (ready_q.empty()) return false;
+        auto batch = std::move(ready_q);
+        ready_q.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    void clear() {
+        auto w = waiting.take();
+        auto r = std::move(ready_q); ready_q.clear();
+    }
+};
+
+struct VWaitSched {
+    std::vector<VCoroHandle> waiting;
+
+    struct WaitAwaitable {
+        VWaitSched& s;
+        std::shared_ptr<VProc> proc;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (proc && proc->state == VProc::KILLED) {
+                return false;
+            }
+            s.waiting.emplace_back(h, std::move(proc));
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    WaitAwaitable await_poll(std::shared_ptr<VProc> p) {
+        return WaitAwaitable{*this, std::move(p)};
+    }
+
+    bool resume_all() {
+        if (waiting.empty()) return false;
+        auto batch = std::move(waiting);
+        waiting.clear();
+        bool any = false;
+        for (auto& h : batch) {
+            any |= h.resume();
+        }
+        return any;
+    }
+
+    void clear() {
+        auto w = std::move(waiting); waiting.clear();
+    }
+};
+
+struct VForkSyncState {
+    size_t counter = 0;
+    VCoroHandle susp;
+    VDelaySched* sched = nullptr;
+    bool inited = false;
+
+    void done() {
+        if (!inited || counter == 0) return;
+        --counter;
+        if (counter == 0 && !susp.empty()) {
+            VCoroHandle h = std::move(susp);
+            if (sched) sched->defer_handle(std::move(h));
+        }
+    }
+};
+
+inline void VProc::notify_done() {
+    if (done_notified) return;
+    done_notified = true;
+    suspended_hold.reset();
+    auto syncs = std::move(on_done_syncs);
+    on_done_syncs.clear();
+    for (auto& st : syncs) {
+        if (st) st->done();
+    }
+    auto waiters = std::move(on_done_waiters);
+    on_done_waiters.clear();
+    for (auto& sl : waiters) {
+        if (!sl || !sl->coro) continue;
+        VDelaySched* ds = (sl->proc && sl->proc->sched) ? sl->proc->sched : sched;
+        VCoroHandle h;
+        h.slot = std::move(sl);
+        if (ds && !ds->clearing) ds->defer_handle(std::move(h));
+    }
+}
+
+inline void VProc::finish() {
+    if (state != KILLED && state != FINISHED) state = FINISHED;
+    notify_done();
+}
+
+inline void VProc::resume() {
+    if (state != SUSPENDED) return;
+    state = WAITING;
+    if (suspended_hold) {
+        auto sl = std::move(suspended_hold);
+        suspended_hold.reset();
+        VCoroHandle h;
+        h.slot = std::move(sl);
+        if (sched && !sched->clearing && !h.dead()) {
+            sched->defer_handle(std::move(h));
+        }
+    }
+}
+
+inline void VProc::kill_tree() {
+    auto subs = std::move(children);
+    children.clear();
+    for (auto& c : subs) {
+        if (c) c->kill_tree();
+    }
+    if (state != KILLED && state != FINISHED) state = KILLED;
+    auto hold = std::move(suspended_hold);
+    suspended_hold.reset();
+    notify_done();
+    if (auto sl = hold ? std::move(hold) : suspended_slot.lock()) {
+        suspended_slot.reset();
+        if (sl->coro) {
+            auto c = std::exchange(sl->coro, nullptr);
+            if (sched && !sched->clearing) {
+                sched->enqueue_kill_unwind(c, shared_from_this());
+            } else {
+                c.destroy();
+            }
+        }
+    }
+}
+
+struct VForkSync {
+    std::shared_ptr<VForkSyncState> state{std::make_shared<VForkSyncState>()};
+
+    void init(size_t count, std::shared_ptr<VProc> parent, VDelaySched* sched) {
+        (void)parent;
+        state->counter = count;
+        state->sched = sched;
+        state->inited = true;
+        state->susp = VCoroHandle{};
+    }
+
+    void watch(const std::shared_ptr<VProc>& child) {
+        if (!child || child->is_dead()) {
+            state->done();
+            return;
+        }
+        child->on_done_syncs.push_back(state);
+    }
+
+    struct JoinAwaitable {
+        std::shared_ptr<VForkSyncState> state;
+        std::shared_ptr<VProc> parent;
+        bool await_ready() const noexcept { return !state || state->counter == 0; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (!state || state->counter == 0 ||
+                (state->sched && state->sched->clearing) ||
+                (parent && parent->state == VProc::KILLED)) {
+                return false;
+            }
+            state->susp = VCoroHandle{h, std::move(parent)};
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    JoinAwaitable join(std::shared_ptr<VProc> parent) {
+        return JoinAwaitable{state, std::move(parent)};
+    }
+};
+
+struct VDisableQueue {
+    std::vector<std::shared_ptr<VProc>> procs;
+
+    void add(const std::shared_ptr<VProc>& p) {
+        std::erase_if(procs, [](const std::shared_ptr<VProc>& sp) {
+            return !sp || (sp->is_dead() && !sp->has_live_descendant());
+        });
+        if (p) procs.push_back(p);
+    }
+
+    void disable_all() {
+        auto batch = std::move(procs);
+        procs.clear();
+        for (const auto& sp : batch) {
+            if (sp && (!sp->is_dead() || sp->has_live_descendant())) sp->kill_tree();
+        }
+    }
+
+    void clear() { procs.clear(); }
+};
+
+struct VEventObserver {
+    virtual ~VEventObserver() = default;
+    virtual void on_trigger(const void* ev_state) = 0;
+};
+
+struct VEventState {
+    uint64_t gen = 0;
+    uint64_t triggered_at = ~0ULL;
+    bool has_triggered = false;
+    VWaitList waiters;
+    std::vector<std::weak_ptr<VEventObserver>> observers;
+};
+
+struct VEvent {
+    std::shared_ptr<VEventState> st{std::make_shared<VEventState>()};
+
+    static VEvent null_event() {
+        VEvent e;
+        e.st.reset();
+        return e;
+    }
+
+    bool operator==(const VEvent& o) const noexcept { return st == o.st; }
+    bool operator!=(const VEvent& o) const noexcept { return st != o.st; }
+    bool is_null() const noexcept { return !st; }
+
+    uint64_t gen() const noexcept { return st ? st->gen : 0ULL; }
+    bool triggered(uint64_t now) const noexcept { return st && st->has_triggered && st->triggered_at == now; }
+
+    void trigger(uint64_t now, VDelaySched* sched) {
+        if (!st) return;
+        ++st->gen;
+        st->has_triggered = true;
+        st->triggered_at = now;
+        auto ws = st->waiters.take();
+        if (sched && !sched->clearing) {
+            for (auto& h : ws) sched->defer_handle(std::move(h));
+        }
+        auto obs = st->observers;
+        std::erase_if(st->observers, [](const std::weak_ptr<VEventObserver>& w) { return w.expired(); });
+        for (const auto& wo : obs) {
+            if (auto locked = wo.lock()) locked->on_trigger(st.get());
+        }
+    }
+
+    void nbtrigger(uint64_t now, uint64_t delay_ticks, VDelaySched* sched) {
+        auto s = st;
+        if (!s || !sched || sched->clearing) return;
+        if (delay_ticks == 0) {
+            sched->nba_events.push_back([s, now, sched]() { VEvent{s}.trigger(now, sched); });
+        } else {
+            const uint64_t tgt = now + delay_ticks;
+            sched->timed_events.emplace(tgt, [s, tgt, sched]() { VEvent{s}.trigger(tgt, sched); });
+        }
+    }
+
+    struct Awaitable {
+        std::shared_ptr<VEventState> st;
+        std::shared_ptr<VProc> proc;
+        VDelaySched* sched;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if ((sched && sched->clearing) || (proc && proc->state == VProc::KILLED)) return false;
+            if (!st) {
+                if (sched) sched->dyn_trigs.push_back({[]() { return false; }, VCoroHandle{h, std::move(proc)}});
+                return sched != nullptr;
+            }
+            st->waiters.add(VCoroHandle{h, std::move(proc)});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    Awaitable await_trigger(std::shared_ptr<VProc> proc, VDelaySched* sched) const {
+        return Awaitable{st, std::move(proc), sched};
+    }
+};
+
+struct VWaitOrderState : VEventObserver {
+    std::vector<std::shared_ptr<VEventState>> evs;
+    size_t idx = 0;
+    bool done = false;
+    bool* out_ok = nullptr;
+    VDelaySched* sched = nullptr;
+    VCoroHandle waiter;
+
+    void on_trigger(const void* raw) override {
+        if (done || waiter.dead()) { done = true; return; }
+        if (idx >= evs.size()) return;
+        if (raw == evs[idx].get()) {
+            ++idx;
+            if (idx < evs.size()) return;
+            if (out_ok) *out_ok = true;
+        } else {
+            if (out_ok) *out_ok = false;
+        }
+        done = true;
+        if (sched && !sched->clearing) sched->defer_handle(std::move(waiter));
+    }
+};
+
+struct VWaitOrderAwaitable {
+    std::shared_ptr<VWaitOrderState> ws;
+    std::shared_ptr<VProc> proc;
+
+    bool await_ready() const noexcept {
+        if (!ws || ws->evs.empty()) {
+            if (ws && ws->out_ok) *ws->out_ok = true;
+            return true;
+        }
+        return false;
+    }
+    bool await_suspend(std::coroutine_handle<> h) {
+        if (!ws || (ws->sched && ws->sched->clearing) || (proc && proc->state == VProc::KILLED)) return false;
+        for (const auto& es : ws->evs) {
+            if (!es) {
+                if (ws->out_ok) *ws->out_ok = false;
+                return false;
+            }
+        }
+        ws->waiter = VCoroHandle{h, std::move(proc)};
+        std::vector<const VEventState*> registered;
+        for (const auto& es : ws->evs) {
+            if (std::find(registered.begin(), registered.end(), es.get()) == registered.end()) {
+                registered.push_back(es.get());
+                es->observers.push_back(ws);
+            }
+        }
+        return true;
+    }
+    void await_resume() const noexcept {}
+};
+
+inline VWaitOrderAwaitable vsim_wait_order(std::shared_ptr<VProc> proc, VDelaySched* sched,
+                                           std::initializer_list<VEvent> evs, bool& out_ok) {
+    auto ws = std::make_shared<VWaitOrderState>();
+    ws->sched = sched;
+    ws->out_ok = &out_ok;
+    for (const auto& ev : evs) ws->evs.push_back(ev.st);
+    out_ok = false;
+    return VWaitOrderAwaitable{std::move(ws), std::move(proc)};
+}
+
+struct VSemaphore {
+    int64_t keys = 0;
+    std::deque<std::pair<int64_t, VCoroHandle>> waiters;
+
+    void init(int64_t k = 0) {
+        keys = k > 0 ? k : 0;
+        waiters.clear();
+    }
+
+    bool try_get(int64_t n = 1) {
+        if (n <= 0) return true;
+        if (keys >= n) {
+            keys -= n;
+            return true;
+        }
+        return false;
+    }
+
+    void put(int64_t n = 1, VDelaySched* sched = nullptr) {
+        if (n > 0) keys += n;
+        while (!waiters.empty()) {
+            if (waiters.front().second.dead()) {
+                waiters.pop_front();
+                continue;
+            }
+            if (keys < waiters.front().first) break;
+            keys -= waiters.front().first;
+            VCoroHandle h = std::move(waiters.front().second);
+            waiters.pop_front();
+            if (sched && !sched->clearing) sched->defer_handle(std::move(h));
+        }
+    }
+
+    struct GetAwaitable {
+        VSemaphore& sem;
+        std::shared_ptr<VProc> proc;
+        int64_t need;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if ((proc && proc->sched && proc->sched->clearing) || (proc && proc->state == VProc::KILLED)) return false;
+            if (need <= 0) return false;
+            while (!sem.waiters.empty() && sem.waiters.front().second.dead()) sem.waiters.pop_front();
+            if (sem.keys >= need) {
+                sem.keys -= need;
+                return false;
+            }
+            sem.waiters.emplace_back(need, VCoroHandle{h, std::move(proc)});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    GetAwaitable get(std::shared_ptr<VProc> proc, int64_t n = 1) {
+        return GetAwaitable{*this, std::move(proc), n};
+    }
+};
+
+template <typename T>
+struct VMailbox {
+    int64_t bound = 0;
+    std::deque<T> q;
+    std::deque<std::pair<T, VCoroHandle>> put_waiters;
+    struct GetWaiter {
+        T* dst;
+        bool peek;
+        VCoroHandle h;
+    };
+    std::deque<GetWaiter> get_waiters;
+
+    void init(int64_t b = 0) {
+        bound = b > 0 ? b : 0;
+        q.clear();
+        put_waiters.clear();
+        get_waiters.clear();
+    }
+
+    int64_t num() const noexcept { return static_cast<int64_t>(q.size()); }
+
+    void wake_getters(VDelaySched* sched) {
+        while (!q.empty() && !get_waiters.empty()) {
+            auto& gw = get_waiters.front();
+            if (gw.h.dead()) {
+                get_waiters.pop_front();
+                continue;
+            }
+            if (gw.dst) {
+                if (gw.peek) *gw.dst = q.front();
+                else *gw.dst = std::move(q.front());
+            }
+            const bool was_peek = gw.peek;
+            VCoroHandle h = std::move(gw.h);
+            get_waiters.pop_front();
+            if (!was_peek) {
+                q.pop_front();
+                wake_putters(sched);
+            }
+            if (sched && !sched->clearing) sched->defer_handle(std::move(h));
+        }
+    }
+
+    void wake_putters(VDelaySched* sched) {
+        while (!put_waiters.empty() && (bound == 0 || static_cast<int64_t>(q.size()) < bound)) {
+            auto& pw = put_waiters.front();
+            if (pw.second.dead()) {
+                put_waiters.pop_front();
+                continue;
+            }
+            q.push_back(std::move(pw.first));
+            VCoroHandle h = std::move(pw.second);
+            put_waiters.pop_front();
+            if (sched && !sched->clearing) sched->defer_handle(std::move(h));
+            wake_getters(sched);
+        }
+    }
+
+    bool try_put(T msg, VDelaySched* sched = nullptr) {
+        if (bound > 0 && static_cast<int64_t>(q.size()) >= bound) return false;
+        q.push_back(std::move(msg));
+        wake_getters(sched);
+        return true;
+    }
+
+    bool try_get(T& dst, VDelaySched* sched = nullptr) {
+        if (q.empty()) return false;
+        dst = std::move(q.front());
+        q.pop_front();
+        wake_putters(sched);
+        return true;
+    }
+
+    bool try_peek(T& dst) const {
+        if (q.empty()) return false;
+        dst = q.front();
+        return true;
+    }
+
+    struct PutAwaitable {
+        VMailbox& mb;
+        std::shared_ptr<VProc> proc;
+        T msg;
+        VDelaySched* sched;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if ((sched && sched->clearing) || (proc && proc->state == VProc::KILLED)) return false;
+            if (mb.bound == 0 || static_cast<int64_t>(mb.q.size()) < mb.bound) {
+                mb.q.push_back(std::move(msg));
+                mb.wake_getters(sched);
+                return false;
+            }
+            mb.put_waiters.emplace_back(std::move(msg), VCoroHandle{h, std::move(proc)});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    struct GetAwaitable {
+        VMailbox& mb;
+        std::shared_ptr<VProc> proc;
+        T* dst;
+        VDelaySched* sched;
+        bool peek;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if ((sched && sched->clearing) || (proc && proc->state == VProc::KILLED)) return false;
+            while (!mb.get_waiters.empty() && mb.get_waiters.front().h.dead()) mb.get_waiters.pop_front();
+            if (!mb.q.empty()) {
+                if (dst) {
+                    if (peek) *dst = mb.q.front();
+                    else *dst = std::move(mb.q.front());
+                }
+                if (!peek) {
+                    mb.q.pop_front();
+                    mb.wake_putters(sched);
+                }
+                return false;
+            }
+            mb.get_waiters.push_back(GetWaiter{dst, peek, VCoroHandle{h, std::move(proc)}});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+
+    PutAwaitable put(std::shared_ptr<VProc> proc, T msg, VDelaySched* sched) {
+        return PutAwaitable{*this, std::move(proc), std::move(msg), sched};
+    }
+
+    GetAwaitable get(std::shared_ptr<VProc> proc, T& dst, VDelaySched* sched, bool peek = false) {
+        return GetAwaitable{*this, std::move(proc), &dst, sched, peek};
+    }
+};
+#endif
+
+template <unsigned W>
+inline uint64_t vsim_stream_rl(uint64_t src, uint32_t slice_w) {
+    static_assert(W >= 1u && W <= 64u, "scalar vsim_stream_rl width");
+    const uint64_t wmask = (W == 64u) ? ~0ULL : ((1ULL << W) - 1ULL);
+    const uint64_t v = src & wmask;
+    if (slice_w == 0u || slice_w >= W) return v;
+    uint64_t out = 0ULL;
+    for (uint32_t src_lo = 0u; src_lo < W;) {
+        const uint32_t chunk = (slice_w < W - src_lo) ? slice_w : (W - src_lo);
+        const uint32_t dst_lo = W - src_lo - chunk;
+        const uint64_t mask = (chunk >= 64u) ? ~0ULL : ((1ULL << chunk) - 1ULL);
+        out |= ((v >> src_lo) & mask) << dst_lo;
+        src_lo += chunk;
+    }
+    return out;
+}
+
+inline bool sv_udp_match_2state(uint8_t bit, char sym) {
+    const uint8_t b = bit & 1u;
+    switch (sym) {
+        case '0': return b == 0u;
+        case '1': return b == 1u;
+        case '?': case 'b': case 'B': return true;
+        default: return false;
+    }
+}
+
+} // namespace vsim_rt
+
+// ---------------------------------------------------------------------------------------------------------------
+// VPI C API
+// ---------------------------------------------------------------------------------------------------------------
+extern "C" {
+
+inline VS_VPI_EXPORT vpiHandle vpi_handle_by_name(PLI_BYTE8* name, vpiHandle scope) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (!name) { set_err("null VPI name"); return nullptr; }
+    std::string n = name;
+    std::string prefix;
+    if (scope) {
+        H* sh = rt.find(scope);
+        if (!sh || sh->kind != HK_SCOPE) { set_err("module scope required"); return nullptr; }
+        prefix = rt.scopes[static_cast<size_t>(sh->a)].full + ".";
+    }
+    for (const std::string& cand : {prefix + n, n, "TOP." + prefix + n}) {
+        auto s = rt.sig_names.find(cand); if (s != rt.sig_names.end()) return reinterpret_cast<vpiHandle>(rt.sig_h[static_cast<size_t>(s->second)].get());
+        auto a = rt.arr_names.find(cand); if (a != rt.arr_names.end()) return reinterpret_cast<vpiHandle>(rt.arr_h[static_cast<size_t>(a->second)].get());
+        auto m = rt.scope_names.find(cand); if (m != rt.scope_names.end()) return reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(m->second)].get());
+    }
+    return nullptr;
+}
+
+inline VS_VPI_EXPORT vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 index) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* h = rt.find(object);
+    if (!h) { set_err("invalid handle"); return nullptr; }
+    if (h->kind == HK_ARR) {
+        const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
+        const int64_t k = static_cast<int64_t>(index) - a.lo;
+        if (k < 0 || k >= a.depth) return nullptr;
+        return reinterpret_cast<vpiHandle>(rt.word(h->a, k));
+    }
+    return nullptr;
+}
+
+inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* h = rt.find(object);
+    if (!h) { set_err("invalid handle"); return nullptr; }
+    if (relation == vpiScope || relation == vpiModule) {
+        int32_t sc = -1;
+        if (h->kind == HK_SIG) sc = rt.sigs[static_cast<size_t>(h->a)].scope;
+        else if (h->kind == HK_ARR || h->kind == HK_WORD) sc = rt.arrs[static_cast<size_t>(h->a)].scope;
+        else if (h->kind == HK_SCOPE) sc = rt.scopes[static_cast<size_t>(h->a)].parent;
+        return sc < 0 ? nullptr : reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(sc)].get());
+    }
+    if (relation == vpiLeftRange || relation == vpiRightRange) {
+        if (h->kind == HK_DIM) {
+            const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)];
+            if (h->b < 0 || static_cast<size_t>(h->b) >= s.packed_ranges.size()) return nullptr;
+            const auto& pr = s.packed_ranges[static_cast<size_t>(h->b)];
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? pr.first : pr.second));
+        }
+        if (h->kind == HK_SIG) {
+            const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)];
+            if (!s.has_range && s.width <= 1) return nullptr;
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? s.left : s.right));
+        }
+        if (h->kind == HK_ARR) {
+            const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, a.left != INT64_MIN ? (relation == vpiLeftRange ? a.left : a.right) : (relation == vpiLeftRange ? a.lo + a.depth - 1 : a.lo)));
+        }
+        if (h->kind == HK_WORD) {
+            const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
+            if (a.ew <= 1) return nullptr;
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? static_cast<int64_t>(a.ew) - 1 : 0));
+        }
+        return nullptr;
+    }
+    if (relation == vpiLowConn && h->kind == HK_SIG) return object;
+    set_err("unsupported VPI relation");
+    return nullptr;
+}
+
+inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    std::vector<H*> items;
+    if (!scope) {
+        if (kind != vpiModule && kind != vpiInstance && kind != vpiPackage) return nullptr;
+        if (kind != vpiPackage && !rt.scope_h.empty()) items.push_back(rt.scope_h[0].get());
+        if (kind != vpiModule) for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].is_pkg) items.push_back(rt.scope_h[i].get());
+    } else {
+        H* h = rt.find(scope);
+        if (h && h->kind == HK_ARR && kind == vpiMemoryWord) {
+            const ArrDesc& ad = rt.arrs[static_cast<size_t>(h->a)];
+            for (int64_t k = 0; k < ad.depth && k < (int64_t{1} << 20); ++k) items.push_back(rt.word(h->a, k));
+            if (items.empty()) return nullptr;
+            H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+            return reinterpret_cast<vpiHandle>(it);
+        }
+        if (h && h->kind == HK_SIG && kind == vpiRange) {
+            const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+            if (sd.packed_ranges.size() > 1) {
+                for (size_t d = 0; d < sd.packed_ranges.size(); ++d) items.push_back(rt.make(HK_DIM, h->a, static_cast<int64_t>(d)));
+            } else {
+                if (!sd.has_range && sd.width <= 1) return nullptr;
+                items.push_back(h);  // the signal handle answers vpiLeftRange / vpiRightRange
+            }
+            H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+            return reinterpret_cast<vpiHandle>(it);
+        }
+        if (h && h->kind == HK_ARR && kind == vpiRange) {
+            items.push_back(h);
+            H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+            return reinterpret_cast<vpiHandle>(it);
+        }
+        if (!h || h->kind != HK_SCOPE) return nullptr;
+        const int32_t sc = h->a;
+        if (kind == vpiModule || kind == vpiInstance || kind == 92) { for (size_t i = 0; i < rt.scopes.size(); ++i) if (rt.scopes[i].parent == sc) items.push_back(rt.scope_h[i].get()); }
+        else if (kind == vpiReg || kind == vpiNet || kind == vpiPort || kind == 100) {
+            for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && !rt.sigs[i].is_param && (kind != vpiPort || rt.sigs[i].dir != 0)) items.push_back(rt.sig_h[i].get());
+        } else if (kind == vpiParameter) {
+            for (size_t i = 0; i < rt.sigs.size(); ++i) if (rt.sigs[i].scope == sc && rt.sigs[i].is_param) items.push_back(rt.sig_h[i].get());
+        } else if (kind == vpiMemory || kind == 116) { for (size_t i = 0; i < rt.arrs.size(); ++i) if (rt.arrs[i].scope == sc) items.push_back(rt.arr_h[i].get()); }
+        else return nullptr;
+    }
+    if (items.empty()) return nullptr;
+    H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
+    return reinterpret_cast<vpiHandle>(it);
+}
+
+inline VS_VPI_EXPORT vpiHandle vpi_scan(vpiHandle iterator) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* h = rt.find(iterator);
+    if (!h || h->kind != HK_ITER) { set_err("iterator required"); return nullptr; }
+    if (h->cursor >= h->items.size()) { rt.dyn.erase(h); return nullptr; }
+    return reinterpret_cast<vpiHandle>(h->items[h->cursor++]);
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_free_object(vpiHandle object) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* h = rt.find(object);
+    if (!h) { set_err("invalid or released VPI handle"); return 0; }
+    if (h->dyn) {
+        if (h->kind == HK_CB) { h->active = false; rt.cbs.erase(std::remove(rt.cbs.begin(), rt.cbs.end(), h), rt.cbs.end()); }
+        rt.dyn.erase(h);
+    }
+    return 1;
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_compare_objects(vpiHandle l, vpiHandle r) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* a = rt.find(l); H* b = rt.find(r);
+    if (!a || !b) { set_err("invalid handle"); return 0; }
+    return (a == b) || (a->kind == b->kind && a->a == b->a && a->b == b->b && a->kind != HK_ITER && a->kind != HK_CB);
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (prop == vpiTimePrecision && !object) return rt.ctx ? rt.ctx->timeprecision() : -12;
+    if (prop == vpiTimeUnit && !object) return rt.ctx ? rt.ctx->timeunit() : -12;
+    H* h = rt.find(object);
+    if (!h) { set_err("invalid handle"); return 0; }
+    switch (prop) {
+        case vpiTimeUnit: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeunit : (rt.ctx ? rt.ctx->timeunit() : -12);
+        case vpiTimePrecision: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeprec : (rt.ctx ? rt.ctx->timeprecision() : -12);
+        case vpiType:
+            switch (h->kind) { case HK_SCOPE: return rt.scopes[static_cast<size_t>(h->a)].is_pkg ? vpiPackage : vpiModule; case HK_SIG: { const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)]; return sd.is_param ? vpiParameter : sd.kind == 1 ? vpiRealVar : sd.kind == 2 ? vpiStringVar : vpiReg; } case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
+        case vpiConstType: if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) return vpiDecConst; return h->kind == HK_RANGE ? vpiIntConst : 0;
+        case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0 && !rt.scopes[static_cast<size_t>(h->a)].is_pkg;
+        case vpiSize:
+            if (h->kind == HK_SIG) return static_cast<PLI_INT32>(rt.sigs[static_cast<size_t>(h->a)].width);
+            if (h->kind == HK_ARR) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].depth);
+            if (h->kind == HK_WORD) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].ew);
+            if (h->kind == HK_RANGE) return 32;
+            return 0;
+        case vpiDirection: return h->kind == HK_SIG ? rt.sigs[static_cast<size_t>(h->a)].dir : 0;
+        case vpiSigned: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).sgn; return 0;
+        case vpiScalar: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width == 1; return 0;
+        case vpiVector: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width > 1; return 0;
+        default: return 0;
+    }
+}
+
+inline VS_VPI_EXPORT PLI_BYTE8* vpi_get_str(PLI_INT32 prop, vpiHandle object) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* h = rt.find(object);
+    if (!h) { set_err("invalid handle"); return nullptr; }
+    std::string name, full, def;
+    switch (h->kind) {
+        case HK_SCOPE: { const ScopeDesc& s = rt.scopes[static_cast<size_t>(h->a)]; name = s.name; full = s.full; def = s.def; break; }
+        case HK_SIG: { const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
+        case HK_ARR: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
+        case HK_WORD: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; const std::string ix = "[" + std::to_string(s.lo + h->b) + "]"; name = s.name + ix; full = s.full + ix; break; }
+        default: set_err("named object required"); return nullptr;
+    }
+    switch (prop) {
+        case vpiName: rt.sbuf = name; break;
+        case vpiFullName: rt.sbuf = full; break;
+        case vpiDefName: rt.sbuf = def.empty() ? name : def; break;
+        case vpiType: rt.sbuf = h->kind == HK_SCOPE ? "vpiModule" : h->kind == HK_ARR ? "vpiMemory" : "vpiReg"; break;
+        case vpiFile: case vpiDefFile: rt.sbuf = ""; break;
+        default: set_err("unsupported VPI string property"); return nullptr;
+    }
+    return rt.sbuf.data();
+}
+
+inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (!value) { set_err("null VPI value"); return; }
+    H* h = rt.find(object);
+    if (!h) { set_err("invalid handle"); return; }
+    if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
+    if (h->kind != HK_SIG && h->kind != HK_WORD) { set_err("signal handle required"); return; }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) { uint64_t bits = v_read64(rt.view(h)); double d; std::memcpy(&d, &bits, 8); value->value.real = d; return; }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2) {
+        const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+        const std::string& cur = sd.str_ptr ? *sd.str_ptr : (sd.has_str ? sd.str_val : sv_u64_to_str(v_read64(rt.view(h))));
+        if (value->format == vpiStringVal) { rt.sbuf = cur; value->value.str = rt.sbuf.data(); return; }
+        uint64_t u = sv_str_to_u64(cur);
+        View tv{&u, 64, false, nullptr, false};
+        get_value(tv, value);
+        return;
+    }
+    get_value(rt.view(h), value);
+}
+
+inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value, p_vpi_time time, PLI_INT32 flags) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    (void)time;
+    if (!value) { set_err("null VPI value"); return nullptr; }
+    H* h = rt.find(object);
+    if (!h || (h->kind != HK_SIG && h->kind != HK_WORD)) { set_err("signal handle required"); return nullptr; }
+    View v = rt.view(h);
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) {
+        if (flags == vpiReleaseFlag) return nullptr;
+        uint64_t bits = 0; std::memcpy(&bits, &value->value.real, 8);
+        if (flags == vpiInertialDelay) { Runtime::Pend pd; pd.a.assign(2, 0); pd.b.assign(2, 0); pd.a[0] = bits; pd.v = v; rt.pending.push_back(std::move(pd)); return nullptr; }
+        v_write(v, &bits); return nullptr;
+    }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2 && rt.sigs[static_cast<size_t>(h->a)].str_ptr) {
+        SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+        if (flags == vpiReleaseFlag) { sd.forced = false; return nullptr; }
+        if (sd.is_param) { set_err("cannot write a parameter"); return nullptr; }
+        std::string ns = (value->format == vpiStringVal && value->value.str) ? std::string(value->value.str) : std::string();
+        if (flags == vpiInertialDelay) {
+            Runtime::Pend pd; pd.sig_idx = h->a; pd.str_val = std::move(ns); pd.has_str = true;
+            rt.pending.push_back(std::move(pd));
+            return nullptr;
+        }
+        if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
+        if (flags == vpiNoDelay && sd.forced) return nullptr;
+        if (flags == vpiForceFlag) { sd.forced = true; sd.str_val = ns; sd.has_str = true; }
+        *sd.str_ptr = std::move(ns);
+        return nullptr;
+    }
+    if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
+    if (flags == vpiReleaseFlag) {
+        if (h->kind == HK_SIG) rt.sigs[static_cast<size_t>(h->a)].forced = false;
+        return nullptr;
+    }
+    if (flags == vpiInertialDelay) {
+        // Parse into scratch planes so errors surface now; the words are committed by VerilatedVpi::doInertialPuts().
+        const uint32_t n = nwords(v.width);
+        Runtime::Pend pd; pd.a.assign(n + 1, 0); pd.b.assign(n + 1, 0);
+        View sv; sv.ptr = pd.a.data(); sv.b_ptr = pd.b.data(); sv.width = v.width; sv.sgn = v.sgn;
+        if (!put_value(sv, value)) return nullptr;
+        pd.v = v;
+        if (h->kind == HK_SIG) {
+            pd.sig_idx = h->a;
+            if (rt.sigs[static_cast<size_t>(h->a)].kind == 2 && value->format == vpiStringVal && value->value.str) {
+                pd.str_val = value->value.str;
+                pd.has_str = true;
+            }
+        }
+        rt.pending.push_back(std::move(pd));
+        return nullptr;
+    }
+    if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
+    if (h->kind == HK_SIG) {
+        SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
+        if (flags == vpiNoDelay && sd.forced) return nullptr;
+        if (sd.kind == 2 && value->format == vpiStringVal && value->value.str) {
+            sd.str_val = value->value.str;
+            sd.has_str = true;
+        }
+        if (flags == vpiForceFlag) {
+            const uint32_t n = nwords(v.width);
+            sd.force_a.assign(n + 1, 0); sd.force_b.assign(n + 1, 0);
+            View sv; sv.ptr = sd.force_a.data(); sv.b_ptr = sd.force_b.data(); sv.width = v.width; sv.sgn = v.sgn;
+            if (!put_value(sv, value)) return nullptr;
+            sd.forced = true;
+            v_write_ab(v, sd.force_a.data(), sd.force_b.data());
+            return nullptr;
+        }
+    }
+    put_value(v, value);
+    return nullptr;
+}
+
+inline VS_VPI_EXPORT void vpi_get_time(vpiHandle object, p_vpi_time t) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (!t) { set_err("null time"); return; }
+    const uint64_t n = rt.now();
+    if (t->type == vpiSimTime) { t->high = static_cast<PLI_UINT32>(n >> 32); t->low = static_cast<PLI_UINT32>(n); t->real = 0; }
+    else if (t->type == vpiScaledRealTime) {
+        double dtime = static_cast<double>(n);
+        if (object) {
+            if (H* h = rt.find(object); h && h->kind == HK_SCOPE) {
+                const int32_t tp = rt.ctx ? rt.ctx->timeprecision() : -12;
+                const int32_t tu = rt.scopes[static_cast<size_t>(h->a)].timeunit;
+                dtime *= std::pow(10.0, static_cast<double>(tp - tu));
+            }
+        }
+        t->real = dtime;
+    }
+    else set_err("unsupported time type");
+}
+
+inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (!data || !data->cb_rtn) { set_err("callback routine required"); return nullptr; }
+    switch (data->reason) {
+        case cbValueChange: case cbReadWriteSynch: case cbReadOnlySynch: case cbNextSimTime: case cbAfterDelay: case cbStartOfSimulation: case cbEndOfSimulation: break;
+        default: set_err("unsupported callback reason"); return nullptr;
+    }
+    H* obj = nullptr;
+    if (data->reason == cbValueChange) {
+        obj = rt.find(data->obj);
+        if (!obj || (obj->kind != HK_SIG && obj->kind != HK_WORD)) { set_err("value-change callback requires a signal"); return nullptr; }
+    }
+    H* h = rt.make(HK_CB, 0, 0);
+    h->cb = *data; h->cb.obj = reinterpret_cast<vpiHandle>(obj);
+    if (data->value) { h->cbv = *data->value; h->cb.value = &h->cbv; }
+    if (data->time) { h->cbt = *data->time; h->cb.time = &h->cbt; }
+    h->seq = rt.cb_seq++;
+    if (data->reason == cbAfterDelay) {
+        if (!data->time) { set_err("cbAfterDelay requires a delay"); rt.dyn.erase(h); return nullptr; }
+        h->fire = rt.now() + ((static_cast<uint64_t>(data->time->high) << 32) | data->time->low);
+        if (rt.timer_heap.try_push(h, h->fire, h->heap_h) == heapforge::status::ok) {
+            h->in_heap = true;
+            return reinterpret_cast<vpiHandle>(h);
+        }
+    }
+    if (data->reason == cbValueChange) {
+        if (obj->kind == HK_SIG && rt.sigs[static_cast<size_t>(obj->a)].kind == 2 && rt.sigs[static_cast<size_t>(obj->a)].str_ptr) {
+            h->snap_str = *rt.sigs[static_cast<size_t>(obj->a)].str_ptr;
+        } else {
+            View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn);
+        }
+    }
+    rt.cbs.push_back(h);
+    return reinterpret_cast<vpiHandle>(h);
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_remove_cb(vpiHandle object) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    H* h = rt.find(object);
+    if (!h || h->kind != HK_CB) { set_err("callback handle required"); return 0; }
+    h->active = false;
+    if (h->in_heap) {
+        static_cast<void>(rt.timer_heap.try_erase(h->heap_h));
+        h->in_heap = false;
+    } else {
+        rt.cbs.erase(std::remove(rt.cbs.begin(), rt.cbs.end(), h), rt.cbs.end());
+    }
+    rt.dyn.erase(h);
+    return 1;
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_chk_error(p_vpi_error_info info) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance();
+    if (rt.err.empty()) return 0;
+    if (info) { rt.einfo = {vpiRun, vpiError, rt.err.data(), const_cast<char*>("VeloSim"), const_cast<char*>("VS_VPI"), nullptr, 0}; *info = rt.einfo; }
+    return vpiError;
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_control(PLI_INT32 operation, ...) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (operation != vpiFinish) { set_err("only vpiFinish supported"); return 0; }
+    if (rt.ctx) rt.ctx->gotFinish(true);
+    return 1;
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_printf(PLI_BYTE8* fmt, ...) {
+    va_list ap; va_start(ap, fmt); const int n = std::vfprintf(stdout, fmt, ap); va_end(ap); return n;
+}
+
+inline VS_VPI_EXPORT PLI_INT32 vpi_get_vlog_info(p_vpi_vlog_info info) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (!info) { set_err("null info"); return 0; }
+    static char version[] = "1.0";
+    info->product = rt.product.data(); info->version = version;
+    info->argc = rt.ctx ? rt.ctx->argc() : 0; info->argv = rt.ctx ? rt.ctx->argv() : nullptr;
+    return 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Fast direct C ABI: no handles, no strings, no allocation. Signal ids are stable for the model's lifetime.
+// ---------------------------------------------------------------------------------------------------------------
+inline VS_VPI_EXPORT uint32_t velosim_fast_abi_version(void) { return 1u; }
+inline VS_VPI_EXPORT uint32_t velosim_fast_signal_count(void) { return static_cast<uint32_t>(vsim_rt::Runtime::instance().sigs.size()); }
+inline VS_VPI_EXPORT int32_t velosim_fast_find(const char* name) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (!name) return -1;
+    auto it = rt.sig_names.find(name);
+    return it == rt.sig_names.end() ? -1 : it->second;
+}
+inline VS_VPI_EXPORT int32_t velosim_fast_info(uint32_t id, uint32_t* width, int32_t* dir, int32_t* is_signed) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (id >= rt.sigs.size()) return -1;
+    const auto& s = rt.sigs[id];
+    if (width) *width = s.width;
+    if (dir) *dir = s.dir;
+    if (is_signed) *is_signed = s.sgn ? 1 : 0;
+    return 0;
+}
+inline VS_VPI_EXPORT uint64_t velosim_fast_read_u64(uint32_t id) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (id >= rt.sigs.size()) return 0;
+    const auto& s = rt.sigs[id];
+    return vsim_rt::v_read64(vsim_rt::view_of(s));
+}
+inline VS_VPI_EXPORT int32_t velosim_fast_write_u64(uint32_t id, uint64_t val) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (id >= rt.sigs.size()) return -1;
+    const auto& s = rt.sigs[id];
+    std::vector<uint64_t> w(vsim_rt::nwords(s.width), 0); w[0] = val;
+    vsim_rt::v_write(vsim_rt::view_of(s), w.data());
+    return 0;
+}
+inline VS_VPI_EXPORT int32_t velosim_fast_read_batch_u32(const uint32_t* ids, uint32_t* vals, uint32_t count) {
+    auto& rt = vsim_rt::Runtime::instance();
+    for (uint32_t i = 0; i < count; ++i) if (ids[i] >= rt.sigs.size()) return -1;
+    for (uint32_t i = 0; i < count; ++i) { const auto& s = rt.sigs[ids[i]]; vals[i] = static_cast<uint32_t>(vsim_rt::v_read64(vsim_rt::view_of(s))); }
+    return 0;
+}
+inline VS_VPI_EXPORT int32_t velosim_fast_write_batch_u32(const uint32_t* ids, const uint32_t* vals, uint32_t count) {
+    auto& rt = vsim_rt::Runtime::instance();
+    for (uint32_t i = 0; i < count; ++i) if (ids[i] >= rt.sigs.size()) return -1;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& s = rt.sigs[ids[i]];
+        if (s.width <= 32) { uint64_t w = vals[i]; vsim_rt::v_write(vsim_rt::view_of(s), &w); }
+        else { std::vector<uint64_t> w(vsim_rt::nwords(s.width), 0); w[0] = vals[i]; vsim_rt::v_write(vsim_rt::view_of(s), w.data()); }
+    }
+    return 0;
+}
+inline VS_VPI_EXPORT int32_t velosim_fast_read_planes(uint32_t id, uint8_t* buf, uint32_t len) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (id >= rt.sigs.size() || !buf) return 1;
+    const auto& s = rt.sigs[id];
+    const uint32_t n = (s.width + 7u) / 8u;
+    if (len != 3u * n) return 1;
+    const uint32_t nw = vsim_rt::nwords(s.width);
+    std::vector<uint64_t> a(nw), b(nw);
+    vsim_rt::v_read_ab(vsim_rt::view_of(s), a.data(), b.data());
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint8_t av = static_cast<uint8_t>(a[i >> 3] >> ((i & 7u) * 8u)), bv = static_cast<uint8_t>(b[i >> 3] >> ((i & 7u) * 8u));
+        buf[i] = static_cast<uint8_t>(av & ~bv); buf[n + i] = bv; buf[2u * n + i] = static_cast<uint8_t>(bv & ~av);
+    }
+    return 0;
+}
+inline VS_VPI_EXPORT int32_t velosim_fast_write_planes(uint32_t id, const uint8_t* buf, uint32_t len) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (id >= rt.sigs.size() || !buf) return 1;
+    const auto& s = rt.sigs[id];
+    const uint32_t n = (s.width + 7u) / 8u;
+    if (len != 3u * n) return 1;
+    const uint32_t nw = vsim_rt::nwords(s.width);
+    std::vector<uint64_t> a(nw, 0), b(nw, 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint8_t val = buf[i], unk = buf[n + i], z = buf[2u * n + i];
+        if (!s.b_ptr) { if (unk || z) return 3; }
+        else if ((val & unk) || (z & static_cast<uint8_t>(~unk))) return 1;
+        a[i >> 3] |= static_cast<uint64_t>(static_cast<uint8_t>(val | (unk & static_cast<uint8_t>(~z)))) << ((i & 7u) * 8u);
+        b[i >> 3] |= static_cast<uint64_t>(unk) << ((i & 7u) * 8u);
+    }
+    vsim_rt::v_write_ab(vsim_rt::view_of(s), a.data(), b.data());
+    return 0;
+}
+inline VS_VPI_EXPORT void velosim_fast_eval(void) { auto& rt = vsim_rt::Runtime::instance(); if (rt.eval_fn) rt.eval_fn(); }
+inline VS_VPI_EXPORT int32_t velosim_fast_step_cycles(uint32_t clk_id, uint64_t cycles) {
+    auto& rt = vsim_rt::Runtime::instance();
+    if (clk_id >= rt.sigs.size() || !rt.eval_fn || rt.sigs[clk_id].width != 1) return -1;
+    if (rt.sigs[clk_id].b_ptr) {
+        const vsim_rt::View v = vsim_rt::view_of(rt.sigs[clk_id]);
+        for (uint64_t i = 0; i < cycles; ++i) { const uint64_t lo = 0, hi = 1; vsim_rt::v_write(v, &lo); rt.eval_fn(); vsim_rt::v_write(v, &hi); rt.eval_fn(); }
+        return 0;
+    }
+    uint8_t* clk = static_cast<uint8_t*>(rt.sigs[clk_id].ptr);
+    for (uint64_t i = 0; i < cycles; ++i) { *clk = 0; rt.eval_fn(); *clk = 1; rt.eval_fn(); }
+    return 0;
+}
+} // extern "C"
+
+// ---------------------------------------------------------------------------------------------------------------
+// IEEE 1800-2023 DPI-C runtime (scopes, user data, bit/part-select helpers)
+// ---------------------------------------------------------------------------------------------------------------
+namespace vsim_rt {
+
+struct DpiScope {
+    std::string name;
+    DpiScope* canonical = nullptr; // The same instance under the generator's own name.
+    void* model = nullptr;
+    int32_t timeunit = -12;
+    int32_t timeprec = -12;
+    std::unordered_map<void*, void*> user_data;
+
+    DpiScope& owner() { return canonical ? *canonical : *this; }
+};
+
+struct DpiRuntime {
+    static DpiRuntime& instance() { static DpiRuntime r; return r; }
+    static DpiScope*& active_scope_slot() { thread_local DpiScope* s = nullptr; return s; }
+    static const char*& caller_file_slot() { thread_local const char* f = nullptr; return f; }
+    static int& caller_line_slot() { thread_local int l = 0; return l; }
+    static void keep_exports();
+    static void call_site(const char* file, int line) {
+        pending_file_slot() = file;
+        pending_line_slot() = line;
+    }
+    static const char*& pending_file_slot() { thread_local const char* f = nullptr; return f; }
+    static int& pending_line_slot() { thread_local int l = 0; return l; }
+
+    std::deque<DpiScope> scopes;
+    std::unordered_map<std::string, DpiScope*> by_name;
+    std::unordered_set<const void*> valid_scopes;
+    void* default_model = nullptr;
+
+    DpiScope* register_scope(const char* name, void* model, int32_t tu = -12, int32_t tp = -12) {
+        if (!name) return nullptr;
+        if (auto it = by_name.find(name); it != by_name.end()) {
+            it->second->model = model;
+            it->second->timeunit = tu;
+            it->second->timeprec = tp;
+            if (!default_model) default_model = model;
+            return it->second;
+        }
+        scopes.push_back(DpiScope{name, nullptr, model, tu, tp, {}});
+        DpiScope* p = &scopes.back();
+        by_name.emplace(p->name, p);
+        valid_scopes.insert(p);
+        if (!default_model) default_model = model;
+        return p;
+    }
+    void clear_model(void* model) {
+        if (default_model == model) default_model = nullptr;
+        for (auto& sc : scopes) {
+            if (sc.model == model) sc.model = nullptr;
+            if (active_scope_slot() == &sc && sc.model == nullptr) active_scope_slot() = nullptr;
+        }
+    }
+    DpiScope* find_scope(const char* name) const {
+        if (!name) return nullptr;
+        if (auto it = by_name.find(name); it != by_name.end()) return it->second;
+        return nullptr;
+    }
+    void link_alias(const char* alias, const char* name) {
+        if (DpiScope* a = find_scope(alias)) a->canonical = find_scope(name);
+    }
+    // Selects the exporting instance for a call from C. An export that exists once needs no scope.
+    template <size_t N>
+    static size_t export_index(DpiScope* scope, const char* cname, const char* const (&owners)[N]) {
+        if (scope)
+            for (size_t i = 0; i < N; ++i)
+                if (scope->owner().name == owners[i]) return i;
+        std::fflush(stdout);
+        if (!scope) {
+            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but no scope is set; declare the DPI import 'context' or call svSetScope\nAborting...\n", cname);
+        } else {
+            const char* shown = scope->name.c_str();
+            if (std::strncmp(shown, "top.", 4) == 0) shown += 4;
+            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but this DPI export function exists only in other scopes, not scope '%s'\nAborting...\n", cname, shown);
+        }
+        std::fflush(stderr);
+        std::exit(1);
+    }
+    bool is_valid(svScope sc) const {
+        return sc && valid_scopes.contains(sc);
+    }
+};
+
+struct SvScopeGuard {
+    DpiScope* prev_scope = nullptr;
+    const char* prev_file = nullptr;
+    int prev_line = 0;
+    explicit SvScopeGuard(DpiScope* sc)
+        : prev_scope(DpiRuntime::active_scope_slot()),
+          prev_file(DpiRuntime::caller_file_slot()),
+          prev_line(DpiRuntime::caller_line_slot()) {
+        if (sc) DpiRuntime::active_scope_slot() = sc;
+        DpiRuntime::caller_file_slot() = DpiRuntime::pending_file_slot();
+        DpiRuntime::caller_line_slot() = DpiRuntime::pending_line_slot();
+    }
+    ~SvScopeGuard() {
+        DpiRuntime::active_scope_slot() = prev_scope;
+        DpiRuntime::caller_file_slot() = prev_file;
+        DpiRuntime::caller_line_slot() = prev_line;
+    }
+};
+
+} // namespace vsim_rt
+
+inline void Verilated::scopesDump() {
+    std::printf("DPI scopes:\n");
+    for (const auto& sc : vsim_rt::DpiRuntime::instance().scopes) std::printf("  %s\n", sc.name.c_str());
+}
+
+extern "C" {
+
+inline VS_VPI_EXPORT const char* svDpiVersion(void) { return "1800-2005"; }
+
+inline VS_VPI_EXPORT svScope svGetScope(void) {
+    return static_cast<svScope>(vsim_rt::DpiRuntime::active_scope_slot());
+}
+
+inline VS_VPI_EXPORT svScope svSetScope(const svScope scope) {
+    auto*& cur = vsim_rt::DpiRuntime::active_scope_slot();
+    svScope prev = static_cast<svScope>(cur);
+    cur = (scope && vsim_rt::DpiRuntime::instance().is_valid(scope)) ? static_cast<vsim_rt::DpiScope*>(scope) : nullptr;
+    return prev;
+}
+
+inline VS_VPI_EXPORT const char* svGetNameFromScope(const svScope scope) {
+    if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
+    return static_cast<const vsim_rt::DpiScope*>(scope)->name.c_str();
+}
+
+inline VS_VPI_EXPORT svScope svGetScopeFromName(const char* scopeName) {
+    return static_cast<svScope>(vsim_rt::DpiRuntime::instance().find_scope(scopeName));
+}
+
+inline VS_VPI_EXPORT int svPutUserData(const svScope scope, void* userKey, void* userData) {
+    if (!userKey || !userData || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    static_cast<vsim_rt::DpiScope*>(scope)->owner().user_data[userKey] = userData;
+    return 0;
+}
+
+inline VS_VPI_EXPORT void* svGetUserData(const svScope scope, void* userKey) {
+    if (!userKey || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
+    auto& ud = static_cast<vsim_rt::DpiScope*>(scope)->owner().user_data;
+    auto it = ud.find(userKey);
+    return it == ud.end() ? nullptr : it->second;
+}
+
+inline VS_VPI_EXPORT int svGetCallerInfo(const char** fileName, int* lineNumber) {
+    const char* f = vsim_rt::DpiRuntime::caller_file_slot();
+    int l = vsim_rt::DpiRuntime::caller_line_slot();
+    if (!f) return 0;
+    if (fileName) *fileName = f;
+    if (lineNumber) *lineNumber = l;
+    return 1;
+}
+
+inline VS_VPI_EXPORT int svIsDisabledState(void) { return 0; }
+inline VS_VPI_EXPORT void svAckDisabledState(void) {}
+
+inline VS_VPI_EXPORT svBit svGetBitselBit(const svBitVecVal* s, int i) {
+    if (!s || i < 0) return 0;
+    return static_cast<svBit>((s[i >> 5] >> (i & 31)) & 1U);
+}
+
+inline VS_VPI_EXPORT svLogic svGetBitselLogic(const svLogicVecVal* s, int i) {
+    if (!s || i < 0) return sv_x;
+    const uint32_t a = (static_cast<uint32_t>(s[i >> 5].aval) >> (i & 31)) & 1U;
+    const uint32_t b = (static_cast<uint32_t>(s[i >> 5].bval) >> (i & 31)) & 1U;
+    return static_cast<svLogic>(a | (b << 1));
+}
+
+inline VS_VPI_EXPORT void svPutBitselBit(svBitVecVal* d, int i, svBit s) {
+    if (!d || i < 0) return;
+    const uint32_t m = 1U << (i & 31);
+    if (s & 1U) d[i >> 5] |= m;
+    else d[i >> 5] &= ~m;
+}
+
+inline VS_VPI_EXPORT void svPutBitselLogic(svLogicVecVal* d, int i, svLogic s) {
+    if (!d || i < 0) return;
+    const uint32_t m = 1U << (i & 31);
+    uint32_t av = static_cast<uint32_t>(d[i >> 5].aval);
+    uint32_t bv = static_cast<uint32_t>(d[i >> 5].bval);
+    if (s & 1U) av |= m; else av &= ~m;
+    if (s & 2U) bv |= m; else bv &= ~m;
+    d[i >> 5].aval = static_cast<decltype(d[0].aval)>(av);
+    d[i >> 5].bval = static_cast<decltype(d[0].bval)>(bv);
+}
+
+// The width may exceed one word. The destination receives whole words, zero-filled above it.
+inline VS_VPI_EXPORT void svGetPartselBit(svBitVecVal* d, const svBitVecVal* s, int i, int w) {
+    if (!d || !s || i < 0 || w <= 0) return;
+    const int idx = i >> 5, sh = i & 31, words = SV_PACKED_DATA_NELEMS(w);
+    for (int k = 0; k < words; ++k) {
+        const int n = std::min(w - 32 * k, 32);
+        uint32_t v = s[idx + k] >> sh;
+        if (sh + n > 32) v |= s[idx + k + 1] << (32 - sh);
+        d[k] = SV_GET_UNSIGNED_BITS(v, n);
+    }
+}
+
+inline VS_VPI_EXPORT void svGetPartselLogic(svLogicVecVal* d, const svLogicVecVal* s, int i, int w) {
+    if (!d || !s || i < 0 || w <= 0) return;
+    const int idx = i >> 5, sh = i & 31, words = SV_PACKED_DATA_NELEMS(w);
+    for (int k = 0; k < words; ++k) {
+        const int n = std::min(w - 32 * k, 32);
+        uint32_t av = static_cast<uint32_t>(s[idx + k].aval) >> sh;
+        uint32_t bv = static_cast<uint32_t>(s[idx + k].bval) >> sh;
+        if (sh + n > 32) {
+            av |= static_cast<uint32_t>(s[idx + k + 1].aval) << (32 - sh);
+            bv |= static_cast<uint32_t>(s[idx + k + 1].bval) << (32 - sh);
+        }
+        d[k].aval = static_cast<decltype(d->aval)>(SV_GET_UNSIGNED_BITS(av, n));
+        d[k].bval = static_cast<decltype(d->bval)>(SV_GET_UNSIGNED_BITS(bv, n));
+    }
+}
+
+inline VS_VPI_EXPORT void svPutPartselBit(svBitVecVal* d, const svBitVecVal s, int i, int w) {
+    if (!d || i < 0 || w <= 0 || w > 32) return;
+    const int idx = i >> 5, sh = i & 31;
+    const uint32_t m = w == 32 ? ~0U : SV_MASK(w);
+    const uint32_t v = s & m;
+    d[idx] = (d[idx] & ~(m << sh)) | (v << sh);
+    if (sh > 0 && sh + w > 32) {
+        const uint32_t hm = m >> (32 - sh);
+        d[idx + 1] = (d[idx + 1] & ~hm) | (v >> (32 - sh));
+    }
+}
+
+inline VS_VPI_EXPORT void svPutPartselLogic(svLogicVecVal* d, const svLogicVecVal s, int i, int w) {
+    if (!d || i < 0 || w <= 0 || w > 32) return;
+    const int idx = i >> 5, sh = i & 31;
+    const uint32_t m = w == 32 ? ~0U : SV_MASK(w);
+    const uint32_t sav = static_cast<uint32_t>(s.aval) & m;
+    const uint32_t sbv = static_cast<uint32_t>(s.bval) & m;
+    uint32_t dav = static_cast<uint32_t>(d[idx].aval);
+    uint32_t dbv = static_cast<uint32_t>(d[idx].bval);
+    dav = (dav & ~(m << sh)) | (sav << sh);
+    dbv = (dbv & ~(m << sh)) | (sbv << sh);
+    d[idx].aval = static_cast<decltype(d[0].aval)>(dav);
+    d[idx].bval = static_cast<decltype(d[0].bval)>(dbv);
+    if (sh > 0 && sh + w > 32) {
+        const uint32_t hm = m >> (32 - sh);
+        uint32_t dav2 = static_cast<uint32_t>(d[idx + 1].aval);
+        uint32_t dbv2 = static_cast<uint32_t>(d[idx + 1].bval);
+        dav2 = (dav2 & ~hm) | (sav >> (32 - sh));
+        dbv2 = (dbv2 & ~hm) | (sbv >> (32 - sh));
+        d[idx + 1].aval = static_cast<decltype(d[0].aval)>(dav2);
+        d[idx + 1].bval = static_cast<decltype(d[0].bval)>(dbv2);
+    }
+}
+
+} // extern "C"
+
+namespace vsim_rt {
+
+struct SvOpenDim {
+    int32_t left = 0;
+    int32_t right = 0;
+    int32_t size = 0;
+    int32_t stride = 1;
+    bool reversed = false; // Stored from the high bound down.
+};
+
+struct SvOpenArray {
+    void* data = nullptr;
+    int32_t elem_bits = 32;
+    int32_t elem_bytes = 4;
+    bool is_4state = false; // Elements are svLogicVecVal words.
+    int32_t packed_left = 31;
+    int32_t packed_right = 0;
+    std::vector<SvOpenDim> dims;
+
+    SvOpenArray() = default;
+    SvOpenArray(const SvOpenArray&) = delete;
+    SvOpenArray& operator=(const SvOpenArray&) = delete;
+    virtual ~SvOpenArray() = default;
+    virtual void commit() const {} // Copies the C representation back into the actual.
+    svOpenArrayHandle handle() const { return const_cast<SvOpenArray*>(this); }
+
+    int64_t total_elems() const {
+        int64_t n = 1; // A packed actual is one element.
+        for (const auto& d : dims) n *= (d.size > 0 ? d.size : 0);
+        return n;
+    }
+    void* elem_ptr_v(int n, const int* idxs) const {
+        if (!data || n != static_cast<int>(dims.size()) || n <= 0) return nullptr;
+        int64_t off = 0;
+        for (int k = 0; k < n; ++k) {
+            const auto& d = dims[static_cast<size_t>(k)];
+            const int64_t rel = static_cast<int64_t>(idxs[k]) - std::min(d.left, d.right);
+            if (rel < 0 || rel >= d.size) return nullptr;
+            off += (d.reversed ? d.size - 1 - rel : rel) * d.stride;
+        }
+        return static_cast<uint8_t*>(data) + off * elem_bytes;
+    }
+    uint64_t read_elem_u64(const void* ep) const {
+        if (!ep) return 0;
+        if (elem_bytes <= 1) return *static_cast<const uint8_t*>(ep);
+        if (elem_bytes <= 2) { uint16_t x; std::memcpy(&x, ep, 2); return x; }
+        if (elem_bytes <= 4) { uint32_t x; std::memcpy(&x, ep, 4); return x; }
+        uint64_t x; std::memcpy(&x, ep, 8); return x;
+    }
+    void write_elem_u64(void* ep, uint64_t v) const {
+        if (!ep) return;
+        if (elem_bytes <= 1) *static_cast<uint8_t*>(ep) = static_cast<uint8_t>(v);
+        else if (elem_bytes <= 2) { uint16_t x = static_cast<uint16_t>(v); std::memcpy(ep, &x, 2); }
+        else if (elem_bytes <= 4) { uint32_t x = static_cast<uint32_t>(v); std::memcpy(ep, &x, 4); }
+        else std::memcpy(ep, &v, 8);
+    }
+};
+
+inline const SvOpenArray* as_oa(const svOpenArrayHandle h) {
+    return static_cast<const SvOpenArray*>(h);
+}
+
+inline void oa_read_vec_bit(const SvOpenArray* oa, const void* ep, svBitVecVal* d) {
+    if (!oa || !ep || !d) return;
+    const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    const int nb = (oa->elem_bits + 7) >> 3;
+    if (oa->is_4state) {
+        const auto* p = static_cast<const svLogicVecVal*>(ep);
+        for (int i = 0; i < nw; ++i) d[i] = static_cast<svBitVecVal>(p[i].aval);
+        return;
+    }
+    std::memset(d, 0, static_cast<size_t>(nw) * sizeof(svBitVecVal));
+    std::memcpy(d, ep, static_cast<size_t>(std::min(nb, oa->elem_bytes)));
+}
+
+inline void oa_write_vec_bit(const SvOpenArray* oa, void* ep, const svBitVecVal* s) {
+    if (!oa || !ep || !s) return;
+    if (oa->is_4state) {
+        auto* p = static_cast<svLogicVecVal*>(ep);
+        for (int i = 0; i < SV_PACKED_DATA_NELEMS(oa->elem_bits); ++i) {
+            p[i].aval = static_cast<decltype(p[i].aval)>(s[i]);
+            p[i].bval = 0;
+        }
+        return;
+    }
+    const int nb = (oa->elem_bits + 7) >> 3;
+    std::memset(ep, 0, static_cast<size_t>(oa->elem_bytes));
+    std::memcpy(ep, s, static_cast<size_t>(std::min(nb, oa->elem_bytes)));
+}
+
+inline void oa_read_vec_logic(const SvOpenArray* oa, const void* ep, svLogicVecVal* d) {
+    if (!oa || !ep || !d) return;
+    const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    if (oa->is_4state) {
+        std::memcpy(d, ep, static_cast<size_t>(nw) * sizeof(svLogicVecVal));
+        return;
+    }
+    const uint8_t* p = static_cast<const uint8_t*>(ep);
+    for (int i = 0; i < nw; ++i) {
+        uint32_t w = 0;
+        const int off = i * 4;
+        if (off < oa->elem_bytes) std::memcpy(&w, p + off, static_cast<size_t>(std::min(4, oa->elem_bytes - off)));
+        d[i].aval = static_cast<decltype(d[0].aval)>(w);
+        d[i].bval = 0;
+    }
+}
+
+inline void oa_write_vec_logic(const SvOpenArray* oa, void* ep, const svLogicVecVal* s) {
+    if (!oa || !ep || !s) return;
+    const int nw = SV_PACKED_DATA_NELEMS(oa->elem_bits);
+    if (oa->is_4state) {
+        std::memcpy(ep, s, static_cast<size_t>(nw) * sizeof(svLogicVecVal));
+        return;
+    }
+    uint8_t* p = static_cast<uint8_t*>(ep);
+    std::memset(p, 0, static_cast<size_t>(oa->elem_bytes));
+    for (int i = 0; i < nw; ++i) {
+        const int off = i * 4;
+        if (off < oa->elem_bytes) {
+            uint32_t w = static_cast<uint32_t>(s[i].aval);
+            std::memcpy(p + off, &w, static_cast<size_t>(std::min(4, oa->elem_bytes - off)));
+        }
+    }
+}
+
+inline void* oa_elem_va(const svOpenArrayHandle h, int indx1, va_list ap) {
+    const SvOpenArray* oa = as_oa(h);
+    if (!oa || oa->dims.empty()) return nullptr;
+    const int n = static_cast<int>(oa->dims.size());
+    std::vector<int> idx(static_cast<size_t>(n));
+    idx[0] = indx1;
+    for (int k = 1; k < n; ++k) idx[static_cast<size_t>(k)] = va_arg(ap, int);
+    return oa->elem_ptr_v(n, idx.data());
+}
+
+// ---- Conversion between model storage and the DPI-C representation (IEEE 1800-2023 H.7) ----
+// Each converter handles one element. C is the C type, N the number of C objects per element,
+// and pass() the form of a small value handed over by value.
+template <class T> concept DpiContainer = requires(T& v) { v.begin(); v.end(); v.size(); } &&
+    !std::is_same_v<std::remove_cvref_t<T>, std::string>;
+template <class T> concept DpiWide = requires(T& v) { v.w[0]; };
+
+template <class S> constexpr uint32_t dpi_word(const S& s, unsigned i) {
+    if constexpr (DpiWide<const S>) return static_cast<uint32_t>(s.w[i / 2] >> (32 * (i % 2)));
+    else return i < 2 ? static_cast<uint32_t>(static_cast<uint64_t>(s) >> (32 * i)) : 0U;
+}
+template <class S> constexpr void dpi_or_word(S& d, unsigned i, uint32_t v) {
+    if constexpr (DpiWide<S>) d.w[i / 2] |= static_cast<uint64_t>(v) << (32 * (i % 2));
+    else if (i < 2) d = static_cast<S>(static_cast<uint64_t>(d) | (static_cast<uint64_t>(v) << (32 * i)));
+}
+// C code may leave garbage above the declared width, which the model must never see.
+constexpr uint32_t dpi_top_mask(unsigned width, unsigned i) {
+    return width % 32 == 0 || i + 1 < (width + 31) / 32 ? ~0U : (1U << (width % 32)) - 1U;
+}
+
+template <class T, unsigned W> struct DpiNum {
+    using C = T;
+    static constexpr size_t N = 1;
+    static constexpr int bits = W;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = sizeof(S) == sizeof(C) && W == 8 * sizeof(C);
+    template <class S> static C pass(const S& s) { return static_cast<C>(static_cast<uint64_t>(s)); }
+    template <class S> static void put(C* d, const S& s) { *d = pass(s); }
+    template <class S> static void get(S& d, const C* s) {
+        d = static_cast<S>(static_cast<uint64_t>(*s) & (W >= 64 ? ~0ULL : (1ULL << (W % 64)) - 1ULL));
+    }
+};
+template <class T> struct DpiReal {
+    using C = T;
+    using Bits = std::conditional_t<sizeof(T) == 8, uint64_t, uint32_t>;
+    static constexpr size_t N = 1;
+    static constexpr int bits = 8 * sizeof(T);
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = sizeof(S) == sizeof(C);
+    template <class S> static C pass(const S& s) { return std::bit_cast<T>(static_cast<Bits>(s)); }
+    template <class S> static void put(C* d, const S& s) { *d = pass(s); }
+    template <class S> static void get(S& d, const C* s) { d = static_cast<S>(std::bit_cast<Bits>(*s)); }
+};
+struct DpiStr {
+    using C = const char*;
+    static constexpr size_t N = 1;
+    static constexpr int bits = 64;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = false;
+    static C pass(const std::string& s) { return s.c_str(); }
+    static void put(C* d, const std::string& s) { *d = s.c_str(); }
+    static void get(std::string& d, const C* s) {
+        // An untouched output still points into the destination itself.
+        if (*s != d.c_str()) d = *s ? std::string(*s) : std::string();
+    }
+};
+struct DpiPtr {
+    using C = void*;
+    static constexpr size_t N = 1;
+    static constexpr int bits = 64;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = std::is_pointer_v<S>;
+    template <class S> static C pass(const S& s) {
+        if constexpr (std::is_pointer_v<S>) return s;
+        else return reinterpret_cast<void*>(static_cast<uintptr_t>(s));
+    }
+    template <class S> static void put(C* d, const S& s) { *d = pass(s); }
+    template <class S> static void get(S& d, const C* s) {
+        if constexpr (std::is_pointer_v<S>) d = *s;
+        else d = static_cast<S>(reinterpret_cast<uintptr_t>(*s));
+    }
+};
+template <unsigned W> struct DpiBitVec {
+    using C = svBitVecVal;
+    static constexpr size_t N = (W + 31) / 32;
+    static constexpr int bits = W;
+    static constexpr bool logic_words = false;
+    template <class S> static constexpr bool same_layout = false;
+    template <class S> static C pass(const S& s) { return dpi_word(s, 0); }
+    template <class S> static void put(C* d, const S& s) {
+        for (unsigned i = 0; i < N; ++i) d[i] = dpi_word(s, i);
+    }
+    template <class S> static void get(S& d, const C* s) {
+        d = S{};
+        for (unsigned i = 0; i < N; ++i) dpi_or_word(d, i, s[i] & dpi_top_mask(W, i));
+    }
+};
+template <unsigned W> struct DpiLogicVec {
+    using C = svLogicVecVal;
+    static constexpr size_t N = (W + 31) / 32;
+    static constexpr int bits = W;
+    static constexpr bool logic_words = true;
+    template <class S> static constexpr bool same_layout = false;
+    template <class S> static void put(C* d, const S& s) {
+        for (unsigned i = 0; i < N; ++i) {
+            d[i].aval = static_cast<decltype(d->aval)>(dpi_word(s, i));
+            d[i].bval = 0;
+        }
+    }
+    // Two-state storage has no X or Z, so only the value bits are kept.
+    template <class S> static void get(S& d, const C* s) {
+        d = S{};
+        for (unsigned i = 0; i < N; ++i)
+            dpi_or_word(d, i, static_cast<uint32_t>(s[i].aval) & dpi_top_mask(W, i));
+    }
+};
+
+template <class T> size_t dpi_count(T& v) {
+    if constexpr (DpiContainer<T>) {
+        if (v.size() == 0) return 0;
+        return v.size() * dpi_count(*v.begin());
+    } else return 1;
+}
+template <class F, class S> void dpi_store_next(typename F::C*& d, const S& s) {
+    if constexpr (DpiContainer<const S>) { for (const auto& e : s) dpi_store_next<F>(d, e); }
+    else { F::put(d, s); d += F::N; }
+}
+template <class F, class S> void dpi_store(typename F::C* d, const S& s) {
+    if (d) dpi_store_next<F>(d, s);
+}
+template <class F, class S> void dpi_load_next(S& d, const typename F::C*& s) {
+    if constexpr (DpiContainer<S>) { for (auto& e : d) dpi_load_next<F>(e, s); }
+    else { F::get(d, s); s += F::N; }
+}
+template <class F, class S> void dpi_load(S& d, const typename F::C* s) {
+    if (s) dpi_load_next<F>(d, s);
+}
+template <class F, class S> S dpi_result(const typename F::C& c) { S s{}; F::get(s, &c); return s; }
+
+// C-side buffer of a pointer argument. Storage that already has the C layout is passed directly,
+// so C code sees one stable address for the array.
+template <class F, class R> class DpiBuf {
+    using S = std::remove_reference_t<R>;
+    using C = typename F::C;
+    S& src_;
+    C* ptr_ = nullptr;
+    std::array<C, F::N> small_{};
+    std::vector<C> large_;
+    bool direct_ = false;
+
+    template <class T> static consteval bool contiguous() {
+        if constexpr (!DpiContainer<T>) return F::template same_layout<std::remove_cv_t<T>>;
+        else if constexpr (requires(T& v) { v.data(); })
+            return !DpiContainer<typename T::value_type> && F::template same_layout<typename T::value_type>;
+        else return false;
+    }
+public:
+    explicit DpiBuf(S& s) : src_(s) {
+        if constexpr (contiguous<S>()) {
+            direct_ = true;
+            if constexpr (DpiContainer<S>) ptr_ = reinterpret_cast<C*>(const_cast<std::remove_const_t<typename S::value_type>*>(s.data()));
+            else ptr_ = reinterpret_cast<C*>(const_cast<std::remove_const_t<S>*>(&s));
+        } else {
+            const size_t n = dpi_count(s) * F::N;
+            if (n > F::N) { large_.resize(n); ptr_ = large_.data(); }
+            else ptr_ = small_.data();
+            dpi_store<F>(ptr_, s);
+        }
+    }
+    DpiBuf(const DpiBuf&) = delete;
+    DpiBuf& operator=(const DpiBuf&) = delete;
+    C* data() const { return ptr_; }
+    void commit() const {
+        if constexpr (!std::is_const_v<S>)
+            if (!direct_) dpi_load<F>(src_, ptr_);
+    }
+};
+
+// Part of a fixed array passed as a whole fixed array. An invalid row index has base -1: it
+// reads default values and ignores writes. Mirrored axes are declared in opposite directions.
+struct FixedArrayAxis { size_t count; bool mirrored; };
+template <class D, bool Out, class S> class FixedArrayArg {
+    S& src_;
+    int64_t base_;
+    std::vector<FixedArrayAxis> axes_;
+    D value_{};
+    size_t slot(size_t i) const {
+        size_t result = 0, stride = 1;
+        for (size_t d = axes_.size(); d-- > 0; i /= axes_[d].count) {
+            const size_t k = i % axes_[d].count;
+            result += (axes_[d].mirrored ? axes_[d].count - 1 - k : k) * stride;
+            stride *= axes_[d].count;
+        }
+        return static_cast<size_t>(base_) + result;
+    }
+public:
+    FixedArrayArg(S& src, int64_t base, std::vector<FixedArrayAxis> axes) : src_(src), base_(base), axes_(std::move(axes)) {
+        if (base_ >= 0) for (size_t i = 0; i < value_.size(); ++i) value_[i] = src_[slot(i)];
+    }
+    FixedArrayArg(const FixedArrayArg&) = delete;
+    FixedArrayArg& operator=(const FixedArrayArg&) = delete;
+    ~FixedArrayArg() {
+        if constexpr (Out) if (base_ >= 0) for (size_t i = 0; i < value_.size(); ++i) src_[slot(i)] = std::move(value_[i]);
+    }
+    D& ref() { return value_; }
+};
+// The temporary, and so the write back, ends with the full expression that contains the call.
+template <class D, bool Out, class S>
+FixedArrayArg<D, Out, S> fixed_array_arg(S& src, int64_t base, std::vector<FixedArrayAxis> axes) {
+    return {src, base, std::move(axes)};
+}
+
+struct DpiNoStore { template <class T> void operator()(const T&) const {} };
+
+template <class F, class S, class Store> struct DpiOpenArray final : SvOpenArray {
+    std::remove_reference_t<S>& src;
+    DpiBuf<F, S> buf;
+    Store store;
+    DpiOpenArray(std::remove_reference_t<S>& s, int64_t left, int64_t right, std::vector<SvOpenDim> d, Store st)
+        : src(s), buf(s), store(std::move(st)) {
+        data = buf.data();
+        elem_bits = F::bits;
+        elem_bytes = static_cast<int32_t>(F::N * sizeof(typename F::C));
+        is_4state = F::logic_words;
+        packed_left = static_cast<int32_t>(left);
+        packed_right = static_cast<int32_t>(right);
+        dims = std::move(d);
+        int32_t stride = 1;
+        for (size_t i = dims.size(); i-- > 0;) { dims[i].stride = stride; stride *= dims[i].size; }
+    }
+    void commit() const override { buf.commit(); store(src); }
+};
+// A temporary actual lives until the end of the full expression that contains the call.
+template <class F, class S, class Store = DpiNoStore>
+DpiOpenArray<F, S, Store> dpi_open(S&& s, int64_t left, int64_t right, std::vector<SvOpenDim> dims, Store store = {}) {
+    return {s, left, right, std::move(dims), std::move(store)};
+}
+template <class S> SvOpenDim dpi_dynamic_dim(const S& s) {
+    const auto n = static_cast<int32_t>(s.size());
+    return {0, n - 1, n, 1, false};
+}
+
+} // namespace vsim_rt
+
+extern "C" {
+
+inline VS_VPI_EXPORT int svDimensions(const svOpenArrayHandle h) {
+    const auto* oa = vsim_rt::as_oa(h);
+    return oa ? static_cast<int>(oa->dims.size()) : 0;
+}
+
+inline VS_VPI_EXPORT int svLeft(const svOpenArrayHandle h, int d) {
+    const auto* oa = vsim_rt::as_oa(h);
+    if (!oa) return 0;
+    if (d == 0) return oa->packed_left;
+    if (d < 1 || d > static_cast<int>(oa->dims.size())) return 0;
+    return oa->dims[static_cast<size_t>(d - 1)].left;
+}
+
+inline VS_VPI_EXPORT int svRight(const svOpenArrayHandle h, int d) {
+    const auto* oa = vsim_rt::as_oa(h);
+    if (!oa) return 0;
+    if (d == 0) return oa->packed_right;
+    if (d < 1 || d > static_cast<int>(oa->dims.size())) return 0;
+    return oa->dims[static_cast<size_t>(d - 1)].right;
+}
+
+inline VS_VPI_EXPORT int svLow(const svOpenArrayHandle h, int d) {
+    return std::min(svLeft(h, d), svRight(h, d));
+}
+
+inline VS_VPI_EXPORT int svHigh(const svOpenArrayHandle h, int d) {
+    return std::max(svLeft(h, d), svRight(h, d));
+}
+
+inline VS_VPI_EXPORT int svIncrement(const svOpenArrayHandle h, int d) {
+    return svLeft(h, d) >= svRight(h, d) ? 1 : -1;
+}
+
+inline VS_VPI_EXPORT int svSize(const svOpenArrayHandle h, int d) {
+    const auto* oa = vsim_rt::as_oa(h);
+    if (!oa) return 0;
+    if (d == 0) return oa->elem_bits;
+    if (d < 1 || d > static_cast<int>(oa->dims.size())) return 0;
+    return oa->dims[static_cast<size_t>(d - 1)].size;
+}
+
+inline VS_VPI_EXPORT void* svGetArrayPtr(const svOpenArrayHandle h) {
+    const auto* oa = vsim_rt::as_oa(h);
+    return oa ? oa->data : nullptr;
+}
+
+inline VS_VPI_EXPORT int svSizeOfArray(const svOpenArrayHandle h) {
+    const auto* oa = vsim_rt::as_oa(h);
+    return oa ? static_cast<int>(oa->total_elems() * oa->elem_bytes) : 0;
+}
+
+inline VS_VPI_EXPORT void* svGetArrElemPtr(const svOpenArrayHandle h, int indx1, ...) {
+    va_list ap; va_start(ap, indx1);
+    void* p = vsim_rt::oa_elem_va(h, indx1, ap);
+    va_end(ap);
+    return p;
+}
+
+inline VS_VPI_EXPORT void* svGetArrElemPtr1(const svOpenArrayHandle h, int i1) {
+    const auto* oa = vsim_rt::as_oa(h); int idx[1] = {i1}; return oa ? oa->elem_ptr_v(1, idx) : nullptr;
+}
+inline VS_VPI_EXPORT void* svGetArrElemPtr2(const svOpenArrayHandle h, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(h); int idx[2] = {i1, i2}; return oa ? oa->elem_ptr_v(2, idx) : nullptr;
+}
+inline VS_VPI_EXPORT void* svGetArrElemPtr3(const svOpenArrayHandle h, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(h); int idx[3] = {i1, i2, i3}; return oa ? oa->elem_ptr_v(3, idx) : nullptr;
+}
+
+inline VS_VPI_EXPORT svBit svGetBitArrElem(const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(s); return static_cast<svBit>(oa ? (oa->read_elem_u64(p) & 1ULL) : 0ULL);
+}
+inline VS_VPI_EXPORT svBit svGetBitArrElem1(const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; return static_cast<svBit>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(1, idx)) & 1ULL) : 0ULL);
+}
+inline VS_VPI_EXPORT svBit svGetBitArrElem2(const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; return static_cast<svBit>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(2, idx)) & 1ULL) : 0ULL);
+}
+inline VS_VPI_EXPORT svBit svGetBitArrElem3(const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; return static_cast<svBit>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(3, idx)) & 1ULL) : 0ULL);
+}
+
+inline VS_VPI_EXPORT void svPutBitArrElem(const svOpenArrayHandle d, svBit value, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(d); if (oa) oa->write_elem_u64(p, value & 1U);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem1(const svOpenArrayHandle d, svBit value, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(1, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem2(const svOpenArrayHandle d, svBit value, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(2, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem3(const svOpenArrayHandle d, svBit value, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(3, idx), value & 1U);
+}
+
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem(const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(s); return static_cast<svLogic>(oa ? (oa->read_elem_u64(p) & 1ULL) : sv_x);
+}
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem1(const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; return static_cast<svLogic>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(1, idx)) & 1ULL) : sv_x);
+}
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem2(const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; return static_cast<svLogic>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(2, idx)) & 1ULL) : sv_x);
+}
+inline VS_VPI_EXPORT svLogic svGetLogicArrElem3(const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; return static_cast<svLogic>(oa ? (oa->read_elem_u64(oa->elem_ptr_v(3, idx)) & 1ULL) : sv_x);
+}
+
+inline VS_VPI_EXPORT void svPutLogicArrElem(const svOpenArrayHandle d, svLogic value, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    const auto* oa = vsim_rt::as_oa(d); if (oa) oa->write_elem_u64(p, value & 1U);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem1(const svOpenArrayHandle d, svLogic value, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(1, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem2(const svOpenArrayHandle d, svLogic value, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(2, idx), value & 1U);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem3(const svOpenArrayHandle d, svLogic value, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; if (oa) oa->write_elem_u64(oa->elem_ptr_v(3, idx), value & 1U);
+}
+
+inline VS_VPI_EXPORT void svGetBitArrElemVecVal(svBitVecVal* d, const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    vsim_rt::oa_read_vec_bit(vsim_rt::as_oa(s), p, d);
+}
+inline VS_VPI_EXPORT void svGetBitArrElem1VecVal(svBitVecVal* d, const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; vsim_rt::oa_read_vec_bit(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetBitArrElem2VecVal(svBitVecVal* d, const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; vsim_rt::oa_read_vec_bit(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetBitArrElem3VecVal(svBitVecVal* d, const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; vsim_rt::oa_read_vec_bit(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, d);
+}
+
+inline VS_VPI_EXPORT void svPutBitArrElemVecVal(const svOpenArrayHandle d, const svBitVecVal* s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    vsim_rt::oa_write_vec_bit(vsim_rt::as_oa(d), p, s);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem1VecVal(const svOpenArrayHandle d, const svBitVecVal* s, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; vsim_rt::oa_write_vec_bit(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem2VecVal(const svOpenArrayHandle d, const svBitVecVal* s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; vsim_rt::oa_write_vec_bit(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutBitArrElem3VecVal(const svOpenArrayHandle d, const svBitVecVal* s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; vsim_rt::oa_write_vec_bit(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, s);
+}
+
+inline VS_VPI_EXPORT void svGetLogicArrElemVecVal(svLogicVecVal* d, const svOpenArrayHandle s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(s, indx1, ap); va_end(ap);
+    vsim_rt::oa_read_vec_logic(vsim_rt::as_oa(s), p, d);
+}
+inline VS_VPI_EXPORT void svGetLogicArrElem1VecVal(svLogicVecVal* d, const svOpenArrayHandle s, int i1) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[1] = {i1}; vsim_rt::oa_read_vec_logic(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetLogicArrElem2VecVal(svLogicVecVal* d, const svOpenArrayHandle s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[2] = {i1, i2}; vsim_rt::oa_read_vec_logic(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, d);
+}
+inline VS_VPI_EXPORT void svGetLogicArrElem3VecVal(svLogicVecVal* d, const svOpenArrayHandle s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(s); int idx[3] = {i1, i2, i3}; vsim_rt::oa_read_vec_logic(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, d);
+}
+
+inline VS_VPI_EXPORT void svPutLogicArrElemVecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int indx1, ...) {
+    va_list ap; va_start(ap, indx1); void* p = vsim_rt::oa_elem_va(d, indx1, ap); va_end(ap);
+    vsim_rt::oa_write_vec_logic(vsim_rt::as_oa(d), p, s);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem1VecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int i1) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[1] = {i1}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(1, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem2VecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int i1, int i2) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[2] = {i1, i2}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(2, idx) : nullptr, s);
+}
+inline VS_VPI_EXPORT void svPutLogicArrElem3VecVal(const svOpenArrayHandle d, const svLogicVecVal* s, int i1, int i2, int i3) {
+    const auto* oa = vsim_rt::as_oa(d); int idx[3] = {i1, i2, i3}; vsim_rt::oa_write_vec_logic(oa, oa ? oa->elem_ptr_v(3, idx) : nullptr, s);
+}
+
+inline VS_VPI_EXPORT int svGetTime(const svScope scope, svTimeVal* time) {
+    if (!time) return -1;
+    if (scope && !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    const auto& rt = vsim_rt::Runtime::instance();
+    const uint64_t n = rt.now();
+    time->high = static_cast<uint32_t>(n >> 32);
+    time->low = static_cast<uint32_t>(n);
+    if (time->type == sv_scaled_real_time) {
+        double dtime = static_cast<double>(n);
+        if (scope) {
+            const int32_t tp = rt.ctx ? rt.ctx->timeprecision() : -12;
+            const int32_t tu = static_cast<const vsim_rt::DpiScope*>(scope)->timeunit;
+            dtime *= std::pow(10.0, static_cast<double>(tp - tu));
+        }
+        time->real = dtime;
+    }
+    return 0;
+}
+
+inline VS_VPI_EXPORT int svGetTimeUnit(const svScope scope, int32_t* time_unit) {
+    if (!time_unit) return -1;
+    if (!scope) {
+        const auto& rt = vsim_rt::Runtime::instance();
+        *time_unit = rt.ctx ? rt.ctx->timeunit() : -12;
+        return 0;
+    }
+    if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    *time_unit = static_cast<const vsim_rt::DpiScope*>(scope)->timeunit;
+    return 0;
+}
+
+inline VS_VPI_EXPORT int svGetTimePrecision(const svScope scope, int32_t* time_precision) {
+    if (!time_precision) return -1;
+    if (!scope) {
+        const auto& rt = vsim_rt::Runtime::instance();
+        *time_precision = rt.ctx ? rt.ctx->timeprecision() : -12;
+        return 0;
+    }
+    if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    *time_precision = static_cast<const vsim_rt::DpiScope*>(scope)->timeprec;
+    return 0;
+}
+
+} // extern "C"
+
+inline void vsim_rt::DpiRuntime::keep_exports() {
+    static const void* const keep[] = {
+        reinterpret_cast<const void*>(&svDpiVersion), reinterpret_cast<const void*>(&svGetScope),
+        reinterpret_cast<const void*>(&svSetScope), reinterpret_cast<const void*>(&svGetNameFromScope),
+        reinterpret_cast<const void*>(&svGetScopeFromName), reinterpret_cast<const void*>(&svPutUserData),
+        reinterpret_cast<const void*>(&svGetUserData), reinterpret_cast<const void*>(&svGetCallerInfo),
+        reinterpret_cast<const void*>(&svIsDisabledState), reinterpret_cast<const void*>(&svAckDisabledState),
+        reinterpret_cast<const void*>(&svGetBitselBit), reinterpret_cast<const void*>(&svGetBitselLogic),
+        reinterpret_cast<const void*>(&svPutBitselBit), reinterpret_cast<const void*>(&svPutBitselLogic),
+        reinterpret_cast<const void*>(&svGetPartselBit), reinterpret_cast<const void*>(&svGetPartselLogic),
+        reinterpret_cast<const void*>(&svPutPartselBit), reinterpret_cast<const void*>(&svPutPartselLogic),
+        reinterpret_cast<const void*>(&svDimensions), reinterpret_cast<const void*>(&svLeft),
+        reinterpret_cast<const void*>(&svRight), reinterpret_cast<const void*>(&svLow),
+        reinterpret_cast<const void*>(&svHigh), reinterpret_cast<const void*>(&svIncrement),
+        reinterpret_cast<const void*>(&svSize), reinterpret_cast<const void*>(&svGetArrayPtr),
+        reinterpret_cast<const void*>(&svSizeOfArray), reinterpret_cast<const void*>(&svGetArrElemPtr),
+        reinterpret_cast<const void*>(&svGetArrElemPtr1), reinterpret_cast<const void*>(&svGetArrElemPtr2),
+        reinterpret_cast<const void*>(&svGetArrElemPtr3), reinterpret_cast<const void*>(&svGetBitArrElem),
+        reinterpret_cast<const void*>(&svGetBitArrElem1), reinterpret_cast<const void*>(&svGetBitArrElem2),
+        reinterpret_cast<const void*>(&svGetBitArrElem3), reinterpret_cast<const void*>(&svPutBitArrElem),
+        reinterpret_cast<const void*>(&svPutBitArrElem1), reinterpret_cast<const void*>(&svPutBitArrElem2),
+        reinterpret_cast<const void*>(&svPutBitArrElem3), reinterpret_cast<const void*>(&svGetLogicArrElem),
+        reinterpret_cast<const void*>(&svGetLogicArrElem1), reinterpret_cast<const void*>(&svGetLogicArrElem2),
+        reinterpret_cast<const void*>(&svGetLogicArrElem3), reinterpret_cast<const void*>(&svPutLogicArrElem),
+        reinterpret_cast<const void*>(&svPutLogicArrElem1), reinterpret_cast<const void*>(&svPutLogicArrElem2),
+        reinterpret_cast<const void*>(&svPutLogicArrElem3), reinterpret_cast<const void*>(&svGetBitArrElemVecVal),
+        reinterpret_cast<const void*>(&svGetBitArrElem1VecVal), reinterpret_cast<const void*>(&svGetBitArrElem2VecVal),
+        reinterpret_cast<const void*>(&svGetBitArrElem3VecVal), reinterpret_cast<const void*>(&svPutBitArrElemVecVal),
+        reinterpret_cast<const void*>(&svPutBitArrElem1VecVal), reinterpret_cast<const void*>(&svPutBitArrElem2VecVal),
+        reinterpret_cast<const void*>(&svPutBitArrElem3VecVal), reinterpret_cast<const void*>(&svGetLogicArrElemVecVal),
+        reinterpret_cast<const void*>(&svGetLogicArrElem1VecVal), reinterpret_cast<const void*>(&svGetLogicArrElem2VecVal),
+        reinterpret_cast<const void*>(&svGetLogicArrElem3VecVal), reinterpret_cast<const void*>(&svPutLogicArrElemVecVal),
+        reinterpret_cast<const void*>(&svPutLogicArrElem1VecVal), reinterpret_cast<const void*>(&svPutLogicArrElem2VecVal),
+        reinterpret_cast<const void*>(&svPutLogicArrElem3VecVal), reinterpret_cast<const void*>(&svGetTime),
+        reinterpret_cast<const void*>(&svGetTimeUnit), reinterpret_cast<const void*>(&svGetTimePrecision)};
+    static const void* const* volatile sink = keep;
+    (void)sink;
+}
+
+inline void vsim_rt::Runtime::keep_exports() {
+    static const void* const keep[] = {
+        reinterpret_cast<const void*>(&vpi_handle_by_name), reinterpret_cast<const void*>(&vpi_handle_by_index), reinterpret_cast<const void*>(&vpi_handle),
+        reinterpret_cast<const void*>(&vpi_iterate), reinterpret_cast<const void*>(&vpi_scan), reinterpret_cast<const void*>(&vpi_free_object),
+        reinterpret_cast<const void*>(&vpi_compare_objects), reinterpret_cast<const void*>(&vpi_get), reinterpret_cast<const void*>(&vpi_get_str),
+        reinterpret_cast<const void*>(&vpi_get_value), reinterpret_cast<const void*>(&vpi_put_value), reinterpret_cast<const void*>(&vpi_get_time),
+        reinterpret_cast<const void*>(&vpi_register_cb), reinterpret_cast<const void*>(&vpi_remove_cb), reinterpret_cast<const void*>(&vpi_chk_error),
+        reinterpret_cast<const void*>(&vpi_control), reinterpret_cast<const void*>(&vpi_printf), reinterpret_cast<const void*>(&vpi_get_vlog_info),
+        reinterpret_cast<const void*>(&velosim_fast_abi_version), reinterpret_cast<const void*>(&velosim_fast_signal_count),
+        reinterpret_cast<const void*>(&velosim_fast_find), reinterpret_cast<const void*>(&velosim_fast_info), reinterpret_cast<const void*>(&velosim_fast_read_u64),
+        reinterpret_cast<const void*>(&velosim_fast_write_u64), reinterpret_cast<const void*>(&velosim_fast_read_batch_u32),
+        reinterpret_cast<const void*>(&velosim_fast_write_batch_u32), reinterpret_cast<const void*>(&velosim_fast_read_planes),
+        reinterpret_cast<const void*>(&velosim_fast_write_planes), reinterpret_cast<const void*>(&velosim_fast_eval),
+        reinterpret_cast<const void*>(&velosim_fast_step_cycles)};
+    static const void* const* volatile sink = keep;
+    (void)sink;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// VerilatedVpi: callback dispatch used by Verilator-style simulation loops
+// ---------------------------------------------------------------------------------------------------------------
+struct VerilatedVpi {
+    static bool callCbs(uint32_t reason) {
+        using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        std::vector<H*> due;
+        for (H* h : rt.cbs) if (h->active && static_cast<uint32_t>(h->cb.reason) == reason) due.push_back(h);
+        bool any = false;
+        for (H* h : due) { if (!rt.dyn.count(h) || !h->active) continue; h->active = false; invoke_cb(h); any = true; }
+        sweep();
+        return any;
+    }
+    static void callTimedCbs() {
+        using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        const uint64_t now = rt.now();
+        std::vector<H*> due;
+        H* th = nullptr; uint64_t td = 0;
+        while (rt.timer_heap.try_peek(th, td) == heapforge::status::ok && td <= now) {
+            if (rt.timer_heap.try_pop(th, td) != heapforge::status::ok) break;
+            if (th) { th->in_heap = false; if (th->active) due.push_back(th); }
+        }
+        bool any_overflow = false;
+        for (H* h : rt.cbs) if (h->active && h->cb.reason == cbAfterDelay && h->fire <= now) { due.push_back(h); any_overflow = true; }
+        if (any_overflow) std::sort(due.begin(), due.end(), [](H* a, H* b) { return a->fire != b->fire ? a->fire < b->fire : a->seq < b->seq; });
+        for (H* h : due) { if (!rt.dyn.count(h) || !h->active) continue; h->active = false; invoke_cb(h); }
+        sweep();
+    }
+    static bool callValueCbs() {
+        using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        bool any = false;
+        std::vector<H*> watch;
+        for (H* h : rt.cbs) if (h->active && h->cb.reason == cbValueChange) watch.push_back(h);
+        std::vector<uint64_t> cur;
+        for (H* h : watch) {
+            if (!rt.dyn.count(h) || !h->active) continue;
+            H* obj = reinterpret_cast<H*>(h->cb.obj);
+            if (obj && obj->kind == HK_SIG && rt.sigs[static_cast<size_t>(obj->a)].kind == 2 && rt.sigs[static_cast<size_t>(obj->a)].str_ptr) {
+                const std::string& cs = *rt.sigs[static_cast<size_t>(obj->a)].str_ptr;
+                if (cs != h->snap_str) { h->snap_str = cs; invoke_cb(h); any = true; }
+                continue;
+            }
+            View v = rt.view(obj);
+            const uint32_t sn = nwords(v.width);
+            cur.assign(2u * sn, 0);
+            v_read_ab(v, cur.data(), cur.data() + sn);
+            if (cur != h->snap) { h->snap = cur; invoke_cb(h); any = true; }
+        }
+        return any;
+    }
+    static uint64_t cbNextDeadline() {
+        using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        uint64_t best = std::numeric_limits<uint64_t>::max();
+        H* th = nullptr; uint64_t td = 0;
+        if (rt.timer_heap.try_peek(th, td) == heapforge::status::ok) best = td;
+        for (H* h : rt.cbs) {
+            if (!h->active) continue;
+            if (h->cb.reason == cbAfterDelay) best = std::min(best, h->fire);
+            else if (h->cb.reason == cbNextSimTime) best = std::min(best, rt.now() + 1);
+        }
+        return best;
+    }
+    static void doInertialPuts() {
+        using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        auto q = std::move(rt.pending); rt.pending.clear();
+        for (auto& p : q) {
+            if (p.sig_idx >= 0 && static_cast<size_t>(p.sig_idx) < rt.sigs.size()) {
+                SigDesc& sd = rt.sigs[static_cast<size_t>(p.sig_idx)];
+                if (sd.forced) continue;
+                if (p.has_str) {
+                    if (sd.str_ptr) { *sd.str_ptr = p.str_val; continue; }
+                    sd.str_val = p.str_val; sd.has_str = true;
+                }
+            }
+            v_write_ab(p.v, p.a.data(), p.b.data());
+        }
+        for (auto& sd : rt.sigs) {
+            if (sd.forced && sd.ptr && !sd.force_a.empty()) {
+                View fv{sd.ptr, sd.width, sd.sgn, sd.b_ptr, sd.dirty_w};
+                v_write_ab(fv, sd.force_a.data(), sd.force_b.data());
+            }
+        }
+    }
+private:
+    static void sweep() {
+        using namespace vsim_rt; Runtime& rt = Runtime::instance();
+        // Inactive callbacks stay owned by the runtime until freed; drop them from the dispatch list.
+        std::vector<H*> keep;
+        for (H* h : rt.cbs) if (h->active) keep.push_back(h);
+        rt.cbs.swap(keep);
+    }
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// VCD tracing (VerilatedVcdC / VerilatedFstC are the same writer; FST output is written as VCD)
+// ---------------------------------------------------------------------------------------------------------------
+class VerilatedVcdC {
+public:
+    VerilatedVcdC() = default;
+    ~VerilatedVcdC() { close(); }
+    VerilatedVcdC(const VerilatedVcdC&) = delete;
+    VerilatedVcdC& operator=(const VerilatedVcdC&) = delete;
+    void attach(vsim_rt::Runtime* rt) { rt_ = rt; }
+    void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; first_ = true; last_time_ = 0; canon_idx_.clear(); }
+    bool isOpen() const { return f_ != nullptr; }
+    bool closeChecked() {
+        const bool good = !f_ || !std::ferror(f_);
+        const bool closed = !f_ || std::fclose(f_) == 0;
+        f_ = nullptr;
+        header_ = false;
+        first_ = true;
+        last_time_ = 0;
+        canon_idx_.clear();
+        return good && closed;
+    }
+    void set_time_unit(const char*) {}
+    void set_time_resolution(const char*) {}
+    void spTrace(void*) {}
+    void flush() { if (f_) std::fflush(f_); }
+    void dump(uint64_t t) {
+        if (!f_ || !rt_) return;
+        if (!header_) write_header();
+        std::vector<std::pair<size_t, std::vector<uint64_t>>> changed;
+        std::vector<uint64_t> cur;
+        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
+            const auto& s = rt_->sigs[i];
+            if (!s.traceable || canon_idx_[i] != i) continue;
+            const uint32_t n = vsim_rt::nwords(s.width);
+            cur.assign(2u * n, 0);
+            vsim_rt::v_read_ab(vsim_rt::view_of(s), cur.data(), cur.data() + n);
+            if (!first_ && cur == prev_[i]) continue;
+            prev_[i] = cur;
+            changed.emplace_back(i, cur);
+        }
+        if (!first_ && t == last_time_) {
+            for (const auto& [i, ab] : changed) emit(i, ab, rt_->sigs[i].width);
+            return;
+        }
+        std::fprintf(f_, "#%llu\n", static_cast<unsigned long long>(t));
+        for (const auto& [i, ab] : changed) emit(i, ab, rt_->sigs[i].width);
+        last_time_ = t;
+        first_ = false;
+    }
+    void close() { (void)closeChecked(); }
+private:
+    static std::string ident(size_t i) { std::string s; do { s += static_cast<char>(33 + i % 94); i /= 94; } while (i); return s; }
+    void emit(size_t i, const std::vector<uint64_t>& ab, uint32_t width) {
+        const uint32_t n = vsim_rt::nwords(width);
+        const uint64_t* a = ab.data(); const uint64_t* b = ab.data() + n;
+        if (width == 1) { std::fprintf(f_, "%c%s\n", vsim_rt::ab_char(vsim_rt::bit_of(a, 0), vsim_rt::bit_of(b, 0)), ident(i).c_str()); return; }
+        std::string bits;
+        bool started = false;
+        for (uint32_t k = width; k-- > 0;) {
+            const char c = vsim_rt::ab_char(vsim_rt::bit_of(a, k), vsim_rt::bit_of(b, k));
+            // A VCD reader extends a leading X or Z across omitted bits.
+            // Keep one known zero when trimming 00x... or 00z....
+            if (!started && (c == 'x' || c == 'z') && k + 1 < width) bits += '0';
+            if (c != '0') started = true;
+            if (started) bits += c;
+        }
+        if (bits.empty()) bits = "0";
+        std::fprintf(f_, "b%s %s\n", bits.c_str(), ident(i).c_str());
+    }
+    void scope(int32_t sc) {
+        const auto& s = rt_->scopes[static_cast<size_t>(sc)];
+        std::fprintf(f_, "$scope module %s $end\n", s.name.c_str());
+        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
+            const auto& g = rt_->sigs[i];
+            if (g.scope != sc || !g.traceable) continue;
+            const size_t cid = (i < canon_idx_.size()) ? canon_idx_[i] : i;
+            if (g.width == 1 && !g.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(cid).c_str(), g.name.c_str());
+            else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", g.width, ident(cid).c_str(), g.name.c_str(), g.left, g.right);
+        }
+        for (size_t k = 0; k < rt_->scopes.size(); ++k) if (rt_->scopes[k].parent == sc) scope(static_cast<int32_t>(k));
+        std::fprintf(f_, "$upscope $end\n");
+    }
+    void write_header() {
+        const auto scale = vsim_rt::sv_timescale_str(rt_->ctx ? rt_->ctx->timeprecision() : -12);
+        canon_idx_.resize(rt_->sigs.size());
+        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
+            canon_idx_[i] = i;
+            const auto& si = rt_->sigs[i];
+            if (!si.traceable) continue;
+            for (size_t j = 0; j < i; ++j) {
+                const auto& sj = rt_->sigs[j];
+                if (!sj.traceable) continue;
+                const bool same_ptr = (si.ptr != nullptr && sj.ptr == si.ptr && si.kind == sj.kind && si.width == sj.width);
+                const bool same_str = (si.ptr == nullptr && si.str_ptr != nullptr && sj.str_ptr == si.str_ptr && si.kind == sj.kind && si.width == sj.width);
+                if (same_ptr || same_str) {
+                    canon_idx_[i] = canon_idx_[j];
+                    break;
+                }
+            }
+        }
+        std::fprintf(f_, "$version VeloSim $end\n$timescale %s $end\n", scale.c_str());
+        if (!rt_->scopes.empty()) scope(0);
+        std::fprintf(f_, "$enddefinitions $end\n");
+        prev_.assign(rt_->sigs.size(), std::vector<uint64_t>());
+        header_ = true; first_ = true; last_time_ = 0;
+    }
+    FILE* f_ = nullptr;
+    vsim_rt::Runtime* rt_ = nullptr;
+    bool header_ = false, first_ = true;
+    uint64_t last_time_ = 0;
+    std::vector<size_t> canon_idx_;
+    std::vector<std::vector<uint64_t>> prev_;
+};using VerilatedFstC = VerilatedVcdC;

@@ -1,0 +1,108 @@
+{
+  "requirement": "VSIM-M10-QUAL-085",
+  "paired_source": "30663e1b36d962024c3d9f63fc0bf019faa45702",
+  "frontend": "b8c0a0ac691bccb956bc2f54d84580fce17df37a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "sha256": {
+    "sv": "ff949204d96ff343019d4beba13f1c813c867ea80a85dc25a73408d08e1ece8a",
+    "cmake": "bdd41360bb092ed67f78b8609e9dd9c2f2ada7dd19a796c927ee3066112bcd67",
+    "compiler": "714df4a36c31d28eba42b1021bced5ca76d11b3ad3e790494337db66af81cfef"
+  },
+  "tests": {
+    "focused_ctest": [
+      1,
+      1
+    ],
+    "seconds": 22.15,
+    "VeloSim": "readers 113 3719 79 with named ports in either order",
+    "Verilator_5_050": "Rejected reordered names on line 38. Declaration order produced readers 113 3719 79.",
+    "input_mutations": [
+      {
+        "from": 91,
+        "to": 90,
+        "stop": 12
+      },
+      {
+        "from": 19,
+        "to": 18,
+        "stop": 22
+      },
+      {
+        "from": 23,
+        "to": 22,
+        "stop": 29
+      }
+    ],
+    "limits": "Supplemental independent simulation only. No upstream credit. Three reader checks exercised. No separate HDL line or branch instrumentation."
+  },
+  "context": "WSL Ubuntu 24.04. r is the existing scratch root. Paired builds described in generic-interfaces.json.",
+  "commands": {
+    "probe92": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";test ! -e readers.sv;cat > readers.sv <<'SV'",
+      "// Independent delayed-reader probes. Completion requires an acknowledgement",
+      "// from every consumer, even if it could never reach its own $stop.",
+      "interface Payload #(parameter int W=8);",
+      "  localparam int Tag=W+9;",
+      "  int data;",
+      "  task automatic send(input int d); data=d; endtask",
+      "  modport reader(input data);",
+      "endinterface",
+      "module Monitor #(type T=int)(interface.reader link,output int ack);",
+      "  initial begin",
+      "    #1;",
+      "    if(link.data!=91 || link.W!=13 || link.Tag!=22 || $bits(T)!=16) $stop;",
+      "    ack=link.data+link.Tag;",
+      "  end",
+      "endmodule",
+      "module Forward(interface src,output int reply);",
+      "  Monitor #(shortint) observer(.link(src),.ack(reply));",
+      "endmodule",
+      "module Pair(input int k,interface first,input int m,interface second,output int ack);",
+      "  initial begin",
+      "    #1;",
+      "    if(first.data!=k || second.data!=m) $stop;",
+      "    ack=first.data*100+second.data;",
+      "  end",
+      "endmodule",
+      "module Mixed(interface a, Payload b, interface c,output int ack);",
+      "  initial begin",
+      "    #1;",
+      "    if(a.data!=19 || b.data!=23 || c.data!=37) $stop;",
+      "    ack=a.data+b.data+c.data;",
+      "  end",
+      "endmodule",
+      "module t;",
+      "  Payload #(13) source();",
+      "  Payload lanes[3]();",
+      "  wire [31:0] r,p,q;",
+      "  Forward f(.src(source),.reply(r));",
+      "  Pair pair(.first(lanes[2]),.k(37),.second(lanes[0]),.m(19),.ack(p));",
+      "  Mixed mixed(lanes[0],lanes[1],lanes[2],q);",
+      "  initial begin",
+      "    source.send(91);",
+      "    lanes[0].data=19;",
+      "    lanes[1].data=23;",
+      "    lanes[2].data=37;",
+      "    #2;",
+      "    if(r!==113 || p!==3719 || q!==79) $stop;",
+      "    $display(\"readers %0d %0d %0d\",r,p,q);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "timeout 100 ../build/bin/velosim_cc --binary --verilator-compat --top t --timing --Mdir readers readers.sv;timeout 5 readers/Vt"
+    ],
+    "pin92": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned_readers --build-jobs 2 readers.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned_readers/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "ordered92": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";test ! -e ordered.sv;sed 's/\\.first(lanes\\[2\\]),\\.k(37),\\.second(lanes\\[0\\]),\\.m(19)/.k(37),.first(lanes[2]),.m(19),.second(lanes[0])/' readers.sv >ordered.sv;grep 'Pair pair' ordered.sv;timeout 90 ../build/bin/velosim_cc --binary --timing --verilator-compat --top t --Mdir ordered ordered.sv;timeout 5 ordered/Vt;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned_ordered --build-jobs 2 ordered.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned_ordered/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "challenge92": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";for pair in 'send(91) send(90)' 'data=19 data=18' 'data=23 data=22';do read -r old new <<< \"$pair\";id=\"mut$(echo \"$new\"|tr -cd 0-9)\";test ! -e \"$id.sv\";sed \"s/$old/$new/\" readers.sv >\"$id.sv\";! cmp -s readers.sv \"$id.sv\";timeout 90 ../build/bin/velosim_cc --binary --verilator-compat --timing --top t --Mdir \"$id\" \"$id.sv\";rc=0;timeout 5 \"$id/Vt\" >\"$id.log\" 2>&1 || rc=$?;head -2 \"$id.log\";test \"$rc\" = 1;grep -q 'Verilog $stop' \"$id.log\";done"
+    ],
+    "verify92": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/{dependent_types.cmake,interface_readers.sv} \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp src/tests/native/interface_readers.sv iface91/readers.sv;sha256sum src/tests/native/{dependent_types.cmake,interface_readers.sv};ctest --test-dir build -R '^compiler_dependent_types$' --timeout 300 --output-on-failure"
+    ]
+  }
+}

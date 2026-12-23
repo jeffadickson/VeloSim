@@ -1,0 +1,1537 @@
+{
+  "scope": "Last observation per original driver in QUAL-300 through QUAL-306. Mixed builds. No aggregate gate credit.",
+  "baseline": "csharp-inventory-i.tsv",
+  "baselineSha256LF": "0c0cc2d5824246910833544c473a153c72b3aab303ce28f75b6543930d5aa407",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "eligible": 2238,
+  "qualified": 0,
+  "distinctIdsAndDriverHashes": 61,
+  "checks": [
+    "requirement",
+    "driverAccepted",
+    "simulatedAndAccepted"
+  ],
+  "baselineAccepted": 23,
+  "latestAccepted": 41,
+  "latestSimulatedAccepted": 40,
+  "acceptedAgainstIFailure": [
+    "t_class_param_enum",
+    "t_class_param_extends2",
+    "t_class_param_extends_static_func",
+    "t_class_param_extends_static_member_function_access",
+    "t_class_param_func_return",
+    "t_class_param_rewrite",
+    "t_class_param_subtype2",
+    "t_class_param_typedef2",
+    "t_class_param_typedef3",
+    "t_class_param_typedef4",
+    "t_class_param_typedef5",
+    "t_class_param_typedef6",
+    "t_class_param_unused_default",
+    "t_class_param_upcast",
+    "t_class_static_member",
+    "t_class_static_member_pkg",
+    "t_enum_param_class",
+    "t_enum_param_class2"
+  ],
+  "overlapWithQual293To299": [
+    "t_class_param_typedef6"
+  ],
+  "lostAgainstI": [],
+  "groups": [
+    {
+      "requirement": "VSIM-M10-QUAL-300",
+      "velosim": "017466a648ba2f374d1d21fe5c62347ffc1f1423",
+      "frontend": "9c0adaf6f51b2567fdaa353597046e1107f44c43",
+      "report": "csharp-static-owner.json",
+      "run": "cs410staticowner",
+      "selected": 19,
+      "accepted": 9,
+      "simulated": 9
+    },
+    {
+      "requirement": "VSIM-M10-QUAL-301",
+      "velosim": "dc831f3bee1ec05d0c39ea3edf2a5c618b65109e",
+      "frontend": "5f411591e32c96016bdbfc60f21eb51484e0d3ae",
+      "report": "csharp-qualified-static.json",
+      "run": "cs411qualified",
+      "selected": 19,
+      "accepted": 11,
+      "simulated": 11
+    },
+    {
+      "requirement": "VSIM-M10-QUAL-302",
+      "velosim": "f8f75575190ffa9f1538bae21eb4ddd5cc955707",
+      "frontend": "aa95f2033745ee8cdf439462ad3dc23688f3fa99",
+      "report": "csharp-concrete-classes.json",
+      "run": "cs412concrete",
+      "selected": 23,
+      "accepted": 16,
+      "simulated": 16
+    },
+    {
+      "requirement": "VSIM-M10-QUAL-303",
+      "velosim": "539c08b8c808ca460e6caea143518330e6e29990",
+      "frontend": "57906eb64427ca8975d680b8cc2e3c56cb2fa202",
+      "report": "csharp-required-bases.json",
+      "run": "cs413forward",
+      "selected": 29,
+      "accepted": 20,
+      "simulated": 19
+    },
+    {
+      "requirement": "VSIM-M10-QUAL-304",
+      "velosim": "26e1f638be07b176891fbb37f0752530ac023434",
+      "frontend": "219c57d8919ccee4a240e8a146e2461059fa232f",
+      "report": "csharp-class-key-types.json",
+      "run": "cs414key",
+      "selected": 52,
+      "accepted": 35,
+      "simulated": 34
+    },
+    {
+      "requirement": "VSIM-M10-QUAL-305",
+      "velosim": "9c6e5b9a942f5d4946e926e1555e10c66161f9e6",
+      "frontend": "0f1c147c7ff5370f69492cb0290b4205378d82ad",
+      "report": "csharp-enum-actuals.json",
+      "run": "cs416enum",
+      "selected": 56,
+      "accepted": 38,
+      "simulated": 37
+    },
+    {
+      "requirement": "VSIM-M10-QUAL-306",
+      "velosim": "465e858358c3571bd229261f8e75266a2d0f547b",
+      "frontend": "03c3b23752fba68d13ac5e04dbebb987ec471abe",
+      "report": "csharp-enum-order.json",
+      "run": "cs417ordinal",
+      "selected": 13,
+      "accepted": 9,
+      "simulated": 9
+    }
+  ],
+  "rows": [
+    {
+      "id": "t_assoc",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc2",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc_compare",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc_enum",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc_method",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc_ref_type",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc_wildcard",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_assoc_wildcard_method",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_enum",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_modscope",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_enum",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_extends",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_extends2",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_extends3",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_extends_static_func",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_extends_static_member_function_access",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_func_return",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_mailbox",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_rewrite",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_subtype2",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_type",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef2",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef3",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef4",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef5",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef6",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef8",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_typedef_extends",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_unused_default",
+      "kind": "native-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_param_upcast",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_after_cg",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_default_arg",
+      "kind": "simulate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_member",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_member_pkg",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_member_sel",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_method",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_static_order",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-300",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-301",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_type_param_upcast",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_type_param_upcast_all",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-302",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_class_type_param_upcast_chain",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-302",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-303",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_class_typedef",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_constraint_assoc_arr_basic",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_constraint_assoc_arr_others",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_constraint_assoc_arr_wide",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_constraint_global_cls_arr",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_constraint_operators",
+      "kind": "simulate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_base",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_const_methods",
+      "kind": "simulate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-306",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_func",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_name3",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-306",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_param_class",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_param_class2",
+      "kind": "generate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-306",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_enum_type_methods",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-306",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_randomize_assoc_size",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "id": "t_randomize_inline_var_ctl_unsup_1",
+      "kind": "unsupported-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_randomize_inline_var_ctl_unsup_2",
+      "kind": "unsupported-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_randomize_method_types_unsup",
+      "kind": "unsupported-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_randomize_null_unsup",
+      "kind": "unsupported-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_randsequence_svtests",
+      "kind": "elaborate-failure",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          false,
+          false
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          false,
+          false
+        ]
+      ]
+    },
+    {
+      "id": "t_std_randomize_assoc",
+      "kind": "driver-ok-other",
+      "checks": [
+        [
+          "VSIM-M10-QUAL-304",
+          true,
+          true
+        ],
+        [
+          "VSIM-M10-QUAL-305",
+          true,
+          true
+        ]
+      ]
+    }
+  ]
+}

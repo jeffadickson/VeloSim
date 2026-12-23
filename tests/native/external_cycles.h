@@ -117,7 +117,7 @@ inline void lifecycleCycles(){
  cycle(86,"final rejects time advance",[]{TestModel m;m.final();mustThrow([&]{m.timeInc(0);});});
  cycle(87,"final callback exactly once",[]{TestModel m;m.useVpi();s_cb_data cb{};cb.reason=cbEndOfSimulation;cb.cb_rtn=lifecycleEnd;check(vpi_register_cb(&cb));m.finish();m.final();m.final();check(lifecycleEnds==1);});
  cycle(88,"unknown clock recovery",[]{TestModel m;m.clk.bits("x");mustThrow([&]{m.eval();});check(m.evalNeeded());m.clk=0;m.eval();check(!m.evalNeeded());});
- cycle(89,"callback eval request survives",[]{TestModel m;lifecycleModel=&m;m.useVpi();s_cb_data cb{};cb.reason=cbValueChange;cb.obj=named("test.q");cb.cb_rtn=requestAnotherEval;check(vpi_register_cb(&cb));m.data=1;m.clk=1;m.eval();check(m.evalNeeded());m.eval();check(!m.evalNeeded());});
+ cycle(89,"callback eval request runs delta",[]{TestModel m;lifecycleModel=&m;m.useVpi();s_cb_data cb{};cb.reason=cbValueChange;cb.obj=named("test.q");cb.cb_rtn=requestAnotherEval;check(vpi_register_cb(&cb));m.data=1;m.clk=1;m.eval();check(m.evals==2&&!m.evalNeeded());});
  cycle(90,"callback cannot advance time",[]{TestModel m;lifecycleModel=&m;m.useVpi();s_cb_data cb{};cb.reason=cbReadOnlySynch;cb.cb_rtn=rejectCallbackTime;check(vpi_register_cb(&cb));m.eval();});
 }
 inline std::string observedCallback;

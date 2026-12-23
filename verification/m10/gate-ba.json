@@ -1,0 +1,150 @@
+{
+  "identicalIdsAndHashes": 2238,
+  "qualified": 0,
+  "beforeSimulated": 1023,
+  "afterSimulated": 1024,
+  "newSimulations": 1,
+  "lostSimulations": 0,
+  "phaseLimits": {
+    "generate": [
+      300
+    ],
+    "native": [
+      900
+    ],
+    "simulate": [
+      120
+    ]
+  },
+  "transitions": [
+    [
+      "driver-failure",
+      "driver-failure",
+      89
+    ],
+    [
+      "driver-ok-golden",
+      "driver-ok-golden",
+      36
+    ],
+    [
+      "driver-ok-negative",
+      "driver-ok-negative",
+      3
+    ],
+    [
+      "driver-ok-other",
+      "driver-ok-other",
+      984
+    ],
+    [
+      "expectation-or-driver-failure",
+      "expectation-or-driver-failure",
+      29
+    ],
+    [
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    [
+      "generate-failure",
+      "generate-failure",
+      616
+    ],
+    [
+      "native-failure",
+      "native-failure",
+      10
+    ],
+    [
+      "no-simulation",
+      "no-simulation",
+      58
+    ],
+    [
+      "simulate-failure",
+      "simulate-failure",
+      205
+    ],
+    [
+      "skip",
+      "skip",
+      1
+    ],
+    [
+      "unsupported-failure",
+      "unsupported-failure",
+      206
+    ]
+  ],
+  "changes": [
+    {
+      "id": "t_randomize_prepost_with_baseref",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    }
+  ],
+  "baseline": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1081,
+      "simulated": 1330,
+      "counts": {
+        "driver-failure": 89,
+        "driver-ok-golden": 36,
+        "driver-ok-negative": 3,
+        "driver-ok-other": 984,
+        "expectation-or-driver-failure": 29,
+        "generate-failure": 617,
+        "native-failure": 10,
+        "no-simulation": 58,
+        "simulate-failure": 205,
+        "skip": 1,
+        "unsupported-failure": 206
+      },
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+        "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+        "velosim_cc": "e9fb3743cd22c174e57576bc4e785b80599be634ef67309496e58e076b858ade",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+      }
+    },
+    "ledger": "a2fd59cc19bec4a875fb215b0c7bcce01d85764a37ff64c0cb5370adf38bb4d6"
+  },
+  "current": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1082,
+      "simulated": 1331,
+      "counts": {
+        "driver-failure": 89,
+        "driver-ok-golden": 36,
+        "driver-ok-negative": 3,
+        "driver-ok-other": 985,
+        "expectation-or-driver-failure": 29,
+        "generate-failure": 616,
+        "native-failure": 10,
+        "no-simulation": 58,
+        "simulate-failure": 205,
+        "skip": 1,
+        "unsupported-failure": 206
+      },
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+        "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+        "velosim_cc": "00ea288ed6187bf67e770bc07719e8dd09a4305b823b9e6d7afefc757db3ef3a",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+      }
+    },
+    "ledger": "d71e256b28563e9c9f80165d2fee76fcfc1980d19f8171e1a424e58df614e0b7"
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "requirement": "VSIM-M10-QUAL-050",
+  "base": "c4a877594a3b8a1ebefa1f1b29f222c94389967f",
+  "frontend": "cfafed7066fd3534fcd399896c9260d23ea6a380",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler_sha256": "8b2106b3de0e9af43f2837af17ff7499bd9f121bef4256077a29fec5220e21eb",
+  "mode": "two-state --verilator-compat, Clang 19 release -O3 -march=native",
+  "before": "Gate C reported success for t_class_name despite nine mismatches. Post-C diagnostic guard rejected that output. Initial focused implementation rejected nested static methods in t_class_static_member.",
+  "after": "t_class_name only printed the completion line, without mismatches. t_class_static_member also passed after nested lookup correction. Negative control t_dynarray_concat rejected.",
+  "focused": {
+    "selection": "C driver IDs whose same-stem .v contains %m, plus t_class_static* and t_dynarray_concat",
+    "command": "python3 -u velosim_driver.py --velosim -j 4 <IDs with t/ prefix and .py suffix from display-scope.csv>",
+    "drivers": 70,
+    "passed": 28,
+    "failed": 42,
+    "skipped": 0,
+    "wall_seconds": 235,
+    "gained_vs_raw_C": [],
+    "lost_vs_raw_C": [
+      "t_dynarray_concat"
+    ],
+    "full_gate_rerun": false
+  },
+  "ctest": "ctest --test-dir build -R '^compiler_(codegen|display_scope|root_selection)$' --output-on-failure, 3 passed",
+  "coverage": {
+    "tool": "Clang/LLVM 19 -O0 -fprofile-instr-generate -fcoverage-mapping, llvm-profdata merge -sparse, llvm-cov report -show-functions",
+    "scope": "compiler_codegen plus t_class_name and display_scope generation. Runtime coverage from display_scope alone. [covered,total]",
+    "format_scope": {
+      "lines": [
+        14,
+        14
+      ],
+      "branches": [
+        17,
+        24
+      ]
+    },
+    "resolve_fn": {
+      "lines": [
+        54,
+        63
+      ],
+      "branches": [
+        54,
+        82
+      ]
+    },
+    "sv_print_s": {
+      "lines": [
+        42,
+        58
+      ],
+      "branches": [
+        41,
+        116
+      ]
+    },
+    "sv_format_str": {
+      "lines": [
+        23,
+        57
+      ],
+      "branches": [
+        20,
+        146
+      ]
+    }
+  },
+  "mutation": "Bypass the captured scope in both formatters in a disposable generated runtime. Five of six lines differ from expected output.",
+  "limitations": "No new fuzz campaign, four-state qualification, dynamic-format change or full gate run. Package class definitions absent from the elaborated graph cannot be resolved by package name alone."
+}

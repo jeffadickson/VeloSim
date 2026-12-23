@@ -1,0 +1,12 @@
+{
+  "requirement": "VSIM-M10-QUAL-011",
+  "compiler": "5cccf432dd43def33db620cf8db08955508539f3",
+  "frontend": "985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+  "runnerSha256": "1968d7344889dc146a145b4d9b53d9c0683ee340a9bd26f5ec313afc3e78d1ea",
+  "red": {"passed":50,"failed":5,"cases":["positive exit 1","positive exit 137","positive exit 139","substituted model file","release inventory selector"]},
+  "green": {"passed":56,"failed":0,"skipped":0,"additionalControl":"substituted stderr"},
+  "coverage": {"scope":"Windows net10.0 qualification tool including release selector, Coverlet collector","lines":[277,389],"branches":[242,382]},
+  "properties": {"framework":"FsCheck","seed":530053,"examples":1000},
+  "directed": {"comparedWith":"compat-attempts.jsonl","sameInputAndVerdict":46,"positive":25,"expectedNegative":9,"unsupported":6,"controls":4,"referenceDisagreement":2},
+  "historical": {"eligible":1112,"verified":0,"revision":null}
+}

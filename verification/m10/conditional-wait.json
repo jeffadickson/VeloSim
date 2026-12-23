@@ -1,0 +1,55 @@
+{
+  "requirement": "VSIM-M10-QUAL-063",
+  "status": "implemented subset, release and full gate pending",
+  "parent": "009a7fd147d03e219362fc20cbad68d8d877d3af",
+  "frontend": "5434d8d45578d7387a01b486275b0bd01c2f124a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "source_sha256": "77848997484e158e86daad308b2967f9ea00b56a9279a1f32b67e9a379b901f7",
+  "instrumented_cc_sha256": "e05ff0ac1779a036fb37bf1ab6d61301fe10832c428e6c764db07070c063969f",
+  "configuration": "WSL Ubuntu-24.04 clang++-19 -std=c++26 -march=native -O0 -DNDEBUG -fprofile-instr-generate -fcoverage-mapping for cpp_codegen.cpp and frontend elaborator.cpp against remaining Release objects. Two-state --timing.",
+  "before": "wait-condition.json. Initial correction also failed pin transition with status 2 before rechecking inputs between deadlines.",
+  "command": "cmake -DCC_MODEL=<absolute compiler path> -DOUT=<isolated root> -P tests/native/conditional_wait.cmake",
+  "positive": [
+    "RESUMED 5",
+    "cascade and NBA trace 2 2 / 3 2 / 6 2",
+    "24 transitions seed 2238 last at 147",
+    "input changes without a scheduled tick and no replay"
+  ],
+  "negative": [
+    "delay following suspension",
+    "nested conditional suspension",
+    "impure random predicate"
+  ],
+  "reference": "Icarus 12.0 iverilog -g2012 -o ref FILE.sv && vvp ref matched minimal, wake and chain. Ignore simulator finish metadata only.",
+  "coverage": {
+    "scope": "cpp_codegen.cpp on directed compiler_conditional_wait cases only",
+    "line_percent": 21.72,
+    "branch_percent": 13.73,
+    "frontend": "M10-qualification.md VFE-M10-WAIT-022"
+  },
+  "development_probe": {
+    "source_sha256": "6885f5124128edaa01f16ab1db618195dafe6fe3f0edc497e203d3338dd7e01d",
+    "stage": "before external pin correction",
+    "driver": "t_timing_wait1",
+    "command": "velosim_cc --binary --timing --top t --Mdir orig t/t_timing_wait1.v",
+    "trace": "Logged _ctx->time() immediately before each ++_condition_pc0 in a generated header copy, clang++-19 -std=c++20 -O0 -pthread Vt__main.cpp -o traced",
+    "ticks": [
+      3000,
+      4000,
+      4000,
+      5000,
+      7000,
+      9000,
+      10000,
+      10000,
+      10000,
+      10000
+    ],
+    "mutations": [
+      "Bypass predicate guard in generated minimal model. RESUMED 0 instead of 5.",
+      "Delete queue push in scratch upstream header. Stops at line 61 exit 1 after 7 waits."
+    ]
+  },
+  "qualified": 0,
+  "limits": "No new full gate, Windows simulator run, general clock, fork, task lifetime or four-state wait support. No separate fuzz campaign."
+}

@@ -1,0 +1,99 @@
+{
+  "requirement": "VSIM-M10-QUAL-022",
+  "compiler": "55f10383c9ea30010cddb9e03c8985f04d4a6798",
+  "frontend": "e0d03160c1c8a96d0c8ea66078cc22c39bbd3bee",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compilerBinarySha256": "1e32fd3f91d64cd41eeb2fc6af1174998a5cfa9f28e3bddefda099b293d7d868",
+  "build": "Ubuntu 24.04 WSL Clang 19.1.1 Release Ninja -O3 -march=native",
+  "eligibleSuite": {
+    "reason": "Original IDs and contracts unavailable",
+    "cleanFirstRunPasses": null,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "eligible": 1112,
+    "unverified": 1112,
+    "flaky": null,
+    "infrastructureFailures": null
+  },
+  "native": {
+    "frontendRust": null,
+    "parityIssue": 4,
+    "frontendCpp": 95,
+    "frontendCSharp": null,
+    "ctestPassed": 16,
+    "ctestTotal": 16,
+    "seconds": 174.35
+  },
+  "before": "8d8a8e8 terminated on X/Z output. Initial formatter exposed zero padding of 65-bit X.",
+  "after": "Icarus 12.0 and generated four-state executables matched after removing only Icarus finish notices.",
+  "upstream": {
+    "changed": [],
+    "generationBaseline": "map-equality.json",
+    "mode": "two-state --verilator-compat",
+    "generated": 619,
+    "timeouts": 0,
+    "rejected": 139,
+    "qualificationCredit": 0
+  },
+  "differential": {
+    "reference": "Icarus Verilog 12.0 -g2012",
+    "operatorSha256": "cdf14da3304848f50d81253cbd3e98a5c841b82a78d98dddbf1947a74d8fe22d",
+    "widthRows": 7,
+    "formatRows": 256,
+    "fieldWidthRows": 2,
+    "twoStateBeforeAndAfterSha256": "ae88838a5e6405e96f14ed663f3924a8fcb3a9c98b33a1f20771da6c3e4b8f08",
+    "operators": 14,
+    "operatorRows": 256,
+    "formatSha256": "97710280c86f898e6d8db43935d3be7438aa5e66b60735d5471ef2815379a339"
+  },
+  "runtime": {
+    "differentRows": 174,
+    "negative": "X/Z conversion %c diagnostic exit 1",
+    "mutation": "mixed X rendered as x",
+    "asanUbsan": "256-row direct runtime harness"
+  },
+  "directed": {
+    "unchangedInputAndVerdict": 46,
+    "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab",
+    "counts": [
+      {
+        "Name": "confirmed-other-failure",
+        "Count": 9
+      },
+      {
+        "Name": "confirmed-pass",
+        "Count": 25
+      },
+      {
+        "Name": "expected-negative",
+        "Count": 9
+      },
+      {
+        "Name": "infrastructure-failure",
+        "Count": 1
+      },
+      {
+        "Name": "reference-disagreement",
+        "Count": 2
+      }
+    ],
+    "baseline": "compat-attempts.jsonl"
+  },
+  "coverage": {
+    "cpp_codegen_4state": {
+      "linePct": 46.06,
+      "branchPct": 40.52
+    },
+    "cpp_codegen": {
+      "linePct": 19.89,
+      "branchPct": 11.54
+    },
+    "scope": "Clang 19 -O0 llvm-cov, four generation calls for compiler and separate numeric sweep plus negative for runtime. No randomized fuzz.",
+    "velosim_verilated": {
+      "linePct": 7.41,
+      "branchPct": 44.56
+    }
+  },
+  "next": "Four-state side effects and evaluation order."
+}

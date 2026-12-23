@@ -48,4 +48,7 @@ static void setup(void){
  cb=(s_cb_data){0};cb.reason=cbStartOfSimulation;cb.cb_rtn=start;require(vpi_register_cb(&cb)!=NULL);
  cb.reason=cbEndOfSimulation;cb.cb_rtn=end;require(vpi_register_cb(&cb)!=NULL);
 }
+#if defined(_WIN32)
+__declspec(dllexport)
+#endif
 void (*vlog_startup_routines[])(void)={setup,NULL};

@@ -1,0 +1,164 @@
+{
+  "requirement": "VSIM-M10-QUAL-138",
+  "status": "focused verification",
+  "date_utc": "2026-12-15",
+  "base": "9196c27bac79f56e4c16196cdee01a3916510a6b",
+  "frontend_unchanged": "2fcafb7d0af9dbf112d23256bffa07d00a1b680d",
+  "waveforge": "1fcf4e1c57cafd7afc12fce741ae4121cbe3f70a",
+  "sha256": {
+    "examples/velosim_waveforge.svh": "afeef2030b9c8662184bb1981171c2be823713ea7080173d890e4df3dcdb0e75",
+    "examples/waveforge.sv": "b82db0a0ec8dfaed7c487ecaebda257f694406a86867844cd52690106ea18433",
+    "verification/m10/WaveForge.fsx": "a5e6054a4412f984238834000c6c8eb2ba1c9495523f4eb5a445f78c6ef6baad",
+    "WaveForge.Core.dll": "6846899a78a9f1eb7b75fd37c606dc6ba7d93a7c5e4c1096b7dac1649c9e7af9",
+    "WaveForge.Cli.dll": "451d88c68c125efd5abf6d06dba6980044b94ce6b187c956dac71cf8274a3c0a"
+  },
+  "platform": "Ubuntu 24.04 WSL simulation, Windows WaveForge CLI and xUnit, .NET SDK 11.0.101",
+  "replay": "docs/waveforge.md",
+  "commands": [
+    "verilator --binary --trace --timing -j 2 --top-module transfer --Mdir vl/obj -DWAVEFORGE_TAGS -I. waveforge.sv",
+    "verilator --binary --trace --timing -j 2 --top-module events_tb --Mdir sample/obj -DWAVEFORGE_TAGS -I. events.sv",
+    "verilator --binary --trace --timing -j 2 --top-module batch --Mdir checkpoints/obj -DWAVEFORGE_TAGS -I. batch.sv",
+    "Cli.exe study transfer.vcd tags - waveforge.sv 0 37",
+    "dotnet vstest Tests.dll --Tests:StructuredTagTests.PairByKeyBeforeFiltering",
+    "dotnet fsi verification/m10/WaveForge.fsx verify Cli.exe two.vcd four.vcd icarus.vcd batch50.vcd vl50.vcd vl20.vcd"
+  ],
+  "before": "Both versions rejected the original WF_ASSERT argument with four WIDTHEXPAND warnings at lines 15, 18, 21 and 23. Fixed via explicit zero padding. No diagnostics disabled.",
+  "runs": [
+    {
+      "verilator": "5.050 2026-07-01 rev vUNKNOWN-built20261214",
+      "compiler": "clang++-19",
+      "verilator_bin_sha256": "8ca12f6460f0c39ba777a1dd7380c0aa79e1520604e531f7d3fc1e37fcca4b54",
+      "signal": "transfer.wf_tag",
+      "events_matched": 13,
+      "example_vcd_sha256": "35a47161360cce00f6c37a1f4260ea3b07f46f3e37f84d6e3df41a8ba4e7c89b",
+      "sample_events": 11,
+      "sample_test": "pass",
+      "sample_vcd_sha256": "38573956d7b3f843a5b288f828f7931216d61d85a60cf12177cfb141f22d0d22",
+      "matched_saved_checkpoint_ids": 128,
+      "batch_vcd_sha256": "9c462096715df1dc0b8bc5ff35f21ddaac21295cf43013be62e5c6a301369706"
+    },
+    {
+      "verilator": "5.020 2024-01-01 rev (Debian 5.020-1)",
+      "compiler": "g++ 13.3.0",
+      "verilator_bin_sha256": "25f33046f0055a6982c67cdc55081685a844abb50d044cfda087bd418db9be6c",
+      "signal": "TOP.transfer.wf_tag",
+      "events_matched": 13,
+      "example_vcd_sha256": "ae749704ecba7d00e5bfd43a3bcd0ffb455267e0be9b593717cd444875ea3016",
+      "sample_events": 11,
+      "sample_test": "pass",
+      "sample_vcd_sha256": "498490b33403755cd0d2690eff1c44da1b167762bfd35b7f8dc4a011ff225eef",
+      "matched_saved_checkpoint_ids": null
+    }
+  ],
+  "example": {
+    "source_id": 37,
+    "tick_ns": 1,
+    "ticks": [
+      1,
+      2,
+      3,
+      5,
+      6,
+      8,
+      9,
+      11,
+      12,
+      14,
+      16,
+      17,
+      20
+    ],
+    "lines": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      15,
+      16,
+      18,
+      19,
+      21,
+      23,
+      24,
+      25
+    ],
+    "WF_CHECKPOINT": 2147483649,
+    "WF_NOTE": "0123456789ABCDEF0123456789abcdef",
+    "WF_BEGIN": [
+      19,
+      19
+    ],
+    "WF_END": [
+      19,
+      19
+    ],
+    "fifo_latency_ticks": [
+      14,
+      15
+    ],
+    "WF_STATE": [
+      32769,
+      3
+    ],
+    "WF_COVER": {
+      "bin": 4,
+      "hits": [
+        1,
+        2
+      ]
+    },
+    "WF_ASSERT": [
+      "fail",
+      "fail",
+      "fail",
+      "pass"
+    ],
+    "four_state_icarus_and_velosim": [
+      "fail",
+      "unknown",
+      "unknown",
+      "pass"
+    ]
+  },
+  "controls": [
+    "waveforge.cmake passed including seven compile rejections. Two and four-state VeloSim outputs byte-identical to the original captures.",
+    "The verifier rejected a flipped low verdict bit at tick 11 and rejected the wrong 11-event trace.",
+    "Legacy verifier invocation without Verilator file arguments passed."
+  ],
+  "coverage": {
+    "command": "Add --coverage-line --coverage-expr to transfer build, run, then verilator_coverage --write-info lcov.info coverage.dat",
+    "version": "5.050",
+    "same_vcd": true,
+    "counts": "Positive DA and BRDA records / emitted records. BRDA includes expressions. BRH summary differed from direct counts.",
+    "header": {
+      "lines": [
+        21,
+        22
+      ],
+      "brda": [
+        8,
+        10
+      ],
+      "brh_summary": 3,
+      "unhit_line": "23 default unknown"
+    },
+    "example": {
+      "lines": [
+        21,
+        21
+      ],
+      "brda": [
+        8,
+        16
+      ],
+      "brh_summary": 0
+    },
+    "unmeasured": [
+      "F# verifier",
+      "WaveForge internals",
+      "5.020 coverage"
+    ]
+  },
+  "gate_credit": 0
+}

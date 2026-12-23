@@ -1,0 +1,168 @@
+{
+  "compiler": "adeb51e7220c2dea49dc8c28c166eb16d6d6b06e",
+  "frontend": "f0b12f7d44b83cababd43e07cf2783a9898281ba",
+  "compilerBinarySha256": "f04cef9ceea59494d508f985d15c3c06aabd372750439ce664e7c66e09f30724",
+  "build": "WSL Ubuntu 24.04 Release Ninja Clang 19.1.1 -O3 -march=native",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "release-5050.csv",
+  "replays": [
+    {
+      "id": "t_array_type_methods",
+      "original": "compile-failure",
+      "originalExit": 1,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_cast_class",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_class_assign_cond",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_class_extends_this",
+      "original": "timeout",
+      "originalExit": 137,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_class_hier_construction",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 139,
+      "pairedOutcome": "execution-failure"
+    },
+    {
+      "id": "t_class_imp2",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 139,
+      "pairedOutcome": "execution-failure"
+    },
+    {
+      "id": "t_class_new_this",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 139,
+      "pairedOutcome": "execution-failure"
+    },
+    {
+      "id": "t_class_new_typed",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 139,
+      "pairedOutcome": "execution-failure"
+    },
+    {
+      "id": "t_class_virtual",
+      "original": "timeout",
+      "originalExit": 137,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_dynarray_cast_write",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_queue_class",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_queue_output_func",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    },
+    {
+      "id": "t_select_bound3",
+      "original": "execution-failure",
+      "originalExit": 139,
+      "phase": "execute",
+      "pairedExit": 0,
+      "pairedOutcome": "marker-only"
+    }
+  ],
+  "historical": {
+    "revision": null,
+    "eligible": 1112,
+    "historicalFirst": 593,
+    "historicalAdjusted": 595,
+    "checked": 0,
+    "unverified": 1112,
+    "firstRunPasses": null,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null
+  },
+  "directed": {
+    "positive": 25,
+    "unchanged": 46,
+    "unsupported": 6,
+    "referenceDisagreement": 2,
+    "expectedNegative": 9,
+    "controls": 4,
+    "sameAs": "compat-attempts.jsonl"
+  },
+  "ctest": {
+    "seconds": 40.82,
+    "passed": 16,
+    "failed": 0
+  },
+  "frontendCppTests": 89,
+  "frontendParityIssue": "https://github.com/jeffadickson/velosim-frontend/issues/1",
+  "next": "Reject missing interface conversions and unresolved method calls, then implement semantics.",
+  "guardFollowUp": {
+    "compilerSha256": "b25a65b2ee99c65083bc40feb74a935a2461cfdbc2d23897463aadb094384bb5",
+    "codegenSha256": "baf2ae2570ba8f35703b6cdd7c88437fbb8675e0aa86d00721ff10659aebacd3",
+    "frontend": "f0b12f7d44b83cababd43e07cf2783a9898281ba",
+    "ctest": {
+      "failed": 0,
+      "passed": 16,
+      "seconds": 47.87
+    },
+    "generationOnly": {
+      "newRejections": 15,
+      "timeouts": 0,
+      "previouslyMarkerOnly": 2,
+      "generated": 613,
+      "rejected": 145,
+      "priorTimeoutsGenerated": 2,
+      "priorCrashesRejected": 4,
+      "attempted": 758
+    },
+    "directedRegenerated": 46,
+    "runtimeReplayedOnGuard": false,
+    "next": "Implement interface-class conversion and scoped constructors. Restore method semantics including associative next and nested foreach."
+  }
+}

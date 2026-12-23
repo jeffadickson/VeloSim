@@ -1,0 +1,4 @@
+groups,events,heap_bytes,map_median_us,indexed_median_us,bucket_median_us
+1,3413,229424,1047.61,509.61,61.90
+64,3413,229424,1150.32,698.31,161.80
+4096,3413,229424,1224.62,536.31,1207.62

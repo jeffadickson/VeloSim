@@ -1,0 +1,189 @@
+{
+  "revision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "cs2238c353",
+  "eligible": 2238,
+  "baselineAccepted": 800,
+  "baselineUnqualified": 2238,
+  "runs": [
+    {
+      "run": "cs361calls",
+      "pair": [
+        "e5736a5f470e272e1a870e6a14ccb22fe1f5e75e",
+        "3bf98819cc686cf94626a1e44587727a973a600c"
+      ],
+      "driverHashesMatched": 21,
+      "accepted": 21,
+      "gained": [
+        "t_interface_update"
+      ],
+      "lost": []
+    },
+    {
+      "run": "cs362slices",
+      "pair": [
+        "c7939acf7c9ec8794a2d7abdbfdd3abfd46af20c",
+        "1084cc627110e25119ccdee8be2e4264e1068438"
+      ],
+      "driverHashesMatched": 28,
+      "accepted": 26,
+      "gained": [
+        "t_iface_array_multidim_nested_port",
+        "t_iface_array_multidim_ranges",
+        "t_iface_array_multidim_xref",
+        "t_inst_dearray_slice",
+        "t_inst_slice_part_select",
+        "t_interface_update",
+        "t_mod_interface_array5"
+      ],
+      "lost": []
+    },
+    {
+      "run": "cs363casts",
+      "pair": [
+        "99804f4eb0fd94bd74cf1c5c0ede0ab1f73ca042",
+        "1cdd525fd32c2de92e06a4c0eaa4f42099587ed4"
+      ],
+      "driverHashesMatched": 20,
+      "accepted": 14,
+      "gained": [
+        "t_assoc_enum",
+        "t_assoc_method",
+        "t_assoc_ref_type",
+        "t_assoc_wildcard",
+        "t_assoc_wildcard_method",
+        "t_cast_types"
+      ],
+      "lost": []
+    },
+    {
+      "run": "cs364queues",
+      "pair": [
+        "6365e864651ba68c8a0cf79e61372ab73de015c3",
+        "ebbf33c0333b039109cd6332dcacc14e4135993c"
+      ],
+      "driverHashesMatched": 37,
+      "accepted": 19,
+      "gained": [
+        "t_assoc_enum",
+        "t_assoc_method",
+        "t_assoc_ref_type",
+        "t_assoc_wildcard",
+        "t_assoc_wildcard_method",
+        "t_queue_init",
+        "t_typename_min"
+      ],
+      "lost": []
+    },
+    {
+      "run": "cs365casts",
+      "pair": [
+        "829d9c8098dbf2037ed4afc9759c601da720902e",
+        "ccceffcb1bfcf7c216f666db3c86b7dfb5bfbc46"
+      ],
+      "driverHashesMatched": 24,
+      "accepted": 18,
+      "gained": [
+        "t_cast_class",
+        "t_cast_types",
+        "t_castdyn",
+        "t_castdyn_run_bad",
+        "t_queue_init",
+        "t_typename_min"
+      ],
+      "lost": []
+    }
+  ],
+  "distinctSelected": 105,
+  "comparison": "Use most recent focused observation per ID for triage across different revisions. Never add focused results to the complete inventory.",
+  "gains": [
+    "t_assoc_enum",
+    "t_assoc_method",
+    "t_assoc_ref_type",
+    "t_assoc_wildcard",
+    "t_assoc_wildcard_method",
+    "t_cast_class",
+    "t_cast_types",
+    "t_castdyn",
+    "t_castdyn_run_bad",
+    "t_iface_array_multidim_nested_port",
+    "t_iface_array_multidim_ranges",
+    "t_iface_array_multidim_xref",
+    "t_inst_dearray_slice",
+    "t_inst_slice_part_select",
+    "t_interface_update",
+    "t_mod_interface_array5",
+    "t_queue_init",
+    "t_typename_min"
+  ],
+  "losses": [],
+  "credited": 0,
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "baselineEvidence": "csharp-inventory-c.json",
+  "pairOrder": [
+    "frontend",
+    "velosim"
+  ],
+  "historicalRandomization": {
+    "pair": [
+      "99804f4eb0fd94bd74cf1c5c0ede0ab1f73ca042",
+      "1cdd525fd32c2de92e06a4c0eaa4f42099587ed4"
+    ],
+    "selected": 165,
+    "driverAccepted": 158,
+    "acceptedSimulationContracts": 154,
+    "previousFailuresRestored": 110,
+    "previousFailures": 117,
+    "retries": 0,
+    "phaseVectorSha256": "c50ce8ff342f1551e7ad66a1f999b596f6cd9d717f49a18d4d42bf02b67b592c",
+    "acceptedIdsSha256": "8880ea4db59c07de5bb6a9eaea3b7220cc8be0758a2f3e1ef42f1d484f664da5",
+    "run": "cs363full",
+    "seconds": 625,
+    "open": [
+      "t_constraint_global_cls_arr",
+      "t_constraint_operators",
+      "t_randomize_inline_var_ctl_unsup_1",
+      "t_randomize_inline_var_ctl_unsup_2",
+      "t_randomize_method_types_unsup",
+      "t_randomize_null_unsup",
+      "t_randsequence_svtests"
+    ]
+  },
+  "queueFailureGroups": {
+    "bounded": [
+      "t_queue",
+      "t_queue_bounded",
+      "t_queue_slice",
+      "t_typename"
+    ],
+    "nestedOrAlias": [
+      "t_queue_array",
+      "t_queue_assignment",
+      "t_queue_unknown_sel",
+      "t_queue_unpacked"
+    ],
+    "selection": [
+      "t_queue_back",
+      "t_queue_slice_assign",
+      "t_queue_var_slice"
+    ],
+    "recordOrHandle": [
+      "t_queue_arg",
+      "t_queue_inherit_call",
+      "t_queue_struct"
+    ],
+    "projection": [
+      "t_queue_method"
+    ],
+    "port": [
+      "t_queue_empty_pin"
+    ],
+    "timing": [
+      "t_queue_persistence_inl"
+    ],
+    "adapter": [
+      "t_queue_persistence_noinl"
+    ]
+  },
+  "incidentScope": "Queue groups describe the first observed blocker for cs364queues. Resolving one may reveal others.",
+  "followUp": "Implement bounded queue storage and mutation with side effects. Recheck original t_queue_bounded and related contracts."
+}

@@ -1,0 +1,88 @@
+{
+  "requirement": "VSIM-M10-QUAL-026",
+  "compiler": "c1a813daa201cf0bee43108a026dd2a20bd2a155",
+  "frontend": "e0d03160c1c8a96d0c8ea66078cc22c39bbd3bee",
+  "compilerBinarySha256": "649a61344c9131bc47171ea2ffd0fc9797e015eb30583fed50beef8d3dabb962",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "before": "7f15721 printed continued twice after finish then exited the host at stop",
+  "change": "ModelExit caught by model boundaries and each worker bucket. Context error flags synchronized for threaded tasks.",
+  "native": {
+    "frontendCpp": 95,
+    "frontendRust": null,
+    "frontendCSharp": null,
+    "strictdocExport": true,
+    "firstRun": {
+      "passed": 15,
+      "total": 16,
+      "timeout": "compiler_binary",
+      "wallSeconds": 240.04,
+      "contextSeconds": 90.1
+    },
+    "isolatedRetry": {
+      "timeout": "compiler_binary",
+      "seconds": 240.09
+    },
+    "separateScript": {
+      "seconds": 279,
+      "exitCode": 0,
+      "method": "Direct binary.cmake with original per-process limits. Not a CTest pass."
+    }
+  },
+  "directed": {
+    "threads": [
+      1,
+      2
+    ],
+    "actions": [
+      "finish",
+      "stop",
+      "fatal",
+      "error",
+      "immediate assertion",
+      "second partition fatal"
+    ],
+    "repeatedThreadedRuns": 50,
+    "repeatScope": "Clang 19 -O3 model from instrumented generator, complete output matched",
+    "mutations": {
+      "scope": "ASan UBSan generated two-thread model, clean exit 0 and matching output",
+      "removedEvalGuards": "exit 3",
+      "replacedThrowWithReturn": "exit 0, rejected extra output"
+    }
+  },
+  "coverage": {
+    "scope": "Clang 19 llvm-cov -O0 instrumented generator. Four-action serial probe and six-action serial/parallel probes only. No fuzz campaign.",
+    "cpp_codegen": {
+      "linePct": 20.4,
+      "branchPct": 12.92
+    },
+    "cpp_codegen_4state": {
+      "linePct": 0,
+      "branchPct": 0
+    }
+  },
+  "upstream": {
+    "total": 758,
+    "generated": 619,
+    "rejected": 139,
+    "changedGenerationStatuses": 0,
+    "generationCsvSha256": "883cd54a4f70eec31634c6bc409653c773997e5f9722acb972b1d9f12c66d5bf",
+    "previousExitHeaders": 495,
+    "currentExitHeaders": 0,
+    "sortedAffectedIdsSha256": "485fc7f69010433b4ad004797f798288226f97a2767cd8fd16505783631646dc",
+    "qualificationCredit": 0,
+    "t_assoc": "execution exit 1, decimal keys at line 65"
+  },
+  "next": "Complete associative pattern formatting and investigate nested element storage."
+}

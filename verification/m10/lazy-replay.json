@@ -1,0 +1,241 @@
+{
+  "compiler": "2a5dbfa8385a7719d40bb6aea1b0e71ebcaa3bab",
+  "frontend": "e0d03160c1c8a96d0c8ea66078cc22c39bbd3bee",
+  "compilerBinarySha256": "0f783ea375d202027869736c93e7a9ab618aab40eea4aa00dcddca4f0a70536d",
+  "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab",
+  "baseline": "compat-attempts.jsonl",
+  "changedInputsOrVerdicts": [],
+  "eligibleCredit": 0,
+  "observations": [
+    {
+      "Id": "assert_class",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "assert_module",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "case_ports",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "class_error",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "class_stop",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "conditional_z",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "control",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "control_mutant",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "delay_zero",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "finish",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_dynamic",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_min",
+      "Variant": "2state",
+      "Verdict": "reference-disagreement"
+    },
+    {
+      "Id": "force_rebind",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_replace",
+      "Variant": "2state",
+      "Verdict": "reference-disagreement"
+    },
+    {
+      "Id": "force_var",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "hang",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "hang_while",
+      "Variant": "2state",
+      "Verdict": "infrastructure-failure"
+    },
+    {
+      "Id": "hierarchy",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "interface_alias",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "missing_call",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "mixed_nba",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "module_error",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "module_fatal",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "module_stop",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "nba",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "nested_interface",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "numeric_context",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "rand_callbacks",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "rand_disabled",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "rand_impossible",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "rand_one",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "rand_replay",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "real_round",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "regions",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "signed_wide",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "struct_array",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "task_stop",
+      "Variant": "2state",
+      "Verdict": "expected-negative"
+    },
+    {
+      "Id": "unfinished",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "units",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "unknown_task",
+      "Variant": "2state",
+      "Verdict": "confirmed-other-failure"
+    },
+    {
+      "Id": "xselect",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "xselect_ports",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "xz_eq_ports",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "xz_four",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "xz_ports",
+      "Variant": "4state",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "xz_two",
+      "Variant": "2state",
+      "Verdict": "confirmed-pass"
+    }
+  ]
+}

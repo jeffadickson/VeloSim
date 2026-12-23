@@ -1,0 +1,284 @@
+{
+  "requirement": "VSIM-M10-QUAL-356",
+  "backend": "csharp",
+  "mode": "single-thread two-state",
+  "frontend": "24afea19e34a437032628ce365e9fc1b90a04b6b",
+  "velosim": "cd89157462e6adb755b06c12a5cf0b1301194abe",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "eligible": 2238,
+  "run": "cs2238q472",
+  "startedUtc": "2026-12-17T11:00:57Z",
+  "completedUtc": "2026-12-17T11:53:20Z",
+  "scope": "Frozen C# inventory Q, original v5.050 simulator and simulator_st Python drivers. Predates QUAL-357 onward. No retries or additions from later focused runs.",
+  "gateCredit": false,
+  "driverSeconds": 3141,
+  "exit": 10,
+  "workers": 3,
+  "overallLimitSeconds": 28800,
+  "skipped": [
+    "t_array_pattern_enum"
+  ],
+  "driverFailures": 1153,
+  "driverAcceptance": {
+    "positiveWithoutFileGolden": 1017,
+    "positiveGolden": 16,
+    "negativeSimulation": 4,
+    "compileOnly": 44,
+    "positiveLint": 2,
+    "compileDiagnostic": 1
+  },
+  "crossChecks": {
+    "csharpCliAndReaderEventsOnAcceptedSimulations": 1037,
+    "executionCounts": [
+      [
+        1,
+        1035
+      ],
+      [
+        5,
+        1
+      ],
+      [
+        6,
+        1
+      ]
+    ],
+    "focusedRuns": [
+      "cs2238p464"
+    ],
+    "focusedIdsHashesVerdictsAndStatusVectorsMatched": 165,
+    "focusAccepted": 158,
+    "focusSimulated": 154,
+    "focusFailed": 7,
+    "forced": 0,
+    "timeoutOrKill": 0,
+    "flakiness": "unmeasured",
+    "semanticFailureCount": null,
+    "focusStatusChanges": []
+  },
+  "baselineRun": "cs2238p464",
+  "matrix": "csharp-inventory-q.tsv",
+  "matrixSha256LF": "cf46d84d22fef39869ff726700da4a58d5116ad1e7df1105013951adb783eb6e",
+  "identicalIdsAndHashes": 2238,
+  "qualified": 0,
+  "beforeSimulated": 1035,
+  "afterSimulated": 1037,
+  "newSimulations": 2,
+  "lostSimulations": 0,
+  "phaseLimits": {
+    "elaborate": [
+      300
+    ],
+    "generate": [
+      300
+    ],
+    "native": [
+      900
+    ],
+    "simulate": [
+      120
+    ],
+    "diagnostic": [
+      300
+    ],
+    "lint": [
+      900
+    ]
+  },
+  "transitions": [
+    [
+      "driver-failure",
+      "driver-failure",
+      12
+    ],
+    [
+      "driver-ok-golden",
+      "driver-ok-golden",
+      16
+    ],
+    [
+      "driver-ok-negative",
+      "driver-ok-negative",
+      4
+    ],
+    [
+      "driver-ok-other",
+      "driver-ok-other",
+      1015
+    ],
+    [
+      "elaborate-failure",
+      "driver-failure",
+      1
+    ],
+    [
+      "elaborate-failure",
+      "driver-ok-other",
+      1
+    ],
+    [
+      "elaborate-failure",
+      "elaborate-failure",
+      63
+    ],
+    [
+      "expectation-or-driver-failure",
+      "expectation-or-driver-failure",
+      28
+    ],
+    [
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    [
+      "generate-failure",
+      "generate-failure",
+      252
+    ],
+    [
+      "native-failure",
+      "native-failure",
+      2
+    ],
+    [
+      "no-simulation",
+      "no-simulation",
+      47
+    ],
+    [
+      "simulate-failure",
+      "simulate-failure",
+      156
+    ],
+    [
+      "skip",
+      "skip",
+      1
+    ],
+    [
+      "unsupported-failure",
+      "unsupported-failure",
+      639
+    ]
+  ],
+  "changes": [
+    {
+      "id": "t_foreach_const",
+      "before": "elaborate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_foreach_nested",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    }
+  ],
+  "baseline": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1082,
+      "simulated": 1226,
+      "counts": {
+        "driver-failure": 12,
+        "driver-ok-golden": 16,
+        "driver-ok-negative": 4,
+        "driver-ok-other": 1015,
+        "elaborate-failure": 65,
+        "expectation-or-driver-failure": 28,
+        "generate-failure": 253,
+        "native-failure": 2,
+        "no-simulation": 47,
+        "simulate-failure": 156,
+        "skip": 1,
+        "unsupported-failure": 639
+      },
+      "backend": "csharp",
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "e5c6f48e0c551bd46778692e6c27c5bf1bd3611cfaf9e7972b1d4caa695ed48a",
+        "upstream_host.cpp": "c18fe75b01d4a51c371eb9d3e5f5b33d144c16bc87cce996b9940fbdf4442121",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+        "csharp/reader": "e4a9cb3bba03096c9a177aecce43bc7802b2972e1288104fea77bb322b4a1d35",
+        "csharp/cli/vfe-cs.dll": "33c5eac950b2e02fe3f6a8fac31d7c5def34b9b2e34e84ee5b26a40dad757b98",
+        "csharp/cli/Vfe.dll": "3b943bbc20f43abc3fbea409eb9bb2d299d283f634a2a0899e558262c39c6591",
+        "csharp/cli/RailwayForge.dll": "daefbd3430287b6e84cf579fa3e876ad047ea9096714900f556a66604177e2b9",
+        "csharp/cli/vfe-cs.deps.json": "4f826fc9e016a0a1495c65341cb5572d31a89b02f046c33b72a731469ee8e632",
+        "csharp/cli/vfe-cs.runtimeconfig.json": "7baaa10dc21f2a7cf009e76de09f1a2f706cdfb2139af15629791d7d2cb7fd4f",
+        "csharp/runtime/velosim_lv.hpp": "770fdb5c7516eb80255c0d6dc09ee17f3f5ef84e50dc8c8100a5d0459de5085f",
+        "csharp/runtime/velosim_vpi_decls.h": "73c7fd855edffd79d8fd7daa710ba473b777afda7eaaedb75bea5b6e1a8e9717",
+        "csharp/runtime/velosim_verilated.hpp": "7d3a624a55a5b2d17baa019106b44b84a9e5a1233851766d120678a18b7bd75e"
+      }
+    },
+    "ledger": "17ab2e363b7d456d4108eed13c147d6b145d787dc3f091b7e1250ede9cbffc0f"
+  },
+  "current": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1084,
+      "simulated": 1229,
+      "counts": {
+        "driver-failure": 13,
+        "driver-ok-golden": 16,
+        "driver-ok-negative": 4,
+        "driver-ok-other": 1017,
+        "elaborate-failure": 63,
+        "expectation-or-driver-failure": 28,
+        "generate-failure": 252,
+        "native-failure": 2,
+        "no-simulation": 47,
+        "simulate-failure": 156,
+        "skip": 1,
+        "unsupported-failure": 639
+      },
+      "backend": "csharp",
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "e5c6f48e0c551bd46778692e6c27c5bf1bd3611cfaf9e7972b1d4caa695ed48a",
+        "upstream_host.cpp": "c18fe75b01d4a51c371eb9d3e5f5b33d144c16bc87cce996b9940fbdf4442121",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+        "csharp/reader": "e4a9cb3bba03096c9a177aecce43bc7802b2972e1288104fea77bb322b4a1d35",
+        "csharp/cli/vfe-cs.dll": "18a96e414136c263a2803628453d1f9496ead090f98f8e87b784c9141b2c0e37",
+        "csharp/cli/Vfe.dll": "57888288fd4927cfc1118a1eaa1b9718c3b84c13a4feed03bdf8915189e82ac8",
+        "csharp/cli/RailwayForge.dll": "8328ddb3fce3e9bafbbbbf7d496d8fe44093ebb08abdc61a6c981cf7ed4b0a2a",
+        "csharp/cli/vfe-cs.deps.json": "4f826fc9e016a0a1495c65341cb5572d31a89b02f046c33b72a731469ee8e632",
+        "csharp/cli/vfe-cs.runtimeconfig.json": "7baaa10dc21f2a7cf009e76de09f1a2f706cdfb2139af15629791d7d2cb7fd4f",
+        "csharp/runtime/velosim_lv.hpp": "770fdb5c7516eb80255c0d6dc09ee17f3f5ef84e50dc8c8100a5d0459de5085f",
+        "csharp/runtime/velosim_vpi_decls.h": "73c7fd855edffd79d8fd7daa710ba473b777afda7eaaedb75bea5b6e1a8e9717",
+        "csharp/runtime/velosim_verilated.hpp": "7d3a624a55a5b2d17baa019106b44b84a9e5a1233851766d120678a18b7bd75e"
+      }
+    },
+    "ledger": "8730e3fd9bfe5d3dad31f58c05030c6eb5ddccabfdb3943be096a528a9ceedad"
+  },
+  "historical117": {
+    "matched": 117,
+    "initialPass": 0,
+    "originalFailures": 117,
+    "recovered": 110,
+    "recoveredSimulated": 106,
+    "lost": [],
+    "remaining": [
+      "t_constraint_global_cls_arr",
+      "t_constraint_operators",
+      "t_randomize_inline_var_ctl_unsup_1",
+      "t_randomize_inline_var_ctl_unsup_2",
+      "t_randomize_method_types_unsup",
+      "t_randomize_null_unsup",
+      "t_randsequence_svtests"
+    ],
+    "unsimulatedRecoveries": [
+      "t_constraint_array_limit",
+      "t_srandom_class_dep",
+      "t_std_randomize_mod",
+      "t_std_randomize_no_args"
+    ]
+  }
+}

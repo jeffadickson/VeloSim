@@ -1,0 +1,99 @@
+{
+  "velosim": "8e7e16244e3d3e8e786f654f827d147d83ca3488",
+  "frontend": "576ed0ec767008028e1e9fb801e20e1eb63a56ee",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "compilerSha256": "ccd379b6ffcec0e37f9aabdb228f1d5c684d7a3435237702b7342d48413e6953",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  },
+  "native": {
+    "ctest": 17,
+    "failed": 0,
+    "seconds": 129.21,
+    "frontendPass": 103,
+    "frontendFail": 0
+  },
+  "screen": {
+    "sources": 758,
+    "generated": 620,
+    "rejected": 138,
+    "exitCsvSha256": "40251ec0e1d95acea8c53ae3304c43284a8a96b5fcf84fa349ac5d509355c09e",
+    "newlyGenerated": [
+      "t_func_automatic_clear",
+      "t_unpacked_str_pair"
+    ],
+    "newlyRejected": [],
+    "focusExitZeroAndMarker": [
+      "t_assoc_wildcard_method",
+      "t_assoc",
+      "t_assoc_wildcard",
+      "t_array_type_methods"
+    ],
+    "stops": {
+      "t_func_automatic_clear": 117,
+      "t_unpacked_str_pair": 42
+    },
+    "eligibleCredit": 0
+  },
+  "requirements": [
+    "VSIM-M10-QUAL-034",
+    "VSIM-M10-QUAL-035",
+    "VSIM-M10-QUAL-036",
+    "VFE-M10-INDEX-008",
+    "VFE-M10-INDEX-009"
+  ],
+  "before": [
+    "hex wildcard keys",
+    "11 22 33",
+    "map result rejected"
+  ],
+  "expectedAndObserved": {
+    "wild": "'{\"a\":'h1, \"b\":'h2} '{'h61:'h1}\n'{\"a\":'h3, \"b\":'h2} 3 2\n'{\"b\":'h2} 0",
+    "life": "11\n21\n31",
+    "maps": "1 hit missing\n1 missing hit\n1 hit missing\n1 hit missing"
+  },
+  "negative": "map_mismatch.sv:8 incompatible associative function result, exit 1",
+  "instrumentation": {
+    "clang19_asan_ubsan": "three generated positive models exact output",
+    "mutation": "clearing the returned map fallback removed missing in all four lines",
+    "llvmCov19Percent": {
+      "cpp_codegen": {
+        "lines": 41.28,
+        "branches": 28.83,
+        "scope": "wild, life, maps, plain, bad, clear and upstream generation only"
+      },
+      "elaborator": {
+        "lines": 67.97,
+        "branches": 48.21,
+        "scope": "103 C++ frontend tests"
+      }
+    }
+  },
+  "verilator5020": {
+    "wild": "matching keys, different spacing",
+    "life": "11 22 33",
+    "maps": "2 entries on every call",
+    "resolution": "fresh automatic storage required, keep disagreements visible"
+  },
+  "next": "retain effectful function calls and splice empty dynamic sequences"
+}

@@ -1,0 +1,79 @@
+{
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb",
+  "next": "Array size, element and reduction constraints",
+  "driver_exit": 10,
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "baseline": "python2238ai",
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "727987d95ea9f01e04711cd3cc834a9f6bb43e95cf72a63c1ce3b2e5ff7bbffa",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "63a3d7116a2ff184adde964ebc92c3991d196187c7ac7c240413e1f27cafa627",
+    "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "driver_ok": 943,
+  "selected": 2238,
+  "failed": 1294,
+  "simulated": 1232,
+  "adapter": "91181f4cc35cff77e12792a561769359ae9e631c",
+  "simulated_driver_ok": 885,
+  "gained_raw": [
+    "t_queue_compare",
+    "t_randomize_complex_queue"
+  ],
+  "lost_raw": [
+    "t_reloop_local"
+  ],
+  "remaining_simulated_successes_unverified": 885,
+  "counts": {
+    "driver-failure": 86,
+    "driver-ok-golden": 23,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 859,
+    "expectation-or-driver-failure": 45,
+    "generate-failure": 672,
+    "native-failure": 10,
+    "no-simulation": 58,
+    "simulate-failure": 231,
+    "skip": 1,
+    "timeout-or-kill": 3,
+    "unsupported-failure": 247
+  },
+  "compiler": "0ca3df1b38be9d7283b909d4acb9375e854f9592",
+  "first_run": true,
+  "missing": 0,
+  "wall_seconds": 2915,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "skipped": 1,
+  "frontend": "93ee21cf3604c38f3b3e20e70ca78a7861221678",
+  "qualified": 0,
+  "withheld_delayed_checks": [
+    "t_interface_generic2",
+    "t_interface_generic_iface_forward",
+    "t_interface_generic_iface_param",
+    "t_interface_generic_mod_param",
+    "t_interface_generic_modport",
+    "t_interface_generic_modport_param",
+    "t_interface_generic_modport_task2",
+    "t_interface_generic_normal",
+    "t_interface_generic_positional",
+    "t_interface_generic_task2",
+    "t_interface_generic_function",
+    "t_interface_generic_modport_function",
+    "t_paramgraph_paramtype_default"
+  ],
+  "velosim": "0ca3df1b38be9d7283b909d4acb9375e854f9592",
+  "phase_change": "Two queue gains and one native timeout loss. t_inside_dyn and t_inside_queue_elem changed from simulation failure to generation failure.",
+  "weak_edge_check": "t_math_cv_bitop",
+  "timeout_details": "t_math_synmul and t_reloop_local native, t_flag_runtime_timeout_bad simulation. All status 124.",
+  "withheld_new": [],
+  "withheld_from_ag": [
+    "t_func_lib",
+    "t_interface_modport_expr_noinl",
+    "t_interface_modport_expr_hier_noinl",
+    "t_interface_modport_expr_nested_noinl"
+  ],
+  "drivers_jsonl_sha256": "cdb2afe28cdd96b80c76cc4f7c30f7ca66a3f367786aad401d18db6dbcb8b8c5"
+}

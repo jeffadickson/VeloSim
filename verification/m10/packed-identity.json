@@ -1,0 +1,63 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-106",
+    "VFE-M10-CLASS-PACKED-001"
+  ],
+  "base": "4bbc72461ebc519d537288134ee26640c0a870f0",
+  "frontend": "2d1c848b32aacc36ad041c0e81fcc02e246946ad",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "svTests": "cbdc38b61af0cfb86d8f572c41d60ebc7eb1d8e8",
+  "configuration": "WSL Ubuntu-24.04 clang++-19, C++26 -O0 frontend object with LLVM coverage, existing optimized backend, two-state compatibility",
+  "hashes": {
+    "compiler": "f5303be7d349f2ddcb444d0b25d89e195caf741dee02ae263229c6f3af551d49",
+    "elaborator": "f6f83e85318d5515881c56a3670b48be05752f82ed556e2908384edf06cb0c7e",
+    "tests": "d43ac9e1016d3d9edefb4208c11327004a8adf9d527f04910cd19bdf29b8c0d8"
+  },
+  "priorPackedReplay": {
+    "frontend": "2575509",
+    "drivers": 8,
+    "passed": 0,
+    "generateFailure": 2,
+    "simulateFailure": 4,
+    "timeoutOrKill": 2,
+    "seconds": 322
+  },
+  "before": "sv112 compiler rejected packed_identity.sv:8 with VFE_STATIC_TYPE. New packed_class_type_identity failed on previous frontend, 154 others passed.",
+  "after": {
+    "cppPassed": 155,
+    "cppFailed": 0,
+    "model": "packed identity 6",
+    "static_identity": "passed",
+    "extern_specialization": "passed",
+    "dependent_types": "build timed out at original deadline, separate replay in wall115",
+    "coverage": {
+      "scope": "elaborator.cpp in C++ unit binary",
+      "lines": 75.29,
+      "branches": 54.55
+    }
+  },
+  "limitations": "C# and Rust issue 37. No full gate results for this pair.",
+  "uvm": {
+    "test": "testbenches/uvm_agent_env.sv",
+    "before": "rejected",
+    "after": "rejected",
+    "removedDiagnostics": {
+      "uvm_misc.svh:308": 8,
+      "uvm_resource.svh:52 unsupported class type argument": 12
+    },
+    "unresolved": [
+      "uvm_resource_db.svh:66",
+      "uvm_callback.svh:554",
+      "named-event scheduling"
+    ]
+  },
+  "replay": "Use existing scratch as in packed-axes.json. w is workspace and r is Linux scratch. Run in $r/sv111 except sd114 and replay112 at $w. For a fresh run, create sv114 after red113 and omit the wait for the intermediate sv113/fe.o. Tests114 uses the final fe.o. Reproduce UVM with frontend scripts/svtests on testbenches/uvm_agent_env.sv.",
+  "commands": {
+    "red113": "test -d \"$w/VeloSim-Development/verification/m10\";test ! -e \"$r/sv113\";mkdir \"$r/sv113\";cd \"$r/sv113\";cp \"$w/VeloSim-Development/verification/m10/packed_identity.sv\" .;export LLVM_PROFILE_FILE=red-%p.profraw;rc=0;../sv112/velosim_cc --cc --verilator-compat --top t --Mdir red packed_identity.sv >red.log 2>&1 || rc=$?;echo $rc;head -5 red.log;grep -n 'VFE_STATIC_TYPE' ../sv112/cpp/src/uhdm/elaborator.cpp|head -3;date -u",
+    "cg114": "test -d \"$r/sv113\";test ! -e \"$r/sv114\";mkdir \"$r/sv114\";cd \"$r/sv114\";test -d \"$w/velosim-frontend-development/cpp/src/uhdm\";cp \"$w/velosim-frontend-development/cpp/src/uhdm/elaborator.cpp\" .;cp ../sv113/packed_identity.sv .;test -d ../sv112/cpp/include;test -d ../count01/build\ntimeout 700 bash -c 'until test -s ../sv113/fe.o;do sleep 8;done'\nnice -n 10 clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I../sv112/cpp/include -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >build.log 2>&1 || { head -10 build.log;exit 1; }\nexport LLVM_PROFILE_FILE=post-%p.profraw\nclang++-19 -fprofile-instr-generate ../count01/build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o fe.o ../count01/build/libvelosim_compiler.a ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o velosim_cc\nclang++-19 -fprofile-instr-generate ../count01/select110/tests.o fe.o ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o tests\n./tests >tests.log 2>&1 || grep FAIL tests.log;tail -2 tests.log\ntimeout 200 ./velosim_cc --binary --top t --Mdir green --verilator-compat packed_identity.sv >deck.log 2>&1 || { head -9 deck.log;exit 1; };timeout 15 green/Vt >model.log 2>&1 || { tail model.log;exit 1; };cat model.log;grep -Fx 'packed identity 6' model.log\nfor id in static_identity extern_specialization dependent_types;do timeout 360 cmake -DCC_MODEL=\"$PWD/velosim_cc\" -DOUT=\"$PWD\" -DEXT= -P ../count01/src/tests/native/$id.cmake >\"$id.log\" 2>&1 || { tail -9 \"$id.log\";exit 1; };echo \"$id passed\";done\nllvm-profdata-19 merge -sparse post-*.profraw -o slots.profdata;llvm-cov-19 report ./velosim_cc -instr-profile=slots.profdata \"$PWD/elaborator.cpp\" |tail -3",
+    "tests114": "test -d ../sv114;cd ../sv114;test -d \"$w/velosim-frontend-development/cpp/tests\";cp \"$w/velosim-frontend-development/cpp/tests/test_main.cpp\" .;test -d ../sv112/cpp/include\nnice -n 10 clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I../sv112/cpp/include -c test_main.cpp -o newtests.o >testbuild.log 2>&1 || { head -7 testbuild.log;exit 1; }\nfor pass in before after;do obj=../sv112/fe.o;if test \"$pass\" = after;then timeout 800 bash -c 'until test -s fe.o;do sleep 10;done';obj=fe.o;fi\nclang++-19 -fprofile-instr-generate newtests.o \"$obj\" ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o \"$pass\"\nrc=0;LLVM_PROFILE_FILE=\"$pass.profraw\" ./\"$pass\" >\"$pass.log\" 2>&1 || rc=$?;echo \"$pass $rc\";grep FAIL \"$pass.log\"|head;tail -2 \"$pass.log\";done\nllvm-profdata-19 merge -sparse after.profraw -o units.profdata;llvm-cov-19 report ./after -instr-profile=units.profdata \"$PWD/elaborator.cpp\"|tail -3",
+    "uvm114": "test -d ../sv114;test -d \"$w/velosim-frontend-development/scripts/svtests\";test -d runners;export OUT_DIR=\"$PWD/slot-check\" CONF_DIR=\"$PWD/sv-tests/conf\" TESTS_DIR=\"$PWD/sv-tests/tests\" RUNNERS_DIR=\"$PWD/finalrun\" THIRD_PARTY_DIR=\"$PWD/sv-tests/third_party\" VFE_PORT=cpp VFE_EXE=\"$r/sv114/vfe-cpp\" LLVM_PROFILE_FILE=\"$r/sv114/uvm-%p.profraw\" PYTHONDONTWRITEBYTECODE=1\ntest -d ../sv112/cpp/src/cli;timeout 2200 bash -c 'until test -x ../sv114/velosim_cc;do sleep 15;done'\nnice -n 10 clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I../sv112/cpp/include -fprofile-instr-generate ../sv112/cpp/src/cli/main.cpp ../sv114/fe.o ../count01/build/vfe_cpp_build/libvfe_cpp.a -pthread -o ../sv114/vfe-cpp\ncov/bin/python sv-tests/tools/runner -r Vfe -t testbenches/uvm_agent_env.sv -o slot-check/agent.log\nfor f in extras/cpp/testbenches/uvm_agent_env.sv.log slot-check/agent.log;do grep '^rc:' \"$f\";grep 'error:' \"$f\" |sed -E 's@^.*/@@'|sort |uniq -c|sort -rn|head -9;done",
+    "sd114": "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/sv114\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/sv114/\";cd \"$r/sv114\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10 M10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-sv114-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'CLASS-PACKED-001' \"$r/sdoc-sv114-$i\"|head -1;done",
+    "replay112": "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"\ntest -d \"$r/v5.050/test_regress\";test ! -e \"$r/packed112replay\";cp -a \"$r/v5.050\" \"$r/packed112replay\"\ncd \"$r/packed112replay/test_regress\"\ncp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .\ncp \"$r/sv112/velosim_cc\" velosim_cc;export LLVM_PROFILE_FILE=\"$r/sv112/drivers-%p.profraw\"\nexport PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin\nulimit -c 0\npython3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'\ncut -d, -f1 ../../python2238al/drivers.csv |sort -u >../all\nprintf '%s\\n' t_array_mda t_array_packed_endian t_array_packed_sign t_array_packed_sysfunct t_array_packed_write_read t_array_pattern_packed t_array_pattern_side_effect t_array_sel_short |sort -u >../ids\ngrep -q '^t_array_packed_endian$' ../ids\nwc -l ../ids\nmapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)\ntimeout -k 5 900 python3 -u velosim_driver.py --velosim -j 1 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit\ntail -2 ../campaign.log\ndiff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t\npython3 - <<'PY'\nimport glob,json,velosim_results,collections\nbase={x['id']:x for x in map(json.loads,open('../../python2238al/drivers.jsonl'))}\nrows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]\nassert {x['id'] for x in rows}==set(open('../ids').read().split())\nfor x in rows:\n b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)\n if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])\nprint(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))\nPY"
+  }
+}

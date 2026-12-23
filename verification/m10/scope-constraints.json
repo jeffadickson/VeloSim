@@ -1,0 +1,515 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-141",
+    "VSIM-M10-QUAL-142",
+    "VFE-M10-SCOPE-001"
+  ],
+  "date_utc": "2026-12-15",
+  "qualified": false,
+  "eligible": 2238,
+  "tag": "v5.050",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "base": "63460eeaadcc1324f05d7fa6dacbb078ce2747bc",
+  "frontend": "02f4422efdf5ca68f506f77b20b4692967a1dcbf",
+  "mode": "two-state --verilator-compat, separate --4state checks",
+  "platform": "Ubuntu-24.04 WSL clang++ 19.1.1",
+  "sha256": {
+    "velosim_cc": "49e433d7881c296639ac93e2c52fe65179c49ad4064e713d0d360e1a9d6f6ac6",
+    "elaborator": "43288870cd33955e11a41b1f96dbc026b3c27eab9d7903413f8c9052f571a29f",
+    "codegen": "6d2ae5c2fa86ca944e3c7f664cef70579ec692f491cd4dff3eece877276fb067",
+    "scope": "b500dad956ee009c5b7f0a2abc862199e8a02b485bd55e4afa17ae42dbdec35e",
+    "random": "648401369dada1c8d2c1deba2dce6121c7f679b3cf51d83d3f56a4acfa0f4aa4",
+    "four": "0928e6e2d254466f58368d1bdf0a54b9460fc5bc242174ecf646381772ced24e",
+    "test": "40217b1196ce83a18400e53ac07a16437dd22a56120a423de9bb90e24cc8a741"
+  },
+  "configuration": "clang++-19 -O0 -fprofile-instr-generate -fcoverage-mapping on changed compiler and elaborator units, build218 Release frontend library and main. Generated driver models -O3 -fvectorize -fslp-vectorize.",
+  "commands": [
+    "cmake -DCC_MODEL=\"$PWD/velosim_cc\" -DOUT=\"$PWD/$n\" -P \"${n}_constraints.cmake\" for n=scope caller enum sized",
+    "python3 -u velosim_driver.py --velosim -j 2 t/<id>.py ...",
+    "python3 velosim_reach.py <replay> <ids>",
+    "llvm-profdata-19 merge -sparse r-*.profraw -o group.dat",
+    "llvm-cov-19 report ./velosim_cc -instr-profile=group.dat cpp_codegen_scope_random.inc cpp_codegen_random.inc cpp_codegen_4state.inc cpp_codegen.cpp"
+  ],
+  "before": "build218 rejected inline forms. New frontend alone produced unresolved method and unsupported VpiInsideOp. Initial four-state probe returned success with x=0 when x==2 was required. After correction VSIM_UNSUPPORTED falsesuccess.sv:4:9, exit 1 and no header.",
+  "directed": {
+    "rejections": 8,
+    "scope_constraints": "pass",
+    "caller_constraints": "pass",
+    "enum_constraints": "pass",
+    "sized_constraints": "pass",
+    "compiler_countbits_four": "pass",
+    "compiler_waveforge": "pass",
+    "four_state_truth_table": "pass, unchanged runtime from build218",
+    "mutants": [
+      "drop generated queue publish, exit 1 at scope.sv:44",
+      "return 1 on empty dynamic set, exit 1 at scope.sv:16"
+    ],
+    "compile_mutants": "clang++-19 -std=c++20 -O0 -pthread Vt__main.cpp -o changed"
+  },
+  "coveragePercent": {
+    "scope": "four constraint scripts, countbits, WaveForge and 41 drivers, 76 profiles",
+    "cpp_codegen_scope_random.inc": {
+      "lines": 93.75,
+      "branches": 63.44
+    },
+    "cpp_codegen_random.inc": {
+      "lines": 70.73,
+      "branches": 51.41
+    },
+    "cpp_codegen_4state.inc": {
+      "lines": 62.82,
+      "branches": 55.28
+    },
+    "cpp_codegen.cpp": {
+      "lines": 45.37,
+      "branches": 31.0
+    },
+    "elaborator.cpp": {
+      "lines": 77.3,
+      "branches": 56.33,
+      "scope": "frontend 173 tests passed"
+    }
+  },
+  "reference": {
+    "version": "Verilator 5.050 2026-07-01 rev vUNKNOWN-built20261214",
+    "command": "verilator --binary --timing -j 1 --top-module \"$top\" --Mdir ref-$n ../scope219run/test_regress/t/$n.v && ./ref-$n/V$top",
+    "observation": "All five unchanged SV sources reached finish under Verilator. UNSATCONSTR reported at t_randomize_inside_cond.v:15 and :21. VeloSim counters both reach 1. No equality of diagnostics, RNG state or sampled values claimed.",
+    "sha256": "8ca12f6460f0c39ba777a1dd7380c0aa79e1520604e531f7d3fc1e37fcca4b54",
+    "solver": "Z3 4.8.12",
+    "exit": 0
+  },
+  "fuzz": "Frontend token harness, 4096 cases seed 2238, see M10-qualification.md in frontend",
+  "parity": "https://github.com/jeffadickson/velosim-frontend/issues/55",
+  "replay": [
+    {
+      "id": "t_randomize_inside_cond",
+      "header": "2a8d7c534e59302a0f5de3ea1532538c50ac2478ea8403563fe876a10e5e2901",
+      "guards": [
+        [
+          227,
+          222
+        ],
+        [
+          237,
+          232
+        ]
+      ],
+      "hits": [
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_std_inside_queue",
+      "header": "ab8e8cb4875ea197f8bf844cbdf403f3596db0597105830ce67b9b68fae1077e",
+      "guards": [
+        [
+          183,
+          178
+        ],
+        [
+          195,
+          190
+        ],
+        [
+          207,
+          202
+        ],
+        [
+          219,
+          214
+        ],
+        [
+          231,
+          226
+        ],
+        [
+          243,
+          238
+        ],
+        [
+          250,
+          249
+        ],
+        [
+          274,
+          269
+        ],
+        [
+          286,
+          281
+        ],
+        [
+          298,
+          293
+        ],
+        [
+          310,
+          305
+        ],
+        [
+          322,
+          317
+        ],
+        [
+          329,
+          328
+        ]
+      ],
+      "hits": [
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "53",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "39"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_std_param_extends",
+      "header": "cc401ce2c98a87f117bd73af30915a45a176fe035b52daebc830e9647a432ed1",
+      "guards": [
+        [
+          188,
+          183
+        ],
+        [
+          284,
+          279
+        ],
+        [
+          323,
+          318
+        ],
+        [
+          334,
+          329
+        ],
+        [
+          429,
+          424
+        ],
+        [
+          440,
+          435
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_std_static",
+      "header": "2ef23408ad3b44e05448df6ea46a474a9e6420f914de6f8ee07361874f4f782f",
+      "guards": [
+        [
+          176,
+          171
+        ],
+        [
+          247,
+          242
+        ]
+      ],
+      "hits": [
+        "20",
+        "20"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_std_randomize_queue",
+      "header": "0a5058beede4bc44dc0006bf70d61d52ea2692dffcce30f45ca1e29781802a0b",
+      "guards": [
+        [
+          197,
+          null
+        ],
+        [
+          231,
+          null
+        ],
+        [
+          244,
+          243
+        ],
+        [
+          277,
+          null
+        ],
+        [
+          290,
+          289
+        ],
+        [
+          317,
+          null
+        ],
+        [
+          330,
+          329
+        ],
+        [
+          362,
+          null
+        ],
+        [
+          384,
+          383
+        ]
+      ],
+      "hits": [
+        null,
+        null,
+        "4",
+        null,
+        "3",
+        null,
+        "3",
+        null,
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ],
+  "baseline": "caller-constraints.json, IDs from enum-constraints.json groups[0]",
+  "matched": 41,
+  "previous": 11,
+  "current": 16,
+  "regressions": 0,
+  "elapsed_seconds": 43,
+  "generation_failures": 25,
+  "inline_rejection_count": 20,
+  "scope_rejection_count": 5,
+  "changed": [
+    "t_randomize_inside_cond",
+    "t_randomize_std_inside_queue",
+    "t_randomize_std_param_extends",
+    "t_randomize_std_static",
+    "t_std_randomize_queue"
+  ],
+  "successful_simulations": [
+    "t_constraint_dyn_size_inline",
+    "t_randomize_array_elem_with",
+    "t_randomize_complex",
+    "t_randomize_complex_arrays",
+    "t_randomize_complex_associative_arrays",
+    "t_randomize_complex_dynamic_arrays",
+    "t_randomize_complex_queue",
+    "t_randomize_complex_typedef",
+    "t_randomize_inside_cond",
+    "t_randomize_local_paramed",
+    "t_randomize_prepost",
+    "t_randomize_prepost_with_baseref",
+    "t_randomize_std_inside_queue",
+    "t_randomize_std_param_extends",
+    "t_randomize_std_static",
+    "t_std_randomize_queue"
+  ],
+  "supplemental_counts": {
+    "source": "LLVM replay lines.log. Five multiline queue guards not recognized by the simple automatic matcher. Counts on if entry.",
+    "t_std_randomize_queue": {
+      "lines": [
+        184,
+        210,
+        260,
+        302,
+        349
+      ],
+      "hits": [
+        1,
+        1,
+        1,
+        1,
+        5
+      ]
+    },
+    "t_randomize_inside_cond": {
+      "lines": [
+        181,
+        191,
+        203,
+        213
+      ],
+      "hits": [
+        1,
+        0,
+        0,
+        1
+      ]
+    }
+  },
+  "failures": [
+    {
+      "id": "t_constraint_foreach_classref",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_implication_set",
+      "diagnostics": [
+        "RAND_OPAQUE"
+      ]
+    },
+    {
+      "id": "t_constraint_inheritance_with",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_SCOPE_RANDOMIZE"
+      ]
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_unsat",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_unsat_nowarn",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_constraint_unsat_protect_ids",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+        "VFE_UNSUPPORTED_SCOPE_RANDOMIZE"
+      ]
+    },
+    {
+      "id": "t_randomize_from_randomized_class",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_inline_var_ctl",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_member_select",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_method_with",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_param_with",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_rand_mode_constr",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_this_inline",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_with_constraint",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_randomize_within_func",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_INLINE_CONSTRAINT"
+      ]
+    },
+    {
+      "id": "t_std_randomize",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_SCOPE_RANDOMIZE"
+      ]
+    },
+    {
+      "id": "t_std_randomize_static_member",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_SCOPE_RANDOMIZE"
+      ]
+    },
+    {
+      "id": "t_std_randomize_with",
+      "diagnostics": [
+        "VFE_UNSUPPORTED_SCOPE_RANDOMIZE"
+      ]
+    }
+  ]
+}

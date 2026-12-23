@@ -1,0 +1,277 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-089",
+    "VSIM-M10-QUAL-090"
+  ],
+  "frontend": "236df26feea065c51a9cbcf58821a9decca64307",
+  "base": "1b806d052108f214f39ee053bffdebf42c0d6a89",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "adapter": "78eda4eaf3211b8d2e036f8659e3d35d4494c44a",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "compilerSha256": "448acfef90ab7ff4f7307d04e7f38c8ab7dd55f37b0563cf520a624806275e2d",
+  "cpp_codegenSha256": "2beec89ee248e4eb1dc8011ac234e28a88ab14102bee382984198754f0877441",
+  "runtimeSha256": "27377480f4661df9180e4894f54697cf1b7cf6a4e9a12289749bd061242e77d1",
+  "before": "AD edges.sv rejected as external-only. AD runtime fails exact decimal width at signed 4 bits. Intermediate clock support with old runtime had an extra space in t_math_cv_bitop.",
+  "after": "edges 31 2 1 3, decimal [       1] [1]. Explicit samples.sv returned samples 34 21.",
+  "oracle": "Host exits 5 for blocking clock and premature finish with completion marker.",
+  "differential": "Original edges.sv matches Verilator 5.050. Extended finite_edges.sv matches Icarus 12.0. Verilator 5.050 additionally invokes @(clk) at time zero before the first clock change and fails line 29. Instrumented trace records times 0,1,2,3 versus 1,2,3.",
+  "property": {
+    "generator": "finite-edges.fsx .NET 10.0.402 FsCheck 3.6.0",
+    "seed": 9601,
+    "rows": 64,
+    "rising": 20,
+    "falling": 19,
+    "expectedAndIcarusAndVeloSimSha256": "172a826efd52ab704e1173858a7c64bbd1a7db6df82e78aef15e998267abb984",
+    "sourceSha256": "94c0d439ea2d59e334fe198320f0dcd39414d07850c9f100fc97f18cb28df765"
+  },
+  "decimal": "128 width/sign pairs at widths 1..64, known extrema, zero, minimal, explicit width, all X and all Z. Runtime unit test only.",
+  "coverage": {
+    "tool": "LLVM 19 -O0",
+    "cpp_codegen_cpp": {
+      "scope": "clock_calendar.cmake",
+      "lines": [
+        2047,
+        8300
+      ],
+      "branches": [
+        1470,
+        9030
+      ],
+      "classify_startup_edges_excluding_lambdas": {
+        "lines": [
+          44,
+          47
+        ],
+        "branches": [
+          34,
+          52
+        ]
+      }
+    },
+    "velosim_verilated_hpp": {
+      "scope": "decimal-columns.cpp only",
+      "lines": [
+        69,
+        1938
+      ],
+      "branches": [
+        64,
+        126
+      ],
+      "decimal_columns": {
+        "lines": [
+          4,
+          4
+        ],
+        "branches": [
+          3,
+          4
+        ]
+      }
+    }
+  },
+  "mutation": "Commit before active dispatch caused $stop at finite_edges.sv:22 exit 1.",
+  "focused": {
+    "idsAndHashes": 121,
+    "sourceDiff": false,
+    "seconds": 118,
+    "baselineFramework": 23,
+    "framework": 28,
+    "simulatedSuccess": 28,
+    "noSimulation": 0,
+    "generateFailure": 69,
+    "simulateFailure": 10,
+    "unsupported": 11,
+    "nativeFailure": 1,
+    "expectationFailure": 1,
+    "driverFailure": 1,
+    "losses": [],
+    "gainedKilledSeq0Deletion": [
+      "t_math_cv_concat",
+      "t_scheduling_initial_event",
+      "t_struct_array_assignment_delayed"
+    ],
+    "gainedReachedButSurvivedSeq0Deletion": [
+      "t_math_cv_bitop"
+    ],
+    "gainedUnreachedSeq0": [
+      "t_paramgraph_paramtype_default"
+    ],
+    "stillFailed": "t_opt_expand_keep_widths missing pre-NBA monitor row at 15"
+  },
+  "limits": "No full gate inference. Withhold previous 12 and two additional weak checks. No four-state scheduler, Windows, fuzzed syntax or F# generator coverage. No inactive-region or general multiple-transition support.",
+  "replay": "Separate Bash blocks from workspace, set -eu and r=/tmp/m10dev1212. Start with AD baseline and clean output names. before96 uses AD. direct96 requires AD count01/vif95/samples.sv (virtual-inputs.json clock95) and an early compiler in edges96 using the AD embedded header. Build96 regenerates it. pinfinal96 and trace96 show the reference mismatch. mut96 requires the old direct_samples header and release build.",
+  "commands": {
+    "before96": [
+      "test -d \"$r/count01\";cd \"$r/count01\";test ! -e edges96;mkdir edges96;cd edges96;cat > edges.sv <<'SV'",
+      "module t;",
+      "  bit clk=0, falling=1;",
+      "  int data=7, seen, count, falls, changes;",
+      "  always @(posedge clk) begin",
+      "    seen <= data;",
+      "    count <= count+1;",
+      "  end",
+      "  always @(negedge falling) falls <= falls+1;",
+      "  always @(edge clk) changes <= changes+1;",
+      "  initial begin",
+      "    #1;",
+      "    data <= 18;",
+      "    clk=1;",
+      "    falling=0;",
+      "    #1;",
+      "    if (seen!=7 || data!=18 || count!=1 || falls!=1 || changes!=1) $stop;",
+      "    clk=0;",
+      "    #1;",
+      "    clk <= 1;",
+      "    data <= 31;",
+      "    #1;",
+      "    if (seen!=31 || count!=2 || changes!=3) $stop;",
+      "    $display(\"edges %0d %0d %0d %0d\",seen,count,falls,changes);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "rc=0;timeout 10 ../build/bin/velosim_cc --cc --top t --timing --verilator-compat --Mdir before edges.sv || rc=$?;echo \"rc=$rc\""
+    ],
+    "pin96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 edges.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "probe96": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/edges96\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/edges96/\";cd \"$r/count01/edges96\";test -d ../src/native/compiler;test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1 -I../src/native/compiler -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;export LLVM_PROFILE_FILE=checked-%p.profraw;timeout 90 ./cc --binary --timing --verilator-compat --top t --Mdir checked edges.sv;timeout 5 checked/Vt"
+    ],
+    "direct96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";export LLVM_PROFILE_FILE=next-%p.profraw",
+      "for i in t_scheduling_initial_event t_math_cv_bitop samples;do f=\"$r/v5.050/test_regress/t/$i.v\";if [[ $i = samples ]];then f=../vif95/samples.sv;fi;echo \"$i\";timeout 90 ./cc --binary --timing --verilator-compat --prefix Vt --Mdir \"direct_$i\" \"$f\" || exit 1;timeout 5 \"direct_$i/Vt\" >\"$i.out\" 2>&1 || { tail -4 \"$i.out\"; continue; };tail -3 \"$i.out\";done"
+    ],
+    "build96": [
+      "test -d \"$r/count01/src/tests/native\";test -d VeloSim-Development/tests/native;cp VeloSim-Development/tests/native/{clock_calendar.cmake,finite_edges.sv} \"$r/count01/src/tests/native/\";test -d \"$r/count01/src/native/compiler\";test -d VeloSim-Development/native/compiler;cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,velosim_verilated.hpp} \"$r/count01/src/native/compiler/\";cd \"$r/count01\";cmp build/bin/velosim_cc \"$r/python2238ad/test_regress/velosim_cc\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >edges96-build.log 2>&1;sha256sum build/bin/velosim_cc src/tests/native/clock_calendar.cmake;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >edges96-test.log 2>&1 || { grep -A8 Failed edges96-test.log|head -16;exit 1; };tail -5 edges96-test.log"
+    ],
+    "cov96": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/edges96\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/edges96/\";cd \"$r/count01/edges96\";test -d ../src/native/compiler;test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1 -I../src/native/compiler -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";export LLVM_PROFILE_FILE=final-%p.profraw;test -d ../src/tests/native",
+      "cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P ../src/tests/native/clock_calendar.cmake >cov.log 2>&1 || { tail -8 cov.log;exit 1; }",
+      "llvm-profdata-19 merge -sparse final-*.profraw -o cg.profdata;llvm-cov-19 report ./cc -instr-profile=cg.profdata \"$PWD/cpp_codegen.cpp\"|tail -1;llvm-cov-19 report ./cc -instr-profile=cg.profdata -show-functions \"$PWD/cpp_codegen.cpp\"|grep classify_startup_edges |awk '{print $(NF-8),$(NF-7),$(NF-6),$(NF-5),$(NF-4),$(NF-3),$(NF-2),$(NF-1),$NF}'|head -3;sha256sum cpp_codegen.cpp ../src/native/compiler/velosim_verilated.hpp"
+    ],
+    "pinfinal96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir ref_final --build-jobs 2 ../src/tests/native/finite_edges.sv >finalref.log 2>&1 || { head -12 finalref.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 ref_final/Vt >finalref.out 2>&1 || { tail -8 finalref.out;exit 1; };tail -5 finalref.out"
+    ],
+    "icar96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";iverilog -V 2>&1 |head -1;iverilog -g2012 -s t -o iv ../src/tests/native/finite_edges.sv && timeout 5 vvp -N iv"
+    ],
+    "trace96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";sed '/eventCount++;/a\\    $display(\"change %0d clk %0d time %0d\",eventCount,clk,$time);' ../src/tests/native/finite_edges.sv >trace.sv",
+      "export LLVM_PROFILE_FILE=trace-%p.profraw;timeout 90 ./cc --binary --timing --verilator-compat --top t --Mdir trace trace.sv;timeout 5 trace/Vt",
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir reftrace --build-jobs 2 trace.sv >pintrace.log 2>&1 || { head -12 pintrace.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 reftrace/Vt >pintrace.out 2>&1 || { tail -8 pintrace.out;exit 1; };tail -5 pintrace.out"
+    ],
+    "gen96": [
+      "test -d \"$r/count01/edges96\";test -d VeloSim-Development/verification/m10;test -d \"$HOME/.nuget/packages/fscheck/3.6.0/lib/net8.0\";dotnet fsi --lib:\"$HOME/.nuget/packages/fscheck/3.6.0/lib/net8.0\" VeloSim-Development/verification/m10/finite-edges.fsx \"$r/count01/edges96\""
+    ],
+    "sweep96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";iverilog -g2012 -s t -o ivsweep sweep.sv;timeout 5 vvp -N ivsweep >iverilog.log;grep -E '^[0-9]+ [0-9]+ [0-9]+$' iverilog.log >iverilog.out;cmp sweep.expected iverilog.out;timeout 90 ../build/bin/velosim_cc --binary --timing --top t --verilator-compat --Mdir sweep sweep.sv;timeout 5 sweep/Vt >sweep.out;cmp sweep.expected sweep.out;wc -l sweep.out;tail -1 sweep.out;sha256sum sweep.sv sweep.out iverilog.out"
+    ],
+    "rundec96": [
+      "test -d VeloSim-Development/verification/m10;test -d \"$r/count01/edges96\";cp VeloSim-Development/verification/m10/decimal-columns.cpp \"$r/count01/edges96/\";cd \"$r/count01/edges96\";test -d ../src/native/compiler",
+      "clang++-19 -std=c++20 -O0 -fprofile-instr-generate -fcoverage-mapping -I../src/native/compiler decimal-columns.cpp -o decimal >decimal.log 2>&1 || { head -5 decimal.log;exit 1; }",
+      "LLVM_PROFILE_FILE=decimal.profraw timeout 5 ./decimal;llvm-profdata-19 merge -sparse decimal.profraw -o decimal.profdata",
+      "llvm-cov-19 report ./decimal -instr-profile=decimal.profdata \"$PWD/../src/native/compiler/velosim_verilated.hpp\" |tail -1",
+      "llvm-cov-19 report ./decimal -instr-profile=decimal.profdata -show-functions \"$PWD/../src/native/compiler/velosim_verilated.hpp\" |grep decimal_columns|awk '{print $(NF-8),$(NF-7),$(NF-6),$(NF-5),$(NF-4),$(NF-3),$(NF-2),$(NF-1),$NF}'"
+    ],
+    "mut96": [
+      "test -d \"$r/count01/edges96/release\";cd \"$r/count01/edges96\";test ! -e mutant;mkdir mutant",
+      "sed 's/eval_comb0(); eval_p0(true);/commit0(); eval_comb0(); eval_p0();/' release/Vt.h >mutant/Vt.h",
+      "grep 'commit0(); eval_comb0(); eval_p0();' mutant/Vt.h",
+      "cp release/Vt__main.cpp mutant/",
+      "clang++-19 -std=c++20 -O0 -pthread -Imutant -Irelease mutant/Vt__main.cpp -o mutant/changed",
+      "rc=0;timeout 5 mutant/changed >mutant.log 2>&1 || rc=$?;head -2 mutant.log;echo \"exit=$rc\";test \"$rc\" = 1",
+      "test -f direct_samples/velosim_verilated.hpp",
+      "clang++-19 -std=c++20 -O0 -Idirect_samples decimal-columns.cpp -o decimal_before",
+      "rc=0;timeout 5 ./decimal_before || rc=$?;test \"$rc\" = 1"
+    ],
+    "peer96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";test ! -e peer.sv;cat >peer.sv <<'SV'",
+      "module t;",
+      "  bit clk;",
+      "  always @(posedge clk) $stop;",
+      "  initial begin #1 clk=1; $display(\"*-* All Finished *-*\"); $finish; end",
+      "endmodule",
+      "SV",
+      "timeout 20 ../build/bin/velosim_cc --cc --timing --verilator-compat --top t --Mdir peer peer.sv",
+      "test -d \"$r/edges96replay/test_regress\";timeout 90 clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -Ipeer -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=0 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL \"$r/edges96replay/test_regress/upstream_host.cpp\" -o peer/Vt",
+      "rc=0;timeout 5 peer/Vt >peer.log 2>&1 || rc=$?;cat peer.log;echo \"rc=$rc\";test \"$rc\" = 5"
+    ],
+    "replay96": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/edges96replay\";cp -a \"$r/v5.050\" \"$r/edges96replay\"",
+      "cd \"$r/edges96replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ad/drivers.csv |grep -E '^t_(scheduling|math_cv|initial|timing|delay|clock|event_|nba|timeunit|opt_expand_keep_widths|paramgraph_paramtype_default|struct_array_assignment_delayed|interface_array3|interface_generic_submod_param)'|sort -u >../ids",
+      "grep -q '^t_scheduling_initial_event$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ad/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "slots96": [
+      "test -d \"$r/edges96replay/test_regress\";cd \"$r/edges96replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/edges96/slots\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_{math_cv_bitop,math_cv_concat,struct_array_assignment_delayed,scheduling_initial_event,paramgraph_paramtype_default}/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "test \"$(grep -c \"^  void seq0() {\" \"$src/Vt.h\")\" = 1",
+      "sed \"/^  void seq0() {/a\\\\      std::fputs(\\\"SEQ_ZERO_REACHED\\\\\\\\n\\\", stderr); _record_task(true, true);\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "grep -q SEQ_ZERO_REACHED \"$dst/Vt.h\"",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if grep -q SEQ_ZERO_REACHED \"$dst/log\" && test \"$rc\" = 1;then echo \"$id reached\";elif test \"$rc\" = 0 && grep -q \"All Finished\" \"$dst/log\";then echo \"$id missed\";else echo \"$id unexpected $rc\";exit 1;fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "drop96": [
+      "test -d \"$r/edges96replay/test_regress\";cd \"$r/edges96replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/edges96/drop\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_{math_cv_bitop,math_cv_concat,struct_array_assignment_delayed,scheduling_initial_event}/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "test \"$(grep -c \"^  void seq0() {\" \"$src/Vt.h\")\" = 1",
+      "sed \"/^  void seq0() {/a\\\\      return;\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "grep -A1 \"^  void seq0() {\" \"$dst/Vt.h\"|grep -q return",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if test \"$rc\" = 1 && grep -Fq \"Verilog \\$stop\" \"$dst/log\";then echo \"$id killed\";elif test \"$rc\" = 0;then echo \"$id exit0\";else echo \"$id status $rc\";fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "release96": [
+      "test -d \"$r/count01/edges96\";cd \"$r/count01/edges96\";test -d ../src/tests/native;timeout 90 ../build/bin/velosim_cc --binary --timing --verilator-compat --top t --Mdir release ../src/tests/native/finite_edges.sv;timeout 5 release/Vt"
+    ],
+    "compare96": [
+      "cd \"$r/count01/edges96\";cmp drop/t_math_cv_bitop/log \"$r/v5.050/test_regress/t/t_math_cv_bitop.out\""
+    ]
+  },
+  "compilerTests": {
+    "passed": 36,
+    "failed": 0,
+    "seconds": 226.46
+  }
+}

@@ -1,0 +1,995 @@
+"""Exercise registration, original contracts and deliberately corrupted evidence."""
+import json
+from pathlib import Path
+import random
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import velosim_backend as backend
+from velosim_results import classify, inventory, reconcile
+
+
+class Stub:
+    """Emulate only the upstream call boundary for deterministic fault injection."""
+    def __init__(self, directory):
+        self.obj_dir = directory
+        self.py_filename = "t/t_assoc.py"
+        self.name = "t_assoc"
+        self.vm_prefix = "Vt_assoc"
+        self.make_main = self.make_top_shell = self.main_time_multiplier = 1
+        self.make_pli = self._force_pass = False
+        self.sim_time = 1100
+        self.v_flags = ["-f input.vc"]
+        self.v_flags2 = ["+define+TEST=2"]
+        self.v_other_filenames = []
+        self.all_run_flags = ["+seed=1"]
+        self.top_filename = "t/custom.v"
+        self.trace_filename = "trace.vcd"
+        self.compile_log_filename = "compile.log"
+        self.run_log_filename = "run.log"
+        self.errors = self._skips = None
+        self.ok = True
+        self._start_time = 0
+        self.rc = 0
+        self._read()
+
+    def _read(self):
+        pass
+
+    def _write_status(self):
+        pass
+
+    def error(self, message):
+        raise RuntimeError(message)
+
+    def passes(self, is_ok=True):
+        self.ok = is_ok
+
+    def run(self, **kwargs):
+        self.velosim_status = self.rc
+
+
+class Contracts(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        scope = dict(All_Scenarios={}, VlTest=Stub)
+        backend.install(scope)
+        self.assertEqual(scope["All_Scenarios"]["velosim"], ["simulator", "simulator_st"])
+        directory = self.root / "t_assoc"
+        directory.mkdir()
+        self.test = scope["VlTest"](str(directory))
+
+    def test_standalone_rejection_evidence(self):
+        # Rejected compiles have no phase events. Reconstruct the exact token
+        # sequence without converting any unsupported operation into a pass.
+        rng = random.Random(509001)
+        t = self.test
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            for _ in range(40):
+                value = "".join(rng.choices("xy Z-:01", k=13))
+                with self.assertRaisesRegex(RuntimeError, "standalone driver contract"):
+                    t.compile(verilator_flags2=["--assert --bad", "'" + value + "'", "--bad"])
+                t._write_status()
+                req = json.loads(Path(t.obj_dir, "velosim.json").read_text())["standalone_rejection"]
+                self.assertEqual(req["options"], ["--assert", "--bad", value, "--bad"])
+                self.assertEqual(req["unsupported"], ["--bad", value, "--bad"])
+                self.assertEqual(req["reason"], "unsupported-options")
+                self.assertEqual(t.events, [])
+                self.assertIsNone(t.binary)
+                self.assertFalse(Path(t.obj_dir, "build0").exists())
+            # Attempting a different compile must clear earlier evidence.
+            with self.assertRaisesRegex(RuntimeError, "identifier protection"):
+                t.compile(verilator_flags2=["--protect-key placeholder"])
+            t._write_status()
+            self.assertNotIn("standalone_rejection", json.loads(Path(t.obj_dir, "velosim.json").read_text()))
+            with self.assertRaisesRegex(RuntimeError, "standalone driver contract"):
+                t.compile(expect_filename="t/sample.out")
+            t._write_status()
+            req = json.loads(Path(t.obj_dir, "velosim.json").read_text())["standalone_rejection"]
+            self.assertEqual(req["reason"], "compile-golden")
+            self.assertEqual(req["expect_filename"], "t/sample.out")
+            self.assertEqual(req["flags"][:2], ["-f", "input.vc"])
+            self.assertEqual(t.events, [])
+
+    def test_tool_only_options(self):
+        """Dropping a tool option must never hide one that affects results."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        safe = self.root / "safe.vlt"
+        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n")
+        accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
+                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", str(safe)]
+        with patch.dict(backend.os.environ, env):
+            for group in ("verilator_flags2", "v_flags2"):
+                for option in accepted:
+                    with self.subTest(group=group, option=option):
+                        t.ignored_options = []
+                        start = len(t.events)
+                        t.compile(**{group: ["+define+KEPT=1 " + option]})
+                        self.assertEqual(t.ignored_options, option.split())
+                        calls = t.events[start:]
+                        self.assertEqual([e["phase"] for e in calls], ["elaborate", "generate", "native"])
+                        self.assertIn("KEPT=1", calls[0]["argv"])
+                        for event in calls:
+                            self.assertNotIn(option.split()[0], event["argv"])
+            t._write_status()
+            row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
+            self.assertEqual(row["ignored_options"], accepted[-1].split())
+            unsafe = []
+            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\n",
+                                          "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
+                                          "inline -module \"a\"\n", "")):
+                path = self.root / f"unsafe{index}.vlt"
+                path.write_text(text)
+                unsafe.append(str(path))
+            for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
+                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1",
+                           "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
+                for group in ("verilator_flags2", "v_flags2"):
+                    with self.subTest(group=group, option=option), self.assertRaises(RuntimeError):
+                        t.compile(**{group: [option]})
+            # Without the C# path the native compiler still rejects them.
+            backend.os.environ.pop("VELOSIM_CSHARP_CLI")
+            with self.assertRaises(RuntimeError):
+                t.compile(v_flags2=["--stats"])
+
+    def test_golden_stop(self):
+        """A recorded fatal stop requires status 1 and cannot be skipped."""
+        t = self.test
+        stop, clean = self.root / "stop.out", self.root / "clean.out"
+        stop.write_text("%Error: t/x.v:1: Verilog $stop\nAborting...\n")
+        clean.write_text("%Error: printed\n*-* All Finished *-*\n")
+        t.compile()
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            t.golden_filename = str(stop)
+            with self.assertRaisesRegex(RuntimeError, "never simulated"):
+                t.passes()
+            for t.rc in (0, 2, 124, 139):
+                with self.assertRaises(RuntimeError):
+                    t.execute(expect_filename=str(stop))
+            t.rc = 1
+            t.execute(expect_filename=str(stop))
+            event = t.events[-1]
+            self.assertEqual(event["expected_stop"], "golden")
+            self.assertTrue(event["checks"]["fails"])
+            self.assertEqual(event["checks"]["expect_filename"], str(stop))
+            t.passes()
+            with self.assertRaises(RuntimeError):
+                t.execute(expect_filename=str(clean))
+            t.rc = 0
+            t.execute(expect_filename=str(clean))
+            self.assertNotIn("expected_stop", t.events[-1])
+            t.golden_filename = str(clean)
+            t.passes()
+
+    def test_standalone_manifest_mismatch(self):
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"), patch.object(
+                backend, "digest", return_value="bad"):
+            with self.assertRaisesRegex(RuntimeError, "standalone driver contract"):
+                self.test.compile()
+            self.assertEqual(self.test.standalone_rejection["reason"], "input-digest")
+            self.assertIsNone(self.test.binary)
+
+    def test_csharp_source_spelling(self):
+        # Source identity is observable in diagnostics and __FILE__. An
+        # absolute Linux path still needs conversion for Windows dotnet.
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet.exe",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        rng = random.Random(277001)
+        names = ["t/custom.v", "./relative path/test.sv", "dir/../file.sv"]
+        names.extend("t/" + "".join(rng.choices("abZ 1._-", k=12)) + ".sv" for _ in range(32))
+        absolute = str(self.root / "absolute input.sv")
+        with patch.dict(backend.os.environ, env), patch.object(
+                backend.subprocess, "check_output", side_effect=lambda cmd, **kw: "host:" + cmd[-1]):
+            for source in [*names, absolute]:
+                with self.subTest(source=source):
+                    start = len(self.test.events)
+                    self.test.compile(top_filename=source)
+                    call = self.test.events[start]
+                    self.assertEqual(call["phase"], "elaborate")
+                    self.assertEqual(call["argv"][-1], "host:" + absolute if source == absolute else source)
+                    self.assertTrue(call["argv"][call["argv"].index("--uhdm") + 1].startswith("host:"))
+
+    def test_protection_requires_a_protected_backend(self):
+        # Never publish plain source or echo the key when protection was requested.
+        for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
+                      "driver_verilator_flags", "v_flags", "v_flags2"):
+            for option in ("--protect-ids", "-protect-ids", "--protect-lib name",
+                           "--protect-key placeholder", "-protect-key=placeholder"):
+                with self.subTest(group=group, option=option):
+                    with self.assertRaisesRegex(RuntimeError, "identifier protection") as caught:
+                        self.test.compile(**{group: [option]})
+                    self.assertNotIn("placeholder", str(caught.exception))
+                    self.assertIsNone(self.test.binary)
+                    self.assertEqual(self.test.phase, "unsupported")
+                    self.assertEqual(self.test.events, [])
+        # A literal containing the option in a macro is still an ordinary flag.
+        self.test.compile(v_flags2=["+define+LABEL=--protect-ids"])
+        self.assertTrue(self.test.binary)
+
+    def test_csharp_protection_is_scoped_to_elaboration(self):
+        # The upstream worker runs one driver in its own process. The opaque
+        # key may reach the managed export only, including on a failed build.
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet.exe",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader",
+                   VFE_PROTECT_KEY="previous", WSLENV="OLD")
+        flags = ["--protect-ids", "--protect-key example-token"]
+        def observe(**kw):
+            if self.test.phase == "elaborate":
+                self.assertIn("--protect-ids", kw["cmd"][0])
+                self.assertEqual(backend.os.environ["VFE_PROTECT_KEY"], "example-token")
+                self.assertIn("VFE_PROTECT_KEY", backend.os.environ["WSLENV"].split(":"))
+            else:
+                self.assertEqual(backend.os.environ["VFE_PROTECT_KEY"], "previous")
+            self.assertNotIn("example-token", str(kw))
+            self.test.velosim_status = self.test.rc
+
+        with patch.dict(backend.os.environ, env), patch.object(
+                backend.subprocess, "check_output", side_effect=lambda cmd, **kw: "host:" + cmd[-1]), patch.object(
+                self.test, "run", side_effect=observe):
+            self.test.compile(verilator_flags2=flags)
+            self.assertTrue(self.test.binary)
+            self.assertEqual(len(self.test.events), 3)
+            self.test.rc = 1
+            with self.assertRaisesRegex(RuntimeError, "Unexpected elaborate status"):
+                self.test.compile(verilator_flags2=flags)
+            self.assertIsNone(self.test.binary)
+            self.assertEqual(backend.os.environ["VFE_PROTECT_KEY"], "previous")
+            self.assertEqual(backend.os.environ["WSLENV"], "OLD")
+            self.assertNotIn("example-token", json.dumps(self.test.events))
+            for malformed in (flags[:1], flags[1:], flags + flags, flags + ["--protect-lib x"],
+                              ["--protect-ids", "--protect-key ''"], ["--protect-ids", "--protect-key --binary"]):
+                with self.assertRaisesRegex(RuntimeError, "identifier protection"):
+                    self.test.compile(verilator_flags2=malformed)
+                self.assertEqual(len(self.test.events), 4)
+
+    def test_busy_host_timeouts(self):
+        # Check both the enforced shell deadline and the recorded evidence.
+        log = self.root / "simulation.log"
+        log.write_text("clean run\n")
+        with patch.object(self.test, "run", wraps=self.test.run) as calls:
+            self.test.compile()
+            self.test.execute(logfile=str(log))
+        self.assertEqual([e["timeout_seconds"] for e in self.test.events], [300, 900, 120])
+        self.assertEqual([c.kwargs["cmd"][0].split()[:4] for c in calls.call_args_list],
+                         [["timeout", "-k", "3", s] for s in ("300", "900", "120")])
+
+    def test_library_deck(self):
+        flags = ["-y", "rtl", "-v", "cells.v", "+libext+.vi+.v"]
+        self.test.compile(v_flags2=flags)
+        argv = self.test.events[-2]["argv"]
+        start = argv.index("-y")
+        self.assertEqual(argv[start:start + len(flags)], flags)
+        for group in ("-v", "-y --timing", "-f unpinned.f"):
+            with self.assertRaisesRegex(RuntimeError, "compile argument"):
+                self.test.compile(v_flags2=[group])
+
+    def test_gate_dependencies(self):
+        # Both programs must actually run in the scheduler's environment.
+        for solver, jq, missing in [
+            ("Usage: z3", "jq-1.7", None),
+            ("", "jq-1.7", "z3"),
+            ("Usage: z3", "missing", "jq"),
+            ("broken", "jq-.", "z3, jq"),
+        ]:
+            with self.subTest(solver=solver, jq=jq), patch.object(
+                    backend.subprocess, "check_output", side_effect=[solver, jq]):
+                if missing:
+                    with self.assertRaisesRegex(SystemExit, "VSIM_INFRA_DEPENDENCY " + missing):
+                        backend.require_gate_dependencies()
+                else:
+                    backend.require_gate_dependencies()
+        for failure in [FileNotFoundError(), backend.subprocess.TimeoutExpired("z3", 5),
+                        backend.subprocess.CalledProcessError(1, "jq")]:
+            with patch.object(backend.subprocess, "check_output", side_effect=failure):
+                with self.assertRaisesRegex(SystemExit, "VSIM_INFRA_DEPENDENCY z3, jq"):
+                    backend.require_gate_dependencies()
+
+    def test_inventory(self):
+        self.assertEqual(len(inventory()), 2238)
+        with self.assertRaises(FileExistsError):
+            backend.prepare()
+        with patch.object(backend, "digest", return_value="wrong"), self.assertRaises(ValueError):
+            backend.prepare()
+
+    def test_host_and_timescale_contract(self):
+        for arg in ("--sc --exe", "--binary --sc --timing", "-sc"):
+            with self.assertRaisesRegex(RuntimeError, "SystemC"):
+                self.test.compile(verilator_flags2=[arg])
+        for arg in ("--timescale", "--timescale --timing", "--timescale=",
+                    "--timescale-override 1ns/1ps", "--timescale 1ns/1ps --timescale=1ns/1ns"):
+            with self.assertRaisesRegex(RuntimeError, "timescale"):
+                self.test.compile(verilator_flags2=[arg])
+        self.assertEqual(self.test.events, [])
+        for option in ("--timescale 10ps/1ps", "--timescale=10ps/1ps"):
+            self.test.compile(verilator_flags2=[option])
+            args = self.test.events[-2]["argv"]
+            self.assertEqual(args[args.index("--timescale")+1], "10ps/1ps")
+
+    def test_wrapper_timing_flags(self):
+        for option in ("--timing", "--no-timing"):
+            self.test.compile(verilator_flags2=[option])
+            self.assertIn(option, self.test.events[-2]["argv"])
+
+    def test_contract(self):
+        t = self.test
+        t.compile()
+        t.execute(expect_filename="reference.out", check_finished=True)
+        t._write_status()
+        row, = reconcile({t.name: backend.digest(t.py_filename)}, self.root)
+        self.assertEqual(row["kind"], "driver-ok-golden")
+        self.assertFalse(row["qualified"])
+        gen, native, run = row["events"]
+        self.assertIn("+define+TEST=2", gen["argv"])
+        self.assertIn("t/custom.v", gen["argv"])
+        self.assertIn("-f", gen["argv"])
+        self.assertEqual(gen["argv"][gen["argv"].index("-f") + 1], "input.vc")
+        self.assertNotIn("--top", gen["argv"])
+        self.assertEqual(gen["argv"][gen["argv"].index("--prefix") + 1], "Vt")
+        self.assertIn("-O3", native["argv"])
+        self.assertIn("TMPDIR=" + str(Path(t.obj_dir, "build0").resolve()), native["argv"])
+        self.assertEqual(run["argv"], [native["argv"][-1], "+seed=1"])
+        self.assertEqual(run["checks"]["expect_filename"], "reference.out")
+        self.assertTrue(run["checks"]["check_finished"])
+        with self.assertRaises(RuntimeError):
+            t.compile(make_main=False)
+        with self.assertRaises(RuntimeError):
+            t.execute()
+
+    def test_timing_contract(self):
+        self.test.compile(timing_loop=True, sim_time=2100, main_time_multiplier=1e-6 / 1e-9)
+        gen, native = self.test.events
+        self.assertIn("--timing", gen["argv"])
+        for flag in ("-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=2100ULL", "-DVS_MULT=1000ULL"):
+            self.assertIn(flag, native["argv"])
+
+    def test_csharp_ascending_range_preference(self):
+        """A Verilator lint preference cannot change scheduling or disable C# checks."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            t.compile(verilator_flags2=["--binary", "-Wno-ASCRANGE"])
+            elab, gen, native = t.events[-3:]
+            self.assertEqual(elab["range_policy"], "verilator-only-preference")
+            self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
+            for event in (elab, gen, native):
+                self.assertNotIn("-Wno-ASCRANGE", event["argv"])
+            # Lint options are dropped since wave 268 and trace ones since PR 65. They
+            # never change simulation, so they must not reach any phase either.
+            for flags in (["--binary", "-Wno-ASCRANGE -Wno-ASCRANGE"], ["-Wno-ASCRANGE"],
+                          ["--binary", "-Wno-ASCRANGE --trace-fst"]):
+                t.compile(verilator_flags2=flags)
+                self.assertEqual([event["phase"] for event in t.events[-3:]],
+                                 ["elaborate", "generate", "native"])
+                for event in t.events[-3:]:
+                    self.assertFalse({"-Wno-ASCRANGE", "--trace-fst"} & set(event["argv"]))
+            with self.assertRaises(RuntimeError):
+                t.compile(verilator_flags2=["--binary", "-Wno-ASCRANGE --unknown"])
+
+    def test_csharp_constraint_diagnostic_policy(self):
+        """Upstream warning preferences must never disable semantic checks."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            t.compile(verilator_flags2=["-Wno-CONSTRAINTIGN"])
+            self.assertEqual([event["phase"] for event in t.events[-3:]], ["elaborate", "generate", "native"])
+            self.assertEqual(t.events[-3]["constraint_policy"], "reject-unsupported")
+            for event in t.events[-3:]:
+                self.assertNotIn("-Wno-CONSTRAINTIGN", event["argv"])
+            # A flag that only starts like this one is ordinary lint, not the policy.
+            t.compile(verilator_flags2=["-Wno-CONSTRAINTIGNX"])
+            self.assertNotIn("constraint_policy", t.events[-3])
+            with self.assertRaises(RuntimeError):
+                t.compile(verilator_flags2=["-Wno-CONSTRAINTIGN --unknown"])
+
+    def test_reduction_contract(self):
+        """Only the upstream golden and the exact rejection together can pass."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        t.compile_log_filename = str(self.root / "compile.log")
+        golden = self.root / "reference.out"
+        golden.write_text("%Warning-CONSTRAINTIGN: probe")
+        config = dict(fails=True, expect_filename=str(golden))
+        with patch.dict(backend.os.environ, env):
+            for value in ("-1", "", "12x", "0x20", "2147483648", "16 --timing"):
+                with self.assertRaises(RuntimeError):
+                    t.compile(verilator_flags2=["--constraint-array-limit", value], **config)
+            options = ["--constraint-array-limit", "16"]
+            with self.assertRaisesRegex(RuntimeError, "Unexpected diagnostic status"):
+                t.compile(verilator_flags2=options, **config)
+            t.rc = 1
+            Path(t.compile_log_filename).write_text("parser failed")
+            with self.assertRaisesRegex(RuntimeError, "Missing fatal"):
+                t.compile(verilator_flags2=options, **config)
+            Path(t.compile_log_filename).write_text(golden.read_text())
+            t.compile(verilator_flags2=options, **config)
+            event = t.events[-1]
+            self.assertEqual(event["phase"], "diagnostic")
+            self.assertEqual(event["checks"], config)
+            self.assertEqual(event["argv"][-2:], options)
+            self.assertEqual(event["golden_sha256"], backend.digest(golden))
+
+    def test_csharp_function_and_public_options(self):
+        """Keep function calls and VPI independent of process splitting."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            for wrong in ("--public-flat-rwx", "--public-flat-rw --public-flat-rw",
+                          "--public-flat-rw --binary", "--public-flat-rw -fno-inline",
+                          "-fno-inline-funcs --fno-inline-funcs"):
+                with self.assertRaises(RuntimeError):
+                    t.compile(verilator_flags2=[wrong])
+            t.compile(verilator_flags2=["--public-flat-rw"])
+            self.assertEqual(t.events[-2]["argv"][-1], "--public-flat-rw")
+            self.assertNotIn("-fno-inline", t.events[-1]["argv"])
+            t.compile(v_flags2=["-fno-inline-funcs"])
+            self.assertNotIn("--no-inline", t.events[-2]["argv"])
+            self.assertEqual(t.events[-2]["function_inlining"], "disabled")
+            self.assertIn("-fno-inline", t.events[-1]["argv"])
+
+    def test_csharp_startup_contract(self):
+        """Require separate compiled startup names for successive builds."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        with patch.dict(backend.os.environ, env):
+            for _ in range(2):
+                i = len(t.events)  # build directory is keyed by the next event
+                t.compile()
+                suffix = f"Vt_assoc___024root__build{i}__Slow.cpp"
+                self.assertEqual(t.events[-2]["argv"][-3:], ["--split-initial", suffix, t.obj_dir])
+                self.assertIn("-I" + t.obj_dir, t.events[-1]["argv"])
+
+    def test_csharp_positive_lint(self):
+        """Pinned positive lint checks the model without providing an executable."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        lint = dict(make_main=False, make_top_shell=False, verilator_make_gmake=False,
+                    verilator_flags=["--lint-only", "-Mdir", t.obj_dir, "--debug-check"])
+        with patch.dict(backend.os.environ, env):
+            t.compile()
+            self.assertTrue(t.binary)
+            t.compile(**lint)
+            self.assertIsNone(t.binary)
+            self.assertEqual([e["phase"] for e in t.events[-3:]], ["elaborate", "generate", "lint"])
+            self.assertIn("-fsyntax-only", t.events[-1]["argv"])
+            with self.assertRaises(RuntimeError):
+                t.execute()
+            for wrong in (dict(fails=True), dict(expect_filename="expected"), dict(make_pli=True),
+                          dict(make_main=True), dict(verilator_flags=["--lint-only"]),
+                          dict(verilator_flags2=["--binary"]), dict(timing_loop=True)):
+                with self.assertRaises(RuntimeError):
+                    t.compile(**{**lint, **wrong})
+
+    def test_csharp_dpi_headers(self):
+        """Header-only and unlinked DPI drivers get the generated header and no executable."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        target = self.root / "headers"
+        step = t.step
+
+        def generate(phase, limit, argv, *rest, **options):
+            step(phase, limit, argv, *rest, **options)
+            if phase == "generate" and "--dpi-hdr" in argv:
+                Path(argv[argv.index("--dpi-hdr") + 1]).write_text("// Imports: defined in C\n")
+
+        with patch.dict(backend.os.environ, env), patch.object(t, "step", generate):
+            t.compile(verilator_make_gmake=False,
+                      verilator_flags=["-Mdir", str(target), "--dpi-hdr-only"])
+            self.assertEqual([e["phase"] for e in t.events], ["elaborate", "generate"])
+            self.assertEqual([f.name for f in target.iterdir()], [t.vm_prefix + "__Dpi.h"])
+            self.assertIsNone(t.binary)
+            t.compile(verilator_make_gmake=False)
+            self.assertEqual(t.events[-1]["phase"], "lint")
+            self.assertTrue(Path(t.obj_dir, t.vm_prefix + "__Dpi.h").is_file())
+            self.assertIsNone(t.binary)
+            t.compile()
+            self.assertEqual(t.events[-1]["phase"], "native")
+            self.assertNotIn("--dpi-hdr", t.events[-2]["argv"])
+            self.assertNotIn("VERILATOR", t.events[-3]["argv"])
+            t.compile(v_flags2=["t/t_assoc.cpp"])
+            front = next(e for e in t.events[-4:] if e["phase"] == "elaborate")
+            self.assertIn("VERILATOR", front["argv"])
+
+    def test_csharp_binary_schedule(self):
+        """The executable owns time in either upstream binary flag channel."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        with patch.dict(backend.os.environ, env):
+            for key in ("v_flags2", "verilator_flags2"):
+                self.test.compile(**{key: ["--binary"]})
+                front, generate, native = self.test.events[-3:]
+                self.assertIn("-y", front["argv"])
+                self.assertIn("+libext+.v", front["argv"])
+                self.assertNotIn("--binary", front["argv"])
+                self.assertNotIn("--binary", generate["argv"])
+                self.assertIn("-DVS_TIMING_LOOP=1", native["argv"])
+                self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
+            for opts in (dict(timing_loop=True), dict(make_pli=True),
+                         dict(verilator_flags2=["--binary"]), dict(verilator_flags2=["--sc"])):
+                with self.assertRaises(RuntimeError):
+                    self.test.compile(v_flags2=["--binary"], **opts)
+            with self.assertRaises(RuntimeError):
+                self.test.compile(v_flags2=["-v --binary"])
+
+    def test_self_driven_binary(self):
+        self.test.compile(verilator_flags2=["--binary --assert"])
+        gen, native = self.test.events
+        self.assertIn("--timing", gen["argv"])
+        self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
+        self.test.compile(verilator_flags2=["--binary --no-timing"])
+        self.assertIn("--no-timing", self.test.events[2]["argv"])
+
+    def test_noninline_generation(self):
+        for key in ("v_flags2", "verilator_flags2"):
+            self.test.compile(**{key: ["-fno-inline"]})
+            self.assertEqual(self.test.events[-2]["argv"].count("-fno-inline"), 1)
+
+    def test_self_driven_without_external_main(self):
+        self.test.compile(make_main=False, verilator_flags2=["--binary"])
+        self.assertIn("-DVS_SELF_DRIVEN=1", self.test.events[-1]["argv"])
+        for opts in ([], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
+            with self.assertRaises(RuntimeError):
+                self.test.compile(make_main=False, verilator_flags2=opts)
+
+    def test_rejected(self):
+        for options in (dict(v_flags2=["--ignored"]), dict(fails=True),
+                        dict(timing_loop=True, verilator_flags2=["--binary"]),
+                        dict(make_pli=True), dict(sim_time=0), dict(sim_time=True),
+                        dict(main_time_multiplier=0.25), dict(main_time_multiplier=float("nan")),
+                        dict(sim_time=2**63, main_time_multiplier=2), dict(timing_loop="no")):
+            with self.assertRaises(RuntimeError):
+                self.test.compile(**options)
+        Path(self.test.obj_dir, "build0").mkdir()
+        with self.assertRaises(FileExistsError):
+            self.test.compile()
+
+    def test_wait_word_through_driver(self):
+        # Exercise the generated sibling driver's actual PTY and waitpid.
+        # Signal only its disposable bash child, never the test runner.
+        import types
+        import velosim_driver as driver
+        t = self.test
+        t._uses_asan = False
+        t._run_output = lambda *_: None
+        args = types.SimpleNamespace(benchmark=False, interactive_debugger=False)
+        with patch.object(driver, "Args", args, create=True):
+            for command, status, sig in [("exit 1", 1, None), ("kill -HUP $$", 1, 1),
+                                         ("kill -KILL $$", 9, 9), ("exit 9", 9, None)]:
+                driver.VlTest.run(t, cmd=[command], fails=True)
+                self.assertEqual((t.velosim_status, t.velosim_signal), (status, sig))
+
+    def test_wait_signal(self):
+        # The PTY wait word for SIGHUP is 1, the same integer as the
+        # upstream normalized status of an ordinary expected failure.
+        t = self.test
+        t.compile()
+        t.rc = 1
+        t.execute(fails=True)
+        event = t.events[-1]
+        row = dict(events=[event], forced=False, driver_ok=True, error=None, skip=None)
+        self.assertEqual(classify(row), "driver-ok-negative")
+        for signal, expected in [(1, "signal-termination"), (9, "timeout-or-kill")]:
+            event.update(status=signal, signal=signal)
+            self.assertEqual(classify(row), expected)
+        event.update(status=9, signal=None)
+        row["phase"], row["error"] = "simulate", "exit 9"
+        self.assertEqual(classify(row), "simulate-failure")
+
+        def signalled(**kwargs):
+            t.velosim_status = t.velosim_signal = 1
+
+        with patch.object(t, "run", side_effect=signalled), self.assertRaisesRegex(RuntimeError, "signal"):
+            t.execute(fails=True)
+        self.assertEqual(t.events[-1]["signal"], 1)
+        t.execute(fails=True)
+        self.assertIsNone(t.events[-1]["signal"])
+
+    def test_negative(self):
+        t = self.test
+        t.compile()
+        for t.rc in (0, 2, 3, 124, 137, 139):
+            with self.assertRaises(RuntimeError):
+                t.execute(fails=True)
+        t.rc = 1
+        t.execute(fails=True)
+        t._write_status()
+        row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
+        self.assertEqual(classify(row), "timeout-or-kill")
+        row["events"] = row["events"][-1:]
+        self.assertEqual(classify(row), "driver-ok-negative")
+        row["events"][0]["status"] = 0
+        self.assertEqual(classify(row), "unexpected-status")
+        row["forced"] = True
+        self.assertEqual(classify(row), "forced")
+
+    def test_diagnostic_before_finish(self):
+        t = self.test
+        t.compile()
+        log = Path(t.obj_dir, "sim.log")
+        t.run_log_filename = str(log)
+        for prefix in (b"%Error:", b"  %Fatal:"):
+            log.write_bytes(prefix + b" mismatch\n*-* All Finished *-*\n")
+            with self.assertRaisesRegex(RuntimeError, "VSIM_ORACLE"):
+                t.execute()
+            self.assertIn("mismatch", t.events[-1]["unexpected_diagnostic"])
+        log.write_bytes(b"*-* All Finished *-*\n")
+        t.execute()
+        self.assertNotIn("unexpected_diagnostic", t.events[-1])
+
+    def test_provenance(self):
+        t = self.test
+        expected = {t.name: backend.digest(t.py_filename)}
+        def result():
+            row, = reconcile(expected, self.root)
+            return row["kind"]
+        self.assertEqual(result(), "missing")
+        t._write_status()
+        self.assertEqual(result(), "no-simulation")
+        with self.assertRaises(ValueError):
+            list(reconcile({}, self.root))
+        path = Path(t.obj_dir, "velosim.json")
+        data = json.loads(path.read_text())
+        for key, value in (("id", "other"), ("driver_sha256", ""), ("qualified", True)):
+            path.write_text(json.dumps({**data, key: value}))
+            self.assertEqual(result(), "invalid")
+        rng = random.Random(2238)
+        for _ in range(100):
+            path.write_bytes(rng.randbytes(rng.randrange(64)))
+            self.assertEqual(result(), "invalid")
+
+
+class Comparison(unittest.TestCase):
+    """Probe campaign accounting with one driver and deliberately stale evidence."""
+
+    def test_csharp_snapshot(self):
+        from velosim_results import campaign_hashes, campaign_backend
+        from velosim_compare import load_run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "test_regress"
+            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py",
+                     "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
+                     "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.dll",
+                     "csharp/cli/vfe-cs.deps.json", "csharp/cli/vfe-cs.runtimeconfig.json",
+                     "csharp/runtime/velosim_lv.hpp", "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp")
+            for name in files:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+            env = dict(VELOSIM_CSHARP_CLI=str(root / "csharp/cli/vfe-cs.dll"),
+                       VELOSIM_CSHARP_READER=str(root / "csharp/reader"),
+                       VELOSIM_CSHARP_RUNTIME=str(root / "csharp/runtime"))
+            self.assertEqual(campaign_backend(root, {}), "native")
+            self.assertEqual(campaign_backend(root, env), "csharp")
+            hashes = campaign_hashes(root, "csharp")
+            self.assertEqual(set(files), set(hashes))
+            with self.assertRaises(ValueError):
+                campaign_hashes(root, "other")
+            for key in env:
+                with self.assertRaises(ValueError):
+                    campaign_backend(root, {**env, key: str(base)})
+            summary = dict(selected=0, qualified=0, driver_ok=0, simulated=0,
+                           counts={}, backend="csharp", hashes=hashes)
+            (base / "summary.json").write_text(json.dumps(summary))
+            (base / "drivers.jsonl").write_text("")
+            load_run(base, {})
+            for name in files:
+                path = root / name
+                path.write_text("changed")
+                with self.assertRaises(ValueError):
+                    load_run(base, {})
+                path.write_text(name)
+            (root / "csharp/cli/Vfe.dll").unlink()
+            with self.assertRaises(FileNotFoundError):
+                campaign_hashes(root, "csharp")
+
+    def test_integrity(self):
+        from velosim_compare import load_run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "test_regress"
+            root.mkdir()
+            hashes = {}
+            for name in ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py",
+                         "velosim_cc", "upstream_host.cpp"):
+                (root / name).write_text(name)
+                hashes[name] = backend.digest(root / name)
+            summary = dict(selected=1, qualified=0, driver_ok=1, simulated=0,
+                           counts={"no-simulation": 1}, hashes=hashes)
+            (base / "summary.json").write_text(json.dumps(summary))
+            row = dict(id="t_demo", driver_sha256="abc", qualified=False, forced=False,
+                       driver_ok=True, events=[], skip=False, error=None, kind="no-simulation")
+            ledger = base / "drivers.jsonl"
+
+            def load(*entries):
+                ledger.write_text("".join(json.dumps(x) + "\n" for x in entries))
+                return load_run(base, {"t_demo": "abc"})
+
+            self.assertEqual(load(row)[0]["t_demo"], row)
+            for bad in [(), (row, row), (dict(row, driver_sha256="wrong"),),
+                        (dict(row, qualified=True),), (dict(row, kind="driver-ok-other"),),
+                        (dict(row, driver_ok=1),),
+                        (dict(row, driver_ok=False, kind="no-verdict"),)]:
+                with self.assertRaises(ValueError):
+                    load(*bad)
+            (root / "velosim_cc").write_text("another compiler")
+            with self.assertRaises(ValueError):
+                load(row)
+
+    def test_delta(self):
+        from velosim_compare import compare
+        no_sim = dict(driver_sha256="same", driver_ok=True, kind="no-simulation", events=[])
+        failed = dict(no_sim, driver_ok=False, kind="generate-failure")
+        success = dict(no_sim, kind="driver-ok-other", events=[dict(phase="simulate", timeout_seconds=120)])
+        delta = compare(dict(a=no_sim, b=success, c=failed), dict(a=success, b=failed, c=no_sim))
+        self.assertEqual((delta["newSimulations"], delta["lostSimulations"]), (1, 1))
+        self.assertEqual([v["framework"] for v in delta["changes"]], [0, -1, 1])
+        self.assertEqual(delta["phaseLimits"], {"simulate": [120]})
+        self.assertEqual(delta["qualified"], 0)
+        with self.assertRaises(ValueError):
+            compare(dict(a=failed), {})
+        with self.assertRaises(ValueError):
+            compare(dict(a=failed), dict(a=dict(success, driver_sha256="new")))
+
+
+class Reachability(unittest.TestCase):
+    """Exercise original-driver coverage replay independently of pass credit."""
+
+    def test_guards(self):
+        from velosim_reach import guards
+        marker = 'vsim_rt::sv_print("Verilog $stop");'
+        self.assertEqual(guards("if (ok) {\n} else {\n  " + marker + "\n}"), [(3, 1)])
+        # A closed sibling must never inherit an earlier guard. Vary indentation.
+        rng = random.Random(2238)
+        for _ in range(100):
+            gap = " " * rng.randint(1, 15)
+            text = "\n".join(["if (enabled) {", gap + "if (bad) {", gap * 2 + marker,
+                              gap + "}", gap + marker, "}", marker])
+            self.assertEqual(guards(text), [(3, 2), (5, 1), (7, None)])
+
+    def test_failure_guards(self):
+        """Fatal calls and explicit failure displays can guard separate checks."""
+        from velosim_reach import guards
+        for marker in ("%%Fatal: test:3: Verilog $fatal", "FAIL: mismatch"):
+            emit = 'vsim_rt::sv_print(true, \'d\', {vsim_rt::FmtArg::str("' + marker + '")});'
+            self.assertEqual(guards("if (bad) {\n  " + emit + "\n}"), [(2, 1)])
+            self.assertEqual(guards(emit), [(1, None)])
+        self.assertEqual(guards('vsim_rt::sv_print("Expected FAIL: text");'), [])
+        self.assertEqual(guards('auto label = "Verilog $fatal";'), [])
+
+    def test_multiline_draw(self):
+        """A call per element can execute more often than its outer branch."""
+        from velosim_reach import guards
+        marker = 'vsim_rt::sv_print("Verilog $stop");'
+        rng = random.Random(2238)
+        for _ in range(100):
+            outer = " " * rng.randint(1, 16)
+            body = " " * rng.randint(1, 16)
+            suffix = rng.choice(("== 0x0ULL", "!= 0x1ULL"))
+            opening = outer + "if ((static_cast<uint64_t>([&]() -> uint64_t {"
+            if rng.getrandbits(1):
+                opening += " auto& _rng=vsim_rt::sv_rng();"
+            lines = ["if (enabled) {", opening, body + "if (limit) {",
+                     body + rng.choice(("  auto x = [&]() { return draw(); }();",
+                                        "  auto x=([&]() { return ix(); }()); if (x<0) return 0;")),
+                     body + "}",
+                     body + "return 1ULL; }() " + suffix + ") != 0)) {",
+                     outer + "  " + marker, outer + "}", outer + marker, "}"]
+            self.assertEqual(guards("\n".join(lines)), [(7, 2), (9, 1)])
+            # A damaged end must never attribute the site to the parent.
+            lines[5] = body + "return 1ULL; }() ??? {"
+            self.assertEqual(guards("\n".join(lines))[0], (7, None))
+
+    def test_multiline_diagnostic(self):
+        """A failed-check macro may repeat the draw in its diagnostic."""
+        from velosim_reach import guards
+        marker = 'vsim_rt::sv_print("Verilog $stop");'
+        lines = ["    if ((static_cast<uint64_t>([&]() -> uint64_t {",
+                 "  return 1ULL; }() != 0x1ULL) != 0)) {",
+                 "      vsim_rt::sv_print(false, [&]() -> uint64_t {",
+                 "  auto x = [&]() { return draw(); }();",
+                 "  return 1ULL; }());",
+                 "      " + marker, "    }", marker]
+        self.assertEqual(guards("\n".join(lines)), [(6, 1), (8, None)])
+
+    def test_companion_sources(self):
+        from velosim_companions import variants
+
+        def source(path):
+            if "interface_gen" in path.name:
+                return 'assign my_intf.val = \'1;\n$display("%m %d", sig);\n$write("*-* All Finished");'
+            alias = ("cc_index_t" if "mpkg" in path.name else
+                     "bus_rq_t" if "mod1" in path.name else
+                     "rq_t" if "nested6" in path.name else "p0_rq2_t")
+            return "localparam type " + alias + " = foo.bar;"
+
+        with patch.object(Path, "read_text", autospec=True, side_effect=source):
+            items = list(variants())
+            self.assertEqual(len(items), 12)
+            self.assertTrue(all("$bits(sample_width)" in body for _, body, _, _ in items[:5]))
+            self.assertTrue(all("#2;" in body and "bit=%d" in body for _, body, _, _ in items[5:]))
+        with patch.object(Path, "read_text", return_value="missing anchor"):
+            with self.assertRaises(ValueError):
+                list(variants())
+
+    def test_replay(self):
+        from velosim_reach import observe
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            name = "t_sample"
+            build = base / "obj_velosim" / name / "build0"
+            build.mkdir(parents=True)
+            (base / "t").mkdir()
+            source = base / "t" / (name + ".py")
+            source.write_bytes(b"sample")
+            (build.parent / "vlt_sim.log").write_bytes(b"same")
+            events = [dict(phase=p, checks={}, status=0) for p in ("generate", "native", "simulate")]
+            row = dict(id=name, driver_sha256=backend.digest(source), events=events,
+                       forced=False, error=None, skip=False, driver_ok=True)
+            with self.assertRaises(ValueError):
+                observe(dict(row, id="../bad"), base, base)
+            with self.assertRaises(ValueError):
+                observe(dict(row, driver_sha256="bad"), base, base)
+            with self.assertRaises(ValueError):
+                observe(dict(row, forced=True), base, base)
+            self.assertEqual(observe(dict(row, events=events * 2), base, base)["status"], "multiple-builds")
+            header = build / "Vt.h"
+            header.write_text("")
+            self.assertEqual(observe(row, base, base)["status"], "no-stop-sites")
+            (base / "t" / "input.mem").write_bytes(b"11")
+            header.write_text('if (bad) {\n  sv_print("Verilog $stop");\n}\nload("t/input.mem");')
+            events[1]["argv"] = []
+            with self.assertRaises(ValueError):
+                observe(row, base, base)
+            events[1]["argv"] = ["-DVS_TIMING_LOOP=0", "-DVS_SELF_DRIVEN=0",
+                                  "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"]
+            events[2]["argv"] = ["alternate"]
+            self.assertEqual(observe(row, base, base)["status"], "custom-arguments")
+            events[2]["argv"] = [str(Path("obj_velosim", name, "build0", "Vt"))]
+
+            def simulate(args, local, timeout, log):
+                if log == "run.log":
+                    (local / log).write_bytes(b"same")
+                if log == "lines.log":
+                    (local / log).write_text("   1|   0|if (bad) {\n   2|   |unknown")
+            with patch("velosim_reach.run", side_effect=simulate):
+                result = observe(row, base, base)
+                self.assertEqual(result["hits"], ["0"])
+                self.assertTrue(result["output_match"])
+                self.assertNotIn("qualified", result)
+                self.assertEqual((base / name / "t" / "input.mem").read_bytes(), b"11")
+
+            managed = dict(row, events=[dict(phase="elaborate", checks={}, status=0), *events])
+            with self.assertRaisesRegex(ValueError, "C# runtime"):
+                observe(managed, base, base)
+            runtime = base / "runtime"
+            runtime.mkdir()
+            (runtime / "velosim_verilated.hpp").touch()
+            events[1]["argv"].append("-I" + str(runtime))
+            with patch("velosim_reach.run", side_effect=simulate) as replay:
+                result = observe(managed, base, runtime)
+                self.assertTrue(result["output_match"])
+                self.assertIn("-I" + str(runtime), replay.call_args_list[0].args[0])
+            # A startup guard at the same line as a header guard must
+            # carry the hit count for the correct source, even on replay.
+            part = build.parent / "Vt_assoc___024root__build0__Slow.cpp"
+            original = header.read_text()
+            part.write_text(original)
+            header.write_text(original + '\n#include "' + part.name + '"\n')
+            parent = str(Path("obj_velosim", name))
+            events[0]["argv"] = ["reader", "--split-initial", part.name, parent]
+            events[1]["argv"].append("-I" + parent)
+            events[0]["initial_source_sha256"] = backend.digest(part)
+            def separate(args, local, timeout, log):
+                if log == "initial.log":
+                    (local / log).write_text("   1|   9|if (bad) {")
+                else:
+                    simulate(args, local, timeout, log)
+            with patch("velosim_reach.run", side_effect=separate):
+                split = observe(managed, base, build.parent)
+                self.assertEqual(split["sources"], ["Vt.h", part.name])
+                self.assertEqual(split["hits"], ["0", "9"])
+            part.write_text("")
+            with self.assertRaisesRegex(ValueError, "changed initial"):
+                observe(managed, base, base)
+            del events[0]["initial_source_sha256"]
+            events[0]["argv"] = ["reader"]
+            events[1]["argv"].pop()
+            header.write_text(original)
+            # Replay exactly one deterministic, nonzero C# seed. Extra
+            # arguments, overflow, duplicates and other paths remain unknown.
+            seed = "+verilator+seed+"
+            executable = events[2]["argv"][0]
+            for flags in ([seed+"0"], [seed+"-1"], [seed+"1", seed+"2"],
+                          [seed+"2147483648"], ["+other"], [seed+"1x"]):
+                events[2]["argv"] = [executable, *flags]
+                self.assertEqual(observe(managed, base, base)["status"], "custom-arguments")
+            events[2]["argv"] = [executable, seed+"42"]
+            self.assertEqual(observe(row, base, base)["status"], "custom-arguments")
+            with patch("velosim_reach.run", side_effect=simulate) as replay:
+                result = observe(managed, base, base / "t")
+                self.assertEqual(result["seed"], 42)
+                self.assertEqual(replay.call_args_list[1].args[0][-2:], ["./probe", seed+"42"])
+            events[1]["argv"].append("-fno-inline")
+            self.assertEqual(observe(managed, base, base)["status"], "split-classes")
+            events[0]["function_inlining"] = "disabled"
+            events[0]["argv"] = ["reader", "--no-inline"]
+            self.assertEqual(observe(managed, base, base)["status"], "split-classes")
+            events[0]["argv"] = ["reader"]
+            with patch("velosim_reach.run", side_effect=simulate) as replay:
+                result = observe(managed, base, build)
+                self.assertTrue(result["output_match"])
+                self.assertIn("-fno-inline", replay.call_args_list[0].args[0])
+            events[1]["argv"].pop()
+            with self.assertRaisesRegex(ValueError, "inlining flag"):
+                observe(managed, base, base)
+            managed["events"][0]["status"] = 1
+            with self.assertRaisesRegex(ValueError, "positive simulation"):
+                observe(managed, base, base)
+
+
+class DiagnosticTests(unittest.TestCase):
+    """Keep failing-stage evidence distinct even in multi-error logs."""
+
+    def test_messages(self):
+        from velosim_diagnostics import diagnostic
+        self.assertEqual(diagnostic(""), "empty log")
+        self.assertEqual(diagnostic("notice\nt/x.sv:3:2: error: expected 'x'"), "parser: expected")
+        self.assertEqual(diagnostic("codegen error: unresolved function call 'new'"),
+                         "codegen error: unresolved function call 'new'")
+        rng = random.Random(162)
+        for _ in range(100):
+            tag = f"t/v{rng.randrange(100)}.v:{rng.randrange(999)}:7"
+            self.assertEqual(diagnostic(f"codegen error: VSIM_UNSUPPORTED {tag} delay\nerror: later"),
+                             "unsupported: delay")
+
+    def test_managed_generation_banner(self):
+        from velosim_diagnostics import diagnostic
+        rng = random.Random(496001)
+        for _ in range(128):
+            count = rng.randrange(1000)
+            prefix = f"classes={count} calls={count+1} tasks={count+2}\r\n"
+            path = rf"C:\work space\hdl\unit{count}.sv:{count}:5"
+            msg = f"VSIM_UNSUPPORTED {path} FORK_FRAME: nested fork"
+            self.assertEqual(diagnostic(prefix + msg + "\nerror: secondary"), "FORK_FRAME: nested fork")
+            self.assertEqual(diagnostic(prefix + f"unsupported hierarchical reference 'u{count}' at line {count}"),
+                             "unsupported hierarchical reference <name>")
+        self.assertEqual(diagnostic(prefix), "missing generation diagnostic")
+        self.assertEqual(diagnostic(prefix + "unsupported operator (VpiOpType=58)"),
+                         "unsupported operator (VpiOpType=58)")
+        self.assertEqual(diagnostic("classes=x calls=0 tasks=0"), "classes=x calls=0 tasks=0")
+        self.assertEqual(diagnostic(prefix + "VSIM_UNSUPPORTED invalid location"),
+                         "VSIM_UNSUPPORTED invalid location")
+
+    def test_evidence(self):
+        from velosim_diagnostics import group
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = Path("obj_velosim/t_a/a.log")
+            (root / log.parent).mkdir(parents=True)
+            (root / log).write_text("error: primary")
+            event = dict(phase="generate", status=1, log=str(log))
+            rows = dict(t_a=dict(kind="generate-failure", events=[event]),
+                        t_b=dict(kind="simulate-failure"))
+            self.assertEqual(group(root, rows), [dict(message="error: primary", count=1, drivers=["t_a"])])
+            event["log"] = "obj_velosim/t_b/b.log"
+            with self.assertRaises(ValueError):
+                group(root, rows)
+            event["status"] = 0
+            with self.assertRaises(ValueError):
+                group(root, rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

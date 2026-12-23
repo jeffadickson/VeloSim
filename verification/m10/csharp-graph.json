@@ -1,0 +1,137 @@
+{
+  "requirement": "VSIM-M10-QUAL-170",
+  "frontendRequirement": "VFE-M10-INTERVAL-019",
+  "velosim": "aef5c674e2375f72293f3b78f3470c6dfe3d5b92",
+  "frontend": "55359785007600f24d728aeb2116f0fc3e9d9edc",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "readerSha256": "529ab71a90423d62ebc4a6a9bd2089834f42f9931d458b627007c20552eef787",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "focusedDrivers": [
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 5.14,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.402
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 4.696
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.008
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 5.565,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.382
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.136
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.008
+        }
+      ]
+    }
+  ],
+  "originalCohort": {
+    "ids": 18,
+    "elaborationRejected": 5,
+    "uniqueStandaloneCompleted": 11,
+    "priorComparisons": 9,
+    "lost": 0,
+    "sharedSourceContractsUnverified": 2
+  },
+  "checks": {
+    "frontend": "115/115",
+    "strictdoc": "both exports passed",
+    "ctest": "1/1 compiler_csharp_packed 24.95 s",
+    "graphOracle": {
+      "cases": 4096,
+      "feasible": 1193,
+      "infeasible": 2903,
+      "inputSeed": 271001,
+      "drawSeed": 271002,
+      "mutation": "strict edge validation reversed, detected at trial 21"
+    },
+    "stopGuardVisits": {
+      "t_constraint_global_nested_member": 1,
+      "t_constraint_global_random": 18,
+      "csharp_graph": 11
+    }
+  },
+  "coveragePercent": {
+    "Vfe": [
+      50.6,
+      34.15
+    ],
+    "ObjectGraphCs": [
+      92.1,
+      74.54
+    ],
+    "cppGraphRandom": [
+      97.2,
+      63.43
+    ],
+    "scope": "line, branch. Coverlet on Vfe.Tests, llvm-cov on instrumented generator during graph replay. CTest host and Python unmeasured."
+  },
+  "priorNativeBH": {
+    "idsAndHashesMatched": 2238,
+    "simulated": 1039,
+    "frameworkPassed": 1097,
+    "failed": 1140,
+    "skipped": 1,
+    "newSimulations": 3,
+    "lost": 0,
+    "qualified": 0,
+    "seconds": 3044
+  },
+  "next": "shift width and enum implication"
+}

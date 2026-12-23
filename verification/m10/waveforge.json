@@ -1,0 +1,150 @@
+{
+  "requirement": "VSIM-M10-QUAL-137",
+  "status": "focused verification, draft",
+  "date_utc": "2026-12-15",
+  "velosim_base": "0f214938970293ea82ef4ff1ce4dbef15820afe8",
+  "frontend": "2fcafb7d0af9dbf112d23256bffa07d00a1b680d",
+  "waveforge_source": "1fcf4e1c57cafd7afc12fce741ae4121cbe3f70a",
+  "source_sha256_lf": {
+    "native/compiler/cpp_codegen.cpp": "0370fc857e750dc2a0369ab1269fbbfaa74e9edc60077c4b036a34717b2063aa",
+    "native/compiler/cpp_codegen_4state.inc": "8b14355a5bba069b582fe723c861a9245fab93adc1cd5084baa9826574e12167",
+    "native/compiler/main.cpp": "b120bdf9d7268681768f0ba981a35083d0f5823dc6a9e1162b570a4a1c406eef",
+    "native/compiler/velosim_verilated.hpp": "af3290eb48a4562ab0276c6b2493d36ddf3f7d77468a1786dac106ef967b1db6",
+    "examples/velosim_waveforge.svh": "447b641eae287508abbd59fa6ecf0b8a1e2ed7100e11701ebeb174b0285ecbab",
+    "examples/waveforge.sv": "b82db0a0ec8dfaed7c487ecaebda257f694406a86867844cd52690106ea18433",
+    "tests/native/waveforge.cmake": "7cb458533d17b340242535e9d13227e81c46ca2da2ac720b307de3e235b0b9be"
+  },
+  "build": {
+    "platform": "WSL Ubuntu 24.04",
+    "cmake": "3.28.3",
+    "compiler": "clang++-19 19.1.1",
+    "compiler_flags": "Release -O3 -DNDEBUG -std=c++26 -march=native",
+    "velosim_cc_sha256": "0fea1a77e1c90ad698f52ea9ed74a76bb1bf0adee25821b86acf4466cd4d9a46",
+    "commands": [
+      "cmake -S . -B \"$BUILD\" -G Ninja -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_BUILD_TYPE=Release -DVELOSIM_BUILD_COMPILER=ON -DVELOSIM_BUILD_UHDM=OFF -DVELOSIM_VFE_CPP_DIR=\"$FRONTEND/cpp\"",
+      "cmake --build \"$BUILD\" -j3 --target velosim_cc velosim_compiler_tests velosim_four_state_tests",
+      "VELOSIM_CXX=clang++-19 ctest --test-dir \"$BUILD\" -j2 --output-on-failure -R '^compiler_(codegen|binary|context|oscillators|clock_calendar|timescale)$|^four_state$'",
+      "VELOSIM_CXX=clang++-19 ctest --test-dir \"$BUILD\" --output-on-failure -R '^(compiler_waveforge|four_state_truth_table)$'"
+    ]
+  },
+  "before": [
+    "two-state rejected timed startup with --trace",
+    "four-state rejected dump tasks, literal delays and isolated task calls"
+  ],
+  "ctest": {
+    "passed": 8,
+    "failed": 0,
+    "skipped": 0,
+    "compiler_waveforge_seconds": 32.85,
+    "compile_rejections": 7,
+    "clock_cover_ticks_10ps": [
+      100,
+      300,
+      500
+    ],
+    "trace_open_failure_exit": 1,
+    "dev_full_write_failure_exit": 1
+  },
+  "viewer": {
+    "platform": "Windows, existing WaveForge Release binaries, .NET 10.0.16",
+    "core_sha256": "6846899a78a9f1eb7b75fd37c606dc6ba7d93a7c5e4c1096b7dac1649c9e7af9",
+    "cli_sha256": "451d88c68c125efd5abf6d06dba6980044b94ce6b187c956dac71cf8274a3c0a",
+    "stock_test": "StructuredTagTests.PairByKeyBeforeFiltering",
+    "stock_modes_passed": [
+      "two",
+      "four"
+    ],
+    "stock_events_per_mode": 11,
+    "stock_fifo_ticks": [
+      10,
+      4
+    ],
+    "stock_two_vcd_sha256": "485fdc63298711afb20e328cbba0aa37e7c5047e60100ed43dc8185eec767515",
+    "stock_four_vcd_sha256": "cac80504abb9f2d892ea2b17882045ec3a79c8089452f65183f05ce50fc55d1e",
+    "example": "examples/waveforge.sv",
+    "example_two_vcd_sha256": "009ffca27a562b3b6173a8d0053a83e260a26e1c7cd488db5a90cef39bd75c5f",
+    "example_four_vcd_sha256": "ee7db75649162bda023292f22857c2bf2146981c0a60fb817d8efa53ce346dde",
+    "icarus": "12.0 stable -g2012",
+    "example_four_matching_icarus_events": 13,
+    "example_fifo_ticks": [
+      14,
+      15
+    ],
+    "example_bin4_hits": [
+      1,
+      2
+    ],
+    "example_state": [
+      32769,
+      3
+    ],
+    "example_checkpoint": 2147483649,
+    "example_two_assertions": [
+      "fail",
+      "fail",
+      "fail",
+      "pass"
+    ],
+    "example_four_assertions": [
+      "fail",
+      "unknown",
+      "unknown",
+      "pass"
+    ]
+  },
+  "randomized": {
+    "library": "CsCheck 5.0.1",
+    "seed": "5646121401100",
+    "replay": "Use verification/m10/waveforge-ids.txt with WaveForge.fsx. A separate process with the same seed diverged on draw 2.",
+    "checkpoints_matching": 128,
+    "source_id": 65535,
+    "crlf_batch_sv_sha256": "ab886dab54128920fb61b59c4b46fc2486417c56de7ff40ca27a1fae570245cb",
+    "batch_vcd_sha256": "e9fcb4946dbffa4cd3cfbbf54125e085f5726a864e8d07decc4fdc61a042b48c",
+    "damaged_captures_rejected": 32,
+    "damage": "WaveForge consumer probe flipped metadata bit 32+(index mod 24) on a CsCheck-selected checkpoint. This only checks the reader."
+  },
+  "mutation": {
+    "change": "SV default assertion data_word 2 to 1 in a disposable include",
+    "initial": "survived CMake EQUAL due to floating point comparison",
+    "final": "detected tick 11 after canonical integer STREQUAL. Expected 72057628397666306, got 72057628397666305",
+    "mode_swap": "WaveForge.fsx rejected the four-state file in place of two-state at index 7"
+  },
+  "coverage": {
+    "tool": "LLVM 19 clang++-19 -O0 -fprofile-instr-generate -fcoverage-mapping",
+    "scope": "Compile probes on example, disabled, clock, rejects and batch. Separate generated-model run on four-state example. Whole-file percentages.",
+    "line_branch_percent": {
+      "cpp_codegen.cpp": [
+        28.07,
+        16.61
+      ],
+      "cpp_codegen_4state.inc": [
+        58.46,
+        49.64
+      ],
+      "main.cpp": [
+        48.68,
+        34.44
+      ],
+      "Vtransfer.h": [
+        92.56,
+        77.91
+      ],
+      "Vtransfer__main.cpp": [
+        100,
+        60
+      ],
+      "velosim_verilated.hpp": [
+        9.18,
+        5.66
+      ]
+    },
+    "unmeasured": [
+      "F# script",
+      "CMake",
+      "SV source coverage",
+      "WaveForge internals",
+      "native Windows VeloSim build"
+    ]
+  },
+  "scope": "No full 2238-driver run on these changes. No change to eligibility or qualification credit. See docs/waveforge.md."
+}

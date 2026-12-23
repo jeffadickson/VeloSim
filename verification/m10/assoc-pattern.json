@@ -1,0 +1,52 @@
+{
+  "requirement": "VSIM-M10-QUAL-027",
+  "compiler": "66fe426b98d0404696f2b779091a65e5c04b1ad8",
+  "frontend": "e0d03160c1c8a96d0c8ea66078cc22c39bbd3bee",
+  "compilerBinarySha256": "d8e6580be8a244e63b5709ed5146ce6f129df75aed2dfaabe89950cf75a295bb",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "change": "Render actual map entries for all four combinations of string and nonnegative integral keys and string or packed values. Distinguish typed string from rendered pattern.",
+  "native": {
+    "frontendCpp": 95,
+    "ctestPassed": 16,
+    "total": 17,
+    "timeout": "compiler_binary",
+    "seconds": 240.04,
+    "compiler_patterns": "passed 31.87 s",
+    "compiler_context": "passed 100.69 s",
+    "strictdocExport": true
+  },
+  "before": "c1a813d emitted scalar 0 for a string-keyed integer map. Decimal integer keys and unquoted strings in %p.",
+  "after": "Eight exact lines plus a class handle negative diagnostic at line 4.",
+  "upstream": {
+    "id": "t_assoc",
+    "before": "exit 1 line 65 incorrect key format",
+    "after": "exit 1 line 145 default discarded. Instrumented generator and manually paired new runtime, Clang 19 -O0.",
+    "credit": 0
+  },
+  "mutation": "Removing typed string quoting changed rows 6 and 8. ASan and UBSan checked the unmodified probe.",
+  "coverage": {
+    "scope": "Clang 19 -O0 instrumented generation of map and t_assoc and separate generated map executable. No random campaign.",
+    "cpp_codegen": {
+      "linePct": 31.75,
+      "branchPct": 20.38
+    },
+    "velosim_verilated": {
+      "linePct": 7.61,
+      "branchPct": 23.25
+    }
+  },
+  "limitations": "Negative integral keys lack declared width metadata. Quote escaping and %p on classes not qualified.",
+  "next": "Retain default expressions from the C++ frontend."
+}

@@ -1,0 +1,62 @@
+{
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb",
+  "driver_exit": 10,
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "gained_raw": [
+    "t_class_extends_param",
+    "t_class_extern2",
+    "t_class_type_param_upcast",
+    "t_class_type_param_upcast_all",
+    "t_display_class",
+    "t_typedef_fwd_class",
+    "t_uvm_return_type",
+    "t_uvm_return_type2",
+    "t_uvm_return_type3"
+  ],
+  "driver_ok": 878,
+  "compiler": "7df03025aa5706bb4b824339e495b3230e5ccac3",
+  "frontend": "a8db6beed7ef3924163da9982ea39fd9abfc4961",
+  "failed": 1359,
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "899d55725dbf4dda55ecdedebb069a627f06629e5b4dad90ba98da19be3f7192",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "3afeb8adf78602f541e0e5eba1813f7bd0f991d4b3d355149cd16b324c052997",
+    "velosim_driver.py": "ccce530f67d533d2434a981b016648a4f2775e77f313cfc0ced7982252ab84c4",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "lost_raw": [
+    "t_class_new_noparen",
+    "t_class_param_typedef_extends",
+    "t_interface_virtual_nocell",
+    "t_recursive_definition"
+  ],
+  "next": "Resolve dependent type defaults and package extern methods",
+  "baseline": "python2238t",
+  "counts": {
+    "driver-failure": 80,
+    "driver-ok-golden": 21,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 794,
+    "expectation-or-driver-failure": 44,
+    "generate-failure": 742,
+    "native-failure": 10,
+    "no-simulation": 60,
+    "simulate-failure": 243,
+    "skip": 1,
+    "timeout-or-kill": 3,
+    "unsupported-failure": 237
+  },
+  "first_run": true,
+  "missing": 0,
+  "skipped": 1,
+  "adapter": "3bc264daff12309207e142b3e6942cf7bed06c70",
+  "simulated_driver_ok": 818,
+  "qualified": 0,
+  "remaining_simulated_successes_unverified": 818,
+  "simulated": 1170,
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "selected": 2238,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "wall_seconds": 1578
+}

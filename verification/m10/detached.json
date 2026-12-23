@@ -1,0 +1,48 @@
+{
+  "requirement": "VSIM-M10-QUAL-062",
+  "parent": "30312ae00eaea0669cfba7743359ba0f398a709e",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "54bbd3e6ad141879557cbe9c75044397b178b7ac",
+  "source_sha256": "2a33e0c06bbc785d1bb53c85a7ea418b0638e211c0c39f93bd78f78342758220",
+  "mode": "WSL Ubuntu-24.04 clang++-19 Release two-state single thread",
+  "build": "cmake --build build -j 4 --target velosim_compiler_tests velosim_cc",
+  "ctest": "ctest --test-dir build -j 3 -R '^compiler_(fork_join|monitor|codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 300 --output-on-failure",
+  "before": "30312ae rejected detach.sv at lines 4 and 10",
+  "reference": "Icarus 12.0 iverilog -g2012 -o ref detach.sv && vvp ref matched 0 1 / 1 2 / 4 9 7. Same command on barriers.sv matched all 32 lines from seeded schedule 2238 and independent arithmetic oracle, last barrier at 298.",
+  "negative": [
+    "join_any",
+    "join_none disable fork",
+    "event control",
+    "variable delay"
+  ],
+  "mutation": [
+    "scratch child and parent values changed to 8 and 2 produced wrong trace despite exit 0",
+    "t_fork_delay injected early child write stopped line 13 exit 1",
+    "t_fork_delay_finish removed parent finish stopped line 12 exit 1"
+  ],
+  "coverage": {
+    "scope": "LLVM 19 cpp_codegen.cpp compiler_fork_join only, -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_FORK_CONTROLS=1 -O0 -fprofile-instr-generate -fcoverage-mapping",
+    "lines": 19.14,
+    "branches": 11.98,
+    "frontend": "M10-qualification.md VFE-M10-FORK-021"
+  },
+  "baseline": "python2238m",
+  "selection": "{ grep -l '^codegen error: unsupported statement fork_stmt' ../../python2238m/test_regress/obj_velosim/*/vlt_compile.log|cut -d/ -f6;printf \"%s\\n\" t_assert_preponed_nba t_sys_monitor_changes t_sys_monitor t_sys_fmonitor t_sys_strobe; }|sort -u >../ids",
+  "command": "python3 -u velosim_driver.py --velosim -j 4 <sorted unique t/ID.py paths>",
+  "qualified": 0,
+  "limitations": "No general cancellation, join_any, task lifetime or event-suspended fork support. Marker and compile-only cases unqualified. No separate fuzz campaign.",
+  "compiler_sha256": "b28a3ef31eeda8a43bb7053e197e6d7e7d657a79d0a6e5a1ffb506b3982a72a8",
+  "ctest_passed": 10,
+  "ctest_failed": 0,
+  "selected": 90,
+  "driver_ok_before": 5,
+  "driver_ok": 9,
+  "simulated_gains": [
+    "t_fork_delay",
+    "t_fork_delay_finish",
+    "t_timing_fork_no_timing_ctrl"
+  ],
+  "compile_only_gain": "t_timing_func_fork",
+  "lost": [],
+  "generate_failure": 81
+}

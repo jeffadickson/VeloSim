@@ -34,10 +34,19 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 option(VELOSIM_BUILD_UHDM "Build tools against an installed matching UHDM" OFF)
 option(VELOSIM_SLANG_FRONTEND "Build in-process MikePopoloski/slang C++26 RTL lowerer" OFF)
+option(VELOSIM_BUILD_COMPILER "Build velosim_cc direct C++26 RTL compiler (requires vfe_cpp)" OFF)
+set(VELOSIM_VFE_CPP_DIR "" CACHE PATH "Path to velosim-frontend/cpp (defaults to ../veloformal/velosim-frontend/cpp)")
 option(VELOSIM_COVERAGE "Instrument VeloSim C++ with LLVM source coverage" OFF)
 option(VELOSIM_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
 find_package(Threads REQUIRED)
 add_library(velosim_options INTERFACE)
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --print-resource-dir OUTPUT_VARIABLE _clang_res OUTPUT_STRIP_TRAILING_WHITESPACE)
+  find_library(_clang_builtins NAMES clang_rt.builtins-x86_64 PATHS "${_clang_res}/lib/windows" NO_DEFAULT_PATH)
+  if(_clang_builtins)
+    target_link_libraries(velosim_options INTERFACE "${_clang_builtins}")
+  endif()
+endif()
 if(VELOSIM_COVERAGE)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "LLVM coverage requires Clang")
@@ -151,7 +160,254 @@ endif()
 if(VELOSIM_SLANG_FRONTEND)
   add_subdirectory(native/slang)
 endif()
-install(TARGETS velosim_ir velosim_scheduler velosim_vpi velosim_dram velosim_uart velosim_spi_flash velosim_axi4lite velosim_cosim_isolated velosim_cosim_worker LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+if(VELOSIM_BUILD_COMPILER)
+  if(NOT VELOSIM_VFE_CPP_DIR)
+    set(VELOSIM_VFE_CPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../veloformal/velosim-frontend/cpp")
+  endif()
+  if(NOT EXISTS "${VELOSIM_VFE_CPP_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "VELOSIM_BUILD_COMPILER=ON requires VELOSIM_VFE_CPP_DIR pointing at velosim-frontend/cpp (not found: ${VELOSIM_VFE_CPP_DIR})")
+  endif()
+  add_subdirectory("${VELOSIM_VFE_CPP_DIR}" "${CMAKE_BINARY_DIR}/vfe_cpp_build" EXCLUDE_FROM_ALL)
+  add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp)
+  target_include_directories(velosim_compiler PUBLIC native/compiler)
+  target_link_libraries(velosim_compiler PUBLIC vfe_cpp)
+  # Embed the Verilator-compatible runtime header into velosim_cc (regenerated when the header changes).
+  set(VELOSIM_RUNTIME_HPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_verilated.hpp")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_RUNTIME_HPP}")
+  file(READ "${VELOSIM_RUNTIME_HPP}" _vs_rt_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_rt_arr "${_vs_rt_hex}")
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_verilated_data.inc.tmp" "${_vs_rt_arr}\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_BINARY_DIR}/generated/velosim_verilated_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_verilated_data.inc")
+  set(VELOSIM_LV_HPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_lv.hpp")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_LV_HPP}")
+  file(READ "${VELOSIM_LV_HPP}" _vs_lv_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_lv_arr "${_vs_lv_hex}")
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_lv_data.inc.tmp" "${_vs_lv_arr}\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_BINARY_DIR}/generated/velosim_lv_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_lv_data.inc")
+  set(VELOSIM_DECLS_H "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_vpi_decls.h")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_DECLS_H}")
+  file(READ "${VELOSIM_DECLS_H}" _vs_decl_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_decl_arr "${_vs_decl_hex}")
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_vpi_decls_data.inc.tmp" "${_vs_decl_arr}\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_BINARY_DIR}/generated/velosim_vpi_decls_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_vpi_decls_data.inc")
+  set(VELOSIM_SVDPI_H "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/svdpi.h")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_SVDPI_H}")
+  file(READ "${VELOSIM_SVDPI_H}" _vs_svdpi_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_svdpi_arr "${_vs_svdpi_hex}")
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/svdpi_data.inc.tmp" "${_vs_svdpi_arr}\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_BINARY_DIR}/generated/svdpi_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/svdpi_data.inc")
+  set(VELOSIM_STB_CPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_stb_main.cpp")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_STB_CPP}")
+  file(READ "${VELOSIM_STB_CPP}" _vs_stb_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_stb_arr "${_vs_stb_hex}")
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc.tmp" "${_vs_stb_arr}\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc")
+  set_property(SOURCE native/compiler/cpp_codegen.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_4state.inc")
+  add_executable(velosim_cc native/compiler/main.cpp)
+  target_include_directories(velosim_cc PRIVATE "${CMAKE_BINARY_DIR}/generated")
+  target_link_libraries(velosim_cc PRIVATE velosim_compiler)
+  if(MSVC)
+    target_compile_options(velosim_compiler PRIVATE /W4)
+    target_compile_options(velosim_cc PRIVATE /W4)
+  else()
+    target_compile_options(velosim_compiler PRIVATE -Wall -Wextra)
+    target_compile_options(velosim_cc PRIVATE -Wall -Wextra)
+  endif()
+  if(WIN32)
+    target_link_options(velosim_cc PRIVATE "LINKER:/STACK:16777216")
+  endif()
+  install(TARGETS velosim_cc RUNTIME DESTINATION bin)
+  if(BUILD_TESTING)
+    # The frontend subdirectory excludes its CLI and tools from the
+    # default graph, but still registers this executable with CTest.
+    if(TARGET vfe_cpp_tests)
+      add_custom_target(velosim_frontend_checks ALL DEPENDS vfe_cpp_tests)
+    endif()
+    # Consume a packed C# graph directly without parsing the source again.
+    add_executable(velosim_csharp_uhdm tests/native/csharp_uhdm.cpp)
+    target_link_libraries(velosim_csharp_uhdm PRIVATE velosim_compiler)
+    set(VELOSIM_CSHARP_CLI "" CACHE FILEPATH "Optional C# vfe-cs.dll for packed graph qualification")
+    set(VELOSIM_CSHARP_DOTNET "dotnet" CACHE STRING "Host for vfe-cs.dll")
+    if(VELOSIM_CSHARP_CLI AND UNIX)
+      add_test(NAME compiler_csharp_packed COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"
+        "-DREADER=$<TARGET_FILE:velosim_csharp_uhdm>" "-DCXX=${CMAKE_CXX_COMPILER}"
+        "-DHOST=${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_host.cpp"
+        "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler" "-DOUTPUT=${CMAKE_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_packed.cmake")
+      set_tests_properties(compiler_csharp_packed PROPERTIES TIMEOUT 3200)
+      # Check the packed-string conversion used by C# graph consumers
+      # against a bit-at-a-time oracle, including partial high bytes.
+      add_executable(velosim_csharp_string_words tests/native/csharp_string_words.cpp)
+      target_include_directories(velosim_csharp_string_words PRIVATE native/compiler)
+      target_compile_features(velosim_csharp_string_words PRIVATE cxx_std_20)
+      add_test(NAME compiler_csharp_string_words COMMAND velosim_csharp_string_words)
+    endif()
+    if(WIN32)
+      target_link_options(velosim_csharp_uhdm PRIVATE "LINKER:/STACK:16777216")
+    endif()
+    add_executable(velosim_compiler_tests tests/native/compiler_tests.cpp)
+    target_link_libraries(velosim_compiler_tests PRIVATE velosim_compiler)
+    if(WIN32)
+      target_link_options(velosim_compiler_tests PRIVATE "LINKER:/STACK:16777216")
+    endif()
+    add_test(NAME compiler_codegen COMMAND velosim_compiler_tests)
+    add_executable(velosim_readmem_tests tests/native/readmem_tests.cpp)
+    target_include_directories(velosim_readmem_tests PRIVATE native/compiler)
+    target_compile_features(velosim_readmem_tests PRIVATE cxx_std_20)
+    add_test(NAME compiler_readmem COMMAND velosim_readmem_tests)
+    add_executable(velosim_dist_tests tests/native/dist_tests.cpp)
+    target_include_directories(velosim_dist_tests PRIVATE native/compiler)
+    target_compile_features(velosim_dist_tests PRIVATE cxx_std_20)
+    add_test(NAME compiler_dist COMMAND velosim_dist_tests)
+    add_test(NAME compiler_display_patterns COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/display-patterns"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/display_patterns.cmake")
+    add_test(NAME compiler_sequence_paths COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/sequence-paths"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/sequence_paths.cmake")
+    foreach(contract signed_div live_input countbits countbits_four integral_power)
+      add_test(NAME compiler_${contract} COMMAND ${CMAKE_COMMAND}
+        "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/${contract}-test"
+        "-DMODE_FLAGS=$<$<STREQUAL:${contract},countbits_four>:--4state>"
+        "-DCASE=${contract}" "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/model_contract.cmake")
+    endforeach()
+    add_test(NAME compiler_dependent_types COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/dependent-types-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/dependent_types.cmake")
+    add_test(NAME compiler_task_copyback COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/task-copyback-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/task_copyback.cmake")
+    add_test(NAME compiler_extern_specialization COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/extern-specialization-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/extern_specialization.cmake")
+    add_test(NAME compiler_static_identity COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/static-identity-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/static_identity.cmake")
+    add_test(NAME compiler_package_self_type COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/package-self-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/package_self_type.cmake")
+    add_test(NAME compiler_scoped_handle COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/scoped-handle-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/scoped_handle.cmake")
+    add_test(NAME compiler_partial_stream COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/stream-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/partial_stream.cmake")
+    add_test(NAME compiler_comb_chunks COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/comb-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/comb_chunks.cmake")
+    add_test(NAME compiler_relative_wait COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/relative-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/relative_wait.cmake")
+    add_test(NAME compiler_conditional_wait COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/condition-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/conditional_wait.cmake")
+    add_test(NAME compiler_fork_join COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/fork-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/fork_join.cmake")
+    add_test(NAME compiler_monitor COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/monitor-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/monitor.cmake")
+    add_test(NAME compiler_clock_calendar COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/calendar-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/clock_calendar.cmake")
+    add_test(NAME compiler_modport_alias COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/modport-alias-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/modport_alias.cmake")
+    add_test(NAME compiler_library_deck COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/library-deck-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/library_deck.cmake")
+    add_test(NAME compiler_initial_edges COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/initial-edges-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/initial_edges.cmake")
+    add_test(NAME compiler_sva_actions COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/sva-actions-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/sva_actions.cmake")
+    add_test(NAME compiler_indexed_updates COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/indexed-updates-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/indexed_updates.cmake")
+    add_test(NAME compiler_scope_constraints COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/scope-constraints-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/scope_constraints.cmake")
+    add_test(NAME compiler_handle_constraints COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/handle-constraints-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/handle_constraints.cmake")
+    add_test(NAME compiler_caller_constraints COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/caller-constraints-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/caller_constraints.cmake")
+    add_test(NAME compiler_enum_constraints COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/enum-constraints-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/enum_constraints.cmake")
+    add_test(NAME compiler_sized_constraints COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/sized-constraints-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/sized_constraints.cmake")
+    add_test(NAME compiler_object_random COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/object-random-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/object_random.cmake")
+    add_test(NAME compiler_inertial COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/inertial-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/inertial.cmake")
+    add_test(NAME compiler_class_output COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/class-output-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/class_output.cmake")
+    add_test(NAME compiler_strong_eventually COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/strong-eventually-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/strong_eventually.cmake")
+    add_test(NAME compiler_delayed_edges COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/delayed-edges-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/delayed_edges.cmake")
+    add_test(NAME compiler_oscillators COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/oscillators-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/oscillators.cmake")
+    add_test(NAME compiler_child_delays COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/child-delays-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/child_delays.cmake")
+    add_test(NAME compiler_nested_sequences COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/nested-sequences-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/nested_sequences.cmake")
+    add_test(NAME compiler_display_scope COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/display-scope-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/display_scope.cmake")
+    add_test(NAME compiler_class_handle COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/class-handle-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/class_handle.cmake")
+    add_test(NAME compiler_root_selection COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/root-test"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/root_selection.cmake")
+    add_test(NAME compiler_waveforge COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/waveforge-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/waveforge.cmake")
+    set_tests_properties(compiler_waveforge PROPERTIES TIMEOUT 4200)
+    add_test(NAME compiler_binary COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/binary-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/binary.cmake")
+    set_tests_properties(compiler_binary PROPERTIES TIMEOUT 7200)
+    add_test(NAME compiler_patterns COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/patterns-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/patterns.cmake")
+    add_test(NAME compiler_context COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/context-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/context.cmake")
+    add_test(NAME compiler_timescale COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/timescale-test"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/timescale.cmake")
+    add_executable(velosim_four_state_tests tests/native/four_state_tests.cpp)
+    target_include_directories(velosim_four_state_tests PRIVATE native/compiler)
+    target_compile_features(velosim_four_state_tests PRIVATE cxx_std_20)
+    add_test(NAME four_state_truth_table COMMAND velosim_four_state_tests)
+    add_executable(velosim_coro_runtime_tests tests/native/coro_runtime_tests.cpp)
+    target_include_directories(velosim_coro_runtime_tests PRIVATE native/compiler)
+    target_compile_features(velosim_coro_runtime_tests PRIVATE cxx_std_20)
+    add_test(NAME coro_runtime_tests COMMAND velosim_coro_runtime_tests)
+  endif()
+endif()
+install(TARGETS velosim_ir velosim_scheduler velosim_vpi velosim_dram velosim_uart velosim_spi_flash velosim_axi4lite velosim_cosim_isolated velosim_cosim_worker LIBRARY DESTINATION lib ARCHIVE DESTINATION lib RUNTIME DESTINATION bin)
 install(FILES native/include/velosim.h DESTINATION include)
 install(FILES native/rtl/runtime.h native/rtl/external_model.h native/rtl/vpi_user.h native/cosim/velosim_cosim.h native/cosim/velosim_cosim_host.hpp native/cosim/velosim_cosim_shm.h native/cosim/velosim_cosim_isolated.hpp DESTINATION include/velosim)
 install(FILES native/cosim/models/static_dram.hpp native/cosim/models/static_uart.hpp native/cosim/models/static_spi_flash.hpp native/cosim/models/static_axi4lite_slave.hpp DESTINATION include/velosim/models)

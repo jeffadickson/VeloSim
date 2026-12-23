@@ -1,0 +1,119 @@
+{
+  "requirement": "VSIM-M10-QUAL-077",
+  "parent": "fe9b9685507b8ffe78c95e61b363c941b0d8392c",
+  "frontend": "2fbbdd609478e235488a946820a59835b83771ec",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "sha256": {
+    "cpp_codegen": "acd40e518339b30470359750132e8e8aad466e874e927e6dca38b1f631c29707",
+    "focusedCompiler": "1873602e517f20b6bf93755649de25bcb16edb4fd845bcd9e87bdef29dcd6d3b",
+    "test": "53ce33b63ef59dea74e400cce274a65a1044e15b53dbb4df0923362e8315354c",
+    "reference": "8ca12f6460f0c39ba777a1dd7380c0aa79e1520604e531f7d3fc1e37fcca4b54"
+  },
+  "before": "t_multidriven_class.v:104 null dereference. Explicit output reduced case also dereferenced null.",
+  "after": "Inherited and explicit output print 1,0,9 as does the pinned 5.050 binary. Direct replacement from parent and child observed.",
+  "coverage": {
+    "scope": "LLVM 19, cpp_codegen.cpp lines 1330-1347, class_output.cmake, covered/total",
+    "lines": [
+      18,
+      18
+    ],
+    "branches": [
+      18,
+      30
+    ]
+  },
+  "mutations": [
+    "Removing the child write yielded 1,0,7 instead of 1,0,9.",
+    "Dropping just the class2 method call in a generated scratch copy triggered $stop at line 285, val2=0 instead of 1. An earlier whole-line deletion was invalid C++ and excluded."
+  ],
+  "drivers": {
+    "baseline": "V",
+    "count": 90,
+    "rawBefore": 29,
+    "rawAfter": 35,
+    "losses": 0,
+    "failed": 53,
+    "noSimulation": 2,
+    "qualified": 0,
+    "gains": [
+      "t_timing_clkgen3",
+      "t_property_s_eventually",
+      "t_property_s_eventually2",
+      "t_property_s_eventually_iface",
+      "t_property_s_eventually_iface_param",
+      "t_multidriven_class"
+    ]
+  },
+  "limitations": [
+    "Two-state compatibility only",
+    "No class port fuzzing or random coverage",
+    "No four-state, conversion or expression connections verified",
+    "Generated code and frontend coverage unmeasured"
+  ],
+  "commands": {
+    "q77": [
+      "test -d \"$r/count01/defs72\";test -d \"$r/count01/port77\";cp \"$r/count01/defs72\"/{fe.o,elaborator.cpp} \"$r/count01/port77/\"",
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/port77\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/port77/\";cd \"$r/count01/port77\"",
+      "flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "timeout 90 ./cc --binary --timing --top t --Mdir after --verilator-compat both.sv && timeout 5 after/Vt"
+    ],
+    "check77": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/port77\";cp VeloSim-Development/tests/native/class_output.cmake \"$r/count01/port77/\";cd \"$r/count01/port77\";export LLVM_PROFILE_FILE=live-%p.profraw;cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P class_output.cmake;llvm-profdata-19 merge -sparse live-*.profraw -o live.profdata;llvm-cov-19 export ./cc -instr-profile=live.profdata \"$PWD/cpp_codegen.cpp\" -format=lcov >cg.info;awk -F'[:,]' '$2>=1327&&$2<1348{if($1==\"DA\"){l++;h+=($3>0)}if($1==\"BRDA\"){b++;k+=($5>0)}} END{print h,l,k,b}' cg.info;sha256sum cpp_codegen.cpp class_output.cmake"
+    ],
+    "rel77": [
+      "cd \"$r/count01/port77\";test -f ../build/libvelosim_compiler.a;flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O3 -march=native -fvectorize -fslp-vectorize -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -Wall -Wextra -c cpp_codegen.cpp -o release.o >release.log 2>&1 || { head -10 release.log;exit 1; }",
+      "clang++-19 -O3 -DNDEBUG ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o release.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o velosim_cc",
+      "sha256sum velosim_cc;tail -3 release.log"
+    ],
+    "diff77": [
+      "cd \"$r/count01/port77\";test -d cv8yZ94IhRQP;cd cv8yZ94IhRQP;export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;v=\"$VERILATOR_ROOT/bin/verilator\"",
+      "for i in inherited explicit;do",
+      "timeout 120 \"$v\" --binary --timing --top-module t --Mdir \"pin$i\" --build-jobs 2 \"$i.sv\" >\"pin$i.log\" 2>&1 || { head -5 \"pin$i.log\";exit 1; }",
+      "timeout 5 \"pin$i/Vt\" >\"pin$i.out\";timeout 5 \"$i/Vt\" >\"$i.out\";head -3 \"pin$i.out\"|cmp - \"$i.out\";echo \"$i matched\"",
+      "done",
+      "test -d explicit;cp -r explicit mutant;grep -n '__sv_new(0x9' mutant/Vt.h;sed -i '/__sv_new(0x9ULL)/d' mutant/Vt.h;clang++-19 -std=c++20 -pthread -O0 -Imutant mutant/Vt__main.cpp -o mutant/changed;timeout 5 mutant/changed >mutation.out;cat mutation.out;! cmp mutation.out explicit.out"
+    ],
+    "build77": [
+      "test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cmp \"$r/eventual76replay/test_regress/velosim_cc\" \"$r/count01/build/bin/velosim_cc\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/\";cp VeloSim-Development/tests/native/class_output.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmp src/native/compiler/cpp_codegen.cpp port77/cpp_codegen.cpp;cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >port77-build.log 2>&1 || { tail -12 port77-build.log;exit 1; };sha256sum build/bin/velosim_cc;ctest --test-dir build -j 3 -R '^compiler_(class|codegen|scoped|static|extern|strong)' --timeout 300 --output-on-failure >port77-test.log 2>&1 || { tail -12 port77-test.log;exit 1; };tail -8 port77-test.log"
+    ],
+    "replay77": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/port77replay\";cp -a \"$r/v5.050\" \"$r/port77replay\"",
+      "cd \"$r/port77replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/port77/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238v/drivers.csv|grep -E '^t_(property|assert_property|sva|timing_wait[12]$|timing_clkgen|multidriven|class_(handle|ref|virtual|param|default|constructor|nested|extends|null|iface))'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238v/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "mut77": [
+      "cd \"$r/port77replay/test_regress\";d=obj_velosim/t_multidriven_class/build0;test -d \"$d\";m=\"$r/count01/port77/drop-call2\";test ! -e \"$m\";cp -r \"$d\" \"$m\";grep -c '_checked_instance(s19_c2,' \"$m/Vt.h\";sed -i 's/_checked_instance(s19_c2, .*->m_set1(_t9);//' \"$m/Vt.h\";clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$m\" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL upstream_host.cpp -o \"$m/changed\";rc=0;timeout 5 \"$m/changed\" >\"$m/out\" 2>&1 || rc=$?;head -5 \"$m/out\";echo status=\"$rc\";test \"$rc\" = 1"
+    ]
+  },
+  "note": "Use the randomized directory printed by check77 instead of cv8yZ94IhRQP. both.sv is the explicit output fixture in class_output.cmake.",
+  "ctest": {
+    "passed": 7,
+    "total": 7,
+    "seconds": 25.09,
+    "cmakeBinaryIdentical": true
+  }
+}

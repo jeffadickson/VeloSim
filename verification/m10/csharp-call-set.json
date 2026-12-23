@@ -1,0 +1,144 @@
+{
+  "frontend": "b1daf0e1f5af47748b0fe93da2f4b455b89fdffc",
+  "requirement": "VSIM-M10-QUAL-373",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux instrumented reader clang++-19 -O0 -march=native with Release reader support objects",
+  "readerSha256": "8a5822011e0ace29240d54ea7c16263e7706b78bea28a6a037a2de13144a5e49",
+  "eligible": 2238,
+  "run": "cs491pre",
+  "selected": 5,
+  "accepted": 5,
+  "failed": 0,
+  "acceptedSimulations": 5,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, PASSED: Passed 5  Failed 0  Time 0:26",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_inside3",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.716,
+      true
+    ],
+    [
+      "t_inside_impure_unsized",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.745,
+      true
+    ],
+    [
+      "t_inside_nonint",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.047,
+      true
+    ],
+    [
+      "t_inside_unpacked",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.963,
+      true
+    ],
+    [
+      "t_queue_class",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.797,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_inside3",
+      "observed",
+      true,
+      6,
+      0,
+      "30a8254a1ca9b31be9afffbdacf7d0bcfc6f9a8689f64e39d053c328443a290c"
+    ],
+    [
+      "t_queue_class",
+      "observed",
+      true,
+      4,
+      2,
+      "fd3e1006ae77f6ee1904c9ec1bf3015dcc3b4f7da9d3930a45cb9395437d44f7"
+    ],
+    [
+      "t_inside_unpacked",
+      "observed",
+      true,
+      4,
+      0,
+      "944c4d6a82a3a7dffd8e397a6fc9ab4ff307f1a861b3bf5ceefdb120db9871aa"
+    ],
+    [
+      "t_inside_impure_unsized",
+      "observed",
+      true,
+      6,
+      0,
+      "bb9e1af36df983fb8c45abe8f7331709c1a71fccb086d612ab8d873a64cb4f27"
+    ],
+    [
+      "t_inside_nonint",
+      "observed",
+      true,
+      6,
+      0,
+      "9558cb5dada836bc40c4c9554ac0f56c68e74b40bacee8086dc2bcea9c3bf95a"
+    ]
+  ],
+  "identified": 26,
+  "notObserved": 2,
+  "generatedCoveragePercent": {
+    "line": 44.53,
+    "branch": 30
+  },
+  "before": "924b2a2f42cca21895597e4777758816f3d46fa1",
+  "vfeDllSha256": "77501a31b85651d63b2325637f71929174ceaed5cb0a329c622c8f0a05437044"
+}

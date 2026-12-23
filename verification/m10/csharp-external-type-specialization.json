@@ -1,0 +1,361 @@
+{
+  "frontend": "fa2b65bae7297b4d9ffe83615fbd4edb94e4628c",
+  "requirement": "VSIM-M10-QUAL-340",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "e4a9cb3bba03096c9a177aecce43bc7802b2972e1288104fea77bb322b4a1d35",
+  "eligible": 2238,
+  "run": "cs458externtype",
+  "selected": 16,
+  "accepted": 15,
+  "failed": 1,
+  "acceptedSimulations": 15,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 15  Failed 1  Time 0:51",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_class2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.554,
+      true
+    ],
+    [
+      "t_class_class_extends",
+      "ccb7fd69301c9350fca75120946782ac612e01b6e8d6b6600f914459340cffa3",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.168,
+      true
+    ],
+    [
+      "t_class_compare",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.385,
+      true
+    ],
+    [
+      "t_class_extern",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.205,
+      true
+    ],
+    [
+      "t_class_extern2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      0.931,
+      false
+    ],
+    [
+      "t_class_extern_typeref",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      7.448,
+      true
+    ],
+    [
+      "t_class_forward",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.296,
+      true
+    ],
+    [
+      "t_class_local",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.488,
+      true
+    ],
+    [
+      "t_class_param_extends_static_func",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.368,
+      true
+    ],
+    [
+      "t_class_param_extends_static_member_function_access",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.415,
+      true
+    ],
+    [
+      "t_class_param_typedef8",
+      "214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.095,
+      true
+    ],
+    [
+      "t_class_static_member_pkg",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.58,
+      true
+    ],
+    [
+      "t_class_static_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.194,
+      true
+    ],
+    [
+      "t_class_static_order",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.44,
+      true
+    ],
+    [
+      "t_class_uses_this",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.617,
+      true
+    ],
+    [
+      "t_class_virtual",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.68,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_class_class_extends",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "d560724a8a60400addb43db5d7c51a53db275c9fe4e2b7e8e8b088acb024b356"
+    ],
+    [
+      "t_class2",
+      "observed",
+      true,
+      9,
+      0,
+      "21f6448f13c9365783102df62899dbbfe173dbca0e1a17f0fd4bb67151cfdecc"
+    ],
+    [
+      "t_class_compare",
+      "observed",
+      true,
+      24,
+      0,
+      "4f2e879dbe3d3e3d0c98a7c0593952c1bf0bd58c7517b515723ae4f642639f85"
+    ],
+    [
+      "t_class_extern_typeref",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "c59c9e79468fb4441828e7470193258d9fed90f8d0b23e6c905163577b7f91ba"
+    ],
+    [
+      "t_class_extern",
+      "observed",
+      true,
+      11,
+      0,
+      "512a97613e69d4744f36ad32a7999def53a3ef70f10b0dc78eb97c9428f376e2"
+    ],
+    [
+      "t_class_forward",
+      "observed",
+      true,
+      4,
+      0,
+      "05d18c40b86e92e96c4b4c7c333ec8944d383d7f079c298123261ca714ff74f1"
+    ],
+    [
+      "t_class_param_extends_static_func",
+      "observed",
+      true,
+      1,
+      0,
+      "0e1e7106f5f0c4830035fff66e293210c5d81ef1cbf3351c9f990aa6fb368846"
+    ],
+    [
+      "t_class_local",
+      "observed",
+      true,
+      16,
+      0,
+      "c136c0f188fb713c0f9b22a91a1ae13e32dd66d14e47d9bb65c132209c22b6e7"
+    ],
+    [
+      "t_class_param_extends_static_member_function_access",
+      "observed",
+      true,
+      1,
+      0,
+      "5485409bf0fd52e275a8cd1f5ce2c066e33798aa6d97b389a6e60042b7c86141"
+    ],
+    [
+      "t_class_param_typedef8",
+      "observed",
+      true,
+      1,
+      0,
+      "f79317fe9cfebd8539bc98fc3806d98b328767e3762a064d1300c6288cafc7ca"
+    ],
+    [
+      "t_class_static_member_pkg",
+      "observed",
+      true,
+      9,
+      0,
+      "37133a0671ff6cb08a510b2ba9822c14ced1262bdaf51f247b31739a4c9197dd"
+    ],
+    [
+      "t_class_static_method",
+      "observed",
+      true,
+      4,
+      0,
+      "583ba67d0b519b337a10310170406430343ef5f38a0e676bfbb7f37cc8f720f3"
+    ],
+    [
+      "t_class_static_order",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "b5ecb689bb60cf1f9d75aaeffe8259377f0d7e6d3e6a01fb0f8a5b380e9a8e1e"
+    ],
+    [
+      "t_class_uses_this",
+      "observed",
+      true,
+      5,
+      0,
+      "508d01173179dda591cb82cb4177e58b70704ccdaef81ce065a5d6dd4595ea18"
+    ],
+    [
+      "t_class_virtual",
+      "observed",
+      true,
+      10,
+      0,
+      "4be72f3deb3dec794a40cc9af5aeadb7587391ddff3b6dd4e5a8e64a55a307b7"
+    ]
+  ],
+  "identified": 95,
+  "notObserved": 0,
+  "dll": "c554582e52c50b04cc18953d349bc1935f3526071ac5178da8f2ab05ba80e96e",
+  "before": "0324c68081dad576d1737b5ac0c1e73e19c17273",
+  "readerCommit": "d5d617c394ff67e16fc563ac941e4a677958af4f",
+  "generatedCoveragePercent": {
+    "line": 61.49,
+    "branch": 32.5
+  },
+  "earlierCTest": {
+    "pin": 452,
+    "build": 423,
+    "exit": 0,
+    "seconds": 1406.56,
+    "log": "d6d97cd5cd828c876b45b1d8f5424cf653edd634796978a4f285c33433171754"
+  }
+}
