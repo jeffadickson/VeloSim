@@ -36,7 +36,7 @@ TOOL_FLAGS = frozenset((
     "--stats", "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
     "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
-    "-fno-const-bit-op-tree", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
+    "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
     "-fno-table",
 ))
