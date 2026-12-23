@@ -359,12 +359,17 @@ class Contracts(unittest.TestCase):
             self.assertIn("-DVS_SELF_DRIVEN=1", native["argv"])
             for event in (elab, gen, native):
                 self.assertNotIn("-Wno-ASCRANGE", event["argv"])
-            for bad in ("-Wno-ASCRANGEX", "-Wno-ASCRANGE --unknown",
-                        "-Wno-ASCRANGE -Wno-ASCRANGE", "-Wno-ASCRANGE --trace-fst"):
-                with self.assertRaises(RuntimeError):
-                    t.compile(verilator_flags2=["--binary", bad])
+            # Lint options are dropped since wave 268 and trace ones since PR 65. They
+            # never change simulation, so they must not reach any phase either.
+            for flags in (["--binary", "-Wno-ASCRANGE -Wno-ASCRANGE"], ["-Wno-ASCRANGE"],
+                          ["--binary", "-Wno-ASCRANGE --trace-fst"]):
+                t.compile(verilator_flags2=flags)
+                self.assertEqual([event["phase"] for event in t.events[-3:]],
+                                 ["elaborate", "generate", "native"])
+                for event in t.events[-3:]:
+                    self.assertFalse({"-Wno-ASCRANGE", "--trace-fst"} & set(event["argv"]))
             with self.assertRaises(RuntimeError):
-                t.compile(verilator_flags2=["-Wno-ASCRANGE"])
+                t.compile(verilator_flags2=["--binary", "-Wno-ASCRANGE --unknown"])
 
     def test_csharp_constraint_diagnostic_policy(self):
         """Upstream warning preferences must never disable semantic checks."""
@@ -377,9 +382,11 @@ class Contracts(unittest.TestCase):
             self.assertEqual(t.events[-3]["constraint_policy"], "reject-unsupported")
             for event in t.events[-3:]:
                 self.assertNotIn("-Wno-CONSTRAINTIGN", event["argv"])
-            for wrong in ("-Wno-CONSTRAINTIGNX", "-Wno-CONSTRAINTIGN --unknown"):
-                with self.assertRaises(RuntimeError):
-                    t.compile(verilator_flags2=[wrong])
+            # A flag that only starts like this one is ordinary lint, not the policy.
+            t.compile(verilator_flags2=["-Wno-CONSTRAINTIGNX"])
+            self.assertNotIn("constraint_policy", t.events[-3])
+            with self.assertRaises(RuntimeError):
+                t.compile(verilator_flags2=["-Wno-CONSTRAINTIGN --unknown"])
 
     def test_reduction_contract(self):
         """Only the upstream golden and the exact rejection together can pass."""

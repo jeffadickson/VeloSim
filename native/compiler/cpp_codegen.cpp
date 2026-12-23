@@ -18047,7 +18047,7 @@ protected:
                         o += I + "  ++" + owner + "_sva_fail_count;\n";
                         gen_stmt(es, o, in + 1, comb);
                     } else if (compat()) {
-                        o += sva_default_fail_code(s, s->object_type() == OT::ImmediateAssume ? 1 : 0, I + "  ", owner);
+                        o += sva_default_fail_code(s, s->object_type() == OT::ImmediateAssume ? 1 : 0, I + "  ", owner, true);
                     } else {
                         o += I + "  ++" + owner + "_sva_fail_count;\n";
                         o += I + "  " + owner + "_record_task(true, true);\n";
@@ -18849,7 +18849,8 @@ protected:
         return false;
     }
 
-    std::string sva_default_fail_code(Node* a, int kind, const std::string& ind, const std::string& owner = "") {
+    std::string sva_default_fail_code(Node* a, int kind, const std::string& ind, const std::string& owner = "",
+                                      bool unwind = false) {
         std::string ffull = a->file.empty() ? std::string("<unknown>") : a->file;
         for (char& ch : ffull) if (ch == '\\') ch = '/';
         const size_t slash = ffull.find_last_of('/');
@@ -18857,14 +18858,18 @@ protected:
         const char* akw = (kind == 1) ? "assume" : "assert";
         const std::string line = std::to_string(a->line_no);
         const std::string ctx = owner + "_ctx";
+        // The implied $stop also ends the process of an immediate assertion.
+        // A concurrent assertion has no process to unwind.
+        const std::string stop = !opts_.stop_fail ? "" : unwind ? ind + owner + "_record_task(true, true);\n" :
+            ind + owner + "_aborted = true; " + owner + "_finished = true; if (" + ctx + ") { " + ctx +
+            "->recordError(); " + ctx + "->gotFinish(true); }\n";
         return ind + "++" + owner + "_sva_fail_count;\n" +
                ind + "std::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
                      ": Assertion failed in " + cstr(format_scope()) + ": '" + akw +
                      "' failed.\\n\", static_cast<unsigned long long>(" + ctx + " ? " + ctx + "->time() : 0ULL));\n" +
-               ind + "std::printf(\"%%Error: " + cstr(ffull) + ":" + line +
-                     ": Verilog $stop\\nAborting...\\n\");\n" +
-               ind + "std::fflush(stdout);\n" +
-               ind + owner + "_aborted = true; " + owner + "_finished = true; if (" + ctx + ") { " + ctx + "->recordError(); " + ctx + "->gotFinish(true); }\n";
+               (opts_.stop_fail ? ind + "std::printf(\"%%Error: " + cstr(ffull) + ":" + line +
+                     ": Verilog $stop\\nAborting...\\n\");\n" : std::string()) +
+               ind + "std::fflush(stdout);\n" + stop;
     }
 
     // Action-only NBA targets must be known before partition storage is named.
@@ -20283,7 +20288,7 @@ protected:
                     value = id + ".value";
                     continue;
                 }
-            } else if (de) {
+            } else if (de && !literal_delay_overflows(control, de)) {
                 const std::string dt_expr = dyn_delay_expr_ticks(de, it.lscope);
                 if (!dt_expr.empty()) {
                     auto id = "_inertial" + std::to_string(inertial_.size());
@@ -21423,6 +21428,16 @@ protected:
             return true;
         }
         return false;
+    }
+
+    // A decimal literal beyond the tick range reaches the graph as a
+    // truncated constant. Only its source text shows that it was too large.
+    bool literal_delay_overflows(Node* control, Node* de) const {
+        if (de->object_type() != OT::Constant) return false;
+        const auto text = control->get_field_string("VpiDelay");
+        uint64_t ticks = 0;
+        return text.size() > 1 && text[0] == '#' &&
+               text.find_first_not_of("0123456789", 1) == std::string::npos && !literal_ticks(control, ticks);
     }
 
     std::string dyn_delay_expr_ticks(Node* de, Node* scope) {

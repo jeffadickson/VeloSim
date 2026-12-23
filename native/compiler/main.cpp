@@ -46,6 +46,9 @@ const unsigned char kLvHpp[] = {
 const unsigned char kVpiDeclsH[] = {
 #include "velosim_vpi_decls_data.inc"
     0x00};
+const unsigned char kSvdpiH[] = {
+#include "svdpi_data.inc"
+    0x00};
 const unsigned char kStbMainCpp[] = {
 #include "velosim_stb_main_data.inc"
     0x00};
@@ -684,6 +687,7 @@ int main(int argc, char** argv) {
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
             if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
             write_text(dir / "velosim_vpi_decls.h", std::string(reinterpret_cast<const char*>(kVpiDeclsH), sizeof(kVpiDeclsH) - 1));
+            write_text(dir / "svdpi.h", std::string(reinterpret_cast<const char*>(kSvdpiH), sizeof(kSvdpiH) - 1)); // Included by the runtime header.
             for (const char* shim : {"verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_fst_c.h", "verilated_threads.h"})
                 write_text(dir / shim, "#pragma once\n#include \"velosim_verilated.hpp\"\n");
             // vpi_user.h / sv_vpi_user.h are declaration-only, like a real simulator install, so a separate host library can include them.
