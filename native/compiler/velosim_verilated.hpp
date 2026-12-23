@@ -2902,6 +2902,29 @@ struct VCoroHandle {
     }
 };
 
+// Waiters killed by `disable` or `disable fork` stay in the list they wait on until it next
+// fires, which may be never. add() sweeps them out each time the list has doubled since the
+// last sweep, so a list holds at most about twice its live waiters at constant average cost.
+struct VWaitList {
+    std::vector<VCoroHandle> items;
+    size_t sweep_at = 64;
+
+    void add(VCoroHandle&& h) {
+        std::vector<VCoroHandle> dead;
+        if (items.size() >= sweep_at) {
+            auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                    [](const VCoroHandle& w) { return !w.dead(); });
+            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+            items.erase(first_dead, items.end());
+            sweep_at = std::max<size_t>(64, items.size() * 2);
+        }
+        items.push_back(std::move(h));
+        // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
+    }
+    bool empty() const noexcept { return items.empty(); }
+    std::vector<VCoroHandle> take() noexcept { return std::exchange(items, {}); }
+};
+
 struct VCoro {
     struct promise_type {
         std::coroutine_handle<> continuation{};
@@ -2977,6 +3000,7 @@ struct VCoro {
 
 struct VDelaySched {
     std::multimap<uint64_t, VCoroHandle> timed;
+    size_t timed_sweep_at = 64;
     std::multimap<uint64_t, std::function<void()>> timed_events;
     std::vector<VCoroHandle> deferred;
     std::vector<VCoroHandle> zero_delay;
@@ -3014,7 +3038,7 @@ struct VDelaySched {
                 return false;
             }
             if (is_zero) sched.zero_delay.emplace_back(h, std::move(proc));
-            else sched.timed.emplace(deadline, VCoroHandle{h, std::move(proc)});
+            else sched.add_timed(deadline, VCoroHandle{h, std::move(proc)});
             return true;
         }
         void await_resume() const noexcept {}
@@ -3042,6 +3066,21 @@ struct VDelaySched {
         VCoroHandle h;
         h.slot = std::make_shared<VCoroSlot>(c, std::move(p));
         deferred.emplace_back(std::move(h));
+    }
+
+    // A killed `#delay` would otherwise hold its process until the deadline passes, so a loop that
+    // disables a long timeout grows by one process per iteration. Same policy as VWaitList.
+    void add_timed(uint64_t deadline, VCoroHandle&& h) {
+        std::vector<VCoroHandle> dead;
+        if (timed.size() >= timed_sweep_at) {
+            for (auto it = timed.begin(); it != timed.end();) {
+                if (!it->second.dead()) { ++it; continue; }
+                dead.push_back(std::move(it->second));
+                it = timed.erase(it);
+            }
+            timed_sweep_at = std::max<size_t>(64, timed.size() * 2);
+        }
+        timed.emplace(deadline, std::move(h));
     }
 
     void prune_killed() {
@@ -3221,7 +3260,7 @@ struct VScalarRef {
 };
 
 struct VTriggerSched {
-    std::vector<VCoroHandle> waiting;
+    VWaitList waiting;
     std::vector<VCoroHandle> ready_q;
     uint64_t last_fire_time = ~uint64_t{0};
 
@@ -3233,7 +3272,7 @@ struct VTriggerSched {
             if (proc && proc->state == VProc::KILLED) {
                 return false;
             }
-            s.waiting.emplace_back(h, std::move(proc));
+            s.waiting.add(VCoroHandle{h, std::move(proc)});
             return true;
         }
         void await_resume() const noexcept {}
@@ -3246,8 +3285,7 @@ struct VTriggerSched {
     void fire(uint64_t now = ~uint64_t{0}) {
         if (now != ~uint64_t{0}) last_fire_time = now;
         if (waiting.empty()) return;
-        auto batch = std::move(waiting);
-        waiting.clear();
+        auto batch = waiting.take();
         for (auto& h : batch) {
             if (!h.dead()) ready_q.emplace_back(std::move(h));
         }
@@ -3265,7 +3303,7 @@ struct VTriggerSched {
     }
 
     void clear() {
-        auto w = std::move(waiting); waiting.clear();
+        auto w = waiting.take();
         auto r = std::move(ready_q); ready_q.clear();
     }
 };
@@ -3455,7 +3493,7 @@ struct VEventState {
     uint64_t gen = 0;
     uint64_t triggered_at = ~0ULL;
     bool has_triggered = false;
-    std::vector<VCoroHandle> waiters;
+    VWaitList waiters;
     std::vector<std::weak_ptr<VEventObserver>> observers;
 };
 
@@ -3480,8 +3518,7 @@ struct VEvent {
         ++st->gen;
         st->has_triggered = true;
         st->triggered_at = now;
-        auto ws = std::move(st->waiters);
-        st->waiters.clear();
+        auto ws = st->waiters.take();
         if (sched && !sched->clearing) {
             for (auto& h : ws) sched->defer_handle(std::move(h));
         }
@@ -3514,7 +3551,7 @@ struct VEvent {
                 if (sched) sched->dyn_trigs.push_back({[]() { return false; }, VCoroHandle{h, std::move(proc)}});
                 return sched != nullptr;
             }
-            st->waiters.emplace_back(h, std::move(proc));
+            st->waiters.add(VCoroHandle{h, std::move(proc)});
             return true;
         }
         void await_resume() const noexcept {}
