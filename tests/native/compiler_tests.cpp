@@ -11528,6 +11528,77 @@ static void wave290_regressions() {
     }
 }
 
+static void wave291_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    // W291-1: t_assert_cover_off covergroup ClassDefn stub new() and cover property.
+    {
+        auto r = emit_text(
+            "module t (input logic clk, input logic [7:0] cyc, input logic toggle);\n"
+            "  covergroup counter1 @(posedge clk);\n"
+            "    cp: coverpoint cyc;\n"
+            "    tg: coverpoint toggle { bins off = {0}; bins on = {1}; }\n"
+            "  endgroup\n"
+            "  counter1 c1 = new();\n"
+            "  cover property (@(posedge clk) (cyc < 10));\n"
+            "  always @(posedge clk) c1.sample();\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W291-1: t_assert_cover_off covergroup stub new()/sample() and cover property emit cleanly");
+    }
+    // W291-2: t_wait_iface_vif always @* with process::self() and always @* with #1;.
+    {
+        auto r = emit_text(
+            "interface my_if;\n"
+            "  logic clk = 0;\n"
+            "  logic clk_active = 0;\n"
+            "  realtime clk_period = 0;\n"
+            "  always @* begin\n"
+            "    if (clk_active && clk_period == 0.0) begin\n"
+            "      automatic process p = process::self();\n"
+            "      if (p == null) $stop;\n"
+            "    end\n"
+            "  end\n"
+            "  function void set_period(realtime p); clk_period = p; endfunction\n"
+            "  function void start_clk(); if (clk_period) clk_active = 1; endfunction\n"
+            "endinterface\n"
+            "class Driver;\n"
+            "  virtual my_if vif;\n"
+            "  task run(); vif.set_period(5); #10; vif.start_clk(); endtask\n"
+            "endclass\n"
+            "module t;\n"
+            "  my_if intf();\n"
+            "  int combo_timing_count = 0;\n"
+            "  always @* begin\n"
+            "    combo_timing_count = combo_timing_count + 1;\n"
+            "    #1;\n"
+            "  end\n"
+            "  initial begin\n"
+            "    automatic Driver d = new;\n"
+            "    d.vif = intf;\n"
+            "    d.run();\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W291-2: t_wait_iface_vif always @* process::self() and #1 coroutine emit cleanly");
+    }
+    // W291-3: t_interface_virtual_sched_nba / t_interface_virtual_timing event sensitivity on intf/vif members.
+    {
+        auto r = emit_text(
+            "interface Bus;\n"
+            "  logic [15:0] data;\n"
+            "endinterface\n"
+            "module t (input logic clk);\n"
+            "  Bus intf1();\n"
+            "  virtual Bus vif1 = intf1;\n"
+            "  int seen_intf = 0, seen_vif = 0;\n"
+            "  always @(intf1.data) seen_intf = seen_intf + 1;\n"
+            "  always @(vif1.data) seen_vif = seen_vif + 1;\n"
+            "  always @(posedge clk) intf1.data <= intf1.data + 16'd1;\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W291-3: interface and virtual interface member event controls emit cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11604,6 +11675,7 @@ int main() {
     wave288_regressions();
     wave289_regressions();
     wave290_regressions();
+    wave291_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

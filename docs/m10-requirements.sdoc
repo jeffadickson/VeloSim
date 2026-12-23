@@ -4528,3 +4528,11 @@ TITLE: Wave 290 $inferred_disable, per-scope genblk numbering, gate instance arr
 STATEMENT: >>>
 Pair C# frontend ``81ea135df7b8d34b6b9ae7f99cc1392886cb9b79`` (``VFE-M10-INTERVAL-285``, locking ``$inferred_disable``, per-scope ``parent.GenBlockCounter`` superseding X514's global counter, and ``LowerPrimTermBit`` comma-separated gate arrays) with ``VeloSim`` Wave 290 regressions in ``tests/native/compiler_tests.cpp`` (``wave290_regressions()``, ``W290-1..4`` covering ``t_assert_disable_count``, ``t_gen_genblk``, ``t_gate_array``, and ``t_math_signed5`` ``bug768``/``773``/``774``/``776``/``828``). **Honest 2-state vs 4-state divergence**: on ``t_math_signed5.v:150-152`` (``ifndef VERILATOR``: ``0 / 0`` expects ``4'bxxxx``), 2-state mode yields ``0`` (``4'he``) whereas 4-state mode produces ``4'bxxxx``; never fabricate ``X`` in 2-state mode. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-450
+STATUS: Draft
+TITLE: Wave 291 covergroup ClassDefn stub preservation, always @* process::self(), and vif event regressions (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``7c34b9ef585afe6fd82cc5e8cd216229e89f8f5b`` (``VFE-M10-INTERVAL-286``, preserving Wave 257's covergroup ``ClassDefn``/``ClassVar`` stubs and ``VFE_COVERGROUP_METHOD`` rather than downgrading handles to scalar ``LogicVar``) with ``VeloSim`` Wave 291 regressions in ``tests/native/compiler_tests.cpp`` (``wave291_regressions()``, ``W291-1..3`` covering ``t_assert_cover_off``, ``t_wait_iface_vif``, and ``t_interface_virtual_sched_nba``/``t_interface_virtual_timing``). **Honest IEEE divergences**: ``t_interface_virtual_sched_nba`` and ``t_interface_virtual_timing`` ``.out`` goldens expect non-IEEE time-0 firing of ``always @(intf.data)``/``@(vif.data)`` vs IEEE 1800-2023 §9.4.2; ``t_process`` expects ``'{m_process:process}`` vs ``'{}``. Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<
