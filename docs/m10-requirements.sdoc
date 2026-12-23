@@ -4584,3 +4584,11 @@ TITLE: Wave 297 class-only graph guard and null-guarded class member event trigg
 STATEMENT: >>>
 Pair C# frontend ``efde25be5f0bbe60f6cb5a9c963487230ad4b815`` (``VFE-M10-INTERVAL-292``, class/method collision and class event trigger UHDM locks) with ``VeloSim`` Wave 297 changes in ``tests/native/csharp_uhdm.cpp``, ``native/compiler/cpp_codegen.cpp``, and ``tests/native/compiler_tests.cpp``: allowed class-only compilation units in ``csharp_uhdm.cpp`` (matching Wave 273 ``$unit_top`` synthesis while still rejecting empty/errored graphs with exit 3); null-guarded class-member ``HierPath`` event ``.gen()`` reads with ``field_null_guard`` in both ``add_coro_trig`` and ``emit_coro_dyn_poll`` (saving/restoring ``res_.errors``); and added ``wave297_regressions()`` (``W297-1..3`` covering ``t_class_reference_name_colision`` and ``t_class_trigger_null``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
 <<<
+
+[REQUIREMENT]
+UID: VSIM-M10-QUAL-457
+STATUS: Draft
+TITLE: Wave 298 $unit-in-package, interface array port params, and mixed-record queue regressions (compile-verified, tests deferred)
+STATEMENT: >>>
+Pair C# frontend ``30bb1d53322c248f81d2d3092e37a141b8d1a160`` (``VFE-M10-INTERVAL-293``, ``$unit``-in-package visibility/shadowing, interface array port parameter folding, and mixed-record queue UHDM locks) with ``VeloSim`` Wave 298 regressions in ``tests/native/compiler_tests.cpp`` (``wave298_regressions()``, ``W298-1..4`` covering ``t_package_using_dollar_unit``, ``t_interface_parameter_access``, ``bar.b.push_back(i)``, and ``q[0].v++`` for ``t_queue_struct``). Verification is compile-only per user direction (``build452`` Clang Release, zero warnings; ``dotnet build -c Release --no-restore`` ``0 Warning(s), 0 Error(s)``); runtime test execution and Inventory Y are deferred.
+<<<

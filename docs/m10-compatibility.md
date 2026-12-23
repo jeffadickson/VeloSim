@@ -637,3 +637,7 @@ Paired C# frontend `9ae2fdd5579e8d4056e2ad1fbff5b92581d7d989` (`VFE-M10-INTERVAL
 ## QUAL-456 | Wave 297 class-only graph guard and null-guarded class member event triggers (compile-verified, tests deferred)
 
 Paired C# frontend `efde25be5f0bbe60f6cb5a9c963487230ad4b815` (`VFE-M10-INTERVAL-292`) with `VeloSim` Wave 297 changes: allowed class-only designs in `tests/native/csharp_uhdm.cpp` (matching Wave 273 `$unit_top`), null-guarded class-member `HierPath` event `.gen()` reads in `add_coro_trig` and `emit_coro_dyn_poll` (`native/compiler/cpp_codegen.cpp`), and added `W297-1..3` (`t_class_reference_name_colision`, `t_class_trigger_null`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.
+
+## QUAL-457 | Wave 298 $unit-in-package, interface array port params, and mixed-record queue regressions (compile-verified, tests deferred)
+
+Paired C# frontend `30bb1d53322c248f81d2d3092e37a141b8d1a160` (`VFE-M10-INTERVAL-293`) with `VeloSim` Wave 298 regressions `W298-1..4` (`t_package_using_dollar_unit`, `t_interface_parameter_access`, `t_queue_struct`). Compile-only verification passed (`build452` zero warnings; `dotnet build -c Release --no-restore` `0 Warning(s), 0 Error(s)`); runtime tests and Inventory Y are deferred.

@@ -11998,6 +11998,110 @@ static void wave297_regressions() {
     }
 }
 
+static void wave298_regressions() {
+    // W298-1: $unit class static property visible inside my_pkg and shadowed in overwriting_pkg.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "typedef int my_type;\n"
+            "class my_class;\n"
+            "  static int a = 1;\n"
+            "endclass\n"
+            "function int get_val;\n"
+            "  return 2;\n"
+            "endfunction\n"
+            "package my_pkg;\n"
+            "  int my_type_size = $bits(my_type);\n"
+            "  int my_class_a = my_class::a;\n"
+            "  int get_val_result = get_val();\n"
+            "endpackage\n"
+            "package overwriting_pkg;\n"
+            "  typedef logic [9:0] my_type;\n"
+            "  class my_class;\n"
+            "    static int a = 2;\n"
+            "  endclass\n"
+            "  function int get_val;\n"
+            "    return 3;\n"
+            "  endfunction\n"
+            "  int my_type_size = $bits(my_type);\n"
+            "  int my_class_a = my_class::a;\n"
+            "  int get_val_result = get_val();\n"
+            "endpackage\n"
+            "module t;\n"
+            "  initial begin\n"
+            "    if (my_pkg::my_class_a != 1 || overwriting_pkg::my_class_a != 2) $stop;\n"
+            "    if (my_pkg::my_type_size != 32 || overwriting_pkg::my_type_size != 10) $stop;\n"
+            "    if (my_pkg::get_val_result != 2 || overwriting_pkg::get_val_result != 3) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "cs0_") && contains(r.header_source, "cs1_"),
+              "W298-1: $unit and package-shadowed static class properties emit distinct slots");
+    }
+    // W298-2: Interface array port parameter access folds in localparam and runtime expressions.
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "interface test_if #(parameter integer FOO = 1);\n"
+            "  logic data;\n"
+            "  localparam integer BAR = FOO + 1;\n"
+            "  modport mp(output data);\n"
+            "endinterface\n"
+            "module testmod(input logic clk, test_if.mp intf_array[1:0]);\n"
+            "  localparam THE_ARRAY_FOO = intf_array[0].FOO;\n"
+            "  localparam THE_ARRAY_BAR = intf_array[0].BAR;\n"
+            "  always @(posedge clk) begin\n"
+            "    if (THE_ARRAY_FOO != 7 || intf_array[0].FOO != 7) $stop;\n"
+            "    if (THE_ARRAY_BAR != 8 || intf_array[0].BAR != 8) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n"
+            "module t(input logic clk);\n"
+            "  test_if #(.FOO(7)) array_interface[1:0] ();\n"
+            "  testmod u(.clk(clk), .intf_array(array_interface));\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W298-2: interface array port parameters emit cleanly");
+    }
+    // W298-3: Implicit function return mixed-record queue push (bar.b.push_back(i)).
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef struct { int b[$]; } st_t;\n"
+            "  function automatic st_t bar();\n"
+            "    for (int i = 0; i < 4; ++i) bar.b.push_back(i);\n"
+            "  endfunction\n"
+            "  st_t res;\n"
+            "  initial begin\n"
+            "    res = bar();\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "push_back"),
+              "W298-3: bar.b.push_back(i) emits cleanly");
+    }
+    // W298-4: Post-increment on field of struct queue element (q[0].v++).
+    {
+        velosim::compiler::EmitOptions o;
+        o.verilator_compat = true;
+        auto r = emit_text(
+            "module t;\n"
+            "  typedef struct { int v; } st_in_t;\n"
+            "  st_in_t q[$];\n"
+            "  initial begin\n"
+            "    q.push_back(st_in_t'{15});\n"
+            "    q[0].v++;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok() && contains(r.header_source, "push_back"),
+              "W298-4: q[0].v++ on struct queue emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -12081,6 +12185,7 @@ int main() {
     wave295_regressions();
     wave296_regressions();
     wave297_regressions();
+    wave298_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
