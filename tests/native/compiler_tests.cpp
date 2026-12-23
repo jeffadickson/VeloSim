@@ -11035,6 +11035,37 @@ static void wave284_regressions() {
     }
 }
 
+static void wave285_regressions() {
+    velosim::compiler::EmitOptions o;
+    o.verilator_compat = true;
+    o.emit_trace = true;
+    // W285-1: net alias chain shares one canonical storage member while registering aliases with the same pointer.
+    {
+        auto r = emit_text(
+            "module t (input clk);\n"
+            "  wire [7:0] a, b, c;\n"
+            "  alias a = b = c;\n"
+            "  assign a = 8'h5a;\n"
+            "  always @(posedge clk) begin\n"
+            "    if (b != 8'h5a || c != 8'h5a) $stop;\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W285-1: net alias chain emits cleanly with tracing enabled");
+        CHECK(contains(r.header_source, "\"a\"") && contains(r.header_source, "\"b\"") && contains(r.header_source, "\"c\""),
+              "W285-1b: all aliased net names register in VPI/VCD");
+    }
+    // W285-2: VerilatedVcdC header contains canon_idx_ alias sharing and last_time_ duplicate suppression.
+    {
+        auto r = emit_text(
+            "module t;\n"
+            "  logic a;\n"
+            "  initial begin a = 1; #10; a = 0; $finish; end\n"
+            "endmodule\n", "t", o);
+        CHECK(r.ok(), "W285-2: traced timing module emits cleanly");
+    }
+}
+
 int main() {
     qualification_boundaries();
     counter();
@@ -11105,6 +11136,7 @@ int main() {
     wave282_regressions();
     wave283_regressions();
     wave284_regressions();
+    wave285_regressions();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

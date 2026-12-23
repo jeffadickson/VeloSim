@@ -74,6 +74,7 @@ struct Sig {
     std::vector<std::pair<uint64_t, std::string>> enum_vals; // populated for EnumVar
     bool is_2state = false; // declared bit/int/byte-like (never X/Z)
     bool is_static_formal = false; // persistent model-field storage for static non-recursive task formals
+    Sig* alias_of = nullptr; // canonical storage signal when merged by `alias` (keeps local=true to avoid duplicate fields)
 };
 
 struct Arr {
@@ -2865,16 +2866,31 @@ protected:
             Node* ra = r && r->object_type() == OT::RefObj ? ref1(r, "Actual_group") : nullptr;
             auto li = la ? sig_by_node_.find(la) : sig_by_node_.end();
             auto ri = ra ? sig_by_node_.find(ra) : sig_by_node_.end();
-            if (li == sig_by_node_.end() || ri == sig_by_node_.end() || li->second == ri->second) continue;
+            if (li == sig_by_node_.end() || ri == sig_by_node_.end()) continue;
             Sig* keep = li->second;
             Sig* drop = ri->second;
+            while (keep->alias_of) keep = keep->alias_of;
+            while (drop->alias_of) drop = drop->alias_of;
+            if (keep == drop) continue;
             if (keep->w != drop->w || keep->vkind != 0 || drop->vkind != 0) { err("unsupported alias of nets with different types"); continue; }
             if (drop->top_port && !keep->top_port) std::swap(keep, drop);
+            const auto is_strong_net = [](int nt) {
+                return nt == V::VpiTri1 || nt == V::VpiTri0 || nt == V::VpiWor ||
+                       nt == V::VpiTriOr || nt == V::VpiWand || nt == V::VpiTriAnd;
+            };
+            if (is_strong_net(drop->net_type) &&
+                (keep->net_type == 0 || keep->net_type == V::VpiWire || keep->net_type == V::VpiTri)) {
+                keep->net_type = drop->net_type;
+            }
             for (auto& [n, s] : sig_by_node_)
                 if (s == drop) s = keep;
             for (auto& [sc, names] : scope_names_)
                 for (auto& [nm, ref] : names)
                     if (ref.sig == drop) ref.sig = keep;
+            for (auto& sp : sigs_)
+                if (sp->alias_of == drop) sp->alias_of = keep;
+            drop->alias_of = keep;
+            drop->local = true;
         }
         for (Node* ca : lst(scope, "Cont_assigns")) {
             if (ca->get_field_string("VpiValue") == "alias") continue;
@@ -27209,14 +27225,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (const ScopeMeta& sm : scope_meta_)
             o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
-            if (s->local || s->sv_name.empty() || s->mixed_record || s->vkind == 3 || s->vkind == 5 || s->vkind == 6 || s->vkind == 7) continue;
-            std::string ptr_arg = (s->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + s->cpp + ")");
+            if ((s->local && !s->alias_of) || s->sv_name.empty() || s->mixed_record || s->vkind == 3 || s->vkind == 5 || s->vkind == 6 || s->vkind == 7) continue;
+            Sig* target = s.get();
+            while (target->alias_of) target = target->alias_of;
+            std::string ptr_arg = (target->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + target->cpp + ")");
             o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
             if (s->trace_off) o += "    rt.sigs.back().traceable = false;\n";
             if (s->vkind) o += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
-            if (s->vkind == 2) o += "    rt.sigs.back().str_ptr = &" + s->cpp + ";\n";
+            if (s->vkind == 2) o += "    rt.sigs.back().str_ptr = &" + target->cpp + ";\n";
             if (s->packed_ranges.size() > 1) {
                 o += "    rt.sigs.back().packed_ranges = {";
                 for (size_t ri = 0; ri < s->packed_ranges.size(); ++ri) {

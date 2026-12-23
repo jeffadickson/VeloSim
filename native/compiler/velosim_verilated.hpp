@@ -4994,7 +4994,7 @@ public:
     VerilatedVcdC(const VerilatedVcdC&) = delete;
     VerilatedVcdC& operator=(const VerilatedVcdC&) = delete;
     void attach(vsim_rt::Runtime* rt) { rt_ = rt; }
-    void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; }
+    void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; first_ = true; last_time_ = 0; canon_idx_.clear(); }
     bool isOpen() const { return f_ != nullptr; }
     bool closeChecked() {
         const bool good = !f_ || !std::ferror(f_);
@@ -5002,6 +5002,8 @@ public:
         f_ = nullptr;
         header_ = false;
         first_ = true;
+        last_time_ = 0;
+        canon_idx_.clear();
         return good && closed;
     }
     void set_time_unit(const char*) {}
@@ -5011,18 +5013,25 @@ public:
     void dump(uint64_t t) {
         if (!f_ || !rt_) return;
         if (!header_) write_header();
-        std::fprintf(f_, "#%llu\n", static_cast<unsigned long long>(t));
+        std::vector<std::pair<size_t, std::vector<uint64_t>>> changed;
         std::vector<uint64_t> cur;
         for (size_t i = 0; i < rt_->sigs.size(); ++i) {
             const auto& s = rt_->sigs[i];
-            if (!s.traceable) continue;
+            if (!s.traceable || canon_idx_[i] != i) continue;
             const uint32_t n = vsim_rt::nwords(s.width);
             cur.assign(2u * n, 0);
             vsim_rt::v_read_ab(vsim_rt::view_of(s), cur.data(), cur.data() + n);
             if (!first_ && cur == prev_[i]) continue;
             prev_[i] = cur;
-            emit(i, cur, s.width);
+            changed.emplace_back(i, cur);
         }
+        if (!first_ && t == last_time_) {
+            for (const auto& [i, ab] : changed) emit(i, ab, rt_->sigs[i].width);
+            return;
+        }
+        std::fprintf(f_, "#%llu\n", static_cast<unsigned long long>(t));
+        for (const auto& [i, ab] : changed) emit(i, ab, rt_->sigs[i].width);
+        last_time_ = t;
         first_ = false;
     }
     void close() { (void)closeChecked(); }
@@ -5051,22 +5060,41 @@ private:
         for (size_t i = 0; i < rt_->sigs.size(); ++i) {
             const auto& g = rt_->sigs[i];
             if (g.scope != sc || !g.traceable) continue;
-            if (g.width == 1 && !g.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(i).c_str(), g.name.c_str());
-            else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", g.width, ident(i).c_str(), g.name.c_str(), g.left, g.right);
+            const size_t cid = (i < canon_idx_.size()) ? canon_idx_[i] : i;
+            if (g.width == 1 && !g.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(cid).c_str(), g.name.c_str());
+            else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", g.width, ident(cid).c_str(), g.name.c_str(), g.left, g.right);
         }
         for (size_t k = 0; k < rt_->scopes.size(); ++k) if (rt_->scopes[k].parent == sc) scope(static_cast<int32_t>(k));
         std::fprintf(f_, "$upscope $end\n");
     }
     void write_header() {
         const auto scale = vsim_rt::sv_timescale_str(rt_->ctx ? rt_->ctx->timeprecision() : -12);
+        canon_idx_.resize(rt_->sigs.size());
+        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
+            canon_idx_[i] = i;
+            const auto& si = rt_->sigs[i];
+            if (!si.traceable) continue;
+            for (size_t j = 0; j < i; ++j) {
+                const auto& sj = rt_->sigs[j];
+                if (!sj.traceable) continue;
+                const bool same_ptr = (si.ptr != nullptr && sj.ptr == si.ptr && si.kind == sj.kind && si.width == sj.width);
+                const bool same_str = (si.ptr == nullptr && si.str_ptr != nullptr && sj.str_ptr == si.str_ptr && si.kind == sj.kind && si.width == sj.width);
+                if (same_ptr || same_str) {
+                    canon_idx_[i] = canon_idx_[j];
+                    break;
+                }
+            }
+        }
         std::fprintf(f_, "$version VeloSim $end\n$timescale %s $end\n", scale.c_str());
         if (!rt_->scopes.empty()) scope(0);
         std::fprintf(f_, "$enddefinitions $end\n");
         prev_.assign(rt_->sigs.size(), std::vector<uint64_t>());
-        header_ = true; first_ = true;
+        header_ = true; first_ = true; last_time_ = 0;
     }
     FILE* f_ = nullptr;
     vsim_rt::Runtime* rt_ = nullptr;
     bool header_ = false, first_ = true;
+    uint64_t last_time_ = 0;
+    std::vector<size_t> canon_idx_;
     std::vector<std::vector<uint64_t>> prev_;
 };using VerilatedFstC = VerilatedVcdC;
