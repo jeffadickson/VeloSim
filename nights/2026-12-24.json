@@ -1,0 +1,66 @@
+{
+ "date": "2026-12-24",
+ "started": "2026-12-24T09:37:26",
+ "finished": false,
+ "machine": {
+  "name": "Optiplex7090",
+  "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
+  "cores": 12,
+  "load": 2.98
+ },
+ "commits": {
+  "VeloSim": "93b22341ea",
+  "velosim-frontend": "be200c2797",
+  "RailwayForge": "13cd00e334",
+  "rtlmeter": "17db338a93",
+  "picorv32": "ef203c2b0a"
+ },
+ "verilator": "5.050",
+ "threads": 1,
+ "compiler": "clang++-19",
+ "options": "-O3 -fvectorize -fslp-vectorize",
+ "runs": 3,
+ "designs": {
+  "FIR-direct": {
+   "program": "64 taps, 1 channel",
+   "started": "09:39",
+   "load": 4.19,
+   "build": {
+    "velosim": {
+     "elaborate": 2.1,
+     "generate": 0.1,
+     "compile": 20.3
+    }
+   },
+   "failure": "compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'"
+  },
+  "RV32I": {
+   "program": "Fibonacci loop",
+   "started": "09:39",
+   "load": 4.19,
+   "build": {
+    "velosim": {
+     "elaborate": 1.8,
+     "generate": 0.0,
+     "compile": 30.3
+    }
+   },
+   "failure": "compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'"
+  },
+  "PicoRV32": {
+   "program": "Dhrystone",
+   "started": "09:39",
+   "load": 4.19,
+   "build": {
+    "velosim": {
+     "elaborate": 4.8,
+     "generate": 0.4,
+     "compile": 54.5
+    }
+   },
+   "failure": "compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'"
+  }
+ },
+ "not_run": [],
+ "notes": []
+}
