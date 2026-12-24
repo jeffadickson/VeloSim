@@ -144,6 +144,28 @@ void partitioned_multithreading() {
     CHECK(r1.ok() && r1.stats.worker_threads == 1 && !contains(r1.header_source, "std::thread"), "single partition emits no threading code");
 }
 
+// A block that calls functions is still ordered by statement, so feeding one of its results through
+// other logic and back into a later statement is not a loop.
+void comb_block_with_calls() {
+    const std::string head = "module sub(input logic [7:0] i, output logic [7:0] o); assign o = i ^ 8'h5a; endmodule\n"
+                             "module m(input logic [7:0] a, output logic [7:0] y, output logic [7:0] z);\n"
+                             "  logic [7:0] s, back, tmp, seen;\n  sub u(.i(s), .o(back));\n";
+    auto plain = emit_text(head +
+                           "  function automatic logic [7:0] f(input logic [7:0] v); logic [7:0] k; k = v + 8'd1; f = k; endfunction\n"
+                           "  always_comb begin s = f(a); y = f(back); z = 8'd0; end\nendmodule\n", "m");
+    CHECK(plain.ok() && !plain.stats.comb_cyclic, "calls to a function that only computes leave the block acyclic");
+    auto writes = emit_text(head +
+                            "  function automatic logic [7:0] f(input logic [7:0] v); seen = v; f = v + 8'd1; endfunction\n"
+                            "  always_comb begin s = f(a); y = f(back); z = seen; end\nendmodule\n", "m");
+    CHECK(writes.ok() && writes.stats.comb_cyclic, "a function that writes outside itself keeps its caller whole");
+    auto reset = emit_text(head +
+                           "  always_comb begin s = a; if (a[0]) begin tmp = a + 8'd1; y = tmp; end else y = a; tmp = 8'd0; z = back; end\nendmodule\n", "m");
+    CHECK(reset.ok() && !reset.stats.comb_cyclic, "clearing a temporary after its last use is not feedback");
+    auto stale = emit_text(head +
+                           "  always_comb begin s = a; if (a[0]) tmp = a + 8'd1; y = tmp; tmp = 8'd0; z = back; end\nendmodule\n", "m");
+    CHECK(stale.ok(), "a temporary that may be read before it is assigned still emits");
+}
+
 void riscue_soc_if_present() {
     const char* roots[] = {"J:/dev/", "/mnt/j/dev/"};
     for (const char* root : roots) {
@@ -10445,6 +10467,7 @@ constexpr TestCase kCases[] = {
     TEST_CASE(hierarchy),
     TEST_CASE(wide_signals_and_structs),
     TEST_CASE(partitioned_multithreading),
+    TEST_CASE(comb_block_with_calls),
     TEST_CASE(riscue_soc_if_present),
     TEST_CASE(png_axi_if_present),
     TEST_CASE(verilator_compat_and_vpi),
