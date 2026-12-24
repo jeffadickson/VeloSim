@@ -1,0 +1,237 @@
+//      // verilator_coverage annotation
+        // Each kind of coverage, with counts that follow from the comments. The clock rises 10 times.
+~000010 module unit #(parameter int LIMIT = 2) (input logic clk, input logic rst, input logic go);
++000010  point: type=toggle comment=clk:0->1 hier=top.t.b
++000010  point: type=toggle comment=clk:1->0 hier=top.t.b
++000010  point: type=toggle comment=clk:0->1 hier=top.t.a
++000010  point: type=toggle comment=clk:1->0 hier=top.t.a
++000001  point: type=toggle comment=rst:0->1 hier=top.t.b
++000001  point: type=toggle comment=rst:1->0 hier=top.t.b
++000001  point: type=toggle comment=rst:0->1 hier=top.t.a
++000001  point: type=toggle comment=rst:1->0 hier=top.t.a
+-000000  point: type=toggle comment=go:0->1 hier=top.t.b
+-000000  point: type=toggle comment=go:1->0 hier=top.t.b
++000002  point: type=toggle comment=go:0->1 hier=top.t.a
++000002  point: type=toggle comment=go:1->0 hier=top.t.a
+          typedef enum logic [1:0] {IDLE, BUSY, DONE} state_t;
+          typedef struct packed {logic hi; logic [1:0] lo;} pair_t;
+        
+~000002   state_t state /*verilator fsm_reset_arc*/;
+-000000  point: type=toggle comment=state[0]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=state[0]:1->0 hier=top.t.b
+-000000  point: type=toggle comment=state[1]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=state[1]:1->0 hier=top.t.b
++000002  point: type=toggle comment=state[0]:0->1 hier=top.t.a
++000002  point: type=toggle comment=state[0]:1->0 hier=top.t.a
++000002  point: type=toggle comment=state[1]:0->1 hier=top.t.a
++000002  point: type=toggle comment=state[1]:1->0 hier=top.t.a
+~000002   state_t next;
+-000000  point: type=toggle comment=next[0]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=next[0]:1->0 hier=top.t.b
+-000000  point: type=toggle comment=next[1]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=next[1]:1->0 hier=top.t.b
++000002  point: type=toggle comment=next[0]:0->1 hier=top.t.a
++000002  point: type=toggle comment=next[0]:1->0 hier=top.t.a
++000002  point: type=toggle comment=next[1]:0->1 hier=top.t.a
++000002  point: type=toggle comment=next[1]:1->0 hier=top.t.a
+~000002   pair_t [1:0] pairs;
+-000000  point: type=toggle comment=pairs[0].hi:0->1 hier=top.t.b
+-000000  point: type=toggle comment=pairs[0].hi:1->0 hier=top.t.b
+-000000  point: type=toggle comment=pairs[0].lo[0]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=pairs[0].lo[0]:1->0 hier=top.t.b
+-000000  point: type=toggle comment=pairs[0].lo[1]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=pairs[0].lo[1]:1->0 hier=top.t.b
+-000000  point: type=toggle comment=pairs[1].hi:0->1 hier=top.t.b
+-000000  point: type=toggle comment=pairs[1].hi:1->0 hier=top.t.b
++000001  point: type=toggle comment=pairs[1].lo[0]:0->1 hier=top.t.b
++000001  point: type=toggle comment=pairs[1].lo[0]:1->0 hier=top.t.b
++000001  point: type=toggle comment=pairs[1].lo[1]:0->1 hier=top.t.b
+-000000  point: type=toggle comment=pairs[1].lo[1]:1->0 hier=top.t.b
++000001  point: type=toggle comment=pairs[0].hi:0->1 hier=top.t.a
+-000000  point: type=toggle comment=pairs[0].hi:1->0 hier=top.t.a
+-000000  point: type=toggle comment=pairs[0].lo[0]:0->1 hier=top.t.a
+-000000  point: type=toggle comment=pairs[0].lo[0]:1->0 hier=top.t.a
+-000000  point: type=toggle comment=pairs[0].lo[1]:0->1 hier=top.t.a
+-000000  point: type=toggle comment=pairs[0].lo[1]:1->0 hier=top.t.a
+-000000  point: type=toggle comment=pairs[1].hi:0->1 hier=top.t.a
+-000000  point: type=toggle comment=pairs[1].hi:1->0 hier=top.t.a
++000002  point: type=toggle comment=pairs[1].lo[0]:0->1 hier=top.t.a
++000001  point: type=toggle comment=pairs[1].lo[0]:1->0 hier=top.t.a
++000001  point: type=toggle comment=pairs[1].lo[1]:0->1 hier=top.t.a
+-000000  point: type=toggle comment=pairs[1].lo[1]:1->0 hier=top.t.a
+          logic _hidden;
+          int count;
+        
+ 000010   always_ff @(posedge clk)
++000010  point: type=line comment=block hier=top.t.b
++000010  point: type=line comment=block hier=top.t.a
+ 000008     if (rst) state <= IDLE;
++000002  point: type=branch comment=if hier=top.t.b
++000002  point: type=branch comment=if hier=top.t.a
++000008  point: type=branch comment=else hier=top.t.b
++000008  point: type=branch comment=else hier=top.t.a
+ 000008     else state <= next;
++000008  point: type=branch comment=else hier=top.t.b
++000008  point: type=branch comment=else hier=top.t.a
+        
+ 000015   always_comb begin
++000011  point: type=line comment=block hier=top.t.b
++000015  point: type=line comment=block hier=top.t.a
+ 000015     next = state;
++000011  point: type=line comment=block hier=top.t.b
++000015  point: type=line comment=block hier=top.t.a
+~000015     case (state)
++000011  point: type=line comment=block hier=top.t.b
++000015  point: type=line comment=block hier=top.t.a
++000002  point: type=fsm_arc comment=t.a.state::ANY->IDLE[reset_include] hier=top.TOP
++000002  point: type=fsm_arc comment=t.a.state::BUSY->DONE hier=top.TOP
++000002  point: type=fsm_arc comment=t.a.state::IDLE->BUSY hier=top.TOP
++000004  point: type=fsm_arc comment=t.a.state::IDLE->IDLE hier=top.TOP
++000002  point: type=fsm_arc comment=t.b.state::ANY->IDLE[reset_include] hier=top.TOP
+-000000  point: type=fsm_arc comment=t.b.state::BUSY->DONE hier=top.TOP
+-000000  point: type=fsm_arc comment=t.b.state::IDLE->BUSY hier=top.TOP
++000010  point: type=fsm_arc comment=t.b.state::IDLE->IDLE hier=top.TOP
++000002  point: type=fsm_state comment=t.a.state::BUSY hier=top.TOP
++000002  point: type=fsm_state comment=t.a.state::DONE hier=top.TOP
++000002  point: type=fsm_state comment=t.a.state::IDLE hier=top.TOP
+-000000  point: type=fsm_state comment=t.b.state::BUSY hier=top.TOP
+-000000  point: type=fsm_state comment=t.b.state::DONE hier=top.TOP
+-000000  point: type=fsm_state comment=t.b.state::IDLE hier=top.TOP
+        // [FSM coverage]
+ 000002        // [fsm_arc t.a.state::ANY->IDLE[reset_include]] [reset arc, excluded from %]
+ 000002        // [fsm_arc t.a.state::BUSY->DONE]
+ 000002        // [fsm_arc t.a.state::IDLE->BUSY]
+ 000004        // [fsm_arc t.a.state::IDLE->IDLE]
+ 000002        // [fsm_arc t.b.state::ANY->IDLE[reset_include]] [reset arc, excluded from %]
+%000000        // [fsm_arc t.b.state::BUSY->DONE]
+%000000        // [fsm_arc t.b.state::IDLE->BUSY]
+ 000010        // [fsm_arc t.b.state::IDLE->IDLE]
+ 000002        // [fsm_state t.a.state::BUSY]
+ 000002        // [fsm_state t.a.state::DONE]
+ 000002        // [fsm_state t.a.state::IDLE]
+%000000        // [fsm_state t.b.state::BUSY] *** UNCOVERED ***
+%000000        // [fsm_state t.b.state::DONE] *** UNCOVERED ***
+%000000        // [fsm_state t.b.state::IDLE] *** UNCOVERED ***
+~000011       IDLE: next = go ? BUSY : IDLE;
++000011  point: type=line comment=case hier=top.t.b
++000009  point: type=line comment=case hier=top.t.a
++000011  point: type=expr comment=(go==0) => 0 hier=top.t.b
+-000000  point: type=expr comment=(go==1) => 1 hier=top.t.b
++000007  point: type=expr comment=(go==0) => 0 hier=top.t.a
++000002  point: type=expr comment=(go==1) => 1 hier=top.t.a
+-000000  point: type=branch comment=cond_then hier=top.t.b
++000002  point: type=branch comment=cond_then hier=top.t.a
++000011  point: type=branch comment=cond_else hier=top.t.b
++000007  point: type=branch comment=cond_else hier=top.t.a
+~000004       BUSY: next = DONE;
+-000000  point: type=line comment=case hier=top.t.b
++000004  point: type=line comment=case hier=top.t.a
+~000002       default: next = IDLE;
+-000000  point: type=line comment=case hier=top.t.b
++000002  point: type=line comment=case hier=top.t.a
+            endcase
+          end
+        
+ 000010   always_ff @(posedge clk) begin
++000010  point: type=line comment=block hier=top.t.b
++000010  point: type=line comment=block hier=top.t.a
+ 000010     _hidden <= !_hidden;
++000010  point: type=line comment=block hier=top.t.b
++000010  point: type=line comment=block hier=top.t.a
++000005  point: type=expr comment=(_hidden==0) => 1 hier=top.t.b
++000005  point: type=expr comment=(_hidden==1) => 0 hier=top.t.b
++000005  point: type=expr comment=(_hidden==0) => 1 hier=top.t.a
++000005  point: type=expr comment=(_hidden==1) => 0 hier=top.t.a
+ 000002     if (rst) begin
++000002  point: type=line comment=elsif hier=top.t.b
++000002  point: type=line comment=elsif hier=top.t.a
+ 000002       count <= 0;
++000002  point: type=line comment=elsif hier=top.t.b
++000002  point: type=line comment=elsif hier=top.t.a
+ 000002       pairs <= '0;
++000002  point: type=line comment=elsif hier=top.t.b
++000002  point: type=line comment=elsif hier=top.t.a
+ 000006     end else if (count < LIMIT) begin
++000002  point: type=line comment=if hier=top.t.b
++000003  point: type=line comment=if hier=top.t.a
++000006  point: type=line comment=else hier=top.t.b
++000005  point: type=line comment=else hier=top.t.a
+ 000003       count <= count + 1;
++000002  point: type=line comment=if hier=top.t.b
++000003  point: type=line comment=if hier=top.t.a
+ 000003       pairs[1].lo <= pairs[1].lo + 2'd1;
++000002  point: type=line comment=if hier=top.t.b
++000003  point: type=line comment=if hier=top.t.a
+ 000006     end else begin
++000006  point: type=line comment=else hier=top.t.b
++000005  point: type=line comment=else hier=top.t.a
+              // verilator coverage_off
+              count <= count;
+              // verilator coverage_on
+            end
+~000010     if (go && !rst) begin
++000010  point: type=expr comment=(go==0) => 0 hier=top.t.b
+-000000  point: type=expr comment=(go==1 && rst==0) => 1 hier=top.t.b
++000002  point: type=expr comment=(rst==1) => 0 hier=top.t.b
++000008  point: type=expr comment=(go==0) => 0 hier=top.t.a
++000002  point: type=expr comment=(go==1 && rst==0) => 1 hier=top.t.a
++000002  point: type=expr comment=(rst==1) => 0 hier=top.t.a
++000010  point: type=line comment=else hier=top.t.b
++000008  point: type=line comment=else hier=top.t.a
+              // verilator coverage_block_off
+              pairs[0].hi <= 1'b1;
+            end
+          end
+        
+~000002   started: cover property (@(posedge clk) disable iff (rst) state == IDLE && go);
+-000000  point: type=user comment=started hier=top.t.b.started
++000002  point: type=user comment=started hier=top.t.a.started
+          // Each `go` begins one attempt, which matches after one clock and again after two.
+~000004   cover sequence (@(posedge clk) go ##[1:2] 1'b1);
+-000000  point: type=user comment=cover hier=top.t.b
++000004  point: type=user comment=cover hier=top.t.a
+        endmodule
+        
+ 000010 module excluded(input logic clk);
++000010  point: type=toggle comment=clk:0->1 hier=top.t.x
++000010  point: type=toggle comment=clk:1->0 hier=top.t.x
+          int n;
+          always_ff @(posedge clk) begin n <= n + 1; end
+        endmodule
+        
+        module t;
+ 000010   logic clk = 0, rst = 1, go = 0;
++000001  point: type=line comment=block hier=top.t
++000001  point: type=toggle comment=rst:0->1 hier=top.t
++000001  point: type=toggle comment=rst:1->0 hier=top.t
++000001  point: type=line comment=block hier=top.t
++000002  point: type=toggle comment=go:0->1 hier=top.t
++000002  point: type=toggle comment=go:1->0 hier=top.t
++000001  point: type=line comment=block hier=top.t
++000010  point: type=toggle comment=clk:0->1 hier=top.t
++000010  point: type=toggle comment=clk:1->0 hier=top.t
+          unit #(.LIMIT(3)) a (.*);
+          unit b (.clk, .rst, .go(1'b0));
+          excluded x (.*);
+ 000001   initial begin
++000001  point: type=line comment=block hier=top.t
+ 000010     for (int i = 0; i < 10; i++) begin
++000001  point: type=line comment=block hier=top.t
++000010  point: type=line comment=block hier=top.t
+ 000010       #1 clk = 1;
++000010  point: type=line comment=block hier=top.t
+ 000010       #1 clk = 0;
++000010  point: type=line comment=block hier=top.t
+ 000010       rst = i < 1;
++000010  point: type=line comment=block hier=top.t
+ 000010       go = i == 2 || i == 6;
++000010  point: type=line comment=block hier=top.t
++000008  point: type=expr comment=((i == 32'sh2)==0 && (i == 32'sh6)==0) => 0 hier=top.t
++000001  point: type=expr comment=((i == 32'sh2)==1) => 1 hier=top.t
++000001  point: type=expr comment=((i == 32'sh6)==1) => 1 hier=top.t
+            end
+ 000001     $finish;
++000001  point: type=line comment=block hier=top.t
+          end
+        endmodule
+        

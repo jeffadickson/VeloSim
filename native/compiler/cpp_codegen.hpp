@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "coverage.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
 
 namespace velosim::compiler {
@@ -108,6 +109,8 @@ struct EmitOptions {
     /// Hosts that name the model "top" print "top.t"; a model that owns its
     /// main (--binary) is unnamed, as in Verilator, and prints "t".
     std::string scope_root = "top";
+    /// Coverage points to count (two-state models with the VerilatedContext interface).
+    CoverageOptions coverage;
     /// Class name of a SystemC module to generate around the model. Empty for none.
     std::string systemc_name;
     SystemCPins systemc_pins;
