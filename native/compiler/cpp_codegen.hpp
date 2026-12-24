@@ -2,12 +2,27 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 #include "vfe/uhdm/uhdm_graph.hpp"
 
 namespace velosim::compiler {
+
+/// A declaration that source text makes visible to VPI (a Verilator metacomment), found by its position.
+struct VpiMark {
+    enum class Kind : unsigned { FlatRw, FlatRd, Forceable, Module };
+    Kind kind = Kind::FlatRw;
+    std::string file;
+    uint32_t line = 0, column = 0;
+    std::string name;
+};
+/// The same from a control file: every declaration that matches both patterns (`*` and `?`).
+struct VpiRule {
+    VpiMark::Kind kind = VpiMark::Kind::FlatRw;
+    std::string module, name;
+};
 
 struct EmitOptions {
     /// C++ class name of the generated model. Defaults to "V" + top module name.
@@ -18,6 +33,22 @@ struct EmitOptions {
     bool verilator_compat = false;
     /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).
     bool emit_vpi = false;
+    /// Describe the visible scopes, types and storage to the VPI object model (velosim_vpi_objects.hpp). Hosts must
+    /// compile with VELOSIM_VPI_OBJECTS. Time zero then runs in the first eval(), not in the constructor.
+    bool vpi_objects = false;
+    std::vector<VpiMark> vpi_marks;
+    std::vector<VpiRule> vpi_rules;
+    /// Everything, or everything in the first N module levels, is visible and writable.
+    bool vpi_public_flat_rw = false;
+    int vpi_public_depth = 0;
+    bool vpi_public_params = false;
+    /// Ignore vpi_marks (rules still apply).
+    bool vpi_public_ignore = false;
+    /// Give host code the hierarchical names of Verilator's root class (`rootp->t__DOT__x`), including the
+    /// `__VforceEn` and `__VforceVal` controls of a forceable declaration. Requires vpi_objects.
+    bool root_access = false;
+    /// C++ text placed at file scope before the model.
+    std::vector<std::string> header_blocks;
     /// Support VerilatedVcdC tracing (implies registration with the runtime).
     bool emit_trace = false;
     /// IEEE 1800 four-state (0/1/X/Z) simulation (slower than the default two-state model).
@@ -56,6 +87,9 @@ struct EmitOptions {
     std::string initial_source_filename;
     /// Optional basename for generated DPI-C header (e.g. "Vt__Dpi.h").
     std::string dpi_header_filename;
+    /// Let the host save the model to a file and restore it (VerilatedSave, VerilatedRestore). Models that hold
+    /// suspended processes or class objects are refused, as in Verilator.
+    bool savable = false;
     /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
     bool autoflush = false;
     /// Name of the model above the top module in %m and violation messages.

@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <climits>
 #include <optional>
 #include <queue>
 #include <set>
@@ -293,6 +294,7 @@ struct Item {
     bool is_static = false;
     bool is_event_init = false;
     bool from_always = false;
+    bool implicit_list = false; // `always @*`, which waits for a change before it runs
     bool is_inout_bind = false;
     int part = 0; // partition index, -1 = epilogue
     int grp = -1;  // statements split from one always_comb share a group
@@ -782,6 +784,9 @@ protected:
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
+    // Signals that a live force or procedural assign reads. A blocking write to
+    // one of them reaches the target before the next statement.
+    std::set<int> force_sources_;
     Node* unsupported_live_force_ = nullptr;
     std::unordered_map<std::string, std::vector<Node*>> ifaces_by_def_;
     std::unordered_map<std::string, std::vector<Node*>> proto_ifaces_by_def_;
@@ -941,7 +946,7 @@ protected:
     std::unordered_set<int> cyc_left_;
     int next_grp_ = 0;
     std::string init_code_;
-    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; };
+    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; Node* node = nullptr; };
     struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; };
     std::vector<ParamMeta> param_meta_;
     std::vector<ScopeMeta> scope_meta_;
@@ -2636,7 +2641,7 @@ protected:
             if (pn.empty()) continue;
             int ptu = opts_.time_unit_exponent, ptp = opts_.time_precision_exponent;
             if (!opts_.timescale_override) read_node_timescale(pkg, ptu, ptp);
-            scope_meta_.push_back({pn, pn, -1, true, ptu, ptp});
+            scope_meta_.push_back({pn, pn, -1, true, ptu, ptp, pkg});
             const int pkg_idx = static_cast<int>(scope_meta_.size()) - 1;
             auto bind_node_scope = [&](Node* n) {
                 if (!n) return;
@@ -2684,7 +2689,7 @@ protected:
                           ? scope_meta_[static_cast<size_t>(saved_scope_idx)].timeprec
                           : opts_.time_precision_exponent;
             if (!opts_.timescale_override) read_node_timescale(scope, stu, stp);
-            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp});
+            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp, scope});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
         }
         if (parent_scope && (scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) && !scope->def_name().empty()) {
@@ -3857,6 +3862,7 @@ protected:
                 if (at == V::VpiAlways && writes_constants_only(ref1(st, "Stmt"))) return;
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
+                it->implicit_list = at == V::VpiAlways;
             } else if (!edges.empty() && !level) {
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
@@ -10592,10 +10598,19 @@ protected:
         return "reinterpret_cast<void*>(static_cast<uintptr_t>(" + gen(n, std::max<uint32_t>(sw.w, 1), false) + "))";
     }
 
+    // An import declared outside every module has the compilation unit as its scope (35.5.3). Verilator gives its C code
+    // the caller's scope instead, and C++ written for Verilator looks up its signals there.
+    bool caller_scoped(const Fn* f) const {
+        return f->is_dpi_import && f->dpi_context && f->dpi_scope_name == "$unit" && opts_.vpi_objects && opts_.vpi_product == "Verilator";
+    }
+
     std::string callee(const Fn* f, const Node* call) const {
         if (f->owner_cls)
             return f->is_static && cur_cls_ != f->owner_cls ? f->owner_cls->cpp + "::" + f->cpp : f->cpp;
         // svGetCallerInfo reports the call, not the import declaration.
+        if (caller_scoped(f))
+            return "(vsim_rt::DpiRuntime::call_site(\"" + cstr(call->file) + "\", " + std::to_string(call->line_no) + ", \"" +
+                   cstr(dpi_public_scope(dpi_scope_of(cur_scope_))) + "\"), " + (cur_cls_ ? "*_g_top" : "*this") + ")." + f->cpp;
         if (f->is_dpi_import && f->dpi_context)
             return "(vsim_rt::DpiRuntime::call_site(\"" + cstr(call->file) + "\", " + std::to_string(call->line_no) + "), " +
                    (cur_cls_ ? "*_g_top" : "*this") + ")." + f->cpp;
@@ -10812,7 +10827,10 @@ protected:
             else c += (p->vkind == 2 ? "const std::string& " : sig_cpp_type(p, false) + " ") + p->cpp;
         }
         c += ") {\n";
-        if (!f->dpi_pure) {
+        if (!f->dpi_context) c += "    vsim_rt::SvScopeGuard _dpi_sg(nullptr);\n";
+        else if (caller_scoped(f))
+            c += "    vsim_rt::SvScopeGuard _dpi_sg(vsim_rt::DpiRuntime::instance().find_scope(vsim_rt::DpiRuntime::calling_scope_slot()));\n";
+        else {
             c += "    vsim_rt::SvScopeGuard _dpi_sg(vsim_rt::DpiRuntime::instance().find_scope(\"" +
                  cstr(dpi_public_scope(f->dpi_scope_name)) + "\"));\n";
         }
@@ -10868,6 +10886,7 @@ protected:
                 if (dpi_c_proto(g) != proto) unsupported(g->node, "DPI export '" + f->dpi_cname + "' with different signatures");
             o += "inline VS_DPI_EXPORT " + proto + " {\n";
             o += "  auto* _sc = vsim_rt::DpiRuntime::active_scope_slot();\n";
+            o += "  if (!_sc) vsim_rt::DpiRuntime::scope_missing(\"" + cstr(f->dpi_cname) + "\");\n";
             o += "  auto* _m = static_cast<" + cls + "*>((_sc && _sc->model) ? _sc->model : vsim_rt::DpiRuntime::instance().default_model);\n";
             o += crt == "void" ? "  if (!_m) return;\n" : "  if (!_m) return {};\n";
             if (group.size() > 1) {
@@ -11342,6 +11361,8 @@ protected:
         std::string code="    virtual void __sv_pattern(std::string& _out) const";
         if (cls->base) code+=" override";
         code+=" {\n";
+        // IEEE 1800-2023 21.2.1.7 leaves the text for a handle to the tool. Use Verilator's for a process.
+        if (cls->is_process) return code+"      _out+=\"m_process:process\";\n    }\n";
         std::unordered_set<std::string> emitted;
         auto emit_scalar = [&](Sig* field) {
             if (!field || field->static_prop) return;
@@ -11631,6 +11652,23 @@ protected:
         return list;
     }
 
+    // Whether a continuous assignment drives this signal, which a release hands back to it (IEEE 1800-2023 10.6.2).
+    bool continuously_driven(const Sig* s) {
+        if (!cont_driven_ready_) {
+            cont_driven_ready_ = true;
+            const std::function<void(Node*)> target = [&](Node* n) {
+                if (!n) return;
+                if (n->object_type() == OT::Operation) { for (Node* o : lst(n, "Operands")) target(o); return; }
+                if (Sig* t = n->object_type() == OT::RefObj ? resolve_ref(n).sig : base_of(n).sig) cont_driven_.insert(t);
+            };
+            for (const ScopeMeta& sm : scope_meta_)
+                if (sm.node) for (Node* c : lst(sm.node, "Cont_assigns")) target(ref1(c, "Lhs"));
+        }
+        return cont_driven_.contains(s);
+    }
+    std::unordered_set<const Sig*> cont_driven_;
+    bool cont_driven_ready_ = false;
+
     std::string gen_str_expr(Node* n) {
         if (!n) return "std::string()";
         if (n->object_type() == OT::Constant) {
@@ -11700,7 +11738,7 @@ protected:
             std::string fnm = n->name();
             if (fnm == "$sformatf" || fnm == "$psprintf") {
                 auto args = lst(n, "Tf_call_args");
-                const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                 return "vsim_rt::sv_format_str({" + gen_fmt_list(args, 0) + "}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL)";
             }
         }
@@ -12895,7 +12933,7 @@ protected:
                         return "std::bit_cast<uint64_t>(std::" + fnm.substr(1) + "(" + x + ", " + y + "))";
                     }
                     if ((fnm == "$sformatf" || fnm == "$psprintf") && compat()) {
-                        const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                        const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                         return "vsim_rt::sv_sformatf_u64({" + gen_fmt_list(args, 0) + "}, " + ctx_t + ")";
                     }
                     if (fnm == "$typename") return "vsim_rt::sv_str_to_u64(" + type_name_expr(n) + ")";
@@ -14125,8 +14163,45 @@ protected:
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
 
+    void note_force_sources(Node* rhs, int depth = 0) {
+        if (!rhs || depth > 64) return;
+        const OT kind = rhs->object_type();
+        if (kind == OT::RefObj || kind == OT::BitSelect || kind == OT::PartSelect || kind == OT::IndexedPartSelect) {
+            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(rhs);
+            if (r.sig) force_sources_.insert(r.sig->id);
+            if (r.arr) force_sources_.insert(r.arr->id);
+        }
+        for (const char* list : {"Operands", "Path_elems", "Tf_call_args"})
+            for (Node* child : lst(rhs, list)) note_force_sources(child, depth + 1);
+        for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
+            note_force_sources(ref1(rhs, child), depth + 1);
+    }
+    // The value a force stores into an integral target. A real rounds to the nearest
+    // integer, ties away from zero, as in any assignment (IEEE 1800 6.12.2).
+    std::string force_value(Node* rhs, uint32_t w) {
+        if (is_real_expr(rhs)) {
+            if (w > 64) return ty(w) + "::from_double(" + gen_real(rhs) + ")";
+            const std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(rhs) + ")";
+            return w < 64 ? and_mask(v, w) : v;
+        }
+        const SW rs = self(rhs);
+        const uint32_t W = std::max(rs.w, w);
+        return fit(gen(rhs, W, rs.s), W, rs.s, w);
+    }
+
+    bool feeds_live_force(const LV& lv) const {
+        if (lv.concat) return std::any_of(lv.parts.begin(), lv.parts.end(), [&](const LV& p) { return feeds_live_force(p); });
+        return (lv.sig && !lv.sig->local && force_sources_.contains(lv.sig->id)) || (lv.arr && force_sources_.contains(lv.arr->id));
+    }
+
     // Stores `val` (type ty(lv.w), already masked to lv.w) into the target.
     void emit_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
+        emit_raw_store(lv, val, nba, comb, o, in);
+        if (!nba && !comb && !force_sources_.empty() && feeds_live_force(lv))
+            o += ind_s(in) + (cur_cls_ ? "_g_top->" : "") + "_apply_live_forces();\n";
+    }
+
+    void emit_raw_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.concat) {
             const std::string cv = tmp();
@@ -14136,7 +14211,7 @@ protected:
                 const LV& p = lv.parts[i];
                 std::string v = lv.w > 64 ? slice_read(cv, lv.w, std::to_string(off), p.w)
                                           : and_mask(off ? "(" + cv + " >> " + std::to_string(off) + ")" : cv, p.w);
-                emit_store(p, v, nba, comb, o, in + 1);
+                emit_raw_store(p, v, nba, comb, o, in + 1);
                 off += p.w;
             }
             o += I + "}\n";
@@ -14237,6 +14312,44 @@ protected:
                 if (nba) s->nba_initial |= initial;
                 else (initial ? s->blk_initial : s->blk_process) = true;
             }
+            if (host_forced(s) && !shadow && !in_force_) {
+                // Complete the unforced value first. What the design sees is that value under the force.
+                const std::string fb = (cur_cls_ ? "_g_top->" : "") + host_base(s), id = std::to_string(s->id);
+                if (lv.slice) o += I + fb + " = " + host_unforced(s, cur_cls_ ? "_g_top->" : "", s->cpp) + ";\n";
+                Sig base = *s;
+                base.cpp = host_base(s);
+                base.forced = base.nba = false;
+                LV part = lv, whole;
+                part.sig = &base;
+                emit_store(part, val, false, false, o, in);
+                whole.sig = s;
+                whole.w = s->w;
+                emit_masked_store(whole, fb, nba, comb, o, in);
+                return;
+            }
+            emit_masked_store(lv, val, nba, comb, o, in);
+            return;
+        }
+        emit_array_store(lv, val, nba, comb, o, in);
+    }
+
+    // A forced top-level input keeps the value that the host drives beside the forced one.
+    bool input_force(const Sig* s) const { return s->top_port && s->dir == 1 && !s->vkind && !s->mixed_record && !s->local && !host_forced(s); }
+    static std::string input_base(const Sig* s) { return "_ib" + std::to_string(s->id); }
+    static std::string input_unforced(const Sig* s, const std::string& owner) {
+        return "vsim_rt::host_unforced(" + owner + s->cpp + ", " + owner + "fz" + std::to_string(s->id) + ", " + owner + input_base(s) + ")";
+    }
+    static std::string input_forced(const Sig* s, const std::string& owner) {
+        const std::string id = std::to_string(s->id);
+        return "vsim_rt::host_unforced(" + owner + input_base(s) + ", " + owner + "fz" + id + ", static_cast<" + stype(s->w) + ">(" + owner + "fv" + id + "))";
+    }
+
+    // A store to a model or local variable. Forced bits keep the forced value.
+    void emit_masked_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in);
+        {
+            Sig* s = lv.sig;
+            const bool shadow = nba && !s->local && !comb;
             const std::string tgt_raw = shadow ? s->shadow : s->cpp;
             const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + tgt_raw) : tgt_raw;
             const bool swide = s->w > 64;
@@ -14295,7 +14408,7 @@ protected:
                 else if (lv.w <= 64) body += " " + pending + ".set_u64(" + wl + ", " + std::to_string(lv.w) + ", ~0ULL);";
                 else body += " " + pending + ".set_wide(" + wl + ", ~" + stype(lv.w) + "{});";
             } else if (!timed_masks_ && !s->local && s->nba && !s->mixed && !nba && !comb) {
-                body += " " + pfx + s->shadow + " = " + pfx + s->cpp + ";";
+                body += " " + pfx + s->shadow + " = " + pfx + (host_forced(s) ? host_base(s) : s->cpp) + ";";
             }
             o += fpre;
             if (lv.slice && !swide) {
@@ -14307,8 +14420,11 @@ protected:
             }
             if (!fpost.empty()) o += fpost;
             if (!fpre.empty()) o += I + "}\n";
-            return;
         }
+    }
+
+    void emit_array_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in);
         if (lv.arr) {
             Arr* a = lv.arr;
             note_write(a->id);
@@ -14367,7 +14483,8 @@ protected:
             o += I + "  if (static_cast<uint64_t>(" + i + ") < " + extent + ") {\n";
             if (a->ew > 64) {
                 const size_t anw = (a->ew + 63) / 64;
-                const std::string apply_afw = afgd
+                // A queued write is masked when it commits, in case a release comes first.
+                const std::string apply_afw = afgd && !nba
                     ? ("for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nxt_aw.w[_wi] = (_nxt_aw.w[_wi] & ~" + afm + ".w[_wi]) | (" + afv + ".w[_wi] & " + afm + ".w[_wi]); ")
                     : std::string();
                 if (lv.slice) {
@@ -14375,7 +14492,7 @@ protected:
                     o += I + "    " + T + " " + nt + " = " + acc_arr(a) + "[" + i + "];\n";
                     if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + staged + ");\n";
                     else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + staged + ");\n";
-                    if (afgd) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
+                    if (!apply_afw.empty()) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
                     if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else {
                         if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
@@ -14384,7 +14501,7 @@ protected:
                 } else {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + staged + ";\n";
-                    if (afgd) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
+                    if (!apply_afw.empty()) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
                     if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
                     else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
@@ -14404,6 +14521,11 @@ protected:
             o += I + "    const uint64_t " + mt + " = " + mk + "; const uint64_t " + vt + " = " + vv + ";\n";
             if (nba) {
                 o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + mt + ", " + vt + "});\n";
+            } else if (host_forced(a) && !in_force_) {
+                const std::string fb = apfx + host_base(a) + "[" + i + "]";
+                o += I + "    " + fb + " = static_cast<" + T + ">((vsim_rt::host_unforced(" + acc_arr(a) + "[" + i + "], " + afm + ", " + fb + ") & ~" + mt + ") | " + vt + ");\n";
+            }
+            if (nba) {
             } else if (track_ && comb) {
                 const std::string nt = tmp();
                 std::string expr_v = "(static_cast<uint64_t>(" + acc_arr(a) + "[" + i + "]) & ~" + mt + ") | " + vt;
@@ -17154,6 +17276,17 @@ protected:
         }
     }
 
+    // A static task writes its formals in place, so every way out copies them back.
+    void copy_static_outputs(std::string& o, const std::string& I) const {
+        if (cur_fn_->static_formal_decls.empty()) return;
+        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
+            const Sig* p = cur_fn_->params[i];
+            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
+            if (p && p->is_static_formal && dir != 1)
+                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
+        }
+    }
+
     unsigned synchronous_forever_depth_=0;
     Node* cur_root_stmt_ = nullptr;
 
@@ -17469,6 +17602,133 @@ protected:
     // Non-null only while emitting a validated unconditional fork site.
     Node* detached_site_=nullptr;
 
+    // IEEE 1800-2023 12.4.2.1: a unique, unique0 or priority violation found in a
+    // combinational process is pending until the process has settled. Evaluating
+    // the process again drops the report, so a glitch is never reported.
+    std::map<std::tuple<const Node*, std::string, bool>, size_t> qual_sites_;
+    std::vector<std::string> qual_reports_;
+
+    // Every settling pass evaluates every combinational process, but a process only
+    // runs again when something it reads has changed. Its messages and violation
+    // reports follow that rule through _vis, which its item computes first.
+    const Item* comb_item_ = nullptr;
+    std::vector<size_t> comb_quals_;
+    bool comb_visible_ = false;
+    std::map<const Item*, size_t> sense_ids_;
+
+    std::string visible_now(bool comb) {
+        if (!comb || cur_cls_ || cur_fn_ || !comb_item_) return "_init_done";
+        comb_visible_ = true;
+        return "_vis";
+    }
+    void gen_comb_item(Item& it) {
+        comb_item_ = &it;
+        comb_visible_ = false;
+        comb_quals_.clear();
+        std::string body;
+        gen_stmt(it.body, body, 3, true);
+        comb_item_ = nullptr;
+        it.code += "    {\n";
+        if (comb_visible_) {
+            const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
+            it.code += "      const bool _vis = _sense" + std::to_string(id) + "();\n";
+            if (!comb_quals_.empty()) {
+                it.code += "      if (_vis) {";
+                for (size_t q : comb_quals_) it.code += " _qual" + std::to_string(q) + ".clear();";
+                it.code += " }\n";
+            }
+        }
+        it.code += body + "    }\n";
+    }
+    // Compares what the whole process reads with what it read when it last ran.
+    std::string sense_members() const {
+        std::string o;
+        for (const auto& owned : items_) {
+            const auto found = sense_ids_.find(owned.get());
+            if (found == sense_ids_.end()) continue;
+            std::set<int> reads = owned->rw.reads, writes = owned->rw.writes;
+            for (const auto& peer : items_)
+                if (owned->grp >= 0 && peer->grp == owned->grp) {
+                    reads.insert(peer->rw.reads.begin(), peer->rw.reads.end());
+                    writes.insert(peer->rw.writes.begin(), peer->rw.writes.end());
+                }
+            std::vector<std::string> values;
+            bool comparable = !reads.empty();
+            size_t known = 0;
+            for (const auto& s : sigs_)
+                if (reads.contains(s->id)) {
+                    ++known;
+                    if (writes.contains(s->id) || s->local) continue;
+                    comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
+                    values.push_back(s->cpp);
+                }
+            for (const auto& a : arrs_)
+                if (reads.contains(a->id)) {
+                    ++known;
+                    if (writes.contains(a->id)) continue;
+                    comparable = comparable && a->akind == 0 && a->depth <= 1024 && !a->elem_cls && !a->elem_is_event &&
+                                 !a->elem_mixed_rec && a->elem_vif_def.empty() && !a->function_local && !a->block_array;
+                    values.push_back(a->cpp);
+                }
+            const std::string id = std::to_string(found->second);
+            o += "  bool _ran" + id + " = false;\n";
+            comparable = comparable && known == reads.size() && !values.empty();
+            std::string same, keep;
+            for (size_t i = 0; comparable && i < values.size(); ++i) {
+                const std::string last = "_last" + id + "_" + std::to_string(i);
+                o += "  std::remove_cvref_t<decltype(" + values[i] + ")> " + last + "{};\n";
+                same += " && " + last + " == " + values[i];
+                keep += "    " + last + " = " + values[i] + ";\n";
+            }
+            o += "  bool _sense" + id + "() {\n    if (!_init_done) return false;\n";
+            if (comparable) o += "    if (_ran" + id + same + ") return false;\n" + keep;
+            o += "    _ran" + id + " = true;\n    return true;\n  }\n";
+        }
+        return o;
+    }
+
+    // The statements that report a violation, or that queue the report.
+    std::string qual_violation(Node* s, const std::string& call, const std::string& value, bool multi, bool comb) {
+        const std::string owner = cur_cls_ ? "_g_top->" : "";
+        const std::string stop = opts_.stop_fail ? owner + "_record_task(true, true); " : "";
+        if (!compat()) return stop;
+        if (!comb || cur_cls_ || cur_fn_ || !comb_item_ || opts_.threads > 1) return "{ const uint64_t _v = " + value + "; (void)_v; " + owner + call + " } " + stop;
+        const auto [site, added] = qual_sites_.try_emplace({s, format_scope(), multi}, qual_reports_.size());
+        if (added) qual_reports_.emplace_back();
+        qual_reports_[site->second] = call + " " + stop;
+        comb_quals_.push_back(site->second);
+        return "_qual" + std::to_string(site->second) + ".push_back(" + value + "); _qual_any = true;";
+    }
+    std::string qual_members() const {
+        if (qual_reports_.empty()) return {};
+        std::string o = "  bool _qual_any = false;\n", body;
+        for (size_t i = 0; i < qual_reports_.size(); ++i) {
+            const std::string q = "_qual" + std::to_string(i);
+            o += "  std::vector<uint64_t> " + q + ";\n";
+            body += "    for (const auto _found = std::exchange(" + q + ", {}); const uint64_t _v : _found) { (void)_v; " + qual_reports_[i] + "}\n";
+        }
+        return o + "  void _qual_report() {\n    if (!_qual_any) return;\n    _qual_any = false;\n" + body + "  }\n";
+    }
+
+    // The report of a violated case statement. The value reaches it as _v.
+    std::string case_report(Node* s, const char* kind, bool multi, bool real, uint32_t width) const {
+        const std::string where = "\"" + cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", ";
+        const std::string stop = opts_.stop_fail ? "true" : "false";
+        if (real || width > 64)
+            return std::string("_ctx->qualifierViolation(\"") + kind + "\", \"case\", " + where + stop + ");";
+        return std::string("_ctx->qualifierCase") + (multi ? "Multi" : "None") + "Violation(\"" + kind + "\", " + where +
+               std::to_string(width) + "u, _v, " + stop + ");";
+    }
+    // A string selector compares as a string, whatever the length of its items.
+    bool is_string_case(Node* s, Node* c) {
+        if (opts_.four_state || s->get_field_int("VpiCaseType") != V::VpiCaseExact) return false;
+        if (is_str_expr(c)) return true;
+        for (Node* item : lst(s, "Case_items"))
+            for (Node* e : lst(item, "VpiExprs"))
+                if (is_str_expr(e)) return true;
+        return false;
+    }
+
     static int get_stmt_qual(const Node* node) {
         if (!node) return 0;
         for (Node* at : lst(node, "Attributes"))
@@ -17517,17 +17777,12 @@ protected:
         auto emit_violation = [&](std::string& dst, int d) {
             const std::string D = ind_s(d);
             std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
-            if (comb && !coro) en = "(" + owner + "_init_done && " + en + ")";
-            dst += D + "if (" + en + ") {\n";
-            if (compat()) {
-                dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"if\", \"" +
-                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
-                       (opts_.stop_fail ? "true" : "false") + ");\n";
-            }
-            if (opts_.stop_fail) {
-                dst += D + "  " + owner + "_record_task(true, true);\n";
-                if (coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
-            }
+            if (comb && !coro) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+            const std::string call = "_ctx->qualifierViolation(\"" + std::string(qkind) + "\", \"if\", \"" +
+                cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
+                (opts_.stop_fail ? "true" : "false") + ");";
+            dst += D + "if (" + en + ") {\n" + D + "  " + qual_violation(s, call, "0", false, comb && !coro) + "\n";
+            if (opts_.stop_fail && coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
             dst += D + "}\n";
         };
 
@@ -17919,7 +18174,10 @@ protected:
                 }
                 const int qual = get_stmt_qual(s);
                 const std::string cv = tmp();
-                if (is_real_case)
+                const bool is_str_case = is_string_case(s, c);
+                if (is_str_case)
+                    o += I + "{ const std::string " + cv + " = " + str_arg(c) + ";\n";
+                else if (is_real_case)
                     o += I + "{ const double " + cv + " = " + gen_real(c) + ";\n";
                 else
                     o += I + "{ const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
@@ -17936,6 +18194,10 @@ protected:
                     std::string cond;
                     for (Node* e : es) {
                         if (!cond.empty()) cond += " || ";
+                        if (is_str_case) {
+                            cond += "(" + cv + " == " + str_arg(e) + ")";
+                            continue;
+                        }
                         if (is_real_case) {
                             if (inside && e->object_type() == OT::Range)
                                 cond += "((" + cv + " >= " + gen_real(ref1(e, "Left_expr")) + ") && (" + cv + " <= " + gen_real(ref1(e, "Right_expr")) + "))";
@@ -18111,28 +18373,14 @@ protected:
                                       : sfull ? "synthesis full_case"
                                       : spar ? "synthesis parallel_case"
                                       : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
-                    const char* stop_s = opts_.stop_fail ? "true" : "false";
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
                         std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
-                        if (comb) en = "(" + owner + "_init_done && " + en + ")";
-                        dst += D + "if (" + en + ") {\n";
-                        if (compat()) {
-                            if (multi && !is_real_case && W <= 64) {
-                                dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                            } else if (!is_real_case && W <= 64) {
-                                dst += D + "  " + owner + "_ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                            } else {
-                                dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
-                            }
-                        }
-                        if (opts_.stop_fail) dst += D + "  " + owner + "_record_task(true, true);\n";
-                        dst += D + "}\n";
+                        if (comb) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+                        const uint32_t width = is_str_case ? 0 : W;
+                        const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
+                        dst += D + "if (" + en + ") {\n" + D + "  " +
+                               qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, comb) + "\n" + D + "}\n";
                     };
                     if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
@@ -18285,6 +18533,9 @@ protected:
                     return;
                 }
                 if (target && cur_fn_ && cur_fn_->is_task && target == cur_fn_->node) {
+                    // IEEE 1800-2023 9.6.2 leaves the outputs of a disabled task open.
+                    // Keep what the task wrote, as Verilator does.
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
@@ -18317,14 +18568,7 @@ protected:
                     return;
                 }
                 if (cur_fn_->is_task) {
-                    if (!cur_fn_->static_formal_decls.empty()) {
-                        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
-                            Sig* p = cur_fn_->params[i];
-                            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
-                            if (p && p->is_static_formal && dir != 1)
-                                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
-                        }
-                    }
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
@@ -18606,6 +18850,21 @@ protected:
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
                 const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
+                // Drivers settle once before the initial blocks run. A combinational
+                // process first runs after them, so its visible effects wait.
+                struct StartupGuard {
+                    std::string* o = nullptr;
+                    std::string end;
+                    ~StartupGuard() { if (o) *o += end; }
+                } startup_guard;
+                if (static const std::unordered_set<std::string> visible = {
+                        "$display", "$displayb", "$displayo", "$displayh", "$write", "$writeb", "$writeo", "$writeh",
+                        "$info", "$warning", "$error", "$fatal", "$stop", "$finish"};
+                    comb && !cur_cls_ && !cur_fn_ && compat() && visible.contains(nm)) {
+                    o += I + "if (" + visible_now(comb) + ") {\n";
+                    startup_guard.end = I + "}\n";
+                    startup_guard.o = &o;
+                }
                 if (trace_task(s, o, I, ctx_owner)) return;
                 if (nm=="$random" || nm=="$urandom") {
                     o+=I+"(void)("+system_random(s)+");\n";
@@ -18637,7 +18896,7 @@ protected:
                     return;
                 }
                 if (nm == "$stop" || nm == "$fatal" || nm == "$error") {
-                    const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                    const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                     size_t first = (nm == "$fatal" && !args.empty()) ? 1 : 0;
                     if (nm == "$error" && compat()) {
                         std::string bf = s->file.empty() ? std::string("<unknown>") : s->file;
@@ -18670,7 +18929,7 @@ protected:
                     return;
                 }
                 if (nm == "$sformat" && args.size() >= 2 && compat()) {
-                    const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                    const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                     std::string expr = "vsim_rt::sv_format_str({" + gen_fmt_list(args, 1) + "}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL)";
                     { TgtInfo ti = tgt_info(args[0]); store_str(ti, expr, o, in, comb); }
                     return;
@@ -18678,11 +18937,7 @@ protected:
                 if (compat()) {
                     if (gen_io_print(nm, args, I, o, in, comb)) return;
                     if (nm == "$c" || nm == "$cpure") {
-                        std::string code;
-                        for (Node* a : args) {
-                            if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) code += a->get_field_string("VpiValue").substr(7);
-                            else { SW sw = self(a); code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")"; }
-                        }
+                        const std::string code = embedded_code(args);
                         if (is_verilator_internal_c(code)) {
                             unsupported(s, "Verilator-internal $c code is not supported");
                             return;
@@ -18726,7 +18981,7 @@ protected:
                     return;
                 }
                 if (compat() && (nm == "$info" || nm == "$warning")) {
-                    const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+                    const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
                     std::string bf = s->file.empty() ? std::string("<unknown>") : s->file;
                     if (auto pos = bf.find_last_of("/\\"); pos != std::string::npos) bf.erase(0, pos + 1);
                     auto esc_pct = [](const std::string& in_s) {
@@ -18921,12 +19176,14 @@ protected:
                         } else if (!lv.slice && !cur_cls_ && !comb &&
                                    source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
                             force_links_[lv.sig->id][source->id] = {lv.sig, source};
+                            force_sources_.insert(source->id);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(source->id) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
                         } else if (!lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
                             force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
+                            note_force_sources(rhs);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
                         } else if (lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
@@ -18934,6 +19191,7 @@ protected:
                             if (!eid) eid = next_force_expr_id_++;
                             if (!force_slice_exprs_.contains(eid)) {
                                 force_slice_exprs_[eid] = {lv.sig, lv.lo, lv.w, rhs, cur_scope_};
+                                note_force_sources(rhs);
                                 force_slice_ids_by_sig_[lv.sig->id].push_back(eid);
                             }
                             const std::string sm = "((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")";
@@ -18994,10 +19252,11 @@ protected:
                         o += I + "  }\n" + I + "}\n";
                         return;
                     }
-                    SW rs = self(rhs);
-                    const uint32_t W = std::max(rs.w, lv.w);
+                    for (const LV* x : leaves)
+                        if (x->sig && input_force(x->sig)) o += I + P + input_base(x->sig) + " = " + input_unforced(x->sig, P) + ";\n";
+                    const bool real_target = !lv.concat && !lv.slice && lv.sig && lv.sig->vkind == 1;
                     in_force_ = true;
-                    emit_store(lv, fit(gen(rhs, W, rs.s), W, rs.s, lv.w), false, false, o, in);
+                    emit_store(lv, real_target ? real_store_expr(lv.sig->is_shortreal, gen_real(rhs)) : force_value(rhs, lv.w), false, false, o, in);
                     in_force_ = false;
                 }
                 bool settle_needed = false;
@@ -19005,9 +19264,14 @@ protected:
                     if (x->sig) {
                         Sig* fs = x->sig;
                         fs->forced = true;
-                        settle_needed = settle_needed || (!isf && fs->is_net);
+                        settle_needed = settle_needed || (!isf && (fs->is_net || continuously_driven(fs)));
                         const std::string fz = P + "fz" + std::to_string(fs->id);
                         const std::string fv = P + "fv" + std::to_string(fs->id);
+                        // Releasing an input shows what the host drives. Bits that stay forced are applied again.
+                        if (!isf && input_force(fs)) {
+                            o += I + P + input_base(fs) + " = " + input_unforced(fs, P) + ";\n";
+                            o += I + P + fs->cpp + " = " + P + input_base(fs) + ";\n";
+                        }
                         if (fs->w > 64 && fs->vkind == 0) {
                             const size_t nw = (fs->w + 63) / 64;
                             const std::string wm = tmp();
@@ -19039,6 +19303,7 @@ protected:
                             if (isf && fs->w <= 64 && fs->vkind == 0)
                                 o += I + fv + " = (" + fv + " & ~" + m + ") | (static_cast<uint64_t>(" + P + fs->cpp + ") & " + m + ");\n";
                         }
+                        if (!isf && input_force(fs)) o += I + P + fs->cpp + " = " + input_forced(fs, P) + ";\n";
                     } else if (x->arr) {
                         Arr* fa = x->arr;
                         fa->forced = true;
@@ -19108,7 +19373,7 @@ protected:
 
     // ---------------- file I/O and misc system tasks/functions ($fopen, $fscanf, $readmemh, $timeformat, ...) ----------------
     bool uses_post_ = false;  // $strobe/$monitor used: eval() must flush the postponed region
-    std::string ctx_ptr() const { return cur_cls_ ? "Verilated::defaultContextp()" : "_ctx"; }
+    std::string ctx_ptr() const { return cur_cls_ ? "Verilated::threadContextp()" : "_ctx"; }
     static std::string r32(const std::string& x) { return "(static_cast<uint64_t>(static_cast<int64_t>(" + x + ")) & 0xffffffffULL)"; }
     std::string fdx(Node* n) { return "vsim_rt::sv_u32(" + as_i64(n) + ")"; }
     std::string str_arg(Node* n) {
@@ -19300,6 +19565,34 @@ protected:
         return true;
     }
 
+    // The C++ text of a $c call. Strings are copied and expressions become values, except that `&` takes the address of
+    // a variable. `this->vlNamep` is the name of the instance.
+    std::string embedded_code(std::span<Node* const> args) {
+        std::string code;
+        for (Node* a : args) {
+            if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) {
+                code += a->get_field_string("VpiValue").substr(7);
+                continue;
+            }
+            const auto last = code.find_last_not_of(" \t");
+            const bool address = last != std::string::npos && code[last] == '&' && (last == 0 || code[last - 1] != '&');
+            if (const Ref r = address && a->object_type() == OT::RefObj ? resolve_ref(a) : Ref{}; r.sig && !r.sig->vkind && !r.sig->mixed_record) {
+                code += (cur_cls_ && !r.sig->local ? "_g_top->" : "") + r.sig->cpp;
+                if (cur_rw_ && !r.sig->local) { cur_rw_->reads.insert(r.sig->id); cur_rw_->writes.insert(r.sig->id); }
+                continue;
+            }
+            const SW sw = self(a);
+            code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")";
+        }
+        static constexpr std::string_view self_name = "this->vlNamep";
+        for (size_t at = 0; (at = code.find(self_name, at)) != std::string::npos;) {
+            const std::string name = "\"" + cstr(format_scope()) + "\"";
+            code.replace(at, self_name.size(), name);
+            at += name.size();
+        }
+        return code;
+    }
+
     static bool is_verilator_internal_c(const std::string& code) {
         if (code.find("this->") != std::string::npos ||
             code.find("VL_") != std::string::npos ||
@@ -19348,11 +19641,7 @@ protected:
             return "0ULL";
         }
         if (fnm == "$c" || fnm == "$cpure" || (fnm.size() > 2 && fnm[1] == 'c' && std::all_of(fnm.begin() + 2, fnm.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))) {
-            std::string code;
-            for (Node* a : args) {
-                if (a->object_type() == OT::Constant && a->get_field_string("VpiValue").rfind("STRING:", 0) == 0) code += a->get_field_string("VpiValue").substr(7);
-                else { SW sw = self(a); code += "(" + gen(a, std::max<uint32_t>(sw.w, 1), sw.s) + ")"; }
-            }
+            const std::string code = embedded_code(args);
             if (is_verilator_internal_c(code)) {
                 unsupported(call_node, "Verilator-internal $c code is not supported");
                 return "0ULL";
@@ -19509,7 +19798,7 @@ protected:
         std::string pre_decl;
         const std::string list = gen_fmt_list(args, first, &pre_decl, I + "  ", true);
         auto mk = [&](const std::string& now) { return "vsim_rt::sv_print_s(" + std::string(nl ? "true" : "false") + ", '" + std::string(1, rad) + "', {" + list + "}, " + now + ", " + std::to_string(scope_ticks_per_unit()) + "ULL)"; };
-        const std::string ct = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+        const std::string ct = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
         if (base == "display" || base == "write") {
             if (pre == 's') {
                 TgtInfo ti = tgt_info(args[0]);
@@ -19544,7 +19833,7 @@ protected:
     std::string gen_print(std::span<Node* const> args, size_t first, bool nl, char radix, const std::string& I) {
         std::string pre;
         std::string list = gen_fmt_list(args, first, &pre, I, true);
-        const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
+        const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
         return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n" + I + "}\n";
     }
 
@@ -19637,8 +19926,39 @@ protected:
     int sva_const(Node* n, int dflt) {
         if (!n) return dflt;
         if (n->object_type() == OT::Constant && n->get_field_string("VpiValue") == "STRING:$") return 100000;
-        ConstVal cv = parse_const(n);
-        return cv.ok ? static_cast<int>(cv.v()) : dflt;
+        if (const auto value = sva_const_value(n); value && *value >= INT_MIN && *value <= INT_MAX) return static_cast<int>(*value);
+        // Falling back to the default would check a different property.
+        unsupported(n, "SVA delay or repetition bound is not a constant");
+        sva_ctx_->ok = false;
+        return dflt;
+    }
+    std::optional<int64_t> sva_const_value(Node* n, int depth = 0) {
+        if (!n || depth > 64) return std::nullopt;
+        if (n->object_type() == OT::RefObj)
+            if (Node* param = resolve_ref(n).param) n = param;
+        if (n->object_type() != OT::Operation) {
+            const ConstVal cv = parse_const(n);
+            if (!cv.ok || cv.w > 64) return std::nullopt;
+            return cv.sgn && cv.w < 64 && cv.w > 0 ? static_cast<int64_t>(cv.v() << (64 - cv.w)) >> (64 - cv.w) : static_cast<int64_t>(cv.v());
+        }
+        std::vector<int64_t> v;
+        for (Node* operand : lst(n, "Operands")) {
+            const auto value = sva_const_value(operand, depth + 1);
+            if (!value || *value > INT_MAX || *value < INT_MIN) return std::nullopt;
+            v.push_back(*value);
+        }
+        const int64_t op = n->get_field_int("VpiOpType");
+        if (v.size() == 1 && op == V::VpiMinusOp) return -v[0];
+        if (v.size() == 1 && op == V::VpiPlusOp) return v[0];
+        if (v.size() != 2) return std::nullopt;
+        switch (op) {
+            case V::VpiAddOp: return v[0] + v[1];
+            case V::VpiSubOp: return v[0] - v[1];
+            case V::VpiMultOp: return v[0] * v[1];
+            case V::VpiDivOp: return v[1] ? std::optional(v[0] / v[1]) : std::nullopt;
+            case V::VpiModOp: return v[1] ? std::optional(v[0] % v[1]) : std::nullopt;
+            default: return std::nullopt;
+        }
     }
     static bool expr_has_future_gclk(Node* n, int depth = 0) {
         if (!n || depth > 64) return false;
@@ -19726,7 +20046,7 @@ protected:
             }
             if ((t == V::VpiNexttimeOp || t == V::VpiSNexttimeOp) && !ops.empty()) {
                 int k = 1;
-                if (ops.size() >= 2) k = sva_const(ref1(ops[1], "Left_expr"), sva_const(ops[1], 1));
+                if (ops.size() >= 2) k = sva_const(ops[1]->object_type() == OT::Range ? ref1(ops[1], "Left_expr") : ops[1], 1);
                 if (k >= 0) {
                     sva_seq(ops[0], steps, pmin + k, pmax + k);
                     return;
@@ -21593,13 +21913,15 @@ protected:
                 }
                 if (lower_inertial(it)) break;
                 [[fallthrough]];
-            case IK::Bind:
+            case IK::Bind: {
+                const Sig* held = host_held(it.lhs, it.lscope);
+                if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
                 gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                if (held) it.code = "    {\n" + it.code + "      vsim_rt::host_hold(" + held->cpp + ", _keep, " + host_driven(held) + ");\n    }\n";
                 break;
+            }
             case IK::Comb:
-                it.code += "    {\n";
-                gen_stmt(it.body, it.code, 3, true);
-                it.code += "    }\n";
+                gen_comb_item(it);
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
@@ -24390,7 +24712,10 @@ protected:
         }
         const int qual = get_stmt_qual(s);
         const std::string cv = tmp();
-        if (is_real_case)
+        const bool is_str_case = is_string_case(s, c);
+        if (is_str_case)
+            o += I + "{\n" + I + "  const std::string " + cv + " = " + str_arg(c) + ";\n";
+        else if (is_real_case)
             o += I + "{\n" + I + "  const double " + cv + " = " + gen_real(c) + ";\n";
         else
             o += I + "{\n" + I + "  const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
@@ -24407,6 +24732,10 @@ protected:
             std::string cond;
             for (Node* e : es) {
                 if (!cond.empty()) cond += " || ";
+                if (is_str_case) {
+                    cond += "(" + cv + " == " + str_arg(e) + ")";
+                    continue;
+                }
                 if (is_real_case) {
                     if (inside && e->object_type() == OT::Range)
                         cond += "((" + cv + " >= " + gen_real(ref1(e, "Left_expr")) + ") && (" + cv + " <= " + gen_real(ref1(e, "Right_expr")) + "))";
@@ -24468,29 +24797,14 @@ protected:
                               : sfull ? "synthesis full_case"
                               : spar ? "synthesis parallel_case"
                               : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
-            const char* stop_s = opts_.stop_fail ? "true" : "false";
             auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                 const std::string D = ind_s(d);
                 const std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
-                dst += D + "if (" + en + ") {\n";
-                if (compat()) {
-                    if (multi && !is_real_case && W <= 64) {
-                        dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                    } else if (!is_real_case && W <= 64) {
-                        dst += D + "  " + owner + "_ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                    } else {
-                        dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
-                    }
-                }
-                if (opts_.stop_fail) {
-                    dst += D + "  " + owner + "_record_task(true, true);\n";
-                    dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
-                }
+                const uint32_t width = is_str_case ? 0 : W;
+                const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
+                dst += D + "if (" + en + ") {\n" + D + "  " +
+                       qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, false) + "\n";
+                if (opts_.stop_fail) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
                 dst += D + "}\n";
             };
             if (qual == 2 && !spar) {
@@ -26441,6 +26755,19 @@ protected:
         return o;
     }
 
+    // `always @* x = ~x;` waits for a change of x that nothing else makes, and a process cannot wake itself (9.4.2).
+    bool wakes_itself_only(const Item& it) const {
+        if (it.rw.reads.empty() || opts_.vpi_objects || opts_.emit_vpi) return false;
+        for (const int r : it.rw.reads) {
+            if (!it.rw.writes.count(r)) return false;
+            for (const auto& other : items_)
+                if (other.get() != &it && other->rw.writes.count(r)) return false;
+            for (const Sig* p : top_ports_)
+                if (p->id == r && p->dir != 2) return false;
+        }
+        return true;
+    }
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -26453,7 +26780,8 @@ protected:
                 bool sole = true;
                 for (int w : it.rw.writes)
                     if (wcount[w] > 1) sole = false;
-                it.is_static = it.rw.reads.empty() && sole;
+                if (it.implicit_list && sole && wakes_itself_only(it)) it.code.clear();
+                it.is_static = (it.rw.reads.empty() && sole) || it.code.empty();
                 if (it.is_static) res_.stats.static_items++;
                 else comb.push_back(static_cast<int>(i));
             }
@@ -27117,6 +27445,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
         o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n";
@@ -27671,6 +28000,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             else
                 o += "  std::array<uint64_t, " + dp + "> _afm_" + aid + "{}, _afv_" + aid + "{};\n";
         }
+        for (auto& s : sigs_)
+            if (s->forced && input_force(s.get())) o += "  " + stype(s->w) + " " + input_base(s.get()) + "{};\n";
+        o += host_storage();
         if (any_mixed_force_)
             o += "  std::unordered_map<const void*, uint64_t> _mrfz_, _mrfv_;\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
@@ -27765,6 +28097,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (mt) o += "    std::lock_guard<std::mutex> lock(_task_mutex);\n";
         o += "    if (failed) { _aborted = true;";
         if (compat()) o += " _ctx->recordError();";
+        if (opts_.vpi_objects && opts_.stop_fail) o += "\n#ifdef VELOSIM_STOP_EXITS\n      vsim_vpi::Design::instance().abort();\n#endif\n   ";
         o += " }\n    if (halt) {";
         if (drains_finish()) o += "\n      if (!failed) { _finishing = true; _ctx->gotFinish(true); throw ModelExit{}; }\n";
         if (startup_edges_) {
@@ -27845,12 +28178,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto& it : items_)
             if (it->is_static) o += it->code;
         o += "  }\n";
+        std::string apply_live_forces;
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             o += "  void eval_comb" + K + "() {\n";
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
-            std::string live_forces_code;
+            std::string live_forces_code, live_exprs_code;
             if (!force_links_.empty()) {
                 for (int target : force_order_) {
                     const auto& links = force_links_.at(target);
@@ -27872,10 +28206,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const auto tid = std::to_string(target);
                     for (const auto& [eid, fe] : emap) {
                         cur_scope_ = fe.rscope;
-                        SW rs = self(fe.rhs);
-                        const uint32_t W = std::max(fe.target->w, rs.w);
-                        const std::string val = fit(gen(fe.rhs, W, rs.s), W, false, fe.target->w);
-                        live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
+                        const std::string val = force_value(fe.rhs, fe.target->w);
+                        live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
                              " = " + val + "; " + fe.target->cpp + " = static_cast<" +
                              stype(fe.target->w) + ">(fv" + tid + "); }\n";
                     }
@@ -27884,11 +28216,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     cur_scope_ = fse.rscope;
                     const auto tid = std::to_string(fse.target->id);
                     const auto es = std::to_string(eid);
-                    SW rs = self(fse.rhs);
-                    const uint32_t W = std::max(fse.w, rs.w);
-                    const std::string val = fit(gen(fse.rhs, W, rs.s), W, false, fse.w);
+                    const std::string val = force_value(fse.rhs, fse.w);
                     const std::string sm = "((" + lit(maskv(fse.w)) + " << (" + fse.lo + ")) & " + lit(maskv(fse.target->w)) + ")";
-                    live_forces_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
+                    live_exprs_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
                          "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << (" + fse.lo + ")) & _fm; fv" + tid +
                          " = (fv" + tid + " & ~_fm) | _sv; " + fse.target->cpp + " = static_cast<" +
                          stype(fse.target->w) + ">((static_cast<uint64_t>(" + fse.target->cpp + ") & ~_fm) | _sv); }\n";
@@ -27896,6 +28226,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 cur_scope_ = saved_sc;
                 cur_cls_ = saved_cls;
                 cur_rw_ = saved_rw;
+            }
+            // An expression can feed a link and a link can feed an expression.
+            live_forces_code = live_exprs_code + live_forces_code + (live_forces_code.empty() ? "" : live_exprs_code);
+            if (k == 0 && !force_sources_.empty()) {
+                apply_live_forces = "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
+                live_forces_code = "    _apply_live_forces();\n";
             }
             if (!live_forces_code.empty()) o += live_forces_code;
             if (cyclic_) {
@@ -27942,6 +28278,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  }\n";
             }
         }
+        o += apply_live_forces + sense_members() + qual_members();
         if (any_force_) {
             o += "  void _force_settle() {\n    init_static();\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
@@ -27954,7 +28291,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (!used_vif_defs_.empty()) o += emit_init_vifs(cls);
         if (has_dpi_) {
-            o += "  void _register_dpi_scopes() {\n";
+            o += "  void _register_dpi_scopes([[maybe_unused]] const char* nm) {\n";
             o += "    vsim_rt::DpiRuntime::keep_exports();\n";
             o += "    auto& _dr = vsim_rt::DpiRuntime::instance();\n";
             o += "    _dr.register_scope(\"$unit\", this, " + std::to_string(top_tunit_) + ", " + std::to_string(top_tprec_) + ");\n";
@@ -27976,21 +28313,32 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (!sm.pkg && !is_multitop_ && vfulls[si] != fulls[si]) {
                     o += "    _dr.register_scope(\"" + cstr(vfulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
                     o += "    _dr.link_alias(\"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
+                    // C code that constructs the model finds its scopes under the name it chose.
+                    if (opts_.root_access)
+                        o += "    _dr.name_scope(nm, \"" + cstr(vfulls[si].substr(4)) + "\", \"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
                 }
             }
             o += "  }\n";
         }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") : _vlSymsp_obj(*this) {\n" + bind_owner + "    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
-            o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") : _vlSymsp_obj(*this) {\n" + bind_owner + "    _ctx = ctx ? ctx : Verilated::threadContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
+            // Verilator keeps no sign, so a unit of 10 s or 100 s reads back as 100 ms or 10 ms.
+            const bool unsigned_unit = opts_.vpi_objects && opts_.vpi_product == "Verilator";
+            o += "    _ctx->timeunit(" + std::to_string(unsigned_unit ? -std::abs(top_tunit_) : top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n" + bind_owner;
         }
         if (opts_.autoflush) o += "    vsim_rt::sv_autoflush_flag() = true;\n";
-        if (has_dpi_) o += "    _register_dpi_scopes();\n";
+        if (has_dpi_) o += std::string("    _register_dpi_scopes(") + (compat() ? "nm" : "\"TOP\"") + ");\n";
         for (auto& a : arrs_)
             if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
+        if (opts_.vpi_objects) {
+            // The host's callbacks and the design's initial blocks both need the finished object, so time zero starts
+            // with the first eval().
+            if (registry()) o += "    _register_vpi();\n";
+            o += "    _register_vpi_objects(nm);\n  }\n  bool _started = false;\n  void _startup() {\n    _started = true;\n" + bind_owner;
+        }
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
         o += "    init_var_values();\n";
@@ -28043,6 +28391,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
                 o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
         }
+        if (!qual_reports_.empty()) o += "    _qual_report();\n";
         // A finish during startup leaves no later evaluation to drain the step.
         if (drains_finish()) o += "    if (_finishing) eval_p0();\n";
         o += "    }\n    } catch (const ModelExit&) {}\n";
@@ -28050,9 +28399,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (uses_post_) o += "    if (_finished && !_aborted) vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
         if (use_coro_) o += "    if (_finished) _coro_clear();\n";
         if (mt) o += "    if (!_finished) start_workers();\n";
-        if (vpi()) o += "    _register_vpi();\n";
+        if (registry() && !opts_.vpi_objects) o += "    _register_vpi();\n";
         o += "  }\n";
-        if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
+        if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
         o += "  void init_var_values() {\n" + init_code_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
@@ -28067,7 +28416,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : P.nba_sigs) st = st || !s->top_port;
             if (st) o += "    N" + K + " = R" + K + ";\n";
             for (Sig* s : P.nba_sigs)
-                if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
+                if (host_forced(s)) o += "    " + s->shadow + " = " + host_unforced(s, "", s->cpp) + ";\n";
+                else if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
             for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
             if (object_nba_ && k == 0) o += "    _nba_flush();\n";
@@ -28075,7 +28425,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (Sig* s : P.nba_sigs) {
                     const auto mask = "_pending" + std::to_string(s->id);
                     o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
-                         " & " + mask + ") | (" + s->cpp + " & ~" + mask + "));\n";
+                         " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
                 }
             }
             for (Sig* s : P.nba_sigs) {
@@ -28083,7 +28433,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 const auto mask = "_pending" + std::to_string(s->id);
                 if (s->vkind != 0) o += "    if (!" + mask + ") " + s->shadow + " = " + s->cpp + ";\n";
                 else o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
-                          " & " + mask + ") | (" + s->cpp + " & ~" + mask + "));\n";
+                          " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
             }
             if (st) o += "    R" + K + " = N" + K + ";\n";
             for (Sig* s : P.nba_sigs)
@@ -28091,6 +28441,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : P.nba_sigs) {
                 if (!s->forced || s->vkind != 0) continue;
                 const std::string id = std::to_string(s->id);
+                if (host_forced(s)) o += "    " + host_base(s) + " = " + s->cpp + ";\n";
                 if (s->w > 64) {
                     const size_t nw = (s->w + 63) / 64;
                     o += "    for (size_t _wi = 0; _wi < " + std::to_string(nw) + "; ++_wi) " + s->cpp + ".w[_wi] = (" + s->cpp + ".w[_wi] & ~fz" + id + ".w[_wi]) | (fv" + id + ".w[_wi] & fz" + id + ".w[_wi]);\n";
@@ -28107,6 +28458,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         const size_t anw = (a->ew + 63) / 64;
                         o += "    for (const auto& w : q_" + a->cpp + ") { auto _nv = w.val; for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nv.w[_wi] = (_nv.w[_wi] & ~_afm_" + aid + "[w.idx].w[_wi]) | (_afv_" + aid + "[w.idx].w[_wi] & _afm_" + aid + "[w.idx].w[_wi]); " + a->cpp + "[w.idx] = _nv; }\n";
                     } else {
+                        if (host_forced(a))
+                            o += "    for (const Nba& w : q_" + a->cpp + ") { auto& _b = " + host_base(a) + "[w.idx]; _b = static_cast<" + stype(a->ew) + ">((vsim_rt::host_unforced(" + a->cpp + "[w.idx], _afm_" + aid + "[w.idx], _b) & ~w.mask) | w.val); }\n";
                         o += "    for (const Nba& w : q_" + a->cpp + ") { const uint64_t _cv = (static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val; " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((_cv & ~_afm_" + aid + "[w.idx]) | (_afv_" + aid + "[w.idx] & _afm_" + aid + "[w.idx])); }\n";
                     }
                 } else {
@@ -28228,25 +28581,34 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
+        if (opts_.root_access) o += host_sync();
+        std::string inputs;
+        for (const auto& s : sigs_)
+            if (s->forced && input_force(s.get())) {
+                const std::string id = std::to_string(s->id);
+                inputs += " vsim_rt::host_drive(" + s->cpp + ", fz" + id + ", fv" + id + ", " + input_base(s.get()) + ");";
+            }
+        if (!inputs.empty()) o += "  void _input_sync() {" + inputs + " }\n";
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
-        const std::string react = evtick + (sva_actions_.empty() ? "" :
+        const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick + (sva_actions_.empty() ? "" :
             (sva_observe_.empty() ? std::string() : " _sva_observe();") +
             " if (!_finished && _sva_pending) _sva_react();");
-        const std::string finish_sva = (!sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
+        const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
             ? ("    if (_finished && !_aborted" + std::string(drains_finish() ? " && !_drained" : "") + ") { try { " +
+               std::string(qual_reports_.empty() ? "" : "_qual_report(); ") +
                std::string(sva_tick_ev_.empty() ? "" : "_sva_tick_ev(); ") +
                std::string(sva_observe_.empty() ? "" : "_sva_observe(); ") +
                std::string(sva_actions_.empty() ? "" : "if (_sva_pending) _sva_react(); ") +
                "} catch (const ModelExit&) {} }\n")
             : std::string();
         const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
-            (vpi() ? "_vpi_sync(); " : "") +
+            (inputs.empty() ? "" : "_input_sync(); ") + (opts_.root_access ? "_host_sync(); " : "") + (vpi() ? "_vpi_sync(); " : "") +
             (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             const std::string drained = drains_finish() ? "\n      _drained = true;" : "";
             const std::string finishing = drains_finish() ? "    if (_finishing) _finished = true;\n" : "";
-            o += "  void eval() {\n    if (_finished) return;\n" +
+            o += "  void eval() {\n" + std::string(opts_.vpi_objects ? "    if (!_started) _startup();\n" : "") + "    if (_finished) return;\n" +
                  std::string(drains_finish() ? "    [[maybe_unused]] bool _drained = false;\n" : "") + "    try {\n      " + vsync;
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
@@ -28300,12 +28662,14 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "        if (++spins < 4096u) relax(); else std::this_thread::yield();\n      }\n";
             o += "      seen = g;\n      if (_stop.load(std::memory_order_relaxed)) return;\n      run_bucket(b);\n      _done.fetch_add(1, std::memory_order_release);\n    }\n  }\n";
             o += "  void start_workers() { for (unsigned b = 1; b < " + std::to_string(T) + "; ++b) _thr.emplace_back([this, b] { worker(b); }); }\n";
-            o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
+            o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
-            o += "  void eval() {\n    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
+            o += "  void eval() {\n" + std::string(opts_.vpi_objects ? "    if (!_started) _startup();\n" : "") + "    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi();" + react + " } catch (const ModelExit&) {} }\n" + finish_sva + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
-        o += final_code() + "};\n";
+        o += final_code();
+        if (opts_.savable) o += archive_code(o, cls);
+        o += "};\n";
         if (has_dpi_export_) {
             o += gen_dpi_export_wrappers(cls);
         }
@@ -28318,8 +28682,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         return o;
     }
 
+#include "cpp_codegen_vpi.inc"
+
     // Read-only tracing shares VPI registration. Only active VPI can drive timed signals.
-    bool vpi() const { return opts_.emit_vpi || opts_.emit_trace; }
+    bool registry() const { return opts_.emit_vpi || opts_.emit_trace; }
+    bool vpi() const { return registry() || opts_.vpi_objects; }
     bool compat() const { return opts_.verilator_compat || vpi(); }
 
     std::string compat_members(const std::string& cls) {
@@ -28343,8 +28710,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
             }
         }
-        o += "  void eval_step() { eval(); }\n";
-        if (!vpi()) return o;
+        o += "  void eval_step() { eval(); }\n  void eval_end_step() {}\n";
+        if (opts_.vpi_objects) o += vpi_description(cls);
+        if (!registry()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
         o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
         o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
@@ -28775,6 +29143,7 @@ EmitResult Gen::run() {
             continue;
         }
     }
+    vpi_prepare();
     for (auto& s : sigs_)
         if (!s->local) {
             res_.stats.signals++;

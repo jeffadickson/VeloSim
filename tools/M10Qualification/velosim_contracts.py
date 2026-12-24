@@ -128,8 +128,16 @@ class Contracts(unittest.TestCase):
             t._write_status()
             row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
             self.assertEqual(row["ignored_options"], accepted[-1].split())
+            # Case directives add checks, so they go to the front end and are not ignored.
+            cases = self.root / "cases.vlt"
+            cases.write_text("`verilator_config\nfull_case -file \"t.v\"\nparallel_case -file \"t.v\" -lines 3\n")
+            t.ignored_options = []
+            start = len(t.events)
+            t.compile(v_flags2=[str(cases)])
+            self.assertEqual(t.ignored_options, [])
+            self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
             unsafe = []
-            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\n",
+            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\nlint_off -rule WIDTH\n",
                                           "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
                                           "inline -module \"a\"\n", "")):
                 path = self.root / f"unsafe{index}.vlt"
@@ -317,6 +325,33 @@ class Contracts(unittest.TestCase):
             t.execute(expect_filename=str(clean))
             self.assertNotIn("expected_stop", t.events[-1])
             t.golden_filename = str(clean)
+            t.passes()
+            # fails=test.vlt_all without a golden still asks for a stop.
+            with self.assertRaises(RuntimeError):
+                t.execute(fails=backend.VltAll())
+            t.rc = 1
+            t.execute(fails=backend.VltAll())
+            self.assertEqual(t.events[-1]["expected_stop"], "driver")
+
+    def test_verilator_bug_golden(self):
+        """A golden that records a Verilator bug asks for the correct result instead."""
+        t = self.test
+        t.name = "t_tri_struct_packed"
+        stop = self.root / "stop.out"
+        stop.write_text("%Error: t/x.v:1: Verilog $stop\nAborting...\n")
+        t.golden_filename = str(stop)
+        t.compile()
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            t.rc = 1
+            with self.assertRaises(RuntimeError):
+                t.execute(expect_filename=str(stop))
+            t.rc = 0
+            t.execute(expect_filename=str(stop))
+            event = t.events[-1]
+            self.assertIn("4925", event["verilator_bug_golden"])
+            self.assertFalse(event["checks"]["fails"])
+            self.assertTrue(event["checks"]["check_finished"])
+            self.assertIsNone(event["checks"]["expect_filename"])
             t.passes()
 
     def test_standalone_manifest_mismatch(self):
@@ -600,6 +635,7 @@ class Contracts(unittest.TestCase):
                                 (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", end), True),
                                 (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", illegal, end), False),
                                 (("%Error: t/a.v:4:1: Expecting a data type, not DOT: ''", end), True),
+                                (("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: Force / release statement with complex select expression", end), False),
                                 ((unsupported, "%Error: t/a.v:3:1: Modport item not found: 'p'",
                                   "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), True),
                                 ((unsupported, "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), False)):
@@ -824,7 +860,7 @@ class Contracts(unittest.TestCase):
     def test_self_driven_without_external_main(self):
         self.test.compile(make_main=False, verilator_flags2=["--binary"])
         self.assertIn("-DVS_SELF_DRIVEN=1", self.test.events[-1]["argv"])
-        for opts in ([], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
+        for opts in ([], ["--main"], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
             with self.assertRaises(RuntimeError):
                 self.test.compile(make_main=False, verilator_flags2=opts)
 
@@ -935,6 +971,56 @@ class Contracts(unittest.TestCase):
             self.assertEqual(result(), "invalid")
 
 
+class VpiRequests(unittest.TestCase):
+    """velosim_vpi accepts a closed list of options and refuses the rest."""
+
+    @staticmethod
+    def request(*flags):
+        import velosim_vpi
+        return velosim_vpi.Request(dict(make_flags=[], v_flags=["-f input.vc"], verilator_flags2=list(flags),
+                                        v_flags2=[], v_other_filenames=[]))
+
+    def test_selection(self):
+        import velosim_vpi
+        self.assertTrue(velosim_vpi.wanted(dict(verilator_flags2=["--exe --vpi x.cpp"], v_flags2=[])))
+        self.assertFalse(velosim_vpi.wanted(dict(verilator_flags2=["x.cpp"], v_flags2=["+define+vpi"])))
+        # The driver's own main program needs no VPI, but a generated one is not the driver's.
+        own = dict(verilator_flags2=["--exe x.cpp"], v_flags2=[], make_main=False)
+        self.assertTrue(velosim_vpi.wanted(own))
+        self.assertFalse(velosim_vpi.wanted({**own, "make_main": True}))
+        self.assertFalse(velosim_vpi.wanted({**own, "verilator_flags2": ["--exe --main x.cpp"]}))
+
+    def test_options(self):
+        made = self.request("--exe --vpi --public-depth 1 -LDFLAGS '-ldl -rdynamic' +define+A=1 -Wno-WIDTH t/a.cpp t/a.cpp")
+        self.assertTrue(made.exe and not made.binary)
+        self.assertEqual(made.reader, ["--public-depth", "1"])
+        self.assertEqual(made.frontend, ["-D", "A=1"])
+        self.assertEqual((made.sources, made.link), (["t/a.cpp"], ["-ldl", "-rdynamic"]))
+
+    def test_refusals(self):
+        import velosim_vpi
+        for flags in ("--vpi --converge-limit 5", "--vpi -Wno-fatal", "--vpi --public-depth x", "--vpi -LDFLAGS -lm",
+                      "--vpi --CFLAGS -DX", "--vpi --prefix 1a", "--vpi --public-depth", "--vpi notes.txt"):
+            with self.subTest(flags), self.assertRaises(velosim_vpi.Refused):
+                self.request(flags)
+
+    def test_control_file(self):
+        import velosim_vpi
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.vlt"
+            path.write_text('`verilator_config // note\npublic_flat_rw -module "t" -var "a*" @(posedge t.clk)\npublic_module -module "sub"\n')
+            self.assertEqual(velosim_vpi.control_rules(path), ["rule\tflat_rw\tt\ta*", "rule\tmodule\tsub\t"])
+            path.write_text('`verilator_config\nsformat -task "show" -var "text"\n')
+            formats = []
+            self.assertEqual((velosim_vpi.control_rules(path, formats), formats), ([], ["show.text"]))
+            self.assertEqual(self.request("--exe --vpi " + str(path)).frontend, ["--format-argument", "show.text"])
+            with self.assertRaises(velosim_vpi.Refused):
+                velosim_vpi.control_rules(path)
+            path.write_text('`verilator_config\nlint_off -rule WIDTH\n')
+            with self.assertRaises(velosim_vpi.Refused):
+                velosim_vpi.control_rules(path)
+
+
 class Comparison(unittest.TestCase):
     """Probe campaign accounting with one driver and deliberately stale evidence."""
 
@@ -944,8 +1030,8 @@ class Comparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             root = base / "test_regress"
-            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py",
-                     "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
+            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py", "velosim_vpi.py",
+                     "csharp/runtime/velosim_vpi_objects.hpp", "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
                      "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.dll",
                      "csharp/cli/vfe-cs.deps.json", "csharp/cli/vfe-cs.runtimeconfig.json",
                      "csharp/runtime/velosim_lv.hpp", "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp")
