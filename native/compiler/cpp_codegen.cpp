@@ -20027,6 +20027,7 @@ protected:
                              "; P.sync_abort = " + (sync_abort ? "true" : "false") +
                              "; P.ante_isolate = " + (ante_isolate ? "true" : "false") +
                              "; P.has_and_rhs = " + (has_and_rhs ? "true" : "false") +
+                             (kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg ? "; P.every_match = true" : "") +
                              ";\n      P.disable = " + dis + ";\n";
                 if (!acc_cond.empty()) sva_init_ += "      P.accept_cond = " + acc_cond + ";\n";
                 if (!rej_cond.empty()) sva_init_ += "      P.reject_cond = " + rej_cond + ";\n";
@@ -25981,7 +25982,7 @@ protected:
         if (coro_has_nba_) {
             o += "      bool _nba_step = false;\n";
             o += "      if (_coro_nba_pending) {\n";
-            o += "        _coro_nba_pending = false;\n";
+            o += "        _coro_nba_pending = false;\n" + cov_committed("        ", false);
             o += "        commit0();\n";
             o += "        snap0();\n";
             o += "        eval_comb0();\n";
@@ -27814,7 +27815,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();" : ("commit" + K + "();");
-                o += "      if (!_did_snap) break;\n      " + cmt + "\n" + (cov_active_ ? "      _vcov_cause |= _vcov_next;\n      _vcov_next = 0;\n" : "") + "      eval_comb" + K + "();\n    }\n";
+                o += "      if (!_did_snap) break;\n      " + cmt + "\n" + cov_committed("      ", use_coro_) + "      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
         }

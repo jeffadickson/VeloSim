@@ -1153,10 +1153,21 @@ uint32_t Planner::packed_width(Node* type) {
 bool Planner::packed_bits(Node* type, const std::string& name, uint32_t offset, std::vector<Bit>& out) {
     type = resolved_type(type);
     if (!type || out.size() > 65536) return false;
-    const auto ranges = list(type, "Ranges");
+    const auto declared = list(type, "Ranges");
+    std::vector<Node*> ranges(declared.begin(), declared.end());
     switch (type->object_type()) {
         case OT::LogicTypespec: case OT::BitTypespec: case OT::PackedArrayTypespec: {
             Node* element = ref(type, "Elem_typespec");
+            if (type->object_type() == OT::LogicTypespec && element) {
+                // The ranges go down to the bits, so leave out those inside an element.
+                uint64_t inside = 1;
+                while (!ranges.empty() && inside < packed_width(element)) {
+                    const auto b = bounds(ranges.back());
+                    if (!b) return false;
+                    inside *= extent(*b);
+                    ranges.pop_back();
+                }
+            }
             const auto expand = [&](auto&& self, size_t dim, const std::string& prefix, uint32_t at) -> bool {
                 if (dim == ranges.size()) {
                     if (element) return packed_bits(element, prefix, at, out);

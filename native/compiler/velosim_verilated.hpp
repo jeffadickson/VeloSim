@@ -2177,6 +2177,7 @@ struct Prop {
     std::function<bool()> enabled;
     bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
     bool ante_isolate = false, has_and_rhs = false;
+    bool every_match = false; // cover sequence: an attempt can match more than once
     uint64_t last_kill_seq = 0;
     Seq ante, cons, cons2;
     std::vector<Thread> ante_th;
@@ -2369,6 +2370,11 @@ struct Prop {
                 keep.push_back(std::move(g));
             } else {
                 const int m = advance(cons, g.th);
+                if (every_match) {
+                    passes += static_cast<uint64_t>(m);
+                    if (!g.th.empty()) keep.push_back(std::move(g));
+                    continue;
+                }
                 if (m > 0) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
                 if (g.th.empty()) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
                 keep.push_back(std::move(g));

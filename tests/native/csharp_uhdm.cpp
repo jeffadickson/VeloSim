@@ -46,7 +46,9 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven] "
-                 "[--stats file] [--make-json file]\n";
+                 "[--stats file] [--make-json file] "
+                 "[--coverage-{line,toggle,user,expr,fsm,underscore}] [--trace-coverage] [--coverage-keep-modules] "
+                 "[--coverage-expr-max n] [--coverage-max-width n] [--coverage-rules file.vlt]\n";
     return 2;
 }
 

@@ -95,6 +95,12 @@ void cov_place(const std::vector<CoverageHit>& hits, std::string& o, int in) {
     }
 }
 
+/// Lets logic that depends on clocked signals count, once their new values are in place.
+std::string cov_committed(const std::string& in, bool may_wait) const {
+    if (!cov_active_) return {};
+    return in + (may_wait ? "if (!_coro_nba_pending) " : "") + "{ _vcov_cause |= _vcov_next; _vcov_next = 0; }\n";
+}
+
 const Sig* cov_signal(const Node* variable) const {
     const auto found = sig_by_node_.find(variable);
     return found != sig_by_node_.end() && found->second->vkind == 0 ? found->second : nullptr;
@@ -188,7 +194,7 @@ void cov_find_causes() {
         for (const auto& it : items_) {
             if (it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb) continue;
             const RW& rw = it->grp >= 0 ? groups[it->grp] : it->rw;
-            uint64_t causes = kCovAll;
+            uint64_t causes = it->change_event ? 0 : kCovAll; // `always @(a)` waits for a change first.
             for (const int id : rw.reads)
                 if (const auto f = from.find(id); f != from.end()) causes |= f->second;
             cov_causes_[it.get()] = causes;
@@ -274,7 +280,7 @@ std::string cov_toggle_method() const {
             return test + ")";
         };
         machines += "  bool _vcov_clocked" + k + " = false;\n  " + stype(state->w) + " " + was + "{};\n";
-        body += "    if (_vcov_clocked" + k + ") {\n      _vcov_clocked" + k + " = false;\n";
+        body += "    if (_vcov_clocked" + k + (use_coro_ ? " && !_coro_nba_pending" : "") + ") {\n      _vcov_clocked" + k + " = false;\n";
         std::string unknown;
         for (size_t i = 0; i < machine.states.size(); ++i) {
             const int index = static_cast<int>(i);
