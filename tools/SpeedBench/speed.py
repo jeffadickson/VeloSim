@@ -11,6 +11,7 @@ import concurrent.futures
 import dataclasses
 import datetime
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -49,6 +51,8 @@ SKIP_NOTE = re.compile(r"^\s*// Recalculates (?:(only) logic|all logic after eac
 # A timing counts as uncertain above these: processors used by other programs, percent of Windows in use, and the
 # fastest run against the slowest.
 BUSY_PROCESSORS, BUSY_WINDOWS, UNSTEADY = 0.3, 15, 1.15
+MOST_OUTPUT = 50_000_000  # Characters read from a wavediff
+KEPT_NIGHTS = 5  # Nights whose waveforms stay on disk when the two wavediffs disagree.
 CYCLES_FILE = "_rtlmeter_cycles.txt"
 LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 150}  # seconds
 
@@ -386,6 +390,50 @@ def share_signals(first: Path, second: Path) -> tuple:
     return len(keep), (len(a) - len(keep), len(b) - len(keep))
 
 
+FILE_NUMBERS = re.compile(r" 10{22}[01]{9} != 10{22}[01]{9}$")  # Each simulator numbers the files it opens in its own way.
+
+
+DUPLICATES = re.compile(r"^Duplicate values in (.*): (\d+)$", re.MULTILINE)
+
+
+def judge(tool: Path, first: Path, second: Path) -> tuple:
+    """What one wavediff says about two waveforms, and the start of what it printed."""
+    start = time.perf_counter()
+    lines, count, printed, late = [], 0, 0, threading.Event()
+    with tempfile.TemporaryFile("w+", errors="replace") as errors:
+        process = subprocess.Popen([str(tool), "--no-attrs", str(first), str(second)], stdout=subprocess.PIPE,
+                                   stderr=errors, stdin=subprocess.DEVNULL, text=True, errors="replace")
+
+        def stop():
+            late.set()
+            process.kill()
+        timer = threading.Timer(300, stop)
+        timer.start()
+        for line in process.stdout:
+            if line.strip() and not FILE_NUMBERS.search(line.rstrip()):
+                count += 1
+                if count <= 1000:
+                    lines.append(line)
+            printed += len(line)
+            if printed > MOST_OUTPUT:  # One missing time step can print millions of lines.
+                process.kill()
+                break
+        process.stdout.close()
+        status = process.wait()
+        timer.cancel()
+        errors.seek(0)
+        complaint = errors.read(10000)
+    result = {"differences": count, "seconds": round(time.perf_counter() - start, 2), "all": printed <= MOST_OUTPUT}
+    if late.is_set():
+        complaint, status = "not finished after 300 s", 2
+    if status in (0, 1) or not result["all"]:
+        result |= {"verdict": "differ" if count or not result["all"] else "same", "first": lines[0].strip()[:300] if lines else ""}
+    else:
+        reasons = complaint.strip().splitlines() or [f"stopped with {status}"]
+        result |= {"verdict": "error", "first": reasons[0][:300]}
+    return result, "".join(lines) + complaint
+
+
 # ---------------------------------------------------------------- building models
 
 class Bench:
@@ -634,7 +682,6 @@ class Bench:
 
     def waves(self, design: Design) -> dict:
         """Compare the waveforms of both simulators, apart from the timed runs."""
-        tool = self.options.wavediff
         traces = {}
         for name, build in (("velosim", self.velosim), ("verilator", self.verilator)):
             exe, _ = build(design, True)
@@ -647,16 +694,37 @@ class Bench:
         shared, only = share_signals(traces["velosim"], traces["verilator"])
         if not shared:
             raise Failure("waves: the two waveforms have no signal in common")
-        done = subprocess.run([str(tool), "--no-attrs", str(traces["velosim"]), str(traces["verilator"])],
-                              capture_output=True, text=True, timeout=300)
-        (self.work / design.name / "wavediff.txt").write_text(done.stdout + done.stderr)
-        lines = (done.stdout if done.returncode == 1 else done.stderr or done.stdout).strip().splitlines()
-        if done.returncode == 1:  # Each simulator numbers the files it opens in its own way.
-            lines = [l for l in lines if not re.search(r" 10{22}[01]{9} != 10{22}[01]{9}$", l)]
-        return {"equal": done.returncode == 0 or (done.returncode == 1 and not lines), "status": done.returncode,
-                "differences": len(lines),
-                "first": lines[0][:300] if lines else "", "cycles": design.wave_cycles, "signals": shared,
-                "only_velosim": only[0], "only_verilator": only[1]}
+        tools, texts = {}, {}
+        for name, tool in self.options.wavediffs.items():
+            tools[name], texts[name] = judge(tool, traces["velosim"], traces["verilator"])
+            (self.work / design.name / f"wavediff-{name}.txt").write_text(texts[name])
+            if name == "WaveForge":  # Values that a file writes twice at the same time. Files without any aren't named.
+                found = {file: int(count) for file, count in DUPLICATES.findall(texts[name])}
+                tools[name]["duplicates"] = {side: found.get(str(file), 0) for side, file in traces.items()}
+        verdicts = {t["verdict"] for t in tools.values()}
+        agree = len(verdicts) == 1
+        speaks = next((t for t in tools.values() if t["verdict"] != "same"), None)
+        result = {"equal": verdicts == {"same"}, "agree": agree, "tools": tools, "first": speaks["first"] if speaks else "",
+                  "cycles": design.wave_cycles, "signals": shared, "only_velosim": only[0], "only_verilator": only[1],
+                  "bytes": sum(f.stat().st_size for f in traces.values())}
+        if not agree:
+            result["kept"] = str(self.keep(design, traces, texts))
+        return result
+
+    def keep(self, design: Design, traces: dict, texts: dict) -> Path:
+        """Keep two waveforms that the tools disagree about. Only the newest nights stay."""
+        nights = self.root / "disagreements"
+        folder = nights / datetime.date.today().isoformat() / design.name
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        for name, file in traces.items():
+            with open(file, "rb") as plain, gzip.open(folder / f"{name}.vcd.gz", "wb", compresslevel=1) as small:
+                shutil.copyfileobj(plain, small)
+        for name, text in texts.items():
+            (folder / f"wavediff-{name}.txt").write_text(text)
+        for old in sorted(f for f in nights.iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\d", f.name))[:-KEPT_NIGHTS]:
+            shutil.rmtree(old)
+        return folder
 
     def hot_spots(self, design: Design, exe: Path, cycles: int) -> dict:
         """Where VeloSim's model spends its time: the share of each function, and the busiest lines of the model."""
@@ -807,7 +875,8 @@ def report(night: dict, earlier: list) -> str:
         waves = d.get("waves")
         skips = d.get("skipping")
         idle = "not known" if not skips else "skipped" if skips["on"] else f"recalculated: {skips['reason']}"
-        look = "not compared" if waves is None else "same" if waves.get("equal") else "differ"
+        look = ("not compared" if waves is None else "same" if waves.get("equal") else
+                "the tools disagree" if not waves.get("agree", True) else "differ")
         doubts = disturbances(d)
         if doubts:
             against += " (uncertain)"
@@ -822,6 +891,14 @@ def report(night: dict, earlier: list) -> str:
                  for f, share in list(d["hot"]["functions"].items())[:5]]
         hot += [f"- **{name}**: " + ", ".join(parts),
                 *(f"  - {share:.1f}%: `{line[:110]}`" for line, share in list(d["hot"]["lines"].items())[:3])]
+    tools = []
+    for name, d in night["designs"].items():
+        if found := (d.get("waves") or {}).get("tools"):
+            size = d["waves"]["bytes"] / 1e6
+            tools.append(f"- {name} ({size:.1f} MB): " + ", ".join(
+                f"{tool} {t['verdict']} in {t['seconds']:.2f} s" for tool, t in found.items()))
+            if twice := found.get("WaveForge", {}).get("duplicates"):
+                tools[-1] += f". Values written twice at one time: VeloSim {twice['velosim']}, Verilator {twice['verilator']}"
     machine = night["machine"]
     text = [f"# Speed run {night['date']}", "",
             *(["**Nothing was measured: every design failed. The reasons are below.**", ""]
@@ -834,7 +911,7 @@ def report(night: dict, earlier: list) -> str:
             "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |",
             "|---|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
     for title, lines in (("Notes", [f"- {n}" for n in night["notes"]]), ("Failures", failures),
-                         ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
+                         ("Waveform tools", tools), ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
                          ("Not run tonight", [f"- {n}" for n in night["not_run"]])):
         if lines:
             text += [f"## {title}", "", *lines, ""]
@@ -900,7 +977,8 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.home() / "velosim-speed", help="folder for everything it makes")
     parser.add_argument("--verilator", type=Path, help="default: ROOT/verilator/bin/verilator")
     parser.add_argument("--dotnet", type=Path, default=Path.home() / ".dotnet/dotnet")
-    parser.add_argument("--wavediff", type=Path, help="WaveForge's wavediff. Default: ROOT/tools/wavediff")
+    parser.add_argument("--wavediff", type=Path, help="wavediff from wavetools. Default: ROOT/tools/wavediff")
+    parser.add_argument("--waveforge", type=Path, help="WaveForge's wavediff. Default: ROOT/tools/waveforge/wavediff")
     parser.add_argument("--stop-at", metavar="HH:MM", help="be finished by this local time")
     parser.add_argument("--designs", help="only these, separated by commas")
     parser.add_argument("--runs", type=int, default=5)
@@ -914,7 +992,8 @@ def main():
     options = parser.parse_args()
     options.root = options.root.resolve()
     options.verilator = options.verilator or options.root / "verilator/bin/verilator"
-    options.wavediff = options.wavediff or options.root / "tools/wavediff"
+    options.wavediffs = {"wavetools": options.wavediff or options.root / "tools/wavediff",
+                         "WaveForge": options.waveforge or options.root / "tools/waveforge/wavediff"}
     if options.threads > 1:
         raise SystemExit("VeloSim's models run on one thread, so a comparison with more threads wouldn't be fair")
     options.root.mkdir(parents=True, exist_ok=True)
@@ -952,9 +1031,12 @@ def main():
             raise SystemExit(f"Unknown designs: {', '.join(sorted(unknown))}")
         designs = [d for d in designs if d.name in wanted]
     designs = order(designs, earlier)
-    if not options.no_waves and not options.wavediff.is_file():
-        bench.notes.append(f"Waveforms were not compared, because {options.wavediff} is missing.")
-        options.no_waves = True
+    if not options.no_waves:
+        for name, tool in list(options.wavediffs.items()):
+            if not tool.is_file():
+                bench.notes.append(f"{name}'s wavediff did not check the waveforms, because {tool} is missing.")
+                del options.wavediffs[name]
+        options.no_waves = not options.wavediffs
     bench.build_tools()
 
     night = {"date": date, "started": datetime.datetime.now().isoformat(timespec="seconds"), "finished": False,
@@ -989,6 +1071,8 @@ def main():
                 entry["waves"] = {"equal": False, "first": str(failure)[:300]}
             if not entry["waves"]["equal"]:
                 bench.notes.append(f"{design.name} waveforms: {entry['waves']['first']}")
+            if "kept" in entry["waves"]:
+                bench.notes.append(f"**The two wavediffs disagree about {design.name}.** Its waveforms are in {entry['waves']['kept']}")
             print(f"{datetime.datetime.now():%H:%M:%S} {design.name} waveforms: "
                   f"{'same' if entry['waves']['equal'] else entry['waves']['first']}", flush=True)
     night["finished"] = True
