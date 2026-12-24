@@ -14,6 +14,12 @@ module t;
     return n == ONE;
   endfunction
 
+  // The size comes from the type, although the call itself can't be folded.
+  function logic [6:0] kept;
+    logic [6:0] last;
+    kept = last;
+  endfunction
+
   // Nets have their drivers' values when the first initial block runs.
   initial early = net;
 
@@ -26,6 +32,7 @@ module t;
     if ((2.5 inside {4'd2, [4'd3:4'd5]}) !== 1'b0) $stop;
     if ((2.5 > 4'd2) !== 1'b1 || (2.0 != 4'd2) !== 1'b0) $stop;
     if ($signed(4'hf) !== -1 || $unsigned(value) !== 4'd13) $stop;
+    if ($bits(kept()) !== 7 || kept() !== 7'bx) $stop;
     $display("XVALUES_4STATE_OK");
     $finish;
   end
