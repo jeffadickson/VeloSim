@@ -993,6 +993,7 @@ protected:
     bool settle_item_ = false;
     bool any_wide_ = false;
     std::unordered_set<int> cyc_left_;
+    std::unordered_map<int, int> loop_of_; // Settle loop of an item, if any
     int next_grp_ = 0;
     std::string init_code_;
     struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; Node* node = nullptr; };
@@ -23390,7 +23391,14 @@ protected:
             p.chg_types.clear();
             p.chg_ids.clear();
         }
-        for (auto& it : items_) gen_item(*it);
+        // Only a settle loop needs to see its writes.
+        const bool all = cov_active_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty() ||
+                         !force_sources_.empty();
+        for (size_t i = 0; i < items_.size(); ++i) {
+            track_ = cyclic_ && (all || loop_of_.count(static_cast<int>(i)));
+            gen_item(*items_[i]);
+        }
+        track_ = cyclic_;
         for (const auto& osc : oscillators_) {
             if (delayed_writes_.contains(osc.target->id) || opts_.threads != 1 || !opts_.allow_delays ||
                 mixed_clock_scope_ || !opts_.uniform_timescale || osc.target->forced || osc.target->nba)
@@ -28144,6 +28152,53 @@ protected:
         }
     }
 
+    // Strongly connected groups of combinational items (iterative Tarjan). Only a group
+    // with more than one item needs a settle loop.
+    static void find_loops(const std::vector<int>& comb, std::unordered_map<int, std::set<int>>& succ,
+                           std::unordered_map<int, int>& group, std::vector<std::vector<int>>& members) {
+        group.clear();
+        members.clear();
+        std::unordered_map<int, int> index, low;
+        std::vector<int> open;
+        std::unordered_set<int> on_open;
+        int counter = 0;
+        struct Frame { int node; std::set<int>::const_iterator next, end; };
+        for (int root : comb) {
+            if (index.count(root)) continue;
+            std::vector<Frame> frames;
+            const auto enter = [&](int n) {
+                index[n] = low[n] = counter++;
+                open.push_back(n);
+                on_open.insert(n);
+                const auto& out = succ[n];
+                frames.push_back({n, out.begin(), out.end()});
+            };
+            enter(root);
+            while (!frames.empty()) {
+                Frame& f = frames.back();
+                if (f.next != f.end) {
+                    const int m = *f.next++;
+                    if (!index.count(m)) enter(m);
+                    else if (on_open.count(m)) low[f.node] = std::min(low[f.node], index[m]);
+                    continue;
+                }
+                const int n = f.node;
+                frames.pop_back();
+                if (!frames.empty()) low[frames.back().node] = std::min(low[frames.back().node], low[n]);
+                if (low[n] != index[n]) continue;
+                members.emplace_back();
+                for (int m = -1; m != n;) {
+                    m = open.back();
+                    open.pop_back();
+                    on_open.erase(m);
+                    group[m] = static_cast<int>(members.size()) - 1;
+                    members.back().push_back(m);
+                }
+                std::sort(members.back().begin(), members.back().end());
+            }
+        }
+    }
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -28175,8 +28230,6 @@ protected:
             }
         }
         std::unordered_map<int, std::set<int>> succ;
-        std::unordered_map<int, int> indeg;
-        for (int i : comb) indeg[i] = 0;
         for (int j : comb) {
             for (int r : items_[static_cast<size_t>(j)]->rw.reads) {
                 auto it = writers.find(r);
@@ -28199,7 +28252,7 @@ protected:
                             }
                         }
                     }
-                    if (succ[i].insert(j).second) indeg[j]++;
+                    succ[i].insert(j);
                 }
             }
         }
@@ -28220,29 +28273,96 @@ protected:
                         if (!conflict)
                             for (int r : x.reads)
                                 if (y.writes.count(r)) { conflict = true; break; }
-                        if (conflict && succ[v[a]].insert(v[b]).second) indeg[v[b]]++;
+                        if (conflict) succ[v[a]].insert(v[b]);
                     }
             }
         }
-        std::priority_queue<int, std::vector<int>, std::greater<int>> ready;
+        std::unordered_map<int, int> group;
+        std::vector<std::vector<int>> members;
+        find_loops(comb, succ, group, members);
+        // A block may set a default that an item of the loop then overrides. The default has
+        // to run again in every pass, so the loop takes in each statement of that block which
+        // writes the same variable.
+        std::map<std::pair<int, int>, std::vector<int>> block_writers;
         for (int i : comb)
-            if (indeg[i] == 0) ready.push(i);
-        order_.clear();
-        std::unordered_set<int> done;
-        while (!ready.empty()) {
-            int i = ready.top();
-            ready.pop();
-            order_.push_back(i);
-            done.insert(i);
-            for (int j : succ[i])
-                if (--indeg[j] == 0) ready.push(j);
-        }
-        for (int i : comb)
-            if (!done.count(i)) {
-                order_.push_back(i);
-                cyclic_ = true;
-                cyc_left_.insert(i);
+            if (const Item& it = *items_[static_cast<size_t>(i)]; it.grp >= 0)
+                for (int w : it.rw.writes) block_writers[{it.grp, w}].push_back(i);
+        for (bool grown = true; grown;) {
+            grown = false;
+            for (const auto& list : members) {
+                if (list.size() < 2) continue;
+                for (int i : list) {
+                    const Item& it = *items_[static_cast<size_t>(i)];
+                    if (it.grp < 0) continue;
+                    for (int w : it.rw.writes)
+                        for (int other : block_writers[{it.grp, w}])
+                            if (group[other] != group[i])
+                                grown |= succ[i].insert(other).second | succ[other].insert(i).second;
+                }
             }
+            if (grown) find_loops(comb, succ, group, members);
+        }
+        std::vector<std::set<int>> next(members.size());
+        std::vector<int> waiting(members.size(), 0);
+        for (int i : comb)
+            for (int j : succ[i])
+                if (group[i] != group[j] && next[static_cast<size_t>(group[i])].insert(group[j]).second)
+                    waiting[static_cast<size_t>(group[j])]++;
+        // Lowest source index first, as before.
+        std::priority_queue<std::pair<int, int>, std::vector<std::pair<int, int>>, std::greater<>> ready;
+        for (size_t g = 0; g < members.size(); ++g)
+            if (!waiting[g]) ready.push({members[g].front(), static_cast<int>(g)});
+        order_.clear();
+        while (!ready.empty()) {
+            const int g = ready.top().second;
+            ready.pop();
+            const auto& list = members[static_cast<size_t>(g)];
+            if (list.size() > 1) {
+                cyclic_ = true;
+                // Order a loop by depth-first finish, which leaves few edges pointing back.
+                // The statements of one block stay together and in source order: nothing may
+                // read a variable between its default and its final value.
+                std::map<int, std::vector<int>> units;
+                std::unordered_map<int, int> unit_of;
+                std::unordered_map<int, int> first_of_block;
+                for (int i : list) {
+                    const int grp = items_[static_cast<size_t>(i)]->grp;
+                    const int unit = grp < 0 ? i : first_of_block.emplace(grp, i).first->second;
+                    units[unit].push_back(i);
+                    unit_of[i] = unit;
+                }
+                std::map<int, std::set<int>> after;
+                for (int i : list)
+                    for (int m : succ[i])
+                        if (group[m] == g && unit_of[m] != unit_of[i]) after[unit_of[i]].insert(unit_of[m]);
+                std::vector<int> post;
+                std::unordered_set<int> seen;
+                for (const auto& [root, unused] : units) {
+                    (void)unused;
+                    if (!seen.insert(root).second) continue;
+                    std::vector<std::pair<int, std::set<int>::const_iterator>> path;
+                    path.emplace_back(root, after[root].begin());
+                    while (!path.empty()) {
+                        auto& [unit, step] = path.back();
+                        if (step == after[unit].end()) {
+                            post.push_back(unit);
+                            path.pop_back();
+                            continue;
+                        }
+                        const int m = *step++;
+                        if (seen.insert(m).second) path.emplace_back(m, after[m].begin());
+                    }
+                }
+                for (auto it = post.rbegin(); it != post.rend(); ++it)
+                    for (int i : units[*it]) {
+                        order_.push_back(i);
+                        cyc_left_.insert(i);
+                        loop_of_[i] = g;
+                    }
+            } else order_.push_back(list.front());
+            for (int h : next[static_cast<size_t>(g)])
+                if (--waiting[static_cast<size_t>(h)] == 0) ready.push({members[static_cast<size_t>(h)].front(), h});
+        }
     }
 
     // ---- automatic partitioning of independent logic cones ----
@@ -29661,7 +29781,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 live_forces_code = "    _apply_live_forces();\n";
             }
             if (!live_forces_code.empty()) o += live_forces_code;
-            if (cyclic_) {
+            const bool whole = cyclic_ && (!live_forces_code.empty() || cov_active_);
+            if (whole) {
                 o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
                 if (!live_forces_code.empty()) o += live_forces_code;
             }
@@ -29672,32 +29793,69 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             const auto& order = parts_[k].comb;
             std::vector<std::string> bodies;
             bodies.reserve(order.size());
-            for (const int index : order) bodies.push_back(cov_gated(*items_[static_cast<size_t>(index)]));
+            for (size_t j = 0; j < order.size(); ++j) {
+                const auto found = whole ? loop_of_.end() : loop_of_.find(order[j]);
+                if (found == loop_of_.end()) {
+                    bodies.push_back(cov_gated(*items_[static_cast<size_t>(order[j])]));
+                    continue;
+                }
+                const int loop = found->second;
+                std::string text;
+                std::set<int> written;
+                size_t items = 0;
+                for (; j < order.size(); ++j, ++items) {
+                    const auto same = loop_of_.find(order[j]);
+                    if (same == loop_of_.end() || same->second != loop) break;
+                    text += items_[static_cast<size_t>(order[j])]->code;
+                    const auto& w = items_[static_cast<size_t>(order[j])]->rw.writes;
+                    written.insert(w.begin(), w.end());
+                }
+                --j;
+                // A block may write a default and then the real value. Compare what a pass
+                // leaves behind, so that such a write does not count as a change.
+                std::string save, same;
+                size_t found_sigs = 0;
+                for (const auto& sig : sigs_)
+                    if (written.count(sig->id)) {
+                        ++found_sigs;
+                        const std::string old = "_old" + std::to_string(sig->id);
+                        save += "    const auto " + old + " = " + sig->cpp + ";\n";
+                        same += (same.empty() ? "" : " && ") + ("(" + old + " == " + sig->cpp + ")");
+                    }
+                if (found_sigs != written.size()) {
+                    // Arrays and objects keep the change flag their writes set.
+                    save = "    _chg" + K + " = false;\n";
+                    same = "!_chg" + K;
+                }
+                // A value may have to cross every item of the loop, one item per pass.
+                const std::string limit = std::to_string(std::max<size_t>(32, items + 1));
+                bodies.push_back("    for (int _it = 0; _it < " + limit + "; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    }\n");
+            }
             auto body = [&](size_t j) -> const std::string& { return bodies[j]; };
             constexpr size_t target = 32 * 1024;
             size_t total = 0;
-            for (size_t j = 0; j < order.size(); ++j) total += body(j).size();
+            for (size_t j = 0; j < bodies.size(); ++j) total += body(j).size();
             std::vector<size_t> ends;
             if (total > 4 * target) {
                 size_t bytes = 0;
-                for (size_t j = 0; j < order.size(); ++j) {
+                for (size_t j = 0; j < bodies.size(); ++j) {
                     if (bytes >= target && !body(j).empty()) {
                         ends.push_back(j);
                         bytes = 0;
                     }
                     bytes += body(j).size();
                 }
-                if (!ends.empty()) ends.push_back(order.size());
+                if (!ends.empty()) ends.push_back(bodies.size());
             }
             const auto helper = [&](size_t n) {
                 return "_comb_part" + K + "_" + std::to_string(n) + "()";
             };
             if (ends.empty()) {
-                for (size_t j = 0; j < order.size(); ++j) o += body(j);
+                for (size_t j = 0; j < bodies.size(); ++j) o += body(j);
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
-            if (cyclic_) o += std::string(cov_active_ ? "    _vcov_cause = 0;\n" : "") + "    if (!_chg" + K + ") break;\n    }\n";
+            if (whole) o += std::string(cov_active_ ? "    _vcov_cause = 0;\n" : "") + "    if (!_chg" + K + ") break;\n    }\n";
             if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) _vcov_toggles();\n";
             o += "  }\n";
             size_t first = 0;
