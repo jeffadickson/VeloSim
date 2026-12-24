@@ -493,9 +493,9 @@ void name_resolution() {
        "t", "downward paths through instance interface ports (x.u.bus.data, a.bus[1].data)");
     {
         auto r = emit_text("interface bus_if(input logic clk); logic [7:0] data; endinterface\n"
-                           "module t(input logic clk); bus_if ba[2] (clk); endmodule\n", "t");
+                           "module t(input logic clk); bus_if ba[2] (~clk); endmodule\n", "t");
         CHECK(r.ok(), "interface array with header port connection");
-        CHECK(contains(r.header_source, "_clk = static_cast<uint8_t>(static_cast<uint64_t>(clk));"), "interface-array elements get their header port bound");
+        CHECK(contains(r.header_source, "_clk = static_cast<uint8_t>(((~static_cast<uint64_t>(clk)) & 0x1ULL));"), "interface-array elements get their header port bound");
     }
     ok("module sub(input logic x); logic internal; assign internal = x; endmodule\n"
        "module t; wire [2:0] X = 3'b011; sub subs[3] (.x(X)); sub b[1:3] (.x(1'b1));\n"
@@ -592,9 +592,9 @@ void name_resolution() {
               r.header_source.rfind(sample) == pos, "emit the upstream binding once before its dependent");
     }
     {
-        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c; endmodule\n", "t");
+        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c ^ 32'h1; endmodule\n", "t");
         CHECK(r.ok(), "net alias chain");
-        CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>(static_cast<uint64_t>(s0_a));"), "reads of an aliased net use the shared storage");
+        CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>((static_cast<uint64_t>(s0_a) ^ 0x1ULL));"), "reads of an aliased net use the shared storage");
     }
     {
         auto r = emit_text("module m1; localparam A = B - 3; localparam B = P + 2; parameter P = 0; int x = A; endmodule\n"
