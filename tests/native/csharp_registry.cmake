@@ -79,7 +79,7 @@ set(registered_probes
   portrace
   copyread
   onlychanged
-  directregs outlinedregs
+  directregs outlinedregs paddedregs viflogic
   forceskip
   quietclock
   countedloops

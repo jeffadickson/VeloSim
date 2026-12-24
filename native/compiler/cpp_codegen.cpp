@@ -28760,7 +28760,7 @@ protected:
         }
         if (shadowed.empty() && direct.empty()) return {};
         if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  struct DirectRegs" + K + " {\n" + direct +
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none of them lies in the padding after the others, which a commit copies too.\n  struct alignas(8) DirectRegs" + K + " {\n" + direct +
                "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
                "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
                (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
@@ -31428,6 +31428,15 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Each scheduled item owns its locals and ends at a complete
             // statement. Never split an item or reorder a producer and reader.
             const auto& order = parts_[k].comb;
+            // A virtual interface may also schedule an update of what logic drives. Keep the copy for the next commit
+            // equal, or that commit would bring the old value back, with nothing to run the logic again.
+            const auto follow = [&](const std::set<int>& written) {
+                std::string text;
+                if (skips_settle_)
+                    for (const Sig* s : parts_[k].nba_sigs)
+                        if (written.count(s->id) && !s->shadow.empty()) text += "    " + s->shadow + " = " + s->cpp + ";\n";
+                return text;
+            };
             std::vector<std::string> bodies;
             bodies.reserve(order.size());
             std::vector<int> body_items; // The first item of each body
@@ -31435,7 +31444,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 const auto found = whole ? loop_of_.end() : loop_of_.find(order[j]);
                 body_items.push_back(order[j]);
                 if (found == loop_of_.end()) {
-                    bodies.push_back(cov_gated(*items_[static_cast<size_t>(order[j])]));
+                    const Item& it = *items_[static_cast<size_t>(order[j])];
+                    bodies.push_back(cov_gated(it) + follow(it.rw.writes));
                     continue;
                 }
                 const int loop = found->second;
@@ -31468,7 +31478,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 }
                 // A value may have to cross every item of the loop, one item per pass.
                 const std::string limit = std::to_string(std::max<size_t>(32, items + 1));
-                bodies.push_back("    for (int _it = 0; _it < " + limit + "; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    }\n");
+                bodies.push_back("    for (int _it = 0; _it < " + limit + "; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    }\n" + follow(written));
             }
             auto body = [&](size_t j) -> const std::string& { return bodies[j]; };
             constexpr size_t target = 32 * 1024;
