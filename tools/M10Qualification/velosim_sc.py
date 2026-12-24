@@ -169,7 +169,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
                f"-DVM_COVERAGE={int(request.coverage)}", "-DVM_SC=1", "-D" + test.name.upper(), *request.defines]
     if request.vpi:
         defines.append("-DVELOSIM_VPI_OBJECTS")
-    compiler = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", "-pthread",
+    compiler = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", *velosim_vpi.cpu_flags(), "-pthread",
                 *("-I" + str(d) for d in includes if str(d) != "/usr/include"), *defines]
     if module_only:
         unit = out / "module.cpp"
@@ -188,7 +188,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     binary = out / "Vt"
     if p.get("verilator_make_cmake"):
         project = cmake_project([Path(s).resolve() for s in sources], [d for d in includes if str(d) != "/usr/include"],
-                                defines, [library.path])
+                                defines, [library.path], velosim_vpi.cpu_flags())
         binary = build_with_cmake(test, project, out, out / "cmake")
     else:
         test.step("native", 900, [*compiler, *sources, str(library.path), "-Wl,-rpath," + str(library.path.parent),

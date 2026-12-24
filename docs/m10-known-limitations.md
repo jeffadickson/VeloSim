@@ -1643,8 +1643,6 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - A character of a string inside a queue of an object (`h.names[0][1] = "x"`) can be read but not stored. That is refused.
 - A `chandle` cannot be the index of an associative array yet, and a parameterized class cannot be declared
   inside another parameterized class. A method cannot return a fixed array of real numbers. All three are refused.
-- Comparing a queue element that is a structure holding strings with another structure (`q[1] == s`) gives C++
-  that does not compile. Comparing two such variables works.
 - A module parameter whose value comes from a constant of a class declared in the same module
   (`localparam int N = c::N`) is refused. Declare the class in a package.
 - A constraint in a package class that cannot be solved yet stops the simulation when the object is
@@ -1654,8 +1652,9 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `$size` of a dimension below the first is refused when that dimension can be resized. Select a row first.
 - A queue of fixed rows of strings (`typedef string row[3:2]; typedef row list[$]`) cannot be stored
   whole in another queue. That is refused.
-- A local variable declared without `static` or `automatic` in a static function or task should keep its
-  value between calls (13.4.2). VeloSim starts it afresh on each call. One declared `static` keeps its value.
+- Locals of a static function or task keep their values between calls (13.4.2). Two overlapping or recursive
+  activations share a local only when it may be read before it is assigned, or is declared `static`; otherwise each
+  activation has its own.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.
@@ -1700,8 +1699,11 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Assertions are still evaluated in the time step in which `$finish` is called.
 
 ### Covergroups (C# path)
-A covergroup of a module, interface, program or package counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `ignore_bins`, `default` and transition bins work.
-- Not counted yet: covergroups in classes and generate blocks, `extends`, sampling by the start or end of a block, bins that a cross defines itself, transitions with repetitions, bins given by an expression, tolerance ranges and wildcard arrays. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
+A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `wildcard`, `ignore_bins`, `illegal_bins`, `default` and transition bins with repetitions work, also in classes and generate blocks.
+- An object with a covergroup is kept until the simulation ends, because `get_coverage()` adds up every instance.
+- A cross can name a variable, which gets a coverpoint of its own that counts in the group like any other. Its bins can use `binsof`, `intersect`, `with` and `matches`. A combination that no bin of the cross holds keeps an automatic bin, unless `option.cross_retain_auto_bins` is 0.
+- Not counted yet: covergroup `extends`, sampling by the start or end of a block, cross bins given by a set of values or naming one bin of an array, and coverpoints wider than 64 bits. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
+- `t_covergroup_trans`: `1 [->2]` needs two occurrences (19.5.2); Verilator takes one.
 - `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
@@ -1739,7 +1741,7 @@ A covergroup of a module, interface, program or package counts its bins (IEEE 18
 - A value-change process such as `always @(x)` runs once at time zero, as in Verilator. IEEE 1800-2023 9.4.2 requires a change first. This reverses the earlier divergence recorded for `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`, which now pass. `t_timing_intra_assign` depends on it.
 - A function may start a class task that consumes time. The task runs up to its first wait and continues as its own process. Tasks with output or reference arguments are rejected.
 - With `--no-timing`, a mailbox or semaphore is accepted only when nothing in the design can wait on it.
-- A block initializer of a `static` fixed array keeps zeros when it is a replicated pattern. An indexed array pattern such as `'{0: 7, default: 2}` loses its keys in an assignment.
+- A fixed array inside a structure can't be passed whole to a function (`f(s.v)`). That is refused.
 
 ### Deferred verification
 All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.
