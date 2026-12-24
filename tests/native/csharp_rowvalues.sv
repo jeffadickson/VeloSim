@@ -39,6 +39,8 @@ module t;
     if (keyed.num()!=1 || wildmap.num()!=1 || keyed["a"].size()!=0 || wildmap[5].size()!=0) $stop;
     fixed_rows[1]=new[2];
     if ($size(fixed_rows[1])!=2 || $right(fixed_rows[0])!=-1) $stop;
+    if ($left(fixed_rows[0])!=0 || $low(copy[0])!=0 || $increment(fixed_rows[1])!=-1) $stop;
+    if ($size(fixed_rows)!=2 || $dimensions(fixed_rows[1])!=2 || $unpacked_dimensions(fixed_rows[1])!=1) $stop;
     q.push_back(src);
     src[1]=0;
     if (q.size()!=1 || q[0][1]!=12) $stop;
