@@ -28081,6 +28081,14 @@ protected:
         }
         o += "    _coro_sched.check_dyn_triggers();\n";
         o += "  }\n";
+        if (commits_early()) {
+            // Whether no process is left to run before the scheduled updates.
+            o += "  bool _coro_quiet() {\n    _coro_check_triggers();\n    return !_finished && _coro_sched.deferred.empty() && _coro_sched.zero_delay.empty() &&\n"
+                 "           _coro_sched.dyn_ready.empty() && _coro_sched.nba_events.empty()";
+            for (const auto& tr : coro_trigs_) o += " &&\n           _ctrig_" + std::to_string(tr.id) + ".ready_q.empty()";
+            if (coro_has_wait_) o += " &&\n           _coro_wait_sched.waiting.empty()";
+            o += ";\n  }\n";
+        }
         o += "  bool _coro_resume_triggers() {\n";
         o += "    bool any = false;\n";
         for (const auto& tr : coro_trigs_)
@@ -28232,6 +28240,14 @@ protected:
     std::unordered_map<int, const Sig*> direct_sigs_;
     std::unordered_set<int> clock_seqs_; // Processes that can move a clock or reset at once
     bool may_wait_ = false;              // Whether direct registers may have to wait for a commit after all
+
+    // Whether an evaluation may commit by itself once no process is left to run, instead of
+    // going back to the scheduler first.
+    bool commits_early() const {
+        return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_.empty() && sva_tick_ev_.empty() &&
+               sva_observe_.empty() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
+               std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
+    }
 
     std::string settle_call() const { return skips_settle_ ? "_settle();" : "eval_comb0();"; }
 
@@ -28465,8 +28481,7 @@ protected:
 
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
-        // With processes that suspend, the scheduler commits once all that are ready have run.
-        if (!live_force().empty() || !P.chg_code.empty() || timed_masks_ || coro_has_nba_ || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
+        if (!live_force().empty() || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
         // A process that can move an edge may start others before the commit, and those must see the old values.
         std::set<int> clocks; // What the edges hang on
         for (const auto& [id, s] : sigs)
@@ -28481,7 +28496,7 @@ protected:
         }
         for (const auto& [i, writes] : moved)
             if (intersects(writes, clocks)) clock_seqs_.insert(i);
-        may_wait_ = !clock_seqs_.empty();
+        may_wait_ = !clock_seqs_.empty() || commits_early();
         if (may_wait_ && opts_.savable) return;
         std::unordered_map<int, int> writers;       // How many items write a signal or array
         std::unordered_map<int, std::set<int>> users; // Processes that read it
@@ -28534,7 +28549,7 @@ protected:
                 continue;
             }
             replace_name(body, s->shadow, s->cpp);
-            save += "      const auto " + old + " = " + (reads && may_wait_ ? "_was" + s->cpp.substr(s->cpp.find('.')) : s->cpp) + ";\n";
+            save += "      [[maybe_unused]] const auto " + old + " = " + (reads && may_wait_ ? "_was" + s->cpp.substr(s->cpp.find('.')) : s->cpp) + ";\n";
             if (r == readers_.end()) continue;
             std::map<int, uint64_t> bits;
             for (int c : r->second) bits[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
@@ -28545,6 +28560,7 @@ protected:
                                                     : "-static_cast<uint64_t>(!(" + old + " == " + s->cpp + ")) & " + lit(mask)) + ";\n";
             }
         }
+        if (!marks.empty()) marks = "      if constexpr (_checked) {\n" + marks + "      }\n";
         return "      {\n" + save + body + marks + "      }\n";
     }
 
@@ -28741,6 +28757,40 @@ protected:
                 if (a.from.size() == 1 && a.sources.empty() && a.size <= tail) join(c, *a.from.begin());
             }
         }
+        // A cell pays only if what it can skip outweighs comparing what it wrote. Its first reader in order can
+        // always take it in: a path between the two through another cell would make that one the first.
+        std::vector<std::set<int>> unit_writes(count);
+        for (size_t u = 0; u < count; ++u)
+            for (int i : settle_units_[u]) {
+                const auto& w = items_[static_cast<size_t>(i)]->rw.writes;
+                unit_writes[u].insert(w.begin(), w.end());
+            }
+        constexpr size_t per_compare = 360; // Characters of code that cost as much as one comparison
+        for (int round = 0; round < 6; ++round) {
+            const auto sorted = order();
+            std::vector<int> at(cells.size(), 0);
+            for (size_t n = 0; n < sorted.size(); ++n) at[static_cast<size_t>(sorted[n])] = static_cast<int>(n);
+            for (size_t c = 0; c < cells.size(); ++c)
+                for (int u : cells[c].units) cell[static_cast<size_t>(u)] = static_cast<int>(c);
+            bool changed = false;
+            std::set<int> touched;
+            for (int c : sorted) {
+                Cell& a = cells[static_cast<size_t>(c)];
+                if (a.gone || a.to.empty() || touched.count(c)) continue;
+                size_t compared = 0;
+                for (int u : a.units)
+                    for (int w : unit_writes[static_cast<size_t>(u)])
+                        if (const auto r = readers.find(w); r != readers.end())
+                            compared += std::any_of(r->second.begin(), r->second.end(), [&](int v) { return cell[static_cast<size_t>(v)] != c; });
+                if (a.size >= per_compare * (compared + 1)) continue;
+                const int first = *std::min_element(a.to.begin(), a.to.end(), [&](int x, int y) { return at[static_cast<size_t>(x)] < at[static_cast<size_t>(y)]; });
+                if (touched.count(first) || a.size + cells[static_cast<size_t>(first)].size > twin) continue;
+                join(c, first);
+                touched.insert(first);
+                changed = true;
+            }
+            if (!changed) break;
+        }
         cells_.clear();
         cell_of_.clear();
         auto& items = parts_[0].comb;
@@ -28831,7 +28881,14 @@ protected:
             auto& condition = compares[cause][r->second];
             condition += (condition.empty() ? "" : " | ") + ("!(" + s->cpp + " == " + s->shadow + ")");
         }
-        std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n    _woken = true;\n";
+        std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n";
+        if (two_versions_) {
+            size_t cost = 0;
+            for (const Sig* s : P.nba_sigs) cost += readers_.count(s->id) ? 7 : 0;
+            o += "    _reached |= _fired;\n    if (_steps >= _next_sample) _cost_checked += " + std::to_string(cost) + ";\n";
+        }
+        o += "    if constexpr (!_checks) {\n      _changed |= _fired;\n    } else {\n    _woken = true;\n";
+        if (two_versions_) o.replace(o.find("if constexpr"), 12, "if");
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
             if (cause != ~uint64_t{0}) o += "    if (_fired & " + lit(cause) + ") {\n";
@@ -28840,10 +28897,14 @@ protected:
         }
         for (const Arr* a : P.nba_arrs)
             if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", "!q_" + a->cpp + ".empty()");
-        return o;
+        return o + "    }\n";
     }
 
     // The settled logic, one function for each word of cells.
+    // A rough guess from the length of the generated code.
+    static size_t instructions(const std::string& text) { return text.size() / 40; }
+    bool two_versions_ = false; // Whether the model can also settle without checking for changes
+
     std::string settle_members(const std::vector<std::string>& bodies, const std::vector<int>& firsts) {
         constexpr size_t target = 64 * 1024;
         std::vector<std::string> code(cells_.size());
@@ -28864,6 +28925,7 @@ protected:
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::vector<std::string> parts(used.size());
+        std::vector<size_t> overhead(code.size(), 0); // Of the checks, in instructions
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -28891,22 +28953,77 @@ protected:
                 auto& condition = wakes[others];
                 condition += (condition.empty() ? "" : " | ") + ("!(" + old + " == " + s->second->cpp + ")");
             }
+            for (const auto& [others, condition] : wakes) overhead[c] += 6;
+            overhead[c] += 6 + 4 * static_cast<size_t>(std::count(save.begin(), save.end(), '\n'));
             std::string& o = parts[static_cast<size_t>(word)];
             o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save + code[c];
             for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition);
             o += wake_cells(always, "    ") + "    }\n";
         }
-        std::string o = "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
+        // Where nearly everything changes, checking for changes only costs time. Such a model measures for some
+        // steps how much really runs, and then may use a version that goes by the causes alone.
+        const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
+        two_versions_ = total <= 1536 * 1024 && !opts_.savable && !code.empty();
+        std::string o = two_versions_ ? "  bool _checks = true;\n  uint32_t _steps = 0;\n  uint32_t _next_sample = 64;\n  uint64_t _reached = 0;\n  uint64_t _cost_checked = 0;\n  uint64_t _cost_plain = 0;\n"
+                                      : "  static constexpr bool _checks = true;\n";
+        o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_any = 0;\n  uint64_t _seen_clock = 0;\n"
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         for (size_t n = 0; n < parts.size(); ++n)
             o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
+        const auto cause_mask = [&](size_t c) {
+            uint64_t mask = 0;
+            for (int u : cells_[c])
+                for (int i : settle_units_[static_cast<size_t>(u)]) mask |= item_causes_[i];
+            return mask;
+        };
+        if (two_versions_) {
+            // The plain version: neighbors with the same causes share a test.
+            std::vector<std::string> blocks(1);
+            std::map<uint64_t, uint64_t> costs; // Instructions behind each set of causes
+            for (size_t c = 0; c < code.size();) {
+                const uint64_t mask = cause_mask(c);
+                std::string text;
+                for (; c < code.size() && cause_mask(c) == mask; ++c) text += code[c];
+                costs[mask] += instructions(text);
+                if (blocks.back().size() > target) blocks.emplace_back();
+                blocks.back() += "    if (_moved " + (mask ? "& " + lit(mask) : std::string("== ~0ULL")) + ") {\n" + text + "    }\n";
+            }
+            std::string calls;
+            for (size_t n = 0; n < blocks.size(); ++n) {
+                o += "  void _settle_plain" + std::to_string(n) + "(const uint64_t _moved) {\n" + blocks[n] + "  }\n";
+                calls += "    _settle_plain" + std::to_string(n) + "(_moved);\n";
+            }
+            o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
+            o += "  uint64_t _plain_cost(const uint64_t _moved) const {\n    uint64_t _cost = 0;\n";
+            for (const auto& [mask, cost] : costs)
+                if (mask) o += "    if (_moved & " + lit(mask) + ") _cost += " + std::to_string(cost) + ";\n";
+            o += "    return _cost;\n  }\n  uint64_t _checked_cost(const size_t _word) const {\n    static constexpr uint32_t _costs[][64] = {";
+            std::vector<std::string> rows(used.size());
+            for (size_t c = 0; c < code.size(); ++c) rows[static_cast<size_t>(cell_bit_[c].first)] += std::to_string(instructions(code[c]) + overhead[c]) + ", ";
+            for (const auto& row : rows) o += "\n      {" + row + "},";
+            o += "\n    };\n    uint64_t _cost = 0;\n    for (uint64_t _bits = _run[_word]; _bits; _bits &= _bits - 1) _cost += _costs[_word][std::countr_zero(_bits)];\n    return _cost;\n  }\n";
+            // Between two steps nothing is marked or due, so the version can change there.
+            o += "  void _choose_version() {\n"
+                 "    if (_steps < _next_sample || _due || _woken) return;\n"
+                 "    if (_steps == _next_sample) {\n      _checks = true;\n      _cost_checked = _cost_plain = 0;\n      return;\n    }\n"
+                 "    if (_steps < _next_sample + 32) return;\n"
+                 "#ifdef VELOSIM_CHECK_SETTLE\n    _checks = (_next_sample >> 6) & 1;\n    _next_sample += 64;\n#else\n"
+                 "    _checks = _cost_checked < _cost_plain;\n    _next_sample = _steps + (_next_sample < 1024 ? 512 : 8192);\n#endif\n  }\n";
+        }
         o += "  void _settle_after(const uint64_t _moved) {\n    _changed = 0;\n    _woken = false;\n"
-             "    _seen_any = vsim_rt::g_touches.any;\n    _seen_clock = vsim_rt::g_touches.clock;\n"
-             "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
+             "    _seen_any = vsim_rt::g_touches.any;\n    _seen_clock = vsim_rt::g_touches.clock;\n";
+        if (two_versions_)
+            o += "    if (!_checks) {\n      _settle_plain(_moved);\n      ++_steps;\n      _choose_version();\n      return;\n    }\n"
+                 "    const bool _measures = _steps >= _next_sample;\n";
+        o += "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
         for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
         o += "    }\n";
-        for (size_t n = 0; n < parts.size(); ++n) o += "    if (_run[" + std::to_string(n) + "]) _settle_part" + std::to_string(n) + "();\n";
+        for (size_t n = 0; n < parts.size(); ++n) {
+            const std::string N = std::to_string(n);
+            o += "    if (_run[" + N + "]) " + (two_versions_ ? "{\n      if (_measures) _cost_checked += _checked_cost(" + N + ");\n      _settle_part" + N + "();\n    }\n" : "_settle_part" + N + "();\n");
+        }
+        if (two_versions_) o += "    if (_measures) _cost_plain += _plain_cost(_moved | _reached);\n    _reached = 0;\n    ++_steps;\n    _choose_version();\n";
         o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
         if (use_coro_)
             o += "    const auto& _t = vsim_rt::g_touches;\n"
@@ -31329,6 +31446,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 // A chain of distinct wait continuations can legitimately
                 // consume more than eight rounds in a single simulation tick.
                 if (wait_processes_) o += "    unsigned _rounds = 0;\n";
+                if (commits_early()) o += "    bool _launched = _coro_nba_pending; // By a process that suspends\n";
                 o += wait_processes_ ? "    for (;;) {\n"
                                      : "    for (int _nba = 0; _nba < 8; ++_nba) {\n";
                 if (startup_edges_) {
@@ -31337,6 +31455,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     o += "      bool _did_snap = active_slot;\n      active_slot = false;\n";
                 } else {
                     o += "      bool _did_snap = false;\n";
+                    if (commits_early()) o += "      bool _quiet = false;\n";
                 }
                 o += wait_processes_ ? "      for (;;) {\n"
                                      : "      for (int _act = 0; _act < 8; ++_act) {\n";
@@ -31457,10 +31576,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             for (int word : g.words) {
                                 const std::string w = std::to_string(word);
                                 body = "    uint64_t _new" + w + " = 0;\n" + body;
-                                marked += "    _run[" + w + "] |= _new" + w + ";\n";
+                                marked += "    if constexpr (_checked) _run[" + w + "] |= _new" + w + ";\n";
                             }
-                            joined_seqs += "  void " + name + (direct && may_wait_ ? "(const DirectRegs0& _was) {\n" : "() {\n") + body + marked + "  }\n";
-                            if (direct) stores += "        if (t" + std::to_string(trigger) + ") " + name + (may_wait_ ? "(_was);\n" : "();\n");
+                            joined_seqs += (direct ? "  template<bool _checked> void " : "  void ") + name + (direct && may_wait_ ? "(const DirectRegs0& _was) {\n" : "() {\n") + body + marked + "  }\n";
+                            const std::string args = may_wait_ ? "(_was)" : "()";
+                            if (direct) stores += "        if (t" + std::to_string(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
                             if (direct) stored.insert("t" + std::to_string(trigger));
                             else joined[g.items.front()] = name + "();";
                             gone.insert(g.items.begin() + (direct ? 0 : 1), g.items.end());
@@ -31519,6 +31639,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         if (clock_seqs_.count(ready.item)) movers.insert("t" + std::to_string(ready.trigger));
                     std::string wait = "_held", any_stored;
                     for (const auto& t : movers) wait += " || " + t;
+                    if (commits_early()) wait += " || !_coro_quiet()";
                     for (const auto& t : stored) any_stored += (any_stored.empty() ? "" : " || ") + t;
                     o += "        const bool _wait = " + wait + ";\n        if (" + any_stored + ") {\n"
                          "          decltype(_run) _marks;\n          DirectRegs0& _regs = R0;\n"
@@ -31528,11 +31649,18 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                          "          if (_wait) {\n            _next0 = _regs;\n            _regs = _was0;\n"
                          "            for (size_t _i = 0; _i < _run.size(); ++_i) {\n              _later[_i] |= _run[_i] & ~_marks[_i];\n"
                          "              _run[_i] = _marks[_i];\n            }\n            _held = true;\n          }\n        }\n"
-                         "        if (!_wait) break;\n        _settle();\n";
+                         "        if (!_wait) " + (commits_early() ? "{ _quiet = true; break; }" : "break;") + "\n        _settle();\n";
                 } else if (!stores.empty()) o += stores + "        break;\n";
                 else o += "        " + (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n";
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";
+                if (commits_early()) {
+                    if (stores.empty()) o += "      if (_did_snap && _coro_nba_pending) _quiet = _coro_quiet();\n";
+                    else o += "      if (_did_snap && _coro_nba_pending && !_quiet) _quiet = _coro_quiet();\n";
+                    o += "      if (_did_snap && _coro_nba_pending && _quiet) {\n        _coro_nba_pending = false;\n"
+                         "        if (_launched) _due |= " + lit(process_causes_) + ";\n        _launched = false;\n"
+                         "        commit0();\n        snap0();\n        _settle();\n        if (!_coro_quiet()) break;\n        continue;\n      }\n";
+                }
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
                     : (k == 0 && opts_.early_disable && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
                 o += "      if (!_did_snap) break;\n      " + cmt + "\n" + cov_committed("      ", use_coro_) + "      " +
