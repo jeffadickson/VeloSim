@@ -48,5 +48,9 @@ those not run for the longest time first.
 
 ## Results
 
+Every night also records VeloSim's hot spots: the share of time per function of the model, and its busiest lines. They
+come from one more run after the timing, with `sampler.cpp` loaded into the same program, so no profiler is needed.
+VeloSim's models are compiled with line numbers for this, which doesn't change their machine code.
+
 `ROOT/results/latest.md` is the report of the last night and `ROOT/results/nights/` has the numbers of every night. The
 column "Since the last night" compares with the last run of that design on the same machine.

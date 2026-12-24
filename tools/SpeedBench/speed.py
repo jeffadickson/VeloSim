@@ -6,6 +6,7 @@ two-state model with the same number of threads. The score is simulated clock cy
 without start-up. A design that VeloSim can't build or run stays in the report as a failure with its reason.
 """
 import argparse
+import collections
 import concurrent.futures
 import dataclasses
 import datetime
@@ -39,9 +40,11 @@ SOURCES = {  # name: (address, commit, or None for the newest main)
 }
 CXX = "clang++-19"
 CXX_OPTIONS = ["-O3", "-fvectorize", "-fslp-vectorize"]  # For both simulators.
+# Line numbers for the hot spots. They go into separate sections: the machine code stays the same.
+LINE_NUMBERS = "-gline-tables-only"
 FOUR_STATE_MARK = re.compile(r"velosim_lv\.hpp|vsim_rt::Lv<")
 CYCLES_FILE = "_rtlmeter_cycles.txt"
-LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 300}  # seconds
+LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 150}  # seconds
 
 
 @dataclasses.dataclass
@@ -143,7 +146,7 @@ def rtlmeter_design(src: Path, name: str) -> Design:
                   defines={k: v for part in parts for k, v in (part.get("verilogDefines") or {}).items()},
                   cpp=[folder / f for f in gather(parts, "cppSourceFiles")],
                   cpp_includes=[folder / f for f in gather(parts, "cppIncludeFiles")],
-                  velosim_defines=shared, options=gather(parts, "verilatorArgs"), long_args=long_args, long_files=long_files,
+                  velosim_defines=shared, options=[str(o) for o in gather(parts, "verilatorArgs")], long_args=long_args, long_files=long_files,
                   check_args=check_args, check_files=check_files, check_script=folder / script if script else None)
 
 
@@ -206,7 +209,7 @@ class Run:
     output: str
 
 
-def simulate(exe: Path, folder: Path, files, args, limit: float) -> Run:
+def simulate(exe: Path, folder: Path, files, args, limit: float, env=None) -> Run:
     """Run a model once in a fresh folder and count the cycles it simulated."""
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -220,7 +223,7 @@ def simulate(exe: Path, folder: Path, files, args, limit: float) -> Run:
     with open(log, "wb") as out:
         start = time.perf_counter()
         process = subprocess.Popen([str(exe), *args], cwd=folder, stdin=subprocess.DEVNULL, stdout=out,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
+                                   stderr=subprocess.STDOUT, start_new_session=True, env=env)
         stopped = threading.Event()
 
         def stop():
@@ -283,8 +286,12 @@ def share_signals(first: Path, second: Path) -> tuple:
                     scope.append(words[2])
                 elif words and words[0] == "$upscope":
                     scope.pop()
-                elif words and words[0] == "$var" and (".".join(scope), words[4], words[2]) not in keep:
-                    continue
+                elif words and words[0] == "$var":
+                    if (".".join(scope), words[4], words[2]) not in keep:
+                        continue
+                    # One simulator writes the range of a one-bit parameter and the other doesn't.
+                    bits = f" [{int(words[2]) - 1}:0]" if int(words[2]) > 1 and words[1] != "real" else ""
+                    line = f"{' '.join(words[:5])}{bits} $end\n"
                 body = bool(words) and words[0] == "$enddefinitions"
                 out.write(line)
         small.replace(path)
@@ -377,6 +384,9 @@ class Bench:
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             for job in [pool.submit(frontend), pool.submit(reader)]:
                 job.result()
+        self.sampler = self.root / "build/sampler.so"
+        command([CXX, "-std=c++20", "-O2", "-shared", "-fPIC", HERE / "sampler.cpp", "-o", self.sampler], self.root,
+                logs / "sampler.log", 120, self.env, "sampler build")
 
     # -- one model
 
@@ -409,6 +419,8 @@ class Bench:
                 elaborate += ["-G", option[2:]]
             elif option == "--timescale":
                 generate += [option, next(options)]
+            elif option in ("--unroll-count", "--unroll-stmts"):  # These only tune Verilator.
+                next(options)
             elif option in ("--autoflush", "--no-assert-case"):
                 generate.append(option)
             elif not option.startswith("-Wno-"):
@@ -438,7 +450,7 @@ class Bench:
             for f in design.cpp_includes:
                 shutil.copy(f, out)
             extra = ["-DVERILATOR", *design.cpp]
-        level = ["-O1"] if trace else CXX_OPTIONS
+        level = ["-O1"] if trace else [*CXX_OPTIONS, LINE_NUMBERS]
         step("compile", [CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{runtime}", "-DVS_TIMING_LOOP=1",
                          "-DVS_SELF_DRIVEN=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL", f"-DVS_TRACE={int(trace)}", '-DVS_TRACE_FILE="trace.vcd"',
                          self.src / "VeloSim/tools/M10Qualification/upstream_host.cpp", *extra, "-o", out / "model"])
@@ -536,6 +548,33 @@ class Bench:
         return {"equal": done.returncode == 0, "status": done.returncode, "differences": len(lines),
                 "first": lines[0][:300] if lines else "", "cycles": design.wave_cycles, "signals": shared,
                 "only_velosim": only[0], "only_verilator": only[1]}
+
+    def hot_spots(self, design: Design, exe: Path, cycles: int) -> dict:
+        """Where VeloSim's model spends its time: the share of each function, and the busiest lines of the model."""
+        folder = self.work / design.name / "profile"
+        file = self.work / design.name / "samples.txt"
+        file.unlink(missing_ok=True)
+        simulate(exe, folder, design.long_files, [*design.long_args, f"+max_cycles={cycles}"],
+                 self.options.seconds * 20 + 60, dict(os.environ, LD_PRELOAD=str(self.sampler), SPEED_BENCH_SAMPLES=str(file)))
+        samples = collections.Counter(file.read_text().split())
+        places = [a for a in samples if a.startswith("0x")]
+        found = subprocess.run(["addr2line", "-Cfe", str(exe)], input="\n".join(places), capture_output=True, text=True,
+                               timeout=300).stdout.splitlines()
+        source = (exe.parent / "Vt.h").read_text(errors="replace").splitlines()
+        functions, lines = collections.Counter(), collections.Counter()
+        for address, function, place in zip(places, found[::2], found[1::2]):
+            functions[re.sub(r"\(.*", "", function)] += samples[address]
+            path, _, number = place.split(" ")[0].rpartition(":")
+            if path.endswith("/Vt.h") and number.isdigit() and int(number) > 0:
+                lines[source[int(number) - 1].strip()[:160]] += samples[address]
+        for name, number in samples.items():
+            if not name.startswith("0x"):
+                functions[f"{name} (library)"] += number
+        total = max(sum(samples.values()), 1)
+
+        def share(counter, most):
+            return {name: round(100 * number / total, 1) for name, number in counter.most_common(most)}
+        return {"samples": total, "functions": share(functions, 10), "lines": share(lines, 10)}
 
     def time_models(self, design: Design, models: dict) -> dict:
         """Median speed of each model. The two take turns, so a change in the machine's load hits both."""
@@ -659,6 +698,15 @@ def report(night: dict, earlier: list) -> str:
                 shaky.append(f"- {name}, {who}: runs from {speed(s['slowest'])} to {speed(s['fastest'])}")
             if s["too_short"]:
                 shaky.append(f"- {name}, {who}: the program ends after {s['seconds']} s, too short to time well")
+    hot = []
+    for name, d in night["designs"].items():
+        if not d.get("hot"):
+            continue
+        old = next((n["designs"][name]["hot"]["functions"] for n in earlier if n["designs"].get(name, {}).get("hot")), None)
+        parts = [f"`{f}` {share:.0f}%" + (f" (was {old.get(f, 0):.0f}%)" if old else "")
+                 for f, share in list(d["hot"]["functions"].items())[:5]]
+        hot += [f"- **{name}**: " + ", ".join(parts),
+                *(f"  - {share:.1f}%: `{line[:110]}`" for line, share in list(d["hot"]["lines"].items())[:3])]
     machine = night["machine"]
     text = [f"# Speed run {night['date']}", "",
             f"VeloSim `{night['commits']['VeloSim']}`, front end `{night['commits']['velosim-frontend']}`, Verilator "
@@ -668,7 +716,7 @@ def report(night: dict, earlier: list) -> str:
             f"{night['runs']} runs. Slowest first.", "",
             "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Waveforms |",
             "|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
-    for title, lines in (("Failures", failures), ("Uncertain timings", shaky),
+    for title, lines in (("Failures", failures), ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
                          ("Not run tonight", [f"- {n}" for n in night["not_run"]]),
                          ("Notes", [f"- {n}" for n in night["notes"]])):
         if lines:
@@ -711,6 +759,10 @@ def one_design(bench: Bench, design: Design, built) -> dict:
             models[name], result["build"][name] = built[name].result()
         result["check"] = bench.check(design, models)
         result["speed"] = bench.time_models(design, models)
+        try:
+            result["hot"] = bench.hot_spots(design, models["velosim"], result["speed"]["velosim"]["cycles"])
+        except (Failure, OSError, subprocess.SubprocessError) as error:
+            bench.notes.append(f"{design.name} has no hot spots: {str(error)[:200]}")
     except Failure as failure:
         result["failure"] = str(failure)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
