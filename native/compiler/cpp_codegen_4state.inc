@@ -472,6 +472,10 @@ private:
                 }
                 if ((n->name() == "$time" || n->name() == "$stime") && args.empty())
                     return LT(sw.w) + "::from({" + time_value(n->name()) + "}, {0ULL})";
+                // The size comes from the type; the argument isn't evaluated.
+                if (n->name() == "$bits" && args.size() == 1 && args[0] && !resolve_arr_expr(args[0]) &&
+                    unsized_bits(args[0]).empty())
+                    return LT(sw.w) + "::from({" + std::to_string(self(args[0]).w) + "ULL}, {0ULL})";
                 if (n->name() == "$isunknown" && args.size() == 1) {
                     const SW a = self(args[0]);
                     return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";
