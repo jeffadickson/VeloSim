@@ -2410,11 +2410,19 @@ protected:
                 s->w = 64;
             } else if (its && its->object_type() == OT::InterfaceTypespec) {
                 init_vif_sig(s, its);
+            } else if (!opts_.four_state && its && its->object_type() == OT::StructTypespec &&
+                       !its->get_field_bool("VpiPacked") && unpacked_ts_has_string(its)) {
+                s->mixed_record = its;
+                s->w = 64;
+                ensure_mixed_record_type(its);
             }
             if (owner && dcode==1) {
                 auto* type=unwrap_ts(ref1(io,"Typespec"));
                 for (auto* field:owner->arr_fields)
-                    if (type && field->string_record==type) s->string_record=type;
+                    if (type && field->string_record==type) {
+                        s->string_record=type;
+                        s->mixed_record=nullptr;
+                    }
             }
             if (auto* ts = unwrap_ts(ref1(io, "Typespec")); ts && ts->object_type() == OT::InterfaceTypespec)
                 p->interface_inputs = true;
@@ -6144,6 +6152,31 @@ protected:
                 return;
             }
         }
+        if (rhs->object_type() == OT::HierPath) {
+            if (std::string place = mixed_record_place(rhs, ts, false); !place.empty()) {
+                o += I + lhs_cpp + " = " + place + ";\n";
+                cur_scope_ = saved_sc;
+                return;
+            }
+        }
+        if (rhs->object_type() == OT::BitSelect) {
+            Ref b = base_of(rhs);
+            Node* idx = ref1(rhs, "VpiIndex");
+            if (b.arr && idx && b.arr->axes.empty() && b.arr->fixed_axes.empty() && same_mixed_record(b.arr->elem_mixed_rec, ts)) {
+                if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
+                const std::string key = array_key(b.arr, idx), place = acc_arr(b.arr), et = arr_elem_cpp_type(b.arr);
+                // A select outside the array reads the default element.
+                if (b.arr->akind == 3)
+                    o += I + "{ const auto& _m = " + place + "; const auto _it = _m.find(" + key + "); " + lhs_cpp +
+                         " = _it == _m.end() ? " + et + "{} : _it->second; }\n";
+                else
+                    o += I + "{ const auto& _m = " + place + "; const int64_t _i = static_cast<int64_t>(" + key + ") - (" +
+                         std::to_string(b.arr->akind == 0 ? b.arr->lo : 0) + "LL); " + lhs_cpp +
+                         " = _i < 0 || static_cast<uint64_t>(_i) >= _m.size() ? " + et + "{} : _m[static_cast<size_t>(_i)]; }\n";
+                cur_scope_ = saved_sc;
+                return;
+            }
+        }
         if (rhs->object_type() == OT::FuncCall || rhs->object_type() == OT::MethodFuncCall) {
             if (Fn* rf = resolve_any_fn_call(rhs); rf && rf->ret && same_mixed_record(rf->ret->mixed_record, ts)) {
                 o += I + lhs_cpp + " = " + gen_self(rhs, self(rhs)) + ";\n";
@@ -6340,8 +6373,9 @@ protected:
             case OT::BitSelect: {
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok && ma.cls) return ma.cls;
                 std::vector<Node*> idxs;
-                if (Arr* na = sequence_chain_arr(n, idxs); na && na->elem_cls && idxs.size() == na->axes.size())
-                    return na->elem_cls;
+                // A partly selected nested sequence is a row, not one of its handles.
+                if (Arr* na = sequence_chain_arr(n, idxs); na && na->elem_cls)
+                    return idxs.size() == na->axes.size() ? na->elem_cls : nullptr;
                 Ref b = base_of(n);
                 if (b.arr && b.arr->elem_cls) return b.arr->elem_cls;
                 return nullptr;
@@ -6925,7 +6959,11 @@ protected:
     }
 
     std::string copy_object_output(Node* actual, Sig* formal, const std::string& value) {
-        if (formal->vkind == 3) {
+        if (formal->mixed_record) {
+            if (std::string place = mixed_record_place(actual, formal->mixed_record, true); !place.empty())
+                return place + " = " + value + "; ";
+            unsupported(actual, "record output requires a record variable");
+        } else if (formal->vkind == 3) {
             const auto kind = actual->object_type();
             if ((kind == OT::RefObj || kind == OT::HierPath || kind == OT::BitSelect) &&
                 class_assignable(formal->cls, infer_cls(actual)))
@@ -7061,6 +7099,35 @@ protected:
         return {};
     }
 
+    // A record with text or handle members as one value, for an argument or a new element.
+    std::string mixed_record_value(Node* type, Node* value) {
+        std::string body;
+        emit_mixed_record_assign("_r", type, value, cur_scope_, body, " ");
+        return "[&]{ " + mixed_rec_defs_.at(unwrap_ts(type)).cpp_name + " _r{};\n" + body + " return _r; }()";
+    }
+
+    // The storage of a record variable, member or element. Empty for anything else.
+    std::string mixed_record_place(Node* n, Node* type, bool write) {
+        if (!n) return {};
+        if (n->object_type() == OT::RefObj) {
+            Ref r = resolve_ref(n);
+            if (!r.sig || !same_mixed_record(r.sig->mixed_record, type)) return {};
+            if (!r.sig->local && cur_rw_) (write ? cur_rw_->writes : cur_rw_->reads).insert(r.sig->id);
+            return rd_raw(r.sig);
+        }
+        if (n->object_type() == OT::HierPath) {
+            if (MixedRecAccess ra = resolve_mixed_record_hier(n); ra.ok) {
+                if (!same_mixed_record(ra.nested_rec, type)) return {};
+                if (ra.root_sig && !ra.root_sig->local && cur_rw_)
+                    (write ? cur_rw_->writes : cur_rw_->reads).insert(ra.root_sig->id);
+                return ra.expr;
+            }
+            ClsAccess ca = resolve_cls_hier(n);
+            return ca.ok && ca.field_sig && same_mixed_record(ca.field_sig->mixed_record, type) ? ca.expr : std::string{};
+        }
+        return {};
+    }
+
     std::string gen_input_arg(Sig* param, Node* arg_expr) {
         if (!arg_expr) arg_expr = ref1(param->node, "Expr");
         if (!arg_expr) {
@@ -7069,8 +7136,10 @@ protected:
             if (param->vkind == 5) return "vsim_rt::VEvent::null_event()";
             if (param->vkind == 6) return vif_struct_name(param->vif_def) + "{}";
             if (param->vkind == 7) return "nullptr";
+            if (param->mixed_record) return mixed_rec_defs_.at(param->mixed_record).cpp_name + "{}";
             return zeroc(param->w);
         }
+        if (param->mixed_record) return mixed_record_value(param->mixed_record, arg_expr);
         if (param->vkind == 3) return gen_cls_expr(arg_expr, param->cls);
         if (param->vkind == 2) return gen_str_expr(arg_expr);
         if (param->vkind == 5) return gen_event_expr(arg_expr);
@@ -7219,6 +7288,16 @@ protected:
         return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_new(" + actuals + "); return _o; }()";
     }
 
+    // A constant or a pattern of constants means the same in every scope.
+    bool literal_value(Node* n) const {
+        if (!n) return false;
+        if (n->object_type() == OT::Constant) return true;
+        if (n->object_type() != OT::Operation || (n->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp &&
+                                                  n->get_field_int("VpiOpType") != V::VpiConcatOp)) return false;
+        const auto items = lst(n, "Operands");
+        return std::all_of(items.begin(), items.end(), [&](Node* item) { return literal_value(item); });
+    }
+
     // The default constructor has no formals. Base arguments belong to
     // the inheritance edge and must not be supplied by the allocator.
     std::string constructor_args(Node* n, Cls* type, std::span<Node* const> args) {
@@ -7236,7 +7315,7 @@ protected:
                 al += sequence_argument(n,p,i<args.size() ? arg : nullptr);
                 continue;
             }
-            if (!arg || (i >= args.size() && arg->object_type() != OT::Constant)) {
+            if (!arg || (i >= args.size() && !literal_value(arg))) {
                 unsupported(n, std::string(arg ? "nonliteral constructor default for " : "missing constructor argument for ") +
                                type->sv_name + "." + p->node->name());
                 return "nullptr";
@@ -7287,6 +7366,7 @@ protected:
                     return {};
                 }
             }
+            else if (p->mixed_record) al += mixed_record_value(p->mixed_record, arg);
             else if (p->vkind == 3) al += gen_cls_expr(arg, p->cls);
             else if (p->vkind == 2) al += gen_str_expr(arg);
             else if (p->vkind == 5) al += gen_event_expr(arg);
@@ -8425,8 +8505,16 @@ protected:
             unsupported(arg, "incompatible fixed-size array input argument");
             return local_storage(dst) + "{}";
         }
+        if (Fn* source = resolve_any_fn_call(arg); source && source->ret_akind && dst->akind <= 2) {
+            std::string body = "[&]() { " + local_storage(dst) + " _a{};\n";
+            emit_array_call(dst, arg, "_a", body, "  ");
+            return body + "  return _a; }()";
+        }
         std::string s = arr_expr_cpp(arg);
-        return s.empty() ? (local_storage(dst) + "{}") : s;
+        if (!s.empty()) return s;
+        if (!(arg->object_type() == OT::FuncCall && arg->name() == "__empty_queue__") && !is_null_node(arg))
+            unsupported(arg, "unsupported array argument");
+        return local_storage(dst) + "{}";
     }
 
     std::string arr_expr_cpp(Node* n) {
@@ -8826,7 +8914,7 @@ protected:
             const std::string pt = sig_cpp_type(proto->params[i], false);
             if (dir == 1 || i >= args.size()) {
                 call_args += gen_input_arg(proto->params[i], i < args.size() ? args[i] : nullptr);
-            } else if (proto->params[i]->vkind == 3 || proto->params[i]->vkind == 2 || proto->params[i]->vkind == 5 || proto->params[i]->vkind == 6 || proto->params[i]->vkind == 7) {
+            } else if (proto->params[i]->vkind == 3 || proto->params[i]->vkind == 2 || proto->params[i]->vkind == 5 || proto->params[i]->vkind == 6 || proto->params[i]->vkind == 7 || proto->params[i]->mixed_record) {
                 const std::string tv = tmp();
                 pre += pt + " " + tv + ((dir == 3 || dir == 4) ? (" = " + gen_input_arg(proto->params[i], args[i])) : "{}") + "; ";
                 post += copy_object_output(args[i], proto->params[i], tv);
@@ -8971,7 +9059,7 @@ protected:
                             continue;
                         }
                         const std::string pt = sig_cpp_type(m->params[i], false);
-                        if (m->params[i]->vkind == 3 || m->params[i]->vkind == 2 || m->params[i]->vkind == 5 || m->params[i]->vkind == 6 || m->params[i]->vkind == 7) {
+                        if (m->params[i]->vkind == 3 || m->params[i]->vkind == 2 || m->params[i]->vkind == 5 || m->params[i]->vkind == 6 || m->params[i]->vkind == 7 || m->params[i]->mixed_record) {
                             if ((dir == 3 || dir == 4) && i < args.size())
                                 lam += pt + " " + tv + " = " + gen_input_arg(m->params[i], args[i]) + "; ";
                             else
@@ -9246,6 +9334,7 @@ protected:
             if (mname == "push_back" && !args.empty()) {
                 if (a->elem_cls) return "(" + ac + ".push_back(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_back(" + gen_str_expr(args[0]) + "), 0ULL)";
+                if (a->elem_mixed_rec) return "(" + ac + ".push_back(" + mixed_record_value(a->elem_mixed_rec, args[0]) + "), 0ULL)";
                 SW av = self(args[0]);
                 uint32_t W = std::max(av.w, a->ew);
                 return "(" + ac + ".push_back(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
@@ -9253,6 +9342,7 @@ protected:
             if (mname == "push_front" && !args.empty()) {
                 if (a->elem_cls) return "(" + ac + ".push_front(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_front(" + gen_str_expr(args[0]) + "), 0ULL)";
+                if (a->elem_mixed_rec) return "(" + ac + ".push_front(" + mixed_record_value(a->elem_mixed_rec, args[0]) + "), 0ULL)";
                 SW av = self(args[0]);
                 uint32_t W = std::max(av.w, a->ew);
                 return "(" + ac + ".push_front(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
@@ -9265,6 +9355,7 @@ protected:
             if (mname == "insert" && args.size() >= 2) {
                 if (a->elem_cls) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_cls_expr(args[1], a->elem_cls) + "), 0ULL)";
                 if (a->elem_is_str) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_str_expr(args[1]) + "), 0ULL)";
+                if (a->elem_mixed_rec) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + mixed_record_value(a->elem_mixed_rec, args[1]) + "), 0ULL)";
                 SW av = self(args[1]);
                 uint32_t W = std::max(av.w, a->ew);
                 return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[1], W, av.s), W, false, a->ew) + ")), 0ULL)";
@@ -9664,7 +9755,7 @@ protected:
                 return {a.w, ref1(n, "Typespec") ? ts_signed(n) : a.s};
             }
             default:
-                err("unsupported operator (VpiOpType=" + std::to_string(t) + ")");
+                unsupported(n, "operator (VpiOpType=" + std::to_string(t) + ") used as a packed value");
                 return {1, false};
         }
     }
@@ -9731,13 +9822,22 @@ protected:
             : ("std::bit_cast<uint64_t>(static_cast<double>(" + dbl_expr + "))");
     }
 
+    // One element of an array member of a record. This only asks, so it leaves no errors behind.
+    MixedRecAccess record_element(Node* n) {
+        const size_t nerr = res_.errors.size();
+        MixedRecAccess ma = resolve_mixed_rec_access(n);
+        while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        return ma.ok && !ma.seq_akind ? ma : MixedRecAccess{};
+    }
+
     bool is_shortreal_expr(Node* n) {
         if (!n) return false;
         switch (n->object_type()) {
             case OT::ShortRealVar: return true;
             case OT::BitSelect: {
                 const auto base = base_of(n);
-                return base.arr && base.arr->elem_is_shortreal;
+                if (base.arr) return base.arr->elem_is_shortreal;
+                return base.expr && record_element(n).is_shortreal;
             }
             case OT::PartSelect: {
                 if (!n->get_field_bool("VpiStructMember")) return false;
@@ -9947,7 +10047,8 @@ protected:
         switch (n->object_type()) {
             case OT::BitSelect: {
                 const auto base = base_of(n);
-                return base.arr && base.arr->elem_is_real;
+                if (base.arr) return base.arr->elem_is_real;
+                return base.expr && record_element(n).is_real;
             }
             case OT::PartSelect: {
                 if (!n->get_field_bool("VpiStructMember")) return false;
@@ -10362,6 +10463,11 @@ protected:
             if (auto it = fn_by_node_.find(fn); it != fn_by_node_.end() && it->second->ret && it->second->ret->vkind == 7 &&
                 std::all_of(it->second->param_dirs.begin(), it->second->param_dirs.end(), [](int d) { return d == 1; }))
                 return gen_call_expr_raw(n);
+            // Any other call that returns a chandle, such as a method of the object another call returns.
+            if (Fn* callee = resolve_any_fn_call(n); callee && callee->ret && callee->ret->vkind == 7) {
+                SW sw = self(n);
+                return gen(n, std::max<uint32_t>(sw.w, 1), false);
+            }
         }
         SW sw = self(n);
         return "reinterpret_cast<void*>(static_cast<uintptr_t>(" + gen(n, std::max<uint32_t>(sw.w, 1), false) + "))";
@@ -11170,7 +11276,7 @@ protected:
         return code+"    }\n";
     }
 
-    std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "") {
+    std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "", bool display = false) {
         std::string list;
         int k = 0;
         for (size_t i = first; i < args.size(); ++i) {
@@ -11204,7 +11310,9 @@ protected:
                         if (is_str_expr(a))
                             list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(a) + ")";
                         else
-                            list += "vsim_rt::FmtArg::literal(\"" + clit(v.substr(7)) + "\")";
+                            list += "vsim_rt::FmtArg::literal(\"" + clit(v.substr(7)) + "\")" +
+                                (display && v.find('%') != std::string::npos ?
+                                 ".as_format(\"" + cstr(format_scope()) + "\", \"" + cstr(format_lib_scope()) + "\")" : "");
                         continue;
                     }
                     list += "vsim_rt::FmtArg::str(\"" + clit(v.substr(7)) + "\"";
@@ -12016,6 +12124,11 @@ protected:
             int64_t t = n->get_field_int("VpiOpType");
             auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
             const bool wide = W > 64;
+            // The size of a stream over a queue is known only at run time, so the
+            // context decides how many of its bits are read.
+            if ((t == V::VpiStreamLROp || t == V::VpiStreamRLOp) && is_unpacked_stream(n) &&
+                std::any_of(ops.begin(), ops.end(), [&](Node* item) { return stream_item_w(item) == 0; }))
+                return gen_unpacked_stream_expr(n, {W, false}, t == V::VpiStreamRLOp);
             switch (t) {
                 case V::VpiPlusOp:
                     return gen(op(0), W, S);
@@ -12213,6 +12326,7 @@ protected:
                     case RK::ClsField:
                         if (ca.field_sig->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + ca.expr + ")") : "0ULL";
                         if (ca.field_sig->vkind == 5) return "((" + ca.expr + ").is_null() ? 0ULL : 1ULL)";
+                        if (ca.field_sig->vkind == 6) return "(static_cast<bool>(" + ca.expr + ") ? 1ULL : 0ULL)";
                         if (ca.field_sig->vkind == 7) return chandle_bits(ca.expr);
                         return ca.field_sig->w > 64 ? ca.expr : ("static_cast<uint64_t>(" + ca.expr + ")");
                     case RK::ClsZeroMethod:
@@ -12384,7 +12498,7 @@ protected:
                             call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                         } else {
                             const std::string tv = tmp();
-                            if (f->params[i]->vkind == 3 || f->params[i]->vkind == 2 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7) {
+                            if (f->params[i]->vkind == 3 || f->params[i]->vkind == 2 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7 || f->params[i]->mixed_record) {
                                 if ((dir == 3 || dir == 4) && i < args.size())
                                     lam += pt + " " + tv + " = " + gen_input_arg(f->params[i], args[i]) + "; ";
                                 else
@@ -16405,7 +16519,7 @@ protected:
                 cur_scope_ = save;
                 return;
             }
-            if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls ||
+            if (b.arr && (b.arr->akind != 0 || b.arr->elem_is_str || b.arr->elem_cls || b.arr->elem_mixed_rec ||
                           b.arr->elem_is_event || !b.arr->elem_vif_def.empty() || (b.arr->elem_is_real && blocking))) {
                 if (!b.arr->axes.empty()) {
                     unsupported(lhs, "nested sequence indexed write");
@@ -16422,6 +16536,7 @@ protected:
                 else if (b.arr->elem_is_str) val = gen_str_expr(rhs);
                 else if (b.arr->elem_is_event) val = gen_event_expr(rhs);
                 else if (!b.arr->elem_vif_def.empty()) val = gen_vif_expr(rhs, b.arr->elem_vif_def);
+                else if (b.arr->elem_mixed_rec) val = mixed_record_value(b.arr->elem_mixed_rec, rhs);
                 else if (b.arr->elem_is_real) val = "static_cast<" + arr_elem_cpp_type(b.arr) + ">(" +
                                                     real_store_expr(b.arr->elem_is_shortreal, gen_real(rhs)) + ")";
                 else {
@@ -18150,7 +18265,7 @@ protected:
                         call += gen_arr_arg(s, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                     }
                     else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
-                    else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7) {
+                    else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7 || f->params[i]->mixed_record) {
                         const std::string tv = tmp();
                         pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv +
                                ((dir == 3 || dir == 4) && i < args.size() ? (" = " + gen_input_arg(f->params[i], args[i])) : "") + ";\n";
@@ -19124,7 +19239,7 @@ protected:
         if (pre == 's') { if (args.empty()) return true; first = 1; }
         const bool nl = base != "write";
         std::string pre_decl;
-        const std::string list = gen_fmt_list(args, first, &pre_decl, I + "  ");
+        const std::string list = gen_fmt_list(args, first, &pre_decl, I + "  ", true);
         auto mk = [&](const std::string& now) { return "vsim_rt::sv_print_s(" + std::string(nl ? "true" : "false") + ", '" + std::string(1, rad) + "', {" + list + "}, " + now + ", " + std::to_string(scope_ticks_per_unit()) + "ULL)"; };
         const std::string ct = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
         if (base == "display" || base == "write") {
@@ -19160,7 +19275,7 @@ protected:
     // Emits a vsim_rt::sv_print call for $display/$write-style system tasks (string constants + expressions).
     std::string gen_print(std::span<Node* const> args, size_t first, bool nl, char radix, const std::string& I) {
         std::string pre;
-        std::string list = gen_fmt_list(args, first, &pre, I);
+        std::string list = gen_fmt_list(args, first, &pre, I, true);
         const std::string ctx_t = cur_cls_ ? "(Verilated::defaultContextp() ? Verilated::defaultContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
         return I + "{\n" + pre + I + "  vsim_rt::sv_print(" + (nl ? "true" : "false") + ", '" + std::string(1, radix) + "', {" + list + "}, " + ctx_t + ", " + std::to_string(scope_ticks_per_unit()) + "ULL);\n" + I + "}\n";
     }
@@ -24659,7 +24774,7 @@ protected:
                                     call_args += gen_input_arg(vf->params[i], i < args.size() ? args[i] : nullptr);
                                 } else if (vf->params[i]->is_scalar_ref) {
                                     call_args += gen_coro_scalar_ref_arg(vf->params[i], i < args.size() ? args[i] : nullptr, pre, post, I, in);
-                                } else if (vf->params[i]->vkind == 3 || vf->params[i]->vkind == 5 || vf->params[i]->vkind == 6 || vf->params[i]->vkind == 2) {
+                                } else if (vf->params[i]->vkind == 3 || vf->params[i]->vkind == 5 || vf->params[i]->vkind == 6 || vf->params[i]->vkind == 2 || vf->params[i]->mixed_record) {
                                     const std::string tv = tmp();
                                     pre += I + "  " + pt + " " + tv +
                                            ((dir == 3 || dir == 4) && i < args.size() ? (" = " + gen_input_arg(vf->params[i], args[i])) : "") + ";\n";
@@ -24741,7 +24856,7 @@ protected:
                                 pre += I + "  vsim_rt::VAnyVal " + tv + "{};\n";
                                 call += tv;
                                 if (i < args.size()) unmarshal_from_any(args[i], tv, post, in + 1, false);
-                            } else if (m->params[i]->vkind == 3 || m->params[i]->vkind == 5 || m->params[i]->vkind == 6) {
+                            } else if (m->params[i]->vkind == 3 || m->params[i]->vkind == 5 || m->params[i]->vkind == 6 || m->params[i]->mixed_record) {
                                 const std::string tv = tmp();
                                 pre += I + "  " + sig_cpp_type(m->params[i], false) + " " + tv +
                                        ((dir == 3 || dir == 4) && i < args.size() ? (" = " + gen_input_arg(m->params[i], args[i])) : "") + ";\n";
@@ -24842,7 +24957,7 @@ protected:
                             if (f->params[i]->parr) call += gen_arr_arg(s, f->params[i], dir, i < args.size() ? args[i] : nullptr);
                             else if (dir == 1) call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                             else if (f->params[i]->is_scalar_ref) call += gen_coro_scalar_ref_arg(f->params[i], i < args.size() ? args[i] : nullptr, pre, post, I, in);
-                            else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7) {
+                            else if (f->params[i]->vkind == 3 || f->params[i]->vkind == 5 || f->params[i]->vkind == 6 || f->params[i]->vkind == 7 || f->params[i]->mixed_record) {
                                 const std::string tv = tmp();
                                 pre += I + "  " + sig_cpp_type(f->params[i], false) + " " + tv +
                                        ((dir == 3 || dir == 4) && i < args.size() ? (" = " + gen_input_arg(f->params[i], args[i])) : "") + ";\n";

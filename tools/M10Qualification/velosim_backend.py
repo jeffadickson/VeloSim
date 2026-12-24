@@ -45,9 +45,11 @@ TOOL_FLAGS = frozenset((
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
     "-fno-table", "--no-decoration", "-no-l2name", "-no-dump-tree",
+    "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
 TOOL_OPERANDS = {
-    "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+",
+    "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
+    "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}",
 }
@@ -55,7 +57,8 @@ TOOL_OPERANDS = {
 # so a driver that looks for a figure of a Verilator pass still fails.
 REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 # Configuration directives that only steer Verilator's optimizer or visibility.
-VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker"))
+VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker",
+                            "split_var"))
 
 
 def tool_only_config(path):

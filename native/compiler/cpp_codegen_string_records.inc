@@ -36,9 +36,12 @@
         auto fields=lst(type,"Members");
         auto items=lst(value,"Operands");
         auto attrs=lst(value,"Attributes");
-        if (value->object_type()!=OT::Operation || value->get_field_int("VpiOpType")!=V::VpiConcatOp ||
-            attrs.size()!=1 || attrs[0]->name()!="vfe.pattern.positional.1" ||
-            attrs[0]->get_field_string("VpiValue")!=std::to_string(items.size()) || items.size()!=fields.size()) {
+        const int64_t op=value->object_type()==OT::Operation ? value->get_field_int("VpiOpType") : 0;
+        // The front end puts the members of a typed pattern in declaration order.
+        const bool typed=op==V::VpiAssignmentPatternOp;
+        const bool positional=op==V::VpiConcatOp && attrs.size()==1 && attrs[0]->name()=="vfe.pattern.positional.1" &&
+            attrs[0]->get_field_string("VpiValue")==std::to_string(items.size());
+        if ((!typed && !positional) || items.size()!=fields.size()) {
             unsupported(value,"expected positional string record with "+std::to_string(fields.size())+" fields");
             return "{}";
         }
