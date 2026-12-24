@@ -33,7 +33,18 @@ Before models recalculated only what a change reaches, VeeR EH1 ran at 0.77 with
 bits was the main cause, so the generated `Wide` type now uses it from 193 bits on, and shorter values have no padding.
 That made XuanTie E902 5 to 14% faster with every setting. The other designs didn't change measurably.
 
-Much larger gains need loops that the compiler can vectorize in the first place. Array loops in the generated code aren't in that form yet.
+Larger gains need loops that the compiler can vectorize in the first place, which the next section describes.
+
+## Loops over arrays
+
+`native/compiler/cpp_codegen_loops.inc` gives array code a form that Clang can vectorize, with any CPU setting:
+
+- A `for` loop that declares its counter and has constant bounds becomes a plain C++ loop with a local counter. Its body may hold assignments,
+  conditions and further loops. Function calls, `break` and delays keep the general form, and so does a model with VPI, tracing or coverage.
+- An array element whose index can't leave the array is read and written without a bounds check.
+- `sum += value` as the only statement of a loop adds up in a local variable and is cut to its width once.
+- An array that a clock rewrites largely, such as a delay line, gets a second array for its nonblocking assignments. The commit copies the range
+  that was written. Memories with a write or two per clock keep the queue of updates.
 
 ## std::simd
 
