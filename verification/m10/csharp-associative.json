@@ -1,0 +1,607 @@
+{
+  "requirement": "VSIM-M10-QUAL-179",
+  "frontendRequirement": "VFE-M10-INTERVAL-027",
+  "frontend": "44ceb3547b12ea466a06aeccd9972d282c0d095a",
+  "frontendBefore": "934f8974884da9c50d76c39b560c998ca4187cf5",
+  "velosim": "5cd67a825bf904e5432b3b2402b10df3cf5c2c0f",
+  "readerSha256": "f1511c708c907b943635c93f269e0a85fd4eeedc8835e0a8c1ed7b8ca990fbce",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "filter": "rand|constr",
+  "selected": 165,
+  "firstRuns": {
+    "before": {
+      "seconds": 191,
+      "passed": 48,
+      "failed": 117,
+      "elaborate": 70,
+      "generate": 22,
+      "unsupported": 19,
+      "simulate": 4,
+      "driver": 2
+    },
+    "after": {
+      "seconds": 260,
+      "passed": 56,
+      "failed": 109,
+      "elaborate": 60,
+      "generate": 24,
+      "unsupported": 19,
+      "simulate": 4,
+      "driver": 2
+    },
+    "skips": 0,
+    "retries": 0,
+    "forced": 0,
+    "flakiness": "not measured"
+  },
+  "checks": {
+    "unit": 125,
+    "CsCheck": {
+      "properties": 6,
+      "examplesEach": 256,
+      "stream": 1,
+      "states": [
+        266005,
+        268001,
+        273001,
+        278001,
+        279001,
+        280001
+      ]
+    },
+    "mutation": [
+      "Replace index with element type, killed at seed cysF_iP3VLC1",
+      "Change signed enum map to unsigned, caught by csharp_associative.sv:37"
+    ],
+    "ctest": "compiler_csharp_packed 1/1 88.97s",
+    "strictdoc": "both exported",
+    "coveragePercent": {
+      "Vfe": [
+        52.2,
+        36.34
+      ],
+      "Associative": [
+        88.57,
+        52.32
+      ],
+      "scope": "Coverlet 10.1.0 lines and branches on Vfe.Tests. Native unmeasured."
+    }
+  },
+  "next": "Typed map key equality and nested sparse selections.",
+  "gain": [
+    "t_constraint_assoc_arr_others",
+    "t_randomize_arraysel_membersel",
+    "t_randomize_assoc_size",
+    "t_randomize_complex",
+    "t_randomize_complex_arrays",
+    "t_randomize_complex_associative_arrays",
+    "t_randomize_complex_dynamic_arrays",
+    "t_std_randomize_assoc"
+  ],
+  "loss": [],
+  "columns": [
+    "driver",
+    "sha256",
+    "before",
+    "after",
+    "secondsBefore",
+    "secondsAfter",
+    "statusBefore",
+    "statusAfter",
+    "firstDiagnosticBefore",
+    "firstDiagnosticAfter"
+  ],
+  "cases": [
+    ["t_class_hier_construction","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","elaborate","elaborate",0.486,0.416,"1","1","VFE_UNSUPPORTED_CLASS_MEMBER","VFE_UNSUPPORTED_CLASS_MEMBER"],
+    ["t_class_this_constructor","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","pass","pass",4.717,4.77,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported","unsupported",0.007,0.006,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_array_index","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.429,0.432,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_array_index_simple","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.442,0.469,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_array_limit","a29be6be5701efa1df5365b770c98bd6a605cb4fd3d5b8bee04c91f8cf9d3f56","unsupported","unsupported",0.006,0.006,"","","VSIM-ADAPTER: expected compilation error requires diagnostic mapping","VSIM-ADAPTER: expected compilation error requires diagnostic mapping"],
+    ["t_constraint_array_reduction_inherit","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.32,5.433,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_array_sum_with","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.48,0.482,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_assoc_arr_basic","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.477,0.506,"1","1","VFE_UNSUPPORTED_ARRAY_SHAPE","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_assoc_arr_others","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","pass",0.469,6.145,"1","0,0,0,0","VFE_UNSUPPORTED_ARRAY_SHAPE",""],
+    ["t_constraint_assoc_arr_wide","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.424,0.458,"1","1","VFE_UNSUPPORTED_ARRAY_SHAPE","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_constraint_cls_arr_member","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.436,0.461,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_cond","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.413,0.597,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_countones","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.459,0.55,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_dist","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported","unsupported",0.005,0.007,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_dist_foreach_if","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.882,6.073,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_dist_range","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",6.83,6.996,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_dist_weight","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",8.648,6.61,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_dyn_array_reduction","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",9.711,6.607,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_dyn_queue_basic","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",1.224,0.507,"1","1","VFE_UNSUPPORTED_ARRAY_SHAPE","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_constraint_dyn_size_inline","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",8.985,6.793,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_extern","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported","unsupported",0.021,0.01,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_foreach","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",1.093,0.587,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_foreach_classref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",9.107,7.995,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_func_call","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.64,0.582,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_func_call_root_varref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.528,0.517,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_global_cls_arr","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate","elaborate",0.488,0.467,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_global_nested","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate","elaborate",0.524,0.494,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_global_nested_member","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",6.856,6.262,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_global_nested_randmode","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",6.304,6.034,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_global_randMode","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate","elaborate",0.494,0.508,"1","1","VFE_UNSUPPORTED_CLASS_BASE","VFE_UNSUPPORTED_CLASS_BASE"],
+    ["t_constraint_global_randmode_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.465,0.567,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_global_random","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",6.353,7.374,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_global_random_simple","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.775,6.906,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_global_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.502,0.666,"0,4","0,4","VSIM_UNSUPPORTED t/t_constraint_global_subobj.v:165:9 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with ac","VSIM_UNSUPPORTED t/t_constraint_global_subobj.v:165:9 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with ac"],
+    ["t_constraint_implication_set","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.508,0.694,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_inheritance","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",6.085,7.885,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_inheritance_with","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",6.621,8.953,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_inside_typedef_array","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.497,0.829,"0,4","0,4","unresolved function call 'new'","unresolved function call 'new'"],
+    ["t_constraint_mode","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.532,0.594,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_mode_ctor","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.545,0.605,"0,4","0,4","member access 'low_range_c' on a non-struct/union type","member access 'low_range_c' on a non-struct/union type"],
+    ["t_constraint_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.477,0.783,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_nested_class","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","unsupported","unsupported",0.007,0.011,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_constraint_operators","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.55,0.855,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_pure","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.493,0.615,"1","1","VFE_UNSUPPORTED_CLASS_MEMBER","VFE_UNSUPPORTED_CLASS_MEMBER"],
+    ["t_constraint_rand_array_index","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.234,7.806,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_redops","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.531,0.745,"1","1","VFE_UNSUPPORTED_CLASS_TEMPLATE","VFE_UNSUPPORTED_CLASS_TEMPLATE"],
+    ["t_constraint_shift_width","9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce","pass","pass",5.651,8.039,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_solve_before","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.511,0.564,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_state","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","generate","generate",0.509,0.601,"0,4","0,4","VSIM_UNSUPPORTED t/t_constraint_state.v:61:9 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with active rand","VSIM_UNSUPPORTED t/t_constraint_state.v:61:9 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with active rand"],
+    ["t_constraint_struct","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.46,0.539,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_struct_complex","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate","elaborate",0.528,0.575,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_sysfunc","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.462,0.627,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_unpacked_array","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.488,0.669,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_unq_arr_derived","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.472,0.598,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_constraint_unsat","67ea72a568bbf1db16a8caa2ed5b42cd57de8f515d8e47b926e15527b747093e","pass","pass",5.719,6.757,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_unsat_nowarn","fcf4d00039ae1c74155efef7bf67a5c0c7ac7b68be5cede91e5b2d0e3635c6e9","pass","pass",5.591,6.749,"0,0,0,0","0,0,0,0","",""],
+    ["t_constraint_unsat_protect_ids","4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36","unsupported","unsupported",0.006,0.007,"","","VSIM-ADAPTER: identifier protection requires backend support","VSIM-ADAPTER: identifier protection requires backend support"],
+    ["t_math_real_random","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","pass","pass",5.496,8.522,"0,0,0,0","0,0,0,0","",""],
+    ["t_process_copy_constr","51fcdc2fa7a914ae4addf03199c30efcc69bc506e9dfeb4a2978a8b4bc2e46b4","generate","generate",0.467,0.526,"0,4","0,4","unresolved function call 'process::self'","unresolved function call 'process::self'"],
+    ["t_process_rand","355c4627ce383006c5f02e318af97d640f0083b2b1263f80f0aefa61db09a93f","unsupported","unsupported",0.002,0.002,"","","VSIM-ADAPTER: compile argument --binary","VSIM-ADAPTER: compile argument --binary"],
+    ["t_process_rand_state","ac573ce849007be509e12fd5468f74f060359e59e735dc215b5c67c9cd509dd0","generate","generate",0.48,0.547,"0,4","0,4","unresolved function call 'process::self'","unresolved function call 'process::self'"],
+    ["t_process_rand_state_fork","ac573ce849007be509e12fd5468f74f060359e59e735dc215b5c67c9cd509dd0","generate","generate",0.485,0.758,"0,4","0,4","VSIM_UNSUPPORTED t/t_process_rand_state_fork.v:27:7 fork child requires straight-line statements and constant delays","VSIM_UNSUPPORTED t/t_process_rand_state_fork.v:27:7 fork child requires straight-line statements and constant delays"],
+    ["t_process_rand_state_public","328041358b12225e18cf9ad83e9f0940628c3b68a80100ba39240d8a8a62c67a","unsupported","unsupported",0.008,0.011,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_process_self_srand","5f6579c7b07d3f756c2705f0bdb7549b2f3b485e11404a17f8cd0b606965e969","unsupported","unsupported",0.002,0.002,"","","VSIM-ADAPTER: compile argument --binary","VSIM-ADAPTER: compile argument --binary"],
+    ["t_rand_member_mode_deriv","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","pass","pass",5.376,9.29,"0,0,0,0","0,0,0,0","",""],
+    ["t_rand_stability_class","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","pass","pass",5.01,8.86,"0,0,0,0","0,0,0,0","",""],
+    ["t_rand_stability_process","e4ca9c795efc0ac8a6ec63840e11dc0bb089de2fd89c686a2fa97322fa1a18c5","unsupported","unsupported",0.002,0.005,"","","VSIM-ADAPTER: compile argument --binary","VSIM-ADAPTER: compile argument --binary"],
+    ["t_randc","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate","elaborate",0.433,0.704,"1","1","VFE_UNSUPPORTED_CLASS_TEMPLATE","VFE_UNSUPPORTED_CLASS_TEMPLATE"],
+    ["t_randc_constraint","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.475,0.678,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randc_enum_constraint","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.448,0.814,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randc_extends","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","elaborate","elaborate",0.405,0.719,"1","1","VFE_UNSUPPORTED_CLASS_BASE","VFE_UNSUPPORTED_CLASS_BASE"],
+    ["t_randc_wide_constraint","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","generate",0.533,0.834,"1","0,4","VFE_UNSUPPORTED_ARRAY_SHAPE","VSIM_UNSUPPORTED t/t_randc_wide_constraint.v:52:17 class randomization requires constraint solving: RAND_DOMAIN 'range_c' at "],
+    ["t_randcase","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate","simulate",4.756,8.965,"0,0,0,1","0,0,0,1","",""],
+    ["t_randcase_fork","f3ebe01be5070f36f182bf8ee6cb8cabeff35cd1b823ea33259f6c0e75a4704a","unsupported","unsupported",0.003,0.003,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_randomize","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",5.324,10.453,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_array","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.509,0.804,"1","1","VFE_UNSUPPORTED_ARRAY_SHAPE","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_randomize_array_elem_with","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.194,6.713,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_arraysel_membersel","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","generate","pass",0.456,7.289,"0,4","0,0,0,0","VSIM_UNSUPPORTED t/t_randomize_arraysel_membersel.v:97:11 RAND_SCOPE: unresolved target member",""],
+    ["t_randomize_assoc_size","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","pass",0.427,7.79,"1","0,0,0,0","VFE_UNSUPPORTED_ARRAY_SHAPE",""],
+    ["t_randomize_class_inherit_size_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.487,0.706,"0,4","0,4","member access 'req' on a non-struct/union type","member access 'req' on a non-struct/union type"],
+    ["t_randomize_complex","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate","pass",0.437,6.948,"1","0,0,0,0","VFE_UNSUPPORTED_INLINE_CONSTRAINT",""],
+    ["t_randomize_complex_arrays","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","pass",0.547,6.534,"1","0,0,0,0","VFE_UNSUPPORTED_INLINE_CONSTRAINT",""],
+    ["t_randomize_complex_associative_arrays","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","pass",0.476,6.631,"1","0,0,0,0","VFE_UNSUPPORTED_ARRAY_SHAPE",""],
+    ["t_randomize_complex_dynamic_arrays","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","pass",0.458,6.691,"1","0,0,0,0","VFE_UNSUPPORTED_INLINE_CONSTRAINT",""],
+    ["t_randomize_complex_queue","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","generate",0.468,0.516,"1","0,4","VFE_UNSUPPORTED_INLINE_CONSTRAINT","unresolved assignment target 'sc_inst2'"],
+    ["t_randomize_complex_typedef","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","elaborate","generate",0.423,0.561,"1","0,4","VFE_UNSUPPORTED_INLINE_CONSTRAINT","unresolved function call 'new'"],
+    ["t_randomize_derived_this","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.432,0.619,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_dist_conditional","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.239,6.409,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_dist_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.121,5.981,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_dist_implication","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.462,0.511,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_from_randomized_class","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",4.727,6.007,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_inline_funclocal","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","pass","pass",4.598,6.298,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_inline_var_ctl","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",5.762,7.067,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_inline_var_ctl_unsup_1","db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707","unsupported","unsupported",0.002,0.002,"","","VSIM-ADAPTER: custom host or PLI","VSIM-ADAPTER: custom host or PLI"],
+    ["t_randomize_inline_var_ctl_unsup_2","db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707","unsupported","unsupported",0.002,0.002,"","","VSIM-ADAPTER: custom host or PLI","VSIM-ADAPTER: custom host or PLI"],
+    ["t_randomize_inside_cond","2b06a8edb8e9a90a3cce997fcf749b225526092fc265a94983c1dc71efac7758","unsupported","unsupported",0.006,0.009,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_randomize_local_paramed","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.416,0.563,"1","1","VFE_UNSUPPORTED_CLASS_TEMPLATE","VFE_UNSUPPORTED_CLASS_TEMPLATE"],
+    ["t_randomize_member_select","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.22,6.557,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate","generate",0.557,0.664,"0,4","0,4","VSIM_UNSUPPORTED t/t_randomize_method.v:182:13 RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks","VSIM_UNSUPPORTED t/t_randomize_method.v:181:13 object randomization needs nonstatic rand integral fields up to 64 bits: str"],
+    ["t_randomize_method_constraints","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.465,0.565,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_method_param","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","elaborate","elaborate",0.43,0.473,"1","1","VFE_UNSUPPORTED_CLASS_BASE","VFE_UNSUPPORTED_CLASS_BASE"],
+    ["t_randomize_method_std","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate","generate",0.457,0.598,"0,4","0,4","unresolved function call 'randomize'","unresolved function call 'randomize'"],
+    ["t_randomize_method_types_unsup","37222ba47b901e37811fedf4886c6c199f0a5403f8e1872b35486a8adcdbcaf7","unsupported","unsupported",0.004,0.004,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_randomize_method_with","981b92d022a8f60e641eb1f121fa771be71931d6f62df4f497d0e3619ef017fa","pass","pass",6.152,6.345,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_method_with_scoping","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",6.09,6.538,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_module_var","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.453,0.505,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_null","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.503,0.712,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_null_object","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","simulate","simulate",5.244,11.307,"0,0,0,1","0,0,0,1","",""],
+    ["t_randomize_null_unsup","2d338ecec76c30bdd836379573cd6b00cbe631545396444623d3f0a1b3d6be16","unsupported","unsupported",0.002,0.004,"","","VSIM-ADAPTER: custom host or PLI","VSIM-ADAPTER: custom host or PLI"],
+    ["t_randomize_param_with","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",5.692,11.433,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_pow2","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.479,0.711,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_prepost","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.461,0.759,"1","1","VFE_UNSUPPORTED_INLINE_CONSTRAINT","VFE_UNSUPPORTED_INLINE_CONSTRAINT"],
+    ["t_randomize_prepost_nested","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.492,0.846,"0,4","0,4","VSIM_UNSUPPORTED t/t_randomize_prepost_nested.v:215:11 RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks","VSIM_UNSUPPORTED t/t_randomize_prepost_nested.v:215:11 RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks"],
+    ["t_randomize_prepost_super","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","pass","pass",4.134,5.774,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_prepost_with_baseref","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.478,0.96,"1","1","VFE_UNSUPPORTED_INLINE_CONSTRAINT","VFE_UNSUPPORTED_INLINE_CONSTRAINT"],
+    ["t_randomize_queue_constraints","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",6.007,7.964,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_queue_size","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.572,0.766,"1","1","VFE_UNSUPPORTED_ARRAY_SHAPE","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_randomize_queue_size_element","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",5.874,7.621,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_queue_wide","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.552,6.801,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_rand_mode","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate","simulate",5.544,7.01,"0,0,0,1","0,0,0,1","",""],
+    ["t_randomize_rand_mode_constr","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","pass","pass",5.824,8.02,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_rand_mode_funcarg","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","pass","pass",5.137,7.264,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_rand_mode_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.53,0.708,"0,4","0,4","VSIM_UNSUPPORTED t/t_randomize_rand_mode_static.v:103:5 rand_mode needs an instance rand field","VSIM_UNSUPPORTED t/t_randomize_rand_mode_static.v:103:5 rand_mode needs an instance rand field"],
+    ["t_randomize_randmode_subobj","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.555,7.564,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_real","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","pass","pass",4.737,6.437,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_shift_distribution","7439770158cc0a4d651aab8e5c611c88de06c6dc1a3175af63b0f79e2a5362b0","elaborate","elaborate",0.496,0.552,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_soft","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.443,0.586,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_soft_cross_object","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.432,0.574,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_soft_relaxation","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.433,0.547,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_solve_before_foreach","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.423,0.607,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_srandom","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate","simulate",5.54,6.959,"0,0,0,1","0,0,0,1","",""],
+    ["t_randomize_std_inside_queue","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.471,0.549,"0,4","0,4","VSIM_UNSUPPORTED t/t_randomize_std_inside_queue.v:32:11 unsupported or incompatible sequence comparison","VSIM_UNSUPPORTED t/t_randomize_std_inside_queue.v:32:11 unsupported or incompatible sequence comparison"],
+    ["t_randomize_std_param_extends","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.398,0.534,"1","1","VFE_UNSUPPORTED_CLASS_TEMPLATE","VFE_UNSUPPORTED_CLASS_TEMPLATE"],
+    ["t_randomize_std_static","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.497,0.567,"0,4","0,4","unresolved function call 'instr_base::init'","unresolved function call 'instr_base::init'"],
+    ["t_randomize_struct_sel","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","generate","generate",0.45,0.549,"0,4","0,4","member access 'obj' on a non-struct/union type","VSIM_UNSUPPORTED t/t_randomize_struct_sel.v:20:9 RAND_OBJECT_GRAPH: expected acyclic concrete signed int objects with active "],
+    ["t_randomize_subobj_enum","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.468,0.688,"0,4","0,4","VSIM_UNSUPPORTED t/t_randomize_subobj_enum.v:84:7 RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks","VSIM_UNSUPPORTED t/t_randomize_subobj_enum.v:84:7 RAND_CHILD_GRAPH: expected one independent scalar leaf without hooks"],
+    ["t_randomize_this","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","pass","pass",5.074,6.302,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_this_inline","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","pass","pass",5.74,6.609,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_this_with","332cecee0e1f9762e0e385c7422ba84418bcfa1702e5d6c9076d88920fbac6cf","pass","pass",5.303,6.54,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_union","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.44,0.58,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_unique_elem","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.458,0.634,"1","1","VFE_UNSUPPORTED_CLASS_CONSTRAINT","VFE_UNSUPPORTED_CLASS_CONSTRAINT"],
+    ["t_randomize_unpacked_wide","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.07,6.031,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_with_constraint","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.624,6.599,"0,0,0,0","0,0,0,0","",""],
+    ["t_randomize_within_func","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",5.5,6.063,"0,0,0,0","0,0,0,0","",""],
+    ["t_randsequence","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate","elaborate",0.466,0.542,"1","1","VFE_UNSUPPORTED_RANDSEQUENCE","VFE_UNSUPPORTED_RANDSEQUENCE"],
+    ["t_randsequence_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate","elaborate",0.447,0.468,"1","1","VFE_UNSUPPORTED_RANDSEQUENCE","VFE_UNSUPPORTED_RANDSEQUENCE"],
+    ["t_randsequence_randjoin","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate","elaborate",0.481,0.469,"1","1","VFE_UNSUPPORTED_RANDSEQUENCE","VFE_UNSUPPORTED_RANDSEQUENCE"],
+    ["t_randsequence_recurse","cb34f9baad3e05b7c0ef80c88683768a3057e9b753212d6b4412335c3c003bcd","unsupported","unsupported",0.002,0.002,"","","VSIM-ADAPTER: C# standalone driver contract","VSIM-ADAPTER: C# standalone driver contract"],
+    ["t_randsequence_svtests","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate","elaborate",0.46,0.485,"1","1","VFE_UNSUPPORTED_RANDSEQUENCE","VFE_UNSUPPORTED_RANDSEQUENCE"],
+    ["t_randstate_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate","generate",0.555,0.488,"0,4","0,4","VSIM_UNSUPPORTED t/t_randstate_func.v:23:5 unsupported object randomization arguments to set_randstate","VSIM_UNSUPPORTED t/t_randstate_func.v:23:5 unsupported object randomization arguments to set_randstate"],
+    ["t_randstate_obj","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate","generate",0.522,0.497,"0,4","0,4","VSIM_UNSUPPORTED t/t_randstate_obj.v:26:5 unsupported object randomization arguments to set_randstate","VSIM_UNSUPPORTED t/t_randstate_obj.v:26:5 unsupported object randomization arguments to set_randstate"],
+    ["t_srandom_class_dep","30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c","elaborate","elaborate",0.446,0.441,"1","1","VFE_UNSUPPORTED_CLASS_MEMBER","VFE_UNSUPPORTED_CLASS_MEMBER"],
+    ["t_std_randomize","3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa","pass","pass",6.394,8.938,"0,0,0,0","0,0,0,0","",""],
+    ["t_std_randomize_assoc","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","pass",0.462,7.98,"1","0,0,0,0","VFE_UNSUPPORTED_ARRAY_SHAPE",""],
+    ["t_std_randomize_mod","5d937458fbe0ddf97f8c1f9423693f2cc5bea14e2a4bbd0b87b0af3e06a12155","unsupported","unsupported",0.001,0.002,"","","VSIM-ADAPTER: custom host or PLI","VSIM-ADAPTER: custom host or PLI"],
+    ["t_std_randomize_no_args","5d937458fbe0ddf97f8c1f9423693f2cc5bea14e2a4bbd0b87b0af3e06a12155","unsupported","unsupported",0.003,0.002,"","","VSIM-ADAPTER: custom host or PLI","VSIM-ADAPTER: custom host or PLI"],
+    ["t_std_randomize_queue","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","elaborate","elaborate",0.484,0.536,"1","1","VFE_UNSUPPORTED_SCOPE_RANDOMIZE","VFE_UNSUPPORTED_SCOPE_RANDOMIZE"],
+    ["t_std_randomize_static_member","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","generate","generate",0.487,0.495,"0,4","0,4","unresolved function call 'new'","unresolved function call 'new'"],
+    ["t_std_randomize_with","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","elaborate","elaborate",0.429,0.488,"1","1","VFE_UNSUPPORTED_ARRAY_SHAPE","VFE_UNSUPPORTED_ARRAY_SHAPE"],
+    ["t_sys_random","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","pass","pass",4.922,4.946,"0,0,0,0","0,0,0,0","",""],
+    ["t_sys_random_concat","74ca7ff4f81d6724434c4565af515b75cd6b8e3b1f77f6955319618923e369f8","driver","driver",5.119,5.084,"0,0,0,0","0,0,0,0","glob_one: pattern 'obj_velosim/t_sys_random_concat/Vt_sys_random_concat___024root__*__Slow.cpp' does not match any files","glob_one: pattern 'obj_velosim/t_sys_random_concat/Vt_sys_random_concat___024root__*__Slow.cpp' does not match any files"],
+    ["t_sys_random_seed","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate","generate",0.456,0.473,"0,4","0,4","VSIM_UNSUPPORTED t/t_sys_random_seed.v:46:5 system task $urandom","VSIM_UNSUPPORTED t/t_sys_random_seed.v:46:5 system task $urandom"],
+    ["t_urandom","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate","generate",0.468,0.486,"0,4","0,4","unresolved function call 'process::self'","unresolved function call 'process::self'"],
+    ["t_x_rand_scoped_is_random","4649523351d08cfa4b4279da1aa55c7f09cf0a9f230b50faf57899a81242d21f","driver","driver",4.907,5.151,"0,0,0,0,0,0,0,0","0,0,0,0,0,0,0,0","Expected at least 4 unique strings, got 1","Expected at least 4 unique strings, got 1"]
+  ],
+  "replays": [
+    {
+      "id": "t_constraint_assoc_arr_others",
+      "header": "80438df6bff7b09ba74e17aa9c8f6965a262bcc31e14d61ec623e5280fa2de98",
+      "guards": [
+        [
+          217,
+          216
+        ],
+        [
+          313,
+          312
+        ],
+        [
+          400,
+          399
+        ],
+        [
+          469,
+          468
+        ],
+        [
+          476,
+          475
+        ],
+        [
+          483,
+          482
+        ]
+      ],
+      "hits": [
+        "3",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "header": "d381c456ecd2027bca48ce68c29cc0cdaa812e05b22335b4c178d2afdfe6ebe3",
+      "guards": [
+        [
+          226,
+          218
+        ],
+        [
+          231,
+          230
+        ],
+        [
+          247,
+          239
+        ],
+        [
+          252,
+          251
+        ],
+        [
+          268,
+          260
+        ],
+        [
+          273,
+          272
+        ],
+        [
+          289,
+          281
+        ],
+        [
+          294,
+          293
+        ],
+        [
+          310,
+          302
+        ],
+        [
+          315,
+          314
+        ],
+        [
+          329,
+          323
+        ],
+        [
+          334,
+          333
+        ],
+        [
+          350,
+          342
+        ],
+        [
+          355,
+          354
+        ],
+        [
+          371,
+          363
+        ],
+        [
+          376,
+          375
+        ],
+        [
+          392,
+          384
+        ],
+        [
+          397,
+          396
+        ],
+        [
+          411,
+          405
+        ],
+        [
+          416,
+          415
+        ],
+        [
+          429,
+          424
+        ],
+        [
+          434,
+          433
+        ]
+      ],
+      "hits": [
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_assoc_size",
+      "header": "7ed7fb3506776a76a780268702e53c8f72ac74b9c541369593c475b1298c739b",
+      "guards": [
+        [
+          309,
+          304
+        ],
+        [
+          321,
+          316
+        ],
+        [
+          336,
+          331
+        ],
+        [
+          348,
+          343
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_complex",
+      "header": "3719ef7356f726df7449ebd4e911d1aed59acbd5c6d60fb912909ce68ed9f1c8",
+      "guards": [
+        [
+          309,
+          307
+        ],
+        [
+          316,
+          314
+        ],
+        [
+          323,
+          321
+        ],
+        [
+          330,
+          328
+        ]
+      ],
+      "hits": [
+        "10",
+        "10",
+        "10",
+        "10"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_complex_arrays",
+      "header": "889497a863f6c421fa657f242fdef290833753f3572f4eba788bb26e7dd26a6d",
+      "guards": [
+        [
+          310,
+          308
+        ],
+        [
+          317,
+          315
+        ],
+        [
+          324,
+          322
+        ],
+        [
+          331,
+          329
+        ]
+      ],
+      "hits": [
+        "10",
+        "10",
+        "10",
+        "10"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_complex_associative_arrays",
+      "header": "63e889d51e95880909deea438bf1cb21f0d9e35db824494ba468d3123ef64e9e",
+      "guards": [
+        [
+          310,
+          308
+        ],
+        [
+          317,
+          315
+        ],
+        [
+          324,
+          322
+        ],
+        [
+          331,
+          329
+        ]
+      ],
+      "hits": [
+        "10",
+        "10",
+        "10",
+        "10"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_complex_dynamic_arrays",
+      "header": "8cfc6d5e9dca1e04a42ede88caf885daaa0a470f8dd05fd5665e56f415049752",
+      "guards": [
+        [
+          311,
+          309
+        ],
+        [
+          318,
+          316
+        ],
+        [
+          325,
+          323
+        ],
+        [
+          332,
+          330
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_std_randomize_assoc",
+      "header": "bf41f13dc5a5da0230fcb1bdefb47d95d24cc9843664662197ecadfe7bca762e",
+      "guards": [
+        [
+          191,
+          176
+        ],
+        [
+          216,
+          201
+        ],
+        [
+          244,
+          229
+        ],
+        [
+          259,
+          258
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "5",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ]
+}

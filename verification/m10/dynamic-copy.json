@@ -1,0 +1,143 @@
+{
+  "requirement": "VSIM-M10-QUAL-083",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "parent": "7dc09cebe37fc88c0481d43ddcdbc0d7aaa2bbe2",
+  "frontend": "0cea6c7b51642081129748c8744dece517746cf2",
+  "platform": "WSL Ubuntu 24.04 Clang 19 Release -O3 -march=native, one-thread two-state compatibility",
+  "sha256": {
+    "compiler": "753abb033df4c29593e74ef532508a0f5918ea89b1ce58859d14f18ff31daeb5",
+    "cpp_codegen": "b9fe9d31b79119053e8eecb5425a71b60d695678024596c00c465e997e30e0ee",
+    "class_handle": "5f9e17103ba29365fb1f6708def28b045ee09c6b7cc1c21e54812f7f26504584"
+  },
+  "tests": {
+    "before": "Release 8ec20cc stopped at dynamic.sv:21",
+    "after": "copy checked",
+    "negative": "wrong.sv:3:44 rejected incompatible copy before header generation",
+    "mutation": "Sliced Grand to Child, stopped at dynamic.sv:21 exit 1",
+    "reference": "Verilator 5.050 built and executed dynamic.sv, copy checked",
+    "limits": "Concrete class handles, no interface copy support. Clang noted missing override on user tag methods during mutant build.",
+    "compiler": [
+      36,
+      36
+    ],
+    "ctest_seconds": 173.78
+  },
+  "coverage": {
+    "scope": "LLVM 19 compiler generator only, class_handle.cmake, dynamic.sv and t_class_new_copy_polymorphism.v. Excludes separate wrong.sv probe and generated model.",
+    "cpp_codegen": {
+      "lines": [
+        2246,
+        8122
+      ],
+      "branches": [
+        1629,
+        8838
+      ]
+    }
+  },
+  "commands_context": "Historical WSL fragments. r denotes Linux scratch root. Staged builds, transient profiles and CMake paths are run-specific.",
+  "commands": {
+    "before89": [
+      "test -d \"$r/count01\";test ! -e \"$r/count01/copy89\";mkdir \"$r/count01/copy89\";cd \"$r/count01/copy89\";cat > dynamic.sv <<'SV'",
+      "class Link; int x; endclass",
+      "class Base;",
+      "  static int built;",
+      "  int value;",
+      "  Link link;",
+      "  function new(); built++; link=new; endfunction",
+      "  virtual function int tag(); return 1; endfunction",
+      "endclass",
+      "class Child extends Base;",
+      "  int extra;",
+      "  virtual function int tag(); return 2; endfunction",
+      "endclass",
+      "class Grand extends Child;",
+      "  virtual function int tag(); return 3; endfunction",
+      "endclass",
+      "module t;",
+      "  Base b,copy; Child c,second; Grand g;",
+      "  initial begin",
+      "    g=new; g.extra=51; g.value=4; g.link.x=2; b=g;",
+      "    copy=new b;",
+      "    if(copy==b || copy.tag()!=3 || copy.value!=4) $stop;",
+      "    if(!$cast(c,copy)) $stop;",
+      "    if(c.extra!=51 || c.built!=1) $stop;",
+      "    c.value=3; c.extra=19; c.link.x=7;",
+      "    if(g.value!=4 || g.extra!=51 || g.link.x!=7) $stop;",
+      "    second=new c;",
+      "    if(second==c || second.tag()!=3 || second.extra!=19 || second.built!=1) $stop;",
+      "    $display(\"copy checked\");",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "timeout 120 ../build/bin/velosim_cc --binary --verilator-compat --top t --Mdir before dynamic.sv;timeout 10 before/Vt"
+    ],
+    "q89": [
+      "test -d \"$r/count01/copy89\";test -d VeloSim-Development/native/compiler;cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,cpp_codegen_random.inc,cpp_codegen_4state.inc} \"$r/count01/copy89/\";cd \"$r/count01/copy89\"",
+      "flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "export LLVM_PROFILE_FILE=copy-%p.profraw;for i in dynamic t_class_new_copy_polymorphism;do file=dynamic.sv;if [[ \"$i\" == t_* ]];then file=\"$r/v5.050/test_regress/t/$i.v\";fi;timeout 80 ./cc --binary --top t --Mdir \"$i\" --verilator-compat \"$file\";timeout 5 \"./$i/Vt\";done"
+    ],
+    "cov89": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/copy89\";cp VeloSim-Development/tests/native/class_handle.cmake \"$r/count01/copy89/\";cd \"$r/count01/copy89\";export LLVM_PROFILE_FILE=copy-%p.profraw;cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P class_handle.cmake;llvm-profdata-19 merge -sparse copy-*.profraw -o copy.profdata;llvm-cov-19 report ./cc -instr-profile=copy.profdata \"$PWD/cpp_codegen.cpp\"|tail -3;sha256sum cpp_codegen.cpp class_handle.cmake"
+    ],
+    "mut89": [
+      "test -d \"$r/count01/copy89/dynamic\";cd \"$r/count01/copy89\";test ! -e mutant;cp -r dynamic mutant;sed -i '/__sv_copy() const override/s/make_shared<cls_3_Grand>/make_shared<cls_2_Child>/' mutant/Vt.h;test \"$(grep -c 'return std::make_shared<cls_2_Child>' mutant/Vt.h)\" = 2;clang++-19 -std=c++20 -O0 -pthread -Imutant mutant/Vt__main.cpp -o mutant/changed;rc=0;timeout 5 mutant/changed >mutant.log 2>&1 || rc=$?;head -2 mutant.log;test \"$rc\" = 1;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 dynamic.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "bad89": [
+      "test -d \"$r/count01/copy89\";cd \"$r/count01/copy89\";cat >wrong.sv <<'SV'",
+      "class A; int x; endclass",
+      "class B; int y; endclass",
+      "module t; A a; B b; initial begin a=new; b=new a; $finish; end endmodule",
+      "SV",
+      "export LLVM_PROFILE_FILE=bad-%p.profraw;rc=0;timeout 10 ./cc --cc --verilator-compat --top t --Mdir wrong wrong.sv >wrong.log 2>&1 || rc=$?;head -4 wrong.log;test \"$rc\" = 1;test ! -e wrong/Vt.h"
+    ],
+    "build89": [
+      "test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/copy89\";cp \"$r/count01/copy89\"/{cpp_codegen.cpp,cpp_codegen_4state.inc,cpp_codegen_random.inc} \"$r/count01/src/native/compiler/\";test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";test -d \"$r/count01/copy89\";cmp \"$r/rand88replay/test_regress/velosim_cc\" \"$r/count01/build/bin/velosim_cc\";cp VeloSim-Development/tests/native/{compiler_tests.cpp,object_random.cmake,class_handle.cmake} \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp src/native/compiler/cpp_codegen.cpp copy89/cpp_codegen.cpp;cmp src/native/compiler/cpp_codegen_random.inc copy89/cpp_codegen_random.inc;cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >copy89-build.log 2>&1 || { tail -10 copy89-build.log;exit 1; };sha256sum build/bin/velosim_cc;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >copy89-test.log 2>&1 || { tail -14 copy89-test.log;exit 1; };tail -6 copy89-test.log"
+    ],
+    "replay89": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/copy89replay\";cp -a \"$r/v5.050\" \"$r/copy89replay\"",
+      "cd \"$r/copy89replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238y/drivers.csv |grep -E '^t_(class_(copy|new|extends|super_new|virtual|dyn_cast)|constraint$|randcase|randsequence)'|sort -u >../ids",
+      "grep -q '^t_class_new_copy_polymorphism$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238y/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  },
+  "focused": {
+    "drivers": 36,
+    "baseline_Y": 20,
+    "framework_success": 23,
+    "negative_success": 1,
+    "losses": [],
+    "gains": [
+      "t_constraint",
+      "t_randcase",
+      "t_class_new_copy_polymorphism"
+    ],
+    "generation_failure": 8,
+    "unsupported_failure": 3,
+    "simulation_failure": 2,
+    "automatic_credit": 0
+  }
+}

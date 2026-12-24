@@ -1,0 +1,248 @@
+{
+  "requirement": "VSIM-M10-QUAL-172",
+  "frontendRequirement": "VFE-M10-INTERVAL-021",
+  "velosim": "3ebbdd15bd8b4d880abce88a23ad9e8a5fcaba7a",
+  "frontend": "b02b55a5000a27b9e2b300e8bad5bc230e626dd9",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "readerSha256": "8ce67e42fb8a3f72ea005761919cdf20b0d73abddc8ad4e23a4be37a2780865e",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "focusedDrivers": [
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 6.356,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.384
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.892
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.009
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 5.642,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.397
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.169
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.009
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 6.068,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.398
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.593
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 5.597,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.437
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.111
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        }
+      ]
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 6.071,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.471
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.543
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    }
+  ],
+  "originalCohort": {
+    "ids": 18,
+    "elaborationRejected": 3,
+    "uniqueStandaloneCompleted": 13,
+    "sharedSourceContractsUnverified": 2
+  },
+  "checks": {
+    "frontend": "117/117",
+    "strictdoc": "both exports passed",
+    "ctest": "1/1 compiler_csharp_packed 38.11 s",
+    "stopGuardVisits": {
+      "t_std_randomize": {
+        "distinct": 28,
+        "visits": 118
+      }
+    },
+    "mutation": "selected slot forced to element 0 detected at line 28, exit 1",
+    "CsCheck": {
+      "properties": 3,
+      "casesPerProperty": 256,
+      "stream": 1,
+      "seeds": [
+        266005,
+        268001,
+        273001
+      ]
+    }
+  },
+  "coveragePercent": {
+    "Vfe": [
+      50.93,
+      34.65
+    ],
+    "ScopeTupleCs": [
+      95.04,
+      73.93
+    ],
+    "cppFixedScope": [
+      89.34,
+      58.91
+    ],
+    "cppScopeRandom": [
+      41.31,
+      21.67
+    ],
+    "scope": "line, branch. Coverlet on Vfe.Tests, llvm-cov on instrumented generator during source replay. CTest host and Python unmeasured."
+  },
+  "priorNativeBH": {
+    "idsAndHashesMatched": 2238,
+    "simulated": 1039,
+    "frameworkPassed": 1097,
+    "failed": 1140,
+    "skipped": 1,
+    "newSimulations": 3,
+    "lost": 0,
+    "qualified": 0,
+    "seconds": 3044
+  },
+  "next": "t_randomize_method_with_scoping, t_randomize_method_with, t_randomize"
+}

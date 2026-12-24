@@ -1,0 +1,72 @@
+{
+  "selected": 2238,
+  "qualified": 0,
+  "driver_ok": 864,
+  "simulated": 1160,
+  "counts": {
+    "driver-failure": 80,
+    "driver-ok-golden": 20,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 781,
+    "expectation-or-driver-failure": 45,
+    "generate-failure": 744,
+    "native-failure": 14,
+    "no-simulation": 60,
+    "simulate-failure": 247,
+    "skip": 1,
+    "timeout-or-kill": 6,
+    "unsupported-failure": 237
+  },
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "899d55725dbf4dda55ecdedebb069a627f06629e5b4dad90ba98da19be3f7192",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "b28a3ef31eeda8a43bb7053e197e6d7e7d657a79d0a6e5a1ffb506b3982a72a8",
+    "velosim_driver.py": "ccce530f67d533d2434a981b016648a4f2775e77f313cfc0ced7982252ab84c4",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "54bbd3e6ad141879557cbe9c75044397b178b7ac",
+  "compiler": "8491a341fd1b0bfd2081fcebd60244d5b4da8ed2",
+  "adapter": "3bc264daff12309207e142b3e6942cf7bed06c70",
+  "driver_exit": 10,
+  "wall_seconds": 3639,
+  "failed": 1373,
+  "skipped": 1,
+  "missing": 0,
+  "simulated_driver_ok": 804,
+  "remaining_simulated_successes_unverified": 803,
+  "flaky_or_load_sensitive": [
+    "t_assoc",
+    "t_reloop_local",
+    "t_concat_string",
+    "t_gate_chained"
+  ],
+  "gained_raw": [
+    "t_fork_delay",
+    "t_fork_delay_finish",
+    "t_timing_fork_no_timing_ctrl",
+    "t_timing_func_fork"
+  ],
+  "lost_raw": [
+    "t_reloop_local"
+  ],
+  "first_run": true,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "dependencies": "Z3 4.8.12 and jq 1.7 verified. One upstream clang skip.",
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "next": "Verify conditional wait correction on the newer compiler and investigate native timeouts. No retries added.",
+  "finish_race": [],
+  "native_crash": [],
+  "infrastructure_skips": 0,
+  "baseline": "python2238m",
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb",
+  "confirmed_false_acceptance": [
+    "t_timing_wait1"
+  ],
+  "native_timeouts": [
+    "t_gate_chained",
+    "t_reloop_local",
+    "t_stream3"
+  ]
+}

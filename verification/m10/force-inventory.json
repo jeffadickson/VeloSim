@@ -1,0 +1,58 @@
+[
+  {
+    "batch": "r7check-manifest",
+    "rawSha256": "ab5bfcf6e5838d7584593ce6ce801727dcb205537c219db450affe0a56c6c9b5",
+    "count": 29,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-supplemental",
+    "rawSha256": "52944e71ef869fca7039cd886d8bf5d36edcbf01e04d989581e840deb4dbd3ce",
+    "count": 11,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-timing",
+    "rawSha256": "edd97064db3b14dd306bc371f618842113c1ed8a011ec3c0a565e136f78c4058",
+    "count": 1,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-units",
+    "rawSha256": "6a31939f7ece61bd84625c0ef411f2fc551b054cdfa6e54b242cfa214f252a52",
+    "count": 1,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-mixed",
+    "rawSha256": "83fd624410534e4f1e827123d8beaab55121f4f4c29e286402e3005789c87205",
+    "count": 1,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-force",
+    "rawSha256": "f82276f95e2e4e5df4afe8a3d5ebdfbf466c6d1b6103570c9c68162e097af09a",
+    "count": 1,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-replace",
+    "rawSha256": "7b2a8c291f0e63b7cec8864d81545b026210e711f3a15205aed443e6af7e560b",
+    "count": 1,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  },
+  {
+    "batch": "r7check-minimal",
+    "rawSha256": "3facc508ce03f20e4c418f84160278e37e92ce740b4f69a2207d9b418a0bc207",
+    "count": 1,
+    "compiler": "f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "tool": "ca8c7ffeada280ca47d21b5e1b679ff7006820dedb9c3a2549ea1d86b6620129"
+  }
+]

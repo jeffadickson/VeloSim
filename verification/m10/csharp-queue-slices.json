@@ -1,0 +1,324 @@
+{
+  "frontend": "062f8e4bd77b405c0862d2e58949cdc1f5cb82d8",
+  "velosim": "d000ee89310fd397efe6dfca04e925e9f6508bd4",
+  "requirement": "VSIM-M10-QUAL-267",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "8ae1bb032c5d32d4a3f6ef432aa36278f15d9beabd7cead090afc9a02d1c8cf2",
+  "eligible": 2238,
+  "run": "cs369slices",
+  "selected": 40,
+  "accepted": 26,
+  "failed": 14,
+  "acceptedSimulations": 26,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted",
+    "simulationAttempted"
+  ],
+  "cases": [
+    ["t_array_index_increment","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],6.929,true,true],
+    ["t_array_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],14.097,true,true],
+    ["t_assoc","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],12.636,true,true],
+    ["t_assoc2","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],6.375,true,true],
+    ["t_assoc_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.323,true,true],
+    ["t_assoc_enum","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",[0,0,0,0],7.666,true,true],
+    ["t_assoc_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],27.803,true,true],
+    ["t_assoc_ref_type","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.345,true,true],
+    ["t_assoc_wildcard","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.605,true,true],
+    ["t_assoc_wildcard_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],15.405,true,true],
+    ["t_dynarray_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],25.088,true,true],
+    ["t_enum","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],6.689,true,true],
+    ["t_enum_value_assign","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.149,true,true],
+    ["t_queue","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[1],0.839,false,false],
+    ["t_queue_arg","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",[0,4],0.791,false,false],
+    ["t_queue_array","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",[1],1.026,false,false],
+    ["t_queue_assignment","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[1],0.767,false,false],
+    ["t_queue_back","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.447,true,true],
+    ["t_queue_bounded","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.229,true,true],
+    ["t_queue_class","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.143,true,true],
+    ["t_queue_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.543,true,true],
+    ["t_queue_concat_assign","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.711,true,true],
+    ["t_queue_empty_pin","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,4],0.866,false,false],
+    ["t_queue_inherit_call","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",[0,0,1],5.79,false,false],
+    ["t_queue_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.712,true,true],
+    ["t_queue_insert_at_end","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.405,true,true],
+    ["t_queue_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[1],0.793,false,false],
+    ["t_queue_output_func","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.081,true,true],
+    ["t_queue_persistence_inl","8a1f82741b4a6e08d6f293370192e8d3788f6c2ec464a670ca0ea54d91b842fc",[0,4],0.933,false,false],
+    ["t_queue_persistence_noinl","54c77b50ebca3c8ee7f4b07dedb4711ab87eb89442fedf7476c8736f94406206",[],0.111,false,false],
+    ["t_queue_pushpop","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.122,true,true],
+    ["t_queue_slice","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,1],16.904,false,true],
+    ["t_queue_slice_assign","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",[0,0,0,0],9.856,true,true],
+    ["t_queue_struct","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,4],0.944,false,false],
+    ["t_queue_unknown_sel","30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c",[1],0.995,false,false],
+    ["t_queue_unpacked","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[1],0.723,false,false],
+    ["t_queue_var_slice","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.917,true,true],
+    ["t_queue_void_ops","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.914,true,true],
+    ["t_typename","3f9391d1ae0b1eadb4707fd7052a11e61164106cb73cf343e079a0ccb3c17b10",[0,4],0.781,false,false],
+    ["t_typename_min","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.665,true,true]
+  ],
+  "replays": [
+    {
+      "id": "t_array_index_increment",
+      "header": "c4f22b43ae72383ee1f511bc92a14ded808c71100b15f3e69d900126a6215336",
+      "status": "observed",
+      "output_match": true,
+      "identified": 45,
+      "notObserved": 0
+    },
+    {
+      "id": "t_array_method",
+      "header": "7e01b92298f21ad4044a0d7c7f9591786eff10c60f418bd7356e519c92c65377",
+      "status": "observed",
+      "output_match": true,
+      "identified": 36,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc",
+      "header": "d5848e88d695392e9cdd288bbe1de35b1f6a446e19f50aa040dba27a69fee41b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 61,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc2",
+      "header": "73591836ccc8229aafa67ee4cbfd9dd8ad47dfcb391398e7556dd05f271a4cb7",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_compare",
+      "header": "3068f71b20f636bee3c0fbad365be1338882a7e4ab16816a018a88154681a14d",
+      "status": "observed",
+      "output_match": true,
+      "identified": 20,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_enum",
+      "header": "958a3e486d9f8d45f816a8e58d2e8976721686afe966459b10571258f126f059",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_method",
+      "header": "04a1d3f66303f004ae79fc682e9683b3f62fa326301122ded638b3c579fed5f9",
+      "status": "observed",
+      "output_match": true,
+      "identified": 101,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_ref_type",
+      "header": "2beda23a307befcfe2d6df215f678929fa3614333f9845351ef12f5aa4f101e7",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_wildcard",
+      "header": "35ec50047c50b9f7e42103701c7e77a29d10d03d3ddc2b7228050b05c74e48f9",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_wildcard_method",
+      "header": "66c5ce354e01bb9ffb22363d2c7ffcb63095d33303d6bbe967421cea36a74b47",
+      "status": "observed",
+      "output_match": true,
+      "identified": 48,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_method",
+      "header": "90d337013f2c509bbea383c20b6f1513a964f3bd3c8fc763af6940b38aef83eb",
+      "status": "observed",
+      "output_match": true,
+      "identified": 60,
+      "notObserved": 0
+    },
+    {
+      "id": "t_enum",
+      "header": "905a60342bb16088574fe179712e49adda6e198c9b4b70b8e91a31a7ba21eee0",
+      "status": "observed",
+      "output_match": true,
+      "identified": 33,
+      "notObserved": 0
+    },
+    {
+      "id": "t_enum_value_assign",
+      "header": "1550cfcd3ac936c5123fe26265b3eab3c9041581ecbd1aa7b0b6b0d91797284a",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_back",
+      "header": "2080a21faed76bd67572eee0c19098db15a2e455b98dd10f6d9db2214e7a8eee",
+      "status": "observed",
+      "output_match": true,
+      "identified": 8,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_bounded",
+      "header": "afdc2e0d44a8f9f74709cb78e1922309397f54d5acba71e9a1e8f7c260461a3f",
+      "status": "observed",
+      "output_match": true,
+      "identified": 13,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_class",
+      "header": "eb7da05901b181994fe97cafac2c5bc981538fa06c17931fc3bfaa7d44cdc444",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 2
+    },
+    {
+      "id": "t_queue_compare",
+      "header": "2237516b92ede63b16e18d00fe8fe53b8ba4e5768ca0198bdc86f253ad9bce13",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_concat_assign",
+      "header": "07928ec40e73d29ef72a11594a241f07b7db1ad6774ac256461cff5c82e37e97",
+      "status": "observed",
+      "output_match": true,
+      "identified": 8,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_init",
+      "header": "1d88fb70b7e838d862559da6e99e3cf48aa748afba288e9731cca4caba44c0ef",
+      "status": "observed",
+      "output_match": true,
+      "identified": 18,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_insert_at_end",
+      "header": "a72fb00092c70380db397a1078c94c68454689422976598f1e77da70bf03aa8f",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_output_func",
+      "header": "56294e3e318efca68299281cfe44bb50214ca89b8fb9776b63523f637904862b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_pushpop",
+      "header": "d3f03fb3700733b5019af5f534ca7a9d992f7838a398537826051812868d03f6",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_slice_assign",
+      "header": "c420d6c24d859667608d6d5b8a9019cf189a7a95dced715bce694ffd501921f5",
+      "status": "observed",
+      "output_match": true,
+      "identified": 22,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_var_slice",
+      "header": "c9a571b55da1c7b10f18c1bba9107613aa40a7ff5015b8233beb09d2be743d53",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_queue_void_ops",
+      "header": "b2d697e7c7574cdebb393b7bac18263bb612765d5e8885f0225d1357ec74fac3",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_typename_min",
+      "header": "9778360c632d825b23d5158e4cea7b314321a0f6a22f679dc857ce28057499a6",
+      "status": "observed",
+      "output_match": true,
+      "identified": 6,
+      "notObserved": 0
+    }
+  ],
+  "checks": {
+    "units": 216,
+    "properties": 91,
+    "iterations": 256,
+    "seed": "PCG(1,437001)",
+    "mutationSeed": "f1HxYmVRZL_1",
+    "vfeLineBranch": [
+      57.25,
+      43.76
+    ],
+    "generatedLineBranch": [
+      61.43,
+      43.97
+    ],
+    "readerCodegenLineBranch": [
+      29.47,
+      18.16
+    ],
+    "oracleLineBranch": [
+      78.95,
+      93.33
+    ],
+    "intervalReads": 2601,
+    "intervalWrites": 26010,
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "probes": "slices bounded enumlanes locator queuebounds badqueuebounds",
+    "driverSeconds": 105,
+    "referenceConflict": {
+      "id": "t_queue_slice",
+      "line": 131,
+      "actual": 6,
+      "expected": 5
+    }
+  },
+  "frameworkDeltaFromD": [
+    ["t_enum",true],
+    ["t_enum_value_assign",true],
+    ["t_queue_back",true],
+    ["t_queue_bounded",true],
+    ["t_queue_init",true],
+    ["t_queue_slice_assign",true],
+    ["t_queue_var_slice",true],
+    ["t_typename_min",true]
+  ]
+}

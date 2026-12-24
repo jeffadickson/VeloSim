@@ -1,0 +1,61 @@
+{
+  "requirement": "VSIM-M10-QUAL-306",
+  "frontend": "03c3b23752fba68d13ac5e04dbebb987ec471abe",
+  "velosim": "465e858358c3571bd229261f8e75266a2d0f547b",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "single-thread two-state",
+  "gateCredit": false,
+  "cliVfeSha256": "32fb67e2ea2b172036914df1d2887959df1c156017dcc843cc6899674b70c362",
+  "readerSha256": "e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53",
+  "packed": {
+    "test": "compiler_csharp_packed",
+    "build": 402,
+    "exit": 0,
+    "passed": 1,
+    "failed": 0,
+    "seconds": 1516.53,
+    "verifiedManifests": [
+      "ct402.sha256",
+      "inputs.sha256",
+      "cli.sha256"
+    ]
+  },
+  "focused": {
+    "run": "cs165a417",
+    "workers": 2,
+    "phaseLogSha256": "977e33248bf89c8b73f9726185fce4f7d80efb4ec7ac4732f54a0375e07276cf",
+    "selection": "rand|constr in inventory I id",
+    "accepted": 158,
+    "simulated": 154,
+    "failed": 7,
+    "driverSeconds": 865,
+    "exit": 10,
+    "identicalDriverHashesAndPhaseVectors": 165,
+    "verdictChangesFromI": 0,
+    "sortedDriverVectorSha256LF": "c50ce8ff342f1551e7ad66a1f999b596f6cd9d717f49a18d4d42bf02b67b592c",
+    "sortedAcceptedIdSha256LF": "8880ea4db59c07de5bb6a9eaea3b7220cc8be0758a2f3e1ef42f1d484f664da5",
+    "historical117": {
+      "matched": 117,
+      "initialPass": 0,
+      "originalFailures": 117,
+      "recovered": 110,
+      "recoveredSimulated": 106,
+      "lost": [],
+      "remaining": [
+        "t_constraint_global_cls_arr",
+        "t_constraint_operators",
+        "t_randomize_inline_var_ctl_unsup_1",
+        "t_randomize_inline_var_ctl_unsup_2",
+        "t_randomize_method_types_unsup",
+        "t_randomize_null_unsup",
+        "t_randsequence_svtests"
+      ],
+      "unsimulatedRecoveries": [
+        "t_constraint_array_limit",
+        "t_srandom_class_dep",
+        "t_std_randomize_mod",
+        "t_std_randomize_no_args"
+      ]
+    }
+  }
+}

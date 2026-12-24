@@ -107,7 +107,7 @@ public:
  uint64_t time() const; bool gotFinish() const; int exitCode() const; bool evalNeeded() const; bool started() const;
  void requestEval();
  void finish(); void fatal(int code, const std::string& message = "");
- void useVpi(); void loadVpi(const std::string& path);
+ void useVpi(); void loadVpi(const std::string& path); void runVpi(uint64_t maxEvents = 10000000);
  void openVcd(const std::string& path, const std::string& timescale = "1ns",
               const std::vector<std::string>& filter_prefixes = {});
  void openVcdGz(const std::string& path, const std::string& timescale = "1ns",

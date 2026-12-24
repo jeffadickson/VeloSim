@@ -1,0 +1,84 @@
+{
+  "requirement": "VSIM-M10-QUAL-247",
+  "frontend": "e18db88814f78bf597997671511a8abce7e9cae0",
+  "velosim": "78a4dfd1af28d720308aaa9b967a26663db1e4ae",
+  "readerSha256": "0b4147ad480f71ef9989f612e95b1d78424299f981b1c608443c1068fd15fc30",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "eligible": 2238,
+  "selected": 13,
+  "selection": "Primary source includes array method with expression syntax. Includes constraint and negative drivers. Use exact IDs below to replay.",
+  "run": "cs348methods",
+  "seconds": 44,
+  "driverExit": 10,
+  "workers": 2,
+  "baseline": "cs2238a343",
+  "firstRuns": {
+    "passed": 6,
+    "simulatedSuccess": 5,
+    "diagnosticOnly": [
+      "t_constraint_array_limit"
+    ],
+    "failed": 7,
+    "skipped": 0,
+    "forced": 0,
+    "retries": 0,
+    "qualificationCredit": 0,
+    "phaseFailures": {
+      "elaborate": 6,
+      "unsupported": 1
+    },
+    "flakiness": "unmeasured"
+  },
+  "gainsAgainstInventoryA": [
+    "t_array_method",
+    "t_dynarray_method"
+  ],
+  "lossesAgainstInventoryA": [],
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "inventoryA",
+    "result",
+    "statusVector",
+    "seconds"
+  ],
+  "cases": [
+    ["t_array_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","pass",[0,0,0,0],17.021],
+    ["t_array_query_with","d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259","generate-failure","elaborate",[1],0.498],
+    ["t_assoc_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","native-failure","elaborate",[1],0.666],
+    ["t_assoc_wildcard_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.759],
+    ["t_constraint_array_index","3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4","driver-ok-other","pass",[0,0,0,0],10.581],
+    ["t_constraint_array_index_simple","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","driver-ok-other","pass",[0,0,0,0],12.506],
+    ["t_constraint_array_limit","a29be6be5701efa1df5365b770c98bd6a605cb4fd3d5b8bee04c91f8cf9d3f56","no-simulation","pass",[1],0.938],
+    ["t_constraint_array_sum_with","c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548","driver-ok-other","pass",[0,0,0,0],8.754],
+    ["t_cover_expr","b82a53613a59431d55ab0b22e7fd2607105a348733b3d636bb693d2bb2f303c9","unsupported-failure","unsupported",[],0.002],
+    ["t_dynarray_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","pass",[0,0,0,0],17.525],
+    ["t_inside3","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","generate-failure","elaborate",[1],0.61],
+    ["t_queue_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","elaborate",[1],0.602],
+    ["t_with","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","elaborate",[1],0.667]
+  ],
+  "checks": {
+    "unit": [
+      194,
+      194
+    ],
+    "properties": [
+      72,
+      72
+    ],
+    "iterations": 256,
+    "cscheck": "PCG(1,412001)",
+    "indexAsValueMutant": "killed exMO0pyspXv1",
+    "coverletVfeLineBranch": [
+      56.48,
+      42.55
+    ],
+    "llvmGeneratorLineBranch": [
+      66.5,
+      51.77
+    ],
+    "directed": "PROJECTION_OK on Verilator 5.050 and instrumented VeloSim with ASan + UBSan. Slang accepted."
+  },
+  "limits": "No full rerun credit. Class, struct and string value projections, complex predicates, wildcard keys and broader index domains remain open."
+}

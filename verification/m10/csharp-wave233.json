@@ -1,0 +1,744 @@
+{
+  "requirement": "VSIM-M10-QUAL-396",
+  "frontend_requirement": "VFE-M10-INTERVAL-234",
+  "frontend_commit": "e6ba71f30a2dcb32b8bd5296cb6910cdf7d743e2",
+  "issue_58_comment": "https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7859193430",
+  "date_utc": "2026-12-19T02:23:14Z",
+  "run_dir": "/home/antigravity/work/cs514w233",
+  "build_dir": "/home/antigravity/work/build452",
+  "pin_dir": "/home/antigravity/work/pins/pin514",
+  "binaries_sha256": {
+    "velosim_cc": "44fc689676e104359c5573678767fdbf4ccc91c4a5c88c1ca4f92e38ce0863e4",
+    "velosim_csharp_uhdm": "5881432748efd9835df6be41c32aa946b754d1923e5b8ebdef2fe3e275f3fee4",
+    "velosim_verilated.hpp": "8f92556a3b1edb60af874ed86d67c9a2d2f058703888bd2db4936c39dc14c4ea",
+    "velosim_lv.hpp": "62ad1f017706ef9e0fcac4ce5b28383b0a4ee4f49ee1147dacadca554f1bcae6",
+    "velosim_vpi_decls.h": "cc92a4de65a0588098d3fd8b513109e66d03e7a00800d3d3a2af8a1e283cb3f6",
+    "velosim_backend.py": "7919b44a69545d823de206c0da909b23de3359775ed85c87200b33fe0e6faabd",
+    "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+    "upstream_host.cpp": "cbb4561b9dd02699670d4cc08833335f012a0f84a6612e9d726877127cd341c4",
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+    "Vfe.dll": "7e93094488a9ddecf763729e98891ab2a75f17e0aa8de5037ac6574cba7bd856",
+    "vfe-cs.dll": "60572744389cf9a8382610f46a04c1ae3a758d950cc4d18e0fb06170a79ab088",
+    "RailwayForge.dll": "3a5e6d71d41915188c5ef47af76250fd30ce58692d38414f8ff67f538f6eff1b"
+  },
+  "suites": {
+    "vfe_tests": {
+      "passed": 364,
+      "failed": 0,
+      "total": 364
+    },
+    "vfe_fuzz_tests": {
+      "passed": 233,
+      "failed": 0,
+      "skipped": 0,
+      "total": 233,
+      "iterations": 256,
+      "duration_seconds": 28
+    },
+    "fast_ctests": {
+      "passed": 59,
+      "failed": 0,
+      "total": 59,
+      "excluded": [
+        "compiler_csharp_packed"
+      ],
+      "duration_seconds": 363.82
+    },
+    "compiler_codegen_wave233_w233_1_8": {
+      "passed": 1,
+      "failed": 0,
+      "total": 1,
+      "duration_seconds": 0.03
+    },
+    "velosim_contracts_py": {
+      "passed": 41,
+      "failed": 0,
+      "duration_seconds": 1.19
+    },
+    "host_contracts_py": {
+      "passed": 3,
+      "failed": 0,
+      "duration_seconds": 14.649
+    }
+  },
+  "focused_drivers": {
+    "total": 36,
+    "fixes_passed": 15,
+    "fixes_total": 15,
+    "clocking_passed": 2,
+    "clocking_total": 2,
+    "controls_passed": 19,
+    "controls_total": 19,
+    "driver_ok": 36,
+    "failed": 0,
+    "forced": 0,
+    "counts": {
+      "driver-ok-other": 33,
+      "driver-ok-golden": 2,
+      "driver-ok-no-sim": 1
+    },
+    "duration_seconds": 201.29,
+    "all_finished_audit": {
+      "in_sim_log": 33,
+      "source_has_all_finished": 32,
+      "total": 36,
+      "missing_simulated_with_source_marker": [],
+      "note": "Every simulated driver whose upstream .v contains 'All Finished' printed '*-* All Finished *-*' (including t_bitsel_struct2, t_virtual_interface_member_trigger_real, t_clocking_inout, and t_clocking_react); t_parse_delay is compile-only (--no-timing)."
+    },
+    "drivers": [
+      {
+        "id": "t_fork_join_none_capture",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 15.92,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_fork_join_none_nested_triggered",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 15.02,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_lint_infinite",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 15.0,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_mailbox_concurrent",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 18.43,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_mailbox_struct_param",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 16.5,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_array_in_struct",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 12.16,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_bitsel_struct2",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.36,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_const",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 10.89,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_mod_recurse",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.62,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_sys_random_concat",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.37,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_type_expression_compare",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 12.58,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_initial_delay_assign",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.99,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_jumps_uninit_destructor_call",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 15.78,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_parse_delay",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-no-sim",
+        "statuses": [
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.88,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_virtual_interface_member_trigger_real",
+        "group": "fix",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 17.33,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_inout",
+        "group": "clocking",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 17.56,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_react",
+        "group": "clocking",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 16.08,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_event_sense",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 19.55,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_timing1",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 20.32,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_timing2",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 21.68,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_zero_delay",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 18.7,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_out_on_change",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 18.15,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_xref",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 20.42,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_select_bound1",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 14.52,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_select_bound2",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 14.45,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_select_negative",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 13.05,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_type_compare",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 12.21,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_unpacked_struct_eq",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 12.42,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_func_const",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.95,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_func_ref_arg_default",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 15.22,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_param_real",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 10.15,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_param_no_parentheses",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.9,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_sys_file_basic_mcd",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 18.57,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_case_x",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 13.24,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_case_orig",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 11.71,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_queue_method",
+        "group": "control",
+        "driver_ok": true,
+        "forced": false,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "statuses": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "seconds": 29.61,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,558 @@
+{
+  "requirement": "VSIM-M10-QUAL-394",
+  "frontend_requirement": "VFE-M10-INTERVAL-232",
+  "frontend_commit": "fdfc0f79ff99506fba2a2c96af643619bf030c2d",
+  "issue_58_comment": "https://github.com/jeffadickson/velosim-frontend/issues/58#issuecomment-7852451098",
+  "date_utc": "2026-12-18T20:37:16Z",
+  "run_dir": "/home/antigravity/work/cs512w231a",
+  "build_dir": "/home/antigravity/work/build451",
+  "pin_dir": "/home/antigravity/work/pins/pin512",
+  "binaries_sha256": {
+    "velosim_cc": "a5b0663afaa99b4da3c3c8dc15f1e71998d58e7d6108af1602bddbeff4e91fca",
+    "velosim_csharp_uhdm": "b5558ae5953166579ba4d99255aad2a7d8e3bb4a4ce339f27f89d5fe4c758d89",
+    "velosim_verilated.hpp": "a23fa3dda216ef926e39f795c08e64f40381bce3e84f2b4a453acad22bace6ea",
+    "velosim_lv.hpp": "62ad1f017706ef9e0fcac4ce5b28383b0a4ee4f49ee1147dacadca554f1bcae6",
+    "velosim_vpi_decls.h": "cc92a4de65a0588098d3fd8b513109e66d03e7a00800d3d3a2af8a1e283cb3f6",
+    "velosim_backend.py": "7919b44a69545d823de206c0da909b23de3359775ed85c87200b33fe0e6faabd",
+    "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+    "upstream_host.cpp": "cbb4561b9dd02699670d4cc08833335f012a0f84a6612e9d726877127cd341c4",
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+    "Vfe.dll": "745759b5e759978e1ae04304743c315d7d71e9308cee7e3ffc027faa5c498a74",
+    "vfe-cs.dll": "0a32dc2580435a714d0f9916a51ac641387f0148cc6c85a08c51d670e5eee836",
+    "RailwayForge.dll": "3a5e6d71d41915188c5ef47af76250fd30ce58692d38414f8ff67f538f6eff1b"
+  },
+  "suites": {
+    "vfe_tests": {
+      "passed": 352,
+      "failed": 0,
+      "total": 352
+    },
+    "vfe_fuzz_tests": {
+      "passed": 233,
+      "failed": 0,
+      "skipped": 0,
+      "total": 233,
+      "iterations": 256,
+      "duration_seconds": 45
+    },
+    "fast_ctests": {
+      "passed": 59,
+      "failed": 0,
+      "total": 59,
+      "excluded": [
+        "compiler_csharp_packed"
+      ],
+      "duration_seconds": 340.56
+    },
+    "velosim_contracts_py": {
+      "passed": 41,
+      "failed": 0,
+      "duration_seconds": 1.171
+    },
+    "host_contracts_py": {
+      "passed": 3,
+      "failed": 0,
+      "duration_seconds": 13.063
+    }
+  },
+  "focused_drivers": {
+    "total": 44,
+    "driver_ok": 40,
+    "failed": 4,
+    "simulated": 39,
+    "counts": {
+      "driver-failure": 1,
+      "driver-ok-golden": 7,
+      "driver-ok-other": 31,
+      "generate-failure": 2,
+      "native-failure": 1,
+      "no-simulation": 2
+    },
+    "all_finished_audit": {
+      "ok": 31,
+      "checked": 32,
+      "missing": [
+        "t_assigndly_dynamic"
+      ],
+      "note": "t_assigndly_dynamic and t_assigndly_dynamic_delay have empty vlt_sim.log; IEEE 1800 automatic lifetime intentionally preserved. t_event_control_expr prints '*-* All Finished *-*' in vlt_sim.log and fails solely on upstream driver glob_one for Verilator .cpp files."
+    },
+    "remaining_failures": [
+      {
+        "id": "t_clocking_timing1",
+        "kind": "generate-failure",
+        "phase": "generate",
+        "error": "Exec of timeout -k 3 300 /home/antigravity/work/cs512w231a/test_regress/csharp/reader obj_velosim/t_clocking_timing1/build0/source.uhdm obj_velosim/t_clocking_timing1/build0/Vt.h --split-initial Vt_clocking_timing1___024root__build0__Slow.cpp obj_velosim/t_clocking_timing1 failed: classes=0 calls=0 tasks=0\n"
+      },
+      {
+        "id": "t_event_control_expr",
+        "kind": "driver-failure",
+        "phase": "driver",
+        "error": "glob_one: pattern 'obj_velosim/t_event_control_expr/Vt_event_control_expr*.cpp' does not match any files\n"
+      },
+      {
+        "id": "t_order",
+        "kind": "generate-failure",
+        "phase": "generate",
+        "error": "Exec of timeout -k 3 300 /home/antigravity/work/cs512w231a/test_regress/csharp/reader obj_velosim/t_order/build0/source.uhdm obj_velosim/t_order/build0/Vt.h --no-timing --timescale 10ns/1ns --split-initial Vt_order___024root__build0__Slow.cpp obj_velosim/t_order failed: classes=0 calls=0 tasks=0\n"
+      },
+      {
+        "id": "t_unpacked_struct_eq",
+        "kind": "native-failure",
+        "phase": "native",
+        "error": "Exec of timeout -k 3 900 env TMPDIR=/home/antigravity/work/cs512w231a/test_regress/obj_velosim/t_unpacked_struct_eq/build0 clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -Iobj_velosim/t_unpacked_struct_eq/build0 -I/home/antigravity/work/cs512w231a/test_regress/csharp/runtime -Iobj_velosim/t_unpacked_struct_eq -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL upstream_host.cpp -o obj_velosim/t_unpacked_struct_eq/build0/Vt failed: obj_velosim/t_unpacked_struct_eq/build0/Vt.h:351:40: error: cannot convert '_VRec_2' to 'uint64_t' (aka 'unsigned long') without a conversion operator\n"
+      }
+    ],
+    "phase_progression": {
+      "phase1_of_40": 26,
+      "phase2_of_44": 37,
+      "phase2_of_phase1_40": 35,
+      "phase3_of_44": 40,
+      "phase3_of_phase1_40": 37,
+      "final_of_44": 40,
+      "regressions": 0
+    },
+    "drivers": [
+      {
+        "id": "t_assert_ctl_type_runtime_bad",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 8.761,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_assigndly_deep_ref",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.773,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_assigndly_deep_ref_array",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 13.073,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_assigndly_dynamic",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.312,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_assigndly_dynamic_delay",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 12.372,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_assigndly_task",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "no-simulation",
+        "seconds": 8.639,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_clocking_empty_block",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 13.111,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_event_sense",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 12.906,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_iff_class",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 12.546,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_input_0_delay",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 8.489,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_input_default",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 8.7,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_clocking_timing1",
+        "driver_ok": false,
+        "phase": "generate",
+        "kind": "generate-failure",
+        "seconds": 1.118,
+        "error": "Exec of timeout -k 3 300 /home/antigravity/work/cs512w231a/test_regress/csharp/reader obj_velosim/t_clocking_timing1/build0/source.uhdm obj_velosim/t_clocking_timing1/build0/Vt.h --split-initial Vt_clocking_timing1___024root__build0__Slow.cpp obj_velosim/t_clocking_timing1 failed: classes=0 calls=0 tasks=0\n",
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_config_multitop",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 10.607,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_config_top",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 10.257,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_config_top2",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.713,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_delay_1step",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 8.034,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_event_control_expr",
+        "driver_ok": false,
+        "phase": "driver",
+        "kind": "driver-failure",
+        "seconds": 11.613,
+        "error": "glob_one: pattern 'obj_velosim/t_event_control_expr/Vt_event_control_expr*.cpp' does not match any files\n",
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_event_control_expr_noinl",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 12.11,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_fork_join_none_any_nested",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 15.208,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_inst_first",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.509,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_inst_v2k",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.024,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_interface_array4",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.439,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_interface_find",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 10.434,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_langext_order",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "no-simulation",
+        "seconds": 9.195,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_math_pow2",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 9.313,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_math_pow3",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.113,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_math_pow4",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 9.525,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_math_pow5",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 10.545,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_math_pow6",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 9.872,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_math_wallace",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 44.708,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_modport_export_task",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 10.813,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_order",
+        "driver_ok": false,
+        "phase": "generate",
+        "kind": "generate-failure",
+        "seconds": 0.877,
+        "error": "Exec of timeout -k 3 300 /home/antigravity/work/cs512w231a/test_regress/csharp/reader obj_velosim/t_order/build0/source.uhdm obj_velosim/t_order/build0/Vt.h --no-timing --timescale 10ns/1ns --split-initial Vt_order___024root__build0__Slow.cpp obj_velosim/t_order failed: classes=0 calls=0 tasks=0\n",
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": false
+      },
+      {
+        "id": "t_order_timing",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 12.033,
+        "error": null,
+        "all_finished_in_source": false,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_param_first",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.762,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_process_always",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 10.648,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_process_propagation",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 13.85,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_semaphore_fifo_block",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 15.988,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_struct_assign",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 12.006,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_sv_cpu",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-other",
+        "seconds": 11.685,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_sys_file_basic_mcd",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 16.603,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_time_passed",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 10.433,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_timescale_unit",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 11.283,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_unpacked_array_p_fmt",
+        "driver_ok": true,
+        "phase": "driver",
+        "kind": "driver-ok-golden",
+        "seconds": 10.03,
+        "error": null,
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": true
+      },
+      {
+        "id": "t_unpacked_struct_eq",
+        "driver_ok": false,
+        "phase": "native",
+        "kind": "native-failure",
+        "seconds": 6.427,
+        "error": "Exec of timeout -k 3 900 env TMPDIR=/home/antigravity/work/cs512w231a/test_regress/obj_velosim/t_unpacked_struct_eq/build0 clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -Iobj_velosim/t_unpacked_struct_eq/build0 -I/home/antigravity/work/cs512w231a/test_regress/csharp/runtime -Iobj_velosim/t_unpacked_struct_eq -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL upstream_host.cpp -o obj_velosim/t_unpacked_struct_eq/build0/Vt failed: obj_velosim/t_unpacked_struct_eq/build0/Vt.h:351:40: error: cannot convert '_VRec_2' to 'uint64_t' (aka 'unsigned long') without a conversion operator\n",
+        "all_finished_in_source": true,
+        "all_finished_in_sim_log": false
+      }
+    ]
+  }
+}

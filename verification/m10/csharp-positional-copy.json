@@ -1,0 +1,136 @@
+{
+  "requirement": "VSIM-M10-QUAL-246",
+  "frontend": "fc97e77ffb6d9f56bb87e6e20d38a97303a843ed",
+  "velosim": "b2faa4e6777aa9cf090f792738881fc1a705a499",
+  "readerSha256": "8b38d4aa5b2aea35f5fa1cea4f26d79ed35236193c102fb3b3ae474dcca6446d",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "eligible": 2238,
+  "selected": 43,
+  "run": "cs347arrays",
+  "seconds": 94,
+  "driverExit": 10,
+  "workers": 2,
+  "baseline": "cs2238a343",
+  "firstRuns": {
+    "passed": 13,
+    "simulatedSuccess": 13,
+    "failed": 29,
+    "skipped": 1,
+    "forced": 0,
+    "retries": 0,
+    "qualificationCredit": 0,
+    "phaseFailures": {
+      "unsupported": 2,
+      "elaborate": 6,
+      "generate": 11,
+      "native": 1,
+      "simulate": 9
+    },
+    "flakiness": "unmeasured"
+  },
+  "gainsAgainstInventoryA": [
+    "t_array_index_increment",
+    "t_array_rev",
+    "t_assoc",
+    "t_assoc2",
+    "t_assoc_compare",
+    "t_unpacked_init"
+  ],
+  "lossesAgainstInventoryA": [],
+  "overlapWithQUAL245": {
+    "idsAndHashes": 19,
+    "gains": [
+      "t_array_rev"
+    ],
+    "losses": []
+  },
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "inventoryA",
+    "result",
+    "statusVector",
+    "seconds"
+  ],
+  "cases": [
+    ["t_array_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],6.251],
+    ["t_array_event","2cdb48476188962fbf550d8a6e3631b435b0cd4f9ef3a103075a44bc14e8bc4a","generate-failure","generate",[0,4],0.459],
+    ["t_array_in_struct","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.421],
+    ["t_array_index_increment","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","pass",[0,0,0,0],6.539],
+    ["t_array_index_side","6d6032a1e843b40e0d29bffa1e9f42deb5605477b5c7e6f9182dbd58f80b65b4","driver-ok-other","pass",[0,0,0,0],6.501],
+    ["t_array_mda","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.576],
+    ["t_array_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],13.654],
+    ["t_array_non_blocking_loop","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],6.277],
+    ["t_array_packed_endian","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.638],
+    ["t_array_packed_sign","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.538],
+    ["t_array_packed_sysfunct","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.768],
+    ["t_array_packed_write_read","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.787],
+    ["t_array_pattern_2d","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.604],
+    ["t_array_pattern_concat","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","simulate-failure","simulate",[0,0,0,1],6.376],
+    ["t_array_pattern_default_recursive","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","generate-failure","generate",[0,4],0.582],
+    ["t_array_pattern_enum","7426eabdac0017b87f97fe12a028232660621c892d5239af4ce57a0909a87d4a","skip","skip",[],0.003],
+    ["t_array_pattern_packed","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.581],
+    ["t_array_pattern_side_effect","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","simulate-failure","generate",[0,4],0.695],
+    ["t_array_pattern_unpacked","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.631],
+    ["t_array_query","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],6.19],
+    ["t_array_query_with","d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259","generate-failure","generate",[0,4],0.559],
+    ["t_array_rev","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","pass",[0,0,0,0],6.207],
+    ["t_array_sel_short","94b934fee5a2fa16d4838d86d0fb66e1bcd919060152bee48bd0596def12678d","unsupported-failure","unsupported",[],0.002],
+    ["t_array_sel_wide","30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c","generate-failure","generate",[0,4],0.563],
+    ["t_array_type_methods","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],6.169],
+    ["t_array_unpacked_public","72f38d1dba2a4ba8cee81478cdbaeb33c00c0115bcd5eabe66aaf0d8575db136","driver-ok-other","pass",[0,0,0,0],8.984],
+    ["t_assoc","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","pass",[0,0,0,0],13.28],
+    ["t_assoc2","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","pass",[0,0,0,0],7.083],
+    ["t_assoc_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","pass",[0,0,0,0],7.129],
+    ["t_assoc_enum","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43","elaborate-failure","elaborate",[1],0.587],
+    ["t_assoc_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","native-failure","native",[0,0,1],4.841],
+    ["t_assoc_ref_type","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.505],
+    ["t_assoc_wildcard","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.498],
+    ["t_assoc_wildcard_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.535],
+    ["t_class_param","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.571],
+    ["t_constraint_dist","5ce5491f02d2d06e4feaa79ad5c252fc4ed7b26ecff493d7fa9b68750ff9593f","driver-ok-other","pass",[0,0,0,0],7.42],
+    ["t_dynarray_concat","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.498],
+    ["t_inside_dyn","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.529],
+    ["t_queue_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.976],
+    ["t_slice_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.568],
+    ["t_split_var_0","bf129497b200ca12ef138872cbb0122743fc147e64de3c5687927031dfe24e96","unsupported-failure","unsupported",[],0.004],
+    ["t_sys_sformat","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],9.597],
+    ["t_unpacked_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","pass",[0,0,0,0],5.709]
+  ],
+  "checks": {
+    "strictdoc": "both exported",
+    "focusedCMake": {
+      "seconds": 61,
+      "selection": [
+        "poscopy",
+        "fixedinit",
+        "mapalias",
+        "typedmap",
+        "associative",
+        "widemap",
+        "entries",
+        "iterator"
+      ],
+      "passed": 8,
+      "scope": "Private script copy with only probe list selected. No CTest-wide result on this revision."
+    },
+    "referenceSha256": "8ca12f6460f0c39ba777a1dd7380c0aa79e1520604e531f7d3fc1e37fcca4b54",
+    "reference": "Slang 12.2.0 elaborated. Verilator 5.050 and VeloSim printed POSITIONAL_COPY_OK. clang++-19 ASan and UBSan passed.",
+    "before": "csharp_poscopy.sv stopped at 15. Disposable t_array_rev generated edits isolated two sites. Reversing only local copy stopped at 40, only port copy at 33, both reached finish.",
+    "mutations": "Removing all reversals or just the procedural one stopped at 15. Removing port reversal stopped at 19. Three directed model mutations detected.",
+    "coveragePercent": {
+      "cpp_codegen_cpp": [
+        63.51,
+        48.86
+      ],
+      "generatedModel": [
+        78.74,
+        50
+      ],
+      "scope": "Line and branch, LLVM 19. Instrumented C# reader exercised 173 graph inputs from cs345full, cs346arrays and two directed probes, including the initial shorter copy fixture. 170 generated and three were rejected. Both orientation outcomes covered. Separate final sanitized model records 512 executions each at Vt.h lines 200-202. No four-state or other frontend campaigns."
+    }
+  },
+  "limits": "Inventory B predates this generator. No endorsement of every successful driver. Equal-length rank-one assignments and input ports only. No new NBA guarantees.",
+  "next": "Investigate lost array method with-clauses, then class specialization and resolved member paths."
+}

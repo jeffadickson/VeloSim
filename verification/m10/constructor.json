@@ -1,0 +1,158 @@
+{
+  "requirement": "VSIM-M10-QUAL-018",
+  "compiler": "be9888936b3232edfc62f4f6c091c5512f12a612",
+  "frontend": "dd6cb4099308ab047b53d058b892ed1a97f6a8af",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compilerBinarySha256": "79926d023ad72dc73ae1cd285e534339d5f0ddaa3114eca2324a7e269abfd137",
+  "build": "Ubuntu 24.04 WSL Clang 19.1.1 Release Ninja -O3 -march=native",
+  "eligibleSuite": {
+    "semanticFailures": null,
+    "infrastructureFailures": null,
+    "unverified": 1112,
+    "regressions": null,
+    "unsupported": null,
+    "eligible": 1112,
+    "flaky": null,
+    "reason": "Original IDs and contracts unavailable",
+    "cleanFirstRunPasses": null
+  },
+  "native": {
+    "frontendCSharp": 92,
+    "ctestPassed": 16,
+    "frontendRust": 87,
+    "ctestTotal": 16,
+    "seconds": 77.12,
+    "frontendCpp": 91
+  },
+  "before": "998e646 rejected Cls::new at input.v:24:17 and generated __sv_new(0ULL) for omitted 42",
+  "after": "typed_new printed 42 17 3 42. Constructor sweep passed for inputs 0..255.",
+  "upstream": {
+    "replays": [
+      {
+        "id": "t_array_type_methods",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_cast_class",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_assign_cond",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_extends_this",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_hier_construction",
+        "phase": "generate",
+        "exit": "1"
+      },
+      {
+        "id": "t_class_imp2",
+        "phase": "generate",
+        "exit": "1"
+      },
+      {
+        "id": "t_class_new_this",
+        "phase": "generate",
+        "exit": "1"
+      },
+      {
+        "id": "t_class_new_typed",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_virtual",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_dynarray_cast_write",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_queue_class",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_queue_output_func",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_select_bound3",
+        "phase": "execute",
+        "exit": "0"
+      }
+    ],
+    "rejected": 144,
+    "changed": [
+      {
+        "id": "t_class_new_typed",
+        "exit": "0"
+      }
+    ],
+    "generated": 614,
+    "mode": "two-state --verilator-compat",
+    "qualificationCredit": 0,
+    "markers": 10,
+    "timeouts": 0,
+    "generationBaseline": "generation-replay.csv"
+  },
+  "sanitizer": {
+    "mutantExit": 1,
+    "mutation": "__sv_new(0x2aULL) to __sv_new(0ULL)",
+    "detected": "input.v:25 $stop",
+    "inputSha256": "a5df63b60b93e80704805366aadeebdf2e6286422a60f0c3b675f1c99704fbae",
+    "asanUbsanExit": 0,
+    "id": "t_class_new_typed"
+  },
+  "directed": {
+    "counts": [
+      {
+        "Name": "confirmed-other-failure",
+        "Count": 9
+      },
+      {
+        "Name": "confirmed-pass",
+        "Count": 25
+      },
+      {
+        "Name": "expected-negative",
+        "Count": 9
+      },
+      {
+        "Name": "infrastructure-failure",
+        "Count": 1
+      },
+      {
+        "Name": "reference-disagreement",
+        "Count": 2
+      }
+    ],
+    "unchangedInputAndVerdict": 46,
+    "baseline": "compat-attempts.jsonl",
+    "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab"
+  },
+  "coverage": {
+    "elaborator": {
+      "branchPct": 47.18,
+      "linePct": 67.04
+    },
+    "scope": "Clang 19 -O0 llvm-cov, 91 frontend tests plus eight constructor probes and typed_new generation. No new randomized fuzz or C# or Rust coverage.",
+    "cpp_codegen": {
+      "branchPct": 13.97,
+      "linePct": 23.18
+    }
+  },
+  "next": "Resolve interface class identity and dispatch in three rejected cases. Track frontend issue 2."
+}

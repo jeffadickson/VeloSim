@@ -1,0 +1,73 @@
+{
+  "requirement": "VSIM-M10-QUAL-327",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "cs441templates37",
+  "referenceOnly": true,
+  "workingDirectory": "test_regress",
+  "slang": "12.2.0+1130e4d42",
+  "verilator": "5.050",
+  "commands": [
+    "slang --top t t/<id>.v",
+    "verilator --lint-only --top-module t --Mdir <out>/<id> t/<id>.v",
+    "verilator --binary -j 1 --top-module t --Mdir <out>/<id>-bin t/<id>.v",
+    "<out>/<id>-bin/Vt"
+  ],
+  "timeoutsSeconds": [
+    120,
+    120,
+    600,
+    60
+  ],
+  "columns": [
+    "id",
+    "sourceSha256",
+    "slangExit",
+    "lintExit",
+    "binaryBuildExit",
+    "simulationExit",
+    "referenceFinish",
+    "csharpPin441"
+  ],
+  "cases": [
+    [
+      "t_param_order",
+      "451041ca3f072a5205be5566d96d61b33b6e01368c5e9886d05607b02a507e28",
+      0,
+      0,
+      0,
+      0,
+      true,
+      "VFE_UNSUPPORTED_CLASS_TEMPLATE"
+    ],
+    [
+      "t_typedef_fwd_nested",
+      "0142b37590b4607a9edcf12fdda517633e5704cf71d7ed3836ab2477388020b6",
+      0,
+      0,
+      0,
+      0,
+      true,
+      "VFE_UNSUPPORTED_CLASS_TEMPLATE"
+    ],
+    [
+      "t_class_param_noinit",
+      "7e64b24f8c4ed6c199645e9aafa933848ee17c50a347d22ea0149970b3a7a633",
+      0,
+      0,
+      0,
+      0,
+      true,
+      "VFE_UNSUPPORTED_CLASS_TEMPLATE"
+    ],
+    [
+      "t_param_cast_default",
+      "43ef83b2de4f980375be893af9ce9c96fe3b3d94d0222715b42cf46203383ce0",
+      0,
+      0,
+      0,
+      0,
+      true,
+      "VFE_UNSUPPORTED_CLASS_TEMPLATE"
+    ]
+  ]
+}

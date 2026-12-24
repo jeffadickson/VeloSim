@@ -1,0 +1,35 @@
+{
+  "requirement": "VFE-M10-SVA-018",
+  "base": "python2238i.json",
+  "compiler": "9622e5e5214355066145c082a129bcf64b2962da",
+  "frontend": "940069b328c703d0a158928b6dec0a4f7e93abb7",
+  "compiler_sha256": "9326e9e32d19666150e0efffa32c202c260fce4be0ed4f5704525f5cfe3e0e2e",
+  "mode": "two-state --verilator-compat, original Python drivers --velosim -j 3",
+  "source_diff": "clean excluding __pycache__",
+  "qualified": 0,
+  "elapsed_seconds": 16,
+  "results": {
+    "t_property_fail_1": "generate 6 -> 1 VFE_UNSUPPORTED_SVA_ELSE t/t_property.v:40",
+    "t_property_sexpr": "generate 6 -> 1 VFE_UNSUPPORTED_SVA_ELSE t/t_property_sexpr.v:134,139",
+    "t_assert_comp": "expectation-or-driver-failure",
+    "t_interface_input_port_assign": "driver-ok-other",
+    "t_concat_string": "driver-ok-other on separate replay only, first-run Clang crash retained"
+  },
+  "frontend_tests": {
+    "cpp_pass": 119,
+    "rust_uhdm_pass": 39,
+    "csharp_focused_pass": 1,
+    "cpp_concurrent_lowerer_lines": [
+      37,
+      40
+    ],
+    "cpp_concurrent_lowerer_branches": [
+      30,
+      42
+    ],
+    "cpp_guard_mutation_detected": true,
+    "negative_variants": 24,
+    "seed": 2238,
+    "malformed_rejected": 1
+  }
+}

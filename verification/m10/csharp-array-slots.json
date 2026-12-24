@@ -1,0 +1,306 @@
+{
+  "frontend": "5b636538655833a16cc5a4f0add7c398c2f8d129",
+  "requirement": "VSIM-M10-QUAL-282",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "a4a47febeed684a50b8a03f11d4350fa13f8172c64a7cb9be49fb01634ad469a",
+  "eligible": 2238,
+  "run": "cs385arrays",
+  "selected": 14,
+  "accepted": 12,
+  "failed": 2,
+  "acceptedSimulations": 12,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 12  Failed 2  Time 1:07",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_array_compare",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.242,
+      true
+    ],
+    [
+      "t_array_pattern_packed",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.699,
+      true
+    ],
+    [
+      "t_array_pattern_side_effect",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.491,
+      true
+    ],
+    [
+      "t_array_pattern_unpacked",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      15.856,
+      true
+    ],
+    [
+      "t_assoc_ref_type",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      16.648,
+      true
+    ],
+    [
+      "t_dynarray_param",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.97,
+      true
+    ],
+    [
+      "t_param_array",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.014,
+      true
+    ],
+    [
+      "t_param_array2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.048,
+      true
+    ],
+    [
+      "t_param_array3",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.315,
+      true
+    ],
+    [
+      "t_param_array4",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.518,
+      true
+    ],
+    [
+      "t_param_array5",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      14.467,
+      false
+    ],
+    [
+      "t_param_array6",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.464,
+      true
+    ],
+    [
+      "t_param_array7",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      1.546,
+      false
+    ],
+    [
+      "t_param_array8",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.127,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_param_array",
+      "observed",
+      true,
+      7,
+      0,
+      "2ac95927c06079e3df85c9daa2b96c4cdf1281c1fc05ab0669a60e3de09db344"
+    ],
+    [
+      "t_param_array2",
+      "observed",
+      true,
+      4,
+      0,
+      "2326e07e2eef267362678c5aa9a4992e121c9604e4f0bdce26552dc9c89d2c10"
+    ],
+    [
+      "t_param_array3",
+      "observed",
+      true,
+      5,
+      0,
+      "72ae215ca8918f73bae6d3b75abbd01ed8c2221e176268cff485389c51dcb42d"
+    ],
+    [
+      "t_param_array6",
+      "observed",
+      true,
+      1,
+      0,
+      "dabba2570b1d54401735e6b968864eb6604fa04f4b455e6cf9826e4c1af2d9f6"
+    ],
+    [
+      "t_param_array4",
+      "observed",
+      true,
+      12,
+      0,
+      "6ba727331a3878bfd0ad58dc961cadb775d08d938f2410b44bd881319e2e87d0"
+    ],
+    [
+      "t_param_array8",
+      "observed",
+      true,
+      4,
+      0,
+      "fd1f3e081e9f9dcd0d727379ab4c891ae9863dd4737e51add5c892a2adedfd3a"
+    ],
+    [
+      "t_array_compare",
+      "observed",
+      true,
+      4,
+      0,
+      "baff63a3a6caece14970cf87063d659c1b7f378e5c8a1884d6ecf38f4bb33166"
+    ],
+    [
+      "t_array_pattern_packed",
+      "observed",
+      true,
+      20,
+      14,
+      "2b2c5ad62d45c3e4c8c4f0d271a3739431a3d3f652d01b6f32c1186fcb36ab8e"
+    ],
+    [
+      "t_array_pattern_side_effect",
+      "observed",
+      true,
+      6,
+      0,
+      "7d4302da8b55e05bdefa4bf7ba2ffa9d33018bc382cf1cd741fbfd88957a6c35"
+    ],
+    [
+      "t_dynarray_param",
+      "observed",
+      true,
+      12,
+      0,
+      "5f2dacd75dd79e6ffcf7d0b91b076f4d91aaa85a8525fd172ad7573e930facd9"
+    ],
+    [
+      "t_array_pattern_unpacked",
+      "observed",
+      true,
+      9,
+      0,
+      "70731c51633285dc6a997038e218cd0bee7d51d678a6331d14be473ef7e70e85"
+    ],
+    [
+      "t_assoc_ref_type",
+      "observed",
+      true,
+      4,
+      0,
+      "f5571c10d9e1a92dfdbe330191d70f8f64182f44836ba99d2edac66fd622cd80"
+    ]
+  ],
+  "identified": 88,
+  "notObserved": 14,
+  "velosimReader": "c51f957b3172386f0ea413471e0dae6840562fa5",
+  "probe": "csharp_arrayslots.sv",
+  "reference": "Slang 12.2.0 and Verilator 5.050",
+  "generatedCoveragePercent": {
+    "line": 77.69,
+    "branch": 53.85
+  }
+}

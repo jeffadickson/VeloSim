@@ -1,0 +1,193 @@
+{
+  "requirement": "VSIM-M10-QUAL-153",
+  "date_utc": "2026-12-15",
+  "velosim": "caa79eb4eecba2250386d65f0932700e2b962306",
+  "frontend": "aa8af251e5e8eb86fb015fce0cd2003208503cb0",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "configuration": "Ubuntu 24.04 Release Clang 19, 3 workers, two-state compatibility",
+  "ledger": "d7e2a0ace9137d66824a5111be1c344485a5eb2fe294db5bc77b2aac48ece12d",
+  "seconds": 2968,
+  "clean_framework_successes": 1092,
+  "simulated_successes": 1034,
+  "no_simulation": 58,
+  "failures": 1145,
+  "skipped": 1,
+  "qualified": false,
+  "retries_credited": 0,
+  "flakiness": null,
+  "semantic_failures": null,
+  "infrastructure_failures": null,
+  "sha256_reach": "26e955d1f6ac8b80adca0c6ccfd453efc8fa1516bd7fc6fd35e424332a814770",
+  "observations": [
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "header": "8ad37d07cc43c84bb9fe4032ad6f3913fe3ee2a3c16f6714254e2dccab337c1e",
+      "guards": [
+        [
+          232,
+          227
+        ],
+        [
+          244,
+          239
+        ],
+        [
+          269,
+          264
+        ],
+        [
+          281,
+          276
+        ],
+        [
+          306,
+          301
+        ],
+        [
+          318,
+          313
+        ],
+        [
+          343,
+          338
+        ],
+        [
+          355,
+          350
+        ]
+      ],
+      "hits": [
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "header": "ce9650419a14117e25f685d47c81657363c2a907c88273247341e70f9c9bec49",
+      "guards": [
+        [
+          226,
+          218
+        ],
+        [
+          231,
+          230
+        ],
+        [
+          247,
+          239
+        ],
+        [
+          252,
+          251
+        ],
+        [
+          268,
+          260
+        ],
+        [
+          273,
+          272
+        ],
+        [
+          289,
+          281
+        ],
+        [
+          294,
+          293
+        ],
+        [
+          310,
+          302
+        ],
+        [
+          315,
+          314
+        ],
+        [
+          329,
+          323
+        ],
+        [
+          334,
+          333
+        ],
+        [
+          350,
+          342
+        ],
+        [
+          355,
+          354
+        ],
+        [
+          371,
+          363
+        ],
+        [
+          376,
+          375
+        ],
+        [
+          392,
+          384
+        ],
+        [
+          397,
+          396
+        ],
+        [
+          411,
+          405
+        ],
+        [
+          416,
+          415
+        ],
+        [
+          429,
+          424
+        ],
+        [
+          434,
+          433
+        ]
+      ],
+      "hits": [
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ]
+}

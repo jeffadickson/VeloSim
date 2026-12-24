@@ -1,0 +1,516 @@
+{
+  "baseline": "AT",
+  "frontend": "ae3910a47fb7acbaeb8acf04270e4f95beb46e2f",
+  "compiler": "2d6deba15f9bf60cd869cacb6934dda654b5b4533aa0fde7f2e528355906259d",
+  "source": "8e6c9099bdc2eea089d6caedc975974df5be07dcc02aebd7f0120ca13baf2721",
+  "qualified": false,
+  "seed": 8021,
+  "mutation": "half-down rejected at 1.25ns",
+  "observation": {
+    "id": "t_stream5",
+    "header": "2437b463d4f2ed3843be8458cdfdb3a0c5701d6a81a7113cff508eabd6f2f882",
+    "guards": [
+      [
+        123,
+        122
+      ],
+      [
+        130,
+        129
+      ],
+      [
+        142,
+        141
+      ],
+      [
+        149,
+        148
+      ],
+      [
+        161,
+        160
+      ],
+      [
+        168,
+        167
+      ]
+    ],
+    "hits": [
+      "1",
+      "1",
+      "1",
+      "1",
+      "1",
+      "1"
+    ],
+    "output_match": true,
+    "status": "observed"
+  },
+  "driversByContext": {
+    "block/always": 4,
+    "block/task": 23,
+    "block/initial": 7,
+    "block/if/event/always": 2,
+    "block/if/if/event/always": 1,
+    "locals/initial": 12,
+    "block/if/if/if/if/if/block/event/always": 2,
+    "named/block/initial": 4,
+    "named/block/for/block/initial": 1,
+    "block/block/initial": 1,
+    "named/initial": 2,
+    "while/block/task": 2,
+    "repeat/block/initial": 3,
+    "block/fork/block/initial": 3,
+    "block/for/block/initial": 3,
+    "block/repeat/block/task": 1,
+    "block/for/block/task": 1,
+    "block/while/block/initial": 1,
+    "block/if/block/event/always": 1,
+    "block/if/block/initial": 1,
+    "if/block/event/always": 1,
+    "block/event/always": 2,
+    "block/for/block/for/block/initial": 2,
+    "block/repeat/block/initial": 1
+  },
+  "results": {
+    "t_assign_deassign_concat": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/always": 1
+      }
+    },
+    "t_assigndly_deep_ref": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_assigndly_deep_ref_array": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_clocking_inout": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 3
+      }
+    },
+    "t_clocking_out_on_change": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/if/event/always": 5,
+        "block/if/if/event/always": 3
+      }
+    },
+    "t_clocking_xref": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/always": 2
+      }
+    },
+    "t_coroutine_lambda": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_delay": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/if/if/if/if/if/block/event/always": 1
+      }
+    },
+    "t_delay_timing": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/if/if/if/if/if/block/event/always": 1
+      }
+    },
+    "t_disable_empty_outside": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/block/initial": 2
+      }
+    },
+    "t_disable_fork_nested": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_disable_inside": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 3
+      }
+    },
+    "t_disable_outside": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/block/initial": 2
+      }
+    },
+    "t_disable_outside2": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/block/for/block/initial": 2
+      }
+    },
+    "t_disable_outside3": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/block/initial": 3
+      }
+    },
+    "t_disable_outside4": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/block/initial": 1
+      }
+    },
+    "t_disable_task_join": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1,
+        "block/block/initial": 5
+      }
+    },
+    "t_disable_task_simple": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1,
+        "block/task": 2
+      }
+    },
+    "t_fork_block_item_declaration": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1,
+        "locals/initial": 1
+      }
+    },
+    "t_fork_dynscope": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_fork_dynscope_out": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_fork_repeat_reset": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/initial": 1
+      }
+    },
+    "t_fork_write_after_timing": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_func_ref_arg_default": {
+      "status": "generate-failure",
+      "contexts": {
+        "while/block/task": 1
+      }
+    },
+    "t_func_ref_arg_default_noinl": {
+      "status": "generate-failure",
+      "contexts": {
+        "while/block/task": 1
+      }
+    },
+    "t_initial_delay_assign": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 2
+      }
+    },
+    "t_interface_typedef": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_interface_virtual_controlflow": {
+      "status": "generate-failure",
+      "contexts": {
+        "repeat/block/initial": 1
+      }
+    },
+    "t_interface_virtual_do_while": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 2
+      }
+    },
+    "t_interface_virtual_func_wait": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_interface_virtual_sched_act": {
+      "status": "generate-failure",
+      "contexts": {
+        "repeat/block/initial": 1
+      }
+    },
+    "t_interface_virtual_sched_nba": {
+      "status": "generate-failure",
+      "contexts": {
+        "repeat/block/initial": 1
+      }
+    },
+    "t_mailbox_class": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/fork/block/initial": 1
+      }
+    },
+    "t_mailbox_concurrent": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_nba_hier": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 2
+      }
+    },
+    "t_process_fork": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/for/block/initial": 1
+      }
+    },
+    "t_queue_persistence_inl": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_queue_persistence_noinl": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 2
+      }
+    },
+    "t_scheduling_7": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_scheduling_beforeTrig_life_opt": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_scope_cxx_equal_to": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/always": 1
+      }
+    },
+    "t_select_bound_timing_intra": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_semaphore_class": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/fork/block/initial": 1
+      }
+    },
+    "t_semaphore_class_nested": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/fork/block/initial": 1
+      }
+    },
+    "t_semaphore_concurrent": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_semaphore_fair": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/repeat/block/task": 1,
+        "block/for/block/task": 1
+      }
+    },
+    "t_stream5": {
+      "status": "driver-ok-other",
+      "contexts": {}
+    },
+    "t_stream_queue": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_stream_queue_interface": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_sys_delta_monitor": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/while/block/initial": 1
+      }
+    },
+    "t_time_param": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 1
+      }
+    },
+    "t_timing_always": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/if/event/always": 3
+      }
+    },
+    "t_timing_clkgen1": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 1
+      }
+    },
+    "t_timing_delay_callstack": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_timing_dynscope": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_timing_finish3": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_timing_fork_taskcall": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 3
+      }
+    },
+    "t_timing_initial_always": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/if/block/event/always": 1
+      }
+    },
+    "t_timing_long": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/if/block/initial": 99
+      }
+    },
+    "t_timing_sched_if": {
+      "status": "generate-failure",
+      "contexts": {
+        "if/block/event/always": 1
+      }
+    },
+    "t_timing_timescale": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 1,
+        "block/event/always": 1
+      }
+    },
+    "t_timing_wait_long": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/initial": 5
+      }
+    },
+    "t_timing_zerodly": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_trace_ub_misaligned_address": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/for/block/initial": 2,
+        "block/for/block/for/block/initial": 1,
+        "block/always": 1
+      }
+    },
+    "t_unroll_automatic_task_fork": {
+      "status": "generate-failure",
+      "contexts": {
+        "named/initial": 4
+      }
+    },
+    "t_unroll_delay": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/for/block/for/block/initial": 1,
+        "block/for/block/initial": 1
+      }
+    },
+    "t_var_extern_method_lifetime": {
+      "status": "generate-failure",
+      "contexts": {
+        "locals/initial": 1
+      }
+    },
+    "t_virtual_interface_delayed": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 3
+      }
+    },
+    "t_virtual_interface_member_trigger": {
+      "status": "generate-failure",
+      "contexts": {}
+    },
+    "t_virtual_interface_member_trigger_real": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/repeat/block/initial": 2,
+        "block/task": 1
+      }
+    },
+    "t_virtual_interface_only_with_assignw": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/task": 1
+      }
+    },
+    "t_wait_iface_vif": {
+      "status": "generate-failure",
+      "contexts": {
+        "block/event/always": 1,
+        "block/task": 1
+      }
+    }
+  }
+}

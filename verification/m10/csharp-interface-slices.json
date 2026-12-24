@@ -1,0 +1,282 @@
+{
+  "frontend": "c7939acf7c9ec8794a2d7abdbfdd3abfd46af20c",
+  "velosim": "1084cc627110e25119ccdee8be2e4264e1068438",
+  "requirement": "VSIM-M10-QUAL-260",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "70cce9aca30f5012dd72ca9b1e2bce318c5d34be49b3f7a61003cd826b366b2f",
+  "eligible": 2238,
+  "run": "cs362slices",
+  "selected": 28,
+  "accepted": 26,
+  "failed": 2,
+  "acceptedSimulations": 25,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted",
+    "simulationAttempted"
+  ],
+  "cases": [
+    ["t_iface_array_multidim","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],4.944,true,true],
+    ["t_iface_array_multidim_3d","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],4.97,true,true],
+    ["t_iface_array_multidim_3d_port","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],4.994,true,true],
+    ["t_iface_array_multidim_hier","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],5.334,true,true],
+    ["t_iface_array_multidim_modport","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],5.345,true,true],
+    ["t_iface_array_multidim_multi_inst","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],5.906,true,true],
+    ["t_iface_array_multidim_nested","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],5.582,true,true],
+    ["t_iface_array_multidim_nested_port","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],5.642,true,true],
+    ["t_iface_array_multidim_port","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],5.495,true,true],
+    ["t_iface_array_multidim_port_write","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],7.354,true,true],
+    ["t_iface_array_multidim_ranges","8a820b7f9ccc1b13e58fbfbb94b3de25cc4c0af4a9602df9693eb8d1ce10a2ad",[0,0,0,0],8.798,true,true],
+    ["t_iface_array_multidim_xref","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",[0,0,0,0],7.771,true,true],
+    ["t_inst_dearray_slice","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.816,true,true],
+    ["t_inst_slice_part_select","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.142,true,true],
+    ["t_interface_generic_array","ccb7fd69301c9350fca75120946782ac612e01b6e8d6b6600f914459340cffa3",[0,0,0,0],11.06,true,true],
+    ["t_interface_generic_array2","2cdb48476188962fbf550d8a6e3631b435b0cd4f9ef3a103075a44bc14e8bc4a",[0,0,0,0],10.998,true,true],
+    ["t_interface_update","9790413f9e5e197e287074c5dc9cb1faf920e0d81067a8488dd58ee32fb1aedc",[0,0,0],9.078,true,false],
+    ["t_mod_interface_array0","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.927,true,true],
+    ["t_mod_interface_array0_noinl","71d3abecee658c2379dd9b36ada5de584716a0c248f88fadda7591e31df5c7c3",[0,0,0,0],8.825,true,true],
+    ["t_mod_interface_array1","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.989,true,true],
+    ["t_mod_interface_array1_noinl","576459f85bca85f307e4f4f38f0365ca92ec4ab916e619170bf2325b188fb328",[0,0,0,0],8.87,true,true],
+    ["t_mod_interface_array2","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.032,true,true],
+    ["t_mod_interface_array2_noinl","082f039251f0d98cdd37f199f57adc64bf408719f318907c727dd1cbd0895df1",[0,0,0,0],6.639,true,true],
+    ["t_mod_interface_array4","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],6.834,true,true],
+    ["t_mod_interface_array4_noinl","74d7b18a3d8b6d12d8fe05d7ca81c09f69079ed210b678d1fecb31d11467fd33",[0,0,0,0],5.729,true,true],
+    ["t_mod_interface_array5","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],6.462,true,true],
+    ["t_mod_interface_array6","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[1],0.624,false,false],
+    ["t_mod_interface_array6_noinl","528ea0b4a87d60af60df6a485673fa22eca88859743fc0c798db891124e7d94c",[1],0.61,false,false]
+  ],
+  "replays": [
+    {
+      "id": "t_iface_array_multidim",
+      "header": "6448202f1543cd01782d569df74c6b41e163f67b19eb24ec105a3abd5bec394d",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_3d",
+      "header": "e045a856610ab4ef544da455fc08c3f1a86d07d695c1f3c2ab6f36547cded08b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_3d_port",
+      "header": "9a6f9625dadd33551e7883fe96d5a7cef38c485297eccc1b60ad95b22c97311e",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_hier",
+      "header": "b9bf47cbd8a02444909a5c51eb21959ec2b2f6b48407b3344c25a4f6647911c1",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_modport",
+      "header": "6c60e4f2f7b5d329f19e1d12a68597acefb7270cb7eaa0aaac3c5dffa367bcca",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_multi_inst",
+      "header": "a7ff396110c3a6ef8fc4c7f608bfbeb09c692b1002567796514436d0c7a6a6a8",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_nested",
+      "header": "13197a6f6a86360bb08df996cec62718df8e1c5e677dc00df325e9d4046e710c",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_nested_port",
+      "header": "5d1098bba3c56537b163d7743f295e2f85838bc3e544cce7d472d909d2791a90",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_port",
+      "header": "af1d4b8ab62c23169e9ca7f9f5530153650349c73752db78a9436cedc2adb13f",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_port_write",
+      "header": "248b9f8a72a7940b11cf6ea50dd21998e1874f224041f776bb4f319b5f8ee496",
+      "status": "observed",
+      "output_match": true,
+      "identified": 6,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_ranges",
+      "header": "11a1c088062e524b84ebd15f79ba95eff2459dac8a5f71d1c011e961256682d7",
+      "status": "observed",
+      "output_match": true,
+      "identified": 21,
+      "notObserved": 0
+    },
+    {
+      "id": "t_iface_array_multidim_xref",
+      "header": "1761e33bfcc80d0d57d347da4817ab014ac6790d7bd8b34670c2f4797179c3a1",
+      "status": "observed",
+      "output_match": true,
+      "identified": 6,
+      "notObserved": 0
+    },
+    {
+      "id": "t_inst_dearray_slice",
+      "header": "753aaedf427bf598c1bbb5e2b7fcf24de27f0cc160e1ee48c3022dd26e3c3a84",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_inst_slice_part_select",
+      "header": "753aaedf427bf598c1bbb5e2b7fcf24de27f0cc160e1ee48c3022dd26e3c3a84",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_interface_generic_array",
+      "header": "f972c6418592a30ca060e81600b720c3ed3b55397a03db2db1eb94b9b8c4eaea",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_interface_generic_array2",
+      "header": "fad3561764d1d6d58d7efacba30ef46bd06dc95949efef247c00fd57d7132cc2",
+      "status": "observed",
+      "output_match": true,
+      "identified": 11,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array0",
+      "header": "6c4292a85c6ef2b07cb9405632c716a3b46fb9286a51c91221aa607f16bf8eaa",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array0_noinl",
+      "header": "4a46c1225f6f9e189cb6665aac6097c83d2569674d7ba4cf09a43d0f4279059e",
+      "status": "split-classes",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array1",
+      "header": "9a0509d0d0f5283ee65254edc5e5ac1a9c098df7264022dd525e81f7d6439593",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array1_noinl",
+      "header": "1e6411f8c82684b58fe51ee63a83d4ab2d841786e114afc537a2389259b35364",
+      "status": "split-classes",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array2",
+      "header": "7979caf9c23785e2a5a3e8974997179e7054cd6f428f52786bec3fdaf8a6bd51",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array2_noinl",
+      "header": "dc23143c734f9a973f187a665967bfab18572d3aef53ec67aa9e292bb60964e7",
+      "status": "split-classes",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array4",
+      "header": "b1e2bab096ad1a59e49f075c386e41bbd1310dabb993c50579e3501d7fdf139c",
+      "status": "observed",
+      "output_match": true,
+      "identified": 8,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array4_noinl",
+      "header": "3d833a6eb57f02eab9a0dbba341f389e569a1c5077a06e715863ed37387d71dc",
+      "status": "split-classes",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_mod_interface_array5",
+      "header": "c6f2f423ff6d4d229ea0390bf05cf59232a62c7b64fe5e2c5c492b32e638602a",
+      "status": "observed",
+      "output_match": true,
+      "identified": 18,
+      "notObserved": 0
+    }
+  ],
+  "checks": {
+    "seconds": 68,
+    "unitPassed": 207,
+    "propertyTestsPassed": 84,
+    "iterations": 256,
+    "seed": "PCG(1,428001)",
+    "mutation": "forced lower start rejected, seed eOQA3qAynWM1 (2,0,True,False)",
+    "vfeCoverageLineBranch": [
+      57.01,
+      43.34
+    ],
+    "typesImplLineBranch": [
+      87.42,
+      80.92
+    ],
+    "portModelLineBranch": [
+      80.71,
+      51.04
+    ],
+    "rowModelLineBranch": [
+      80.65,
+      54.41
+    ],
+    "reference": "Slang accepted both. Verilator 5.050 had an internal error on the generic port and passed with an explicit link_if port. ASan UBSan passed PORT_SLICE_OK and ROW_SLICE_OK."
+  }
+}

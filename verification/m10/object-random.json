@@ -1,0 +1,171 @@
+{
+  "requirement": "VSIM-M10-QUAL-080",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "a6c0e243ab39a59a0df24aa71dfbeb5d2f3fa24b",
+  "base": "b5f9dea853b9de7c14b2db4b3f1235f076532e39",
+  "sha256": {
+    "cpp_codegen_cpp": "c8f837612e45948cad4537c31858fbf059ce343949a826d672acadd0ba8f142f",
+    "cpp_codegen_random_inc": "8a6253fcccc9fdc1b8628ed6c92eacf24fdcbdca15ce6fac41bc2b2ddf743067",
+    "velosim_cc": "e4364d752037e92b800264d9144e5e1ad215581669fe81169eb47feba2e45b36",
+    "object_random_cmake": "9672c291b6f172a2fa6e6875f071be1dab92696d4aa51841b69dd0db799cf14c"
+  },
+  "platform": "Ubuntu 24.04 Clang 19 Release -O3 -march=native. Two-state compat, one thread. Windows C# and Rust frontend checks.",
+  "tests": {
+    "compiler_ctest": [
+      36,
+      36
+    ],
+    "seconds": 182.84,
+    "cpp": [
+      133,
+      133
+    ],
+    "csharp": [
+      95,
+      95
+    ],
+    "rust_parser": [
+      13,
+      13
+    ],
+    "parser_libfuzzer": {
+      "seed": 8501,
+      "runs": 1000,
+      "failures": 0
+    },
+    "paired_draws": {
+      "seed": 8137,
+      "pairs": 1024
+    },
+    "single_bit": {
+      "seed": 71,
+      "draws": 128
+    },
+    "intermediate_reference": "v5.050 and VeloSim both printed draws 1027. This compares properties, not sequences.",
+    "intermediate_mutation": "Forced disabled field a to draw, directed test stopped at line 38, exit 1."
+  },
+  "coverage": {
+    "scope": "LLVM 19 directed object_random.cmake only. Generator, not generated executable. Frontend scopes in frontend M10-qualification.md.",
+    "cpp_codegen_random_inc": {
+      "lines": [
+        102,
+        108
+      ],
+      "branches": [
+        98,
+        130
+      ]
+    },
+    "cpp_codegen_cpp": {
+      "lines": [
+        2238,
+        8067
+      ],
+      "branches": [
+        1568,
+        8796
+      ]
+    }
+  },
+  "focused": {
+    "population": 171,
+    "driver_hashes_matched": 171,
+    "baseline_X": 19,
+    "framework_success": 24,
+    "negative_success": 1,
+    "generation_failure": 130,
+    "unsupported_failure": 9,
+    "simulation_failure": 8,
+    "losses": [],
+    "gains": [
+      "t_randomize_rand_mode",
+      "t_randomize_srandom",
+      "t_rand_stability_class",
+      "t_randstate_func",
+      "t_randstate_obj"
+    ],
+    "timeout_to_rejection": [
+      "t_constraint_operators",
+      "t_constraint_global_randmode_subobj"
+    ],
+    "simulation_failure_to_rejection": [
+      "t_randomize_local_paramed"
+    ],
+    "automatic_credit": 0
+  },
+  "notes": "Historical command fragments, not a script. r is WSL scratch root, p Windows artifact root, f frontend clone. Existing configured build, staged snapshots and random CMake output paths required. rand84 predates parser/prototype fix, rand85 final. See docs/m10-qualification.md.",
+  "commands": {
+    "build83": [
+      "test -d \"$r/count01/src/native/compiler\";test -d VeloSim-Development/native/compiler;cp VeloSim-Development/native/compiler/cpp_codegen_random.inc \"$r/count01/src/native/compiler/\";test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cmp \"$r/net79replay/test_regress/velosim_cc\" \"$r/count01/build/bin/velosim_cc\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/\";cp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >rand83-build.log 2>&1 || { tail -12 rand83-build.log;exit 1; };sha256sum build/bin/velosim_cc;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >rand83-test.log 2>&1 || { tail -12 rand83-test.log;exit 1; };tail -8 rand83-test.log"
+    ],
+    "q84": [
+      "test -d \"$r/count01/rand83\";test ! -e \"$r/count01/rand84\";mkdir \"$r/count01/rand84\";cp \"$r/count01/rand83\"/*.sv \"$r/count01/rand84/\";test -d VeloSim-Development/native/compiler;cp VeloSim-Development/native/compiler/cpp_codegen_random.inc \"$r/count01/rand84/\";test -d VeloSim-Development/native/compiler;test -d \"$r/count01/rand84\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/rand84/\";cd \"$r/count01/rand84\"",
+      "flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "export LLVM_PROFILE_FILE=live-%p.profraw;for i in inline constraint simple t_randstate_obj t_randomize_srandom t_randomize_rand_mode t_randomize_this t_randstate_func;do f=\"$i.sv\";if [[ $i == t_* ]];then f=\"$r/v5.050/test_regress/t/$i.v\";fi;rc=0;timeout 25 ./cc --cc --top t --Mdir \"new$i\" --verilator-compat \"$f\" >\"new$i.log\" 2>&1 || rc=$?;echo \"$i=$rc\";head -3 \"new$i.log\"|cut -c1-140;done"
+    ],
+    "check84": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/rand84\";cp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/rand84/\";cd \"$r/count01/rand84\";export LLVM_PROFILE_FILE=final-%p.profraw;cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P object_random.cmake;llvm-profdata-19 merge -sparse final-*.profraw -o final.profdata;llvm-cov-19 report ./cc -instr-profile=final.profdata \"$PWD/cpp_codegen.cpp\" \"$PWD/cpp_codegen_random.inc\"|tail -5;sha256sum object_random.cmake"
+    ],
+    "mut84b": [
+      "cd \"$r/count01/rand84\";test -d fX2JRhIwdtwp/objects;cd fX2JRhIwdtwp;test ! -e mutant;cp -r objects mutant;sed -i 's/if (_rand_enabled_f_a)/if (true)/' mutant/Vt.h;grep -n 'if (true) f_a' mutant/Vt.h;clang++-19 -std=c++20 -O0 -pthread -Imutant mutant/Vt__main.cpp -o mutant/changed;rc=0;timeout 5 mutant/changed >mutant.log 2>&1 || rc=$?;head -3 mutant.log;test \"$rc\" = 1;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;timeout 160 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 objects.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };timeout 5 pinned/Vt >pin.out;head -4 pin.out"
+    ],
+    "threads85": [
+      "test -d \"$r/count01/rand84\";cd \"$r/count01/rand84\";ulimit -c 0;for i in t_constraint_operators t_constraint_global_randmode_subobj;do timeout -s INT -k 4 2 gdb -q -nx --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt 16' --args ./cc --cc --verilator-compat --threads 1 --prefix Vt --Mdir \"probe$i\" \"$r/v5.050/test_regress/t/$i.v\" >\"$i.all\" 2>&1 || true;grep -E 'Parser::|Lexer::|parse_|Preprocessor|received signal|error:' \"$i.all\"|cut -c1-165|head -11;done"
+    ],
+    "fe85": [
+      "test -d \"$r/count01\";test ! -e \"$r/count01/rand85\";mkdir \"$r/count01/rand85\";test -d velosim-frontend-development/cpp/src/parsing;test -d \"$r/cpp/src/parsing\";cp velosim-frontend-development/cpp/src/parsing/parser_members.cpp \"$r/cpp/src/parsing/\";test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests >rand85/fe.log 2>&1 || { grep 'error:' rand85/fe.log|head;exit 1; };timeout 180 build/bin/vfe_cpp_tests >rand85/fet.log 2>&1 || { grep -i 'fail' rand85/fet.log|tail;exit 1; };tail -3 rand85/fet.log"
+    ],
+    "cs85": [
+      "dotnet build \"$f/csharp/tests/Vfe.Tests/Vfe.Tests.csproj\" -c Release --artifacts-path \"$p/csharp\" -m:2 >\"$p/rand85cs.log\" 2>&1;if($LASTEXITCODE){Get-Content -LiteralPath \"$p/rand85cs.log\" -Tail 12;throw 'cs'};$dll=Get-ChildItem -LiteralPath \"$p/csharp/bin/Vfe.Tests\" -Recurse -Filter Vfe.Tests.dll|Sort-Object LastWriteTime -Descending|Select-Object -First 1;dotnet $dll.FullName >\"$p/rand85cst.log\" 2>&1;rg 'driver_delay|fail|passed' \"$p/rand85cst.log\"|Select-Object -Last 6"
+    ],
+    "rs85": [
+      "$env:CARGO_TARGET_DIR=\"$p/rust-target\";$env:CARGO_BUILD_JOBS='2';cargo nextest run --manifest-path \"$f/rust/Cargo.toml\" --locked --test parser_tests -j 2 >\"$p/rand85rs.log\" 2>&1;Get-Content -LiteralPath \"$p/rand85rs.log\" -Tail 12"
+    ],
+    "covcs85": [
+      "$dir=\"$p/csharp/bin/Vfe.Tests/release\";$tool=\"$env:USERPROFILE/.nuget/packages/coverlet.console/10.1.0/tools/net10.0/any\";foreach($path in $dir,$tool){if(!(Test-Path -LiteralPath $path -PathType Container)){throw $path}};dotnet \"$tool/coverlet.console.dll\" \"$dir/Vfe.Tests.dll\" --target \"$dir/Vfe.Tests.exe\" --include '[Vfe]*' --format cobertura --output \"$p/rand85cs.xml\" >\"$p/rand85cs-cov.log\" 2>&1;Get-Content -LiteralPath \"$p/rand85cs-cov.log\" -Tail 14"
+    ],
+    "covrs85b": [
+      "$env:CARGO_TARGET_DIR=\"$p/rust-target\";$env:CARGO_LLVM_COV_TARGET_DIR=\"$p/net78-rs-cov\";$env:CARGO_BUILD_JOBS='2';cargo llvm-cov --manifest-path \"$f/rust/Cargo.toml\" --locked --test parser_tests --json --summary-only --output-path \"$p/rand85rs.json\" >\"$p/rand85rs-cov.log\" 2>&1;Get-Content -LiteralPath \"$p/rand85rs-cov.log\" -Tail 6"
+    ],
+    "fecov85b": [
+      "cd \"$r/count01/rand85\";test -d \"$r/cpp/src/uhdm\";cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >covfe.log 2>&1 || { head -5 covfe.log;exit 1; };test -d \"$r/cpp/src/parsing\";cp \"$r/cpp/src/parsing/parser_members.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c parser_members.cpp -o parser.o >covparser.log 2>&1 || { head -5 covparser.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" fe.o parser.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o ftest;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./ftest >feout 2>&1;tail -2 feout;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./ftest -instr-profile=fe.profdata \"$PWD/elaborator.cpp\" \"$PWD/parser_members.cpp\"|tail -5"
+    ],
+    "build85": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";test -d \"$r/count01/rand85\";cmp \"$r/rand84replay/test_regress/velosim_cc\" \"$r/count01/build/bin/velosim_cc\";cp VeloSim-Development/tests/native/{compiler_tests.cpp,object_random.cmake} \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp src/native/compiler/cpp_codegen.cpp rand84/cpp_codegen.cpp;cmp src/native/compiler/cpp_codegen_random.inc rand84/cpp_codegen_random.inc;cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >rand85-build.log 2>&1 || { tail -10 rand85-build.log;exit 1; };sha256sum build/bin/velosim_cc;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >rand85-test.log 2>&1 || { tail -14 rand85-test.log;exit 1; };tail -6 rand85-test.log"
+    ],
+    "q85": [
+      "test -d \"$r/count01/rand85\";test -d \"$r/count01/rand84\";cp \"$r/count01/rand84\"/{cpp_codegen.cpp,cpp_codegen_random.inc,cg.o} \"$r/count01/rand85/\";(cd \"$r/count01/rand85\";sha256sum cpp_codegen*;clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o cc);test -d VeloSim-Development/tests/native;test -d \"$r/count01/rand85\";cp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/rand85/\";cd \"$r/count01/rand85\";export LLVM_PROFILE_FILE=final-%p.profraw;cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P object_random.cmake;llvm-profdata-19 merge -sparse final-*.profraw -o final.profdata;llvm-cov-19 report ./cc -instr-profile=final.profdata \"$r/count01/rand84/cpp_codegen.cpp\" \"$r/count01/rand84/cpp_codegen_random.inc\"|tail -5;sha256sum object_random.cmake"
+    ],
+    "fuzzcmd": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/rand85\";test -d \"$r/cpp/include\";cp velosim-frontend-development/cpp/tests/constraint_fuzz.cpp \"$r/count01/rand85/\";cd \"$r/count01/rand85\";clang++-19 -std=c++26 -march=native -I\"$r/cpp/include\" -fsanitize=fuzzer -O1 \"$r/cpp/src/parsing/parser_members.cpp\" constraint_fuzz.cpp ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o fuzz >fuzz.build 2>&1 || { tail -8 fuzz.build;exit 1; };timeout -k 2 35 ./fuzz -runs=1000 -seed=8501 -max_len=24 -timeout=3 -rss_limit_mb=0 >fuzz.log 2>&1 || { tail -10 fuzz.log;exit 1; };tail -6 fuzz.log"
+    ],
+    "replay85": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/rand85replay\";cp -a \"$r/v5.050\" \"$r/rand85replay\"",
+      "cd \"$r/rand85replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "{ cut -d, -f1 ../../python2238x/drivers.csv|grep -E '^t_(constraint|rand|process_rand|multidriven_class|class_(new|default|extend|virtual))';grep -l 'class randomization method randomize' ../../python2238x/test_regress/obj_velosim/*/vlt_compile.log|awk -F/ '{print $(NF-1)}'; }|sort -u >../ids",
+      "grep -q '^t_randomize_srandom$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238x/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  }
+}

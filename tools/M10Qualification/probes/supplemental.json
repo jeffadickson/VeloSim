@@ -1,0 +1,13 @@
+[
+ {"id":"xz_ports","file":"xz_ports.sv","mode":"4state","expected":{"kind":"positive","stdout":"eq=1 neq=1 unk=1\n","stderr":"","exitCode":0,"description":"External observation independent of HDL display"},"issue":"F04","reference":false},
+ {"id":"xselect_ports","file":"xselect_ports.sv","mode":"4state","expected":{"kind":"positive","stdout":"unknown=1\n","stderr":"","exitCode":0,"description":"External unknown-select observation"},"issue":"F04","reference":false},
+ {"id":"unfinished","file":"unfinished.sv","mode":"2state","expected":{"kind":"positive","stdout":"PASS\n","stderr":"","exitCode":0,"description":"Deliberately unfinished test must be rejected by host"},"issue":"MUTATION","reference":false},
+ {"id":"hang","file":"hang.sv","mode":"2state","expected":{"kind":"positive","stdout":"PASS\n","stderr":"","exitCode":0,"description":"Deliberate zero-time hang must time out"},"issue":"MUTATION","reference":false},
+ {"id":"unknown_task","file":"unknown_task.sv","mode":"2state","expected":{"kind":"negative","stdout":"","stderr":"","exitCode":1,"description":"Unknown task must not silently disappear and print PASS; exact diagnostic contract requires follow-up once rejection is implemented"},"issue":"F08"},
+ {"id":"xz_eq_ports","file":"xz_eq_ports.sv","mode":"4state","expected":{"kind":"positive","stdout":"eq=1 neq=1 unk=1\n","stderr":"","exitCode":0,"description":"Four-state case equality observed externally; third known output is a control"},"issue":"","reference":false},
+ {"id":"hang_while","file":"hang_while.sv","mode":"2state","expected":{"kind":"positive","stdout":"PASS\n","stderr":"","exitCode":0,"description":"Deliberate real runtime hang must be rejected by timeout"},"issue":"MUTATION","reference":false},
+ {"id":"numeric_context","file":"numeric_context.sv","mode":"2state","expected":{"kind":"positive","stdout":"trunc=3 mixed=0 shift=1 signed=-32\n","stderr":"","exitCode":0,"description":"Truncation, unsigned mixed comparison and signed based literal shift"},"issue":""},
+ {"id":"case_ports","file":"case_ports.sv","mode":"4state","expected":{"kind":"positive","stdout":"code=3\n","stderr":"","exitCode":0,"description":"Case preserves X while casex treats X as wildcard; external observation"},"issue":"F04","reference":false},
+ {"id":"nested_interface","file":"nested_interface.sv","mode":"2state","expected":{"kind":"positive","stdout":"value=11 bits=32\n","stderr":"","exitCode":0,"description":"Nested interface alias shares task write, read and width"},"issue":""},
+ {"id":"conditional_z","file":"conditional_z.sv","mode":"4state","expected":{"kind":"positive","stdout":"code=1\n","stderr":"","exitCode":0,"description":"Unknown condition preserves matching Z arms in conditional merge"},"issue":"F10","reference":false}
+]

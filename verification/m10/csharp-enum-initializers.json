@@ -1,0 +1,94 @@
+{
+  "requirement": "VSIM-M10-QUAL-251",
+  "frontend": "ea0883ba8e4321a1210d2f43cbd18f5fcaca6630",
+  "velosim": "3b4e0abc21dc4f033e29d68aa4c14486fc6bbdbb",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "eligible": 2238,
+  "qualified": 0,
+  "baseline": "cs2238b346",
+  "run": "cs353enum",
+  "workers": 3,
+  "seconds": 27,
+  "driverExit": 10,
+  "selected": 19,
+  "simulatedSuccess": 4,
+  "failures": 14,
+  "skipped": 1,
+  "previouslyPassing": 3,
+  "losses": [],
+  "gains": [
+    "t_param_array"
+  ],
+  "retries": 0,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "inventoryB",
+    "result",
+    "statusVector",
+    "seconds"
+  ],
+  "cases": [
+    ["t_array_pattern_2d","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.708],
+    ["t_array_pattern_concat","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","simulate-failure","simulate",[0,0,0,1],6.087],
+    ["t_array_pattern_default_recursive","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","generate-failure","generate",[0,4],0.699],
+    ["t_array_pattern_enum","7426eabdac0017b87f97fe12a028232660621c892d5239af4ce57a0909a87d4a","skip","skip",[],0.002],
+    ["t_array_pattern_packed","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],5.955],
+    ["t_array_pattern_side_effect","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429","generate-failure","generate",[0,4],0.494],
+    ["t_array_pattern_unpacked","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.624],
+    ["t_inst_array_struct","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.57],
+    ["t_param_array","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","pass",[0,0,0,0],6.129],
+    ["t_param_array2","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.18],
+    ["t_param_array3","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],6.462],
+    ["t_param_array4","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],7.211],
+    ["t_param_array5","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","elaborate-failure","elaborate",[1],0.686],
+    ["t_param_array6","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],7.926],
+    ["t_param_array6_noslice","26322cac68c8add9e87069a7ee506a931b9d04e60846f218723637d7c995c67e","unsupported-failure","unsupported",[],0.004],
+    ["t_param_array7","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","simulate-failure","simulate",[0,0,0,1],7.944],
+    ["t_param_array8","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","generate-failure","generate",[0,4],0.725],
+    ["t_param_array9","6d45412fcb75529207ba8af21fef6af09de4f9bb8fa5953205c2105816de718d","elaborate-failure","elaborate",[1],0.629],
+    ["t_unpacked_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8","driver-ok-other","pass",[0,0,0,0],8.43]
+  ],
+  "checks": {
+    "unit": [
+      199,
+      199
+    ],
+    "properties": [
+      76,
+      76
+    ],
+    "iterations": 256,
+    "cscheck": "PCG(1,417001)",
+    "mutation": "killed 1XgbT5cpifM1",
+    "coverletVfeLineBranch": [
+      56.67,
+      42.81
+    ],
+    "selectedPackedProbes": 13,
+    "reference": "Slang accepted. Verilator 5.050 and VeloSim including ASan/UBSan LABELS_OK."
+  },
+  "fullRun": {
+    "run": "cs2238c353",
+    "started": "2026-12-16T18:55:45Z",
+    "workers": 2,
+    "hashes": {
+      "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+      "velosim_backend.py": "5d8637147306b8fef5f54ebf58c2104a860c58e8856944f532538d823524793b",
+      "upstream_host.cpp": "7b689250e6fef705f290fcce9e0a7731b509c26f51172295554fbc5539863152",
+      "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+      "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+      "csharp/reader": "0b4147ad480f71ef9989f612e95b1d78424299f981b1c608443c1068fd15fc30",
+      "csharp/cli/vfe-cs.dll": "d55c1467fedb3eb92ff3a9b6b57a67659a8b6b1e3335c72d34db8234e9fbba59",
+      "csharp/cli/Vfe.dll": "38ac231972094dea6ff29a309f7c9ed8621196cb329a0b04d34b818419e58f01",
+      "csharp/cli/RailwayForge.dll": "5263e3a7709d4d14ec38f3f4c5ca6993fce930466b0027dfd0f0e62fd9251bc8",
+      "csharp/cli/vfe-cs.deps.json": "4f826fc9e016a0a1495c65341cb5572d31a89b02f046c33b72a731469ee8e632",
+      "csharp/cli/vfe-cs.runtimeconfig.json": "7baaa10dc21f2a7cf009e76de09f1a2f706cdfb2139af15629791d7d2cb7fd4f",
+      "csharp/runtime/velosim_lv.hpp": "42117cadf15b3d1028279f32888422de59a44561acae7a823ffd464b7d3bba00",
+      "csharp/runtime/velosim_vpi_decls.h": "cc92a4de65a0588098d3fd8b513109e66d03e7a00800d3d3a2af8a1e283cb3f6",
+      "csharp/runtime/velosim_verilated.hpp": "7a73b7b13fa2139e87e70312dc2e750ef0da129f32ddb973117dd8cdff1145fc"
+    },
+    "status": "launched separately, no full outcome claimed"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/verilator/verilator.git",
+  "historicalRevision": null,
+  "eligible": 1112,
+  "verifiedEligible": 0,
+  "unverifiedEligible": 1112,
+  "historicalIdsFromPlan": 84,
+  "missingLiteralNamesOf82": {"v5.042":7,"v5.044":5,"v5.046":2,"v5.048":0,"v5.050":0,"v5.052":1,"v5.054":1,"274f1a9e1bdc43341c0640cef3c9734bb642d056":2},
+  "candidates": [
+    {"tag":"v5.048","commit":"d0aa828c217410fffc73d92077b6f4f54830357c","test_regress":"b2945a6512dfb3105dffba6952bfd52f4ea2b32a","gitArchiveTarSha256":"5073e14b31b54f0b39fae39fa3bbad7176f37c9832858c880d2ed379c64392bb","tPythonDrivers":3813,"plainDriverShape":773},
+    {"tag":"v5.050","commit":"848d926ebd4addacacd294dc84e35d9d4ae8078c","test_regress":"6fba430e995e581e845aabdd0ad5db0d74b08d10","gitArchiveTarSha256":"777473d052a131e6b0bbbd7d45faa365913a5e289c878fabbfedf3009d3b3754","tPythonDrivers":4068,"plainDriverShape":789}
+  ],
+  "screen": {
+    "velosim":"ace46c227f504bfb8e3a2eb7bba3ec831040682a",
+    "frontend":"985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+    "compilerSha256":"f475e42277ccf4518b14782529964351a010b3ea4c7271784930d2c7b61fe828",
+    "toolSha256":"d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2",
+    "hostSha256":"b341910fe166ace452a1cf66506da37a668d14a438368229c3895ec86c2bd56f",
+    "inventorySha256":"c025917c7c2dce0b02208e6584656be477e54cae5669919f1c6504997a3edc8d",
+    "jsonlSha256":"7e23c456ff9387f061c0e4a4b5f0d2c0b4da1bea3b7ddfbb00981105140b1f89",
+    "mode":"2state","seed":0,"jobs":4,"markerOnly":61,"generationFailures":2,"executionFailures":2,
+    "customDriver":14,"requiresAdapter":2,"versionDifference":3,"credit":0
+  },
+  "upstreamDriverIcarus12_v5050":{"passed":["t_for_count","t_func_v","t_gen_defparam","t_param_named","t_param_named_2"],"compileErrors":["t_for_loop","t_force_release_net"]},
+  "toolTests":{"passed":50,"failed":0,"skipped":0,"lines":[270,382],"branches":[224,360],"Upstream.cs":{"lines":[57,76],"branches":[26,50]}}
+}

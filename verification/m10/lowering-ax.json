@@ -1,0 +1,3070 @@
+{
+  "drivers": 2238,
+  "ledger": "22fa6def4a8121efb6d5d1bd63a129b36828eef9d82a03d08933696169fc4290",
+  "compiler": "17e75ff6c42d13e26a28d44bffc65cdb401e02d1ace938c47a9f3da05dca2595",
+  "input": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+  "qualified": false,
+  "groups": [
+    {
+      "feature": "incomplete",
+      "drivers": 10,
+      "outcomes": {
+        "generate-failure": {
+          "count": 10,
+          "examples": [
+            "t_assert_iff_bad1",
+            "t_assert_iff_bad2",
+            "t_assign_slice_overflow_ox"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "no-generation",
+      "drivers": 208,
+      "outcomes": {
+        "skip": {
+          "count": 1,
+          "examples": [
+            "t_array_pattern_enum"
+          ]
+        },
+        "unsupported-failure": {
+          "count": 205,
+          "examples": [
+            "t_assert_elab_bad",
+            "t_assert_synth_full_vlt",
+            "t_assert_synth_off"
+          ]
+        },
+        "driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_embed1",
+            "t_hier_block_cmake"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse",
+      "drivers": 1991,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 981,
+          "examples": [
+            "t_EXAMPLE",
+            "t_alias_force",
+            "t_alias_simple"
+          ]
+        },
+        "no-simulation": {
+          "count": 58,
+          "examples": [
+            "t_always_sen_compare",
+            "t_always_split_cond",
+            "t_assigndly_task"
+          ]
+        },
+        "generate-failure": {
+          "count": 582,
+          "examples": [
+            "t_array_event",
+            "t_array_mda",
+            "t_array_packed_endian"
+          ]
+        },
+        "simulate-failure": {
+          "count": 205,
+          "examples": [
+            "t_array_in_struct",
+            "t_array_packed_sign",
+            "t_array_packed_sysfunct"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 29,
+          "examples": [
+            "t_assert_comp",
+            "t_assert_synth_full",
+            "t_assert_synth_parallel"
+          ]
+        },
+        "driver-failure": {
+          "count": 86,
+          "examples": [
+            "t_assert_elab_p",
+            "t_assigndly_dynamic_nofork",
+            "t_case_call_count"
+          ]
+        },
+        "driver-ok-negative": {
+          "count": 3,
+          "examples": [
+            "t_assert_enabled_bad",
+            "t_class_new_copy_null_bad",
+            "t_class_null_bad"
+          ]
+        },
+        "native-failure": {
+          "count": 10,
+          "examples": [
+            "t_c_this",
+            "t_cast_types",
+            "t_class_param_unused_default"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 36,
+          "examples": [
+            "t_display_concat",
+            "t_display_concat2",
+            "t_display_format_wide_decimal"
+          ]
+        },
+        "unsupported-failure": {
+          "count": 1,
+          "examples": [
+            "t_gate_fdup"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse-error",
+      "drivers": 29,
+      "outcomes": {
+        "generate-failure": {
+          "count": 29,
+          "examples": [
+            "t_assert_inside_cond",
+            "t_clk_concat2",
+            "t_clk_concat5"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ArrayOrRandomizeMethodExpression",
+      "drivers": 56,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 14,
+          "examples": [
+            "t_array_method",
+            "t_assoc_wildcard_method",
+            "t_constraint_array_index"
+          ]
+        },
+        "generate-failure": {
+          "count": 42,
+          "examples": [
+            "t_array_query_with",
+            "t_assoc_method",
+            "t_constraint_foreach_classref"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.AssignmentPatternExpression",
+      "drivers": 204,
+      "outcomes": {
+        "simulate-failure": {
+          "count": 31,
+          "examples": [
+            "t_array_in_struct",
+            "t_array_pattern_concat",
+            "t_array_pattern_packed"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 85,
+          "examples": [
+            "t_array_index_increment",
+            "t_array_method",
+            "t_array_pattern_side_effect"
+          ]
+        },
+        "generate-failure": {
+          "count": 78,
+          "examples": [
+            "t_array_packed_endian",
+            "t_array_pattern_2d",
+            "t_array_pattern_default_recursive"
+          ]
+        },
+        "driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_assert_elab_p",
+            "t_tagged_case"
+          ]
+        },
+        "no-simulation": {
+          "count": 6,
+          "examples": [
+            "t_cast_stream",
+            "t_initarray_nonarray",
+            "t_reloop_cam_off"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_typename",
+            "t_unpacked_str_init2"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.AssignmentPatternItem",
+      "drivers": 103,
+      "outcomes": {
+        "generate-failure": {
+          "count": 30,
+          "examples": [
+            "t_array_pattern_2d",
+            "t_array_pattern_default_recursive",
+            "t_assign_pattern_cmp"
+          ]
+        },
+        "simulate-failure": {
+          "count": 13,
+          "examples": [
+            "t_array_pattern_concat",
+            "t_array_pattern_packed",
+            "t_assoc_enum"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 58,
+          "examples": [
+            "t_array_pattern_side_effect",
+            "t_assoc",
+            "t_assoc_wildcard"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_assert_elab_p"
+          ]
+        },
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_reloop_cam_off"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ConditionalConstraint",
+      "drivers": 19,
+      "outcomes": {
+        "generate-failure": {
+          "count": 17,
+          "examples": [
+            "t_constraint_cls_arr_member",
+            "t_constraint_cond",
+            "t_constraint_foreach"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_constraint_dist_foreach_if",
+            "t_randomize_dist_conditional"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ConditionalPattern",
+      "drivers": 1684,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 855,
+          "examples": [
+            "t_EXAMPLE",
+            "t_alias_force",
+            "t_alias_simple"
+          ]
+        },
+        "no-simulation": {
+          "count": 27,
+          "examples": [
+            "t_always_split_cond",
+            "t_bitsel_over32",
+            "t_cast_stream"
+          ]
+        },
+        "simulate-failure": {
+          "count": 194,
+          "examples": [
+            "t_array_in_struct",
+            "t_array_packed_sign",
+            "t_array_packed_sysfunct"
+          ]
+        },
+        "generate-failure": {
+          "count": 494,
+          "examples": [
+            "t_array_mda",
+            "t_array_packed_endian",
+            "t_array_pattern_2d"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 21,
+          "examples": [
+            "t_assert_synth_full",
+            "t_assert_synth_parallel",
+            "t_assert_unique_case"
+          ]
+        },
+        "driver-failure": {
+          "count": 65,
+          "examples": [
+            "t_case_call_count",
+            "t_case_huge",
+            "t_case_huge_nocase"
+          ]
+        },
+        "native-failure": {
+          "count": 7,
+          "examples": [
+            "t_cast_types",
+            "t_class_param_unused_default",
+            "t_class_static_default_arg"
+          ]
+        },
+        "driver-ok-negative": {
+          "count": 1,
+          "examples": [
+            "t_class_new_copy_null_bad"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 20,
+          "examples": [
+            "t_display_concat",
+            "t_display_concat2",
+            "t_display_format_wide_decimal"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ConstraintBlock",
+      "drivers": 119,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 29,
+          "examples": [
+            "t_constraint",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "generate-failure": {
+          "count": 89,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize_null_object"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ConstraintDeclaration",
+      "drivers": 93,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 21,
+          "examples": [
+            "t_constraint",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "generate-failure": {
+          "count": 71,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize_null_object"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ConstraintPrototype",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_constraint_extern"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_constraint_pure"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.CoverageBinsArraySize",
+      "drivers": 1,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_covergroup_coverpoint_method_unsup"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.DefaultPatternKeyExpression",
+      "drivers": 21,
+      "outcomes": {
+        "generate-failure": {
+          "count": 8,
+          "examples": [
+            "t_array_pattern_2d",
+            "t_array_pattern_default_recursive",
+            "t_constraint_struct_complex"
+          ]
+        },
+        "simulate-failure": {
+          "count": 4,
+          "examples": [
+            "t_array_pattern_concat",
+            "t_array_pattern_packed",
+            "t_param_pattern_init"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_assert_elab_p"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 8,
+          "examples": [
+            "t_assoc",
+            "t_assoc_wildcard",
+            "t_case_unique_many"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.DisableConstraint",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_randomize"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.DistConstraintList",
+      "drivers": 8,
+      "outcomes": {
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_constraint_dist",
+            "t_randomize",
+            "t_randomize_dist_implication"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 5,
+          "examples": [
+            "t_constraint_dist_foreach_if",
+            "t_constraint_dist_range",
+            "t_constraint_dist_weight"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.DistItem",
+      "drivers": 8,
+      "outcomes": {
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_constraint_dist",
+            "t_randomize",
+            "t_randomize_dist_implication"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 5,
+          "examples": [
+            "t_constraint_dist_foreach_if",
+            "t_constraint_dist_range",
+            "t_constraint_dist_weight"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.DistWeight",
+      "drivers": 8,
+      "outcomes": {
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_constraint_dist",
+            "t_randomize",
+            "t_randomize_dist_implication"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 5,
+          "examples": [
+            "t_constraint_dist_foreach_if",
+            "t_constraint_dist_range",
+            "t_constraint_dist_weight"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ElseConstraintClause",
+      "drivers": 8,
+      "outcomes": {
+        "generate-failure": {
+          "count": 7,
+          "examples": [
+            "t_constraint_foreach",
+            "t_constraint_implication_set",
+            "t_constraint_operators"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_randomize_dist_conditional"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.EmptyQueueExpression",
+      "drivers": 6,
+      "outcomes": {
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_dyn_queue_basic",
+            "t_queue_array",
+            "t_queue_slice"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_init"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_empty_pin"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ExpressionConstraint",
+      "drivers": 118,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 29,
+          "examples": [
+            "t_constraint",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "generate-failure": {
+          "count": 88,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize_null_object"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ExpressionOrDist",
+      "drivers": 8,
+      "outcomes": {
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_constraint_dist",
+            "t_randomize",
+            "t_randomize_dist_implication"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 5,
+          "examples": [
+            "t_constraint_dist_foreach_if",
+            "t_constraint_dist_range",
+            "t_constraint_dist_weight"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ForLoopStatement",
+      "drivers": 197,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 77,
+          "examples": [
+            "t_array_index_increment",
+            "t_array_non_blocking_loop",
+            "t_case_incrdecr"
+          ]
+        },
+        "generate-failure": {
+          "count": 78,
+          "examples": [
+            "t_array_sel_wide",
+            "t_clocking_timing1",
+            "t_clocking_timing2"
+          ]
+        },
+        "no-simulation": {
+          "count": 10,
+          "examples": [
+            "t_bitsel_over32",
+            "t_for_init_bug",
+            "t_func_redef"
+          ]
+        },
+        "simulate-failure": {
+          "count": 19,
+          "examples": [
+            "t_clk_gen",
+            "t_disable_genfor2",
+            "t_display_enum_format"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 3,
+          "examples": [
+            "t_display_recurse",
+            "t_reloop_offset",
+            "t_reloop_offset_lim_63"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 5,
+          "examples": [
+            "t_genfor_signed",
+            "t_sys_file_basic_mcd",
+            "t_unpacked_array_p_fmt"
+          ]
+        },
+        "driver-failure": {
+          "count": 4,
+          "examples": [
+            "t_opt_redor",
+            "t_select_bound_side_effect",
+            "t_sys_file_null"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_unpacked_to_queue"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ForeachLoopList",
+      "drivers": 65,
+      "outcomes": {
+        "generate-failure": {
+          "count": 36,
+          "examples": [
+            "t_array_pattern_default_recursive",
+            "t_cast_string",
+            "t_class_param"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 22,
+          "examples": [
+            "t_assoc",
+            "t_class_param_static",
+            "t_constraint_array_index"
+          ]
+        },
+        "simulate-failure": {
+          "count": 6,
+          "examples": [
+            "t_assoc2",
+            "t_dynarray",
+            "t_foreach_const"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_inherit_call"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ForeachLoopStatement",
+      "drivers": 55,
+      "outcomes": {
+        "generate-failure": {
+          "count": 32,
+          "examples": [
+            "t_array_pattern_default_recursive",
+            "t_cast_string",
+            "t_class_param"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 16,
+          "examples": [
+            "t_assoc",
+            "t_class_param_static",
+            "t_constraint_array_reduction_inherit"
+          ]
+        },
+        "simulate-failure": {
+          "count": 6,
+          "examples": [
+            "t_assoc2",
+            "t_dynarray",
+            "t_foreach_const"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_inherit_call"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ImplicationConstraint",
+      "drivers": 6,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_constraint_array_sum_with",
+            "t_constraint_dist_foreach_if"
+          ]
+        },
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_constraint_operators",
+            "t_constraint_shift_width"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.InsideExpression",
+      "drivers": 72,
+      "outcomes": {
+        "generate-failure": {
+          "count": 48,
+          "examples": [
+            "t_assoc_method",
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 19,
+          "examples": [
+            "t_assoc_wildcard_method",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "simulate-failure": {
+          "count": 4,
+          "examples": [
+            "t_inside",
+            "t_inside_unbounded",
+            "t_inside_unpacked_param"
+          ]
+        },
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_inside2"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.LoopConstraint",
+      "drivers": 28,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 11,
+          "examples": [
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple",
+            "t_constraint_array_sum_with"
+          ]
+        },
+        "generate-failure": {
+          "count": 17,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_cls_arr_member",
+            "t_constraint_dyn_queue_basic"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.LoopGenerate",
+      "drivers": 120,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 66,
+          "examples": [
+            "t_array_index_increment",
+            "t_array_non_blocking_loop",
+            "t_class_param_subtype_constsim"
+          ]
+        },
+        "generate-failure": {
+          "count": 36,
+          "examples": [
+            "t_assert_cover",
+            "t_assert_cover_off",
+            "t_cover_line_cc"
+          ]
+        },
+        "simulate-failure": {
+          "count": 11,
+          "examples": [
+            "t_disable_genfor2",
+            "t_gen_for",
+            "t_gen_inc"
+          ]
+        },
+        "unsupported-failure": {
+          "count": 1,
+          "examples": [
+            "t_gate_fdup"
+          ]
+        },
+        "no-simulation": {
+          "count": 3,
+          "examples": [
+            "t_gen_index",
+            "t_interface_update",
+            "t_opt_0"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_gen_upscope",
+            "t_genfor_signed"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_split_var_auto"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.LoopStatement",
+      "drivers": 125,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 35,
+          "examples": [
+            "t_array_index_increment",
+            "t_assert_preponed_nba",
+            "t_case_incrdecr"
+          ]
+        },
+        "generate-failure": {
+          "count": 87,
+          "examples": [
+            "t_clocking_iff_class",
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "simulate-failure": {
+          "count": 2,
+          "examples": [
+            "t_func_const",
+            "t_interface_array3"
+          ]
+        },
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_unroll_unopt_io"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.NamedStructurePatternMember",
+      "drivers": 2,
+      "outcomes": {
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_if"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.NewArrayExpression",
+      "drivers": 32,
+      "outcomes": {
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_cast_stream"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 9,
+          "examples": [
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple",
+            "t_constraint_array_reduction_inherit"
+          ]
+        },
+        "generate-failure": {
+          "count": 19,
+          "examples": [
+            "t_constraint_dyn_queue_basic",
+            "t_constraint_foreach_classref",
+            "t_constraint_global_cls_arr"
+          ]
+        },
+        "simulate-failure": {
+          "count": 3,
+          "examples": [
+            "t_dynarray",
+            "t_func_return_init",
+            "t_stream_string_array"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.OrderedStructurePatternMember",
+      "drivers": 1,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_if"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ParenthesizedPattern",
+      "drivers": 2,
+      "outcomes": {
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_if"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.PatternCaseItem",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.QueueDimensionSpecifier",
+      "drivers": 92,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 26,
+          "examples": [
+            "t_array_method",
+            "t_assoc_wildcard_method",
+            "t_class_param_static"
+          ]
+        },
+        "generate-failure": {
+          "count": 57,
+          "examples": [
+            "t_array_query_with",
+            "t_assign_pattern_cmp",
+            "t_assoc_method"
+          ]
+        },
+        "native-failure": {
+          "count": 4,
+          "examples": [
+            "t_cast_types",
+            "t_class_static_default_arg",
+            "t_event_control_expr"
+          ]
+        },
+        "simulate-failure": {
+          "count": 4,
+          "examples": [
+            "t_foreach_delete",
+            "t_stream_string_array",
+            "t_typename_min"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_typename"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.ReplicatedAssignmentPattern",
+      "drivers": 10,
+      "outcomes": {
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_array_pattern_packed"
+          ]
+        },
+        "generate-failure": {
+          "count": 7,
+          "examples": [
+            "t_array_pattern_unpacked",
+            "t_dynarray_multid",
+            "t_fork_block_item_declaration"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_randomize_queue_constraints",
+            "t_randomize_queue_wide"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.SimpleAssignmentPattern",
+      "drivers": 125,
+      "outcomes": {
+        "simulate-failure": {
+          "count": 25,
+          "examples": [
+            "t_array_in_struct",
+            "t_array_pattern_concat",
+            "t_array_pattern_packed"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 32,
+          "examples": [
+            "t_array_index_increment",
+            "t_array_method",
+            "t_assoc"
+          ]
+        },
+        "generate-failure": {
+          "count": 60,
+          "examples": [
+            "t_array_packed_endian",
+            "t_array_pattern_2d",
+            "t_array_pattern_default_recursive"
+          ]
+        },
+        "no-simulation": {
+          "count": 5,
+          "examples": [
+            "t_cast_stream",
+            "t_initarray_nonarray",
+            "t_slice_cond"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_typename",
+            "t_unpacked_str_init2"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.SolveBeforeConstraint",
+      "drivers": 4,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_constraint_rand_array_index"
+          ]
+        },
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_constraint_solve_before",
+            "t_randomize",
+            "t_randomize_solve_before_foreach"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.StructurePattern",
+      "drivers": 2,
+      "outcomes": {
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_if"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.StructuredAssignmentPattern",
+      "drivers": 103,
+      "outcomes": {
+        "generate-failure": {
+          "count": 30,
+          "examples": [
+            "t_array_pattern_2d",
+            "t_array_pattern_default_recursive",
+            "t_assign_pattern_cmp"
+          ]
+        },
+        "simulate-failure": {
+          "count": 13,
+          "examples": [
+            "t_array_pattern_concat",
+            "t_array_pattern_packed",
+            "t_assoc_enum"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 58,
+          "examples": [
+            "t_array_pattern_side_effect",
+            "t_assoc",
+            "t_assoc_wildcard"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_assert_elab_p"
+          ]
+        },
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_reloop_cam_off"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.TaggedPattern",
+      "drivers": 3,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_tagged",
+            "t_tagged_if"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.UniquenessConstraint",
+      "drivers": 4,
+      "outcomes": {
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_constraint_unq_arr_derived",
+            "t_randomize"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.VariablePattern",
+      "drivers": 3,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_tagged",
+            "t_tagged_if"
+          ]
+        },
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "parse.WildcardPattern",
+      "drivers": 2,
+      "outcomes": {
+        "driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_case"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_tagged_if"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm",
+      "drivers": 1881,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 981,
+          "examples": [
+            "t_EXAMPLE",
+            "t_alias_force",
+            "t_alias_simple"
+          ]
+        },
+        "no-simulation": {
+          "count": 58,
+          "examples": [
+            "t_always_sen_compare",
+            "t_always_split_cond",
+            "t_assigndly_task"
+          ]
+        },
+        "simulate-failure": {
+          "count": 205,
+          "examples": [
+            "t_array_in_struct",
+            "t_array_packed_sign",
+            "t_array_packed_sysfunct"
+          ]
+        },
+        "generate-failure": {
+          "count": 472,
+          "examples": [
+            "t_array_mda",
+            "t_array_packed_endian",
+            "t_array_pattern_2d"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 29,
+          "examples": [
+            "t_assert_comp",
+            "t_assert_synth_full",
+            "t_assert_synth_parallel"
+          ]
+        },
+        "driver-failure": {
+          "count": 86,
+          "examples": [
+            "t_assert_elab_p",
+            "t_assigndly_dynamic_nofork",
+            "t_case_call_count"
+          ]
+        },
+        "driver-ok-negative": {
+          "count": 3,
+          "examples": [
+            "t_assert_enabled_bad",
+            "t_class_new_copy_null_bad",
+            "t_class_null_bad"
+          ]
+        },
+        "native-failure": {
+          "count": 10,
+          "examples": [
+            "t_c_this",
+            "t_cast_types",
+            "t_class_param_unused_default"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 36,
+          "examples": [
+            "t_display_concat",
+            "t_display_concat2",
+            "t_display_format_wide_decimal"
+          ]
+        },
+        "unsupported-failure": {
+          "count": 1,
+          "examples": [
+            "t_gate_fdup"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.dynamic",
+      "drivers": 3,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_display_brace",
+            "t_randomize_complex_dynamic_arrays"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_unknown_sel"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.fixed",
+      "drivers": 10,
+      "outcomes": {
+        "simulate-failure": {
+          "count": 2,
+          "examples": [
+            "t_class_format",
+            "t_concat_init_array_functions"
+          ]
+        },
+        "generate-failure": {
+          "count": 5,
+          "examples": [
+            "t_constraint_dist",
+            "t_interface_dearray",
+            "t_jumps_uninit_destructor_call"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 3,
+          "examples": [
+            "t_randomize_complex_arrays",
+            "t_randomize_complex_typedef",
+            "t_struct_array_assignment"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.map",
+      "drivers": 7,
+      "outcomes": {
+        "simulate-failure": {
+          "count": 2,
+          "examples": [
+            "t_assoc_enum",
+            "t_class_typedef"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_class_extends_param",
+            "t_randomize_complex_associative_arrays"
+          ]
+        },
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_jumps_uninit_destructor_call",
+            "t_struct_cons_cast",
+            "t_uvm_typeof_type"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.queue",
+      "drivers": 9,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 5,
+          "examples": [
+            "t_class_param_static",
+            "t_class_uses_this",
+            "t_foreach_class"
+          ]
+        },
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_dist",
+            "t_constraint_foreach",
+            "t_mailbox_class"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.dynamic",
+      "drivers": 11,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 6,
+          "examples": [
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple",
+            "t_constraint_array_reduction_inherit"
+          ]
+        },
+        "generate-failure": {
+          "count": 5,
+          "examples": [
+            "t_constraint_global_cls_arr",
+            "t_constraint_global_subobj",
+            "t_constraint_struct_complex"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.dynamic.dynamic",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_dyn_queue_basic",
+            "t_randomize_method_types_unsup"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.dynamic.queue",
+      "drivers": 1,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_constraint_dyn_queue_basic"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.fixed",
+      "drivers": 21,
+      "outcomes": {
+        "generate-failure": {
+          "count": 10,
+          "examples": [
+            "t_cast_string",
+            "t_constraint_cls_arr_member",
+            "t_constraint_dyn_queue_basic"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 10,
+          "examples": [
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple",
+            "t_constraint_array_reduction_inherit"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_inherit_call"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.map",
+      "drivers": 6,
+      "outcomes": {
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_struct_complex"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_constraint_assoc_arr_others",
+            "t_randomize_assoc_size"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.queue",
+      "drivers": 8,
+      "outcomes": {
+        "generate-failure": {
+          "count": 5,
+          "examples": [
+            "t_constraint_dyn_queue_basic",
+            "t_constraint_struct_complex",
+            "t_randomize_class_inherit_size_foreach"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 3,
+          "examples": [
+            "t_randomize_queue_constraints",
+            "t_randomize_queue_size_element",
+            "t_randomize_queue_wide"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.queue.dynamic",
+      "drivers": 1,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_constraint_dyn_queue_basic"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.queue.fixed",
+      "drivers": 1,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_constraint_dyn_queue_basic"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.class.rand.queue.queue",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_dyn_queue_basic",
+            "t_randomize_queue_size"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.constraint",
+      "drivers": 86,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 29,
+          "examples": [
+            "t_constraint",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "generate-failure": {
+          "count": 56,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize_null_object"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.constraint.opaque",
+      "drivers": 52,
+      "outcomes": {
+        "generate-failure": {
+          "count": 51,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_constraint_pure"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.for",
+      "drivers": 228,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 93,
+          "examples": [
+            "t_array_index_increment",
+            "t_array_non_blocking_loop",
+            "t_assoc"
+          ]
+        },
+        "generate-failure": {
+          "count": 86,
+          "examples": [
+            "t_array_pattern_default_recursive",
+            "t_array_sel_wide",
+            "t_cast_string"
+          ]
+        },
+        "simulate-failure": {
+          "count": 24,
+          "examples": [
+            "t_assoc2",
+            "t_clk_gen",
+            "t_disable_genfor2"
+          ]
+        },
+        "no-simulation": {
+          "count": 10,
+          "examples": [
+            "t_bitsel_over32",
+            "t_for_init_bug",
+            "t_func_redef"
+          ]
+        },
+        "driver-failure": {
+          "count": 5,
+          "examples": [
+            "t_case_write1",
+            "t_opt_redor",
+            "t_select_bound_side_effect"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 3,
+          "examples": [
+            "t_display_recurse",
+            "t_reloop_offset",
+            "t_reloop_offset_lim_63"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 5,
+          "examples": [
+            "t_genfor_signed",
+            "t_sys_file_basic_mcd",
+            "t_unpacked_array_p_fmt"
+          ]
+        },
+        "native-failure": {
+          "count": 2,
+          "examples": [
+            "t_queue_inherit_call",
+            "t_unpacked_to_queue"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.for.nested",
+      "drivers": 4,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_foreach",
+            "t_foreach_nested"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_foreach_const"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_unroll_forfor"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.dynamic",
+      "drivers": 24,
+      "outcomes": {
+        "generate-failure": {
+          "count": 10,
+          "examples": [
+            "t_array_query_with",
+            "t_dynarray_method",
+            "t_dynarray_multid"
+          ]
+        },
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_cast_stream"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 8,
+          "examples": [
+            "t_cover_expr_dyn_array_class",
+            "t_dynarray_cast_write",
+            "t_dynarray_init"
+          ]
+        },
+        "simulate-failure": {
+          "count": 4,
+          "examples": [
+            "t_dynarray",
+            "t_func_return_init",
+            "t_stream_string_array"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_typename"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.dynamic.dynamic",
+      "drivers": 4,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_concat"
+          ]
+        },
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_dynarray_multid",
+            "t_func_ref_arg",
+            "t_queue_assignment"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.dynamic.fixed",
+      "drivers": 2,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_concat"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_unpacked"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.dynamic.queue",
+      "drivers": 1,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_concat"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.exists",
+      "drivers": 6,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 3,
+          "examples": [
+            "t_assoc",
+            "t_assoc_wildcard",
+            "t_constraint_array_sum_with"
+          ]
+        },
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_constraint_struct_complex",
+            "t_randc_wide_constraint",
+            "t_uvm_typeof_type"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.fixed",
+      "drivers": 235,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 95,
+          "examples": [
+            "t_array_compare",
+            "t_array_index_increment",
+            "t_array_index_side"
+          ]
+        },
+        "generate-failure": {
+          "count": 98,
+          "examples": [
+            "t_array_mda",
+            "t_array_pattern_2d",
+            "t_array_pattern_default_recursive"
+          ]
+        },
+        "simulate-failure": {
+          "count": 22,
+          "examples": [
+            "t_array_packed_sysfunct",
+            "t_array_rev",
+            "t_assert_sampled"
+          ]
+        },
+        "native-failure": {
+          "count": 3,
+          "examples": [
+            "t_cast_types",
+            "t_event_control_expr",
+            "t_unpacked_to_queue"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 6,
+          "examples": [
+            "t_display_recurse",
+            "t_reloop_offset",
+            "t_reloop_offset_lim_63"
+          ]
+        },
+        "no-simulation": {
+          "count": 3,
+          "examples": [
+            "t_initarray_nonarray",
+            "t_slice_cond",
+            "t_stream_type"
+          ]
+        },
+        "driver-failure": {
+          "count": 5,
+          "examples": [
+            "t_interface_ar3",
+            "t_opt_if_array",
+            "t_select_bound_side_effect"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 3,
+          "examples": [
+            "t_sys_file_basic_mcd",
+            "t_typename",
+            "t_unpacked_array_p_fmt"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.get",
+      "drivers": 27,
+      "outcomes": {
+        "driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_case_call_count",
+            "t_case_inside_call_count"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 6,
+          "examples": [
+            "t_class_dyn_cast_empty_if",
+            "t_class_type_param_upcast",
+            "t_class_type_param_upcast_all"
+          ]
+        },
+        "generate-failure": {
+          "count": 18,
+          "examples": [
+            "t_fork_join_none_capture",
+            "t_fork_join_none_nested_triggered",
+            "t_inside3"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_interface_virtual_func_static_direct"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.map",
+      "drivers": 30,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 12,
+          "examples": [
+            "t_assoc",
+            "t_assoc_compare",
+            "t_assoc_wildcard"
+          ]
+        },
+        "simulate-failure": {
+          "count": 4,
+          "examples": [
+            "t_assoc2",
+            "t_foreach_delete",
+            "t_property_sexpr_disable"
+          ]
+        },
+        "generate-failure": {
+          "count": 8,
+          "examples": [
+            "t_assoc_method",
+            "t_dynarray_multid",
+            "t_foreach_sideeff_uvm"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_cast_types"
+          ]
+        },
+        "driver-failure": {
+          "count": 2,
+          "examples": [
+            "t_cover_fsm_sel",
+            "t_sys_readmem_assoc"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 3,
+          "examples": [
+            "t_display",
+            "t_display_noopt",
+            "t_typename"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.push_back",
+      "drivers": 33,
+      "outcomes": {
+        "generate-failure": {
+          "count": 19,
+          "examples": [
+            "t_array_query_with",
+            "t_constraint_struct_complex",
+            "t_dpi_class_param"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 12,
+          "examples": [
+            "t_class_param_static",
+            "t_class_uses_this",
+            "t_foreach_class"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_unpacked_str_pair"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_unpacked_to_queue"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.push_front",
+      "drivers": 10,
+      "outcomes": {
+        "generate-failure": {
+          "count": 5,
+          "examples": [
+            "t_bitsel_concat",
+            "t_queue_assignment",
+            "t_queue_bounded"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_event_control_expr"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 4,
+          "examples": [
+            "t_queue",
+            "t_queue_compare",
+            "t_queue_pushpop"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.put",
+      "drivers": 16,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_class_type_param_upcast_all"
+          ]
+        },
+        "generate-failure": {
+          "count": 15,
+          "examples": [
+            "t_fork_join_none_capture",
+            "t_fork_join_none_nested_triggered",
+            "t_lint_infinite"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.queue",
+      "drivers": 55,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 19,
+          "examples": [
+            "t_array_method",
+            "t_assoc_wildcard_method",
+            "t_cover_expr_queue_class"
+          ]
+        },
+        "generate-failure": {
+          "count": 27,
+          "examples": [
+            "t_array_query_with",
+            "t_assign_pattern_cmp",
+            "t_assoc_method"
+          ]
+        },
+        "native-failure": {
+          "count": 4,
+          "examples": [
+            "t_cast_types",
+            "t_class_static_default_arg",
+            "t_event_control_expr"
+          ]
+        },
+        "simulate-failure": {
+          "count": 4,
+          "examples": [
+            "t_foreach_delete",
+            "t_stream_string_array",
+            "t_typename_min"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 1,
+          "examples": [
+            "t_typename"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.queue.dynamic",
+      "drivers": 2,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_concat"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_multid"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.queue.fixed",
+      "drivers": 1,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_dynarray_concat"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.queue.queue",
+      "drivers": 3,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_dynarray_concat",
+            "t_queue"
+          ]
+        },
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_assignment"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.randomize",
+      "drivers": 83,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 21,
+          "examples": [
+            "t_constraint",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "generate-failure": {
+          "count": 61,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize_null_object"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.other.size",
+      "drivers": 36,
+      "outcomes": {
+        "generate-failure": {
+          "count": 18,
+          "examples": [
+            "t_array_query_with",
+            "t_constraint_dyn_queue_basic",
+            "t_constraint_global_cls_arr"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 15,
+          "examples": [
+            "t_assoc",
+            "t_assoc_wildcard",
+            "t_class_param_static"
+          ]
+        },
+        "simulate-failure": {
+          "count": 3,
+          "examples": [
+            "t_dynarray",
+            "t_foreach_delete",
+            "t_func_return_init"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.path.get",
+      "drivers": 3,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_class_new_this"
+          ]
+        },
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_global_randmode_subobj",
+            "t_interface_virtual_sub_iface_method"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.path.push_back",
+      "drivers": 6,
+      "outcomes": {
+        "generate-failure": {
+          "count": 5,
+          "examples": [
+            "t_constraint_struct_complex",
+            "t_cover_toggle",
+            "t_cover_toggle_underscore"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_queue_class"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.path.put",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_class_type_param_upcast_chain",
+            "t_mailbox_struct_param"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.path.randomize",
+      "drivers": 1,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_randomize_complex"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.path.size",
+      "drivers": 26,
+      "outcomes": {
+        "generate-failure": {
+          "count": 13,
+          "examples": [
+            "t_cast_string",
+            "t_constraint_global_cls_arr",
+            "t_constraint_global_subobj"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 12,
+          "examples": [
+            "t_constraint_array_reduction_inherit",
+            "t_constraint_dist_foreach_if",
+            "t_constraint_dist_range"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_foreach_const"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.row.push_back",
+      "drivers": 3,
+      "outcomes": {
+        "generate-failure": {
+          "count": 3,
+          "examples": [
+            "t_queue_array",
+            "t_queue_unknown_sel",
+            "t_select_bound4"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.row.randomize",
+      "drivers": 6,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 6,
+          "examples": [
+            "t_randomize_array_elem_with",
+            "t_randomize_complex_arrays",
+            "t_randomize_complex_associative_arrays"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "uhdm.row.size",
+      "drivers": 5,
+      "outcomes": {
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_struct_complex",
+            "t_queue_array",
+            "t_queue_assignment"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_queue"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ConditionalConstraint.graph",
+      "drivers": 2,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_constraint_dist_foreach_if",
+            "t_randomize_dist_conditional"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ConditionalConstraint.no-graph",
+      "drivers": 4,
+      "outcomes": {
+        "generate-failure": {
+          "count": 4,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_randomize",
+            "t_randomize_member_select"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ConditionalConstraint.opaque-present",
+      "drivers": 13,
+      "outcomes": {
+        "generate-failure": {
+          "count": 13,
+          "examples": [
+            "t_constraint_cls_arr_member",
+            "t_constraint_cond",
+            "t_constraint_foreach"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.DisableConstraint.no-graph",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_randomize"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ExpressionConstraint.graph",
+      "drivers": 34,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 28,
+          "examples": [
+            "t_constraint",
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple"
+          ]
+        },
+        "generate-failure": {
+          "count": 5,
+          "examples": [
+            "t_constraint_mode_ctor",
+            "t_rand_member_mode_deriv",
+            "t_randc_wide_constraint"
+          ]
+        },
+        "simulate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize_null_object"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ExpressionConstraint.no-graph",
+      "drivers": 33,
+      "outcomes": {
+        "generate-failure": {
+          "count": 33,
+          "examples": [
+            "t_constraint_foreach_classref",
+            "t_constraint_global_nested_member",
+            "t_constraint_global_random"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ExpressionConstraint.opaque-present",
+      "drivers": 51,
+      "outcomes": {
+        "generate-failure": {
+          "count": 50,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_assoc_arr_wide",
+            "t_constraint_cls_arr_member"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_constraint_pure"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ForLoopStatement.graph",
+      "drivers": 173,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 77,
+          "examples": [
+            "t_array_index_increment",
+            "t_array_non_blocking_loop",
+            "t_case_incrdecr"
+          ]
+        },
+        "generate-failure": {
+          "count": 54,
+          "examples": [
+            "t_array_sel_wide",
+            "t_clocking_timing1",
+            "t_clocking_timing2"
+          ]
+        },
+        "no-simulation": {
+          "count": 10,
+          "examples": [
+            "t_bitsel_over32",
+            "t_for_init_bug",
+            "t_func_redef"
+          ]
+        },
+        "simulate-failure": {
+          "count": 19,
+          "examples": [
+            "t_clk_gen",
+            "t_disable_genfor2",
+            "t_display_enum_format"
+          ]
+        },
+        "driver-ok-golden": {
+          "count": 3,
+          "examples": [
+            "t_display_recurse",
+            "t_reloop_offset",
+            "t_reloop_offset_lim_63"
+          ]
+        },
+        "expectation-or-driver-failure": {
+          "count": 5,
+          "examples": [
+            "t_genfor_signed",
+            "t_sys_file_basic_mcd",
+            "t_unpacked_array_p_fmt"
+          ]
+        },
+        "driver-failure": {
+          "count": 4,
+          "examples": [
+            "t_opt_redor",
+            "t_select_bound_side_effect",
+            "t_sys_file_null"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_unpacked_to_queue"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ForLoopStatement.no-graph",
+      "drivers": 12,
+      "outcomes": {
+        "generate-failure": {
+          "count": 12,
+          "examples": [
+            "t_constraint_foreach_classref",
+            "t_event_array_fire",
+            "t_event_control_assign"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ForLoopStatement.opaque-present",
+      "drivers": 12,
+      "outcomes": {
+        "generate-failure": {
+          "count": 12,
+          "examples": [
+            "t_constraint_cls_arr_member",
+            "t_constraint_global_subobj",
+            "t_constraint_mode"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ForeachLoopStatement.graph",
+      "drivers": 36,
+      "outcomes": {
+        "generate-failure": {
+          "count": 13,
+          "examples": [
+            "t_array_pattern_default_recursive",
+            "t_cast_string",
+            "t_dpi_class_param"
+          ]
+        },
+        "driver-ok-other": {
+          "count": 16,
+          "examples": [
+            "t_assoc",
+            "t_class_param_static",
+            "t_constraint_array_reduction_inherit"
+          ]
+        },
+        "simulate-failure": {
+          "count": 6,
+          "examples": [
+            "t_assoc2",
+            "t_dynarray",
+            "t_foreach_const"
+          ]
+        },
+        "native-failure": {
+          "count": 1,
+          "examples": [
+            "t_queue_inherit_call"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ForeachLoopStatement.no-graph",
+      "drivers": 9,
+      "outcomes": {
+        "generate-failure": {
+          "count": 9,
+          "examples": [
+            "t_class_param",
+            "t_constraint_foreach_classref",
+            "t_constraint_implication_set"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ForeachLoopStatement.opaque-present",
+      "drivers": 10,
+      "outcomes": {
+        "generate-failure": {
+          "count": 10,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_cls_arr_member",
+            "t_constraint_dyn_queue_basic"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ImplicationConstraint.graph",
+      "drivers": 2,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 2,
+          "examples": [
+            "t_constraint_array_sum_with",
+            "t_constraint_dist_foreach_if"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ImplicationConstraint.no-graph",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_constraint_shift_width"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.ImplicationConstraint.opaque-present",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_operators",
+            "t_randomize_dist_implication"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.LoopConstraint.graph",
+      "drivers": 11,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 11,
+          "examples": [
+            "t_constraint_array_index",
+            "t_constraint_array_index_simple",
+            "t_constraint_array_sum_with"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.LoopConstraint.no-graph",
+      "drivers": 6,
+      "outcomes": {
+        "generate-failure": {
+          "count": 6,
+          "examples": [
+            "t_constraint_foreach_classref",
+            "t_constraint_implication_set",
+            "t_randomize"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.LoopConstraint.opaque-present",
+      "drivers": 11,
+      "outcomes": {
+        "generate-failure": {
+          "count": 11,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_cls_arr_member",
+            "t_constraint_dyn_queue_basic"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.LoopStatement.graph",
+      "drivers": 78,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 35,
+          "examples": [
+            "t_array_index_increment",
+            "t_assert_preponed_nba",
+            "t_case_incrdecr"
+          ]
+        },
+        "generate-failure": {
+          "count": 40,
+          "examples": [
+            "t_clocking_iff_class",
+            "t_cover_line_cc",
+            "t_cover_line_cc_vlt"
+          ]
+        },
+        "simulate-failure": {
+          "count": 2,
+          "examples": [
+            "t_func_const",
+            "t_interface_array3"
+          ]
+        },
+        "no-simulation": {
+          "count": 1,
+          "examples": [
+            "t_unroll_unopt_io"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.LoopStatement.no-graph",
+      "drivers": 15,
+      "outcomes": {
+        "generate-failure": {
+          "count": 15,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_constraint_inheritance_with",
+            "t_constraint_inside_typedef_array"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.LoopStatement.opaque-present",
+      "drivers": 32,
+      "outcomes": {
+        "generate-failure": {
+          "count": 32,
+          "examples": [
+            "t_constraint_assoc_arr_basic",
+            "t_constraint_cls_arr_member",
+            "t_constraint_cond"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.SolveBeforeConstraint.graph",
+      "drivers": 1,
+      "outcomes": {
+        "driver-ok-other": {
+          "count": 1,
+          "examples": [
+            "t_constraint_rand_array_index"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.SolveBeforeConstraint.no-graph",
+      "drivers": 1,
+      "outcomes": {
+        "generate-failure": {
+          "count": 1,
+          "examples": [
+            "t_randomize"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.SolveBeforeConstraint.opaque-present",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_solve_before",
+            "t_randomize_solve_before_foreach"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.UniquenessConstraint.no-graph",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_implication_set",
+            "t_randomize"
+          ]
+        }
+      }
+    },
+    {
+      "feature": "joint.UniquenessConstraint.opaque-present",
+      "drivers": 2,
+      "outcomes": {
+        "generate-failure": {
+          "count": 2,
+          "examples": [
+            "t_constraint_unq_arr_derived",
+            "t_randomize_unique_elem"
+          ]
+        }
+      }
+    }
+  ],
+  "gate": "AX",
+  "backend": "b3259d6",
+  "frontend": "0d37e85",
+  "identicalHeaders": 1410,
+  "observerHeader": "d3275ca015ab2625bc1fc2b5cc5ab1603b8a024bb663101873ca87998b449016",
+  "observerMain": "a8d005b5aee4d183a1cabd76158213c711072164be5623a5a93cb6f1bbd1bb36",
+  "generationStatusChanges": 0,
+  "loopConstraints": {
+    "t_constraint_array_index": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_array_index_simple": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_array_sum_with": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_assoc_arr_basic": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 4
+    },
+    "t_constraint_assoc_arr_others": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_cls_arr_member": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 3
+    },
+    "t_constraint_dist_foreach_if": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_dist_range": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_dyn_queue_basic": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 6
+    },
+    "t_constraint_dyn_size_inline": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_foreach": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 2
+    },
+    "t_constraint_foreach_classref": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_global_cls_arr": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 1
+    },
+    "t_constraint_implication_set": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_nested_class": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 1
+    },
+    "t_constraint_rand_array_index": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_constraint_struct_complex": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 13
+    },
+    "t_constraint_unpacked_array": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 2
+    },
+    "t_randomize": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 0
+    },
+    "t_randomize_class_inherit_size_foreach": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 3
+    },
+    "t_randomize_dist_foreach": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_randomize_dist_implication": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 5
+    },
+    "t_randomize_method_with_scoping": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 0
+    },
+    "t_randomize_queue_constraints": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_randomize_queue_size_element": {
+      "kind": "driver-ok-other",
+      "opaqueBlocks": 0
+    },
+    "t_randomize_solve_before_foreach": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 5
+    },
+    "t_std_randomize": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 0
+    },
+    "t_std_randomize_queue": {
+      "kind": "generate-failure",
+      "opaqueBlocks": 0
+    }
+  },
+  "scope": "All stage and UHDM groups plus selected array and constraint syntax. Examples are capped at three per outcome. Groups overlap."
+}

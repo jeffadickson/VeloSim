@@ -1,0 +1,39 @@
+{
+  "requirement": "VSIM-M10-QUAL-061",
+  "parent": "edcd557343e048f3ee6478fac3995b47ecdf2d24",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "f86cbc029181f74bd25917d23978da93c1abdd5e",
+  "source_sha256": "dfe2c1fc74e35e32dee54f60d89cc1153e5af9abc6521eb08265d1f49c3ddcfc",
+  "mode": "WSL Ubuntu-24.04 clang++-19 Release two-state single thread",
+  "build": "cmake --build build -j 4 --target velosim_compiler_tests velosim_cc",
+  "ctest": "ctest --test-dir build -j 3 -R '^compiler_(fork_join|monitor|codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 300 --output-on-failure",
+  "before": "Gate M binary rejected fork.sv with unsupported statement fork_stmt",
+  "reference": "Icarus 12.0 iverilog -g2012 -o ref fork.sv && vvp ref produced 6 5 6 0 then 7 7, finish at 8",
+  "negative": [
+    "join_any",
+    "join_none disable fork",
+    "event control",
+    "variable delay"
+  ],
+  "mutation": "Added commit0() after child NBA in scratch Vt.h and recompiled with clang++-19 -std=c++20 -pthread -O0 Vt__main.cpp -o probe. Exit 0 but parent saw 7 instead of 0.",
+  "coverage": {
+    "scope": "LLVM 19 cpp_codegen.cpp, five compiler_fork_join cases only, -DVFE_UHDM_FORK_JOIN_MODES=1 -O0 -fprofile-instr-generate -fcoverage-mapping",
+    "lines": 18.51,
+    "branches": 11.73,
+    "frontend": "See M10-qualification.md VFE-M10-FORK-020"
+  },
+  "baseline": "python2238m",
+  "selection": "{ grep -l '^codegen error: unsupported statement fork_stmt' ../../python2238m/test_regress/obj_velosim/*/vlt_compile.log|cut -d/ -f6;printf \"%s\\n\" t_assert_preponed_nba t_sys_monitor_changes t_sys_monitor t_sys_fmonitor t_sys_strobe; }|sort -u >../ids",
+  "command": "python3 -u velosim_driver.py --velosim -j 4 <sorted unique t/ID.py paths>",
+  "qualified": 0,
+  "limitations": "Static startup join only. No general process scheduling, named forks, cancellation, mixed waits, fork-local storage, detached or first-completion joins. No separate fuzz or random campaign.",
+  "compiler_sha256": "f349052f7468bfacaea062ca54cf96f6af7e4cd5f5c5e936fb479f0a12f5c5d1",
+  "ctest_passed": 10,
+  "ctest_failed": 0,
+  "selected": 90,
+  "driver_ok_before": 5,
+  "driver_ok": 5,
+  "gains": [],
+  "lost": [],
+  "generate_failure": 85
+}

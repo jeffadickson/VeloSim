@@ -23,6 +23,8 @@ public static class ToolCli
     private static void WriteError(TextWriter writer, Exception exception) { if (writer is ErrorCapture capture) capture.Cause = exception; writer.WriteLine(exception.Message); }
     private static async Task<int> RunCoreAsync(string[] args, TextWriter output, TextWriter error, IProcessRunner? runner, CancellationToken cancellationToken)
     {
+        if (args.Length > 0 && args[0] is "cc" or "verilator")
+            return await CompilerCli.RunAsync(args[1..], output, error, runner, cancellationToken).ConfigureAwait(false);
         if (args.Length > 0 && args[0] == "rtl-export")
         {
             if (args.Length < 6) throw new ArgumentException("Usage: rtl-export <design.rtl.json> --top <name> --output-dir <empty-directory> [--target cpp|csharp|rust] [--two-state] [--vpi]");
@@ -400,14 +402,15 @@ var options = CliOptions.Parse(args, 2);
         {
             try
             {
-                string? top = null, directory = null, surelog = null, normalizer = null; uint seed = 42; int cycles = 100, workers = 1, jobs = 1;
+                string? top = null, directory = null, surelog = null, normalizer = null, frontendName = null, vfe = null; uint seed = 42; int cycles = 100, workers = 1, jobs = 1;
                 string[] engines = ["velosim", "icarus", "verilator"]; var sources = new List<string>();
-var options = CliOptions.Parse(args, 1);
+                var options = CliOptions.Parse(args, 1);
                 top = options.String("--top"); directory = options.String("--output-dir"); surelog = options.String("--surelog"); normalizer = options.String("--normalizer");
+                frontendName = options.String("--frontend"); vfe = options.String("--vfe");
                 seed = options.UInt("--seed", seed); cycles = options.Int("--cycles", cycles); workers = options.Int("--threads", workers); jobs = options.Int("--build-jobs", jobs);
                 if (options.String("--engines") is { } engineList) engines = engineList.Split(','); sources.AddRange(options.Sources);
                 if (top is null || directory is null) throw new ArgumentException("Differential requires --top and --output-dir.");
-                var report = await new CounterDifferential(runner).RunAsync(sources, top, directory, seed, cycles, workers, jobs, engines, surelog, normalizer, cancellationToken).ConfigureAwait(false);
+                var report = await new CounterDifferential(runner).RunAsync(sources, top, directory, seed, cycles, workers, jobs, engines, surelog, normalizer, cancellationToken, frontend: DesignPipeline.ParseFrontendMode(frontendName), vfe: vfe).ConfigureAwait(false);
                 output.WriteLine(report.Status + " " + Path.Combine(Path.GetFullPath(directory), "report.json"));
                 return report.Status == "pass" ? 0 : 1;
             }
@@ -441,7 +444,7 @@ var options = CliOptions.Parse(args, 1);
         try
         {
             bool structural = args[0] == "compile-rtl";
-            string? top = null, directory = null, surelog = null, normalizer = null; int workers = 1;
+            string? top = null, directory = null, surelog = null, normalizer = null, frontendName = null, vfe = null; int workers = 1;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var sources = new List<string>();
             if (structural)
@@ -469,13 +472,14 @@ var options = CliOptions.Parse(args, 1);
             {
                 var options = CliOptions.Parse(args, 1);
                 top = options.String("--top"); directory = options.String("--output-dir"); surelog = options.String("--surelog"); normalizer = options.String("--normalizer");
+                frontendName = options.String("--frontend"); vfe = options.String("--vfe");
                 workers = options.Int("--threads", workers); sources.AddRange(options.Sources);
             }
             if (top is null || directory is null) throw new ArgumentException("Compile requires --top and --output-dir.");
             var pipeline = new DesignPipeline(runner);
             output.WriteLine(structural
                 ? await pipeline.CompileRtlAsync(sources, top, directory, surelog, normalizer, workers, cancellationToken: cancellationToken).ConfigureAwait(false)
-                : await pipeline.CompileAsync(sources, top, directory, surelog, normalizer, workers, cancellationToken: cancellationToken).ConfigureAwait(false));
+                : await pipeline.CompileAsync(sources, top, directory, surelog, normalizer, workers, cancellationToken: cancellationToken, frontend: DesignPipeline.ParseFrontendMode(frontendName), vfe: vfe).ConfigureAwait(false));
             return 0;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)

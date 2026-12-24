@@ -1,0 +1,1384 @@
+{
+  "ledger": "a69360ba5d267903106891503580e47175146da4b89dffa7cea4fa24143d86dc",
+  "selected": 2238,
+  "groups": [
+    {
+      "message": "unsupported: class randomization requires constraint solving",
+      "count": 49,
+      "drivers": [
+        "t_constraint_assoc_arr_basic",
+        "t_constraint_assoc_arr_wide",
+        "t_constraint_cls_arr_member",
+        "t_constraint_cond",
+        "t_constraint_countones",
+        "t_constraint_dist",
+        "t_constraint_dist_foreach_if",
+        "t_constraint_dist_range",
+        "t_constraint_dist_weight",
+        "t_constraint_extern",
+        "t_constraint_foreach",
+        "t_constraint_func_call",
+        "t_constraint_func_call_root_varref",
+        "t_constraint_global_cls_arr",
+        "t_constraint_global_nested",
+        "t_constraint_global_nested_randmode",
+        "t_constraint_global_randmode_subobj",
+        "t_constraint_global_random_simple",
+        "t_constraint_inheritance",
+        "t_constraint_operators",
+        "t_constraint_redops",
+        "t_constraint_solve_before",
+        "t_constraint_state",
+        "t_constraint_struct",
+        "t_constraint_struct_complex",
+        "t_constraint_sysfunc",
+        "t_constraint_unpacked_array",
+        "t_constraint_unq_arr_derived",
+        "t_randc_enum_constraint",
+        "t_randc_wide_constraint",
+        "t_randomize_class_inherit_size_foreach",
+        "t_randomize_derived_this",
+        "t_randomize_dist_conditional",
+        "t_randomize_dist_foreach",
+        "t_randomize_dist_implication",
+        "t_randomize_method_constraints",
+        "t_randomize_module_var",
+        "t_randomize_null",
+        "t_randomize_pow2",
+        "t_randomize_queue_wide",
+        "t_randomize_randmode_subobj",
+        "t_randomize_soft",
+        "t_randomize_soft_cross_object",
+        "t_randomize_soft_relaxation",
+        "t_randomize_solve_before_foreach",
+        "t_randomize_struct_sel",
+        "t_randomize_union",
+        "t_randomize_unique_elem",
+        "t_randomize_unpacked_wide"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported hierarchical reference",
+      "count": 44,
+      "drivers": [
+        "t_assoc_method",
+        "t_clocking_concat",
+        "t_clocking_inout",
+        "t_gen_intdot2",
+        "t_iface_array_multidim",
+        "t_iface_array_multidim_3d",
+        "t_iface_array_multidim_3d_port",
+        "t_iface_array_multidim_hier",
+        "t_iface_array_multidim_modport",
+        "t_iface_array_multidim_multi_inst",
+        "t_iface_array_multidim_nested",
+        "t_iface_array_multidim_nested_port",
+        "t_iface_array_multidim_port",
+        "t_iface_array_multidim_port_write",
+        "t_iface_array_multidim_ranges",
+        "t_iface_array_multidim_xref",
+        "t_iface_nested_width2",
+        "t_iface_param_type_derived_range",
+        "t_inst_port_reverse",
+        "t_interface_generic_array2",
+        "t_math_shortcircuit_dynsel",
+        "t_mod_interface_array5",
+        "t_mod_interface_array6",
+        "t_mod_interface_array6_noinl",
+        "t_mod_interface_clocking",
+        "t_package_dot",
+        "t_param_array8",
+        "t_param_mem_attr",
+        "t_paramgraph_bisect1",
+        "t_paramgraph_iface_array_ports",
+        "t_paramgraph_iface_cfg_zero",
+        "t_paramgraph_iface_template_mismatch",
+        "t_paramgraph_iface_template_mismatch2",
+        "t_paramgraph_iface_template_mismatch3",
+        "t_paramgraph_iface_template_nested",
+        "t_queue_arg",
+        "t_struct_unpacked",
+        "t_tri_root_ref",
+        "t_var_dotted1_inl0",
+        "t_var_dotted1_inl1",
+        "t_var_dotted1_inl2",
+        "t_var_dotted2_inl0",
+        "t_var_dotted2_inl1",
+        "t_var_init_static_automatic"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_EVENT_TRIGGER",
+      "count": 36,
+      "drivers": [
+        "t_array_event",
+        "t_assert_pre",
+        "t_assigndly_dynamic",
+        "t_class_trigger_null",
+        "t_clocking_event_sense",
+        "t_disable_task_by_name",
+        "t_event",
+        "t_event_array_fire",
+        "t_event_class_fire",
+        "t_event_control_assign",
+        "t_event_control_double_excessive",
+        "t_event_control_double_lost",
+        "t_event_copy",
+        "t_event_dynamic_wait",
+        "t_force_assign_comb",
+        "t_fork_join_none_any_nested",
+        "t_fork_join_none_class_cap",
+        "t_fork_join_none_virtual",
+        "t_fork_join_none_wait_ev",
+        "t_fork_join_none_waiters",
+        "t_process_propagation",
+        "t_property_pexpr",
+        "t_property_sexpr",
+        "t_property_sexpr_cov",
+        "t_property_sexpr_multi",
+        "t_timing_fork_join",
+        "t_timing_fork_join_forkproc",
+        "t_timing_localevent",
+        "t_timing_off",
+        "t_timing_pong",
+        "t_timing_reentry",
+        "t_timing_strobe",
+        "t_var_in_fork",
+        "t_virtual_interface_method_sched",
+        "t_vlt_timing",
+        "t_wait_order"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved reference",
+      "count": 33,
+      "drivers": [
+        "t_array_pattern_default_recursive",
+        "t_bind",
+        "t_class2",
+        "t_coroutine_lambda",
+        "t_disable_task_join",
+        "t_foreach",
+        "t_foreach_noivar",
+        "t_func_no_parentheses_bad",
+        "t_gate_basic",
+        "t_gate_basic_timing",
+        "t_gen_genblk",
+        "t_implements",
+        "t_initialstatic_circ",
+        "t_interface_array_class_new",
+        "t_interface_dearray",
+        "t_interface_func_no_paren",
+        "t_interface_virtual_func_module_call",
+        "t_interface_virtual_func_runtime_instance",
+        "t_interface_virtual_func_wait",
+        "t_interface_virtual_modport_sel",
+        "t_interface_virtual_opt",
+        "t_interface_virtual_sub_iface",
+        "t_interface_virtual_sub_iface_method",
+        "t_param_func2",
+        "t_static_function_in_class_noparen",
+        "t_struct_cons_cast",
+        "t_tagged",
+        "t_tagged_if",
+        "t_to_string_emitted",
+        "t_tri_pull_implicit",
+        "t_virtual_interface_delayed",
+        "t_virtual_interface_only_with_assignw",
+        "t_virtual_interface_pkg"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_INLINE_CONSTRAINT",
+      "count": 33,
+      "drivers": [
+        "t_constraint_foreach_classref",
+        "t_constraint_global_nested_member",
+        "t_constraint_global_random",
+        "t_constraint_implication_set",
+        "t_constraint_inheritance_with",
+        "t_constraint_inside_typedef_array",
+        "t_constraint_shift_width",
+        "t_constraint_unsat",
+        "t_constraint_unsat_nowarn",
+        "t_constraint_unsat_protect_ids",
+        "t_randomize",
+        "t_randomize_arraysel_membersel",
+        "t_randomize_from_randomized_class",
+        "t_randomize_inline_var_ctl",
+        "t_randomize_inside_cond",
+        "t_randomize_local_paramed",
+        "t_randomize_member_select",
+        "t_randomize_method_with",
+        "t_randomize_method_with_scoping",
+        "t_randomize_param_with",
+        "t_randomize_prepost",
+        "t_randomize_prepost_with_baseref",
+        "t_randomize_rand_mode_constr",
+        "t_randomize_std_inside_queue",
+        "t_randomize_std_param_extends",
+        "t_randomize_std_static",
+        "t_randomize_this_inline",
+        "t_randomize_with_constraint",
+        "t_randomize_within_func",
+        "t_std_randomize",
+        "t_std_randomize_queue",
+        "t_std_randomize_static_member",
+        "t_std_randomize_with"
+      ]
+    },
+    {
+      "message": "unsupported: procedural delay",
+      "count": 31,
+      "drivers": [
+        "t_assign_deassign_concat",
+        "t_assigndly_deep_ref",
+        "t_assigndly_deep_ref_array",
+        "t_clocking_out_on_change",
+        "t_clocking_xref",
+        "t_disable_fork_nested",
+        "t_disable_task_simple",
+        "t_fork_dynscope",
+        "t_func_ref_arg_default",
+        "t_func_ref_arg_default_noinl",
+        "t_interface_typedef",
+        "t_queue_persistence_inl",
+        "t_queue_persistence_noinl",
+        "t_scheduling_7",
+        "t_scope_cxx_equal_to",
+        "t_select_bound_timing_intra",
+        "t_stream_queue",
+        "t_stream_queue_interface",
+        "t_sys_delta_monitor",
+        "t_timing_always",
+        "t_timing_delay_callstack",
+        "t_timing_finish3",
+        "t_timing_fork_taskcall",
+        "t_timing_initial_always",
+        "t_timing_long",
+        "t_timing_sched_if",
+        "t_trace_ub_misaligned_address",
+        "t_unroll_delay",
+        "t_var_extern_method_lifetime",
+        "t_virtual_interface_member_trigger_real",
+        "t_wait_iface_vif"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved select base",
+      "count": 22,
+      "drivers": [
+        "t_array_pattern_2d",
+        "t_bitsel_enum",
+        "t_concat_unpack",
+        "t_cover_line_cc",
+        "t_cover_line_cc_vlt",
+        "t_cover_line_trace",
+        "t_inst_port_array",
+        "t_interface_array4",
+        "t_mem_slice",
+        "t_param_in_func",
+        "t_param_in_func_noinline",
+        "t_queue_slice_assign",
+        "t_slice_cmp",
+        "t_split_var_0",
+        "t_split_var_2_trace",
+        "t_stream_integer_type",
+        "t_stream_unpack",
+        "t_stream_unpack_wider",
+        "t_stream_unpacked_struct",
+        "t_structu_dataType_assignment",
+        "t_unpacked_slice",
+        "t_unpacked_slice_range"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported statement fork_stmt",
+      "count": 22,
+      "drivers": [
+        "t_cover_expr_fork",
+        "t_disable_fork1",
+        "t_disable_outside4",
+        "t_finish_stops_nonfinal",
+        "t_fork_dynscope_out",
+        "t_fork_jumpblock",
+        "t_fork_none_var",
+        "t_fork_output_arg",
+        "t_fork_write_after_timing",
+        "t_jumps_uninit_destructor_call",
+        "t_process_fork",
+        "t_process_fork_block",
+        "t_randcase_fork",
+        "t_timing_at_class",
+        "t_timing_fork_comb",
+        "t_timing_fork_many",
+        "t_timing_fork_nba",
+        "t_timing_fork_rec_method",
+        "t_timing_func_fork",
+        "t_timing_func_join",
+        "t_timing_zerodly",
+        "t_vlprocess_missing"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'new'",
+      "count": 19,
+      "drivers": [
+        "t_assert_cover",
+        "t_assert_cover_off",
+        "t_class_extends_dot",
+        "t_class_extends_param_scope",
+        "t_class_param_pkg",
+        "t_class_type_param_upcast_chain",
+        "t_class_vparam",
+        "t_fork_join_none_capture",
+        "t_fork_join_none_nested_triggered",
+        "t_gen_class",
+        "t_lint_infinite",
+        "t_mailbox",
+        "t_mailbox_concurrent",
+        "t_mailbox_notiming",
+        "t_mailbox_std",
+        "t_mailbox_unbounded",
+        "t_semaphore",
+        "t_semaphore_concurrent",
+        "t_semaphore_std"
+      ]
+    },
+    {
+      "message": "codegen error: member access",
+      "count": 18,
+      "drivers": [
+        "t_class_param_typedef2",
+        "t_class_param_typedef5",
+        "t_class_param_typedef8",
+        "t_constraint_mode_ctor",
+        "t_enum_name3",
+        "t_interface_typedef2",
+        "t_interface_virtual_controlflow",
+        "t_interface_virtual_param",
+        "t_interface_virtual_sched_nba",
+        "t_interface_virtual_unused2",
+        "t_mailbox_struct_param",
+        "t_selextract_in_paramextends",
+        "t_string_type_methods",
+        "t_sv_bus_mux_demux",
+        "t_tagged_union",
+        "t_typedef_iface_typedef3",
+        "t_virtual_interface_param",
+        "t_virtual_interface_param_bind"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved assignment target",
+      "count": 17,
+      "drivers": [
+        "t_array_mda",
+        "t_array_packed_endian",
+        "t_assign_expr",
+        "t_class_nested_link",
+        "t_clocking_sampled_unpacked",
+        "t_concat_impure",
+        "t_dynarray_method",
+        "t_fork_block_item_declaration",
+        "t_inside3",
+        "t_param_passed_to_port",
+        "t_queue_method",
+        "t_queue_slice",
+        "t_queue_unpacked",
+        "t_stream_crc_example",
+        "t_struct_pat",
+        "t_timing_dynscope",
+        "t_uvm_typeof_type"
+      ]
+    },
+    {
+      "message": "unsupported: initial wait requires one direct scalar edge",
+      "count": 14,
+      "drivers": [
+        "t_clocking_iff_class",
+        "t_clocking_input_0_delay",
+        "t_clocking_input_default",
+        "t_clocking_react",
+        "t_clocking_virtual",
+        "t_clocking_zero_delay",
+        "t_delay_1step",
+        "t_interface_virtual_do_while",
+        "t_interface_virtual_for",
+        "t_interface_virtual_if",
+        "t_interface_virtual_while",
+        "t_trace_vif_class_clk",
+        "t_trace_vif_class_clk_multi",
+        "t_virtual_interface_nba_assign"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_STATIC_TYPE",
+      "count": 13,
+      "drivers": [
+        "t_assoc_ref_type",
+        "t_class_param",
+        "t_class_param_extends_static_func",
+        "t_class_param_extends_static_member_function_access",
+        "t_class_param_mod",
+        "t_class_param_subtype2",
+        "t_class_param_type",
+        "t_class_param_upcast",
+        "t_interface_virtual",
+        "t_interface_virtual_inl",
+        "t_param_order",
+        "t_param_resolve_args",
+        "t_virtual_interface_gen_for_ref"
+      ]
+    },
+    {
+      "message": "unsupported: event_control requires a direct scalar initial-process suspension",
+      "count": 12,
+      "drivers": [
+        "t_fork_dynscope_interface",
+        "t_nba_hier",
+        "t_opt_dedupe_clk_gate",
+        "t_opt_dedupe_clk_gate_off",
+        "t_scheduling_beforeTrig_life_opt",
+        "t_scheduling_zero_delay",
+        "t_struct_initial_assign",
+        "t_struct_initial_assign_public",
+        "t_timing_nba_2",
+        "t_timing_sched",
+        "t_timing_sched_nba",
+        "t_while_timing_control"
+      ]
+    },
+    {
+      "message": "codegen error: top-level port",
+      "count": 11,
+      "drivers": [
+        "t_array_sel_wide",
+        "t_cover_toggle",
+        "t_cover_toggle_underscore",
+        "t_foreach_iface",
+        "t_func_unit",
+        "t_mem_cond",
+        "t_opt_slice_element_limit",
+        "t_opt_slice_element_limit_allow_all",
+        "t_opt_slice_element_limit_default",
+        "t_var_pins_array_assign",
+        "t_var_top_struct"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'process::self'",
+      "count": 11,
+      "drivers": [
+        "t_class_class_extends",
+        "t_process_always",
+        "t_process_compare",
+        "t_process_compare_flat",
+        "t_process_copy_constr",
+        "t_process_finished",
+        "t_process_rand_state",
+        "t_process_rand_state_public",
+        "t_std_process_self",
+        "t_std_process_self_std",
+        "t_urandom"
+      ]
+    },
+    {
+      "message": "unsupported: object randomization needs nonstatic rand integral fields up to",
+      "count": 11,
+      "drivers": [
+        "t_constraint_global_randMode",
+        "t_constraint_global_subobj",
+        "t_constraint_nested_class",
+        "t_rand_member_mode_deriv",
+        "t_randc",
+        "t_randomize_method",
+        "t_randomize_prepost_nested",
+        "t_randomize_real",
+        "t_randomize_shift_distribution",
+        "t_randomize_subobj_enum",
+        "t_randomize_this"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported statement named_fork",
+      "count": 10,
+      "drivers": [
+        "t_disable",
+        "t_disable_empty_outside",
+        "t_disable_inside",
+        "t_disable_outside",
+        "t_disable_outside2",
+        "t_disable_outside3",
+        "t_fork_label",
+        "t_fork_label_timing",
+        "t_fork_split",
+        "t_unroll_automatic_task_fork"
+      ]
+    },
+    {
+      "message": "parser: unknown macro or compiler directive",
+      "count": 10,
+      "drivers": [
+        "t_assert_inside_cond",
+        "t_procedure_always_nba",
+        "t_procedure_initial_nba",
+        "t_timing_cmake",
+        "t_to_string_emitted_class_hierarchy1",
+        "t_to_string_emitted_class_hierarchy2",
+        "t_to_string_emitted_class_hierarchy3",
+        "t_to_string_emitted_class_hierarchy4",
+        "t_to_string_emitted_class_hierarchy5",
+        "t_to_string_emitted_class_hierarchy6"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported SVA clocking event (need @(posedge/negedge sig))",
+      "count": 9,
+      "drivers": [
+        "t_assert_disable_iff",
+        "t_assert_iff_clk",
+        "t_assert_implication_coverage",
+        "t_assert_procedural",
+        "t_assert_procedural_gated",
+        "t_assert_property_stop_bad",
+        "t_property_local_var_delay",
+        "t_property_untyped",
+        "t_sequence_local_var"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported statement forever_stmt",
+      "count": 8,
+      "drivers": [
+        "t_enum_type_pins",
+        "t_fork_finish",
+        "t_fork_repeat_reset",
+        "t_interface_virtual_timing",
+        "t_sys_monitor_dotted",
+        "t_time_param",
+        "t_timing_clkgen2",
+        "t_virtual_interface_unused_task_trigger"
+      ]
+    },
+    {
+      "message": "parser: expected",
+      "count": 8,
+      "drivers": [
+        "t_cover_expr",
+        "t_cover_expr_max",
+        "t_cover_expr_trace",
+        "t_cover_line_expr_cc",
+        "t_event_control_pass",
+        "t_param_typedef2",
+        "t_struct_init",
+        "t_struct_init_trace"
+      ]
+    },
+    {
+      "message": "unsupported: nonliteral or overflowing procedural delay",
+      "count": 8,
+      "drivers": [
+        "t_mailbox_class",
+        "t_semaphore_class",
+        "t_semaphore_class_nested",
+        "t_stream5",
+        "t_timing_clkgen1",
+        "t_timing_timescale",
+        "t_timing_wait_long",
+        "t_virtual_interface_member_trigger"
+      ]
+    },
+    {
+      "message": "unsupported: periodic process requires positive literal delay and blocking scalar self-inversion",
+      "count": 8,
+      "drivers": [
+        "t_clocking_empty_block",
+        "t_clocking_timing1",
+        "t_clocking_timing2",
+        "t_initial_dlyass2",
+        "t_timing_finish2",
+        "t_timing_nba_1",
+        "t_trace_wide_initial_wait",
+        "t_unpacked_wide_unknown"
+      ]
+    },
+    {
+      "message": "unsupported: fork child requires straight-line statements and constant delays",
+      "count": 7,
+      "drivers": [
+        "t_disable_fork2",
+        "t_disable_fork3",
+        "t_fork_join_none_inactive",
+        "t_process_rand_state_fork",
+        "t_semaphore_fifo_block",
+        "t_static_task_args",
+        "t_timing_dlyassign"
+      ]
+    },
+    {
+      "message": "elaboration error: unknown module",
+      "count": 6,
+      "drivers": [
+        "t_config_default",
+        "t_config_inst",
+        "t_config_liblist",
+        "t_config_libmap",
+        "t_config_rules",
+        "t_config_work"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported force/release target",
+      "count": 5,
+      "drivers": [
+        "t_force",
+        "t_force_unpacked",
+        "t_force_unpacked_bitsel",
+        "t_force_unpacked_struct",
+        "t_force_wide_sel"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_RANDSEQUENCE",
+      "count": 5,
+      "drivers": [
+        "t_randsequence",
+        "t_randsequence_func",
+        "t_randsequence_randjoin",
+        "t_randsequence_recurse",
+        "t_randsequence_svtests"
+      ]
+    },
+    {
+      "message": "parser: expected identifier",
+      "count": 5,
+      "drivers": [
+        "t_clk_concat2",
+        "t_clk_concat5",
+        "t_clk_concat6",
+        "t_property_named",
+        "t_var_rsvd"
+      ]
+    },
+    {
+      "message": "codegen error: sampled-value function",
+      "count": 4,
+      "drivers": [
+        "t_cover_sys_line_expr",
+        "t_past",
+        "t_past_funcs",
+        "t_past_strobe"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'c_fake_dependency'",
+      "count": 4,
+      "drivers": [
+        "t_opt_const",
+        "t_opt_const_dfg",
+        "t_opt_const_no_expand",
+        "t_opt_const_no_opt"
+      ]
+    },
+    {
+      "message": "unsupported: nested sequence storage outside two-state module scope",
+      "count": 4,
+      "drivers": [
+        "t_constraint_dyn_queue_basic",
+        "t_queue_assignment",
+        "t_randomize_method_types_unsup",
+        "t_randomize_queue_size"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method size",
+      "count": 4,
+      "drivers": [
+        "t_cast_string",
+        "t_foreach_nested",
+        "t_foreach_sideeff_uvm",
+        "t_queue"
+      ]
+    },
+    {
+      "message": "VSIM_AMBIGUOUS_TOP: specify --top to choose one of m1 m2",
+      "count": 3,
+      "drivers": [
+        "t_config_multitop",
+        "t_config_top",
+        "t_config_top2"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'randomize'",
+      "count": 3,
+      "drivers": [
+        "t_randc_extends",
+        "t_randomize_method_param",
+        "t_randomize_method_std"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_STRING_PARAMETER",
+      "count": 3,
+      "drivers": [
+        "t_display_p_elab",
+        "t_enum_const_methods",
+        "t_unroll_nested_param"
+      ]
+    },
+    {
+      "message": "parser: unsupported keyword version specified for",
+      "count": 3,
+      "drivers": [
+        "t_split_var_3_wreal",
+        "t_vams_basic",
+        "t_vams_wreal"
+      ]
+    },
+    {
+      "message": "unsupported: disabled timing or mixed source timescales",
+      "count": 3,
+      "drivers": [
+        "t_delay_incr",
+        "t_math_signed5",
+        "t_package_ddecl"
+      ]
+    },
+    {
+      "message": "unsupported: fixed array pattern length mismatch",
+      "count": 3,
+      "drivers": [
+        "t_array_pattern_unpacked",
+        "t_slice_init",
+        "t_unpacked_concat"
+      ]
+    },
+    {
+      "message": "unsupported: inertial delay requires a positive constant precision interval",
+      "count": 3,
+      "drivers": [
+        "t_delay_timing",
+        "t_initial_delay_assign",
+        "t_risefall_delay"
+      ]
+    },
+    {
+      "message": "unsupported: inertial delay requires direct integral two-state uniform single-thread timing",
+      "count": 3,
+      "drivers": [
+        "t_delay",
+        "t_order",
+        "t_order_timing"
+      ]
+    },
+    {
+      "message": "unsupported: live force requires a whole integral target and literal or equal-width variable",
+      "count": 3,
+      "drivers": [
+        "t_force_assign",
+        "t_force_forceable_rhs_ref",
+        "t_force_release"
+      ]
+    },
+    {
+      "message": "unsupported: nested sequence reassignment",
+      "count": 3,
+      "drivers": [
+        "t_dynarray_multid",
+        "t_dynarray_unpacked",
+        "t_func_ref_arg"
+      ]
+    },
+    {
+      "message": "codegen error: mixed edge/level sensitivity list is not supported",
+      "count": 2,
+      "drivers": [
+        "t_clk_latch_edgestyle",
+        "t_interface_virtual_sched_act"
+      ]
+    },
+    {
+      "message": "codegen error: no top module in the elaborated design",
+      "count": 2,
+      "drivers": [
+        "t_class_reference_name_colision",
+        "t_udp_binary"
+      ]
+    },
+    {
+      "message": "codegen error: non-constant part-select bounds",
+      "count": 2,
+      "drivers": [
+        "t_queue_back",
+        "t_queue_var_slice"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'std::randomize'",
+      "count": 2,
+      "drivers": [
+        "t_randomize_inline_funclocal",
+        "t_std_randomize_assoc"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported SVA repetition ([->N] / [=N])",
+      "count": 2,
+      "drivers": [
+        "t_assert_goto_rep",
+        "t_assert_nonconsec_rep"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported expression node property_inst",
+      "count": 2,
+      "drivers": [
+        "t_default_disable_iff_scope",
+        "t_property_case"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported operator (VpiOpType=93)",
+      "count": 2,
+      "drivers": [
+        "t_property_until",
+        "t_property_until_implication"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported port direction on",
+      "count": 2,
+      "drivers": [
+        "t_var_ref",
+        "t_var_ref_noinline"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported system function",
+      "count": 2,
+      "drivers": [
+        "t_assert_future",
+        "t_stacktrace"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_CLASS_TYPE",
+      "count": 2,
+      "drivers": [
+        "t_mod_param_class_typedef7",
+        "t_typedef_fwd_nested"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_GENERIC_INTERFACE",
+      "count": 2,
+      "drivers": [
+        "t_interface_param2",
+        "t_interface_typedef3"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_STREAM_SLICE",
+      "count": 2,
+      "drivers": [
+        "t_stream",
+        "t_stream_bitqueue"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_FOREACH",
+      "count": 2,
+      "drivers": [
+        "t_foreach_array",
+        "t_randomize_array"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_NET_DELAY",
+      "count": 2,
+      "drivers": [
+        "t_timing_intra_assign",
+        "t_timing_intra_assign_nolocalize"
+      ]
+    },
+    {
+      "message": "error: t_assert_iff.v: could not read file",
+      "count": 2,
+      "drivers": [
+        "t_assert_iff_bad1",
+        "t_assert_iff_bad2"
+      ]
+    },
+    {
+      "message": "parser: expected member",
+      "count": 2,
+      "drivers": [
+        "t_udp_noname",
+        "t_udp_nonsequential"
+      ]
+    },
+    {
+      "message": "unsupported: automatic sequence initializer",
+      "count": 2,
+      "drivers": [
+        "t_array_query_with",
+        "t_randc_constraint"
+      ]
+    },
+    {
+      "message": "unsupported: fixed unpacked return from class method",
+      "count": 2,
+      "drivers": [
+        "t_slice_cond_2d_side_effect",
+        "t_slice_cond_side_effect"
+      ]
+    },
+    {
+      "message": "unsupported: fork requires join or join_none without local storage",
+      "count": 2,
+      "drivers": [
+        "t_fork_initial",
+        "t_fork_repeat"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method push_back",
+      "count": 2,
+      "drivers": [
+        "t_queue_struct",
+        "t_select_bound4"
+      ]
+    },
+    {
+      "message": "unsupported: unsupported or incompatible fixed array comparison",
+      "count": 2,
+      "drivers": [
+        "t_assign_pattern_cmp",
+        "t_inside_unpacked"
+      ]
+    },
+    {
+      "message": "unsupported: unsupported or incompatible sequence comparison",
+      "count": 2,
+      "drivers": [
+        "t_inside_dyn",
+        "t_inside_queue_elem"
+      ]
+    },
+    {
+      "message": "VSIM_AMBIGUOUS_TOP: specify --top to choose one of dut t",
+      "count": 1,
+      "drivers": [
+        "t_multitop_xref"
+      ]
+    },
+    {
+      "message": "VSIM_AMBIGUOUS_TOP: specify --top to choose one of m8 t",
+      "count": 1,
+      "drivers": [
+        "t_param_default_override"
+      ]
+    },
+    {
+      "message": "VSIM_AMBIGUOUS_TOP: specify --top to choose one of t c_not",
+      "count": 1,
+      "drivers": [
+        "t_timescale_udp"
+      ]
+    },
+    {
+      "message": "VSIM_AMBIGUOUS_TOP: specify --top to choose one of t_mod_topmodule__underunder faketop",
+      "count": 1,
+      "drivers": [
+        "t_mod_topmodule__underunder"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'A::t'",
+      "count": 1,
+      "drivers": [
+        "t_inc_relink"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call '__empty_queue__'",
+      "count": 1,
+      "drivers": [
+        "t_queue_array"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'atask'",
+      "count": 1,
+      "drivers": [
+        "t_program_anonymous"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'dpii_add'",
+      "count": 1,
+      "drivers": [
+        "t_dpi_class_param"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'dpii_f_bit'",
+      "count": 1,
+      "drivers": [
+        "t_dpi_import_hdr_only"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'ext2::ID'",
+      "count": 1,
+      "drivers": [
+        "t_uvm_static_func1"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'identity'",
+      "count": 1,
+      "drivers": [
+        "t_wide_temp_while_cond"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'pick'",
+      "count": 1,
+      "drivers": [
+        "t_func_gen"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'pkg::f'",
+      "count": 1,
+      "drivers": [
+        "t_timescale_nobackwards"
+      ]
+    },
+    {
+      "message": "codegen error: unresolved function call 'pkg_a::register_type'",
+      "count": 1,
+      "drivers": [
+        "t_static_init_pkg_order"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported $readmemh target",
+      "count": 1,
+      "drivers": [
+        "t_dpi_export_unpack"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported operator (VpiOpType=50)",
+      "count": 1,
+      "drivers": [
+        "t_math_arith"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported operator (VpiOpType=77)",
+      "count": 1,
+      "drivers": [
+        "t_property_if_else"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported operator (VpiOpType=83)",
+      "count": 1,
+      "drivers": [
+        "t_prop_followed_by"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported operator (VpiOpType=85)",
+      "count": 1,
+      "drivers": [
+        "t_property_accept_reject_on"
+      ]
+    },
+    {
+      "message": "codegen error: unsupported operator (VpiOpType=89)",
+      "count": 1,
+      "drivers": [
+        "t_assert_property_unsized"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_CLASS_BITS",
+      "count": 1,
+      "drivers": [
+        "t_class_param_func_return"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_INTERFACE_CALL",
+      "count": 1,
+      "drivers": [
+        "t_interface_modport_export"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_MODPORT_EXPRESSION",
+      "count": 1,
+      "drivers": [
+        "t_interface_modport_expr_array"
+      ]
+    },
+    {
+      "message": "elaboration error: VFE_UNSUPPORTED_SVA_ELSE",
+      "count": 1,
+      "drivers": [
+        "t_property_fail_1"
+      ]
+    },
+    {
+      "message": "error:",
+      "count": 1,
+      "drivers": [
+        "t_assigndly_dynamic_delay"
+      ]
+    },
+    {
+      "message": "error: +verilog2001ext+.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_langext_1d"
+      ]
+    },
+    {
+      "message": "error: t_assign_slice_overflow.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_assign_slice_overflow_ox"
+      ]
+    },
+    {
+      "message": "error: t_disable_fork2.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_disable_fork2_split"
+      ]
+    },
+    {
+      "message": "error: t_event_control_expr.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_event_control_expr_noinl"
+      ]
+    },
+    {
+      "message": "error: t_gen_genblk.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_gen_genblk_noinl"
+      ]
+    },
+    {
+      "message": "error: t_interface_tristate_plain_xhier.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_interface_tristate_plain_xhier_noinl"
+      ]
+    },
+    {
+      "message": "error: t_to_string_emitted.v: could not read file",
+      "count": 1,
+      "drivers": [
+        "t_to_string_emitted_not"
+      ]
+    },
+    {
+      "message": "parser:",
+      "count": 1,
+      "drivers": [
+        "t_verilated_header"
+      ]
+    },
+    {
+      "message": "unsupported: class randomization method constraint_mode",
+      "count": 1,
+      "drivers": [
+        "t_constraint_mode"
+      ]
+    },
+    {
+      "message": "unsupported: expected one fixed return dimension",
+      "count": 1,
+      "drivers": [
+        "t_bitsel_concat"
+      ]
+    },
+    {
+      "message": "unsupported: initial edge wait requires single-thread timing without VPI",
+      "count": 1,
+      "drivers": [
+        "t_event_control"
+      ]
+    },
+    {
+      "message": "unsupported: missing or incompatible implementation of Icls::ifunc",
+      "count": 1,
+      "drivers": [
+        "t_implements_typed"
+      ]
+    },
+    {
+      "message": "unsupported: rand_mode needs an instance rand field",
+      "count": 1,
+      "drivers": [
+        "t_randomize_rand_mode_static"
+      ]
+    },
+    {
+      "message": "unsupported: sequence composition requires finite nonempty operands within expansion budget",
+      "count": 1,
+      "drivers": [
+        "t_sequence_bool_ops"
+      ]
+    },
+    {
+      "message": "unsupported: system task $assertcontrol",
+      "count": 1,
+      "drivers": [
+        "t_assert_ctl_type_runtime_bad"
+      ]
+    },
+    {
+      "message": "unsupported: system task $assertvacuousoff",
+      "count": 1,
+      "drivers": [
+        "t_sequence_within"
+      ]
+    },
+    {
+      "message": "unsupported: system task $urandom",
+      "count": 1,
+      "drivers": [
+        "t_sys_random_seed"
+      ]
+    },
+    {
+      "message": "unsupported: system task $value$plusargs",
+      "count": 1,
+      "drivers": [
+        "t_sys_plusargs"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method await",
+      "count": 1,
+      "drivers": [
+        "t_timing_wait3"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method constraint_mode",
+      "count": 1,
+      "drivers": [
+        "t_constraint_mode_static"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method find",
+      "count": 1,
+      "drivers": [
+        "t_with"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method foo",
+      "count": 1,
+      "drivers": [
+        "t_function_generate"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method get",
+      "count": 1,
+      "drivers": [
+        "t_semaphore_fair"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method get_inst_coverage",
+      "count": 1,
+      "drivers": [
+        "t_covergroup_coverpoint_method_unsup"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method get_x",
+      "count": 1,
+      "drivers": [
+        "t_class_param_typedef"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method kill",
+      "count": 1,
+      "drivers": [
+        "t_process_kill"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method len",
+      "count": 1,
+      "drivers": [
+        "t_stop_winos_bad"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method name",
+      "count": 1,
+      "drivers": [
+        "t_class_param_rewrite"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method next",
+      "count": 1,
+      "drivers": [
+        "t_enum_type_methods"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method put",
+      "count": 1,
+      "drivers": [
+        "t_semaphore_always"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method send",
+      "count": 1,
+      "drivers": [
+        "t_modport_export_task"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method set",
+      "count": 1,
+      "drivers": [
+        "t_func_link"
+      ]
+    },
+    {
+      "message": "unsupported: unresolved method x2_trig",
+      "count": 1,
+      "drivers": [
+        "t_queue_unknown_sel"
+      ]
+    },
+    {
+      "message": "unsupported: unsupported sequence replication item or count",
+      "count": 1,
+      "drivers": [
+        "t_stream_dynamic"
+      ]
+    }
+  ]
+}

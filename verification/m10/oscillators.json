@@ -1,0 +1,89 @@
+{
+  "requirement": "VSIM-M10-QUAL-054",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "velosim_base": "68553dd",
+  "frontend": "458f7b40cf0df45d2160a47819b6567703349321",
+  "compiler_sha256": "9a3ef78ca6fef3c375c4468acba2d272b139309a7bba3e7adeab2e4015559c9d",
+  "mode": "two-state --verilator-compat --threads 1, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread",
+  "gate": "focused against H",
+  "drivers": 94,
+  "jobs": 6,
+  "seconds": 54,
+  "driver_ok": 10,
+  "simulate_failure": 5,
+  "driver_failure": 4,
+  "native_failure": 1,
+  "generate_failure": 74,
+  "qualified": 0,
+  "previous_raw": 6,
+  "provisional_gains": [
+    "t_interface_input_port_assign",
+    "t_dfg_push_sel",
+    "t_dfg_push_sel_off",
+    "t_oob_2state_array"
+  ],
+  "lost_raw": [],
+  "tests": {
+    "red": "VSIM_UNSUPPORTED procedural delay on both oscillators",
+    "ctest": [
+      "compiler_oscillators",
+      "compiler_codegen",
+      "compiler_child_delays",
+      "compiler_countbits_four",
+      "compiler_timescale"
+    ],
+    "adapter_contracts": 8,
+    "negative_forms": 9,
+    "seed": 2238,
+    "precision_ticks": 3001,
+    "reference": "Icarus 12.0 -g2012 matched all four data lines and reported finish at 14",
+    "trace": [
+      "2 0 0",
+      "6 1 1",
+      "10 2 0",
+      "14 3 1"
+    ],
+    "mutation": "Second deadline increment 5 to 6 detected with code 3",
+    "late_eval": "VSIM_OSCILLATOR_DEADLINE",
+    "coverage": {
+      "scope": "LLVM 19 [lines covered,total,branches covered,total] instrumented emitter and separate generated API model",
+      "lower_oscillator": [
+        23,
+        23,
+        27,
+        44
+      ],
+      "oscillator_members": [
+        21,
+        21,
+        2,
+        2
+      ],
+      "gen_all": [
+        58,
+        62,
+        65,
+        78
+      ],
+      "gen_item": [
+        40,
+        44,
+        22,
+        26
+      ],
+      "generated_osc_tick": [
+        16,
+        16,
+        10,
+        12
+      ],
+      "generated_nextTimeSlot": [
+        7,
+        7,
+        4,
+        6
+      ]
+    }
+  },
+  "limitations": "No semantic certification of Verilator-specific options, DFG stats, four-state scheduling, arbitrary delays or mixed startup."
+}

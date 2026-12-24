@@ -1,0 +1,107 @@
+{
+  "baseline": "cs2238d362",
+  "comparison": "Last focused observation per ID across five overlapping samples. No retries or gate credit. Independent of later QUAL-269.",
+  "distinct": 92,
+  "accepted": 55,
+  "gains": [
+    "t_enum_value_assign",
+    "t_queue_back",
+    "t_queue_bounded",
+    "t_queue_init",
+    "t_queue_slice_assign",
+    "t_queue_var_slice",
+    "t_typename_min",
+    "t_enum",
+    "t_dynarray_unpacked"
+  ],
+  "losses": [],
+  "groups": [
+    {
+      "frontend": "d80943be1f801551e149013955fb2ee76e182f19",
+      "velosim": "cefaf6a47a36098e8fdda81b9967852d8346bc3c",
+      "run": "cs366queues",
+      "requirement": "VSIM-M10-QUAL-264",
+      "selected": 40,
+      "accepted": 21,
+      "simulations": 21,
+      "rejected": 19,
+      "observed": 456,
+      "identified": 458
+    },
+    {
+      "frontend": "e6fd1993d27acb2f403b47b6fbcd50c221055481",
+      "velosim": "f04c163291830083946ed07adf33ba1940912b23",
+      "run": "cs367enums",
+      "requirement": "VSIM-M10-QUAL-265",
+      "selected": 44,
+      "accepted": 30,
+      "simulations": 27,
+      "rejected": 14,
+      "observed": 271,
+      "identified": 271
+    },
+    {
+      "frontend": "38b3b541582e6844d1ab0b26becce84bd6b88bae",
+      "velosim": "6ac33f62f32c0516e0bd93037b22c6aabc1c554d",
+      "run": "cs368lanes",
+      "requirement": "VSIM-M10-QUAL-266",
+      "selected": 9,
+      "accepted": 5,
+      "simulations": 5,
+      "rejected": 4,
+      "observed": 41,
+      "identified": 41
+    },
+    {
+      "frontend": "062f8e4bd77b405c0862d2e58949cdc1f5cb82d8",
+      "velosim": "d000ee89310fd397efe6dfca04e925e9f6508bd4",
+      "run": "cs369slices",
+      "requirement": "VSIM-M10-QUAL-267",
+      "selected": 40,
+      "accepted": 26,
+      "simulations": 26,
+      "rejected": 14,
+      "observed": 523,
+      "identified": 525
+    },
+    {
+      "frontend": "2ab277db1d202b31e9be114908dfbe855eab7d5c",
+      "velosim": "4c22a1a24a997763f2cdce711c81a51d08c26b6e",
+      "run": "cs370rows",
+      "requirement": "VSIM-M10-QUAL-268",
+      "selected": 25,
+      "accepted": 16,
+      "simulations": 16,
+      "rejected": 9,
+      "observed": 428,
+      "identified": 428
+    }
+  ],
+  "fullRandomizationCheck": {
+    "run": "cs369full",
+    "frontend": "062f8e4bd77b405c0862d2e58949cdc1f5cb82d8",
+    "velosim": "d000ee89310fd397efe6dfca04e925e9f6508bd4",
+    "drivers": 165,
+    "accepted": 158,
+    "simulationAccepted": 154,
+    "exit": 10,
+    "driverSeconds": 477,
+    "historicalFailures": 117,
+    "restored": 110,
+    "unchangedIdsHashesStatusesAndAcceptanceFrom": [
+      "cs2238d362 (165 selected)",
+      "cs365full"
+    ],
+    "phaseVectorSha256": "c50ce8ff342f1551e7ad66a1f999b596f6cd9d717f49a18d4d42bf02b67b592c",
+    "acceptedIdsSha256": "8880ea4db59c07de5bb6a9eaea3b7220cc8be0758a2f3e1ef42f1d484f664da5",
+    "open": [
+      "t_constraint_global_cls_arr",
+      "t_constraint_operators",
+      "t_randomize_inline_var_ctl_unsup_1",
+      "t_randomize_inline_var_ctl_unsup_2",
+      "t_randomize_method_types_unsup",
+      "t_randomize_null_unsup",
+      "t_randsequence_svtests"
+    ]
+  }
+}

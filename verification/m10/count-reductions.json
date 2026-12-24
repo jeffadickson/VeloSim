@@ -1,0 +1,13 @@
+{
+ "parentCompiler":"5cccf432dd43def33db620cf8db08955508539f3",
+ "frontend":"985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+ "releaseCompilerSha256":"14e78508aca42d73b7449ee2ff873d2f5722ec04ec892864ccbd37293b44430f",
+ "codegenSha256":"01a99222802d7435fbebae653900064c92723cf745831f5ddb459245971e4899",
+ "build":"Ubuntu 24.04 WSL Clang 19.1.1 Ninja Release -O3 -march=native",
+ "ctest":{"passed":16,"failed":0,"seconds":79.68},
+ "twoState":{"vectors":1024,"before":"0,0,0,2 for data 0x81 and variable controls, invalid Wide<129> conversion","icarus12":[2,2,6,8,3,126],"mutation":"overwrite mask instead of union, killed at value 0 controls 2"},
+ "fourState":{"vectors":4096,"before":"VSIM_UNSUPPORTED for countbits and countones","mutation":"use Z selector for X, killed at word 3 controls 0,2","runtime":"four_state_tests passed ASan+UBSan"},
+ "coverage":{"scope":"LLVM 19 O0 two focused generation calls before array helper change, separate O1 sanitized runtime unit","cpp_codegen.cpp":{"line":20.13,"branch":13.49},"cpp_codegen_4state.inc":{"line":26.37,"branch":20.41},"velosim_lv.hpp":{"line":87.42,"branch":80.14},"arrayHelper":null},
+ "fixedArray":{"directed":[7,1,6,8,15],"forms":["bare","parentheses"],"upstream":"t_array_type_methods","sourceSha256":"994d14e0b0bc9647cfab61962a5f74c23ab0303f58a0685db979a1b763fd3ab7","before":"undeclared vsim_seq_or","after":"marker-only"},
+ "historical":{"eligible":1112,"verified":0,"revision":null}
+}

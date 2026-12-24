@@ -1,0 +1,53 @@
+{
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb",
+  "next": "Implement delayed edge continuations and investigate class port binding",
+  "driver_exit": 10,
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "baseline": "python2238u",
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "899d55725dbf4dda55ecdedebb069a627f06629e5b4dad90ba98da19be3f7192",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "cd4c11b9da63b4ae20cb4bbdf19ed6cfc6420f1c3be4c8e5276b53abf5d39ac1",
+    "velosim_driver.py": "ccce530f67d533d2434a981b016648a4f2775e77f313cfc0ced7982252ab84c4",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "driver_ok": 883,
+  "selected": 2238,
+  "failed": 1354,
+  "simulated": 1174,
+  "adapter": "3bc264daff12309207e142b3e6942cf7bed06c70",
+  "simulated_driver_ok": 823,
+  "gained_raw": [
+    "t_class_new_noparen",
+    "t_class_param_typedef_extends",
+    "t_interface_virtual_nocell",
+    "t_recursive_definition",
+    "t_resize_lvalue"
+  ],
+  "lost_raw": [],
+  "remaining_simulated_successes_unverified": 823,
+  "counts": {
+    "driver-failure": 80,
+    "driver-ok-golden": 21,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 799,
+    "expectation-or-driver-failure": 44,
+    "generate-failure": 739,
+    "native-failure": 10,
+    "no-simulation": 60,
+    "simulate-failure": 242,
+    "skip": 1,
+    "timeout-or-kill": 2,
+    "unsupported-failure": 237
+  },
+  "compiler": "0d4f6f8688d37d6fcf22170a3ebe57b68f06ebff",
+  "first_run": true,
+  "missing": 0,
+  "wall_seconds": 1633,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "skipped": 1,
+  "frontend": "2fbbdd609478e235488a946820a59835b83771ec",
+  "qualified": 0
+}
