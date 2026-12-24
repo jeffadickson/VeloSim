@@ -2758,15 +2758,16 @@
 
     bool prepare_family(Cls* type, Node* call) {
         Cls* const called = type;
+        const bool general = general_class(type);
         if (!compat() || opts_.four_state || opts_.threads != 1 || !type || type->is_interface) {
             unsupported(call, "object randomization requires a concrete single-thread two-state model");
             return false;
         }
-        if (uses_pins(type)) return prepare_pins(type,call);
-        const auto relation=scalar_relation(type);
+        if (!general && uses_pins(type)) return prepare_pins(type,call);
+        const auto relation=general ? ScalarRelation::none : scalar_relation(type);
         if (relation==ScalarRelation::shift) return prepare_shift_tree(type,call,true);
         for (auto* f:type->fields)
-            if (f->vkind==3 && f->cls && scalar_relation(f->cls)==ScalarRelation::shift &&
+            if (!general && f->vkind==3 && f->cls && scalar_relation(f->cls)==ScalarRelation::shift &&
                 f->node->get_field_int("VpiRandType")==2)
                 return prepare_shift_tree(type,call,false);
         if (relation!=ScalarRelation::none) {
@@ -2790,7 +2791,7 @@
             return true;
         }
         if (graph_draws_.contains(type)) return true;
-        if (!type->base && (graph_block(ref1(call,"With")) || needs_graph(type))) {
+        if (!general && !type->base && (graph_block(ref1(call,"With")) || needs_graph(type))) {
             if (has_cycles(type)) {
                 unsupported(call,"RAND_CYCLE_DOMAIN: joint cyclic domains require a joint permutation");
                 return false;
@@ -2816,6 +2817,7 @@
 
     // One class of the family. Its draw replaces the inherited one.
     bool prepare_class(Cls* c, Node* call) {
+        if (general_class(c)) return prepare_general(c, call);
         bool marked = false;
         for (auto* tag : lst(c->node, "Attributes"))
             if (tag->name() == "vfe.random_fields" && tag->get_field_string("VpiValue") == "1")
@@ -2979,6 +2981,7 @@
     }
 
 #include "cpp_codegen_scoped_equality.inc"
+#include "cpp_codegen_general_random.inc"
     std::unordered_map<Cls*, std::string> inline_draws_;
     std::unordered_map<Cls*, std::unordered_map<Node*, std::string>> inline_methods_;
     size_t inline_serial_ = 0;
@@ -3374,7 +3377,7 @@
         // its outstanding permutation would invalidate the next draw.
         if ((name=="randomize" && (args.size()>1 || ref1(call,"With"))) ||
             name=="srandom" || name=="get_randstate" || name=="set_randstate") {
-            for (auto& entry:classes_) if (class_assignable(entry.get(),cls) && has_cycles(entry.get())) {
+            for (auto& entry:classes_) if (class_assignable(entry.get(),cls) && has_cycles(entry.get()) && !general_class(entry.get())) {
                 unsupported(call,"RAND_CYCLE_STATE: unsupported activation, inline constraint or RNG state operation");
                 return "0ULL";
             }
@@ -3385,6 +3388,11 @@
                 return "0ULL";
             }
         } else if (!prepare_random(cls, call)) return "0ULL";
+        if (name=="randomize" && general_class(cls)) {
+            if (!args.empty()) { general_reject(call,"randomize with a list of variables"); return "0ULL"; }
+            if (auto* block=ref1(call,"With")) return general_inline(call,cls,receiver,block);
+            return receiver + "_randomize()";
+        }
         if (!args.empty() && name=="randomize" && !ref1(call,"With"))
             return activation_call(call,cls,receiver);
         if (args.size()==1 && name=="randomize" && ref1(call,"With"))
@@ -3513,6 +3521,10 @@
             name=parts.back()->name();
         } else return std::nullopt;
         if (!owner || owner->find_field(name) || owner->find_arr_field(name)) return std::nullopt;
+        if (general_class(owner)) {
+            if (!prepare_random(owner,site)) return std::nullopt;
+            return general_mode(owner,receiver,name,argument);
+        }
         if (family_modes_.contains(owner) || owner->base || has_choice(owner) ||
             std::any_of(classes_.begin(),classes_.end(),[&](const auto& item){return item->base==owner;})) {
             if (scalar_relation(owner)==ScalarRelation::none) {
@@ -3665,16 +3677,23 @@
                     leave="      _visiting=false;\n";
                 }
             }
-        code += "    virtual void _pre_tree() {\n"+enter+"      m_pre_randomize();\n";
-        if (!visit.empty()) code += visit+"_pre_tree();\n";
-        code += leave+"    }\n    virtual void _post_tree() {\n";
-        if (!visit.empty()) code += visit+"_post_tree();\n";
-        code += "      m_post_randomize();\n    }\n";
+        if (!general_rules_.contains(c) || undrawn_.contains(c)) {
+            code += "    virtual void _pre_tree() {\n"+enter+"      m_pre_randomize();\n";
+            if (!visit.empty()) code += visit+"_pre_tree();\n";
+            code += leave+"    }\n    virtual void _post_tree() {\n";
+            if (!visit.empty()) code += visit+"_post_tree();\n";
+            code += "      m_post_randomize();\n    }\n";
+        }
         if (auto it = inline_draws_.find(c); it != inline_draws_.end()) code += it->second;
         std::string draw, mode;
         if (c->base) {
             draw = "      " + c->base->cpp + "::_draw_fields();\n";
             mode = "      " + c->base->cpp + "::_set_all_random(on);\n";
+        }
+        if (general_rules_.contains(c) && !undrawn_.contains(c)) {
+            code += general_members(c, mode);
+            return state + code + "    virtual bool _draw_fields() {\n" + general_draw() + "    }\n" +
+                   "    virtual void _set_all_random(bool on) {\n" + mode + "    }\n";
         }
         if (undrawn_.contains(c)) {
             const auto flag = [&](Node* field, const std::string& name) {

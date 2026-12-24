@@ -1,0 +1,638 @@
+// Draws for classes that the front end marks with vfe.general_draw.1. Each class lists its active
+// random fields and its constraints for the solver in velosim_solver.hpp, and a draw gathers them
+// from every object that takes part, so nested objects are solved together (18.5.8).
+    std::unordered_map<Cls*,std::string> general_rules_;
+    std::unordered_map<Cls*,std::string> general_fields_;
+    std::unordered_map<Cls*,std::string> general_hooks_;
+    std::unordered_map<Node*,std::string> receivers_; // Object of an inline constraint, by its variable.
+    size_t general_serial_ = 0;
+
+    static bool general_class(const Cls* c) { return c && c->node && has_attr(c->node,"vfe.general_draw.1"); }
+
+    static const char* solver() { return "vsim_solve::Solver::"; }
+
+    // A path to storage, followed one step at a time from an object.
+    struct RandomPlace {
+        std::string expr;          // The scalar, or the container.
+        Sig* sig = nullptr;
+        Arr* arr = nullptr;
+        Node* index = nullptr;     // Element of arr.
+        uint32_t w = 0, lo = 0;    // Width of the stored value, and the selected part.
+        uint32_t part = 0;
+        bool sgn = false, random = false, ok = false;
+    };
+
+    static bool random_kind(Node* v) {
+        const auto kind=v ? v->get_field_int("VpiRandType") : 0;
+        return kind==2 || kind==3;
+    }
+
+    static Node* array_node(Cls* c, Arr* a) {
+        for (;c;c=c->base)
+            for (auto* v:lst(c->node,"Variables"))
+                if (v->object_type()==OT::ArrayVar && c->find_arr_field(v->name())==a) return v;
+        return nullptr;
+    }
+
+    RandomPlace random_place(Node* n) {
+        RandomPlace out;
+        const auto kind=n->object_type();
+        if (kind!=OT::RefObj && kind!=OT::BitSelect && kind!=OT::HierPath) return out;
+        auto steps=kind==OT::HierPath ? path_elems(n) : std::vector<Node*>{n};
+        if (steps.empty()) return out;
+        Cls* c=cur_cls_;
+        std::string object="this->";
+        size_t at=0;
+        if (auto* target=ref1(steps[0],"Actual_group"); target && receivers_.contains(target)) {
+            c=infer_cls(steps[0]);
+            object=receivers_.at(target)+"->";
+            at=1;
+        } else if (steps[0]->name()=="this") at=1;
+        else if (!c || (!c->find_field(steps[0]->name()) && !c->find_arr_field(steps[0]->name()))) {
+            c=infer_cls(steps[0]);
+            if (!c || steps.size()<2) return out;
+            object=checked_instance(n,gen_cls_expr(steps[0]))+"->";
+            at=1;
+        } else if (auto ref=resolve_ref(steps[0]); ref.sig!=c->find_field(steps[0]->name()) ||
+                   ref.arr!=c->find_arr_field(steps[0]->name())) return out; // A local hides the member.
+        for (;c && at<steps.size();++at) {
+            auto* step=steps[at];
+            const bool last=at+1==steps.size();
+            if (auto* a=c->find_arr_field(step->name())) {
+                if (a->static_prop || !a->axes.empty() || !a->fixed_axes.empty() || a->akind==3) return out;
+                out.arr=a;
+                out.expr=object+a->cpp;
+                out.random=random_kind(array_node(c,a));
+                out.w=a->ew;
+                out.part=a->ew;
+                out.sgn=a->esgn;
+                if (step->object_type()==OT::RefObj) { out.ok=last; return out; }
+                if (step->object_type()!=OT::BitSelect) return out;
+                out.index=ref1(step,"VpiIndex");
+                if (last) { out.ok=!a->elem_cls && !a->elem_is_str && !a->elem_is_real; return out; }
+                if (!a->elem_cls || may_be_random(out.index)) return out;
+                object=checked_instance(n,"vsim_solve::element("+out.expr+", "+as_i64(out.index)+" - "+std::to_string(a->lo)+")")+"->";
+                c=a->elem_cls;
+                out=RandomPlace{};
+                continue;
+            }
+            auto* f=c->find_field(step->name());
+            if (!f || f->static_prop || (step->object_type()!=OT::RefObj && step->object_type()!=OT::BitSelect)) return out;
+            if (f->vkind==3 && !last) {
+                object=checked_instance(n,object+f->cpp)+"->";
+                c=f->cls;
+                continue;
+            }
+            if (f->vkind) return out;
+            out.sig=f;
+            out.expr=object+f->cpp;
+            out.random=random_kind(f->node);
+            out.w=f->w;
+            out.part=f->w;
+            out.sgn=f->sgn;
+            if (step->object_type()==OT::BitSelect) { out.index=ref1(step,"VpiIndex"); out.ok=last; return out; }
+            if (last) { out.ok=true; return out; }
+            const std::span<Node* const> rest(steps.data()+at+1,steps.size()-at-1);
+            out.ok=struct_slice(f->node->get_field_ref("Typespec"),rest,out.lo,out.part,out.sgn);
+            return out;
+        }
+        return out;
+    }
+
+    // Whether the value can change during the draw. Anything else is an ordinary expression.
+    bool may_be_random(Node* n, unsigned depth=0) {
+        if (!n || depth>256) return false;
+        switch (n->object_type()) {
+            case OT::Constant: return false;
+            case OT::RefObj: case OT::HierPath: case OT::BitSelect: {
+                if (auto p=random_place(n); p.ok) return p.random || may_be_random(p.index,depth+1);
+                if (n->object_type()==OT::HierPath)
+                    for (auto* step:path_elems(n)) if (step!=n && may_be_random(ref1(step,"VpiIndex"),depth+1)) return true;
+                return n->object_type()==OT::BitSelect && may_be_random(ref1(n,"VpiIndex"),depth+1);
+            }
+            case OT::PartSelect: case OT::IndexedPartSelect:
+                return part_place(n).random || may_be_random(ref1(n,"Base_expr"),depth+1);
+            default: break;
+        }
+        for (const char* field:{"Operands","Tf_call_args"})
+            for (auto* child:lst(n,field)) if (may_be_random(child,depth+1)) return true;
+        for (const char* field:{"Prefix","Left_expr","Right_expr"})
+            if (may_be_random(ref1(n,field),depth+1)) return true;
+        return false;
+    }
+
+    // The variable of a part select is named by the select itself.
+    RandomPlace part_place(Node* n) {
+        RandomPlace out;
+        auto* target=ref1(n,"Actual_group");
+        if (!cur_cls_ || !target) return out;
+        auto* f=cur_cls_->find_field(n->name());
+        if (!f || f->node!=target || f->static_prop || f->vkind) return out;
+        out={"this->"+f->cpp,f};
+        out.w=out.part=f->w;
+        out.random=random_kind(f->node);
+        out.ok=true;
+        return out;
+    }
+
+    std::string general_reject(Node* n, const std::string& why) {
+        unsupported(n,"RAND_GENERAL: "+why);
+        return std::string(solver())+"constant(0, 1)";
+    }
+
+    static std::string width_text(uint32_t w) { return std::to_string(w); }
+
+    std::string read_place(const RandomPlace& p, Node* n) {
+        if (p.w>64) return general_reject(n,"a constraint reads a value wider than 64 bits");
+        if (p.arr) {
+            if (!p.index) return general_reject(n,"an array is used as a value");
+            const auto w=width_text(p.w);
+            if (!may_be_random(p.index))
+                return "_s.element("+p.expr+", "+as_i64(p.index)+" - "+std::to_string(p.arr->lo)+", "+w+")";
+            return "_s.element("+p.expr+", "+solve_value(p.index,32,true)+", "+std::to_string(p.arr->lo)+", "+w+")";
+        }
+        auto value="_s.read("+p.expr+", "+width_text(p.w)+")";
+        if (p.lo || p.part!=p.w) value=std::string(solver())+"slice("+value+", "+std::to_string(p.lo)+", "+width_text(p.part)+")";
+        if (!p.index) return value;
+        const int64_t low=p.sig->has_range ? std::min(p.sig->left_range,p.sig->right_range) : 0;
+        if (p.sig->packed_ranges.size()>1 || (p.sig->has_range && p.sig->left_range<p.sig->right_range))
+            return general_reject(n,"a bit of a packed array or of an ascending vector is selected");
+        if (!may_be_random(p.index))
+            return std::string(solver())+"slice("+value+", "+as_i64(p.index)+" - "+std::to_string(low)+", 1)";
+        if (low) return general_reject(n,"a random index selects a bit of a vector that does not start at 0");
+        return std::string(solver())+"slice(_s.shift("+value+", "+solve_value(p.index,32,false)+", false, false), 0, 1)";
+    }
+
+    std::string extended(const std::string& value, uint32_t from, uint32_t w, bool s) {
+        return from==w ? value : std::string(solver())+"extend("+value+", "+width_text(w)+", "+(s ? "true" : "false")+")";
+    }
+
+    static bool condition_op(int64_t op) {
+        switch (op) {
+            case V::VpiEqOp: case V::VpiNeqOp: case V::VpiCaseEqOp: case V::VpiCaseNeqOp: case V::VpiWildEqOp: case V::VpiWildNeqOp:
+            case V::VpiLtOp: case V::VpiLeOp: case V::VpiGtOp: case V::VpiGeOp: case V::VpiLogAndOp: case V::VpiLogOrOp:
+            case V::VpiNotOp: case V::VpiInsideOp: case V::VpiImplyOp: case V::VpiUnaryAndOp: case V::VpiUnaryNandOp:
+            case V::VpiUnaryOrOp: case V::VpiUnaryNorOp: case V::VpiUnaryXorOp: case V::VpiUnaryXNorOp: return true;
+            default: return false;
+        }
+    }
+
+    // The value at the width and signedness of its context, as gen does for ordinary expressions.
+    std::string solve_value(Node* n, uint32_t w, bool s) {
+        if (!n || w>64) return general_reject(n,"an expression is wider than 64 bits");
+        if (!may_be_random(n)) return std::string(solver())+"constant("+gen(n,w,s)+", "+width_text(w)+")";
+        const auto own=self(n);
+        switch (n->object_type()) {
+            case OT::RefObj: case OT::HierPath: case OT::BitSelect: {
+                const auto p=random_place(n);
+                const uint32_t from=p.sig && p.index ? 1 : p.part;
+                return extended(read_place(p,n),from,w,s);
+            }
+            case OT::PartSelect: case OT::IndexedPartSelect: {
+                const auto p=part_place(n);
+                if (!p.ok || p.w>64 || p.sig->packed_ranges.size()>1 || (p.sig->has_range && p.sig->left_range<p.sig->right_range))
+                    return general_reject(n,"unsupported part select");
+                const int64_t base=p.sig->has_range ? p.sig->right_range : 0;
+                std::string low;
+                if (n->object_type()==OT::PartSelect) {
+                    auto* right=ref1(n,"Right_range") ? ref1(n,"Right_range") : ref1(n,"Right_expr");
+                    if (!right) return general_reject(n,"unsupported part select");
+                    low=as_i64(right);
+                } else {
+                    auto* start=ref1(n,"Base_expr");
+                    if (!start || may_be_random(start)) return general_reject(n,"a random index starts a part select");
+                    low=as_i64(start);
+                    if (n->get_field_int("VpiIndexedPartSelectType")==V::VpiNegIndexed) low+=" - "+std::to_string(own.w-1);
+                }
+                return extended(std::string(solver())+"slice(_s.read("+p.expr+", "+width_text(p.w)+"), "+low+" - "+std::to_string(base)+", "+
+                                width_text(own.w)+")",own.w,w,s);
+            }
+            case OT::SysFuncCall: {
+                const auto args=lst(n,"Tf_call_args");
+                const std::string name(n->name());
+                if (args.size()==1 && (name=="$signed" || name=="$unsigned"))
+                    return extended(solve_value(args[0],self(args[0]).w,self(args[0]).s),own.w,w,s);
+                if (args.size()==1 && name=="$countones")
+                    return extended("_s.count_ones("+solve_value(args[0],self(args[0]).w,false)+", 32)",32,w,s);
+                if (args.size()==1 && (name=="$onehot" || name=="$onehot0"))
+                    return std::string(solver())+"bit("+solve_test(n)+", "+width_text(w)+")";
+                return general_reject(n,"unsupported function of a random variable: "+name);
+            }
+            case OT::MethodFuncCall: {
+                const auto place=ref1(n,"Prefix") ? random_place(ref1(n,"Prefix")) : RandomPlace{};
+                if (n->name()=="size" && place.ok && place.arr && !place.index && place.arr->akind)
+                    return extended("_s.size("+place.expr+")",32,w,s);
+                return general_reject(n,"unsupported method of a random variable: "+n->name());
+            }
+            case OT::Operation: break;
+            default: return general_reject(n,"unsupported expression of a random variable");
+        }
+        const auto op=n->get_field_int("VpiOpType");
+        const auto args=lst(n,"Operands");
+        if (condition_op(op)) return std::string(solver())+"bit("+solve_test(n)+", "+width_text(w)+")";
+        const auto pair=[&](const char* call) {
+            return "_s."+std::string(call)+"("+solve_value(args[0],w,s)+", "+solve_value(args[1],w,s);
+        };
+        if (args.size()==1) {
+            if (op==V::VpiMinusOp) return "_s.negate("+solve_value(args[0],w,s)+")";
+            if (op==V::VpiPlusOp) return solve_value(args[0],w,s);
+            if (op==V::VpiBitNegOp) return std::string(solver())+"invert("+solve_value(args[0],w,s)+")";
+            if (op==V::VpiCastOp) {
+                const auto inner=self(args[0]);
+                const auto wide=std::max(inner.w,own.w);
+                auto value=solve_value(args[0],wide,inner.s);
+                if (wide!=own.w) value=std::string(solver())+"slice("+value+", 0, "+width_text(own.w)+")";
+                return extended(value,own.w,w,s);
+            }
+        }
+        if (args.size()==2) switch (op) {
+            case V::VpiAddOp: return pair("add")+")";
+            case V::VpiSubOp: return pair("sub")+")";
+            case V::VpiMultOp: return pair("mul")+")";
+            case V::VpiDivOp: return pair("divide")+", "+(s ? "true" : "false")+", false)";
+            case V::VpiModOp: return pair("divide")+", "+(s ? "true" : "false")+", true)";
+            case V::VpiBitAndOp: return pair("bit_and")+")";
+            case V::VpiBitOrOp: return pair("bit_or")+")";
+            case V::VpiBitXorOp: return pair("bit_xor")+")";
+            case V::VpiBitXNorOp: return std::string(solver())+"invert("+pair("bit_xor")+"))";
+            case V::VpiLShiftOp: case V::VpiArithLShiftOp: case V::VpiRShiftOp: case V::VpiArithRShiftOp: {
+                const bool left=op==V::VpiLShiftOp || op==V::VpiArithLShiftOp;
+                return "_s.shift("+solve_value(args[0],w,s)+", "+solve_value(args[1],self(args[1]).w,false)+", "+
+                       (left ? "true" : "false")+", "+(op==V::VpiArithRShiftOp && s ? "true" : "false")+")";
+            }
+            default: break;
+        }
+        if (op==V::VpiConditionOp && args.size()==3)
+            return "_s.pick("+solve_test(args[0])+", "+solve_value(args[1],w,s)+", "+solve_value(args[2],w,s)+")";
+        if (op==V::VpiConcatOp && !args.empty()) {
+            std::string value;
+            for (auto* part:args) {
+                const auto item=solve_value(part,self(part).w,self(part).s);
+                value=value.empty() ? item : std::string(solver())+"concat("+value+", "+item+")";
+            }
+            return extended(value,own.w,w,s);
+        }
+        return general_reject(n,"unsupported operator on a random variable");
+    }
+
+    // The condition as one literal of the solver.
+    std::string solve_test(Node* n) {
+        if (!n) return "vsim_solve::kTrue";
+        const auto own=self(n);
+        if (!may_be_random(n)) return "(("+nz(gen(n,own.w,own.s),own.w)+") ? vsim_solve::kTrue : vsim_solve::kFalse)";
+        if (n->object_type()==OT::SysFuncCall && (n->name()=="$onehot" || n->name()=="$onehot0") && lst(n,"Tf_call_args").size()==1) {
+            auto* arg=lst(n,"Tf_call_args")[0];
+            const auto count="_s.count_ones("+solve_value(arg,self(arg).w,false)+", 8)";
+            return n->name()=="$onehot" ? "_s.eq("+count+", "+solver()+"constant(1, 8))" :
+                "_s.less("+count+", "+solver()+"constant(1, 8), false, true)";
+        }
+        const auto op=n->object_type()==OT::Operation ? n->get_field_int("VpiOpType") : 0;
+        const auto args=n->object_type()==OT::Operation ? lst(n,"Operands") : std::span<Node* const>{};
+        if (!condition_op(op)) return "_s.truth("+solve_value(n,own.w,own.s)+")";
+        const auto flip=[](const std::string& test) { return "(("+test+") ^ 1)"; };
+        const auto compare=[&](Node* a, Node* b, const char* call, std::string tail, bool swap=false) {
+            const auto x=self(a),y=self(b);
+            const auto w=std::max(x.w,y.w);
+            const bool s=x.s && y.s;
+            auto left=solve_value(a,w,s),right=solve_value(b,w,s);
+            if (swap) std::swap(left,right);
+            return "_s."+std::string(call)+"("+left+", "+right+(tail.empty() ? "" : ", "+std::string(s ? "true" : "false")+tail)+")";
+        };
+        const auto wildcard=[&](Node* a, Node* b) {
+            if (b && b->object_type()==OT::Constant) {
+                const auto k=parse_const(b);
+                if (!k.ok || std::any_of(k.b4.begin(),k.b4.end(),[](auto x) { return x!=0; }))
+                    return general_reject(b,"wildcard bits in a comparison"),std::string("vsim_solve::kTrue");
+            }
+            return compare(a,b,"eq","");
+        };
+        if (args.size()==1) switch (op) {
+            case V::VpiNotOp: return flip(solve_test(args[0]));
+            case V::VpiUnaryOrOp: return "_s.truth("+solve_value(args[0],self(args[0]).w,false)+")";
+            case V::VpiUnaryNorOp: return flip("_s.truth("+solve_value(args[0],self(args[0]).w,false)+")");
+            case V::VpiUnaryAndOp: case V::VpiUnaryNandOp: {
+                const auto zero="_s.truth("+std::string(solver())+"invert("+solve_value(args[0],self(args[0]).w,false)+"))";
+                return op==V::VpiUnaryAndOp ? flip(zero) : zero;
+            }
+            case V::VpiUnaryXorOp: return "_s.parity("+solve_value(args[0],self(args[0]).w,false)+")";
+            case V::VpiUnaryXNorOp: return flip("_s.parity("+solve_value(args[0],self(args[0]).w,false)+")");
+            default: break;
+        }
+        if (op==V::VpiInsideOp && args.size()>1) {
+            std::string any="vsim_solve::kFalse";
+            for (size_t i=1;i<args.size();++i) {
+                std::string one;
+                if (args[i]->object_type()==OT::Range) {
+                    auto *lo=ref1(args[i],"Left_expr"),*hi=ref1(args[i],"Right_expr");
+                    one="_s.both("+(lo ? compare(args[0],lo,"less",", true",true) : "vsim_solve::kTrue")+", "+
+                        (hi ? compare(args[0],hi,"less",", true") : "vsim_solve::kTrue")+")";
+                } else if ((args[i]->object_type()==OT::RefObj || args[i]->object_type()==OT::HierPath) && whole_array(args[i])) {
+                    const auto p=random_place(args[i]);
+                    if (!p.ok || p.w>64) { general_reject(args[i],"unsupported array in a membership test"); return "vsim_solve::kTrue"; }
+                    const auto x=self(args[0]);
+                    const auto w=std::max(x.w,p.w);
+                    const bool s=x.s && p.sgn;
+                    one="_s.member("+solve_value(args[0],w,s)+", "+p.expr+", "+width_text(p.w)+", "+(s ? "true" : "false")+")";
+                } else one=wildcard(args[0],args[i]);
+                any="_s.either("+any+", "+one+")";
+            }
+            return any;
+        }
+        if (args.size()==2) switch (op) {
+            case V::VpiEqOp: case V::VpiCaseEqOp: return compare(args[0],args[1],"eq","");
+            case V::VpiNeqOp: case V::VpiCaseNeqOp: return flip(compare(args[0],args[1],"eq",""));
+            case V::VpiWildEqOp: return wildcard(args[0],args[1]);
+            case V::VpiWildNeqOp: return flip(wildcard(args[0],args[1]));
+            case V::VpiLtOp: return compare(args[0],args[1],"less",", false");
+            case V::VpiLeOp: return compare(args[0],args[1],"less",", true");
+            case V::VpiGtOp: return compare(args[0],args[1],"less",", false",true);
+            case V::VpiGeOp: return compare(args[0],args[1],"less",", true",true);
+            case V::VpiLogAndOp: return "_s.both("+solve_test(args[0])+", "+solve_test(args[1])+")";
+            case V::VpiLogOrOp: return "_s.either("+solve_test(args[0])+", "+solve_test(args[1])+")";
+            case V::VpiImplyOp: return "_s.either("+flip(solve_test(args[0]))+", "+solve_test(args[1])+")";
+            default: break;
+        }
+        general_reject(n,"unsupported condition on a random variable");
+        return "vsim_solve::kTrue";
+    }
+
+    bool whole_array(Node* n) {
+        const auto p=random_place(n);
+        return p.ok && p.arr && !p.index;
+    }
+
+    // Elements exist only once the sizes are known.
+    bool reads_element(Node* n, unsigned depth=0) {
+        if (!n || depth>256) return false;
+        const auto kind=n->object_type();
+        if (kind==OT::RefObj || kind==OT::HierPath || kind==OT::BitSelect) {
+            const auto p=random_place(n);
+            return p.ok && p.arr && p.arr->akind && p.random;
+        }
+        if (kind==OT::MethodFuncCall && n->name()=="size") return false;
+        for (const char* field:{"Operands","Tf_call_args"})
+            for (auto* child:lst(n,field)) if (reads_element(child,depth+1)) return true;
+        return false;
+    }
+
+    void general_items(std::span<Node* const> items, const std::string& guard, std::string& out, const std::string& pad) {
+        for (auto* item:items) {
+            if (!item || item->object_type()!=OT::SysFuncCall || !item->name().starts_with("vfe.c.")) {
+                general_reject(item,"a constraint has no general form");
+                return;
+            }
+            const auto kind=item->name().substr(6);
+            const auto args=lst(item,"Tf_call_args");
+            if (kind=="receiver") continue;
+            if (kind=="all") { general_items(args,guard,out,pad); continue; }
+            if (kind=="expr" || kind=="soft") {
+                out+=pad+(reads_element(args[0]) ? "if (!_s.sizing()) " : "")+"_s."+(kind=="expr" ? "hard(" : "soft(")+
+                     guard+", "+solve_test(args[0])+");\n";
+                continue;
+            }
+            if (kind=="if") {
+                const auto id=std::to_string(general_serial_++);
+                if (reads_element(args[0])) out+=pad+"if (!_s.sizing()) {\n"; else out+=pad+"{\n";
+                out+=pad+"  const auto _c"+id+" = "+solve_test(args[0])+";\n";
+                for (size_t i=1;i<args.size() && i<3;++i) {
+                    const auto next="_g"+id+(i==1 ? "a" : "b");
+                    out+=pad+"  if (const auto "+next+" = _s.both("+guard+", _c"+id+(i==1 ? "" : " ^ 1")+"); "+next+" != vsim_solve::kFalse) {\n";
+                    general_items(args.subspan(i,1),next,out,pad+"    ");
+                    out+=pad+"  }\n";
+                }
+                out+=pad+"}\n";
+                continue;
+            }
+            if (kind=="each") {
+                const auto p=random_place(args[0]);
+                auto* variable=ref1(args[1],"Actual_group");
+                if (!p.ok || !p.arr || p.index || !variable) { general_reject(item,"unsupported foreach constraint"); return; }
+                const auto name="_i"+std::to_string(general_serial_++);
+                if (auto it=sig_by_node_.find(variable); it!=sig_by_node_.end()) it->second->cpp=name;
+                else new_sig(variable,name,32,true,true);
+                out+=pad+(p.arr->akind && p.random ? "if (!_s.sizing())\n"+pad : "")+"for (size_t "+name+"_at = 0; "+name+"_at < "+p.expr+
+                     ".size(); ++"+name+"_at) {\n"+pad+"  const uint64_t "+name+" = static_cast<uint32_t>("+name+"_at + "+
+                     std::to_string(p.arr->lo)+");\n"+pad+"  (void)"+name+";\n";
+                general_items(args.subspan(2,1),guard,out,pad+"  ");
+                out+=pad+"}\n";
+                continue;
+            }
+            if (kind=="dist") {
+                auto shape=self(args[0]);
+                for (size_t i=1;i<args.size();++i)
+                    for (size_t k=0;k<2;++k) {
+                        const auto end=self(lst(args[i],"Tf_call_args")[k]);
+                        shape.w=std::max(shape.w,end.w);
+                        shape.s=shape.s && end.s;
+                    }
+                std::string bins;
+                bool elements=reads_element(args[0]);
+                for (size_t i=1;i<args.size();++i) {
+                    const auto bin=lst(args[i],"Tf_call_args");
+                    if (may_be_random(bin[2])) { general_reject(bin[2],"a random weight"); return; }
+                    bins+=(bins.empty() ? "" : ", ")+std::string("{")+solve_value(bin[0],shape.w,shape.s)+", "+solve_value(bin[1],shape.w,shape.s)+
+                          ", "+gen(bin[2],64,self(bin[2]).s)+", "+(args[i]->name()=="vfe.c.bin.each" ? "true" : "false")+"}";
+                }
+                out+=pad+(elements ? "if (!_s.sizing()) " : "")+"_s.dist("+guard+", "+solve_value(args[0],shape.w,shape.s)+", {"+bins+"}, "+
+                     (shape.s ? "true" : "false")+");\n";
+                continue;
+            }
+            if (kind=="unique") {
+                const auto list="_u"+std::to_string(general_serial_++);
+                uint32_t w=1;
+                bool elements=false, s=true;
+                for (auto* arg:args) {
+                    const auto p=whole_array(arg) ? random_place(arg) : RandomPlace{};
+                    w=std::max(w,p.ok ? p.w : self(arg).w);
+                    s=s && (p.ok ? p.sgn : self(arg).s);
+                    elements=elements || p.ok || reads_element(arg);
+                }
+                out+=pad+(elements ? "if (!_s.sizing()) {\n" : "{\n")+pad+"  std::vector<vsim_solve::Val> "+list+";\n";
+                for (auto* arg:args)
+                    if (whole_array(arg)) {
+                        const auto p=random_place(arg);
+                        out+=pad+"  for (const auto& _e : "+p.expr+") "+list+".push_back("+solver()+"extend(_s.read(_e, "+width_text(p.w)+"), "+
+                             width_text(w)+", "+(s ? "true" : "false")+"));\n";
+                    } else out+=pad+"  "+list+".push_back("+solve_value(arg,w,s)+");\n";
+                out+=pad+"  _s.unique("+guard+", "+list+");\n"+pad+"}\n";
+                continue;
+            }
+            if (kind=="order" && args.size()==2) {
+                for (auto* first:lst(args[0],"Tf_call_args"))
+                    for (auto* then:lst(args[1],"Tf_call_args")) {
+                        const auto a=random_place(first),b=random_place(then);
+                        if (!a.ok || !b.ok || !a.random || !b.random) { general_reject(item,"solve...before needs random variables"); return; }
+                        if (a.arr || b.arr) continue; // Sizes always come before elements.
+                        out+=pad+"_s.before("+read_place(a,first)+", "+read_place(b,then)+");\n";
+                    }
+                continue;
+            }
+            general_reject(item,"unknown constraint form "+kind);
+            return;
+        }
+    }
+
+    static std::string enum_labels(const std::vector<uint64_t>& values) {
+        std::string out="{";
+        for (auto v:values) out+=(out.size()>1 ? ", " : "")+std::to_string(v)+"ULL";
+        return out+"}";
+    }
+
+    // Prepares one class. Its rules are checked now, so that a refusal names the source line.
+    bool prepare_general(Cls* c, Node* call) {
+        if (general_rules_.contains(c)) return true;
+        general_rules_.emplace(c,"");
+        std::vector<Cls*> chain;
+        for (auto* at=c;at;at=at->base) chain.insert(chain.begin(),at);
+        std::string fields,rules,hooks;
+        const size_t errors=res_.errors.size();
+        for (auto* owner:chain) for (auto* v:lst(owner->node,"Variables")) {
+            if (!random_kind(v)) continue;
+            const bool cyclic=v->get_field_int("VpiRandType")==3;
+            if (auto* a=v->object_type()==OT::ArrayVar ? owner->find_arr_field(v->name()) : nullptr) {
+                const auto on="_rand_enabled_"+a->cpp;
+                if (a->static_prop || cyclic || a->akind==3 || !a->axes.empty() || a->elem_is_str || a->elem_is_real || (!a->elem_cls && a->ew>64)) {
+                    general_reject(v,"unsupported random array "+v->name());
+                    return false;
+                }
+                if (a->elem_cls) {
+                    if (!general_child(a->elem_cls,call)) return false;
+                    const auto visit="      if ("+on+") for (auto& _o : "+a->cpp+") if (_o) _o->";
+                    fields+=visit+"_solve_fields(_s);\n";
+                    rules+=visit+"_solve_rules(_s);\n";
+                    hooks+=visit+"_solve_hook(_before, _seen);\n";
+                    continue;
+                }
+                std::vector<uint64_t> labels;
+                if (auto element=lst(v,"Variables"); !element.empty() && element[0]->object_type()==OT::EnumVar)
+                    if (auto* type=unwrap_ts(ref1(element[0],"Typespec")))
+                        for (auto* label:lst(type,"Enum_consts")) if (auto k=enum_number(label,a->ew,false)) labels.push_back(static_cast<uint64_t>(*k));
+                fields+="      _s.array("+a->cpp+", "+width_text(a->ew)+", "+(a->esgn ? "true" : "false")+", "+on+
+                        (labels.empty() ? "" : ", "+enum_labels(labels))+");\n";
+                continue;
+            }
+            auto* f=owner->find_field(v->name());
+            if (!f || f->static_prop || (f->vkind && f->vkind!=3)) { general_reject(v,"unsupported random variable "+v->name()); return false; }
+            const auto on="_rand_enabled_"+f->cpp;
+            if (f->vkind==3) {
+                if (!f->cls || !general_child(f->cls,call)) return false;
+                const auto visit="      if ("+on+" && "+f->cpp+") "+f->cpp+"->";
+                fields+=visit+"_solve_fields(_s);\n";
+                rules+=visit+"_solve_rules(_s);\n";
+                hooks+=visit+"_solve_hook(_before, _seen);\n";
+                continue;
+            }
+            if (f->w>64) {
+                if (cyclic) { general_reject(v,"randc variable wider than 64 bits"); return false; }
+                fields+="      if ("+on+") _s.fill([this] { for (auto& _word : "+f->cpp+".w) _word = 0; for (unsigned _k = 0; _k < "+
+                        std::to_string((f->w+63)/64)+"u; ++_k) "+f->cpp+".w[_k] = _rng(); "+f->cpp+".norm(); });\n";
+                continue;
+            }
+            if (cyclic && f->w>16) { general_reject(v,"randc variable wider than 16 bits"); return false; }
+            std::vector<uint64_t> labels;
+            for (const auto& [value,name]:f->enum_vals) labels.push_back(value & maskv(f->w));
+            fields+="      _s.field("+f->cpp+", "+width_text(f->w)+", "+(f->sgn ? "true" : "false")+", "+on+
+                    (labels.empty() && !cyclic ? "" : ", "+enum_labels(labels))+(cyclic ? ", &_cycle_used_"+f->cpp : "")+");\n";
+        }
+        struct Restore {
+            Gen& g; Cls* cls; Node* scope; Fn* fn;
+            ~Restore() { g.cur_cls_=cls; g.cur_scope_=scope; g.cur_fn_=fn; }
+        } restore{*this,cur_cls_,cur_scope_,cur_fn_};
+        cur_fn_=nullptr;
+        std::unordered_map<std::string,Node*> active; // A derived constraint replaces one of the same name.
+        for (auto* owner:chain) for (auto* block:lst(owner->node,"Constraints")) active[block->name()]=block;
+        for (auto* owner:chain) {
+            cur_cls_=owner;
+            cur_scope_=owner->node;
+            for (auto* block:lst(owner->node,"Constraints")) {
+                if (active[block->name()]!=block) continue;
+                if (!has_attr(block,"vfe.general_constraint.1")) { general_reject(block,"constraint "+block->name()+" has no general form"); return false; }
+                rules+="      if ("+rule_flag(block)+") {\n";
+                general_items(lst(block,"Constraint_items"),"vsim_solve::kTrue",rules,"        ");
+                rules+="      }\n";
+            }
+        }
+        if (res_.errors.size()!=errors) return false;
+        general_fields_[c]=fields;
+        general_hooks_[c]=hooks;
+        general_rules_[c]=rules;
+        return true;
+    }
+
+    bool general_child(Cls* c, Node* call) {
+        if (c->is_interface || !general_class(c)) { general_reject(call,"random object of class "+c->sv_name+" has no general form"); return false; }
+        return prepare_random(c,call);
+    }
+
+    static std::string rule_flag(Node* block) { return "_rule_on_"+sanitize(block->name()); }
+
+    // The members that random_members adds to a class drawn this way.
+    std::string general_members(Cls* c, std::string& mode) {
+        std::string code;
+        for (auto* v:lst(c->node,"Variables")) {
+            if (!random_kind(v)) continue;
+            auto* a=v->object_type()==OT::ArrayVar ? c->find_arr_field(v->name()) : nullptr;
+            auto* f=a ? nullptr : c->find_field(v->name());
+            if (!a && !f) continue;
+            const auto& name=a ? a->cpp : f->cpp;
+            code+="    bool _rand_enabled_"+name+" = true;\n";
+            mode+="      _rand_enabled_"+name+" = on;\n";
+            if (v->get_field_int("VpiRandType")==3) code+="    std::vector<bool> _cycle_used_"+name+";\n";
+        }
+        for (auto* block:lst(c->node,"Constraints"))
+            if (!c->base || !general_rule(c->base,block->name())) code+="    bool "+rule_flag(block)+" = true;\n";
+        const bool first=!c->base || !general_class(c->base);
+        const auto tail=first ? std::string{} : std::string(" override");
+        code+="    virtual void _solve_fields(vsim_solve::Solver& _s)"+tail+" {\n      if (!_s.visit(this)) return;\n"+general_fields_[c]+"    }\n"
+              "    virtual void _solve_rules(vsim_solve::Solver& _s)"+tail+" {\n      if (!_s.enter(this)) return;\n"+general_rules_[c]+"    }\n"
+              "    virtual void _solve_hook(bool _before, std::unordered_set<const void*>& _seen)"+tail+" {\n"
+              "      if (!_seen.insert(this).second) return;\n      if (_before) m_pre_randomize();\n"+general_hooks_[c]+
+              "      if (!_before) m_post_randomize();\n    }\n";
+        if (first) code+=
+              "    template <class _Rules> int _solve_with(_Rules _rules) {\n"
+              "      _pre_tree();\n"
+              "      if (!vsim_solve::draw(_rng, [this](auto& _s) { _solve_fields(_s); }, [&](auto& _s) { _solve_rules(_s); _rules(_s); })) return 0;\n"
+              "      _post_tree();\n      return 1;\n    }\n";
+        code+="    void _pre_tree() override_if_derived { std::unordered_set<const void*> _seen; _solve_hook(true, _seen); }\n"
+              "    void _post_tree() override_if_derived { std::unordered_set<const void*> _seen; _solve_hook(false, _seen); }\n";
+        for (size_t at;(at=code.find("override_if_derived"))!=std::string::npos;) code.replace(at,19,c->base ? "override" : "");
+        if (!c->base) for (const char* name:{"void _pre_tree()","void _post_tree()"}) code.insert(code.find(name),"virtual ");
+        return code;
+    }
+
+    static Node* general_rule(Cls* c, const std::string& name) {
+        for (;c;c=c->base) for (auto* block:lst(c->node,"Constraints")) if (block->name()==name) return block;
+        return nullptr;
+    }
+
+    static std::string general_draw() {
+        return "      return vsim_solve::draw(_rng, [this](auto& _s) { _solve_fields(_s); }, [this](auto& _s) { _solve_rules(_s); }) != 0;\n";
+    }
+
+    // The inline constraint is evaluated in the caller, where its other names belong.
+    std::string general_inline(Node* call, Cls* type, const std::string& receiver, Node* block) {
+        const auto items=lst(block,"Constraint_items");
+        auto* declared=items.empty() || items[0]->name()!="vfe.c.receiver" ? nullptr : ref1(lst(items[0],"Tf_call_args")[0],"Actual_group");
+        if (!declared) { general_reject(call,"inline constraint has no general form"); return "0ULL"; }
+        const auto name="_receiver"+std::to_string(general_serial_++);
+        if (auto it=sig_by_node_.find(declared); it!=sig_by_node_.end()) it->second->cpp=name;
+        else {
+            auto* object=new_sig(declared,name,64,false,true);
+            object->vkind=3;
+            object->cls=type;
+        }
+        receivers_[declared]=name;
+        std::string rules;
+        general_items(items,"vsim_solve::kTrue",rules,"        ");
+        return "[&]() -> uint64_t {\n      const auto "+name+" = std::static_pointer_cast<"+type->cpp+">("+receiver+"shared_from_this());\n"
+               "      return static_cast<uint64_t>("+name+"->_solve_with([&](vsim_solve::Solver& _s) {\n        (void)_s;\n"+rules+"      }));\n    }()";
+    }
+
+    // constraint_mode on one constraint or on all of them (18.9).
+    std::optional<std::string> general_mode(Cls* owner, const std::string& receiver, const std::string& name, Node* argument) {
+        auto* block=general_rule(owner,name);
+        if (!block) return std::nullopt;
+        const auto flag=receiver+rule_flag(block);
+        if (!argument) return "static_cast<uint64_t>("+flag+")";
+        return "("+flag+" = ((" + gen(argument,32,false)+") & 1ULL) != 0)";
+    }
