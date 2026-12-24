@@ -10,7 +10,10 @@ public static class FourStateCodec
     public static string FormatBinary(FourStateWord word)
     {
         if (word.Width is < 1 or > 64) throw new ArgumentException("Invalid four-state word.");
-        return new string(Enumerable.Range(0, word.Width).Reverse().Select(bit => ScalarLogic.Format(BitAt(word, bit))).ToArray());
+        return string.Create(word.Width, word, static (digits, source) =>
+        {
+            for (int i = 0; i < digits.Length; i++) digits[i] = ScalarLogic.Format(BitAt(source, digits.Length - 1 - i));
+        });
     }
     public static FourStateWord ParseBinary(string text)
     {
