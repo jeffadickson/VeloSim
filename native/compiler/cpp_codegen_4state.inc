@@ -1713,7 +1713,7 @@ private:
         o += "  }\n";
         if (compat4()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::defaultContextp();\n    _vlSymsp_obj._ctx = _ctx;\n";
+            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::threadContextp();\n    _vlSymsp_obj._ctx = _ctx;\n";
             o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n";

@@ -47,7 +47,8 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven] "
-                 "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore]\n";
+                 "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
+                 "[--root-access] [--model-name name]\n";
     return 2;
 }
 
@@ -184,6 +185,14 @@ int main(int argc, char** argv) {
         } else if (arg == "--public-params") {
             opts.vpi_public_params = true;
             ++i;
+        } else if (arg == "--root-access") {
+            opts.root_access = true;
+            ++i;
+        } else if (arg == "--model-name") {
+            // The host's name for the model starts every hierarchical name; it may be empty.
+            if (i + 1 >= argc) return usage();
+            opts.scope_root = argv[i + 1];
+            i += 2;
         } else if (arg == "--public-ignore") {
             opts.vpi_public_ignore = true;
             ++i;
@@ -260,7 +269,7 @@ int main(int argc, char** argv) {
             return usage();
         }
     }
-    if (opts.vpi_objects && opts.four_state) return usage();
+    if ((opts.vpi_objects && opts.four_state) || (opts.root_access && !opts.vpi_objects)) return usage();
     if (opts.vpi_objects && opts.emit_vpi) {
         opts.emit_vpi = false; // The object model takes the place of the flat registry.
         opts.vpi_public_flat_rw = true;

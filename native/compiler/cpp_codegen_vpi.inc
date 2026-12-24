@@ -76,6 +76,18 @@
             const auto [def, depth] = vpi_module(static_cast<int>(i));
             for (const char* list : {"Variables", "Nets"})
                 for (Node* n : lst(scope, list)) {
+                    if (const auto arr = arr_by_node_.find(n); opts_.root_access && arr != arr_by_node_.end() && vpi_access(n, def, depth, false).force) {
+                        Arr* a = arr->second;
+                        if (a->akind || !a->axes.empty() || a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->elem_mixed_rec ||
+                            !a->elem_vif_def.empty() || a->function_local || a->block_array || a->ew > 64 || a->depth > 65536) {
+                            unsupported(n, "forceable declaration of this type");
+                            continue;
+                        }
+                        a->forced = true;
+                        host_forced_arrs_.insert(a);
+                        any_force_ = true;
+                        continue;
+                    }
                     const auto it = sig_by_node_.find(n);
                     if (it == sig_by_node_.end() || !vpi_access(n, def, depth, false).force) continue;
                     Sig* s = it->second;
@@ -87,6 +99,103 @@
         }
     }
     std::unordered_set<const Sig*> vpi_forceable_;
+
+    // ---------------- Host access by name (EmitOptions::root_access) ----------------
+    // A host may write `x__VforceEn` and `x__VforceVal` between evaluations. Those are an overlay: when the enable
+    // bits fall, the declaration shows what the design stored last, so that value is kept beside the visible one.
+    std::unordered_set<const Arr*> host_forced_arrs_;
+    bool host_forced(const Sig* s) const { return opts_.root_access && !s->vkind && !s->local && vpi_forceable_.contains(s); }
+    bool host_forced(const Arr* a) const { return host_forced_arrs_.contains(a); }
+    template <class T> static std::string host_base(const T* x) { return "_hb" + std::to_string(x->id); }
+    std::string host_unforced(const Sig* s, const std::string& owner, const std::string& value) const {
+        return "static_cast<" + stype(s->w) + ">(vsim_rt::host_unforced(" + owner + value + ", " + owner + "fz" + std::to_string(s->id) + ", " + owner + host_base(s) + "))";
+    }
+    std::string host_storage() {
+        std::string o;
+        const auto fields = [&](int id, const std::string& type) {
+            const std::string n = std::to_string(id);
+            o += "  " + type + " _hb" + n + "{}, _he" + n + "{}, _hv" + n + "{}, _ho" + n + "{};\n";
+        };
+        for (const auto& s : sigs_) if (host_forced(s.get())) fields(s->id, stype(s->w));
+        for (const auto& a : arrs_) if (host_forced(a.get())) fields(a->id, "std::array<" + stype(a->ew) + ", " + std::to_string(a->depth) + ">");
+        return o;
+    }
+    // Take over what the host wrote since the last evaluation.
+    std::string host_sync() {
+        std::string o = "  void _host_sync() {\n    unsigned c = 0;\n";
+        for (const auto& s : sigs_)
+            if (s->top_port && s->dir == 1 && !s->vkind && !s->mixed_record && s->w < 64 && s->w != 32 && s->w != 16 && s->w != 8)
+                o += "    vsim_rt::host_input(" + s->cpp + ", " + lit(maskv(s->w)) + ", " + vpi_text(s->sv_name.empty() ? s->cpp : s->sv_name) + ");\n";
+        for (const auto& s : sigs_) {
+            if (!host_forced(s.get())) continue;
+            const std::string n = std::to_string(s->id);
+            o += "    c |= vsim_rt::host_force(" + s->cpp + ", fz" + n + ", fv" + n + ", _hb" + n + ", _he" + n + ", _hv" + n + ", _ho" + n + ");\n";
+        }
+        for (const auto& a : arrs_) {
+            if (!host_forced(a.get())) continue;
+            const std::string n = std::to_string(a->id);
+            o += "    for (size_t i = 0; i < " + std::to_string(a->depth) + "; ++i) c |= vsim_rt::host_force(" + a->cpp + "[i], _afm_" + n + "[i], _afv_" + n +
+                 "[i], _hb" + n + "[i], _he" + n + "[i], _hv" + n + "[i], _ho" + n + "[i]);\n";
+        }
+        // A plain write through a name leaves no trace, so a model with writable names always looks again.
+        o += std::string("    if (") + (host_writable_ ? "true" : "c") + ") vsim_rt::g_dirty = true;\n";
+        if (any_force_) o += "    if (c & 2u) _force_settle();\n";
+        return o + "  }\n";
+    }
+    bool host_writable_ = false;
+    // The names in Verilator's root class: every scope from the top module down, joined by __DOT__.
+    std::string host_names(const std::string& cls) {
+        if (!opts_.root_access) return {};
+        std::string o;
+        std::unordered_set<std::string> seen;
+        for (const auto& s : sigs_) seen.insert(s->cpp);
+        const auto alias = [&](const std::string& name, const std::string& storage) {
+            if (seen.insert(name).second) o += "  decltype(" + storage + ")& " + name + " = " + storage + ";\n";
+        };
+        const auto array = [&](const Arr* a, const std::string& name, const std::string& storage) {
+            if (a->fixed_axes.size() < 2) { alias(name, storage); return; }
+            std::string dims;
+            for (const auto& [low, count] : a->fixed_axes) dims += ", " + std::to_string(count);
+            if (seen.insert(name).second) o += "  vsim_rt::HostArray<" + arr_elem_cpp_type(a) + dims + "> " + name + "{" + storage + ".data()};\n";
+        };
+        std::vector<std::string> prefix(scope_meta_.size());
+        for (size_t i = 0; i < scope_meta_.size(); ++i) {
+            const ScopeMeta& sm = scope_meta_[i];
+            if (!sm.node || sm.pkg) continue;
+            const std::string own = sm.parent < 0 ? vpi_def(sm.node->def_name().empty() ? sm.node->name() : sm.node->def_name()) : vpi_def(sm.node->name());
+            prefix[i] = (sm.parent < 0 ? std::string() : prefix[static_cast<size_t>(sm.parent)]) + verilated_name(own) + "__DOT__";
+            const auto [def, depth] = vpi_module(static_cast<int>(i));
+            for (const char* list : {"Variables", "Nets"})
+                for (Node* n : lst(sm.node, list)) {
+                    if (n->name().empty()) continue;
+                    const VpiAccess access = vpi_access(n, def, depth, false, sm.node);
+                    if (!access.read && !access.force) continue;
+                    const std::string name = prefix[i] + verilated_name(n->name());
+                    if (const auto it = arr_by_node_.find(n); it != arr_by_node_.end()) {
+                        const Arr* a = it->second;
+                        if (a->akind || !a->axes.empty() || a->elem_cls || a->elem_is_event || !a->elem_vif_def.empty() || a->function_local || a->block_array || a->string_record) continue;
+                        host_writable_ |= access.write;
+                        array(a, name, a->cpp);
+                        if (!host_forced(a)) continue;
+                        array(a, name + "__VforceEn", "_he" + std::to_string(a->id));
+                        array(a, name + "__VforceVal", "_hv" + std::to_string(a->id));
+                        continue;
+                    }
+                    const auto it = sig_by_node_.find(n);
+                    if (it == sig_by_node_.end()) continue;
+                    const Sig* s = it->second;
+                    while (s->alias_of) s = s->alias_of;
+                    if (s->local || s->vkind > 2 || s->mixed_record) continue;
+                    host_writable_ |= access.write;
+                    alias(name, s->cpp);
+                    if (!host_forced(s)) continue;
+                    alias(name + "__VforceEn", "_he" + std::to_string(s->id));
+                    alias(name + "__VforceVal", "_hv" + std::to_string(s->id));
+                }
+        }
+        if (seen.insert("rootp").second) o += "  " + cls + "* const rootp = this;\n";
+        return o;
+    }
 
     static std::string vpi_text(const std::string& s) {
         std::string o = "\"";
@@ -438,6 +547,5 @@
                  std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + (indexed ? ", true, " + index : "") + ");\n    (void)" + names[i] + ";\n";
             o += contents[i];
         }
-        (void)cls;
-        return o + "    d.finish();\n  }\n";
+        return o + "    d.finish();\n  }\n" + host_names(cls);
     }

@@ -41,12 +41,12 @@ TOOL_FLAGS = frozenset((
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
-    "-fno-table", "--no-decoration", "-no-l2name", "-no-dump-tree",
+    "-fno-table", "--no-decoration", "-no-l2name", "-no-dump-tree", "--build",
 ))
 TOOL_OPERANDS = {
     "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
-    "--reloop-limit": r"[0-9]{1,10}",
+    "--reloop-limit": r"[0-9]{1,10}", "-j": r"[0-9]{1,4}", "-MAKEFLAGS": r"-p",
 }
 # Configuration directives that only steer Verilator's optimizer or visibility.
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker"))
@@ -189,7 +189,20 @@ def install(namespace):
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
+            model_name = None
             if csharp and not projection:
+                # A few drivers ask for a generated main program among the basic options.
+                p["verilator_flags2"] = [*(word for word in velosim_vpi.words(p.get("verilator_flags"))
+                                           if word in ("--exe", "--build", "--main")), *p.get("verilator_flags2", [])]
+                words = velosim_vpi.words(p["verilator_flags2"])
+                if "--main-top-name" in words[:-1]:
+                    index = words.index("--main-top-name")
+                    model_name = "" if words[index + 1] == "-" else words[index + 1]
+                    del words[index:index + 2]
+                if "--main" not in words and p["make_main"] and "--exe" in words:
+                    # The program to link is the wrapper that the driver writes itself, named or not.
+                    words = [word for word in words if word not in ("--exe", "../" + self.main_filename)]
+                p["verilator_flags2"] = [shlex.quote(word) for word in words]
                 for group in ("verilator_flags2", "v_flags2"):
                     kept, dropped = split_tool_options(p.get(group, []))
                     if dropped:
@@ -430,17 +443,19 @@ def install(namespace):
                 words = [word for group in p.get("verilator_flags", []) for word in shlex.split(group)]
                 if "--dpi-hdr-only" in words and "-Mdir" in words[:-1]:
                     header_dir = Path(words[words.index("-Mdir") + 1])
-            if lint:
+            if unlinked and not p["make_main"] and not p["make_top_shell"] and not options:
+                lint = True  # Only the translation is asked for, and nothing can be linked.
+            elif lint:
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
                         or options or p.get("timing_loop") or p.get("expect_filename") or p.get("fails")
                         or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
             bad_make_flags = any(
-                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1")
+                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1", "CPPFLAGS_ADD=-DVL_NO_LEGACY")
                 for group in (p.get("make_flags") or [])
                 for tok in shlex.split(group)
             )
-            if ((not lint and ((not p["make_main"] and not model_main) or not p["make_top_shell"]))
+            if ((not lint and not model_main and not (p["make_main"] and p["make_top_shell"]))
                     or p["make_pli"] or bad_make_flags or p.get("save_time")):
                 self.unsupported("custom host or PLI")
             timed = p.get("timing_loop", False)
@@ -902,6 +917,8 @@ def install(namespace):
                     generate.append("--autoflush")
                 if self_driven:
                     generate.append("--self-driven")
+                    if model_name:
+                        generate.extend(["--model-name", model_name])
                 if x_assign_mode is not None:
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:
