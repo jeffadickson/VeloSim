@@ -100,9 +100,11 @@ class Contracts(unittest.TestCase):
                    VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
         t = self.test
         safe = self.root / "safe.vlt"
-        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n")
+        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n"
+                        "split_var -module \"l*\" -var \"v\"\n")
         accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
-                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", str(safe)]
+                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", "--expand-limit 5",
+                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic", str(safe)]
         with patch.dict(backend.os.environ, env):
             for group in ("verilator_flags2", "v_flags2"):
                 for option in accepted:
@@ -127,15 +129,40 @@ class Contracts(unittest.TestCase):
                 path.write_text(text)
                 unsafe.append(str(path))
             for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
-                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1",
+                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1", "-LDFLAGS -lother",
                            "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
                 for group in ("verilator_flags2", "v_flags2"):
                     with self.subTest(group=group, option=option), self.assertRaises(RuntimeError):
                         t.compile(**{group: [option]})
+            # Reports are written by the generator, never recorded as ignored.
+            for options, option, name in ((["--stats", "+define+KEPT=1"], "--stats", "__stats.txt"),
+                                          (["--make json +define+KEPT=1"], "--make-json", ".json")):
+                for group in ("verilator_flags2", "v_flags2"):
+                    with self.subTest(group=group, option=option):
+                        t.ignored_options = []
+                        start = len(t.events)
+                        t.compile(**{group: options})
+                        elaborate, generate, _ = t.events[start:]
+                        self.assertEqual(t.ignored_options, [])
+                        self.assertIn("KEPT=1", elaborate["argv"])
+                        path = generate["argv"][generate["argv"].index(option) + 1]
+                        self.assertEqual(Path(path), Path(t.obj_dir, t.vm_prefix + name))
             # Without the C# path the native compiler still rejects them.
             backend.os.environ.pop("VELOSIM_CSHARP_CLI")
             with self.assertRaises(RuntimeError):
                 t.compile(v_flags2=["--stats"])
+
+    def test_run_placement(self):
+        """Only processor and memory placement may wrap a simulation."""
+        t = self.test
+        Path(t.run_log_filename).write_text("*-* All Finished *-*\n")
+        t.compile()
+        t.execute(run_env="numactl -m 0 -C 0,0-3")
+        self.assertEqual(t.events[-1]["argv"][:5], ["numactl", "-m", "0", "-C", "0,0-3"])
+        for text in ("LD_LIBRARY_PATH=x", "numactl -C", "numactl -C 0 true", "numactl --show x", "env -m 0",
+                     "VERILATOR_NUMA_STRATEGY=none"):
+            with self.subTest(text=text), self.assertRaises(RuntimeError):
+                t.execute(run_env=text)
 
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
