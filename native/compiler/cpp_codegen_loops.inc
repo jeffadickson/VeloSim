@@ -485,8 +485,8 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
             if (!a->nba || a->akind != 0 || a->ew > 64 || a->static_prop || a->function_local || a->block_array || a->forced ||
                 a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->cpp.rfind("f_", 0) == 0) continue;
             const uint64_t bytes = static_cast<uint64_t>(a->depth) * (a->ew <= 8 ? 1 : a->ew <= 16 ? 2 : a->ew <= 32 ? 4 : 8);
-            // One copied cache line costs about as much as one queued store.
-            if (bytes <= 65536 && bytes <= 64 * a->nba_writes && (bytes <= 256 || a->nba_moving <= 1)) candidates[a->id] = a.get();
+            // Two copied cache lines cost about as much as one queued store.
+            if (bytes <= 65536 && bytes <= 128 * a->nba_writes && (bytes <= 256 || a->nba_moving <= 1)) candidates[a->id] = a.get();
         }
         if (candidates.empty()) return;
         for (const auto& it : items_)
