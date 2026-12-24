@@ -22,6 +22,8 @@ UNSUPPORTED = "expects Verilator to refuse legal code that it does not support: 
 TIMING = "expects Verilator to refuse a design with timing unless an option says how to handle it"
 ORDER = "initial processes of different instances run in another order, which the standard leaves open (4.7)"
 LIMIT = "expects Verilator's iteration limit to stop always @* x = ~x, which waits for itself (9.2.2.2, 9.4.2)"
+TEXTS = ("\\r is not an escape and a backslash joins lines (5.9), and each null argument prints a space (21.2.1); "
+         "Verilator differs in all three")
 FOURSTATE = "expects a message that Verilator's own --fourstate option is unfinished"
 
 # driver: (reason, messages of the driver's own checks to set aside)
@@ -40,8 +42,10 @@ DIFFERENCES = {
     "t_timing_unset3": (TIMING, ()),
 }
 
-# These designs have no $finish, so a clean build is all there is to check.
-ENDLESS = frozenset(("t_order_wireloop", "t_timing_unset3"))
+# These designs have no $finish or can't end well, so a clean build is all there is to check.
+# t_property_s_eventually_unsup finishes while strong properties are open, which then fail (16.12.2).
+# t_timing_unset1 waits for a value that nothing assigns, until its own $stop.
+ENDLESS = frozenset(("t_order_wireloop", "t_property_s_eventually_unsup", "t_timing_unset1", "t_timing_unset3"))
 
 # Each driver from here on has an entry in OUTPUTS, GOLDENS, TRACES or REFUSALS, except
 # for the two iteration limits, which velosim_backend.py runs to its own time limit.
@@ -56,6 +60,9 @@ DIFFERENCES.update({
                              "so the order of the lines differs",
                              ()),
     "t_assign_dff": ("two processes race at one clock edge, and both orders are legal (4.7)", ()),
+    "t_config_rules": ("a configuration names the module m42alt, which does not exist (33.4.1.5)", ()),
+    "t_display": (TEXTS, ()),
+    "t_display_noopt": (TEXTS, ()),
     "t_emit_constw": ("the in-range bits of a partly out-of-range part-select are kept (11.5.1); Verilator "
                       "returns others",
                       ()),
@@ -236,8 +243,20 @@ OUTPUTS = {
     ),
 }
 
+DISPLAY = (
+    "-[0] Embedded tab '\t' and <#013> return",
+    "-[0] Embedded",
+    "-multiline",
+    "+[0] Embedded tab '\t' and r return",
+    "+[0] Embeddedmultiline",
+    "-         10",
+    "+           10",
+)
+
 # The lines of a golden file (-) and of the log (+) that the other one lacks.
 GOLDENS = {
+    "t_display": DISPLAY,
+    "t_display_noopt": DISPLAY,
     "t_gen_upscope": (
         "+created tag with scope = top.t.tag",
         "+created tag with scope = top.t.b.gen[0].tag",
@@ -299,6 +318,8 @@ TRACES = {
 
 # The only message that VeloSim may give when it refuses illegal code.
 REFUSALS = {
+    # The rule for m43 names a missing module too, m43alt.
+    "t_config_rules": "elaboration error: unknown module 'm42'\nelaboration error: unknown module 'm43'",
     "t_infinite_recursion": ("elaboration error: VFE_INVALID_RANDOM_HOOK t/t_infinite_recursion.v:11 "
                              "expected instance void function pre_randomize without arguments"),
 }

@@ -84,6 +84,8 @@ INTERNALS = {
                    (r"File_grep: \S+/all\.cpp: Regexp not found: VL_POW(SS)?_\w+",)),
     "t_math_real_private": ("checks that a parameter is missing from Verilator's root C++ class",
                             (absent(r"___024root\.h"),)),
+    "t_math_real_public": ("looks for a parameter in the C++ header of Verilator's root class",
+                           (absent(r"/Vt_math_real_public___024root\.h"),)),
     "t_nba_hier": ("counts how often Verilator picks each way to store a nonblocking assignment",
                    (figure("NBA, variables using"),)),
     "t_opt_assemble_cellarray_off": ("checks that a Verilator pass, which it turned off, reports nothing",

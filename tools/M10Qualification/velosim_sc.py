@@ -90,14 +90,23 @@ class Request(velosim_vpi.Request):
             super().option(word, rest)
 
 
-def cmake_project(sources, includes, defines, library):
-    """A CMake project that builds the program from the generated module."""
+def cmake_project(sources, includes, defines, libraries, flags=()):
+    """A CMake project that builds the program Vt from the generated model."""
     def quoted(items):
-        return " ".join('"' + str(item).replace("\\", "/") + '"' for item in items)
-    return (f"cmake_minimum_required(VERSION 3.13)\nproject(velosim_systemc LANGUAGES CXX)\nfind_package(Threads REQUIRED)\n"
+        return " ".join('"' + str(item).replace("\\", "/").replace('"', '\\"') + '"' for item in items)
+    return (f"cmake_minimum_required(VERSION 3.13)\nproject(velosim_model LANGUAGES CXX)\nfind_package(Threads REQUIRED)\n"
             f"add_executable(Vt {quoted(sources)})\ntarget_compile_features(Vt PRIVATE cxx_std_20)\n"
-            f"target_include_directories(Vt PRIVATE {quoted(includes)})\ntarget_compile_options(Vt PRIVATE {quoted(defines)})\n"
-            f"target_link_libraries(Vt PRIVATE {quoted([library])} Threads::Threads)\n")
+            f"target_include_directories(Vt PRIVATE {quoted(includes)})\ntarget_compile_options(Vt PRIVATE {quoted([*flags, *defines])})\n"
+            f"target_link_libraries(Vt PRIVATE {quoted(libraries)} Threads::Threads)\n")
+
+
+def build_with_cmake(test, project, out, tree):
+    """Configure and build the project in the folder `tree`, and return the program."""
+    (out / "CMakeLists.txt").write_text(project, encoding="utf-8")
+    test.step("configure", 300, ["cmake", "-S", str(out), "-B", str(tree), "-DCMAKE_CXX_COMPILER=clang++-19",
+                                 "-DCMAKE_BUILD_TYPE=Release"], str(out / "configure.log"))
+    test.step("native", 900, ["cmake", "--build", str(tree)], str(out / "native.log"))
+    return tree / "Vt"
 
 
 def compile(test, p):  # pylint: disable=redefined-builtin
@@ -179,12 +188,8 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     binary = out / "Vt"
     if p.get("verilator_make_cmake"):
         project = cmake_project([Path(s).resolve() for s in sources], [d for d in includes if str(d) != "/usr/include"],
-                                [d for d in defines], library.path)
-        (out / "CMakeLists.txt").write_text(project, encoding="utf-8")
-        test.step("configure", 300, ["cmake", "-S", str(out), "-B", str(out / "cmake"), "-DCMAKE_CXX_COMPILER=clang++-19",
-                                     "-DCMAKE_BUILD_TYPE=Release"], str(out / "configure.log"))
-        test.step("native", 900, ["cmake", "--build", str(out / "cmake")], str(out / "native.log"))
-        binary = out / "cmake" / "Vt"
+                                defines, [library.path])
+        binary = build_with_cmake(test, project, out, out / "cmake")
     else:
         test.step("native", 900, [*compiler, *sources, str(library.path), "-Wl,-rpath," + str(library.path.parent),
                                   "-o", str(binary)], str(out / "native.log"))
