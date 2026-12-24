@@ -7,7 +7,7 @@
 
     void bind_string_record(Node* decl,Arr* a) {
         for (auto* attr:lst(decl,"Attributes")) {
-            if (attr->name()!="vfe.string_record.1") continue;
+            if (attr->name()!="vfe.string_record.1" || a->elem_mixed_rec) continue;
             const auto fields=lst(a->ets,"Members");
             std::set<std::string> names;
             if (opts_.four_state || a->string_record || a->akind!=2 || a->bounded_queue || a->queue_limit ||
