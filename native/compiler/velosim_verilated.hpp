@@ -2164,7 +2164,7 @@ struct Prop {
     std::vector<std::function<bool(const std::vector<uint64_t>&)>> leaf;
     std::vector<uint64_t> init_locals;
     std::vector<std::function<void(std::vector<uint64_t>&)>> match_fns;
-    // Read at each clock tick and whenever the design has settled.
+    // Read by check_disable() and observe_disable(), never by tick().
     std::function<bool()> disable;
     std::function<bool()> accept_cond;
     std::function<bool()> reject_cond;
@@ -2193,6 +2193,15 @@ struct Prop {
         for (const auto* list : {&groups, &pending})
             for (const auto& g : *list) n += !g.attempt;
         return n;
+    }
+    // Ends the attempts when the disable condition is true at a clock tick. This runs after the
+    // blocking writes of that step and before its nonblocking updates, like the active region
+    // evaluation in Verilator. It also takes back the results that tick() has just counted.
+    void check_disable(uint64_t passes_done, uint64_t fails_done) {
+        if ((!active() && passes == passes_done && fails == fails_done) || !disable()) return;
+        kill();
+        passes = passes_done;
+        fails = fails_done;
     }
     // A disable condition that is true only between two clock ticks also ends the attempts.
     void observe_disable() {
@@ -2365,7 +2374,6 @@ struct Prop {
     }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
-        if (disable && disable()) { kill(); return false; }
         for (auto& g : pending) groups.push_back(std::move(g));
         pending.clear();
         const bool start_new = !enabled || enabled();

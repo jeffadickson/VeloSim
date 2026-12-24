@@ -1595,14 +1595,23 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_assign_dff`: at cycle 5 two processes on the same clock edge race, one writing and one reading. Both orders are legal (4.7).
 - Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in the drivers where there are any:
   - `t_prop_followed_by` (28, Verilator 29), `t_property_accept_reject_on` (14, Verilator 28), `t_sequence_sexpr_throughout` (`count_fail5` 36, Verilator 25).
+  - `t_assert_nonconsec_rep`: an antecedent such as `a[=2]` can match many times, but the attempt fails once (29, 32 and 29, as in Questa). Verilator has 34, 27 and 25.
+  - `t_sequence_within`: every count equals Questa's. Verilator's differ in seven of ten.
   - `t_property_until_implication`: 8 failures by an independent evaluation of the sampled values, Verilator 7.
   - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
+
+### Assertion control and `disable iff`
+- `$assertcontrol` and its named tasks apply every control type, assertion type and directive type. Levels and scope arguments are ignored: the whole model is controlled. The pass and fail controls do not reach `s_eventually` and `until` properties.
+- As in Verilator, a vacuous success does not run the pass action, except for an `if` or `case` property without a matching branch. IEEE 1800 runs it unless `$assertvacuousoff` is called.
+- `disable iff` is read at each clock tick after the blocking writes and before the nonblocking updates of that step, as in Verilator, and again whenever the logic settles. IEEE 1800-2023 16.12 reads it after the nonblocking updates. The two differ only when the condition changes at the clock edge itself; `t_assert_cover_off` depends on Verilator's reading.
+- With several worker threads, `disable iff` is read only when the logic has settled.
 
 ### Procedural checks, `force` and `assign`
 - A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.
 - A real forced onto an integer is rounded (6.12.2).
-- Not supported: a force of a concatenation from a variable, a live force inside `always_comb`, and a force whose expression reads a local variable or a net. These are refused.
-- Messages in a combinational process are printed once for each change of the values it reads. The four-state backend still prints on each evaluation.
+- Not supported: a force of a concatenation from a variable, and a force whose expression reads a local variable or a net. These are refused.
+- Messages in a combinational process are printed once for each change of the values it reads. A combinational block that triggers an event, or calls a task that does so or prints, runs once for each such change. The four-state backend still does both on each evaluation.
+- Any process may `disable` a named block of an `initial` process that is waiting.
 - `full_case` and `parallel_case` work as comments and in a `.vlt` file. Other directives in a `.vlt` file are refused.
 
 ### High impedance in the two-state backend

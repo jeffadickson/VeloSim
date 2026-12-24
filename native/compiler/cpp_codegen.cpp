@@ -3966,7 +3966,8 @@ protected:
                 for (Node* op : lst(n, "Operands")) self_c(self_c, op, depth + 1);
             };
             for (Node* st1 : stmts) scan_calls(scan_calls, st1);
-            if (stmts.size() > 1 && !has_call) {
+            // A disable of the block itself has to skip the statements that follow it.
+            if (stmts.size() > 1 && !has_call && !contains_disable_of(it->body, it->body)) {
                 const int g = next_grp_++;
                 int gi = 0;
                 for (Node* st1 : stmts) {
@@ -17193,6 +17194,12 @@ protected:
         }
     }
 
+    // Whether a synchronous statement can leave a loop by disabling a block around it.
+    bool disables_enclosing_block(Node* body) const {
+        return std::any_of(block_exits_.begin(), block_exits_.end(),
+                           [&](const auto& exit) { return contains_disable_of(body, exit.first); });
+    }
+
     // A static task writes its formals in place, so every way out copies them back.
     void copy_static_outputs(std::string& o, const std::string& I) const {
         if (cur_fn_->static_formal_decls.empty()) return;
@@ -17538,6 +17545,17 @@ protected:
         comb_visible_ = true;
         return "_vis";
     }
+    // Whether a statement triggers an event, or calls a task that does so or prints.
+    bool has_visible_effect(Node* body, bool in_task, unsigned depth = 0) const {
+        bool found = false;
+        walk_coro_ast(body, [&](Node* s) {
+            const OT type = s->object_type();
+            if (type == OT::EventStmt || (in_task && type == OT::SysTaskCall)) found = true;
+            else if (type == OT::TaskCall && !found && depth < 16)
+                if (Node* task = ref1(s, "Task")) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
+        });
+        return found;
+    }
     void gen_comb_item(Item& it) {
         comb_item_ = &it;
         comb_visible_ = false;
@@ -17546,9 +17564,14 @@ protected:
         gen_stmt(it.body, body, 3, true);
         comb_item_ = nullptr;
         it.code += "    {\n";
+        // Event triggers and the messages of a task are seen outside this process, so a block
+        // with them runs only when an input changed, never again just to settle the logic.
+        const bool effects = has_visible_effect(it.body, false);
+        if (effects) comb_visible_ = true;
         if (comb_visible_) {
             const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
             it.code += "      const bool _vis = _sense" + std::to_string(id) + "();\n";
+            if (effects) body = "      if (_vis || !_senses" + std::to_string(id) + ")\n" + "      {\n" + body + "      }\n";
             if (!comb_quals_.empty()) {
                 it.code += "      if (_vis) {";
                 for (size_t q : comb_quals_) it.code += " _qual" + std::to_string(q) + ".clear();";
@@ -17575,7 +17598,8 @@ protected:
             for (const auto& s : sigs_)
                 if (reads.contains(s->id)) {
                     ++known;
-                    if (writes.contains(s->id) || s->local) continue;
+                    // Triggering an event is not reading a value.
+                    if (writes.contains(s->id) || s->local || s->vkind == 5) continue;
                     comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
                     values.push_back(s->cpp);
                 }
@@ -17597,6 +17621,7 @@ protected:
                 same += " && " + last + " == " + values[i];
                 keep += "    " + last + " = " + values[i] + ";\n";
             }
+            o += "  static constexpr bool _senses" + id + " = " + (comparable ? "true" : "false") + ";\n";
             o += "  bool _sense" + id + "() {\n    if (!_init_done) return false;\n";
             if (comparable) o += "    if (_ran" + id + same + ") return false;\n" + keep;
             o += "    _ran" + id + " = true;\n    return true;\n  }\n";
@@ -18391,7 +18416,7 @@ protected:
             }
             case OT::ForeverStmt: {
                 auto* body=ref1(s,"VpiStmt");
-                if (opts_.four_state || !has_local_break(body)) {
+                if (opts_.four_state || !(has_local_break(body) || disables_enclosing_block(body))) {
                     unsupported(s,"FOREVER_EXIT: expected a two-state procedural loop with a local break");
                     return;
                 }
@@ -19101,20 +19126,20 @@ protected:
                                 ? ("((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")")
                                 : lit(maskv(lv.sig->w));
                             clear_slice_forces(lv.sig->id, cm, -1);
-                        } else if (!lv.slice && !cur_cls_ && !comb &&
+                        } else if (!lv.slice && !cur_cls_ &&
                                    source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
                             force_links_[lv.sig->id][source->id] = {lv.sig, source};
                             force_sources_.insert(source->id);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(source->id) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
-                        } else if (!lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
+                        } else if (!lv.slice && !cur_cls_ && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
                             force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
                             note_force_sources(rhs);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
-                        } else if (lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
+                        } else if (lv.slice && !cur_cls_ && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
                             if (!force_slice_exprs_.contains(eid)) {
@@ -19752,7 +19777,7 @@ protected:
     std::vector<SvaItem> sva_items_;
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
-    std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_final_;
+    std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
 
     static bool stmt_has_concurrent_sva(Node* s) {
         if (!s) return false;
@@ -20736,17 +20761,30 @@ protected:
                         tick_dst += "        if (" + done + " != " + count + ") _sva_pending = true;\n";
                         sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n";
                     };
+                    const bool has_disable = dis != "nullptr";
+                    const std::string cover = "_sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
                     if (kind != 2) {
-                        if (fail_code.empty() && pass_code.empty())
+                        // With a disable condition the result is final only after check_disable().
+                        if (has_disable && fail_code.empty())
+                            defer("fails", pass_code.empty() ? sva_default_fail_code(a, kind, "      ") : std::string("      ++_sva_fail_count;\n"));
+                        else if (fail_code.empty() && pass_code.empty())
                             tick_dst += "        if (f) {\n" + sva_default_fail_code(a, kind, "          ") + "        }\n";
                         else if (fail_code.empty())
                             tick_dst += "        if (f) { ++_sva_fail_count; }\n";
                         else defer("fails", "      ++_sva_fail_count;\n" + fail_code);
-                    } else {
-                        tick_dst += "        _sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
+                    } else if (!has_disable) {
+                        tick_dst += "        " + cover;
                     }
                     if (!pass_code.empty()) defer("passes", pass_code);
-                    if (dis != "nullptr") sva_observe_ += "    _sva" + I + ".observe_disable();\n";
+                    if (has_disable) {
+                        const std::string prop = "_sva" + I;
+                        const std::string passes = !pass_code.empty() ? "_sva_done_passes" + I : kind == 2 ? "_sva_cov_done" + I : prop + ".passes";
+                        const std::string fails = kind != 2 ? "_sva_done_fails" + I : prop + ".fails";
+                        tick_dst += "        _sva_ticked = true;\n";
+                        sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + ");\n";
+                        sva_observe_ += "    " + prop + ".observe_disable();\n";
+                        if (kind == 2) sva_observe_ += "    " + cover;
+                    }
                 }
                 if (!abort_list.empty()) {
                     bool any_async = false;
@@ -23647,12 +23685,16 @@ protected:
         // Recompute disabled_targets_ cleanly in deterministic encounter order: include every NamedBegin,
         // NamedFork, or Task actually referenced by OT::Disable inside coroutine trees.
         disabled_targets_.clear();
-        auto collect_disabled = [&](Node* root) {
+        auto may_wait = [&](Node* target) {
+            return std::any_of(items_.begin(), items_.end(), [&](const auto& it) {
+                return (it->k == IK::Initial || it->k == IK::Periodic) && it->body && stmt_contains_node(it->body, target); });
+        };
+        auto collect_disabled = [&](Node* root, bool synchronous = false) {
             walk_coro_ast(root, [&](Node* s) {
                 if (s->object_type() != OT::Disable) return;
                 Node* ref = ref1(s, "VpiExpr");
                 Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
-                if (!tgt || non_coro_blocks_.contains(tgt)) return;
+                if (!tgt || non_coro_blocks_.contains(tgt) || (synchronous && !may_wait(tgt))) return;
                 if (tgt->object_type() == OT::NamedBegin || tgt->object_type() == OT::NamedFork ||
                     tgt->object_type() == OT::Task) {
                     if (disabled_targets_.insert(tgt).second) {
@@ -23664,6 +23706,8 @@ protected:
         };
         for (const auto& itp : items_)
             if (itp->k == IK::Initial || itp->k == IK::Periodic) collect_disabled(itp->body);
+            // Other processes run to completion, but they may end a block that is waiting.
+            else collect_disabled(itp->body, true);
         for (Fn* t : all_tasks) collect_disabled(ref1(t->node, "Stmt"));
 
         // Capture analysis & VDynScope creation across Initial/Periodic/coro Tasks.
@@ -26603,6 +26647,7 @@ protected:
             o += "      bool _nba_step = false;\n";
             o += "      if (_coro_nba_pending) {\n";
             o += "        _coro_nba_pending = false;\n";
+            if (!sva_disable_.empty()) o += "        _sva_disable();\n";
             o += "        commit0();\n";
             o += "        snap0();\n";
             o += "        eval_comb0();\n";
@@ -28036,7 +28081,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_ev_ + "  }\n";
-        if (!sva_observe_.empty()) o += "  void _sva_observe() {\n" + sva_observe_ + "  }\n";
+        if (!sva_disable_.empty())
+            o += "  bool _sva_ticked = false;\n  void _sva_disable() {\n    if (!_sva_ticked) return;\n    _sva_ticked = false;\n" + sva_disable_ + "  }\n";
+        if (!sva_observe_.empty())
+            o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
@@ -28453,7 +28501,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 }
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 o += "        eval_comb" + K + "();\n      }\n";
-                const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();" : ("commit" + K + "();");
+                const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
+                    : (k == 0 && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
                 o += "      if (!_did_snap) break;\n      " + cmt + "\n      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
