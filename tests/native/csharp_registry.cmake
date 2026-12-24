@@ -74,6 +74,7 @@ set(registered_probes
   settleskip
   onlychanged
   buspieces
+  splitblocks
   sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck

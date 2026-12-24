@@ -308,6 +308,7 @@ struct Item {
     int part = 0; // partition index, -1 = epilogue
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
+    std::unordered_set<const Node*> left_out; // statements that another copy of this item runs
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
     // Straight-line initial segments share one process counter per instance.
@@ -837,6 +838,7 @@ protected:
     std::unordered_set<int> driven_cont_sigs_;
 #include "cpp_codegen_nets.inc"
 #include "cpp_codegen_coverage.inc"
+#include "cpp_codegen_split.inc"
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
@@ -18920,6 +18922,7 @@ protected:
     }
 
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        if (cur_item_ && cur_item_->left_out.contains(s)) return;
         const auto generate = [&](std::string& out) {
             cov_statement(s, out, in, [&] { gen_plain_stmt(s, out, in, comb); });
         };
@@ -31675,6 +31678,7 @@ EmitResult Gen::run() {
     discover_sva_writes();
     share_copies();
     topo_order();
+    split_loops();
     res_.stats.comb_cyclic = cyclic_;
     partition_items();
     track_ = cyclic_;

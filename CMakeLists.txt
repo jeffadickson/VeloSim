@@ -225,6 +225,7 @@ if(VELOSIM_BUILD_COMPILER)
   set_property(SOURCE native/compiler/cpp_codegen.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_4state.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_pieces.inc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_split.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_coverage.inc")
   add_executable(velosim_cc native/compiler/main.cpp)
   target_include_directories(velosim_cc PRIVATE "${CMAKE_BINARY_DIR}/generated")
