@@ -3,11 +3,14 @@
 #include "velosim_gpu/wgsl_emitter.hpp"
 #include "velosim_gpu/wgpu_runner.hpp"
 
+#include <charconv>
 #include <chrono>
-#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <string>
+#include <system_error>
 
 using namespace velosim::gpu;
 
@@ -24,7 +27,14 @@ static void print_usage() {
         << "  --run-gpu                 Run emitted WGSL on GPU via wgpu-native (if built with wgpu)\n";
 }
 
-int main(int argc, char** argv) {
+// Accepts 1..UINT32_MAX in decimal and nothing else.
+static bool parse_count(const char* text, uint32_t& out) {
+    const char* end = text + std::strlen(text);
+    auto [ptr, ec] = std::from_chars(text, end, out);
+    return ec == std::errc{} && ptr == end && out != 0;
+}
+
+static int run(int argc, char** argv) {
     std::string rtl_path;
     std::string builtin;
     std::string out_wgsl;
@@ -40,8 +50,18 @@ int main(int argc, char** argv) {
         else if (a == "--rtl" && i + 1 < argc) rtl_path = argv[++i];
         else if (a == "--builtin" && i + 1 < argc) builtin = argv[++i];
         else if (a == "--out-wgsl" && i + 1 < argc) out_wgsl = argv[++i];
-        else if (a == "--instances" && i + 1 < argc) instances = static_cast<uint32_t>(std::stoul(argv[++i]));
-        else if (a == "--cycles" && i + 1 < argc) cycles = static_cast<uint32_t>(std::stoul(argv[++i]));
+        else if (a == "--instances" && i + 1 < argc) {
+            if (!parse_count(argv[++i], instances)) {
+                std::cerr << "Invalid value for --instances: " << argv[i] << "\n";
+                return 2;
+            }
+        }
+        else if (a == "--cycles" && i + 1 < argc) {
+            if (!parse_count(argv[++i], cycles)) {
+                std::cerr << "Invalid value for --cycles: " << argv[i] << "\n";
+                return 2;
+            }
+        }
         else if (a == "--ca-stimulus") ca_stim = true;
         else if (a == "--verify-cpu") verify_cpu = true;
         else if (a == "--run-gpu") run_gpu = true;
@@ -88,15 +108,17 @@ int main(int argc, char** argv) {
     }
 
     if (verify_cpu || run_gpu) {
-        SoaLayout layout = SoaLayout::build(design, instances, false);
+        SoaLayout layout = SoaLayout::build(design, instances);
         BatchConfig cfg{instances, cycles, ca_stim, kCa90150DefaultSeed};
         std::vector<uint32_t> init_buf(layout.total_u32_elements(), 0u);
 
-        // Seed state deterministically for builtin CA 90/150 or general designs.
+        // Start from the design's own time-zero state, then seed the inputs deterministically.
+        const std::vector<Word4> initial = initial_state(design);
         for (uint32_t tid = 0; tid < instances; ++tid) {
             uint64_t seed = instance_seed64(tid, cfg.base_seed);
             for (const auto& sig : design.signals) {
-                if (builtin == "ca90_150" && sig.name == "state") {
+                soa_write_word(layout, init_buf, sig.id, tid, initial[sig.id]);
+                if (rtl_path.empty() && sig.name == "state") {
                     soa_write_word(layout, init_buf, sig.id, tid, {seed, 0ULL});
                 } else if (sig.direction == "input" && (!design.has_clock || sig.id != design.clock_id)) {
                     soa_write_word(layout, init_buf, sig.id, tid, {seed & width_mask64(sig.width), 0ULL});
@@ -150,4 +172,15 @@ int main(int argc, char** argv) {
     }
 
     return 0;
+}
+
+int main(int argc, char** argv) {
+    try {
+        return run(argc, argv);
+    } catch (const std::bad_alloc&) {
+        std::cerr << "Not enough memory for this many instances.\n";
+    } catch (const std::exception& ex) {
+        std::cerr << "Error: " << ex.what() << "\n";
+    }
+    return 1;
 }

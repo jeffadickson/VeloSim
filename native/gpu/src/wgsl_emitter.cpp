@@ -56,7 +56,19 @@ void emit_wgsl_preamble(std::ostringstream& out, bool two_state, bool with_prng)
     out << "}\n";
     out << "fn u64_eq(a: U64, b: U64) -> u32 { return select(0u, 1u, a.lo == b.lo && a.hi == b.hi); }\n";
     out << "fn u64_lt(a: U64, b: U64) -> u32 { return select(0u, 1u, (a.hi < b.hi) || (a.hi == b.hi && a.lo < b.lo)); }\n";
-    out << "fn u64_le(a: U64, b: U64) -> u32 { return select(0u, 1u, (a.hi < b.hi) || (a.hi == b.hi && a.lo <= b.lo)); }\n\n";
+    out << "fn u64_le(a: U64, b: U64) -> u32 { return select(0u, 1u, (a.hi < b.hi) || (a.hi == b.hi && a.lo <= b.lo)); }\n";
+    out << "fn u64_any(v: U64) -> bool { return (v.lo | v.hi) != 0u; }\n";
+    out << "fn u64_bool(c: bool) -> U64 { return U64(select(0u, 1u, c), 0u); }\n";
+    out << "fn u64_parity(v: U64) -> U64 { return U64((countOneBits(v.lo) + countOneBits(v.hi)) & 1u, 0u); }\n";
+    out << "fn u64_select(c: U64, t: U64, f: U64) -> U64 {\n";
+    out << "  if (u64_any(c)) { return t; }\n";
+    out << "  return f;\n";
+    out << "}\n";
+    out << "fn u64_shift(v: U64, sh: U64, right: bool) -> U64 {\n";
+    out << "  if (sh.hi != 0u) { return U64(0u, 0u); }\n";
+    out << "  if (right) { return u64_shr(v, sh.lo); }\n";
+    out << "  return u64_shl(v, sh.lo);\n";
+    out << "}\n\n";
 
     if (!two_state) {
         out << "struct W4 { a: U64, b: U64 };\n\n";
@@ -107,7 +119,70 @@ void emit_wgsl_preamble(std::ostringstream& out, bool two_state, bool with_prng)
         out << "  if (!w4_is_known(r)) { return w4_all_x(m0, m1); }\n";
         out << "  if (r.a.hi != 0u || r.a.lo >= 64u) { return W4(U64(0u, 0u), U64(0u, 0u)); }\n";
         out << "  return w4_mask(W4(u64_shr(l.a, r.a.lo), u64_shr(l.b, r.a.lo)), m0, m1);\n";
-        out << "}\n\n";
+        out << "}\n";
+        out << "// Truth of a value: 0 false, 1 true, 2 unknown.\n";
+        out << "fn w4_truth(v: W4) -> u32 {\n";
+        out << "  if (w4_is_truthy(v)) { return 1u; }\n";
+        out << "  return select(0u, 2u, u64_any(v.b));\n";
+        out << "}\n";
+        out << "fn w4_bit(t: u32) -> W4 { return W4(U64(min(t, 1u), 0u), U64(t >> 1u, 0u)); }\n";
+        out << "fn w4_lnot(v: W4) -> W4 {\n";
+        out << "  let t = w4_truth(v);\n";
+        out << "  return w4_bit(select(1u - min(t, 1u), 2u, t == 2u));\n";
+        out << "}\n";
+        out << "fn w4_land(l: W4, r: W4) -> W4 {\n";
+        out << "  let x = w4_truth(l);\n";
+        out << "  let y = w4_truth(r);\n";
+        out << "  if (x == 0u || y == 0u) { return w4_bit(0u); }\n";
+        out << "  return w4_bit(max(x, y));\n";
+        out << "}\n";
+        out << "fn w4_lor(l: W4, r: W4) -> W4 {\n";
+        out << "  let x = w4_truth(l);\n";
+        out << "  let y = w4_truth(r);\n";
+        out << "  if (x == 1u || y == 1u) { return w4_bit(1u); }\n";
+        out << "  return w4_bit(max(x, y));\n";
+        out << "}\n";
+        out << "fn w4_redand(v: W4, m0: u32, m1: u32) -> W4 {\n";
+        out << "  if (((~(v.a.lo | v.b.lo) & m0) | (~(v.a.hi | v.b.hi) & m1)) != 0u) { return w4_bit(0u); }\n";
+        out << "  return w4_bit(select(1u, 2u, u64_any(v.b)));\n";
+        out << "}\n";
+        out << "fn w4_redxor(v: W4) -> W4 {\n";
+        out << "  if (u64_any(v.b)) { return w4_bit(2u); }\n";
+        out << "  return W4(u64_parity(v.a), U64(0u, 0u));\n";
+        out << "}\n";
+        out << "fn w4_eq(l: W4, r: W4) -> W4 {\n";
+        out << "  let u = u64_or(l.b, r.b);\n";
+        out << "  if (u64_any(u64_and(u64_xor(l.a, r.a), u64_not(u)))) { return w4_bit(0u); }\n";
+        out << "  return w4_bit(select(1u, 2u, u64_any(u)));\n";
+        out << "}\n";
+        out << "fn w4_lt(l: W4, r: W4) -> W4 {\n";
+        out << "  if (!w4_is_known(l) || !w4_is_known(r)) { return w4_bit(2u); }\n";
+        out << "  return w4_bit(u64_lt(l.a, r.a));\n";
+        out << "}\n";
+        out << "fn w4_le(l: W4, r: W4) -> W4 {\n";
+        out << "  if (!w4_is_known(l) || !w4_is_known(r)) { return w4_bit(2u); }\n";
+        out << "  return w4_bit(u64_le(l.a, r.a));\n";
+        out << "}\n";
+        out << "fn w4_cond(c: W4, t: W4, f: W4) -> W4 {\n";
+        out << "  let k = w4_truth(c);\n";
+        out << "  if (k == 1u) { return t; }\n";
+        out << "  if (k == 0u) { return f; }\n";
+        out << "  let diff = u64_or(u64_xor(t.a, f.a), u64_xor(t.b, f.b));\n";
+        out << "  return W4(u64_or(t.a, diff), u64_or(t.b, diff));\n";
+        out << "}\n";
+        out << "fn w4_concat(h: W4, l: W4, sh: u32) -> W4 {\n";
+        out << "  return W4(u64_or(u64_shl(h.a, sh), l.a), u64_or(u64_shl(h.b, sh), l.b));\n";
+        out << "}\n";
+        out << "fn w4_selbit(v: W4, width: u32, index: W4) -> W4 {\n";
+        out << "  if (!w4_is_known(index) || index.a.hi != 0u || index.a.lo >= width) { return w4_bit(2u); }\n";
+        out << "  return w4_mask(W4(u64_shr(v.a, index.a.lo), u64_shr(v.b, index.a.lo)), 1u, 0u);\n";
+        out << "}\n";
+        out << "// Bits selected past the end of the value (o0, o1) read as X.\n";
+        out << "fn w4_selpart(v: W4, sh: u32, o0: u32, o1: u32, m0: u32, m1: u32) -> W4 {\n";
+        out << "  let o = U64(o0, o1);\n";
+        out << "  return w4_mask(W4(u64_or(u64_shr(v.a, sh), o), u64_or(u64_shr(v.b, sh), o)), m0, m1);\n";
+        out << "}\n";
+        out << "fn w4_store_two_state(v: W4) -> W4 { return W4(u64_and(v.a, u64_not(v.b)), U64(0u, 0u)); }\n\n";
     }
 
     if (with_prng) {
@@ -143,115 +218,118 @@ void emit_wgsl_preamble(std::ostringstream& out, bool two_state, bool with_prng)
     }
 }
 
-std::string emit_expr_2s(const Expr& e) {
-    const std::string m0 = hex32(limb_mask32(e.width, 0));
-    const std::string m1 = hex32(limb_mask32(e.width, 1));
+std::string masks(int width) {
+    return hex32(limb_mask32(width, 0)) + ", " + hex32(limb_mask32(width, 1));
+}
 
-    if (e.kind == "ref") {
-        return "u64_mask(s_" + std::to_string(e.signal_id) + ", " + m0 + ", " + m1 + ")";
+std::string emit_u64(uint64_t v, int width) {
+    v &= width_mask64(width);
+    return "U64(" + hex32(static_cast<uint32_t>(v)) + ", " + hex32(static_cast<uint32_t>(v >> 32)) + ")";
+}
+
+// Each operand is written exactly once, so shader size stays proportional to the design.
+std::string emit_expr_2s(const Expr& e) {
+    const std::string m = masks(e.width);
+    const std::string& k = e.kind;
+    auto arg = [&](std::size_t i) { return emit_expr_2s(*e.args[i]); };
+    auto call = [&](const std::string& fn) { return fn + "(" + arg(0) + ", " + arg(1) + ")"; };
+    auto masked = [&](const std::string& v) { return "u64_mask(" + v + ", " + m + ")"; };
+    auto invert = [](const std::string& v) { return "u64_xor(" + v + ", U64(1u, 0u))"; };
+
+    if (k == "ref") return masked("s_" + std::to_string(e.signal_id));
+    if (k == "const") return emit_u64(e.aval, e.width);
+    if (k == "partselect") return masked("u64_shr(" + emit_expr_2s(*e.value) + ", " + std::to_string(e.right) + "u)");
+    if (k == "bitselect") return masked("u64_shift(" + emit_expr_2s(*e.value) + ", " + emit_expr_2s(*e.index) + ", true)");
+    if (k == "bitnot") return masked("u64_not(" + arg(0) + ")");
+    if (k == "not" || k == "rednor") return "u64_bool(!u64_any(" + arg(0) + "))";
+    if (k == "redor") return "u64_bool(u64_any(" + arg(0) + "))";
+    if (k == "redand" || k == "rednand") {
+        const std::string all = "U64(u64_eq(" + arg(0) + ", U64(" + masks(e.args[0]->width) + ")), 0u)";
+        return k == "redand" ? all : invert(all);
     }
-    if (e.kind == "const") {
-        uint32_t lo = static_cast<uint32_t>(e.aval) & limb_mask32(e.width, 0);
-        uint32_t hi = static_cast<uint32_t>(e.aval >> 32) & limb_mask32(e.width, 1);
-        return "U64(" + hex32(lo) + ", " + hex32(hi) + ")";
+    if (k == "redxor") return "u64_parity(" + arg(0) + ")";
+    if (k == "redxnor") return invert("u64_parity(" + arg(0) + ")");
+    if (k == "pos") return arg(0);
+    if (k == "neg") return masked("u64_sub(U64(0u, 0u), " + arg(0) + ")");
+    if (k == "bitand") return call("u64_and");
+    if (k == "bitor") return call("u64_or");
+    if (k == "bitxor") return call("u64_xor");
+    if (k == "bitxnor") return masked("u64_not(" + call("u64_xor") + ")");
+    if (k == "add") return masked(call("u64_add"));
+    if (k == "sub") return masked(call("u64_sub"));
+    if (k == "shl") return masked("u64_shift(" + arg(0) + ", " + arg(1) + ", false)");
+    if (k == "shr") return masked("u64_shift(" + arg(0) + ", " + arg(1) + ", true)");
+    if (k == "and") return "u64_bool(u64_any(" + arg(0) + ") && u64_any(" + arg(1) + "))";
+    if (k == "or") return "u64_bool(u64_any(" + arg(0) + ") || u64_any(" + arg(1) + "))";
+    if (k == "eq") return "U64(" + call("u64_eq") + ", 0u)";
+    if (k == "neq") return "U64(1u ^ " + call("u64_eq") + ", 0u)";
+    if (k == "lt") return "U64(" + call("u64_lt") + ", 0u)";
+    if (k == "le") return "U64(" + call("u64_le") + ", 0u)";
+    if (k == "gt") return "U64(u64_lt(" + arg(1) + ", " + arg(0) + "), 0u)";
+    if (k == "ge") return "U64(u64_le(" + arg(1) + ", " + arg(0) + "), 0u)";
+    if (k == "concat") {
+        return "u64_or(u64_shl(" + arg(0) + ", " + std::to_string(e.args[1]->width) + "u), " + arg(1) + ")";
     }
-    if (e.kind == "partselect") {
-        return "u64_mask(u64_shr(" + emit_expr_2s(*e.value) + ", " + std::to_string(e.right) + "u), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "bitselect") {
-        return "u64_mask(u64_shr(" + emit_expr_2s(*e.value) + ", (" + emit_expr_2s(*e.index) + ").lo), 1u, 0u)";
-    }
-    if (e.kind == "not") {
-        return "u64_mask(u64_not(" + emit_expr_2s(*e.args[0]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "lnot") {
-        return "U64(select(0u, 1u, ((" + emit_expr_2s(*e.args[0]) + ").lo | (" + emit_expr_2s(*e.args[0]) + ").hi) == 0u), 0u)";
-    }
-    if (e.kind == "pos") {
-        return "u64_mask(" + emit_expr_2s(*e.args[0]) + ", " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "neg") {
-        return "u64_mask(u64_sub(U64(0u, 0u), " + emit_expr_2s(*e.args[0]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "and") {
-        return "u64_mask(u64_and(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "or") {
-        return "u64_mask(u64_or(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "xor") {
-        return "u64_mask(u64_xor(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "xnor") {
-        return "u64_mask(u64_not(u64_xor(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + ")), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "add") {
-        return "u64_mask(u64_add(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "sub") {
-        return "u64_mask(u64_sub(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "shl") {
-        return "u64_mask(u64_shl(" + emit_expr_2s(*e.args[0]) + ", (" + emit_expr_2s(*e.args[1]) + ").lo), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "shr") {
-        return "u64_mask(u64_shr(" + emit_expr_2s(*e.args[0]) + ", (" + emit_expr_2s(*e.args[1]) + ").lo), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "eq") {
-        return "U64(u64_eq(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), 0u)";
-    }
-    if (e.kind == "ne") {
-        return "U64(1u ^ u64_eq(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), 0u)";
-    }
-    if (e.kind == "lt") {
-        return "U64(u64_lt(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), 0u)";
-    }
-    if (e.kind == "le") {
-        return "U64(u64_le(" + emit_expr_2s(*e.args[0]) + ", " + emit_expr_2s(*e.args[1]) + "), 0u)";
-    }
-    if (e.kind == "gt") {
-        return "U64(u64_lt(" + emit_expr_2s(*e.args[1]) + ", " + emit_expr_2s(*e.args[0]) + "), 0u)";
-    }
-    if (e.kind == "ge") {
-        return "U64(u64_le(" + emit_expr_2s(*e.args[1]) + ", " + emit_expr_2s(*e.args[0]) + "), 0u)";
-    }
-    if (e.kind == "concat") {
-        int lw = e.args[1]->width;
-        return "u64_mask(u64_or(u64_shl(" + emit_expr_2s(*e.args[0]) + ", " + std::to_string(lw) + "u), " +
-               emit_expr_2s(*e.args[1]) + "), " + m0 + ", " + m1 + ")";
-    }
-    if (e.kind == "cond") {
-        std::string c = emit_expr_2s(*e.args[0]);
-        std::string t = emit_expr_2s(*e.args[1]);
-        std::string f = emit_expr_2s(*e.args[2]);
-        return "u64_mask(select(" + f + ", " + t + ", ((" + c + ").lo | (" + c + ").hi) != 0u), " + m0 + ", " + m1 + ")";
-    }
-    throw std::runtime_error("WGSL 2-state emitter does not yet support expression kind: " + e.kind);
+    if (k == "cond") return "u64_select(" + arg(0) + ", " + arg(1) + ", " + arg(2) + ")";
+    throw std::runtime_error("WGSL 2-state emitter does not yet support expression kind: " + k);
 }
 
 std::string emit_expr_4s(const Expr& e) {
-    const std::string m0 = hex32(limb_mask32(e.width, 0));
-    const std::string m1 = hex32(limb_mask32(e.width, 1));
+    const std::string m = masks(e.width);
+    const std::string& k = e.kind;
+    auto arg = [&](std::size_t i) { return emit_expr_4s(*e.args[i]); };
+    auto call = [&](const std::string& fn) { return fn + "(" + arg(0) + ", " + arg(1) + ")"; };
+    auto call_masked = [&](const std::string& fn) { return fn + "(" + arg(0) + ", " + arg(1) + ", " + m + ")"; };
+    auto lnot = [](const std::string& v) { return "w4_lnot(" + v + ")"; };
 
-    if (e.kind == "ref") {
-        return "w4_mask(s_" + std::to_string(e.signal_id) + ", " + m0 + ", " + m1 + ")";
+    if (k == "ref") return "w4_mask(s_" + std::to_string(e.signal_id) + ", " + m + ")";
+    if (k == "const") return "W4(" + emit_u64(e.aval, e.width) + ", " + emit_u64(e.bval, e.width) + ")";
+    if (k == "partselect") {
+        const int available = e.value->width - e.right;
+        const uint64_t past_end = available >= e.width ? 0ULL : ~width_mask64(available) & width_mask64(e.width);
+        return "w4_selpart(" + emit_expr_4s(*e.value) + ", " + std::to_string(e.right) + "u, " +
+               hex32(static_cast<uint32_t>(past_end)) + ", " + hex32(static_cast<uint32_t>(past_end >> 32)) + ", " + m + ")";
     }
-    if (e.kind == "const") {
-        uint32_t alo = static_cast<uint32_t>(e.aval) & limb_mask32(e.width, 0);
-        uint32_t ahi = static_cast<uint32_t>(e.aval >> 32) & limb_mask32(e.width, 1);
-        uint32_t blo = static_cast<uint32_t>(e.bval) & limb_mask32(e.width, 0);
-        uint32_t bhi = static_cast<uint32_t>(e.bval >> 32) & limb_mask32(e.width, 1);
-        return "W4(U64(" + hex32(alo) + ", " + hex32(ahi) + "), U64(" + hex32(blo) + ", " + hex32(bhi) + "))";
+    if (k == "bitselect") {
+        return "w4_selbit(" + emit_expr_4s(*e.value) + ", " + std::to_string(e.value->width) + "u, " +
+               emit_expr_4s(*e.index) + ")";
     }
-    if (e.kind == "not") return "w4_not(" + emit_expr_4s(*e.args[0]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "and") return "w4_and(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "or")  return "w4_or(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "xor") return "w4_xor(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "add") return "w4_add(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "sub") return "w4_sub(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "shl") return "w4_shl(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    if (e.kind == "shr") return "w4_shr(" + emit_expr_4s(*e.args[0]) + ", " + emit_expr_4s(*e.args[1]) + ", " + m0 + ", " + m1 + ")";
-    throw std::runtime_error("WGSL 4-state emitter does not yet support expression kind: " + e.kind);
+    if (k == "bitnot") return "w4_not(" + arg(0) + ", " + m + ")";
+    if (k == "not" || k == "rednor") return lnot(arg(0));
+    if (k == "redor") return "w4_bit(w4_truth(" + arg(0) + "))";
+    if (k == "redand" || k == "rednand") {
+        const std::string all = "w4_redand(" + arg(0) + ", " + masks(e.args[0]->width) + ")";
+        return k == "redand" ? all : lnot(all);
+    }
+    if (k == "redxor") return "w4_redxor(" + arg(0) + ")";
+    if (k == "redxnor") return lnot("w4_redxor(" + arg(0) + ")");
+    if (k == "pos") return arg(0);
+    if (k == "neg") return "w4_sub(W4(U64(0u, 0u), U64(0u, 0u)), " + arg(0) + ", " + m + ")";
+    if (k == "bitand") return call_masked("w4_and");
+    if (k == "bitor") return call_masked("w4_or");
+    if (k == "bitxor") return call_masked("w4_xor");
+    if (k == "bitxnor") return "w4_not(" + call_masked("w4_xor") + ", " + m + ")";
+    if (k == "add") return call_masked("w4_add");
+    if (k == "sub") return call_masked("w4_sub");
+    if (k == "shl") return call_masked("w4_shl");
+    if (k == "shr") return call_masked("w4_shr");
+    if (k == "and") return call("w4_land");
+    if (k == "or") return call("w4_lor");
+    if (k == "eq") return call("w4_eq");
+    if (k == "neq") return lnot(call("w4_eq"));
+    if (k == "lt") return call("w4_lt");
+    if (k == "le") return call("w4_le");
+    if (k == "gt") return "w4_lt(" + arg(1) + ", " + arg(0) + ")";
+    if (k == "ge") return "w4_le(" + arg(1) + ", " + arg(0) + ")";
+    if (k == "concat") return "w4_concat(" + arg(0) + ", " + arg(1) + ", " + std::to_string(e.args[1]->width) + "u)";
+    if (k == "cond") return "w4_cond(" + arg(0) + ", " + arg(1) + ", " + arg(2) + ")";
+    throw std::runtime_error("WGSL 4-state emitter does not yet support expression kind: " + k);
+}
+
+std::string emit_store(const Expr& value, const Signal& target, bool two_state) {
+    if (two_state) return "u64_mask(" + emit_expr_2s(value) + ", " + masks(target.width) + ")";
+    const std::string v = target.two_state ? "w4_store_two_state(" + emit_expr_4s(value) + ")" : emit_expr_4s(value);
+    return "w4_mask(" + v + ", " + masks(target.width) + ")";
 }
 
 void emit_stmt_wgsl(std::ostringstream& out, const Design& d, const Stmt& s, bool two_state, int indent) {
@@ -264,17 +342,8 @@ void emit_stmt_wgsl(std::ostringstream& out, const Design& d, const Stmt& s, boo
     }
     if (s.kind == "blocking" || s.kind == "nba") {
         const auto& sig = d.signals[s.target_id];
-        std::string m0 = hex32(limb_mask32(sig.width, 0));
-        std::string m1 = hex32(limb_mask32(sig.width, 1));
         std::string lhs = (s.kind == "nba" ? "nba_" : "s_") + std::to_string(s.target_id);
-        if (two_state) {
-            out << pad << lhs << " = u64_mask(" << emit_expr_2s(*s.value) << ", " << m0 << ", " << m1 << ");\n";
-        } else {
-            out << pad << lhs << " = w4_mask(" << emit_expr_4s(*s.value) << ", " << m0 << ", " << m1 << ");\n";
-            if (sig.two_state) {
-                out << pad << lhs << ".b = U64(0u, 0u);\n";
-            }
-        }
+        out << pad << lhs << " = " << emit_store(*s.value, sig, two_state) << ";\n";
         if (s.kind == "nba") {
             out << pad << "dirty_" << s.target_id << " = true;\n";
         }
@@ -282,8 +351,7 @@ void emit_stmt_wgsl(std::ostringstream& out, const Design& d, const Stmt& s, boo
     }
     if (s.kind == "if") {
         if (two_state) {
-            std::string c = emit_expr_2s(*s.condition);
-            out << pad << "if (((" << c << ").lo | (" << c << ").hi) != 0u) {\n";
+            out << pad << "if (u64_any(" << emit_expr_2s(*s.condition) << ")) {\n";
         } else {
             out << pad << "if (w4_is_truthy(" << emit_expr_4s(*s.condition) << ")) {\n";
         }
@@ -301,7 +369,7 @@ void emit_stmt_wgsl(std::ostringstream& out, const Design& d, const Stmt& s, boo
 WgslEmitResult emit_wgsl_batch_shader(const Design& d, const WgslEmitOptions& opts) {
     WgslEmitResult res;
     try {
-        res.layout = SoaLayout::build(d, 1, opts.force_two_state);
+        res.layout = SoaLayout::build(d, 1);
         const bool two_state = res.layout.two_state;
         const std::string ty = two_state ? "U64" : "W4";
 
@@ -338,14 +406,8 @@ WgslEmitResult emit_wgsl_batch_shader(const Design& d, const WgslEmitOptions& op
         auto emit_cont = [&](int indent) {
             std::string pad(static_cast<std::size_t>(indent), ' ');
             for (const auto& ca : d.continuous) {
-                const auto& sig = d.signals[ca.target_id];
-                std::string m0 = hex32(limb_mask32(sig.width, 0));
-                std::string m1 = hex32(limb_mask32(sig.width, 1));
-                if (two_state) {
-                    out << pad << "s_" << ca.target_id << " = u64_mask(" << emit_expr_2s(*ca.value) << ", " << m0 << ", " << m1 << ");\n";
-                } else {
-                    out << pad << "s_" << ca.target_id << " = w4_mask(" << emit_expr_4s(*ca.value) << ", " << m0 << ", " << m1 << ");\n";
-                }
+                out << pad << "s_" << ca.target_id << " = "
+                    << emit_store(*ca.value, d.signals[ca.target_id], two_state) << ";\n";
             }
         };
 

@@ -34,14 +34,14 @@ struct Expr {
     std::string bits;
     uint64_t aval = 0;
     uint64_t bval = 0;
-    int width = 1;
+    int width = 1; // after loading: widened to the surrounding context where the operator allows it
     // partselect
     int left = 0;
     int right = 0;
     // bitselect / partselect target
     std::unique_ptr<Expr> value;
     std::unique_ptr<Expr> index;
-    // n-ary args (add, sub, and, or, xor, xnor, not, lnot, shl, shr, eq, ne, lt, le, gt, ge, cond, concat, ...)
+    // operator args; names and meanings follow velosim.rtl.v1 ("and" is logical, "bitand" bitwise)
     std::vector<std::unique_ptr<Expr>> args;
 };
 
@@ -69,6 +69,7 @@ struct Design {
     std::string clock_name;
     bool has_clock = false;
     std::size_t clock_id = 0;
+    // True when no signal or expression can hold X or Z, so the two-state layout is exact.
     bool all_two_state = true;
     std::vector<Signal> signals;
     std::unordered_map<std::string, std::size_t> signal_map;

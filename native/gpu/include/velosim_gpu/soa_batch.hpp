@@ -50,11 +50,11 @@ struct SoaLayout {
     uint32_t u32_per_signal = 2; // 2 (aval lo/hi) for 2-state, 4 (aval lo/hi + bval lo/hi) for 4-state
     uint32_t total_u32_slots = 0;
 
-    static SoaLayout build(const Design& d, uint32_t instances, bool force_two_state = false) {
+    static SoaLayout build(const Design& d, uint32_t instances) {
         SoaLayout l;
         l.num_instances = instances;
         l.num_signals = static_cast<uint32_t>(d.signals.size());
-        l.two_state = force_two_state || d.all_two_state;
+        l.two_state = d.all_two_state;
         l.u32_per_signal = l.two_state ? 2u : 4u;
         l.total_u32_slots = l.num_signals * l.u32_per_signal;
         return l;
@@ -84,6 +84,9 @@ struct BatchConfig {
     bool drive_inputs_with_ca90_150 = false;
     uint64_t base_seed = kCa90150DefaultSeed;
 };
+
+// State at time zero: X for four-state signals, 0 for two-state, then the design's initialization.
+std::vector<Word4> initial_state(const Design& d);
 
 // Independent scalar oracle (evaluates a single instance for num_cycles).
 void eval_scalar_cycles(const Design& d,
