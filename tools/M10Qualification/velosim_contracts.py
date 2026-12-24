@@ -2,12 +2,15 @@
 import json
 from pathlib import Path
 import random
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import velosim_backend as backend
-from velosim_results import classify, inventory, reconcile
+from velosim_differences import DIFFERENCES, ENDLESS
+from velosim_internals import BUILD_ONLY, INTERNALS, VACUOUS, internal_check
+from velosim_results import classify, inventory, reconcile, verdicts
 
 
 class Stub:
@@ -45,6 +48,10 @@ class Stub:
 
     def passes(self, is_ok=True):
         self.ok = is_ok
+
+    def skip(self, message):
+        self._skips, self.ok = message, False
+        raise InterruptedError(message)
 
     def run(self, **kwargs):
         self.velosim_status = self.rc
@@ -163,6 +170,125 @@ class Contracts(unittest.TestCase):
                      "VERILATOR_NUMA_STRATEGY=none"):
             with self.subTest(text=text), self.assertRaises(RuntimeError):
                 t.execute(run_env=text)
+
+    def listed(self, name="t_case_call_count"):
+        """A driver whose statistics check can't apply, after a clean run."""
+        t = self.test
+        t.name = name
+        Path(t.run_log_filename).write_text("*-* All Finished *-*\n")
+        t.compile()
+        t.execute()
+        return t
+
+    def row(self):
+        with patch.object(backend, "digest", return_value="x"):
+            self.test._write_status()
+        return json.loads(Path(self.test.obj_dir, "velosim.json").read_text())
+
+    MISSING = "File_grep: obj/Vt__stats.txt: Regexp not found: LiftExpr, lifted calls\\s+(\\d+)\n"
+
+    def test_internal_check_is_not_a_pass(self):
+        """The rest of a listed driver still runs, and the row is never a pass."""
+        t = self.listed()
+        t.error(self.MISSING)
+        with self.assertRaises(InterruptedError):
+            t.passes()
+        row = self.row()
+        self.assertEqual(classify(row), "not-applicable")
+        self.assertIs(row["driver_ok"], False)
+        self.assertEqual(row["verilator_internals"], [self.MISSING.strip()])
+        self.assertEqual(row["not_applicable"], INTERNALS[t.name][0])
+        for change in (dict(driver_ok=True), dict(events=row["events"][:0]),
+                       dict(events=[dict(row["events"][-1], status=1)])):
+            self.assertNotEqual(classify(dict(row, **change)), "not-applicable")
+        self.assertEqual(classify(dict(row, events=[dict(row["events"][-1], signal=11)])), "signal-termination")
+
+    def test_internal_check_hides_nothing_else(self):
+        """Other messages, other drivers and a wrong design stay failures."""
+        t = self.listed()
+        for message in ("File_contents file not found: obj/Vt__stats.txt",
+                        "File_grep: obj/Vt__stats.txt: Got='2' Expected='3' in regexp: 'LiftExpr, lifted calls'",
+                        "File_grep: obj/Vt__stats.txt: Regexp not found: Assertions, $past variables",
+                        "File_grep: obj/vlt_sim.log: Regexp not found: LiftExpr, lifted calls"):
+            with self.subTest(message=message), self.assertRaises(RuntimeError):
+                t.error(message)
+        t.phase = "simulate"
+        with self.assertRaises(RuntimeError):
+            t.error(self.MISSING)
+        t.phase = "driver"
+        t.error(self.MISSING)
+        t.errors_keep_going = "Line 2 miscompares"
+        with self.assertRaisesRegex(RuntimeError, "miscompares"):
+            t.passes()
+        t.errors_keep_going = None
+        t.rc = 1
+        with self.assertRaises(RuntimeError):
+            t.execute()
+        t.name = "t_assoc"
+        with self.assertRaises(RuntimeError):
+            t.error(self.MISSING)
+
+    def test_internal_check_needs_a_model(self):
+        """A driver that never runs its design gets run, and needs a build."""
+        t = self.test
+        t.name = "t_opt_assemble_cellarray_off"
+        with self.assertRaisesRegex(RuntimeError, "no model"):
+            t.passes()
+        t.compile()
+        t.rc = 1
+        with self.assertRaises(RuntimeError):
+            t.passes()
+        t.rc = 0
+        Path(t.run_log_filename).write_text("*-* All Finished *-*\n")
+        with self.assertRaises(InterruptedError):
+            t.passes()
+        self.assertEqual(t.events[-1]["phase"], "simulate")
+
+    def test_internals_list(self):
+        """Every entry is an inventory driver with a reason and real patterns."""
+        self.assertLessEqual(INTERNALS.keys(), inventory().keys())
+        self.assertLessEqual(BUILD_ONLY, INTERNALS.keys())
+        for name, (reason, patterns) in INTERNALS.items():
+            with self.subTest(name=name):
+                self.assertTrue(reason and patterns)
+                for text in ("", "Unexpected simulate status 1", "VSIM_ORACLE: %Error: x",
+                             "File_grep: obj/vlt_sim.log: Regexp not found: x"):
+                    self.assertFalse(internal_check(name, text))
+        self.assertEqual([n for n in INTERNALS if VACUOUS in INTERNALS[n][1]], ["t_opt_assemble_cellarray_off"])
+
+    def test_verdict_counts(self):
+        rows = [dict(kind="driver-ok-other", driver_ok=True), dict(kind="no-simulation", driver_ok=True),
+                dict(kind="not-applicable", driver_ok=False), dict(kind="skip", driver_ok=False),
+                dict(kind="simulate-failure", driver_ok=False), dict(kind="missing"),
+                dict(kind="intentional-difference", driver_ok=False)]
+        self.assertEqual(verdicts(rows), dict(passed=2, failed=2, skipped=1, not_applicable=1,
+                                              intentional_difference=1))
+
+    def test_accepted_legal_code_is_not_a_pass(self):
+        """A listed refusal is replaced by a build and a run of the design."""
+        t = self.test
+        t.name = "t_force_readwrite_unsup"
+        Path(t.run_log_filename).write_text("*-* All Finished *-*\n")
+        t.rc = 1
+        with self.assertRaises(RuntimeError):
+            t.compile(fails=True, expect_filename="t/x.out")
+        t.rc, t.events, t.accepted = 0, [], []
+        shutil.rmtree(Path(t.obj_dir, "build0"), ignore_errors=True)
+        t.compile(fails=True, expect_filename="t/x.out")
+        with self.assertRaises(InterruptedError):
+            t.passes()
+        row = self.row()
+        self.assertEqual(t.events[-1]["phase"], "simulate")
+        self.assertEqual(classify(row), "intentional-difference")
+        self.assertIs(row["driver_ok"], False)
+        self.assertEqual(classify(dict(row, events=[dict(row["events"][-1], status=1)])), "unexpected-status")
+        self.assertNotEqual(classify(dict(row, error="x")), "intentional-difference")
+
+    def test_differences_list(self):
+        self.assertLessEqual(DIFFERENCES.keys(), inventory().keys())
+        self.assertLessEqual(ENDLESS, DIFFERENCES.keys())
+        self.assertFalse(DIFFERENCES.keys() & INTERNALS.keys())
+        self.assertTrue(all(reason for reason, _ in DIFFERENCES.values()))
 
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
@@ -815,6 +941,12 @@ class VpiRequests(unittest.TestCase):
             path = Path(tmp) / "a.vlt"
             path.write_text('`verilator_config // note\npublic_flat_rw -module "t" -var "a*" @(posedge t.clk)\npublic_module -module "sub"\n')
             self.assertEqual(velosim_vpi.control_rules(path), ["rule\tflat_rw\tt\ta*", "rule\tmodule\tsub\t"])
+            path.write_text('`verilator_config\nsformat -task "show" -var "text"\n')
+            formats = []
+            self.assertEqual((velosim_vpi.control_rules(path, formats), formats), ([], ["show.text"]))
+            self.assertEqual(self.request("--exe --vpi " + str(path)).frontend, ["--format-argument", "show.text"])
+            with self.assertRaises(velosim_vpi.Refused):
+                velosim_vpi.control_rules(path)
             path.write_text('`verilator_config\nlint_off -rule WIDTH\n')
             with self.assertRaises(velosim_vpi.Refused):
                 velosim_vpi.control_rules(path)

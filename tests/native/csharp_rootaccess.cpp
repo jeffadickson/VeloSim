@@ -1,8 +1,15 @@
 // Application side of csharp_rootaccess.sv.
 #include "Vt.h"
 #include <cstdio>
+#include <string>
 
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+static std::string noted, noted_scope;
+extern "C" void note(const char* text) {
+    noted = text;
+    noted_scope = svGetNameFromScope(svGetScope());
+}
 
 static void tick(Vt& m, int step) {
     m.step = static_cast<uint8_t>(step);
@@ -30,6 +37,25 @@ static int check(Vt& m) {
     stage = 0x40;
     m.eval();
     CHECK(held == 0x4f && seen == 0x50);
+
+    // What the host writes over a continuous assignment stays until the assignment gives another value.
+    auto& driven = root->t__DOT__u__DOT__driven;
+    CHECK(driven == 0x42);
+    driven = 9;
+    m.eval();
+    CHECK(driven == 9);
+    stage = 0x41;
+    m.eval();
+    CHECK(driven == 0x43);
+    stage = 0x40;
+
+    // Verilator's scope classes describe the same storage.
+    const VerilatedScope* const scope = m.contextp()->scopeFind("host.t.u");
+    CHECK(scope && !scope->varFind("clk"));
+    const VerilatedVar* const var = scope->varFind("rows");
+    CHECK(var && var->vltype() == VLVT_UINT8 && var->udims() == 1 && var->range(0)->left() == 2 && var->range(1)->elements() == 8);
+    CHECK(static_cast<uint8_t*>(var->datap())[1] == 1);
+    CHECK(noted == "top.t 7" && noted_scope == "$unit");
 
     // Forced bits keep the forced value, and the design's own value comes back.
     root->t__DOT__u__DOT__held__VforceVal = 0xa0;
@@ -59,7 +85,7 @@ static int check(Vt& m) {
 
 int main() {
     VerilatedContext context;
-    Vt model(&context);
+    Vt model(&context, "host");
     if (check(model)) return 2;
     model.final();
     std::puts("ROOTACCESS_OK");

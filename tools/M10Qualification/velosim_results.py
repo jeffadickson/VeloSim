@@ -34,6 +34,14 @@ def classify(row):
         if events and events[-1]["status"] == 0 and events[-1]["checks"].get("expect_filename"):
             return "expectation-or-driver-failure"
         return row["phase"] + "-failure"
+    if row.get("not_applicable") or row.get("intentional_difference"):
+        # Only a check of Verilator's internals or its own refusal is left. The
+        # design was built, and run where it can finish, without a problem.
+        clean = all(e["status"] == int(bool(e["checks"].get("fails"))) for e in events)
+        built = any(e["phase"] == "native" for e in events)
+        if not clean or not built or row["driver_ok"]:
+            return "unexpected-status"
+        return "not-applicable" if row.get("not_applicable") else "intentional-difference"
     if row["skip"]:
         return "skip"
     if not row["driver_ok"]:
@@ -85,6 +93,8 @@ def campaign_backend(root, env):
 def campaign_hashes(root, backend):
     """Use fixed local paths, never paths supplied by a stored summary."""
     files = ["driver.py", "velosim_backend.py", "upstream_host.cpp", "velosim_driver.py", "input.vc"]
+    # Campaigns before these lists existed have no such files.
+    files.extend(name for name in ("velosim_internals.py", "velosim_differences.py") if (root / name).exists())
     if backend == "native":
         files.append("velosim_cc")
     elif backend == "csharp":
@@ -99,10 +109,20 @@ def campaign_hashes(root, backend):
     return {name: digest(root / name) for name in files}
 
 
+def verdicts(rows):
+    """Counts that add up to the inventory. Only driver_ok is a pass."""
+    passed = sum(r.get("driver_ok") is True for r in rows)
+    skipped = sum(r["kind"] == "skip" for r in rows)
+    other = sum(r["kind"] == "not-applicable" for r in rows)
+    differ = sum(r["kind"] == "intentional-difference" for r in rows)
+    return dict(passed=passed, failed=len(rows) - passed - skipped - other - differ,
+                skipped=skipped, not_applicable=other, intentional_difference=differ)
+
+
 def main():
     backend = campaign_backend(Path.cwd(), os.environ)
     rows = list(reconcile(inventory(), Path("obj_velosim")))
-    summary = dict(selected=len(rows), qualified=0,
+    summary = dict(selected=len(rows), qualified=0, **verdicts(rows),
                    driver_ok=sum(r.get("driver_ok") is True for r in rows),
                    simulated=sum(any(e["phase"] == "simulate" for e in r["events"]) for r in rows),
                    counts=dict(sorted(collections.Counter(r["kind"] for r in rows).items())),

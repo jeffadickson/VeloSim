@@ -87,6 +87,9 @@ struct EmitOptions {
     std::string initial_source_filename;
     /// Optional basename for generated DPI-C header (e.g. "Vt__Dpi.h").
     std::string dpi_header_filename;
+    /// Let the host save the model to a file and restore it (VerilatedSave, VerilatedRestore). Models that hold
+    /// suspended processes or class objects are refused, as in Verilator.
+    bool savable = false;
     /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
     bool autoflush = false;
     /// Name of the model above the top module in %m and violation messages.
