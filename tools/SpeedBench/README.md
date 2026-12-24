@@ -34,6 +34,9 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
 - The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
   except the numbers of opened files, which each simulator chooses itself.
 
+One difference is expected: on `XuanTie-E902`, `sout_flop` starts at 1 in VeloSim and at 0 in Verilator. Its clock is a
+continuous assignment that settles to 1 at time 0. VeloSim takes that as a rising edge and Verilator doesn't.
+
 A design that VeloSim can't build or run stays in the report as a failure, with the reason.
 
 ## Designs
