@@ -3947,7 +3947,7 @@ protected:
             it->body = st;
         } else if (st && st->object_type() == OT::EventControl) {
             std::vector<std::pair<bool, Node*>> edges;
-            bool level = false, iff_conflict = false;
+            bool level = false, iff_conflict = false, counts_changes = false;
             Node* iffg = nullptr;
             Node* orig_cond = ref1(st, "VpiCondition");
             auto [cond, ev_scope] = resolve_clocking_event(orig_cond, scope);
@@ -4010,10 +4010,16 @@ protected:
                 // a shift chain kept in one array, so it is not carried state.
                 Carried seen;
                 collect_variables_read(cond, seen.ignored);
-                return needs_seq(needs_seq, ref1(st, "Stmt")) || carries_own_value(ref1(st, "Stmt"), seen);
+                if (needs_seq(needs_seq, ref1(st, "Stmt"))) return true;
+                counts_changes = carries_own_value(ref1(st, "Stmt"), seen);
+                return counts_changes;
             }())) {
                 it->k = IK::Seq;
                 it->body = ref1(st, "Stmt");
+                if (counts_changes) {
+                    it->change_event = cond;
+                    it->change_body = it->body;
+                }
                 auto collect_chg = [&](auto&& self_c, Node* n) -> void {
                     if (!n) return;
                     if (n->object_type() == OT::Operation) {
@@ -22122,15 +22128,19 @@ protected:
         // individual statements on every combinational settle.
         std::set<int> restored;
         for (auto& it : items_) {
-            if (it->k != IK::Comb || !it->change_event || it->gidx ||
+            const bool settled = it->k == IK::Comb;
+            if ((!settled && it->chg_nodes.empty()) || !it->change_event || it->iff || it->gidx ||
                 !internal(it->change_event, it->lscope)) continue;
             if (it->grp >= 0) restored.insert(it->grp);
             it->grp = -1;
             it->k = IK::Seq;
             it->body = it->change_body;
             it->edges = {{true, it->change_event}, {false, it->change_event}};
-            --res_.stats.comb_procs;
-            ++res_.stats.seq_procs;
+            it->chg_nodes.clear();
+            if (settled) {
+                --res_.stats.comb_procs;
+                ++res_.stats.seq_procs;
+            }
             gen_item(*it);
         }
         if (!restored.empty())
