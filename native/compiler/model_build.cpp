@@ -295,7 +295,7 @@ private:
         // The runtime headers that the model includes are compiled ahead.
         std::istringstream lines(source.substr(0, std::min<size_t>(source.size(), 8192)));
         for (std::string line; std::getline(lines, line);) {
-            if (line.rfind("#if", 0) == 0 || line.rfind("struct", 0) == 0 || line.rfind("namespace", 0) == 0) break;
+            if (line.rfind("struct", 0) == 0 || line.rfind("namespace", 0) == 0) break;
             if (line.rfind("#include \"velosim_", 0) == 0) prefix += line + "\n";
         }
         if (prefix.find(kRuntime) == prefix.npos) fail("the model doesn't use the runtime");
@@ -528,6 +528,10 @@ private:
             job.size = kTokensPerFile / 2;
             job.args = base;
             if (uses) job.args.insert(job.args.end(), ahead.begin(), ahead.end());
+            // A source beside the model finds the undivided header first. That one has an include guard.
+            std::error_code ec;
+            if (uses && fs::equivalent(fs::absolute(source).parent_path(), model.parent_path(), ec))
+                job.args.insert(job.args.end(), {"-include", (folder / name).string()});
             job.args.insert(job.args.end(), {"-c", source});
             objects.push_back(job.object);
             work.push_back(std::move(job));

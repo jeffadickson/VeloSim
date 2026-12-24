@@ -1621,6 +1621,11 @@ def install(namespace):
                 (tree / "CMakeCache.txt").unlink(missing_ok=True)
                 self.binary = str(velosim_sc.build_with_cmake(self, project, out, tree))
                 return
+            # Several files at once, with the runtime compiled ahead. VELOSIM_SINGLE_FILE=1 keeps the model in one.
+            builder = Path(os.environ.get("VELOSIM_CSHARP_READER", "")).with_name("velosim_build")
+            if "VELOSIM_CSHARP_CLI" in os.environ and builder.is_file():
+                at = native[1].index("clang++-19")
+                native[1][at:at] = [str(builder), "--model", str(out / "Vt.h"), "--"]
             self.step("native", *native)
             self.binary = binary
 
