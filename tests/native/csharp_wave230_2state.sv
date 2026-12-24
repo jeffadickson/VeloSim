@@ -119,7 +119,7 @@ module t;
     gb = 1'b1;
     us = 1'b0;
     #1;
-    if (y_and !== 1'b1 || y_nand !== 1'b0 || y_bufif1 !== 1'b0 || ym !== 1'b0) $stop;
+    if (y_and !== 1'b1 || y_nand !== 1'b0 || y_bufif1 !== 1'bz || ym !== 1'b0) $stop;
 
     $write("WAVE230_2STATE_OK\n");
     $finish;
