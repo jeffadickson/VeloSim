@@ -50,6 +50,8 @@ template <unsigned W> struct Lv {
     }
     bool has_unknown() const { uint64_t t = 0; for (unsigned i = 0; i < N; ++i) t |= b[i]; return t != 0; }
     bool any_one() const { uint64_t t = 0; for (unsigned i = 0; i < N; ++i) t |= a[i] & ~b[i]; return t != 0; }
+    // Lets a C++ host toggle a port, as in `model.clk = !model.clk`. Bits that are X or Z count as zero.
+    bool operator!() const { return !any_one(); }
     bool same(const Lv& o) const { uint64_t t = 0; for (unsigned i = 0; i < N; ++i) t |= (a[i] ^ o.a[i]) | (b[i] ^ o.b[i]); return t == 0; }
     unsigned bit_a(int64_t i) const { return static_cast<unsigned>((a[i >> 6] >> (i & 63)) & 1ULL); }
     unsigned bit_b(int64_t i) const { return static_cast<unsigned>((b[i >> 6] >> (i & 63)) & 1ULL); }

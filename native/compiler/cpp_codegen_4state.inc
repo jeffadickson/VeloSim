@@ -457,6 +457,10 @@ private:
                     }
                     return "vsim_rt::lv_countbits(" + gen4(args[0], a.w, a.s) + ", {" + controls + "})";
                 }
+                if ((n->name() == "$signed" || n->name() == "$unsigned") && args.size() == 1) {
+                    const SW a = self(args[0]);
+                    return gen4(args[0], a.w, a.s);
+                }
                 if (n->name() == "$isunknown" && args.size() == 1) {
                     const SW a = self(args[0]);
                     return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";
@@ -502,6 +506,11 @@ private:
                         t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())
                     return comparison;
+                if (is_real_expr(op(0)) || is_real_expr(op(1))) {
+                    const char* f = t == V::VpiNeqOp || t == V::VpiCaseNeqOp || t == V::VpiWildNeqOp ? "!="
+                                  : t == V::VpiGtOp ? ">" : t == V::VpiGeOp ? ">=" : t == V::VpiLtOp ? "<" : t == V::VpiLeOp ? "<=" : "==";
+                    return gen_real_compare4(n, sw, op(0), op(1), f);
+                }
                 SW a = self(op(0)), b = self(op(1));
                 const uint32_t Wc = std::max(a.w, b.w);
                 const bool Sc = a.s && b.s;
@@ -588,6 +597,7 @@ private:
             case V::VpiInsideOp: {
                 if (ops.empty()) return "vsim_rt::lv_false()";
                 if (is_str_expr(op(0))) return reject_value4(n, sw, "string inside unsupported in 4-state");
+                if (is_real_expr(op(0))) return gen_real_inside4(n, sw, ops);
                 SW sa = self(op(0));
                 const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
                 std::string code = "[&]() -> vsim_rt::Lv<1> {\n";
@@ -651,6 +661,33 @@ private:
             default:
                 return reject_value4(n,sw,"operator "+std::to_string(t));
         }
+    }
+
+    // Constant operands of a comparison that involves a real. The others become
+    // real too (11.8.1). A four-state variable has no real conversion here.
+    bool real_comparable4(Node* e) {
+        return e && e->object_type() == OT::Constant && (is_real_expr(e) || !const_has_unknown(e));
+    }
+    std::string gen_real_compare4(Node* n, SW sw, Node* x, Node* y, const char* op) {
+        if (!real_comparable4(x) || !real_comparable4(y)) return reject_value4(n, sw, "real comparison with an operand that is not constant");
+        return "vsim_rt::lv_bit1(" + gen_real(x) + " " + op + " " + gen_real(y) + ", 0)";
+    }
+    std::string gen_real_inside4(Node* n, SW sw, std::span<Node* const> ops) {
+        std::string test = "false";
+        for (size_t i = 0; i < ops.size(); ++i) {
+            const bool range = i && ops[i]->object_type() == OT::Range;
+            Node* lo = range ? ref1(ops[i], "Left_expr") : ops[i];
+            Node* hi = range ? ref1(ops[i], "Right_expr") : lo;
+            if (!real_comparable4(lo) || !real_comparable4(hi)) return reject_value4(n, sw, "real inside with an operand that is not constant");
+            if (!i) continue;
+            const std::string v = gen_real(ops[0]);
+            test += range ? " || (" + v + " >= " + gen_real(lo) + " && " + v + " <= " + gen_real(hi) + ")" : " || " + v + " == " + gen_real(lo);
+        }
+        return "vsim_rt::lv_bit1(" + test + ", 0)";
+    }
+    bool const_has_unknown(Node* e) {
+        const ConstVal value = parse_const(e);
+        return !value.ok || value.fill || std::ranges::any_of(value.b4, [](uint64_t word) { return word != 0; });
     }
 
     // ---------------- lvalues ----------------
@@ -1557,6 +1594,11 @@ private:
                 StartupSlot slot{};
                 auto append = [&](Node* stmt) {
                     while (stmt && stmt->object_type() == OT::DelayControl) {
+                        // Without timing support a delay does not suspend, as in two-state mode.
+                        if (!opts_.allow_delays) {
+                            stmt = ref1(stmt, "Stmt");
+                            continue;
+                        }
                         if (!advance_startup(stmt, slot) || slot.second) {
                             unsupported(stmt, "four-state procedural delay requires positive literal ticks");
                             return;
@@ -1724,7 +1766,8 @@ private:
             (void)two;
             o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + "::allx());\n";
         }
-        o += "    try {\n    init_var_values();\n";
+        // Nets carry their drivers' values before the first initial block runs.
+        o += "    try {\n    init_var_values();\n    settle();\n";
         o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
