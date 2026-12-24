@@ -28,7 +28,10 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
 - The time is processor time. The time of a run that stops after one cycle is subtracted, so start-up doesn't count.
 - Each run is made long enough to take several seconds on its simulator. A slower simulator therefore covers fewer
   cycles of the same program. Programs that end too early are marked in the report.
-- The two simulators take turns, and the report gives the median and names timings that vary by more than 10%.
+- The two simulators take turns, and the report gives the median.
+- The report calls a timing uncertain, and says why, when other programs used the machine meanwhile, when Windows was
+  busy just before or after (under WSL), or when the runs of one simulator differ by more than 15%. Don't tune against
+  those numbers. The night's file has the load for every design.
 - Before the timing, a short program runs to its end on both. It must print the same text and take the same number of
   cycles. Its speed is not reported.
 - The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
@@ -57,4 +60,5 @@ come from one more run after the timing, with `sampler.cpp` loaded into the same
 VeloSim's models are compiled with line numbers for this, which doesn't change their machine code.
 
 `ROOT/results/latest.md` is the report of the last night and `ROOT/results/nights/` has the numbers of every night. The
-column "Since the last night" compares with the last run of that design on the same machine.
+column "Since the last night" compares with the last run of that design on the same machine. "Unchanged logic" says
+whether VeloSim's model skips logic whose inputs didn't change, or why it recalculates everything.
