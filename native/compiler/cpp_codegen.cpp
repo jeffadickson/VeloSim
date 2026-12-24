@@ -24647,6 +24647,7 @@ protected:
         coro_helpers_.clear();
         coro_cls_helpers_.clear();
         coro_init_launches_.clear();
+        clock_timers_.clear();
         coro_launch_items_.clear();
         coro_trigs_.clear();
         coro_trig_map_.clear();
@@ -26495,13 +26496,13 @@ protected:
                         o += I + "    " + top + "_coro_check_triggers();\n";
                         o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         o += I + "    if (" + trig + ".last_fire_time != " + top + "_coro_now()) {\n";
-                        o += I + "      co_await " + trig + ".await_trigger(_proc);\n";
+                        o += I + "      co_await " + trig + ".await_trigger(_proc.get());\n";
                         o += I + "      if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         o += I + "    }\n";
                         o += I + "  } else for (uint64_t " + cvar + " = 0; " + cvar + " < " + cdvar + "; ++" + cvar + ") {\n";
                         o += I + "    " + top + "_coro_check_triggers();\n";
                         o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        o += I + "    co_await " + trig + ".await_trigger(_proc);\n";
+                        o += I + "    co_await " + trig + ".await_trigger(_proc.get());\n";
                         o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         o += I + "  }\n";
                     }
@@ -26513,11 +26514,11 @@ protected:
                 uint64_t ticks = 0;
                 if (literal_ticks(s, ticks)) {
                     o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
-                         std::to_string(ticks) + "ULL, _proc);\n";
+                         std::to_string(ticks) + "ULL, _proc.get());\n";
                 } else if (Node* de = ref1(s, "Delay")) {
                     if (is_real_expr(de)) {
                         const std::string tick_expr = real_ticks(gen_real(de));
-                        o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + tick_expr + ", _proc);\n";
+                        o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + tick_expr + ", _proc.get());\n";
                     } else {
                         SW dsw = self(de);
                         std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
@@ -26525,7 +26526,7 @@ protected:
                             ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
                             : ("static_cast<uint64_t>(" + dv + ")");
                         o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), (" + tick_expr + ") * " +
-                             std::to_string(scope_ticks_per_unit()) + "ULL, _proc);\n";
+                             std::to_string(scope_ticks_per_unit()) + "ULL, _proc.get());\n";
                     }
                 } else {
                     unsupported(s, "procedural delay in coroutine");
@@ -26577,7 +26578,7 @@ protected:
                 if (tid < 0) return;
                 o += I + top + "_coro_check_triggers();\n";
                 o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                o += I + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                o += I + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc.get());\n";
                 o += I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                 gen_coro_stmt(body_st, o, in);
                 return;
@@ -27075,7 +27076,7 @@ protected:
                         hb += "    co_await _cev.await_trigger(_proc, &" + top + "_coro_sched);\n";
                     } else if (!emit_coro_dyn_poll(args[1], hb, 2)) {
                         int tid = add_coro_trig(args[1], cur_scope_);
-                        if (tid >= 0) hb += "    co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                        if (tid >= 0) hb += "    co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc.get());\n";
                     }
                     hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                     hb += "    _ev.nbtrigger(" + top + "_coro_now(), 0ULL, &" + top + "_coro_sched);\n";
@@ -27202,13 +27203,13 @@ protected:
                                 hb += "      " + top + "_coro_check_triggers();\n";
                                 hb += "      if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                                 hb += "      if (" + trig + ".last_fire_time != " + top + "_coro_now()) {\n";
-                                hb += "        co_await " + trig + ".await_trigger(_proc);\n";
+                                hb += "        co_await " + trig + ".await_trigger(_proc.get());\n";
                                 hb += "      }\n";
                                 hb += "    } else {\n";
                                 hb += "      for (uint64_t _ci = 0; _ci < _cyc; ++_ci) {\n";
                                 hb += "        " + top + "_coro_check_triggers();\n";
                                 hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "        co_await " + trig + ".await_trigger(_proc);\n";
+                                hb += "        co_await " + trig + ".await_trigger(_proc.get());\n";
                                 hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                                 hb += "      }\n";
                                 hb += "    }\n";
@@ -27218,7 +27219,7 @@ protected:
                         }
                         if (cbo.output_skew_ticks > 0) {
                             hb += "    co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
-                                  std::to_string(cbo.output_skew_ticks) + "ULL, _proc);\n";
+                                  std::to_string(cbo.output_skew_ticks) + "ULL, _proc.get());\n";
                             hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         }
                         emit_store(lv, "_val", true, false, hb, 2);
@@ -27255,14 +27256,14 @@ protected:
                             return false;
                         }
                         if (!dly_var.empty()) {
-                            dst += WI + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + dly_var + ", _proc);\n";
+                            dst += WI + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + dly_var + ", _proc.get());\n";
                         } else {
                             uint64_t ticks = 0;
                             if (!literal_ticks(dc, ticks)) {
                                 unsupported(dc, "intra-assignment delay in coroutine");
                                 return false;
                             }
-                            dst += WI + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + std::to_string(ticks) + "ULL, _proc);\n";
+                            dst += WI + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + std::to_string(ticks) + "ULL, _proc.get());\n";
                         }
                         dst += WI + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         return true;
@@ -27284,7 +27285,7 @@ protected:
                             unsupported(ec, "intra-assignment event control in coroutine");
                             return false;
                         }
-                        dst += WI + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                        dst += WI + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc.get());\n";
                     }
                     dst += WI + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                     cur_scope_ = save_sc;
@@ -27831,6 +27832,34 @@ protected:
         active_dyn_scopes_ = std::move(save_dyn);
     }
 
+    // `always #5 clk = ~clk;` and the like: a process that waits a fixed time and then runs to its next turn at once.
+    // It needs no coroutine. The scheduler calls it, in turn with the processes that wake at the same time.
+    std::unordered_set<int> clock_timers_;
+    std::string clock_timer(const std::string& launch) const {
+        const size_t per = launch.rfind("_per_");
+        return per != std::string::npos && clock_timers_.count(std::stoi(launch.substr(per + 5))) ? "_clock_" + launch.substr(per + 5) : std::string();
+    }
+    static std::optional<std::string> clock_without_process(int id, const std::string& code) {
+        const std::string guard = "      if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n",
+                          wait = "      co_await _coro_sched.delay(_coro_now(), ";
+        const size_t loop = code.find("    for (;;) {\n" + guard + wait);
+        if (loop == std::string::npos) return std::nullopt;
+        size_t p = loop + 15 + guard.size() + wait.size();
+        const size_t digits = p;
+        while (p < code.size() && std::isdigit(static_cast<unsigned char>(code[p]))) ++p;
+        const std::string ticks = code.substr(digits, p - digits), rest = "ULL, _proc.get());\n" + guard, end = "    }\n    co_return;\n  }\n";
+        if (ticks.empty() || ticks.find_first_not_of('0') == std::string::npos || code.compare(p, rest.size(), rest) != 0) return std::nullopt;
+        p += rest.size();
+        if (!code.ends_with(end) || code.size() < p + end.size()) return std::nullopt;
+        const std::string body = code.substr(p, code.size() - end.size() - p);
+        for (const char* part : {"co_", "_proc", "return", "_first"})
+            if (body.find(part) != std::string::npos) return std::nullopt;
+        const std::string name = "_clock_" + std::to_string(id);
+        return "  void " + name + "_wait() {\n    using _Self = std::remove_reference_t<decltype(*this)>;\n"
+               "    _coro_sched.call_after(_coro_now(), " + ticks + "ULL, [](void* m) { static_cast<_Self*>(m)->" + name + "(); }, this, " + name + "_touches);\n  }\n"
+               "  void " + name + "() {\n    if (_finished) return;\n" + body + "    if (!_finished) " + name + "_wait();\n  }\n";
+    }
+
     void emit_coro_item(Item& it) {
         const int hid = coro_helper_id_++;
         const bool is_per = (it.k == IK::Periodic);
@@ -27854,7 +27883,7 @@ protected:
                 h += "      if (!_first) {\n";
                 h += "        _coro_check_triggers();\n";
                 h += "        if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
-                h += "        co_await _ctrig_" + std::to_string(tid) + ".await_trigger(_proc);\n";
+                h += "        co_await _ctrig_" + std::to_string(tid) + ".await_trigger(_proc.get());\n";
                 h += "        if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n";
                 h += "      }\n";
                 h += "      _first = false;\n";
@@ -27876,10 +27905,13 @@ protected:
         }
         h += "    co_return;\n";
         h += "  }\n";
-        coro_helpers_ += h;
         in_coro_periodic_ = save_per;
         cur_scope_ = save_sc;
         active_dyn_scopes_ = std::move(save_dyn);
+        if (auto timer = is_per ? clock_without_process(hid, h) : std::nullopt) {
+            coro_helpers_ += *timer;
+            clock_timers_.insert(hid);
+        } else coro_helpers_ += h;
         coro_init_launches_.push_back(hname);
         coro_launch_items_.emplace_back(&it, std::move(h));
     }
@@ -28159,6 +28191,9 @@ protected:
         if (!cb_hist_rec.empty()) o += "    if (!_finished) {\n" + cb_hist_rec + "    }\n";
         o += "    if (_finished) _coro_clear();\n";
         o += "  }\n";
+        for (size_t i = 0; i < coro_init_launches_.size(); ++i)
+            if (const std::string name = clock_timer(coro_init_launches_[i]); !name.empty())
+                o += "  static constexpr uint8_t " + name + "_touches = " + (skips_settle_ ? std::to_string(static_cast<int>(coro_touches_[i])) : "vsim_rt::TOUCH_ANY") + ";\n";
         o += "  void _coro_start() {\n";
         std::string start_body;
         if (any_oop_) start_body += "    _Owner _own(this);\n";
@@ -28167,6 +28202,10 @@ protected:
         for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
             const std::string& hn = coro_init_launches_[i];
             start_body += "    if (!_finished) {\n";
+            if (const std::string name = clock_timer(hn); !name.empty()) {
+                start_body += "      " + name + "_wait();\n      _coro_check_triggers();\n    }\n";
+                continue;
+            }
             start_body += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";

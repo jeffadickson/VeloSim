@@ -1907,6 +1907,25 @@ child 9" OR NOT err STREQUAL "")
 PORTS 4" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A port showed a value too early, or a stored string woke nothing ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "quietclock")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "at 15: 0 1
+done at 100: a 24 late 84
+slow 105: a 24 b 31 c 54 seen 21 11
+edge 115: a 27 swap 50 61
+after 120: a 30 swap 61 77
+done at 270: a 75 late 900
+done at 420: a 120 late 2340
+done at 590: a 171 late 4788
+end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A clock or a register moved out of turn ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_clock_[0-9]+_wait\\(\\);")
+      message(FATAL_ERROR "A clock runs as a process")
+    endif()
+    if(model MATCHES "unread = static_cast")
+      message(FATAL_ERROR "Logic that nothing reads was kept")
+    endif()
   elseif(probe STREQUAL "forceskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "forced 20 40
 held 20 40 07
