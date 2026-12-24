@@ -77,6 +77,7 @@ set(registered_probes
   settleloop
   settleskip
   portrace
+  manyprocesses
   copyread
   onlychanged
   buspieces
