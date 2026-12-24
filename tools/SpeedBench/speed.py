@@ -545,7 +545,10 @@ class Bench:
                               capture_output=True, text=True, timeout=300)
         (self.work / design.name / "wavediff.txt").write_text(done.stdout + done.stderr)
         lines = (done.stdout if done.returncode == 1 else done.stderr or done.stdout).strip().splitlines()
-        return {"equal": done.returncode == 0, "status": done.returncode, "differences": len(lines),
+        if done.returncode == 1:  # Each simulator numbers the files it opens in its own way.
+            lines = [l for l in lines if not re.search(r" 10{22}[01]{9} != 10{22}[01]{9}$", l)]
+        return {"equal": done.returncode == 0 or (done.returncode == 1 and not lines), "status": done.returncode,
+                "differences": len(lines),
                 "first": lines[0][:300] if lines else "", "cycles": design.wave_cycles, "signals": shared,
                 "only_velosim": only[0], "only_verilator": only[1]}
 

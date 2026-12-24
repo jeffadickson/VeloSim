@@ -31,7 +31,8 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
 - The two simulators take turns, and the report gives the median and names timings that vary by more than 10%.
 - Before the timing, a short program runs to its end on both. It must print the same text and take the same number of
   cycles. Its speed is not reported.
-- The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record.
+- The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
+  except the numbers of opened files, which each simulator chooses itself.
 
 A design that VeloSim can't build or run stays in the report as a failure, with the reason.
 
