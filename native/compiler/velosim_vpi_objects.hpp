@@ -584,6 +584,8 @@ public:
         return give(std::move(o));
     }
     const std::vector<Scope*>& tops() const { return tops_; }
+    const std::deque<Scope>& scopes() const { return scopes_; }
+    std::shared_ptr<void>& names() { return names_; }
 
     // ---- values ----
     static char* where(const Obj& o) { return o.var->base + (o.bit >> 3); }
@@ -1095,10 +1097,12 @@ private:
         pending_.clear();
         tops_.clear(); scopes_.clear(); vars_.clear(); types_.clear(); constants_.clear(); texts_.clear(); text_arrays_.clear();
         context_ = nullptr; model_ = nullptr; settle_ = nullptr; root_.clear();
+        names_.reset();
     }
 
     VerilatedContext* context_ = nullptr;
     const void* model_ = nullptr;
+    std::shared_ptr<void> names_; // The description as Verilator's scope and variable classes, once asked for.
     std::string root_, product_ = "VeloSim";
     std::function<void()> settle_;
     std::deque<Type> types_;
@@ -1469,6 +1473,127 @@ struct VerilatedVpi {
     static void selfTest() {}
     static void dumpCbs() {}
 };
+
+// ---- the same description as Verilator's own scope and variable classes ----
+enum VerilatedVarType : uint8_t {
+    VLVT_UNKNOWN = 0, VLVT_PTR, VLVT_UINT8, VLVT_UINT16, VLVT_UINT32, VLVT_UINT64, VLVT_WDATA, VLVT_STRING, VLVT_REAL, VLVT_STRUCT, VLVT_UNION
+};
+struct VerilatedCStrCmp { bool operator()(const char* a, const char* b) const { return std::strcmp(a, b) < 0; } };
+
+class VerilatedRange {
+    vsim_vpi::Range range_;
+public:
+    explicit VerilatedRange(vsim_vpi::Range r) : range_(r) {}
+    int left() const { return range_.left; }
+    int right() const { return range_.right; }
+    int low() const { return range_.low(); }
+    int high() const { return range_.high(); }
+    int elements() const { return static_cast<int>(range_.size()); }
+    int increment() const { return left() >= right() ? 1 : -1; }
+};
+
+class VerilatedVar {
+    const vsim_vpi::Var* var_;
+    std::vector<VerilatedRange> ranges_; // unpacked, then packed
+public:
+    explicit VerilatedVar(const vsim_vpi::Var& v) : var_(&v) {
+        for (const auto& d : v.dims) ranges_.emplace_back(d.range);
+        for (const auto& r : v.type->packed) ranges_.emplace_back(r);
+    }
+    const char* name() const { return var_->name.c_str(); }
+    void* datap() const { return var_->base; }
+    bool isParam() const { return var_->flags & vsim_vpi::VAR_PARAM; }
+    bool isPublicRW() const { return var_->flags & vsim_vpi::VAR_WRITABLE; }
+    bool isForceable() const { return var_->flags & vsim_vpi::VAR_FORCEABLE; }
+    bool isContinuously() const { return var_->flags & vsim_vpi::VAR_CONTINUOUS; }
+    bool isNet() const { return var_->flags & vsim_vpi::VAR_NET; }
+    bool isSigned() const { return var_->type->sgn; }
+    bool isBitVar() const { return var_->type->bit; }
+    VerilatedVarType vltype() const {
+        using vsim_vpi::Kind;
+        switch (var_->type->kind) {
+            case Kind::Real: case Kind::ShortReal: return VLVT_REAL;
+            case Kind::String: return VLVT_STRING;
+            case Kind::Struct: return VLVT_STRUCT;
+            case Kind::Union: return VLVT_UNION;
+            case Kind::Vector: break;
+        }
+        const uint32_t w = var_->type->width;
+        return w <= 8 ? VLVT_UINT8 : w <= 16 ? VLVT_UINT16 : w <= 32 ? VLVT_UINT32 : w <= 64 ? VLVT_UINT64 : VLVT_WDATA;
+    }
+    uint32_t entBits() const { return var_->type->width; }
+    // Wide values are kept in 64-bit words here, in 32-bit words by Verilator.
+    uint32_t entSize() const {
+        switch (vltype()) {
+            case VLVT_STRING: return sizeof(std::string);
+            case VLVT_REAL: return var_->type->kind == vsim_vpi::Kind::ShortReal ? sizeof(float) : sizeof(double);
+            default: return vsim_rt::stride_of(var_->type->width);
+        }
+    }
+    int udims() const { return static_cast<int>(var_->dims.size()); }
+    int pdims() const { return static_cast<int>(ranges_.size()) - udims(); }
+    int dims() const { return static_cast<int>(ranges_.size()); }
+    const VerilatedRange* range(int dim) const { return dim >= 0 && dim < dims() ? &ranges_[static_cast<size_t>(dim)] : nullptr; }
+};
+class VerilatedVarNameMap : public std::map<const char*, VerilatedVar, VerilatedCStrCmp> {};
+
+class VerilatedScope {
+    std::string name_;
+    const vsim_vpi::Scope* scope_;
+    mutable VerilatedVarNameMap vars_;
+public:
+    enum Type : uint8_t { SCOPE_MODULE, SCOPE_OTHER, SCOPE_PACKAGE };
+    VerilatedScope(std::string name, const vsim_vpi::Scope& s) : name_(std::move(name)), scope_(&s) {
+        for (const auto* v : s.vars) vars_.emplace(v->name.c_str(), VerilatedVar(*v));
+    }
+    const char* name() const { return name_.c_str(); }
+    const char* identifier() const { return scope_->name.c_str(); }
+    const char* defname() const { return scope_->def.c_str(); }
+    int8_t timeunit() const { return static_cast<int8_t>(scope_->unit); }
+    Type type() const {
+        using Is = vsim_vpi::Scope::Is;
+        return scope_->is == Is::Module ? SCOPE_MODULE : scope_->is == Is::Package ? SCOPE_PACKAGE : SCOPE_OTHER;
+    }
+    VerilatedVar* varFind(const char* name) const {
+        const auto it = vars_.find(name);
+        return it == vars_.end() ? nullptr : &it->second;
+    }
+    VerilatedVarNameMap* varsp() const { return vars_.empty() ? nullptr : &vars_; }
+    void scopeDump() const {
+        std::printf("    SCOPE %p: %s\n", static_cast<const void*>(this), name());
+        for (const auto& [n, v] : vars_) std::printf("       VAR %p: %s\n", v.datap(), n);
+    }
+};
+class VerilatedScopeNameMap : public std::map<const char*, const VerilatedScope*, VerilatedCStrCmp> {};
+
+namespace vsim_vpi {
+struct ScopeNames {
+    std::deque<VerilatedScope> scopes;
+    VerilatedScopeNameMap map;
+    static ScopeNames& get() {
+        Design& d = Design::instance();
+        if (!d.names()) {
+            auto made = std::make_shared<ScopeNames>();
+            for (const Scope& s : d.scopes()) {
+                std::string name = d.full_name(&s);
+                if (s.is == Scope::Is::Package) name.resize(name.size() - 2);
+                const auto& scope = made->scopes.emplace_back(std::move(name), s);
+                made->map.emplace(scope.name(), &scope);
+            }
+            d.names() = made;
+        }
+        return *std::static_pointer_cast<ScopeNames>(d.names());
+    }
+};
+} // namespace vsim_vpi
+inline const VerilatedScopeNameMap* Verilated::scopeNameMap() { return &vsim_vpi::ScopeNames::get().map; }
+inline const VerilatedScope* Verilated::scopeFind(const char* name) {
+    const auto& map = *scopeNameMap();
+    const auto it = name ? map.find(name) : map.end();
+    return it == map.end() ? nullptr : it->second;
+}
+inline const VerilatedScopeNameMap* VerilatedContext::scopeNameMap() { return Verilated::scopeNameMap(); }
+inline const VerilatedScope* VerilatedContext::scopeFind(const char* name) const { return Verilated::scopeFind(name); }
 
 // ---- small utilities that applications written for Verilator use ----
 #ifndef VL_PRINTF

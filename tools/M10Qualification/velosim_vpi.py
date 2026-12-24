@@ -1,6 +1,6 @@
-"""VPI drivers for the C# path: --vpi models, linked C++ applications and drivers that bring their own main().
+"""C++ applications for the C# path: --vpi models, linked applications and drivers that bring their own main().
 
-velosim_backend.Simulator.compile() hands over every request that names --vpi. The option list here is closed: a
+velosim_backend.Simulator.compile() hands over every request that names --vpi or links a main program of its own. The option list here is closed: a
 switch that is not known to be harmless or supported makes the driver fail as unsupported.
 """
 from pathlib import Path
@@ -12,7 +12,8 @@ import subprocess
 SOURCES = (".c", ".cpp", ".cc", ".cxx")
 HDL = (".v", ".sv", ".vh", ".svh", ".vg")
 # Accepted without effect: warning policy, names inside Verilator's own output, optimizer and build tuning.
-IGNORED = {"--no-l2name", "-no-l2name", "--timing", "--cc", "-fno-inline", "--fno-inline", "--assert"}
+IGNORED = {"--no-l2name", "-no-l2name", "--timing", "--cc", "-fno-inline", "--fno-inline", "--assert", "-fno-dfg", "--no-json-edit-nums"}
+LANGUAGES = {"1364-1995", "1364-2001", "1364-2005", "1800-2005", "1800-2009", "1800-2012", "1800-2017", "1800-2023"}
 IGNORED_OPERAND = {"--build-jobs": r"[0-9]+", "--output-groups": r"[0-9]+", "--CFLAGS": r"-O[0-3s]", "-CFLAGS": r"-O[0-3s]"}
 RULES = {"public_flat_rw": "flat_rw", "public": "flat_rw", "public_flat_rd": "flat_rd", "public_flat": "flat_rw",
          "forceable": "forceable", "public_module": "module"}
@@ -27,21 +28,29 @@ def words(groups):
 
 
 def wanted(p):
-    return any("--vpi" in words(p.get(group)) for group in ("verilator_flags2", "v_flags2"))
+    given = words(p.get("verilator_flags2")) + words(p.get("v_flags2"))
+    return "--vpi" in given or ("--exe" in given and "--main" not in given and not p["make_main"])
 
 
 def escape(text):
     return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
-def control_rules(path):
-    """Translate the visibility directives of a Verilator control file; refuse any other directive."""
+def control_rules(path, formats=None):
+    """Translate the visibility directives of a Verilator control file; refuse any other directive.
+
+    `formats` receives the subroutine arguments that take a format and its values.
+    """
     text = re.sub(r"//[^\n]*|/\*.*?\*/", "", Path(path).read_text(encoding="utf-8"), flags=re.S)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if lines[:1] != ["`verilator_config"]:
         raise Refused("control file " + path)
     out = []
     for line in lines[1:]:
+        m = re.fullmatch(r'sformat\s+-task\s+"(\w+)"\s+-var\s+"(\w+)"', line)
+        if m and formats is not None:
+            formats.append(f"{m[1]}.{m[2]}")
+            continue
         m = re.fullmatch(r'(\w+)\s+-module\s+"([^"]*)"(?:\s+-(?:var|param)\s+"([^"]*)")?(?:\s+@\s*\([^)]*\))?', line)
         kind = RULES.get(m[1]) if m else None
         if kind is None or (kind == "module") != (m[3] is None):
@@ -109,6 +118,11 @@ class Request:
                 if flag not in ("-ldl", "-rdynamic"):
                     raise Refused("link option " + flag)
                 self.link.append(flag)
+        elif word in ("-language", "--language"):
+            value = operand()
+            if value not in LANGUAGES:
+                raise Refused("option --language " + value)
+            self.frontend.extend(("--language", value))
         elif word == "-y":
             self.frontend.extend((word, operand()))
         elif word.startswith("+define+"):
@@ -122,7 +136,10 @@ class Request:
         elif word.startswith(("-", "+")):
             raise Refused("option " + word)
         elif word.endswith(".vlt"):
-            self.rules.extend(control_rules(word))
+            formats = []
+            self.rules.extend(control_rules(word, formats))
+            for argument in formats:
+                self.frontend.extend(("--format-argument", argument))
         elif word.endswith(SOURCES):
             if word not in self.sources:
                 self.sources.append(word)
@@ -134,12 +151,15 @@ class Request:
 
 def write_headers(out, prefix):
     """Give application sources the header names that Verilator generates or installs."""
-    for name in ("verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_syms.h", "verilated_imp.h"):
+    for name in ("verilated.h", "verilated_vpi.h", "verilated_vcd_c.h", "verilated_syms.h", "verilated_imp.h",
+                 "verilatedos.h", "verilated_dpi.h"):
         (out / name).write_text('#pragma once\n#include "velosim_verilated.hpp"\nusing namespace std::literals;\n', encoding="utf-8")
     for name in ("vpi_user.h", "sv_vpi_user.h"):
         (out / name).write_text('#pragma once\n#include "velosim_vpi_decls.h"\n', encoding="utf-8")
     if prefix != "Vt":
         (out / (prefix + ".h")).write_text(f'#pragma once\n#include "Vt.h"\nusing {prefix} = Vt;\n', encoding="utf-8")
+    # The model itself carries the names that Verilator keeps in a separate root class.
+    (out / (prefix + "___024root.h")).write_text(f'#pragma once\n#include "{prefix}.h"\n', encoding="utf-8")
 
 
 def compile(test, p):  # pylint: disable=redefined-builtin
@@ -148,6 +168,8 @@ def compile(test, p):  # pylint: disable=redefined-builtin
         request = Request(p)
         if p.get("fails") or p.get("expect_filename") or p.get("verilator_flags3") or p.get("driver_verilator_flags"):
             raise Refused("compile expectation")
+        if p.get("save_time"):
+            raise Refused("saved models")
         if request.exe and request.binary:
             raise Refused("--exe with --binary")
         own_main = request.exe and not p["make_main"]
@@ -157,7 +179,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
         if not own_main and not request.binary and not (p["make_main"] and p["make_top_shell"]):
             raise Refused("model without a main program")
     except (Refused, OSError, UnicodeError) as reason:
-        test.unsupported(f"VPI driver contract: {reason}")
+        test.unsupported(f"application contract: {reason}")
         return
 
     def managed(path):
@@ -190,12 +212,15 @@ def compile(test, p):  # pylint: disable=redefined-builtin
         generate.append("--trace")
     if own_main or request.binary:
         generate.append("--self-driven")  # These mains leave the model unnamed.
+    if own_main:
+        generate.append("--root-access")
     test.step("generate", 300, generate, test.compile_log_filename)
     write_headers(out, prefix)
 
     common = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", "-pthread", "-I" + str(out),
               "-I" + os.environ["VELOSIM_CSHARP_RUNTIME"], "-DVERILATOR=1", "-DVELOSIM_VPI_OBJECTS",
-              "-DVM_PREFIX=" + prefix, f"-DVM_PREFIX_INCLUDE=<{prefix}.h>", "-DTEST_OBJ_DIR=" + str(test.obj_dir),
+              "-DVM_PREFIX=" + prefix, f"-DVM_PREFIX_INCLUDE=<{prefix}.h>",
+              f"-DVM_PREFIX_ROOT_INCLUDE=<{prefix}___024root.h>", "-DTEST_OBJ_DIR=" + str(test.obj_dir),
               f"-DVM_TRACE={int(request.trace)}", "-DVM_TRACE_FST=0", "-DVM_COVERAGE=0", "-DVM_SC=0",
               "-D" + test.name.upper(), *request.defines]
     if own_main or request.binary:

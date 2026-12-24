@@ -983,7 +983,12 @@ class VpiRequests(unittest.TestCase):
     def test_selection(self):
         import velosim_vpi
         self.assertTrue(velosim_vpi.wanted(dict(verilator_flags2=["--exe --vpi x.cpp"], v_flags2=[])))
-        self.assertFalse(velosim_vpi.wanted(dict(verilator_flags2=["--exe x.cpp"], v_flags2=["+define+vpi"])))
+        self.assertFalse(velosim_vpi.wanted(dict(verilator_flags2=["x.cpp"], v_flags2=["+define+vpi"])))
+        # The driver's own main program needs no VPI, but a generated one is not the driver's.
+        own = dict(verilator_flags2=["--exe x.cpp"], v_flags2=[], make_main=False)
+        self.assertTrue(velosim_vpi.wanted(own))
+        self.assertFalse(velosim_vpi.wanted({**own, "make_main": True}))
+        self.assertFalse(velosim_vpi.wanted({**own, "verilator_flags2": ["--exe --main x.cpp"]}))
 
     def test_options(self):
         made = self.request("--exe --vpi --public-depth 1 -LDFLAGS '-ldl -rdynamic' +define+A=1 -Wno-WIDTH t/a.cpp t/a.cpp")
@@ -1005,6 +1010,12 @@ class VpiRequests(unittest.TestCase):
             path = Path(tmp) / "a.vlt"
             path.write_text('`verilator_config // note\npublic_flat_rw -module "t" -var "a*" @(posedge t.clk)\npublic_module -module "sub"\n')
             self.assertEqual(velosim_vpi.control_rules(path), ["rule\tflat_rw\tt\ta*", "rule\tmodule\tsub\t"])
+            path.write_text('`verilator_config\nsformat -task "show" -var "text"\n')
+            formats = []
+            self.assertEqual((velosim_vpi.control_rules(path, formats), formats), ([], ["show.text"]))
+            self.assertEqual(self.request("--exe --vpi " + str(path)).frontend, ["--format-argument", "show.text"])
+            with self.assertRaises(velosim_vpi.Refused):
+                velosim_vpi.control_rules(path)
             path.write_text('`verilator_config\nlint_off -rule WIDTH\n')
             with self.assertRaises(velosim_vpi.Refused):
                 velosim_vpi.control_rules(path)

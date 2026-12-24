@@ -42,20 +42,21 @@ def require_gate_dependencies():
 # drop. A driver that inspects their output still fails its own check. Options
 # with an effect on simulation results (such as --converge-limit) stay rejected.
 TOOL_FLAGS = frozenset((
-    "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
+    "--debug", "--debug-collision", "--dump-tree", "--dump-tree-addrids", "--no-json-edit-nums",
     "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
-    "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree",
+    "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree", "--build",
     "-fno-dfg", "--report-unoptflat",
     "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
 TOOL_OPERANDS = {
-    "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
+    "--compiler": r"clang|gcc|msvc", "--debugi": r"[0-9]", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
-    "--reloop-limit": r"[0-9]{1,10}", "--fslice-element-limit": r"[0-9]{1,10}",
+    "--reloop-limit": r"[0-9]{1,10}", "-j": r"[0-9]{1,4}", "-MAKEFLAGS": r"-p", "--build-jobs": r"[0-9]{1,4}",
+    "--fslice-element-limit": r"[0-9]{1,10}",
     "--dumpi-V3AssertProp": r"[0-9]",
     "--dumpi-V3SchedAcyclic": r"[0-9]",
     "--public": r"--private",  # the second one cancels the first
@@ -140,6 +141,11 @@ def pinned_environment(text):
                       for option, value in zip(words[1::2], words[2::2])))
     return words if placed else None
 
+
+# Legal designs that Verilator stops with DIDNOTCONVERGE. Their only process is
+# `always @* x = f(x);`, which waits for a change of x that nothing makes: a
+# process cannot wake itself (IEEE 1800-2023 9.4.2). A correct model runs quietly.
+SELF_WAKING = frozenset(("t/t_unopt_converge.v", "t/t_unopt_converge_initial.v"))
 
 # Run goldens that record a stop caused by a bug in Verilator itself. The design
 # checks its own result, so these drivers pass only if every check in it holds
@@ -304,6 +310,7 @@ def install(namespace):
             self.accepted = []
             self.differs = False
             self.limit_golden = None
+            self.translated = None
             self.trace_format = "vcd-c"
             self.binary = None
             self.vpi_linked = False  # The driver's VPI application is part of the binary.
@@ -421,13 +428,52 @@ def install(namespace):
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
+            model_name = None
+            savable = False
+            translate_only = False
             reports = set()
             if csharp and not projection:
+                # A few drivers ask for a generated main program among the basic options.
+                p["verilator_flags2"] = [*(word for word in velosim_vpi.words(p.get("verilator_flags"))
+                                           if word in ("--exe", "--build", "--main")), *p.get("verilator_flags2", [])]
+                words = velosim_vpi.words(p["verilator_flags2"])
+                if "--main-top-name" in words[:-1]:
+                    index = words.index("--main-top-name")
+                    model_name = "" if words[index + 1] == "-" else words[index + 1]
+                    del words[index:index + 2]
+                if "--main" not in words and p["make_main"] and "--exe" in words:
+                    # The program to link is the wrapper that the driver writes itself, named or not.
+                    words = [word for word in words if word not in ("--exe", "../" + self.main_filename)]
+                stage = {"--verilate", "--no-verilate"}.intersection(words)
+                if stage:
+                    # The driver asks for the translation and the C++ build in separate calls.
+                    links = p.get("verilator_make_gmake", True)
+                    words, _ = split_tool_options([shlex.quote(word) for word in words if word not in stage])
+                    if len(stage) > 1 or set(words) - {"--cc"} or "--no-verilate" in stage and links and not self.translated:
+                        self.unsupported("translation stage")
+                        return
+                    if "--no-verilate" in stage:
+                        if links:
+                            self.step("native", *self.translated)
+                            self.binary = self.translated[1][-1]
+                        return
+                    translate_only = not links
+                p["verilator_flags2"] = [shlex.quote(word) for word in words]
                 for group in ("verilator_flags2", "v_flags2"):
+                    kept = velosim_vpi.words(p.get(group))
+                    if "--savable" in kept and p["make_main"]:
+                        savable = True
+                        p[group] = [shlex.quote(word) for word in kept if word != "--savable"]
                     kept, found = split_report_options(p.get(group, []))
                     if found:
                         p[group] = [shlex.quote(word) for word in kept]
                         reports |= found
+                    if p["top_filename"] in SELF_WAKING:
+                        # The limit counts repetitions that this design never needs.
+                        kept = velosim_vpi.words(p.get(group))
+                        if "--converge-limit" in kept[:-1]:
+                            index = kept.index("--converge-limit")
+                            p[group] = [shlex.quote(word) for word in kept[:index] + kept[index + 2:]]
                     kept, dropped = split_tool_options(p.get(group, []))
                     if dropped:
                         p[group] = [shlex.quote(word) for word in kept]
@@ -674,22 +720,27 @@ def install(namespace):
                 "--lint-only", "-Mdir", self.obj_dir, "--debug-check"]
             unlinked = csharp and p.get("verilator_make_gmake", True) is False
             header_dir = None
+            words = []
             if unlinked:
                 words = [word for group in p.get("verilator_flags", []) for word in shlex.split(group)]
                 if "--dpi-hdr-only" in words and "-Mdir" in words[:-1]:
                     header_dir = Path(words[words.index("-Mdir") + 1])
+            if (unlinked and not p["make_main"] and not p["make_top_shell"] and not options
+                    and "--lint-only" not in words):
+                lint = True  # Only the translation is asked for, and nothing can be linked.
             if lint:
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
                         or not refusal and (options or p.get("expect_filename") or p.get("fails"))
                         or p.get("timing_loop") or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
             bad_make_flags = any(
-                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1")
+                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1", "CPPFLAGS_ADD=-DVL_NO_LEGACY",
+                            "CPPFLAGS_ADD=-DVL_DEBUG", "CPPFLAGS_ADD=-UVL_DEBUG")
                 for group in (p.get("make_flags") or [])
                 for tok in shlex.split(group)
             )
-            if ((not lint and ((not p["make_main"] and not model_main) or not p["make_top_shell"]))
-                    or p["make_pli"] or bad_make_flags or p.get("save_time")):
+            if ((not lint and not model_main and not (p["make_main"] and p["make_top_shell"]))
+                    or p["make_pli"] or bad_make_flags or (p.get("save_time") and not savable)):
                 self.unsupported("custom host or PLI")
             timed = p.get("timing_loop", False)
             limit, scale = p["sim_time"], p["main_time_multiplier"]
@@ -1192,6 +1243,8 @@ def install(namespace):
                     generate.append("--autoflush")
                 if self_driven:
                     generate.append("--self-driven")
+                    if model_name:
+                        generate.extend(["--model-name", model_name])
                 if x_assign_mode is not None:
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:
@@ -1219,6 +1272,8 @@ def install(namespace):
                     if report in reports:
                         path.unlink(missing_ok=True)
                         generate.extend([option, str(path)])
+                if savable:
+                    generate.append("--savable")
                 self.step("generate", 300, generate, self.compile_log_filename)
                 if header_dir is not None:
                     header_dir.mkdir(parents=True, exist_ok=True)
@@ -1263,13 +1318,18 @@ def install(namespace):
             binary = str(out / "Vt")
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
-            self.step("native", 900, ["env", "TMPDIR=" + str(out.resolve()),
+            native = (900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
                       "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
-                      f"-DVS_MULT={scale}ULL", "upstream_host.cpp", *dpi_objs,
+                      f"-DVS_MULT={scale}ULL",
+                      *([f'-DVS_SAVE_FILE="{self.obj_dir}/saved.vltsv"'] if savable else []), "upstream_host.cpp", *dpi_objs,
                       "-o", binary], str(out / "native.log"))
+            if translate_only:
+                self.translated = native
+                return
+            self.step("native", *native)
             self.binary = binary
 
         def execute(self, **kwargs):
@@ -1309,6 +1369,20 @@ def install(namespace):
             # Some drivers run their failing check only when test.vlt_all is
             # true. Building the model alone must not count as that check.
             golden = getattr(self, "golden_filename", None)
+            if ("VELOSIM_CSHARP_CLI" in os.environ and self.top_filename in SELF_WAKING
+                    and self.binary and not self.errors):
+                # The golden records Verilator's limit. Run the model for the
+                # driver's usual time instead: it may print and change nothing.
+                log = self.obj_dir + "/self_waking.log"
+                # The host returns 3 at the time limit, since nothing calls $finish.
+                self.step("simulate", 120, ["sh", "-c", '"$0"; test $? -eq 3', self.binary], log, check_finished=False)
+                text = Path(log).read_text(encoding="utf-8", errors="replace")
+                if text.strip() != "NO_FINISH":
+                    self.error("VSIM_ORACLE: self-waking process ran: " + text[:200])
+                    return
+                self.limit_golden = digest(golden)
+                super().passes(*args, **kwargs)
+                return
             if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
                     and not any(event["checks"].get("expect_filename") == golden
                                 or event.get("verilator_bug_golden")

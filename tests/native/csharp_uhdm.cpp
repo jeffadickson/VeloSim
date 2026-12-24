@@ -49,7 +49,7 @@ int usage() {
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
-                 "[--stats file] [--make-json file]\n";
+                 "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file]\n";
     return 2;
 }
 
@@ -101,7 +101,7 @@ bool read_vpi_records(const std::string& path, velosim::compiler::EmitOptions& o
             m.name = f[5];
             opts.vpi_marks.push_back(std::move(m));
         } else if (f[0] == "block" && f.size() == 3) {
-            if (f[1] == "header") opts.header_blocks.push_back(f[2]);
+            if (f[1] == "header" || f[1] == "imp_header") opts.header_blocks.push_back(f[2]);
         } else if (f[0] == "rule" && f.size() == 4) {
             const auto kind = mark_kind(f[1]);
             if (!kind) return false;
@@ -204,6 +204,17 @@ int main(int argc, char** argv) {
         } else if (arg == "--public-params") {
             opts.vpi_public_params = true;
             ++i;
+        } else if (arg == "--savable") {
+            opts.savable = true;
+            ++i;
+        } else if (arg == "--root-access") {
+            opts.root_access = true;
+            ++i;
+        } else if (arg == "--model-name") {
+            // The host's name for the model starts every hierarchical name; it may be empty.
+            if (i + 1 >= argc) return usage();
+            opts.scope_root = argv[i + 1];
+            i += 2;
         } else if (arg == "--public-ignore") {
             opts.vpi_public_ignore = true;
             ++i;
@@ -280,7 +291,7 @@ int main(int argc, char** argv) {
             return usage();
         }
     }
-    if (opts.vpi_objects && opts.four_state) return usage();
+    if ((opts.vpi_objects && opts.four_state) || (opts.root_access && !opts.vpi_objects) || (opts.savable && opts.four_state)) return usage();
     if (opts.vpi_objects && opts.emit_vpi) {
         opts.emit_vpi = false; // The object model takes the place of the flat registry.
         opts.vpi_public_flat_rw = true;
