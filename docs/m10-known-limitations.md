@@ -1611,6 +1611,7 @@ Strings, class handles, events, class properties, records with such members, and
 - Not tracked: `z` read through a virtual interface, elements of unpacked net arrays that are also used whole or sliced, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
 - An unpacked array of `tri`, `wand`, `wor` or similar nets is stored as a vector when its module only selects single elements. Drivers then resolve per element, and VPI and traces show one vector.
 - A subroutine that an interface declares `extern`, or that a modport exports with its full prototype, runs the body given in the exporting module. `extern forkjoin` is refused.
+- `force` and `release` with a variable index in the target are refused (IEEE 1800-2023 10.6.2), as in Verilator. Constant selects of a variable are accepted, which is an extension in both.
 - A net that also has a delayed driver keeps the older per-item lowering.
 
 ### Timing and suspension
