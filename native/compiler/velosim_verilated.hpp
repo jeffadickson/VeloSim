@@ -3677,6 +3677,15 @@ struct VProcActiveGuard {
     }
 };
 
+// The reference that a wait stores. A process that waits by plain pointer is about to return to
+// whoever resumed it, so it can take the reference held for the active process instead of counting.
+inline std::shared_ptr<VProc> wait_owner(std::shared_ptr<VProc>&& p) noexcept { return std::move(p); }
+inline std::shared_ptr<VProc> wait_owner(VProc* p) {
+    auto& active = g_active_vproc;
+    if (active.get() == p) return std::move(active);
+    return p ? p->shared_from_this() : nullptr;
+}
+
 struct VProcFinishGuard {
     std::shared_ptr<VProc> proc;
     ~VProcFinishGuard() { if (proc) proc->finish(); }
@@ -3904,30 +3913,66 @@ struct VCoro {
     }
 };
 
-// Processes in a `#delay`, by deadline and then in the order they started waiting. The first one
-// stays outside the map, so a design whose only delay is its clock never touches the map.
-struct VTimedQueue {
-    bool empty() const noexcept { return !first.slot && rest.empty(); }
-    size_t size() const noexcept { return rest.size() + (first.slot ? 1 : 0); }
-    // Deadline of the first process. The queue must not be empty.
-    uint64_t next_at() const noexcept { return first.slot ? first_at : rest.begin()->first; }
+// What happens at a point in time: a process wakes, or a function runs that needs no process, such
+// as a clock that inverts itself. `touches` says for a function what it does for a process.
+struct VTimed {
+    using Call = void (*)(void*);
+    VCoroHandle process;
+    Call call = nullptr;
+    void* self = nullptr;
+    uint8_t touches = TOUCH_ANY;
 
-    void add(uint64_t deadline, VCoroHandle&& h) {
+    VTimed() = default;
+    VTimed(VCoroHandle&& h) noexcept : process(std::move(h)) {}
+    VTimed(Call fn, void* object, uint8_t touch) noexcept : call(fn), self(object), touches(touch) {}
+    VTimed(VTimed&& o) noexcept
+        : process(std::move(o.process)), call(std::exchange(o.call, nullptr)), self(o.self), touches(o.touches) {}
+    VTimed& operator=(VTimed&& o) noexcept {
+        process = std::move(o.process);
+        call = std::exchange(o.call, nullptr);
+        self = o.self;
+        touches = o.touches;
+        return *this;
+    }
+
+    bool empty() const noexcept { return !call && !process.slot; }
+    bool dead() const { return !call && process.dead(); }
+    bool run() {
+        if (!call) return process.resume();
+        const uint8_t outer = g_touches.running;
+        g_touches.add(outer);
+        g_touches.running = touches;
+        call(self);
+        g_touches.add(touches);
+        g_touches.running = outer;
+        return true;
+    }
+};
+
+// Entries by deadline and then in the order they were added. The first one stays
+// outside the map, so a design whose only delay is its clock never touches the map.
+struct VTimedQueue {
+    bool empty() const noexcept { return first.empty() && rest.empty(); }
+    size_t size() const noexcept { return rest.size() + (first.empty() ? 0 : 1); }
+    // Deadline of the first entry. The queue must not be empty.
+    uint64_t next_at() const noexcept { return first.empty() ? rest.begin()->first : first_at; }
+
+    void add(uint64_t deadline, VTimed&& h) {
         if (size() >= sweep_at) sweep();
-        if (first.slot ? deadline >= first_at : !rest.empty() && deadline >= rest.begin()->first) {
+        if (!empty() && deadline >= next_at()) {
             insert(rest.upper_bound(deadline), deadline, std::move(h));
             return;
         }
         // The old first one still precedes everything in the map with the same deadline.
-        if (first.slot) insert(rest.begin(), first_at, std::move(first));
+        if (!first.empty()) insert(rest.begin(), first_at, std::move(first));
         first_at = deadline;
         first = std::move(h);
     }
 
-    VCoroHandle pop() {
-        if (first.slot) return std::move(first);
+    VTimed pop() {
+        if (!first.empty()) return std::move(first);
         auto node = rest.extract(rest.begin());
-        VCoroHandle h = std::move(node.mapped());
+        VTimed h = std::move(node.mapped());
         spare = std::move(node);
         return h;
     }
@@ -3936,7 +3981,7 @@ struct VTimedQueue {
         if (first.dead() && !empty()) drop_killed();
     }
 
-    // Deadline of the first live process, or the largest time if there is none.
+    // Deadline of the first live entry, or the largest time if there is none.
     uint64_t next_live() const {
         if (!first.dead()) return first_at;
         for (const auto& [deadline, h] : rest) {
@@ -3947,17 +3992,17 @@ struct VTimedQueue {
 
 private:
     void drop_killed() {
-        while (!empty() && (first.slot ? first : rest.begin()->second).dead()) pop();
+        while (!empty() && (first.empty() ? rest.begin()->second : first).dead()) pop();
     }
 
-    using Map = std::multimap<uint64_t, VCoroHandle>;
-    VCoroHandle first;
+    using Map = std::multimap<uint64_t, VTimed>;
+    VTimed first;
     uint64_t first_at = 0;
     Map rest;
     Map::node_type spare;  // the last node taken out, for the next insertion
     size_t sweep_at = 64;
 
-    void insert(Map::iterator before, uint64_t deadline, VCoroHandle&& h) {
+    void insert(Map::iterator before, uint64_t deadline, VTimed&& h) {
         if (spare.empty()) {
             rest.emplace_hint(before, deadline, std::move(h));
         } else {
@@ -3970,7 +4015,7 @@ private:
     // A killed `#delay` would otherwise hold its process until the deadline passes, so a loop that
     // disables a long timeout grows by one process per iteration. Same policy as VWaitList.
     void sweep() {
-        std::vector<VCoroHandle> dead;
+        std::vector<VTimed> dead;
         for (auto it = rest.begin(); it != rest.end();) {
             if (!it->second.dead()) { ++it; continue; }
             dead.push_back(std::move(it->second));
@@ -4010,18 +4055,18 @@ struct VDelaySched {
         void await_resume() const noexcept {}
     };
 
-    struct DelayAwaitable {
+    template <class Proc> struct DelayAwaitable {
         VDelaySched& sched;
         uint64_t deadline;
         bool is_zero;
-        std::shared_ptr<VProc> proc;
+        Proc proc;
         bool await_ready() const noexcept { return false; }
         bool await_suspend(std::coroutine_handle<> h) {
             if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
                 return false;
             }
-            if (is_zero) sched.zero_delay.emplace_back(h, std::move(proc));
-            else sched.timed.add(deadline, VCoroHandle{h, std::move(proc)});
+            if (is_zero) sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
+            else sched.timed.add(deadline, VCoroHandle{h, wait_owner(std::move(proc))});
             return true;
         }
         void await_resume() const noexcept {}
@@ -4031,9 +4076,17 @@ struct VDelaySched {
         return ActiveAwaitable{*this, std::move(p)};
     }
 
-    DelayAwaitable delay(uint64_t now, uint64_t ticks, std::shared_ptr<VProc> p) {
-        if (ticks == 0) return DelayAwaitable{*this, now, true, std::move(p)};
-        return DelayAwaitable{*this, now + ticks, false, std::move(p)};
+    DelayAwaitable<std::shared_ptr<VProc>> delay(uint64_t now, uint64_t ticks, std::shared_ptr<VProc> p) {
+        return {*this, now + ticks, ticks == 0, std::move(p)};
+    }
+    DelayAwaitable<VProc*> delay(uint64_t now, uint64_t ticks, VProc* p) {
+        return {*this, now + ticks, ticks == 0, p};
+    }
+
+    // Calls fn(self) after `ticks` (more than 0), in turn with the processes that wake at that time.
+    // To repeat, fn calls this again. The caller keeps `self` alive until then or until clear().
+    void call_after(uint64_t now, uint64_t ticks, VTimed::Call fn, void* self, uint8_t touches = TOUCH_ANY) {
+        if (!clearing) timed.add(now + ticks, VTimed{fn, self, touches});
     }
 
     void defer_handle(VCoroHandle&& h) {
@@ -4082,8 +4135,8 @@ struct VDelaySched {
             if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
         while (!timed.empty() && timed.next_at() <= now) {
-            VCoroHandle h = timed.pop();
-            any |= h.resume();
+            VTimed next = timed.pop();
+            any |= next.run();
         }
         return any;
     }
@@ -4201,23 +4254,24 @@ struct VTriggerSched {
     VResumeBatch batches;
     uint64_t last_fire_time = ~uint64_t{0};
 
-    struct TriggerAwaitable {
+    template <class Proc> struct TriggerAwaitable {
         VTriggerSched& s;
-        std::shared_ptr<VProc> proc;
+        Proc proc;
         bool await_ready() const noexcept { return false; }
         bool await_suspend(std::coroutine_handle<> h) {
             if (proc && proc->state == VProc::KILLED) {
                 return false;
             }
-            s.waiting.add(VCoroHandle{h, std::move(proc)});
+            s.waiting.add(VCoroHandle{h, wait_owner(std::move(proc))});
             return true;
         }
         void await_resume() const noexcept {}
     };
 
-    TriggerAwaitable await_trigger(std::shared_ptr<VProc> p) {
-        return TriggerAwaitable{*this, std::move(p)};
+    TriggerAwaitable<std::shared_ptr<VProc>> await_trigger(std::shared_ptr<VProc> p) {
+        return {*this, std::move(p)};
     }
+    TriggerAwaitable<VProc*> await_trigger(VProc* p) { return {*this, p}; }
 
     void fire(uint64_t now = ~uint64_t{0}) {
         if (now != ~uint64_t{0}) last_fire_time = now;
