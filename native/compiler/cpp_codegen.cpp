@@ -28069,8 +28069,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             // An expression can feed a link and a link can feed an expression.
             live_forces_code = live_exprs_code + live_forces_code + (live_forces_code.empty() ? "" : live_exprs_code);
-            if (k == 0 && !force_sources_.empty())
+            if (k == 0 && !force_sources_.empty()) {
                 apply_live_forces = "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
+                live_forces_code = "    _apply_live_forces();\n";
+            }
             if (!live_forces_code.empty()) o += live_forces_code;
             if (cyclic_) {
                 o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";

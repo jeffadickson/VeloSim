@@ -1593,7 +1593,6 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_assign_dff`: at cycle 5 two processes on the same clock edge race, one writing and one reading. Both orders are legal (4.7).
 - Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in the drivers where there are any:
   - `t_prop_followed_by` (28, Verilator 29), `t_property_accept_reject_on` (14, Verilator 28), `t_sequence_sexpr_throughout` (`count_fail5` 36, Verilator 25).
-  - `t_property_sexpr_disable`: `disable iff` also covers the step in which the attempt ends (16.12), so two attempts pass, not three.
   - `t_property_until_implication`: 8 failures by an independent evaluation of the sampled values, Verilator 7.
   - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
 
