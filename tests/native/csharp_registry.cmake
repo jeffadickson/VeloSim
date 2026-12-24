@@ -84,6 +84,7 @@ set(registered_probes
   pulls consolidated insidebounds_4state unique0_fail unique0_fail_4state
   objectprint hiermembers eventorder portnets svaforms
   localarrays recordvalues displaytext vifmember
+  recordindex rowslices observedclock
   mixedwrites modelstats
 )
 
