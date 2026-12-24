@@ -30,7 +30,7 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
   cycles of the same program. Programs that end too early are marked in the report.
 - The two simulators take turns, and the report gives the median.
 - The report calls a timing uncertain, and says why, when other programs used the machine meanwhile, when Windows was
-  busy just before or after (under WSL), or when the runs of one simulator differ by more than 15%. Don't tune against
+  busy before, between or after the runs (under WSL), or when the runs of one simulator differ by more than 15%. Don't tune against
   those numbers. The night's file has the load for every design.
 - Before the timing, a short program runs to its end on both. It must print the same text and take the same number of
   cycles. Its speed is not reported.
