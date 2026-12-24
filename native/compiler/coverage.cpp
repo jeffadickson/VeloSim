@@ -95,6 +95,21 @@ public:
         });
     }
 
+    /// The plain decimal number that a parameter declared here has by default, if it is one.
+    std::optional<int64_t> default_number(const std::string& file, uint32_t line, uint32_t column) {
+        std::string_view text = row(file, line);
+        if (!column || column > text.size()) return {};
+        text = text.substr(column - 1);
+        const auto from = text.find_first_not_of(" \t", std::min(text.find('='), text.size() - 1) + 1);
+        if (from == std::string_view::npos) return {};
+        text = text.substr(from);
+        int64_t number = 0;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+        const auto next = text.find_first_not_of(" \t\r", static_cast<size_t>(end - text.data()));
+        if (error != std::errc{} || (next != std::string_view::npos && text.find_first_of(",;)/", next) != next)) return {};
+        return number;
+    }
+
     /// What stands on the same line or an earlier one before a position, up to the last few characters.
     std::string before(const std::string& file, uint32_t line, uint32_t column) {
         for (uint32_t at = line; at >= 1; --at) {
@@ -421,7 +436,7 @@ private:
     void procedure(Node* n, Node* body, const Place& at);
 
     // ---- declarations ----
-    static std::string module_name(const Node* n);
+    std::string module_name(const Node* n);
     void initializer(Node* variable);
     void task_or_function(Node* n);
     void cover(Node* n, Node* condition, Node* action);
@@ -1080,20 +1095,25 @@ std::string Planner::module_name(const Node* n) {
         const char letter = parameter->object_type() == OT::TypeParameter ? 'T' : upper >= 'A' && upper <= 'Z' ? upper : 'Z';
         int index = used[letter]++;
         if (!assign->get_field_bool("VpiOverriden")) continue;
-        suffix += std::string("_") + letter;
-        for (; index; index /= 26) suffix += static_cast<char>('A' + index % 25);
         const Node* value = ref(assign, "Rhs");
         const std::string text = value ? value->get_field_string("VpiValue") : "";
         const auto colon = text.find(':');
         const std::string kind = text.substr(0, colon);
+        const auto mark = [&](const std::string& spelled) {
+            suffix += std::string("_") + letter;
+            for (; index; index /= 26) suffix += static_cast<char>('A' + index % 25);
+            suffix += spelled;
+        };
         int64_t number = 0;
         const char* first = text.data() + colon + 1;
         if (colon != std::string::npos && (kind == "INT" || kind == "UINT") &&
             std::from_chars(first, text.data() + text.size(), number).ec == std::errc{}) {
+            // A value written out that equals the default does not make another module.
+            if (source_.default_number(parameter->file, parameter->line_no, parameter->column_no) == number) continue;
             std::ostringstream digits;
             digits << std::hex << (number < 0 ? static_cast<uint64_t>(static_cast<uint32_t>(number)) : static_cast<uint64_t>(number));
-            suffix += digits.str();
-        } else suffix += "z1";
+            mark(digits.str());
+        } else mark("z1");
     }
     return suffix.empty() ? name : name + "_" + suffix;
 }

@@ -258,7 +258,7 @@ if(VELOSIM_BUILD_COMPILER)
         "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"
         "-DREADER=$<TARGET_FILE:velosim_csharp_uhdm>" "-DTOOL=$<TARGET_FILE:velosim_coverage>"
         "-DCXX=${CMAKE_CXX_COMPILER}" "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler"
-        "-DOUTPUT=${CMAKE_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_coverage.cmake")
+        "-DOUTPUT=${CMAKE_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/coverage_report.cmake")
       set_tests_properties(compiler_csharp_coverage PROPERTIES TIMEOUT 300)
       # Check the packed-string conversion used by C# graph consumers
       # against a bit-at-a-time oracle, including partial high bytes.

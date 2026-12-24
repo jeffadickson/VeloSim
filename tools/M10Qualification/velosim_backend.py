@@ -1207,7 +1207,7 @@ def install(namespace):
                     self.unsupported("coverage tool missing next to the reader")
                     return False
                 kwargs["cmd"] = [str(tool), *kwargs["cmd"][1:]]
-            return super().run(**kwargs)
+            return base.run(self, **kwargs)
 
         def execute(self, **kwargs):
             p = {**vars(self), **kwargs}

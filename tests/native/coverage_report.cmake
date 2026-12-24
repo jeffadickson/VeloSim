@@ -8,7 +8,7 @@ endforeach()
 string(RANDOM LENGTH 16 nonce)
 set(work "${OUTPUT}/csharp-coverage-${nonce}")
 file(MAKE_DIRECTORY "${work}")
-file(COPY "${CMAKE_CURRENT_LIST_DIR}/csharp_coverage.sv" DESTINATION "${work}")
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/coverage_report.sv" DESTINATION "${work}")
 
 function(run)
   execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${work}" TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
@@ -26,10 +26,10 @@ function(expect_same actual golden)
   endif()
 endfunction()
 
-run("${DOTNET}" "${CLI}" --no-skip-identical --uhdm design.uhdm csharp_coverage.sv)
+run("${DOTNET}" "${CLI}" --no-skip-identical --uhdm design.uhdm coverage_report.sv)
 run("${READER}" design.uhdm Vt.h --coverage-line --coverage-toggle --coverage-user --coverage-expr --coverage-fsm
-  --coverage-rules "${CMAKE_CURRENT_LIST_DIR}/csharp_coverage.vlt")
-run("${CXX}" -std=c++20 -O1 -pthread "-I${work}" "-I${RUNTIME}" "${CMAKE_CURRENT_LIST_DIR}/csharp_coverage.cpp" -o model)
+  --coverage-rules "${CMAKE_CURRENT_LIST_DIR}/coverage_report.vlt")
+run("${CXX}" -std=c++20 -O1 -pthread "-I${work}" "-I${RUNTIME}" "${CMAKE_CURRENT_LIST_DIR}/coverage_report.cpp" -o model)
 run("${work}/model" merged.dat 0)
 run("${work}/model" apart.dat 1)
 
@@ -39,7 +39,7 @@ if(NOT apart MATCHES "top[.]t[.]a'" OR NOT apart MATCHES "top[.]t[.]b'")
   message(FATAL_ERROR "Instances are not reported apart")
 endif()
 run("${TOOL}" --annotate annotated --annotate-all --annotate-points --annotate-min 1 merged.dat)
-expect_same(annotated/csharp_coverage.sv csharp_coverage.golden)
+expect_same(annotated/coverage_report.sv coverage_report.golden)
 
 # Merging a file with its copy doubles every count and changes nothing else.
 configure_file("${work}/merged.dat" "${work}/copy.dat" COPYONLY)
