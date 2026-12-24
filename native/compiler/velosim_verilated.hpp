@@ -1985,16 +1985,6 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
 inline uint64_t sv_sformatf_u64(std::initializer_list<FmtArg> list, uint64_t now = 0) {
     return sv_str_to_u64(sv_format_str(list, now));
 }
-inline uint64_t sv_wired_resolve_u64(bool is_and, std::initializer_list<uint64_t> drivers, uint32_t width) {
-    const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
-    uint64_t acc = is_and ? mask : 0ULL;
-    bool any = false;
-    for (uint64_t d : drivers) {
-        any = true;
-        acc = is_and ? (acc & d) : (acc | d);
-    }
-    return (any ? acc : 0ULL) & mask;
-}
 inline uint64_t sv_tri_pull_u64(uint32_t width, bool pull_high) {
     const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL);
     return pull_high ? mask : 0ULL;
@@ -2358,11 +2348,13 @@ struct Runtime {
         owner = who;
         product = prod ? prod : "VeloSim";
         scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        // The heap holds raw pointers into dyn, including callbacks registered before any model attached.
+        static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
     }
     void detach(const void* who) {
         if (owner != who) return;
-        owner = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
+        owner = nullptr; ctx = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
         sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
@@ -2425,6 +2417,17 @@ struct Runtime {
     H* make(int kind, int32_t a, int64_t b) {
         auto h = std::make_unique<H>(); h->kind = kind; h->a = a; h->b = b; h->dyn = true;
         H* p = h.get(); dyn.emplace(p, std::move(h)); return p;
+    }
+    // Cancel a callback and destroy it, unlinking it from whichever queue still points at it.
+    void drop_cb(H* h) {
+        h->active = false;
+        if (h->in_heap) {
+            static_cast<void>(timer_heap.try_erase(h->heap_h));
+            h->in_heap = false;
+        } else {
+            cbs.erase(std::remove(cbs.begin(), cbs.end(), h), cbs.end());
+        }
+        dyn.erase(h);
     }
     H* find(vpiHandle v) {
         H* p = reinterpret_cast<H*>(v);
@@ -3988,8 +3991,8 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_free_object(vpiHandle object) {
     H* h = rt.find(object);
     if (!h) { set_err("invalid or released VPI handle"); return 0; }
     if (h->dyn) {
-        if (h->kind == HK_CB) { h->active = false; rt.cbs.erase(std::remove(rt.cbs.begin(), rt.cbs.end(), h), rt.cbs.end()); }
-        rt.dyn.erase(h);
+        if (h->kind == HK_CB) rt.drop_cb(h);
+        else rt.dyn.erase(h);
     }
     return 1;
 }
@@ -4203,14 +4206,7 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_remove_cb(vpiHandle object) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h || h->kind != HK_CB) { set_err("callback handle required"); return 0; }
-    h->active = false;
-    if (h->in_heap) {
-        static_cast<void>(rt.timer_heap.try_erase(h->heap_h));
-        h->in_heap = false;
-    } else {
-        rt.cbs.erase(std::remove(rt.cbs.begin(), rt.cbs.end(), h), rt.cbs.end());
-    }
-    rt.dyn.erase(h);
+    rt.drop_cb(h);
     return 1;
 }
 
