@@ -29934,10 +29934,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+        // Declaration initializers establish the history before time-zero processes (6.8).
+        if (startup_edges_ || use_coro_)
+            for (size_t k = 0; k < parts_.size(); ++k)
+                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
+                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
         if (startup_edges_) {
-            // Declaration initializers establish the history before time-zero processes.
-            for (size_t i = 0; i < parts_[0].edge_code.size(); ++i)
-                o += "    prev_e0_" + std::to_string(i) + " = " + parts_[0].edge_code[i] + ";\n";
             for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
                 o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
         }
