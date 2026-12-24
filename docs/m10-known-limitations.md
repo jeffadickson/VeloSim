@@ -1579,17 +1579,16 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
+- `t_math_shortreal`: `shortreal` has 32 bits (6.12). Verilator documents that it reads `shortreal` as `real`. `vfe-cs --shortreal-as-real` does the same, and the test adapter passes it. The default keeps 32 bits.
 - `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
 - `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
-- `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
-- `t_process`: `'{m_process:process}` vs `'{}` representation difference.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
-- `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`; VeloSim passes the test's check, so the driver reports a failure.
+- `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`. `VERILATOR_BUG_GOLDENS` in `velosim_backend.py` lists such drivers. They pass only when the design's own checks hold and it finishes.
 - `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.
 
 ### High impedance in the two-state backend

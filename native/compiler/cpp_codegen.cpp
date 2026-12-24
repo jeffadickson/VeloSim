@@ -11341,6 +11341,8 @@ protected:
         std::string code="    virtual void __sv_pattern(std::string& _out) const";
         if (cls->base) code+=" override";
         code+=" {\n";
+        // IEEE 1800-2023 21.2.1.7 leaves the text for a handle to the tool. Use Verilator's for a process.
+        if (cls->is_process) return code+"      _out+=\"m_process:process\";\n    }\n";
         std::unordered_set<std::string> emitted;
         auto emit_scalar = [&](Sig* field) {
             if (!field || field->static_prop) return;
@@ -17153,6 +17155,17 @@ protected:
         }
     }
 
+    // A static task writes its formals in place, so every way out copies them back.
+    void copy_static_outputs(std::string& o, const std::string& I) const {
+        if (cur_fn_->static_formal_decls.empty()) return;
+        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
+            const Sig* p = cur_fn_->params[i];
+            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
+            if (p && p->is_static_formal && dir != 1)
+                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
+        }
+    }
+
     unsigned synchronous_forever_depth_=0;
     Node* cur_root_stmt_ = nullptr;
 
@@ -18284,6 +18297,9 @@ protected:
                     return;
                 }
                 if (target && cur_fn_ && cur_fn_->is_task && target == cur_fn_->node) {
+                    // IEEE 1800-2023 9.6.2 leaves the outputs of a disabled task open.
+                    // Keep what the task wrote, as Verilator does.
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
@@ -18316,14 +18332,7 @@ protected:
                     return;
                 }
                 if (cur_fn_->is_task) {
-                    if (!cur_fn_->static_formal_decls.empty()) {
-                        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
-                            Sig* p = cur_fn_->params[i];
-                            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
-                            if (p && p->is_static_formal && dir != 1)
-                                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
-                        }
-                    }
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
