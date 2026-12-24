@@ -1577,7 +1577,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Verilator's other generated classes are not there: per-module classes and `__Syms`.
 - When the design forces a top-level input, VeloSim keeps the value that the program drives and shows it after `release`. A program that writes exactly the forced value again during the force goes unnoticed.
 - A value written over the target of a continuous assignment stays until the assignment produces a different one.
-- `--savable` adds `VerilatedSave` and `VerilatedRestore`. Only a model generated from the same source can read the file. A model that is suspended inside a process, or holds class objects, is refused when it is generated.
+- `--savable` adds `VerilatedSave` and `VerilatedRestore`. Only a model generated from the same source can read the file. A model with delays, suspended processes or class objects is refused when it is generated.
 - A restored model has already run its `initial` blocks once in its constructor, so their output appears again. Verilator does not print it.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally

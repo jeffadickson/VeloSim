@@ -117,8 +117,8 @@
             // Members sit two spaces deep. Bodies of functions and types are deeper.
             if (line.size() < 4 || line.compare(0, 2, "  ") || line[2] == ' ' || line[2] == '/') continue;
             line.erase(0, 2);
-            // `_vlSymsp_obj` only leads back to the model.
-            if (line == "};" || line == "} _vlSymsp_obj;" || line.rfind("template ", 0) == 0) continue;
+            // `_vlSymsp_obj` only leads back to the model, and `_nba_objs` is empty after every evaluation.
+            if (line == "};" || line == "} _vlSymsp_obj;" || line == "std::vector<std::function<void()>> _nba_objs;" || line.rfind("template ", 0) == 0) continue;
             if (line.back() == ';') {
                 for (const std::string& declaration : split_outside(line, ';')) archive_members(declaration, names);
                 signature += line + "\n";
