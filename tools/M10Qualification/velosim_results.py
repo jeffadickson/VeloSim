@@ -39,7 +39,7 @@ def classify(row):
         # design was built, and run where it can finish, without a problem.
         clean = all(e["status"] == int(bool(e["checks"].get("fails"))) or e.get("known_difference") for e in events)
         # A listed refusal of illegal code ends the driver before there is a model.
-        built = any(e["phase"] == "native" or e["phase"] == "elaborate" and e.get("known_difference") for e in events)
+        built = any(e["phase"] == "native" or e["phase"] in ("elaborate", "generate") and e.get("known_difference") for e in events)
         if not clean or not built or row["driver_ok"]:
             return "unexpected-status"
         return "not-applicable" if row.get("not_applicable") else "intentional-difference"

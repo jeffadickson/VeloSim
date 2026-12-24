@@ -47,7 +47,7 @@ int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
-                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--self-driven] "
+                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
                  "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file] "
@@ -293,6 +293,9 @@ int main(int argc, char** argv) {
             ++i;
         } else if (arg == "--settle-reads") {
             opts.settle_reads = true;
+            ++i;
+        } else if (arg == "--early-disable-iff") {
+            opts.early_disable = true;
             ++i;
         } else if (arg == "--self-driven") {
             // A model that owns its main has no name above the top module.
