@@ -22507,13 +22507,27 @@ protected:
     }
 
     // ---------------- items ----------------
+    // Reaching a clock through ports may convert it twice. One spelling lets all its users share one test.
+    static std::string plain_cast(std::string code) {
+        const std::string cast = "static_cast<uint64_t>(";
+        while (code.starts_with(cast + cast) && code.ends_with("))")) {
+            int depth = 0;
+            size_t p = cast.size() * 2 - 1;
+            for (; p < code.size(); ++p)
+                if ((depth += code[p] == '(' ? 1 : code[p] == ')' ? -1 : 0) == 0) break;
+            if (p + 2 != code.size()) break;
+            code = code.substr(cast.size(), p + 1 - cast.size());
+        }
+        return code;
+    }
+
     int edge_id(Node* expr, Node* scope) {
         Node* save = cur_scope_;
         cur_scope_ = scope;
         SW s = self(expr);
         std::string c = gen(expr, s.w, false);
         cur_scope_ = save;
-        std::string e = "static_cast<uint8_t>(" + to64(c, s.w) + " & 1u)";
+        std::string e = "static_cast<uint8_t>(" + plain_cast(to64(c, s.w)) + " & 1u)";
         PartInfo& p = parts_[static_cast<size_t>(cur_part_)];
         auto it = p.edge_ids.find(e);
         if (it != p.edge_ids.end()) return it->second;
@@ -31516,7 +31530,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             const PartInfo& P = parts_[k];
-            if (skips_settle_) o += "  bool _shadowed = false; // Whether each shadow has started out equal to its register\n";
+            if (keeps_shadows()) o += "  bool _shadowed = false; // Whether each shadow has started out equal to its register\n";
             o += "  void snap" + K + "() {\n";
             if (timed_masks_)
                 for (Sig* s : P.nba_sigs)
@@ -31820,7 +31834,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += (commits_early() ? "      " : "      if (!_did_snap) break;\n      ") + cmt + "\n" + cov_committed("      ", use_coro_) + "      " +
                      (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n    }\n";
             }
-            o += (commits_early() ? "    return _left;\n  }\n" : "  }\n") + joined_seqs;
+            o += (!commits_early() ? "  }\n" : P.edge_code.empty() && P.chg_code.empty() ? "    return 0;\n  }\n" : "    return _left;\n  }\n") + joined_seqs;
         }
         if (vpi()) {
             o += "  void _vpi_sync() {\n    if (vsim_rt::g_dirty) {\n      vsim_rt::g_dirty = false;\n";
@@ -31858,9 +31872,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                  std::string(drains_finish() ? "    [[maybe_unused]] bool _drained = false;\n" : "") + "    try {\n      " + vsync;
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
-                if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
+                // Between two evaluations only the inputs and the time change.
+                const bool still = commits_early() && !vpi() && !woken_.count(kTimePassed);
+                if (still) o += "const bool _moved = pin_changed0();\n      if (_moved) _changed |= " + lit(kInputsMoved) + ";\n      ";
+                else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
                                         lit(vpi() ? ~uint64_t{0} : kInputsMoved) + ";\n      ";
-                o += "const uint64_t _now = _coro_now();\n      _coro_check_triggers();\n"
+                o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
                      "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
