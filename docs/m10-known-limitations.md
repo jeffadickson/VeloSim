@@ -1542,6 +1542,14 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - `t_process`: `'{m_process:process}` vs `'{}` representation difference.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
+- `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`; VeloSim passes the test's check, so the driver reports a failure.
+- `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.
+
+### High impedance in the two-state backend
+`cpp_codegen_nets.inc` resolves every net that has a pull, a strength, a wired type or a driver that can release it. A net with bits that can float has a second signal, `<net>__en`, holding a one for each driven bit. `===`, `!==` and exact `case` read it; other operators see a floating bit as zero.
+- As in Verilator, comparing a top-level input with a `z` literal adds a public `<port>__en` member. It starts at zero, so a host that drives the pin must set it.
+- Not tracked: `z` read through a virtual interface, elements of unpacked net arrays, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
+- A net that also has a delayed driver keeps the older per-item lowering.
 
 ### Deferred verification
 All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.
