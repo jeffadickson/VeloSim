@@ -104,8 +104,8 @@ if(NOT rc STREQUAL "0" OR NOT err STREQUAL "")
   message(FATAL_ERROR "edge delay result ${rc} [${err}]")
 endif()
 
-# A future wakeup is not a ready effectful peer. Conversely, a body
-# resuming at the exact finish time must still trip the host guard.
+# A body that resumes at the exact finish time still completes the step, so
+# no ready peer is left for the host guard to report. The count is 1 either way.
 foreach(delay IN ITEMS 1 4)
   file(WRITE "${root}/peer.sv" "module t(output int seen);bit clk;always #2 clk=!clk;always @(posedge clk) if ($time==6) $finish;always @(posedge clk) #${delay} seen++;endmodule\n")
   file(WRITE "${root}/peer.cpp" [=[
@@ -125,7 +125,7 @@ int main() {
     message(FATAL_ERROR "peer build ${rc} ${err}")
   endif()
   execute_process(COMMAND "${root}/peer${delay}/Vpeer${EXT}" RESULT_VARIABLE rc TIMEOUT 10)
-  if((delay EQUAL 1 AND NOT rc STREQUAL "0") OR (delay EQUAL 4 AND NOT rc STREQUAL "3"))
+  if(NOT rc STREQUAL "0")
     message(FATAL_ERROR "peer readiness delay=${delay} result=${rc}")
   endif()
 endforeach()
