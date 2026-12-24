@@ -1,0 +1,69 @@
+# Build time of a model
+
+The generator writes a model as one C++ header, `Vt.h` or `V<top>.h`. `velosim_build` compiles it in parts:
+
+1. It moves the bodies of large functions out of the class, into several files. Small functions stay in the header, so
+   the compiler can still inline them everywhere.
+2. It precompiles the runtime (`velosim_verilated.hpp`) once. All models with the same runtime, compiler and C++ options
+   share the result.
+3. It compiles the parts at the same time, and links them.
+
+`velosim_cc --exe --build` and `--binary`, the adapter in `tools/M10Qualification` and `tools/SpeedBench` do this by
+themselves. Scripts that call Clang can put it before their command:
+
+```sh
+velosim_build --model obj/Vt.h -- clang++-19 -std=c++20 -O3 -Iobj -Inative/compiler host.cpp -o model
+```
+
+## One file, for profiling
+
+The generator's output is always the single header, and changes made to it by hand are picked up by the next build. To
+compile it as one file too, use any of these:
+
+- `velosim_cc --single-file`
+- `velosim_build --single-file`
+- `VELOSIM_SINGLE_FILE=1` in the environment, for everything, including the adapter and the speed run
+
+Profiles of a divided build show the lines of the single header as well, because the parts point back to it.
+
+## Settings
+
+| Setting | Meaning |
+|---|---|
+| `-j N`, `VELOSIM_JOBS` | Compilers to run at once. Default: one per processor |
+| `--times`, `VELOSIM_BUILD_TIMES=1` | Print the time of each step |
+| `VELOSIM_CACHE` | Folder for the compiled runtime. Default `~/.cache/velosim`, on Windows `%LOCALAPPDATA%\velosim\cache`. Runtimes unused for two weeks are removed. The folder can be deleted at any time |
+
+The parts are kept in `<model>.pieces` beside the model, with the messages of the compiler. A part that didn't change is
+not compiled again.
+
+It needs Clang. With another compiler, or if a part can't be compiled, `velosim_build` says so and runs the original
+command. Models with VPI access to their objects and SystemC models are still compiled as one file by the adapter.
+
+Two things differ from the original command. The constructor of a very large model isn't optimized, because it runs once.
+And two internal LLVM settings limit work that takes long on large generated functions. Each one is tried out once per
+compiler and left out if the compiler doesn't know it.
+
+## Measurements
+
+2026-12-24, 4 processors in the cloud, Clang 19 with `-O3 -fvectorize -fslp-vectorize`, from source to program, in
+seconds. Verilator 5.050 ran `make -j4`. Timings there vary by about 20%.
+
+| Design | One file | Divided | Verilator |
+|---|---|---|---|
+| XuanTie E902 | 60 | 16 | 18 |
+| VeeR EH1 | 57 | 23 | 25 |
+| PicoRV32 | 11 | 3.3 | 9.8 |
+| FFT-stream | 10 | 2.8 | 8.4 |
+| VeeR EH2 | not measured | 130 | 65 |
+
+One function of VeeR EH2 takes 80 of the 130 seconds. It fills a 4,192-bit vector piece by piece with `put_u64`, which
+copies the whole vector each time.
+
+Native Windows with Clang 23, on a PC that was busy with other work, C++ compile only: PicoRV32 23 s as one file and 8 s
+divided, XuanTie E902 64 s and 29 s.
+
+The first build with new C++ options also compiles the runtime, which takes about 10 seconds more on 4 processors.
+
+The divided model runs as fast: instructions per clock cycle are the same on all nine designs of `tools/SpeedBench`,
+within 0.1%.

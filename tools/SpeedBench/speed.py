@@ -499,6 +499,7 @@ class Bench:
         self.cli = ready / "cli"
         self.reader = ready / "velosim_csharp_uhdm"
         self.runtime = ready / "runtime"
+        self.builder = ready / "velosim_build"
         build = self.root / "build/reader"
         cli = self.root / "build/cli"
 
@@ -525,7 +526,8 @@ class Bench:
             fresh = self.root / "build/fresh"
             shutil.rmtree(fresh, ignore_errors=True)
             shutil.copytree(cli, fresh / "cli")
-            shutil.copy(build / "bin/velosim_csharp_uhdm", fresh)
+            for tool in ("velosim_csharp_uhdm", "velosim_build"):
+                shutil.copy(build / "bin" / tool, fresh)
             shutil.copytree(self.src / "VeloSim/native/compiler", fresh / "runtime")
             shutil.copy(self.src / "VeloSim/tools/M10Qualification/upstream_host.cpp", fresh / "runtime")
             (fresh / "commits.json").write_text(json.dumps(self.commits))
@@ -605,7 +607,9 @@ class Bench:
                 shutil.copy(f, out)
             extra = ["-DVERILATOR", *design.cpp]
         level = ["-O1"] if trace else [*CXX_OPTIONS, LINE_NUMBERS]
-        step("compile", [CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{self.runtime}", "-DVS_TIMING_LOOP=1",
+        # Several files at once, as Verilator's makefile does. VELOSIM_SINGLE_FILE=1 keeps the model in one.
+        divided = [self.builder, "--model", out / "Vt.h", "-j", self.options.jobs, "--"] if self.builder.is_file() else []
+        step("compile", [*divided, CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{self.runtime}", "-DVS_TIMING_LOOP=1",
                          "-DVS_SELF_DRIVEN=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL", f"-DVS_TRACE={int(trace)}", '-DVS_TRACE_FILE="trace.vcd"',
                          self.runtime / "upstream_host.cpp", *extra, "-o", out / "model"])
         return out / "model", times
@@ -984,7 +988,7 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--seconds", type=float, default=4, help="length of one timed run")
     parser.add_argument("--threads", type=int, default=1, help="threads per model, the same for both simulators")
-    parser.add_argument("--jobs", type=int, default=3, help="C++ compilers at a time per Verilator model")
+    parser.add_argument("--jobs", type=int, default=3, help="C++ compilers at a time per model")
     parser.add_argument("--no-fetch", action="store_true", help="use the sources in ROOT/src as they are")
     parser.add_argument("--no-waves", action="store_true")
     parser.add_argument("--push", action="store_true", help=f"save the results to the {RESULTS_BRANCH} branch")
