@@ -659,6 +659,8 @@ foreach(probe IN LISTS selected_probes)
     set(emission --autoflush)
   elseif(probe STREQUAL "settlereads")
     set(emission --settle-reads)
+  elseif(probe STREQUAL "outlinedregs")
+    set(emission --no-inline Vcase "${dir}")
   elseif(probe STREQUAL "disableearly")
     set(emission --early-disable-iff)
   elseif(probe STREQUAL "wavescope")
@@ -1921,6 +1923,49 @@ child 9" OR NOT err STREQUAL "")
 PORTS 4" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A port showed a value too early, or a stored string woke nothing ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "quietclock")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "at 15: 0 1
+done at 100: a 24 late 84
+slow 105: a 24 b 31 c 54 seen 21 11
+edge 115: a 27 swap 50 61
+after 120: a 30 swap 61 77
+done at 270: a 75 late 900
+done at 420: a 120 late 2340
+done at 590: a 171 late 4788
+end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A clock or a register moved out of turn ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_clock_[0-9]+_wait\\(\\);")
+      message(FATAL_ERROR "A clock runs as a process")
+    endif()
+    if(model MATCHES "unread = static_cast")
+      message(FATAL_ERROR "Logic that nothing reads was kept")
+    endif()
+  elseif(probe STREQUAL "forceskip")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "forced 20 40
+held 20 40 07
+released 0a 14
+follows 0f 1e
+followed 1d 3a 1c
+register f0 a5
+free fe ab 0020 19
+part 21 42 1f
+TOTAL 877ff379" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A force, a release or a C function did not wake the logic ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "Recalculates only logic whose inputs changed")
+      message(FATAL_ERROR "A force or an imported function turned the skipping of unchanged logic off")
+    endif()
+  elseif(probe STREQUAL "directregs")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DIRECT f2a48595" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A register was stored too early ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "struct DirectRegs0" OR NOT model MATCHES "_held")
+      message(FATAL_ERROR "No register was stored directly")
+    endif()
   elseif(probe STREQUAL "settleskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SKIP_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Logic was not settled after a change ${rc} ${out} ${err}")
@@ -1996,6 +2041,14 @@ PORTS 4" OR NOT err STREQUAL "")
   elseif(probe STREQUAL "vifmember")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "VIFMEMBER_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Virtual interface or chandle member mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "outlinedregs")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "OUTLINED_REGS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Register in an outlined process mismatch ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "Recalculates only logic whose inputs changed")
+      message(FATAL_ERROR "The design does not reach the plan for direct registers")
     endif()
   elseif(probe STREQUAL "settlereads")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SETTLE_READS_OK" OR NOT err STREQUAL "")
