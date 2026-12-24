@@ -1485,6 +1485,8 @@
         Node* table=nullptr;
         for (auto* scope = dynamic; scope; scope = scope->base) {
             unsigned slot=active ? rule_count(scope->base) : 0;
+            // A derived class outranks its bases, and a later rule outranks an earlier one.
+            std::map<Sig*,size_t> own;
             for (auto* block : lst(scope->node, "Constraints")) {
                 if (!names.insert(block->name()).second) return reject(block, "RAND_OVERRIDE");
                 if (active) {
@@ -1512,14 +1514,16 @@
                 if (tags.size()==1 && tags[0]->name()=="vfe.soft_intervals.4") {
                     Domains trial;
                     trial.invocation=domains.invocation;
-                    if (dynamic->base || lst(block,"Constraint_items").size()!=1 ||
+                    if (lst(block,"Constraint_items").size()!=1 ||
                         !collect_block(block,scope,dynamic,trial) || trial.scalars.size()!=1)
                         return reject(block,"RAND_SOFT_SHAPE");
                     auto& [f,term]=*trial.scalars.begin();
                     if (!integral_leaf(f->node) || f->node->get_field_int("VpiRandType")!=2)
                         return reject(block,"RAND_SOFT_FIELD");
                     domains.scalars.try_emplace(f,integral_domain(f->w,f->sgn));
-                    domains.preferences[f].push_back({std::move(term),std::move(trial.literal_checks)});
+                    auto& terms=domains.preferences[f];
+                    terms.insert(terms.begin()+static_cast<std::ptrdiff_t>(own[f]++),
+                                 {std::move(term),std::move(trial.literal_checks)});
                     continue;
                 }
                 if (!collect_block(block, scope, dynamic, domains)) {

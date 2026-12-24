@@ -1,0 +1,60 @@
+# Speed of VeloSim against Verilator
+
+`speed.py` builds the same designs with VeloSim and with Verilator 5.050, runs them, and reports how many clock
+cycles each simulates per second. It runs every night at midnight on Jeff's PC and works on any Linux machine.
+
+```sh
+python3 -B tools/SpeedBench/speed.py --root ~/velosim-speed --verilator /path/to/verilator --stop-at 03:40 --push
+```
+
+| Option | Use |
+|---|---|
+| `--root` | Folder for everything the script makes: sources, builds, models, results |
+| `--designs A,B` | Only these designs |
+| `--no-fetch` | Use the sources in `ROOT/src` as they are, for example to try a change |
+| `--runs`, `--seconds` | Number and length of the timed runs |
+| `--stop-at HH:MM` | Be finished by then. Designs that no longer fit are listed as not run |
+| `--no-waves` | Leave out the waveform check |
+| `--push` | Also save the results to the `speed-results` branch. The script never pushes anywhere else |
+
+It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SDK, Verilator 5.050, and for
+`--push` a signed-in `gh`. The waveform check needs `wavediff` from WaveForge, built with GCC 16, as
+`ROOT/tools/wavediff`. Without it, the report says that waveforms were not compared.
+
+## What makes the comparison fair
+
+- Both models are two-state. The script never asks for a four-state model, and it refuses to time one.
+- Both get the same C++ compiler, the same options and one thread. VeloSim's models have no threads yet.
+- The time is processor time. The time of a run that stops after one cycle is subtracted, so start-up doesn't count.
+- Each run is made long enough to take several seconds on its simulator. A slower simulator therefore covers fewer
+  cycles of the same program. Programs that end too early are marked in the report.
+- The two simulators take turns, and the report gives the median and names timings that vary by more than 10%.
+- Before the timing, a short program runs to its end on both. It must print the same text and take the same number of
+  cycles. Its speed is not reported.
+- The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
+  except the numbers of opened files, which each simulator chooses itself.
+
+One difference is expected: on `XuanTie-E902`, `sout_flop` starts at 1 in VeloSim and at 0 in Verilator. Its clock is a
+continuous assignment that settles to 1 at time 0. VeloSim takes that as a rising edge and Verilator doesn't.
+
+A design that VeloSim can't build or run stays in the report as a failure, with the reason.
+
+## Designs
+
+The core set runs every night: `FIR-direct`, `FIR-bank`, `FFT-stream`, `FFT-parallel` (in `designs/`), `RV32I`
+(`examples/rv32i_core.sv`), `PicoRV32` with Dhrystone, and `Servant`, `VeeR-EH1` and `XuanTie-E902` from
+[RTLMeter](https://github.com/verilator/rtlmeter) with CoreMark. RTLMeter's other designs fill the time that is left,
+those not run for the longest time first.
+
+`designs/dhry.hex` is the Dhrystone program from the PicoRV32 repository (`ef203c2`), built with its own C library and
+`-O3 -march=rv32im_zicsr`. The only change is that it reads the number of passes from address `0x3fff0`, where
+`picorv32_tb.v` puts the value of `+iterations`.
+
+## Results
+
+Every night also records VeloSim's hot spots: the share of time per function of the model, and its busiest lines. They
+come from one more run after the timing, with `sampler.cpp` loaded into the same program, so no profiler is needed.
+VeloSim's models are compiled with line numbers for this, which doesn't change their machine code.
+
+`ROOT/results/latest.md` is the report of the last night and `ROOT/results/nights/` has the numbers of every night. The
+column "Since the last night" compares with the last run of that design on the same machine.

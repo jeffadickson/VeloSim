@@ -71,11 +71,29 @@ struct DescribeResult {
 
 /* Run velosim_cosim_worker --describe in a short-lived child so parent never dlopen()s target plugin. */
 bool probePluginIsolated(const ProxyConfig& pc, DescribeResult& out) {
-#if defined(_WIN32)
-    (void)pc; (void)out;
-    return false;
-#else
     if (pc.worker.empty() || pc.plugin.empty()) return false;
+    std::string text;
+    char buf[512];
+#if defined(_WIN32)
+    HANDLE read_end = nullptr, write_end = nullptr;
+    if (!CreatePipe(&read_end, &write_end, nullptr, 0)) return false;
+    vsrtl::cosim::detail::WorkerProcess probe;
+    const DWORD error = vsrtl::cosim::detail::spawnWorker(pc.worker, {"--describe", pc.plugin, pc.inner},
+                                                          write_end, nullptr, nullptr, probe);
+    CloseHandle(write_end);
+    DWORD got = 0;
+    while (error == 0 && ReadFile(read_end, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr) && got > 0) {
+        text.append(buf, got);
+    }
+    CloseHandle(read_end);
+    if (error != 0) return false;
+    DWORD exit_code = 1;
+    WaitForSingleObject(probe.process, INFINITE);
+    GetExitCodeProcess(probe.process, &exit_code);
+    vsrtl::cosim::detail::closeHandle(probe.process);
+    vsrtl::cosim::detail::closeHandle(probe.job);
+    if (exit_code != 0) return false;
+#else
     int pfd[2] = {-1, -1};
     if (pipe(pfd) != 0) return false;
     pid_t pid = fork();
@@ -97,14 +115,13 @@ bool probePluginIsolated(const ProxyConfig& pc, DescribeResult& out) {
         _exit(127);
     }
     ::close(pfd[1]);
-    std::string text;
-    char buf[512];
     ssize_t n;
     while ((n = ::read(pfd[0], buf, sizeof(buf))) > 0) text.append(buf, static_cast<size_t>(n));
     ::close(pfd[0]);
     int wstatus = 0;
     waitpid(pid, &wstatus, 0);
     if (!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) return false;
+#endif
 
     std::istringstream iss(text);
     std::string line;
@@ -132,7 +149,6 @@ bool probePluginIsolated(const ProxyConfig& pc, DescribeResult& out) {
         }
     }
     return got_layout;
-#endif
 }
 
 /* Fixed static string pool for describe_ports C strings (zero heap leaks across calls). */
