@@ -237,6 +237,78 @@ template <class T> void VL_ASSIGN_W(int bits, T& to, const WDataInP& from) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Coverage data
+// ---------------------------------------------------------------------------------------------------------------
+namespace vsim_rt {
+/// One coverage point of a generated model. The key is a list of \001<name>\002<value> fields, already escaped.
+struct CoveragePoint { const char* key; const char* hier; };
+
+/// Counts the changes since the last call, for the bits in `mask`: two counters for each, rising and falling.
+inline void cover_toggles(uint32_t* hits, uint64_t now, uint64_t& last, uint64_t mask) {
+    for (uint64_t changed = (now ^ last) & mask; changed; changed &= changed - 1) {
+        const uint64_t bit = changed & (~changed + 1);
+        ++hits[2 * std::popcount(mask & (bit - 1)) + ((now & bit) ? 0 : 1)];
+    }
+    last = now;
+}
+}
+
+/// Owns the hit counters of every model in a context, so that data can still be written after a model is gone.
+class VerilatedCovContext {
+public:
+    explicit VerilatedCovContext(const std::string& file) : file_(file) {}
+    /// Registers `count` points and returns their zeroed counters.
+    uint32_t* add(const vsim_rt::CoveragePoint* points, size_t count) {
+        auto& group = groups_.emplace_back();
+        for (size_t i = 0; i < count; ++i) group.text.emplace_back(points[i].key, points[i].hier);
+        group.hits.assign(count, 0u);
+        return group.hits.data();
+    }
+    void filename(const std::string& file) { file_ = file; }
+    void forcePerInstance(bool flag) { per_instance_ = flag; }
+    void zero() { for (auto& g : groups_) std::fill(g.hits.begin(), g.hits.end(), 0u); }
+    void clear() { groups_.clear(); }
+    void write() { write(file_); }
+    void write(const std::string& name) {
+        // Instances of one module share a line in the file unless the design asked for a line each.
+        std::map<std::string, std::pair<std::string, uint64_t>> lines;
+        for (const auto& g : groups_) for (size_t i = 0; i < g.text.size(); ++i) {
+            const auto& [key, hier] = g.text[i];
+            const bool own = per_instance_ && !hier.empty();
+            auto [it, fresh] = lines.try_emplace(own ? key + "\001h\002" + hier : key, own ? std::string() : hier, 0);
+            if (!fresh && !own) it->second.first = common(it->second.first, hier);
+            it->second.second += g.hits[i];
+        }
+        std::ofstream out(name, std::ios::binary);
+        if (!out) { std::fprintf(stderr, "%%Error: Can't write '%s'\n", name.c_str()); return; }
+        out << "# SystemC::Coverage-3\n";
+        for (const auto& [key, value] : lines) {
+            out << "C '" << key;
+            if (!value.first.empty()) out << "\001h\002" << value.first;
+            out << "' " << value.second << '\n';
+        }
+    }
+private:
+    struct Group {
+        std::vector<std::pair<std::string, std::string>> text;
+        std::vector<uint32_t> hits;
+    };
+    // The shared start and end of two scope names, with '*' for what differs.
+    static std::string common(const std::string& a, const std::string& b) {
+        if (a == b || a.empty()) return b;
+        if (b.empty()) return a;
+        const size_t least = std::min(a.size(), b.size());
+        size_t head = 0, tail = 0;
+        while (head < least && a[head] == b[head]) ++head;
+        while (head + tail + 1 < least && a[a.size() - 1 - tail] == b[b.size() - 1 - tail]) ++tail;
+        return a.substr(0, head) + "*" + a.substr(a.size() - tail);
+    }
+    std::deque<Group> groups_;
+    std::string file_;
+    bool per_instance_ = false;
+};
+
+// ---------------------------------------------------------------------------------------------------------------
 // Verilated context
 // ---------------------------------------------------------------------------------------------------------------
 class VerilatedScope;
@@ -310,6 +382,7 @@ public:
             };
             parse("+verilator+rand+reset+",2,[&](int value){randReset(value);});
             parse("+verilator+seed+",std::numeric_limits<int>::max(),[&](int value){randSeed(value);});
+            if (constexpr std::string_view cover="+verilator+coverage+file+"; s.starts_with(cover)) coverageFilename(s.substr(cover.size()));
         }
         argv_.push_back(nullptr);
     }
@@ -354,6 +427,16 @@ public:
             }
         }
         return false;
+    }
+    /// Coverage data of the models in this context, written on request to coverageFilename().
+    VerilatedCovContext* coveragep() {
+        if (!coverage_) coverage_ = std::make_unique<VerilatedCovContext>(coverage_path_);
+        return coverage_.get();
+    }
+    const std::string& coverageFilename() const { return coverage_path_; }
+    void coverageFilename(const std::string& path) {
+        coverage_path_ = path;
+        if (coverage_) coverage_->filename(path);
     }
     uint64_t time() const { return time_; }
     void time(uint64_t t) { time_ = t; }
@@ -514,6 +597,8 @@ private:
     int unit_ = -9, prec_ = -12;
     int reset_mode_=0, reset_seed_=1;
     std::unique_ptr<std::mt19937_64> reset_rng_;
+    std::string coverage_path_ = "coverage.dat";
+    std::unique_ptr<VerilatedCovContext> coverage_;
     std::vector<std::string> args_;
     std::vector<char*> argv_;
 };
@@ -2429,6 +2514,7 @@ struct Prop {
     std::function<bool()> enabled;
     bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
     bool ante_isolate = false, has_and_rhs = false;
+    bool every_match = false; // cover sequence: an attempt can match more than once
     uint64_t last_kill_seq = 0;
     Seq ante, cons, cons2;
     std::vector<Thread> ante_th;
@@ -2688,7 +2774,13 @@ struct Prop {
                 holds = g.m1 && g.m2;
                 over = (!g.m1 && g.th.empty()) || (!g.m2 && g.th2.empty());
             } else {
-                holds = advance(cons, g.th) > 0;
+                const int matches = advance(cons, g.th);
+                if (every_match) {
+                    passes += static_cast<uint64_t>(matches);
+                    if (!g.th.empty()) keep.push_back(std::move(g));
+                    continue;
+                }
+                holds = matches > 0;
                 over = g.th.empty();
             }
             if (holds || over) failed |= finish(g, holds);

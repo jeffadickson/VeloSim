@@ -29,6 +29,10 @@ module t;
 
   localparam int FOLDED = sum(2);
 
+  // A row of an array takes a function's result, also from a branch of a conditional.
+  row_t rows[2];
+  int up[2][0:2];
+
   initial begin
     automatic int b[2] = '{8, 9};
     row_t r;
@@ -40,6 +44,11 @@ module t;
     if (b[0] != 8 || b[1] != 9) $stop;
     if (r[0] != 2 || r[1] != 4 || r[2] != 6) $stop;
     if (items(scaled(1), '{1, 2}) != 14 + 300) $stop;
+    rows[1] = scaled(3);
+    rows[0] = r[0] == 2 ? scaled(1) : '{0, 0, 0};
+    up[1] = r[0] == 2 ? '{7, 8, 9} : scaled(1);
+    if (rows[0][0] != 1 || rows[0][2] != 3 || rows[1][0] != 3 || rows[1][1] != 6) $stop;
+    if (up[1][0] != 7 || up[1][2] != 9 || up[0][0] != 0) $stop;
     $display("LOCALARRAYS_OK");
     $finish;
   end

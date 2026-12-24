@@ -50,7 +50,9 @@ int usage() {
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven] "
                  "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
-                 "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file]\n";
+                 "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file] "
+                 "[--coverage-{line,toggle,user,expr,fsm,underscore}] [--trace-coverage] [--coverage-keep-modules] "
+                 "[--coverage-expr-max n] [--coverage-max-width n] [--coverage-rules file.vlt]\n";
     return 2;
 }
 
@@ -314,7 +316,9 @@ int main(int argc, char** argv) {
             opts.x_initial_edge = true;
             ++i;
         } else {
-            return usage();
+            size_t at = static_cast<size_t>(i);
+            if (!velosim::compiler::parse_coverage_option({argv, static_cast<size_t>(argc)}, at, opts.coverage)) return usage();
+            i = static_cast<int>(at);
         }
     }
     if ((opts.vpi_objects && opts.four_state) || (opts.root_access && !opts.vpi_objects) || (opts.savable && opts.four_state)) return usage();
