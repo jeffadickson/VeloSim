@@ -154,6 +154,11 @@ if(BUILD_TESTING)
   add_executable(velosim_cpp26_simd_tests tests/native/cpp26_simd_tests.cpp)
   target_link_libraries(velosim_cpp26_simd_tests PRIVATE velosim_options Threads::Threads)
   add_test(NAME cpp26_simd COMMAND velosim_cpp26_simd_tests)
+  add_executable(velosim_threads_tests tests/native/threads_tests.cpp)
+  target_include_directories(velosim_threads_tests PRIVATE native/compiler)
+  target_compile_features(velosim_threads_tests PRIVATE cxx_std_20)
+  target_link_libraries(velosim_threads_tests PRIVATE velosim_options Threads::Threads)
+  add_test(NAME threads COMMAND velosim_threads_tests)
 endif()
 if(VELOSIM_BUILD_UHDM)
   add_subdirectory(native/uhdm)
@@ -422,6 +427,9 @@ if(VELOSIM_BUILD_COMPILER)
     add_test(NAME compiler_context COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/context-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/context.cmake")
+    add_test(NAME compiler_cpu_setting COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/cpu-setting-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/cpu_setting.cmake")
     add_test(NAME compiler_timescale COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/timescale-test"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/timescale.cmake")

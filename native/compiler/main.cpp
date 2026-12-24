@@ -1,6 +1,7 @@
 // velosim_cc: direct C++26 RTL compiler. SystemVerilog -> (in-memory UHDM) -> fast 2-state C++ model header.
 // Accepts the common Verilator command line (--cc --exe --build --vpi --trace --Mdir -f ...) so existing flows keep working.
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -117,11 +118,28 @@ void usage() {
                  "  --stats                   Write <class>__stats.txt beside the model (Verilator-compatible output)\n"
                  "  --print-lowering          Emit syntax and UHDM counts on stderr for qualification\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
+                 "  --cpu <native|portable|name>  Instructions the built model may use (default: VELOSIM_CPU, else native).\n"
+                 "                            portable runs on any CPU of this kind; a name such as x86-64-v3 goes to the C++ compiler\n"
                  "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
                  "  -fno-inline               Emit two-state instance processes as non-inlined member calls\n"
                  "  --assert | --no-assert    Enable (default) or omit two-state assertions\n"
                  "  Verilator warning and x-assign options are accepted and ignored.\n";
+}
+
+// The C++ compiler option for the --cpu setting, with a leading space, or nothing when the setting has no equivalent.
+std::optional<std::string> cpu_option(const std::string& cpu, bool is_cl) {
+    if (cpu == "portable") return "";
+    if (cpu == "native") return is_cl ? " /arch:AVX2" : " -march=native";
+    // The name becomes part of a shell command.
+    if (cpu.empty() || !std::isalnum(static_cast<unsigned char>(cpu[0])) ||
+        !std::all_of(cpu.begin(), cpu.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '+'; }))
+        return std::nullopt;
+    if (!is_cl) return " -march=" + cpu;
+    if (cpu == "x86-64" || cpu == "x86-64-v2") return "";
+    if (cpu == "x86-64-v3") return " /arch:AVX2";
+    if (cpu == "x86-64-v4") return " /arch:AVX512";
+    return std::nullopt;
 }
 
 // ---- argument expansion (-f / -F file lists) ----
@@ -416,6 +434,8 @@ int main(int argc, char** argv) {
     std::optional<vfe::numeric::TimeScale> fallback_scale;
     uint32_t threads = 1;
     int opt_level = 2;
+    const char* cpu_env = std::getenv("VELOSIM_CPU");
+    std::string cpu = cpu_env && *cpu_env ? cpu_env : "native";
     LanguageVersion lang = LanguageVersion::V1800_2017;
     auto need = [&](size_t& i, const char* opt) -> std::string {
         if (++i >= args.size()) {
@@ -491,6 +511,8 @@ int main(int argc, char** argv) {
         else if (a == "-LDFLAGS" || a == "--LDFLAGS") ldflags += " " + need(i, a.c_str());
         else if (a == "-LDLIBS" || a == "--LDLIBS") ldflags += " " + need(i, a.c_str());
         else if (a == "-j" || a == "--build-jobs") { need(i, a.c_str()); }
+        else if (a == "--cpu") cpu = need(i, "--cpu");
+        else if (a.rfind("--cpu=", 0) == 0) cpu = val_of("--cpu=");
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") opt_level = a[2] - '0';
         else if (a == "--std" || a == "--language") {
             const std::string v = need(i, a.c_str());
@@ -779,16 +801,21 @@ int main(int argc, char** argv) {
             return 1;
         }
         const bool is_cl = [&] { std::string l = fs::path(cxx).stem().string(); std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); }); return l == "cl"; }();
+        const auto cpu_flag = cpu_option(cpu, is_cl);
+        if (!cpu_flag) {
+            std::cerr << "error: unsupported --cpu '" << cpu << "' (use native, portable or a CPU name the C++ compiler knows)\n";
+            return 2;
+        }
         std::string cmd = quote(cxx);
         if (is_cl) {
-            cmd += " /nologo /std:c++latest /O" + std::string(opt_level == 0 ? "d" : "2") + " /EHsc /arch:AVX2 /w";
+            cmd += " /nologo /std:c++latest /O" + std::string(opt_level == 0 ? "d" : "2") + " /EHsc" + *cpu_flag + " /w";
             if (trace) cmd += " /DVM_TRACE=1";
             cmd += " /I" + quote(include_dir);
             for (const auto& s : cpp_files) cmd += " " + quote(s);
             cmd += " /Fe:" + quote(staged.file.string()) + " /Fo:" + quote(include_dir + "/");
             cmd += cflags + ldflags;
         } else {
-            cmd += " -std=c++20 -O" + std::to_string(opt_level) + " -march=native -w";
+            cmd += " -std=c++20 -O" + std::to_string(opt_level) + *cpu_flag + " -w";
             if (trace) cmd += " -DVM_TRACE=1";
 #if !defined(_WIN32)
             cmd += " -pthread";
