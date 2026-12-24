@@ -676,6 +676,9 @@ def install(namespace):
                 "--no-assert", "--assert-case", "--no-stop-fail", "--x-initial-edge",
             }
             trace_opts = {"--trace", "-trace", "--trace-vcd", "-trace-vcd"}
+            if csharp:
+                # --public makes every declaration readable and writable for C++ code, which is what this option does too.
+                options = ["--public-flat-rw" if word == "--public" else word for word in options]
             model_main_ok = True
             oi = 0
             while oi < len(options):

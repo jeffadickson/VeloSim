@@ -1553,13 +1553,13 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Not reported, because they describe Verilator's own passes: `LiftExpr`, case tables and trees, `Combined CFuncs`, gate inlining, `SplitVar`, slice limits, loop unrolling, NBA schemes, `act` triggers, `Unknowns`, `Node count`, forced-select splitting and redundant conditions.
 - Not produced, because they are files of Verilator's C++ back end: `*_classes.mk`, `*__pch.h`, `*___024root.h`, `*__Vclpkg__0.cpp`, constant-pool files and hierarchical block wrappers.
 - `t_case_huge_noopt` only checks that a figure is absent. It passes since the report exists, which says nothing about case optimization.
-- `--public` stays rejected unless `--private` cancels it. `t_math_real_public` therefore remains a failure.
+- The adapter treats `--public` as `--public-flat-rw`. `t_math_real_public` also looks for a parameter in the header of Verilator's root class, so it is `not-applicable`.
 
 ### Drivers that only check Verilator's internals
 `tools/M10Qualification/velosim_internals.py` lists the drivers whose only failing check is a figure of a Verilator pass, a count of its syntax tree nodes, or a C++ file or makefile that it writes, with a reason for each. The adapter sets aside only the messages listed there. The design must still build, run and match its golden, and every other check applies.
 - Such a driver has the kind `not-applicable` and `driver_ok` false. It is never a pass. If its design breaks, it is a failure again.
 - `summary.json` counts `passed`, `failed`, `skipped`, `not_applicable` and `intentional_difference`. They add up to 2,238.
-- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
+- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the front end drops a package that nothing uses, so its DPI functions are missing from the header), `t_embed1` and `t_hier_block_cmake` (they run Verilator's own makefiles and CMake package), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
 
 ### Drivers that run in four-state mode
 VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only six exceptions: `t_inside`, `t_math_div`, `t_math_signed5`, `t_math_signed5_timing`, `t_select_runtime_range` and `t_var_types`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
