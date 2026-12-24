@@ -133,6 +133,10 @@ struct Arr {
     bool nba_copy = false;   // Nonblocking assignments go to a second array instead of a queue
     // Elements that nonblocking assignments and other statements can reach, for the ones whose element is known.
     std::pair<int64_t, int64_t> nba_span{INT64_MAX, INT64_MIN}, direct_span{INT64_MAX, INT64_MIN};
+    void forget_stores() { // Before the generator runs again
+        nba_writes = nba_moving = 0;
+        nba_span = direct_span = {INT64_MAX, INT64_MIN};
+    }
     bool nba_apart = false;   // Both kinds store to the array, but never to the same elements
     bool nba_realign = false; // An initial block stores to it directly
     Node* elem_mixed_rec = nullptr;
@@ -32029,6 +32033,7 @@ EmitResult Gen::run() {
     reset_coro_emit();
     proven_cases_.clear();
     sva_past_variables_ = 0;
+    for (auto& a : arrs_) a->forget_stores();
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);
