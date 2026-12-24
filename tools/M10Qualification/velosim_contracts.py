@@ -1,6 +1,7 @@
 """Exercise registration, original contracts and deliberately corrupted evidence."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import shutil
@@ -1253,6 +1254,16 @@ class VpiRequests(unittest.TestCase):
                       "--vpi --CFLAGS -DX", "--vpi --prefix 1a", "--vpi --public-depth", "--vpi notes.txt"):
             with self.subTest(flags), self.assertRaises(velosim_vpi.Refused):
                 self.request(flags)
+
+    def test_cpu_setting(self):
+        import velosim_vpi
+        for cpu, flags in ((None, []), ("", []), ("portable", []), ("native", ["-march=native"]), ("x86-64-v3", ["-march=x86-64-v3"])):
+            with self.subTest(cpu), patch.dict(os.environ, {} if cpu is None else {"VELOSIM_CPU": cpu}):
+                if cpu is None:
+                    os.environ.pop("VELOSIM_CPU", None)
+                self.assertEqual(velosim_vpi.cpu_flags(), flags)
+        with patch.dict(os.environ, {"VELOSIM_CPU": "-O0"}), self.assertRaises(SystemExit):
+            velosim_vpi.cpu_flags()
 
     def test_implementation_text(self):
         import velosim_vpi
