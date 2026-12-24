@@ -53,9 +53,11 @@ static std::string limb_const(std::vector<uint64_t> limbs, uint32_t W) {
     limbs.resize((W + 63u) / 64u, 0);
     limbs_mask(limbs, W);
     if (W <= 64) return lit(limbs[0]);
-    std::string s = ty(W) + "::fromw(";
-    for (size_t i = 0; i < limbs.size(); ++i) s += (i ? ", " : "") + lit(limbs[i]);
-    return s + ")";
+    std::string words;
+    for (size_t i = 0; i < limbs.size(); ++i) words += (i ? ", " : "") + lit(limbs[i]);
+    // A lookup table must not be built again for each element read from it.
+    if (limbs.size() >= 4 && limbs.size() <= 1024) return "vsim_rt::wide_const<" + std::to_string(W) + ", " + words + ">";
+    return ty(W) + "::fromw(" + words + ")";
 }
 
 static std::string range_const(uint32_t lo, uint32_t w, uint32_t W) {
