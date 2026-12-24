@@ -73,15 +73,15 @@ class Host(unittest.TestCase):
     def test_finish_with_ready_peer(self):
         # The marker cannot certify a check in another process that is still
         # runnable at finish. Peers without a $finish run first since wave 244,
-        # so their failures are seen. If both may finish, the race is reported.
-        # A later deadline is not such a race.
+        # so their failures are seen. If both may finish, the peer still runs
+        # to the end of the step. A later deadline is not reached.
         done = "*-* All Finished *-*"
         stop = "%Error: {src}:3: Verilog $stop\nAborting..."
         failed = "[1] %Error: race.sv:3: Assertion failed in top.t.u: 'assert' failed.\n" + stop
         for check, output, status in (
                 ("#1 $stop;", stop, 1),
                 ("#1 assert (0);", failed, 1),
-                ("#1 if ($time == 0) $finish; else $stop;", done, 5),
+                ("#1 if ($time == 0) $finish; else $stop;", done + "\n" + stop, 1),
                 ("#2 $stop;", done, 0)):
             with self.subTest(check=check), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
