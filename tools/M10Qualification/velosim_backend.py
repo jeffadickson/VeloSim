@@ -67,7 +67,7 @@ def directives_within(path, allowed):
 
 
 COVERAGE_KINDS = ("line", "toggle", "user", "expr", "fsm")
-COVERAGE_DIRECTIVES = frozenset(("coverage_off", "coverage_block_off"))
+COVERAGE_DIRECTIVES = frozenset(("coverage_off", "coverage_block_off", "fsm_register_wrapper"))
 
 
 def coverage_config(path):
@@ -97,6 +97,8 @@ def split_coverage_options(words):
             chosen.extend(("--coverage-rules", word))
         elif not word.startswith("-") or equals:
             kept.append(word)
+        elif word == "-Werror-COVERIGN":
+            pass  # VeloSim does not warn about what it leaves uncovered.
         elif name == "coverage":
             wanted.update(dict.fromkeys(COVERAGE_KINDS, on))
         elif name.removeprefix("coverage-") in COVERAGE_KINDS and name.startswith("coverage-"):
@@ -110,6 +112,8 @@ def split_coverage_options(words):
     kinds = ["--coverage-" + kind for kind in COVERAGE_KINDS if wanted.get(kind)]
     if kinds:
         kinds += ["--" + name for name in ("coverage-underscore", "trace-coverage") if wanted.get(name)] + chosen
+        if "-fno-inline" in words:
+            kinds.append("--coverage-keep-modules")
     return kept, kinds, per_instance
 
 

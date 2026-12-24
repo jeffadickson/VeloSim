@@ -168,7 +168,8 @@ if(VELOSIM_BUILD_COMPILER)
     message(FATAL_ERROR "VELOSIM_BUILD_COMPILER=ON requires VELOSIM_VFE_CPP_DIR pointing at velosim-frontend/cpp (not found: ${VELOSIM_VFE_CPP_DIR})")
   endif()
   add_subdirectory("${VELOSIM_VFE_CPP_DIR}" "${CMAKE_BINARY_DIR}/vfe_cpp_build" EXCLUDE_FROM_ALL)
-  add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp native/compiler/coverage.cpp)
+  add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp native/compiler/coverage.cpp
+    native/compiler/coverage_machines.cpp)
   target_include_directories(velosim_compiler PUBLIC native/compiler)
   target_link_libraries(velosim_compiler PUBLIC vfe_cpp)
   # Embed the Verilator-compatible runtime header into velosim_cc (regenerated when the header changes).

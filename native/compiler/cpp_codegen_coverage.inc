@@ -45,6 +45,19 @@ void plan_coverage_points() {
     };
     types.is_signed = [&](Node* n) { return quietly([&] { return self(n).s; }); };
     types.is_real = [&](Node* n) { return quietly([&] { return is_real_expr(n); }); };
+    types.constant = [&](Node* n, uint32_t width) -> std::optional<CoverageValue> {
+        const bool named = n->object_type() == OT::EnumConst || n->object_type() == OT::Parameter;
+        const ConstVal c = quietly([&] { return named ? parse_const(n) : eval_const_4state(n); });
+        if (!c.ok || width == 0) return std::nullopt;
+        CoverageValue value((width + 63) / 64);
+        for (uint32_t bit = 0; bit < width; ++bit) {
+            const uint32_t from = c.fill ? 0 : bit < c.w ? bit : c.sgn ? c.w - 1 : UINT32_MAX;
+            if (from == UINT32_MAX) break;
+            if (from / 64 < c.b4.size() && (c.b4[from / 64] >> (from % 64) & 1)) return std::nullopt;
+            if (from / 64 < c.words.size() && (c.words[from / 64] >> (from % 64) & 1)) value[bit / 64] |= uint64_t{1} << (bit % 64);
+        }
+        return value;
+    };
     cov_ = plan_coverage(db_, opts_.coverage, opts_.scope_root, types);
     cur_scope_ = saved_scope;
     for (const auto& message : cov_.errors) err("VSIM_INVALID_INPUT " + message);
@@ -82,6 +95,11 @@ void cov_place(const std::vector<CoverageHit>& hits, std::string& o, int in) {
     }
 }
 
+const Sig* cov_signal(const Node* variable) const {
+    const auto found = sig_by_node_.find(variable);
+    return found != sig_by_node_.end() && found->second->vkind == 0 ? found->second : nullptr;
+}
+
 /// Surrounds a generated statement with its counting code. Generators may hand a statement on to each other.
 template <class Generate>
 void cov_statement(Node* s, std::string& o, int in, Generate generate) {
@@ -89,6 +107,12 @@ void cov_statement(Node* s, std::string& o, int in, Generate generate) {
     const auto it = cov_.statements.find(s);
     const Node* const outer = cov_stmt_;
     cov_stmt_ = s;
+    if (const auto machines = cov_.clocked.find(s); machines != cov_.clocked.end() && !cov_mute_)
+        for (const int m : machines->second)
+            if (const Sig* state = cov_signal(cov_.machines[static_cast<size_t>(m)].variable)) {
+                const auto k = std::to_string(m);
+                o += ind_s(in) + "if (!_vcov_clocked" + k + ") { _vcov_clocked" + k + " = true; _vcov_state" + k + " = " + state->cpp + "; }\n";
+            }
     if (it != cov_.statements.end() && !cov_mute_) cov_place(it->second.before, o, in);
     generate();
     if (it != cov_.statements.end() && !cov_mute_) cov_place(it->second.after, o, in);
@@ -212,10 +236,10 @@ std::string cov_members() const {
     return o;
 }
 
-/// Compares every covered signal with its last value. Signals start at 0 in this respect.
+/// Compares every covered signal with its last value, which is 0 at first, and follows the state machines that were clocked.
 std::string cov_toggle_method() const {
     if (!cov_active_) return {};
-    std::string fields, body;
+    std::string fields, machines, body;
     size_t number = 0;
     for (const auto& t : cov_.toggles) {
         const auto signal = sig_by_node_.find(t.variable);
@@ -236,8 +260,39 @@ std::string cov_toggle_method() const {
                     std::to_string(number++) + "], " + lit(mask) + ");\n";
         }
     }
+    for (size_t m = 0; m < cov_.machines.size(); ++m) {
+        const auto& machine = cov_.machines[m];
+        const Sig* const state = cov_signal(machine.variable);
+        const Sig* const reset = machine.reset ? cov_signal(machine.reset) : nullptr;
+        if (!state) continue;
+        const std::string k = std::to_string(m), was = "_vcov_state" + k;
+        const auto is = [&](const std::string& value, int index) {
+            const auto& want = machine.states[static_cast<size_t>(index)].value;
+            if (state->w <= 64) return "(static_cast<uint64_t>(" + value + ") == " + lit(want[0]) + ")";
+            std::string test;
+            for (size_t w = 0; w < want.size(); ++w) test += (w ? " && " : "(") + value + ".w[" + std::to_string(w) + "] == " + lit(want[w]);
+            return test + ")";
+        };
+        machines += "  bool _vcov_clocked" + k + " = false;\n  " + stype(state->w) + " " + was + "{};\n";
+        body += "    if (_vcov_clocked" + k + ") {\n      _vcov_clocked" + k + " = false;\n";
+        std::string unknown;
+        for (size_t i = 0; i < machine.states.size(); ++i) {
+            const int index = static_cast<int>(i);
+            body += "      if (!" + is(was, index) + " && " + is(state->cpp, index) + ") ++_vcov[" + std::to_string(machine.states[i].point) + "];\n";
+            unknown += "!" + is(was, index) + " && ";
+        }
+        for (const auto& arc : machine.arcs) {
+            std::string from;
+            if (arc.source == CoverageMachine::kReset) {
+                if (!reset) continue;
+                from = (machine.reset_low ? "!" : "") + nz(reset->cpp, reset->w) + " && ";
+            } else from = arc.source == CoverageMachine::kDefault ? unknown : is(was, arc.source) + " && ";
+            body += "      if (" + from + is(state->cpp, arc.target) + ") ++_vcov[" + std::to_string(arc.point) + "];\n";
+        }
+        body += "    }\n";
+    }
     if (number) fields = "  uint64_t _vcov_last[" + std::to_string(number) + "] = {};\n";
-    return fields + "  bool _vcov_quiet = false;\n  void _vcov_toggles() {\n" + body + "  }\n";
+    return fields + machines + "  bool _vcov_quiet = false;\n  void _vcov_toggles() {\n" + body + "  }\n";
 }
 
 std::string cov_constructor() const {

@@ -4,6 +4,7 @@
 // files and VeloSim's can be read by the same tools. A point is counted when control enters the code it describes.
 // Verilator counts at the end of that code instead, which differs only if the code is left early.
 #include "coverage.hpp"
+#include "coverage_machines.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -15,42 +16,18 @@
 #include <set>
 #include <sstream>
 #include <unordered_set>
+#include <utility>
 
 namespace velosim::compiler {
 namespace {
 
 using namespace vfe::uhdm;
-using Node = UhdmNode;
-using OT = UhdmObjectType;
-
-namespace op {
-enum : int64_t {
-    Minus = 1, Plus = 2, Not = 3, BitNeg = 4, RedAnd = 5, RedNand = 6, RedOr = 7, RedNor = 8, RedXor = 9, RedXnor = 10,
-    Sub = 11, LogAnd = 26, LogOr = 27, BitAnd = 28, BitOr = 29, BitXor = 30, BitXnor = 31, Cond = 32, Concat = 33,
-    Implies = 50, Cast = 67, Iff = 68,
-};
-}
+using namespace coverage;
 
 struct Place {
     std::string file;
     uint32_t line = 0, column = 0;
 };
-
-std::string tail_name(std::string name) {
-    if (const auto at = name.rfind('@'); at != std::string::npos) name.erase(0, at + 1);
-    int depth = 0;
-    for (size_t i = name.size(); i-- > 0;) {
-        if (name[i] == ']') ++depth;
-        else if (name[i] == '[') --depth;
-        else if (name[i] == '.' && depth == 0) return name.substr(i + 1);
-    }
-    return name;
-}
-
-std::span<Node* const> list(const Node* n, std::string_view field) {
-    return n ? n->get_field_list(field) : std::span<Node* const>{};
-}
-Node* ref(const Node* n, std::string_view field) { return n ? n->get_field_ref(field) : nullptr; }
 
 /// Calls `visit(child, field)` for the nodes that `n` owns, in declaration order of its fields.
 template <class Visit>
@@ -118,6 +95,17 @@ public:
         });
     }
 
+    /// What stands on the same line or an earlier one before a position, up to the last few characters.
+    std::string before(const std::string& file, uint32_t line, uint32_t column) {
+        for (uint32_t at = line; at >= 1; --at) {
+            std::string_view text = row(file, at);
+            if (at == line) text = text.substr(0, column ? column - 1 : 0);
+            if (const auto comment = text.find("//"); comment != std::string_view::npos) text = text.substr(0, comment);
+            if (const auto last = text.find_last_not_of(" \t\r"); last != std::string_view::npos) return std::string(text.substr(0, last + 1));
+        }
+        return {};
+    }
+
     std::string_view row(const std::string& file, uint32_t line) {
         const auto& text = lines(file);
         return line >= 1 && line <= text.size() ? std::string_view(text[line - 1]) : std::string_view{};
@@ -163,7 +151,16 @@ public:
         const Mark mark{a->line_no, a->column_no, name == "coverage_on"};
         if (name == "coverage_on" || name == "coverage_off") regions_[a->file].push_back(mark);
         else if (name == "coverage_block_off") block_marks_[a->file].push_back(mark);
+        else machine_marks_.push_back({std::string(name), {a->file, a->line_no, a->column_no}});
     }
+    /// Whether a comment about state machines stands between two places.
+    bool machine_mark(std::string_view name, const Place& from, const Place& to) const {
+        const auto position = [](const Place& p) { return std::pair(p.line, p.column); };
+        return std::any_of(machine_marks_.begin(), machine_marks_.end(), [&](const auto& m) {
+            return m.first == name && m.second.file == from.file && position(from) <= position(m.second) && position(m.second) < position(to);
+        });
+    }
+    const std::map<std::string, RegisterModule>& register_modules() const { return register_modules_; }
     void finish() {
         const auto order = [](const Mark& a, const Mark& b) { return std::pair(a.line, a.column) < std::pair(b.line, b.column); };
         for (auto& [file, marks] : regions_) std::stable_sort(marks.begin(), marks.end(), order);
@@ -209,6 +206,8 @@ private:
     };
     std::map<std::string, std::vector<Mark>> regions_, block_marks_;
     std::vector<Rule> off_, block_off_;
+    std::vector<std::pair<std::string, Place>> machine_marks_;
+    std::map<std::string, RegisterModule> register_modules_;
 };
 
 bool Rules::read(const std::string& path, std::string& error) {
@@ -237,6 +236,12 @@ bool Rules::read(const std::string& path, std::string& error) {
         }
     }
     for (const auto& row : rows) {
+        if (!row.empty() && row[0] == "fsm_register_wrapper") {
+            std::map<std::string, std::string> words;
+            for (size_t i = 1; i + 1 < row.size(); i += 2) words[row[i]] = row[i + 1];
+            register_modules_[words["-module"]] = {words["-d"], words["-q"], words["-clock"], words["-reset"], words["-reset_value"]};
+            continue;
+        }
         if (row.empty() || (row[0] != "coverage_off" && row[0] != "coverage_block_off")) continue;
         Rule rule;
         rule.file = "*";
@@ -311,6 +316,7 @@ private:
     Rules rules_;
     SourceText source_;
     Scope scope_;
+    int unnamed_ = 0; ///< Blocks without a name so far, in this module.
     std::unordered_map<std::string, int> trace_names_;
     std::unordered_set<const Node*> done_;
 
@@ -426,6 +432,7 @@ private:
     static bool packed_bits(Node* type, const std::string& name, uint32_t offset, std::vector<Bit>& out);
     static uint32_t packed_width(Node* type);
     void toggles(Node* n, bool port);
+    void machines(Node* n);
     void instance(Node* n, const std::string& hier);
     void items(Node* n);
     void class_definition(Node* n);
@@ -1011,9 +1018,9 @@ void Planner::statement(Node* n, Block& b) {
                 const auto exprs = list(item, "VpiExprs");
                 Place at = start(item);
                 const Node* before = exprs.empty() ? nullptr : exprs[exprs.size() - 1];
-                if (auto colon = before && before->end_line_no ? source_.find(at.file, before->end_line_no, before->end_column_no, ":")
-                                                               : source_.find(at.file, at.line, at.column, ":"))
-                    at = *colon;
+                if (auto colon = !before ? std::nullopt : before->end_line_no ? source_.find(at.file, before->end_line_no, before->end_column_no, ":")
+                                                                                : source_.find(at.file, at.line, at.column, ":"))
+                    at = *colon; // The default is reported at its keyword instead.
                 Block own = block_at(item);
                 Node* body = ref(item, "Stmt");
                 statement(body, own);
@@ -1115,11 +1122,6 @@ void Planner::cover(Node* n, Node* condition, Node* action) {
         plan_.covers[n] = point;
     }
     scope_.blocks = blocks;
-}
-
-Node* resolved_type(Node* type) {
-    for (int i = 0; i < 8 && type && type->object_type() == OT::RefTypespec; ++i) type = ref(type, "Actual_typespec");
-    return type;
 }
 
 std::optional<int64_t> constant_value(const Node* n) {
@@ -1265,6 +1267,76 @@ void Planner::toggles(Node* n, bool port) {
     plan_.toggles.push_back(std::move(toggle));
 }
 
+/// States and transitions of the state machines in a scope.
+void Planner::machines(Node* n) {
+    if (!opts_.fsm) return;
+    const auto marked = [&](const Node* v, std::string_view mark) {
+        const Place name{v->file, v->line_no, v->column_no + static_cast<uint32_t>(tail_name(v->name()).size())};
+        const auto next = source_.token_after(name.file, name.line, name.column);
+        return next && rules_.machine_mark(mark, name, *next);
+    };
+    const MachineQuery query{types_, rules_.register_modules(), [&](const Node* v) { return marked(v, "fsm_arc_include_cond"); }};
+    for (const auto& found : find_machines(n, query)) {
+        // Verilator looks for machines after it has merged the design into one module, unless told not to.
+        const std::string prefix = root_.empty() ? "" : root_ + ".";
+        const std::string path = scope_.hier.starts_with(prefix) ? scope_.hier.substr(prefix.size()) : scope_.hier;
+        const std::string name = path + "." + scope_.blocks + tail_name(found.variable->name());
+        const Scope outer = scope_;
+        if (opts_.keep_modules) scope_.hier += "." + path;
+        else {
+            scope_.hier = prefix + "TOP";
+            scope_.page = "$root";
+        }
+        // `unique` and `priority` come before the statement proper.
+        Place at = start(found.site);
+        const std::string_view text = source_.row(at.file, at.line);
+        if (at.column && at.column <= text.size() && (text.substr(at.column - 1).starts_with("uni") || text.substr(at.column - 1).starts_with("pri"))) {
+            const auto kind = found.site->object_type() == OT::CaseStmt ? found.site->get_field_int("VpiCaseType") : 0;
+            if (auto keyword = source_.find(at.file, at.line, at.column, kind == 0 ? "if" : kind == 2 ? "casex" : kind == 3 ? "casez" : "case")) at = *keyword;
+        }
+        const auto point = [&](std::string_view kind, const std::string& comment, const std::string& from, const std::string& to, const std::string& tag) {
+            const int index = add(kind, name + "::" + comment, at, {});
+            auto& key = plan_.points[static_cast<size_t>(index)].key;
+            key += field("Fv", name);
+            if (!from.empty()) key += field("Ff", from);
+            key += field("Ft", to);
+            if (!tag.empty()) key += field("Fg", tag);
+            return index;
+        };
+        CoverageMachine machine;
+        machine.variable = found.variable;
+        machine.reset = found.reset;
+        machine.reset_low = found.reset_low;
+        for (const auto& s : found.states) machine.states.push_back({s.value, point("fsm_state", s.label, "", s.label, "")});
+        const std::string reset = marked(found.variable, "fsm_reset_arc") ? "reset_include" : "reset";
+        for (const auto& arc : found.arcs) {
+            const std::string& to = found.states[arc.target].label;
+            CoverageMachine::Arc out{static_cast<int>(arc.source), static_cast<int>(arc.target), 0};
+            switch (arc.from) {
+                case MachineArc::From::State: {
+                    const std::string& from = found.states[arc.source].label;
+                    out.point = point("fsm_arc", from + "->" + to, from, to, "");
+                    break;
+                }
+                case MachineArc::From::Reset:
+                    out.source = CoverageMachine::kReset;
+                    out.point = point("fsm_arc", "ANY->" + to + "[" + reset + "]", "ANY", to, reset);
+                    break;
+                case MachineArc::From::Default:
+                    out.source = CoverageMachine::kDefault;
+                    out.point = point("fsm_arc", "default->" + to, "default", to, "default");
+                    break;
+            }
+            machine.arcs.push_back(out);
+        }
+        scope_ = outer;
+        const Node* body = ref(found.trigger, "Stmt");
+        while (body && body->object_type() == OT::EventControl) body = ref(body, "Stmt");
+        plan_.clocked[first_leaf(body)].push_back(static_cast<int>(plan_.machines.size()));
+        plan_.machines.push_back(std::move(machine));
+    }
+}
+
 void Planner::initializer(Node* variable) {
     Node* value = ref(variable, "Expr");
     if (!value || !opts_.line || !covered(variable) || value->object_type() == OT::DelayControl) return;
@@ -1314,13 +1386,20 @@ void Planner::items(Node* n) {
         Place at = start(p);
         procedure(p, ref(p, "Stmt"), at);
     }
+    machines(n);
     for (Node* f : list(n, "Task_funcs")) task_or_function(f);
     for (Node* c : list(n, "Class_defns")) class_definition(c);
     const Scope outer = scope_;
     for (Node* array : list(n, "Gen_scope_arrays"))
         for (Node* g : list(array, "Gen_scopes")) {
             scope_.node = g;
-            scope_.blocks = outer.blocks + tail_name(g->name()) + ".";
+            std::string name = tail_name(g->name());
+            // A block that stands alone is not part of a generate construct, although it is numbered like one.
+            if (name.starts_with("genblk") && !name.ends_with(']') && (!list(g, "Variables").empty() || !list(g, "Nets").empty())) {
+                const std::string lead = source_.before(g->file, g->line_no, g->column_no);
+                if (!lead.empty() && !lead.ends_with(')') && !lead.ends_with(':') && !lead.ends_with("else")) name = "unnamedblk" + std::to_string(++unnamed_);
+            }
+            scope_.blocks = outer.blocks + name + ".";
             items(g);
         }
     scope_ = outer;
@@ -1333,7 +1412,9 @@ void Planner::instance(Node* n, const std::string& hier) {
     const Scope outer = scope_;
     scope_ = {n, module_name(n), hier, {}, false, false};
     scope_.off = rules_.module_off(scope_.page);
+    const int unnamed = std::exchange(unnamed_, 0);
     items(n);
+    unnamed_ = unnamed;
     scope_ = outer;
 }
 
@@ -1396,7 +1477,8 @@ bool parse_coverage_option(std::span<const char* const> args, size_t& i, Coverag
         {"--coverage-line", &CoverageOptions::line},     {"--coverage-toggle", &CoverageOptions::toggle},
         {"--coverage-user", &CoverageOptions::user},     {"--coverage-expr", &CoverageOptions::expr},
         {"--coverage-fsm", &CoverageOptions::fsm},       {"--coverage-underscore", &CoverageOptions::underscore},
-        {"--trace-coverage", &CoverageOptions::trace}};
+        {"--trace-coverage", &CoverageOptions::trace},
+        {"--coverage-keep-modules", &CoverageOptions::keep_modules}};
     for (const auto& [name, flag] : flags)
         if (arg == name) { options.*flag = true; ++i; return true; }
     if (i + 1 >= args.size()) return false;
