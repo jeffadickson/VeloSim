@@ -20441,11 +20441,36 @@ protected:
         }
         steps.push_back({pmin, pmax, sva_leaf(n), 1, 1});
     }
+    struct SvaClkTerm {
+        int kind = 0; // 1=posedge, 2=negedge, 3=edge(1-bit), 4=bare value change, 5=VEvent
+        std::string expr;
+        std::string iff;
+        std::string prev_ty;
+        bool wide = false;
+    };
+
+    // Clocks a property that keeps its own counters. `sample` is set in the
+    // steps where the clock ticks, and `sampled` then stores the sampled values.
+    // It stays set until the counters are updated in the Observed region, because
+    // the clock can be checked several times before that.
+    void sva_clock(const SvaClkTerm& clock, const std::string& p, const std::string& sampled) {
+        const auto prev = p + "_prev", sample = p + "_sample";
+        const bool event = clock.kind == 5;
+        const std::string type = clock.kind >= 4 ? clock.prev_ty : "bool";
+        const std::string value = event ? "(" + clock.expr + ").gen()" : "static_cast<" + type + ">(" + clock.expr + ")";
+        const std::string edge = clock.kind == 1 ? "!" + prev + " && c" : clock.kind == 2 ? prev + " && !c" : "!(" + prev + " == c)";
+        sva_decl_ += "  " + type + " " + prev + "{}; bool " + sample + " = false;\n";
+        sva_init_ += "    " + prev + " = " + value + ";\n";
+        (event ? sva_tick_ev_ : sva_tick_) += "    { const " + type + " c = " + value + "; const bool ticked = _ctx->assertOn() && (" + edge + ")" +
+            (clock.iff.empty() ? std::string() : " && (" + clock.iff + ")") + "; " + prev + " = c; if (ticked) { " + sample + " = true; " + sampled + "} }\n";
+    }
+
     // For unbounded strong eventually of a single Boolean sample,
     // every outstanding attempt has the same future success condition.
     // Store the multiplicity so each attempt still runs its own action.
-    bool gen_eventually(Node* a, Node* pe, const std::string& clk, int edge,
-                        const std::string& clk_iff, const std::string& dis, int idx) {
+    // A leading delay ##N only keeps an attempt from ending in its first N
+    // ticks. The upper bound of ##[N:M] adds nothing to "eventually".
+    bool gen_eventually(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation ||
             pe->get_field_int("VpiOpType") != V::VpiSEventuallyOp) return false;
         auto args = lst(pe, "Operands");
@@ -20457,14 +20482,30 @@ protected:
         }
         const auto I = std::to_string(idx);
         const auto p = "_eventual" + I;
-        const auto prev = p + "_prev";
         const auto sample = p + "_sample";
         const auto hit = p + "_hit";
+        const auto line = p + "_line";
         const auto ready = p + "_ready";
         const auto kseq = p + "_kseq";
         const auto disabled = dis == "nullptr" ? std::string("false") : "(" + dis + ")()";
-        const auto sw = self(args[0]);
-        const auto expr = nz(gen(args[0], std::max(1u, sw.w), false), std::max(1u, sw.w));
+        int delay = 0;
+        Node* operand = args[0];
+        while (operand->object_type() == OT::Operation && operand->get_field_int("VpiOpType") == V::VpiCycleDelayOp) {
+            auto parts = lst(operand, "Operands");
+            const int lo = parts.size() == 2 && parts[1] ? sva_const(ref1(parts[0], "Left_expr"), -1) : -1;
+            if (lo < 0 || lo > 4096 - delay) {
+                unsupported(pe, "strong eventually of a sequence");
+                return true;
+            }
+            delay += lo;
+            operand = parts[1];
+        }
+        if (has_temporal_op(operand)) {
+            unsupported(pe, "strong eventually of a sequence");
+            return true;
+        }
+        const auto sw = self(operand);
+        const auto expr = nz(gen(operand, std::max(1u, sw.w), false), std::max(1u, sw.w));
         if (!sva_ctx_->hist.empty()) {
             unsupported(pe, "sample history inside strong eventually");
             return true;
@@ -20477,22 +20518,23 @@ protected:
             fail = "        std::fputs(\"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\", stderr); "
                    "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true);\n";
         }
-        sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0, " + kseq + " = 0; bool " + prev +
-                     " = false, " + sample + " = false, " + hit + " = false;\n";
-        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    " + prev + " = " + clk + ";\n";
-        const auto transition = "(" + (edge == 1 ? "!" + prev + " && c" : edge == 3 ? prev + " != c" : prev + " && !c") + ")" +
-                                (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
-        sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
-                     transition + "; " + prev + " = c; " + hit + " = " + sample + " && (" + expr + "); }\n";
+        const std::string clear = p + " = 0;" + (delay ? " " + line + ".fill(0);" : std::string());
+        sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0, " + kseq + " = 0; bool " + hit + " = false;\n";
+        if (delay) sva_decl_ += "  std::array<uint64_t, " + std::to_string(delay) + "> " + line + "{};\n";
+        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
+        sva_clock(clock, p, hit + " = (" + expr + "); ");
         // disable iff is unsampled. Observe it after the design NBA batch,
         // including evaluations at which no property clock fired.
-        sva_observe_ += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + p + " = 0; " + ready + " = 0; }\n"
-                        "    if (" + disabled + ") " + p + " = 0; else if (" + sample + ") {\n"
-                        "      ++" + p + "; if (" + hit + ") { " + ready + " = " + p +
-                        "; " + p + " = 0; _sva_pending = true; }\n    }\n";
+        const std::string start = !delay ? "++" + p + ";" :
+            p + " += " + line + ".back(); std::move_backward(" + line + ".begin(), " + line + ".end() - 1, " + line + ".end()); " + line + "[0] = 1;";
+        sva_observe_ += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + clear + " " + ready + " = 0; }\n"
+                        "    if (" + disabled + ") { " + clear + " } else if (" + sample + ") {\n"
+                        "      " + start + " if (" + hit + ") { " + ready + " = " + p +
+                        "; " + p + " = 0; if (" + ready + ") _sva_pending = true; }\n    }\n    " + sample + " = false;\n";
         sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n";
         // A finish is not another sample. Outstanding strong attempts fail
         // even when the final value would have satisfied the expression.
+        if (delay) sva_final_ += "    for (const uint64_t n : " + line + ") " + p + " += n;\n    " + line + ".fill(0);\n";
         sva_final_ += "    while (" + p + ") { --" + p + "; ++_sva_fail_count;\n" + fail + "    }\n";
         return true;
     }
@@ -20527,8 +20569,7 @@ protected:
         return false;
     }
 
-    bool gen_until(Node* a, Node* pe, const std::string& clk, int edge,
-                   const std::string& clk_iff, const std::string& dis, int idx) {
+    bool gen_until(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation) return false;
         bool nonov = false;
         Node* ante_node = nullptr;
@@ -20580,7 +20621,7 @@ protected:
         const auto p = "_svu" + I;
         const auto act = p + "_act", nxt = p + "_next", pcnt = p + "_pass", fcnt = p + "_fail";
         const auto kseq = p + "_kseq";
-        const auto prev = p + "_prev", sample = p + "_sample";
+        const auto sample = p + "_sample";
         const auto va = p + "_ante", vp = p + "_p", vq = p + "_q";
         const auto disabled = dis == "nullptr" ? std::string("false") : "(" + dis + ")()";
         const bool strong = (ct == V::VpiSUntilOp || ct == V::VpiSUntilWithOp);
@@ -20596,14 +20637,10 @@ protected:
         }
 
         sva_decl_ += "  uint64_t " + act + " = 0, " + nxt + " = 0, " + pcnt + " = 0, " + fcnt + " = 0, " + kseq + " = 0;\n"
-                     "  bool " + prev + " = false, " + sample + " = false, " + va + " = false, " +
+                     "  bool " + va + " = false, " +
                      vp + " = false, " + vq + " = false;\n";
-        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    " + prev + " = " + clk + ";\n";
-        const auto transition = "(" + (edge == 1 ? "!" + prev + " && c" : edge == 3 ? prev + " != c" : prev + " && !c") + ")" +
-                                (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
-        sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
-                     transition + "; " + prev + " = c; if (" + sample + ") { " +
-                     va + " = (" + ante_expr + "); " + vp + " = (" + p_expr + "); " + vq + " = (" + q_expr + "); } }\n";
+        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
+        sva_clock(clock, p, va + " = (" + ante_expr + "); " + vp + " = (" + p_expr + "); " + vq + " = (" + q_expr + "); ");
 
         std::string obs;
         obs += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + act + " = 0; " + nxt + " = 0; " + pcnt + " = 0; " + fcnt + " = 0; }\n";
@@ -20621,7 +20658,7 @@ protected:
         obs += "      }\n";
         if (nonov) obs += "      if (" + va + ") ++" + nxt + ";\n";
         obs += "      if (" + pcnt + " || " + fcnt + ") _sva_pending = true;\n";
-        obs += "    }\n";
+        obs += "    }\n    " + sample + " = false;\n";
         sva_observe_ += obs;
 
         sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n";
@@ -20653,7 +20690,6 @@ protected:
             SvaCtx base_cx; base_cx.idx = idx; sva_ctx_ = &base_cx;
             Node* pspec = ref1(a, "VpiProperty");
             if (!pspec) { err("assertion without a property"); continue; }
-            std::string clk, clk_iff; int edge = 0;
             Node* ev = ref1(pspec, "VpiClockingEvent");
             if (!ev) ev = ref1(a, "Clocking_event");
             std::vector<Node*> dc_nodes;
@@ -20733,13 +20769,6 @@ protected:
                     }
                 }
             }
-            struct SvaClkTerm {
-                int kind = 0; // 1=posedge, 2=negedge, 3=edge(1-bit), 4=bare value change, 5=VEvent
-                std::string expr;
-                std::string iff;
-                std::string prev_ty;
-                bool wide = false;
-            };
             std::vector<SvaClkTerm> clk_terms;
             auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
                 for (int hop = 0; hop < 16 && e && e->object_type() == OT::RefObj; ++hop) {
@@ -20862,13 +20891,6 @@ protected:
             if (clk_terms.empty()) { err("unsupported SVA clocking event"); continue; }
             const bool all_ev_clk = std::all_of(clk_terms.begin(), clk_terms.end(),
                                                 [](const SvaClkTerm& t) { return t.kind == 5; });
-            if (clk_terms.size() == 1) {
-                if (clk_terms[0].kind != 5) {
-                    clk = clk_terms[0].expr;
-                    edge = clk_terms[0].kind;
-                }
-                clk_iff = clk_terms[0].iff;
-            }
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
                 std::string dc_all;
@@ -21021,9 +21043,9 @@ protected:
                     cx.cons.push_back({0, 0, 0, 1, 1, true, 0});
                 } else {
                     if (br.guard.empty() && abort_list.empty() && br.shift_d < 0 &&
-                        clk_terms.size() == 1 && clk_terms[0].kind >= 1 && clk_terms[0].kind <= 3 && prop_local_vars.empty()) {
-                        if (gen_eventually(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
-                        if (gen_until(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
+                        clk_terms.size() == 1 && prop_local_vars.empty()) {
+                        if (gen_eventually(a, br.pe, clk_terms[0], dis, idx)) { ++idx; continue; }
+                        if (gen_until(a, br.pe, clk_terms[0], dis, idx)) { ++idx; continue; }
                     }
                     const int d0 = br.shift_d >= 0 ? br.shift_d : 0;
                     Node* bpe = br.pe;
