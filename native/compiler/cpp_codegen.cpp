@@ -5,6 +5,7 @@
 #include "vfe/numeric/time.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -26543,7 +26544,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
         if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
-        if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n";
+        if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";

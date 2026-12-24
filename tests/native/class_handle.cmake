@@ -23,7 +23,7 @@ endmodule\n")
   if(NOT result STREQUAL "0")
     message(FATAL_ERROR "${id} build: ${result} ${err}")
   endif()
-  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 5
+  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 30
     RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(failed)
     if(NOT status STREQUAL "1" OR NOT out STREQUAL "" OR

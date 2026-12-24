@@ -272,8 +272,8 @@ struct BuildOutput {
     ~BuildOutput() {
         if (directory.empty()) return;
         std::error_code ignored;
-        fs::remove(file, ignored);
-        fs::remove(directory, ignored);
+        // Windows linkers also leave an import library beside the executable.
+        fs::remove_all(directory, ignored);
     }
 };
 
