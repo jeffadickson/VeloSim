@@ -13,6 +13,9 @@
 //     run(), as does anything that needs a thread_local of the calling thread.
 //   - A task must not call run() on the pool it runs on.
 #pragma once
+// Also by name: velosim_build precompiles a copy of this file.
+#ifndef VELOSIM_THREADS_HPP
+#define VELOSIM_THREADS_HPP
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -451,3 +454,5 @@ private:
 };
 
 }  // namespace vsim_rt
+
+#endif // VELOSIM_THREADS_HPP
