@@ -150,8 +150,16 @@ class Contracts(unittest.TestCase):
             t._write_status()
             row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
             self.assertEqual(row["ignored_options"], accepted[-1].split())
+            # Case directives add checks, so they go to the front end and are not ignored.
+            cases = self.root / "cases.vlt"
+            cases.write_text("`verilator_config\nfull_case -file \"t.v\"\nparallel_case -file \"t.v\" -lines 3\n")
+            t.ignored_options = []
+            start = len(t.events)
+            t.compile(v_flags2=[str(cases)])
+            self.assertEqual(t.ignored_options, [])
+            self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
             unsafe = []
-            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\n",
+            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\nlint_off -rule WIDTH\n",
                                           "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
                                           "inline -module \"a\"\n", "")):
                 path = self.root / f"unsafe{index}.vlt"
@@ -340,6 +348,12 @@ class Contracts(unittest.TestCase):
             self.assertNotIn("expected_stop", t.events[-1])
             t.golden_filename = str(clean)
             t.passes()
+            # fails=test.vlt_all without a golden still asks for a stop.
+            with self.assertRaises(RuntimeError):
+                t.execute(fails=backend.VltAll())
+            t.rc = 1
+            t.execute(fails=backend.VltAll())
+            self.assertEqual(t.events[-1]["expected_stop"], "driver")
 
     def test_verilator_bug_golden(self):
         """A golden that records a Verilator bug asks for the correct result instead."""
@@ -643,6 +657,7 @@ class Contracts(unittest.TestCase):
                                 (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", end), True),
                                 (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", illegal, end), False),
                                 (("%Error: t/a.v:4:1: Expecting a data type, not DOT: ''", end), True),
+                                (("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: Force / release statement with complex select expression", end), False),
                                 ((unsupported, "%Error: t/a.v:3:1: Modport item not found: 'p'",
                                   "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), True),
                                 ((unsupported, "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), False)):

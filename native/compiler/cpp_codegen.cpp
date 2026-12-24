@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <climits>
 #include <optional>
 #include <queue>
 #include <set>
@@ -782,6 +783,9 @@ protected:
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
+    // Signals that a live force or procedural assign reads. A blocking write to
+    // one of them reaches the target before the next statement.
+    std::set<int> force_sources_;
     Node* unsupported_live_force_ = nullptr;
     std::unordered_map<std::string, std::vector<Node*>> ifaces_by_def_;
     std::unordered_map<std::string, std::vector<Node*>> proto_ifaces_by_def_;
@@ -14142,8 +14146,45 @@ protected:
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
 
+    void note_force_sources(Node* rhs, int depth = 0) {
+        if (!rhs || depth > 64) return;
+        const OT kind = rhs->object_type();
+        if (kind == OT::RefObj || kind == OT::BitSelect || kind == OT::PartSelect || kind == OT::IndexedPartSelect) {
+            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(rhs);
+            if (r.sig) force_sources_.insert(r.sig->id);
+            if (r.arr) force_sources_.insert(r.arr->id);
+        }
+        for (const char* list : {"Operands", "Path_elems", "Tf_call_args"})
+            for (Node* child : lst(rhs, list)) note_force_sources(child, depth + 1);
+        for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
+            note_force_sources(ref1(rhs, child), depth + 1);
+    }
+    // The value a force stores into an integral target. A real rounds to the nearest
+    // integer, ties away from zero, as in any assignment (IEEE 1800 6.12.2).
+    std::string force_value(Node* rhs, uint32_t w) {
+        if (is_real_expr(rhs)) {
+            if (w > 64) return ty(w) + "::from_double(" + gen_real(rhs) + ")";
+            const std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(rhs) + ")";
+            return w < 64 ? and_mask(v, w) : v;
+        }
+        const SW rs = self(rhs);
+        const uint32_t W = std::max(rs.w, w);
+        return fit(gen(rhs, W, rs.s), W, rs.s, w);
+    }
+
+    bool feeds_live_force(const LV& lv) const {
+        if (lv.concat) return std::any_of(lv.parts.begin(), lv.parts.end(), [&](const LV& p) { return feeds_live_force(p); });
+        return (lv.sig && !lv.sig->local && force_sources_.contains(lv.sig->id)) || (lv.arr && force_sources_.contains(lv.arr->id));
+    }
+
     // Stores `val` (type ty(lv.w), already masked to lv.w) into the target.
     void emit_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
+        emit_raw_store(lv, val, nba, comb, o, in);
+        if (!nba && !comb && !force_sources_.empty() && feeds_live_force(lv))
+            o += ind_s(in) + (cur_cls_ ? "_g_top->" : "") + "_apply_live_forces();\n";
+    }
+
+    void emit_raw_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.concat) {
             const std::string cv = tmp();
@@ -14153,7 +14194,7 @@ protected:
                 const LV& p = lv.parts[i];
                 std::string v = lv.w > 64 ? slice_read(cv, lv.w, std::to_string(off), p.w)
                                           : and_mask(off ? "(" + cv + " >> " + std::to_string(off) + ")" : cv, p.w);
-                emit_store(p, v, nba, comb, o, in + 1);
+                emit_raw_store(p, v, nba, comb, o, in + 1);
                 off += p.w;
             }
             o += I + "}\n";
@@ -14384,7 +14425,8 @@ protected:
             o += I + "  if (static_cast<uint64_t>(" + i + ") < " + extent + ") {\n";
             if (a->ew > 64) {
                 const size_t anw = (a->ew + 63) / 64;
-                const std::string apply_afw = afgd
+                // A queued write is masked when it commits, in case a release comes first.
+                const std::string apply_afw = afgd && !nba
                     ? ("for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nxt_aw.w[_wi] = (_nxt_aw.w[_wi] & ~" + afm + ".w[_wi]) | (" + afv + ".w[_wi] & " + afm + ".w[_wi]); ")
                     : std::string();
                 if (lv.slice) {
@@ -14392,7 +14434,7 @@ protected:
                     o += I + "    " + T + " " + nt + " = " + acc_arr(a) + "[" + i + "];\n";
                     if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + staged + ");\n";
                     else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + staged + ");\n";
-                    if (afgd) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
+                    if (!apply_afw.empty()) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
                     if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else {
                         if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
@@ -14401,7 +14443,7 @@ protected:
                 } else {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + staged + ";\n";
-                    if (afgd) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
+                    if (!apply_afw.empty()) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
                     if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
                     else if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
                     else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
@@ -17512,6 +17554,133 @@ protected:
     // Non-null only while emitting a validated unconditional fork site.
     Node* detached_site_=nullptr;
 
+    // IEEE 1800-2023 12.4.2.1: a unique, unique0 or priority violation found in a
+    // combinational process is pending until the process has settled. Evaluating
+    // the process again drops the report, so a glitch is never reported.
+    std::map<std::tuple<const Node*, std::string, bool>, size_t> qual_sites_;
+    std::vector<std::string> qual_reports_;
+
+    // Every settling pass evaluates every combinational process, but a process only
+    // runs again when something it reads has changed. Its messages and violation
+    // reports follow that rule through _vis, which its item computes first.
+    const Item* comb_item_ = nullptr;
+    std::vector<size_t> comb_quals_;
+    bool comb_visible_ = false;
+    std::map<const Item*, size_t> sense_ids_;
+
+    std::string visible_now(bool comb) {
+        if (!comb || cur_cls_ || cur_fn_ || !comb_item_) return "_init_done";
+        comb_visible_ = true;
+        return "_vis";
+    }
+    void gen_comb_item(Item& it) {
+        comb_item_ = &it;
+        comb_visible_ = false;
+        comb_quals_.clear();
+        std::string body;
+        gen_stmt(it.body, body, 3, true);
+        comb_item_ = nullptr;
+        it.code += "    {\n";
+        if (comb_visible_) {
+            const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
+            it.code += "      const bool _vis = _sense" + std::to_string(id) + "();\n";
+            if (!comb_quals_.empty()) {
+                it.code += "      if (_vis) {";
+                for (size_t q : comb_quals_) it.code += " _qual" + std::to_string(q) + ".clear();";
+                it.code += " }\n";
+            }
+        }
+        it.code += body + "    }\n";
+    }
+    // Compares what the whole process reads with what it read when it last ran.
+    std::string sense_members() const {
+        std::string o;
+        for (const auto& owned : items_) {
+            const auto found = sense_ids_.find(owned.get());
+            if (found == sense_ids_.end()) continue;
+            std::set<int> reads = owned->rw.reads, writes = owned->rw.writes;
+            for (const auto& peer : items_)
+                if (owned->grp >= 0 && peer->grp == owned->grp) {
+                    reads.insert(peer->rw.reads.begin(), peer->rw.reads.end());
+                    writes.insert(peer->rw.writes.begin(), peer->rw.writes.end());
+                }
+            std::vector<std::string> values;
+            bool comparable = !reads.empty();
+            size_t known = 0;
+            for (const auto& s : sigs_)
+                if (reads.contains(s->id)) {
+                    ++known;
+                    if (writes.contains(s->id) || s->local) continue;
+                    comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
+                    values.push_back(s->cpp);
+                }
+            for (const auto& a : arrs_)
+                if (reads.contains(a->id)) {
+                    ++known;
+                    if (writes.contains(a->id)) continue;
+                    comparable = comparable && a->akind == 0 && a->depth <= 1024 && !a->elem_cls && !a->elem_is_event &&
+                                 !a->elem_mixed_rec && a->elem_vif_def.empty() && !a->function_local && !a->block_array;
+                    values.push_back(a->cpp);
+                }
+            const std::string id = std::to_string(found->second);
+            o += "  bool _ran" + id + " = false;\n";
+            comparable = comparable && known == reads.size() && !values.empty();
+            std::string same, keep;
+            for (size_t i = 0; comparable && i < values.size(); ++i) {
+                const std::string last = "_last" + id + "_" + std::to_string(i);
+                o += "  std::remove_cvref_t<decltype(" + values[i] + ")> " + last + "{};\n";
+                same += " && " + last + " == " + values[i];
+                keep += "    " + last + " = " + values[i] + ";\n";
+            }
+            o += "  bool _sense" + id + "() {\n    if (!_init_done) return false;\n";
+            if (comparable) o += "    if (_ran" + id + same + ") return false;\n" + keep;
+            o += "    _ran" + id + " = true;\n    return true;\n  }\n";
+        }
+        return o;
+    }
+
+    // The statements that report a violation, or that queue the report.
+    std::string qual_violation(Node* s, const std::string& call, const std::string& value, bool multi, bool comb) {
+        const std::string owner = cur_cls_ ? "_g_top->" : "";
+        const std::string stop = opts_.stop_fail ? owner + "_record_task(true, true); " : "";
+        if (!compat()) return stop;
+        if (!comb || cur_cls_ || cur_fn_ || !comb_item_ || opts_.threads > 1) return "{ const uint64_t _v = " + value + "; (void)_v; " + owner + call + " } " + stop;
+        const auto [site, added] = qual_sites_.try_emplace({s, format_scope(), multi}, qual_reports_.size());
+        if (added) qual_reports_.emplace_back();
+        qual_reports_[site->second] = call + " " + stop;
+        comb_quals_.push_back(site->second);
+        return "_qual" + std::to_string(site->second) + ".push_back(" + value + "); _qual_any = true;";
+    }
+    std::string qual_members() const {
+        if (qual_reports_.empty()) return {};
+        std::string o = "  bool _qual_any = false;\n", body;
+        for (size_t i = 0; i < qual_reports_.size(); ++i) {
+            const std::string q = "_qual" + std::to_string(i);
+            o += "  std::vector<uint64_t> " + q + ";\n";
+            body += "    for (const auto _found = std::exchange(" + q + ", {}); const uint64_t _v : _found) { (void)_v; " + qual_reports_[i] + "}\n";
+        }
+        return o + "  void _qual_report() {\n    if (!_qual_any) return;\n    _qual_any = false;\n" + body + "  }\n";
+    }
+
+    // The report of a violated case statement. The value reaches it as _v.
+    std::string case_report(Node* s, const char* kind, bool multi, bool real, uint32_t width) const {
+        const std::string where = "\"" + cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", ";
+        const std::string stop = opts_.stop_fail ? "true" : "false";
+        if (real || width > 64)
+            return std::string("_ctx->qualifierViolation(\"") + kind + "\", \"case\", " + where + stop + ");";
+        return std::string("_ctx->qualifierCase") + (multi ? "Multi" : "None") + "Violation(\"" + kind + "\", " + where +
+               std::to_string(width) + "u, _v, " + stop + ");";
+    }
+    // A string selector compares as a string, whatever the length of its items.
+    bool is_string_case(Node* s, Node* c) {
+        if (opts_.four_state || s->get_field_int("VpiCaseType") != V::VpiCaseExact) return false;
+        if (is_str_expr(c)) return true;
+        for (Node* item : lst(s, "Case_items"))
+            for (Node* e : lst(item, "VpiExprs"))
+                if (is_str_expr(e)) return true;
+        return false;
+    }
+
     static int get_stmt_qual(const Node* node) {
         if (!node) return 0;
         for (Node* at : lst(node, "Attributes"))
@@ -17560,17 +17729,12 @@ protected:
         auto emit_violation = [&](std::string& dst, int d) {
             const std::string D = ind_s(d);
             std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
-            if (comb && !coro) en = "(" + owner + "_init_done && " + en + ")";
-            dst += D + "if (" + en + ") {\n";
-            if (compat()) {
-                dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"if\", \"" +
-                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
-                       (opts_.stop_fail ? "true" : "false") + ");\n";
-            }
-            if (opts_.stop_fail) {
-                dst += D + "  " + owner + "_record_task(true, true);\n";
-                if (coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
-            }
+            if (comb && !coro) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+            const std::string call = "_ctx->qualifierViolation(\"" + std::string(qkind) + "\", \"if\", \"" +
+                cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
+                (opts_.stop_fail ? "true" : "false") + ");";
+            dst += D + "if (" + en + ") {\n" + D + "  " + qual_violation(s, call, "0", false, comb && !coro) + "\n";
+            if (opts_.stop_fail && coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
             dst += D + "}\n";
         };
 
@@ -17968,7 +18132,10 @@ protected:
                 }
                 const int qual = get_stmt_qual(s);
                 const std::string cv = tmp();
-                if (is_real_case)
+                const bool is_str_case = is_string_case(s, c);
+                if (is_str_case)
+                    o += I + "{ const std::string " + cv + " = " + str_arg(c) + ";\n";
+                else if (is_real_case)
                     o += I + "{ const double " + cv + " = " + gen_real(c) + ";\n";
                 else
                     o += I + "{ const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
@@ -17985,6 +18152,10 @@ protected:
                     std::string cond;
                     for (Node* e : es) {
                         if (!cond.empty()) cond += " || ";
+                        if (is_str_case) {
+                            cond += "(" + cv + " == " + str_arg(e) + ")";
+                            continue;
+                        }
                         if (is_real_case) {
                             if (inside && e->object_type() == OT::Range)
                                 cond += "((" + cv + " >= " + gen_real(ref1(e, "Left_expr")) + ") && (" + cv + " <= " + gen_real(ref1(e, "Right_expr")) + "))";
@@ -18160,28 +18331,14 @@ protected:
                                       : sfull ? "synthesis full_case"
                                       : spar ? "synthesis parallel_case"
                                       : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
-                    const char* stop_s = opts_.stop_fail ? "true" : "false";
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
                         std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
-                        if (comb) en = "(" + owner + "_init_done && " + en + ")";
-                        dst += D + "if (" + en + ") {\n";
-                        if (compat()) {
-                            if (multi && !is_real_case && W <= 64) {
-                                dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                            } else if (!is_real_case && W <= 64) {
-                                dst += D + "  " + owner + "_ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                                       "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                            } else {
-                                dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                                       cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
-                            }
-                        }
-                        if (opts_.stop_fail) dst += D + "  " + owner + "_record_task(true, true);\n";
-                        dst += D + "}\n";
+                        if (comb) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+                        const uint32_t width = is_str_case ? 0 : W;
+                        const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
+                        dst += D + "if (" + en + ") {\n" + D + "  " +
+                               qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, comb) + "\n" + D + "}\n";
                     };
                     if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
@@ -18651,6 +18808,21 @@ protected:
                 std::string nm = s->name();
                 auto args = lst(s, "Tf_call_args");
                 const std::string ctx_owner = cur_cls_ ? "_g_top->" : "";
+                // Drivers settle once before the initial blocks run. A combinational
+                // process first runs after them, so its visible effects wait.
+                struct StartupGuard {
+                    std::string* o = nullptr;
+                    std::string end;
+                    ~StartupGuard() { if (o) *o += end; }
+                } startup_guard;
+                if (static const std::unordered_set<std::string> visible = {
+                        "$display", "$displayb", "$displayo", "$displayh", "$write", "$writeb", "$writeo", "$writeh",
+                        "$info", "$warning", "$error", "$fatal", "$stop", "$finish"};
+                    comb && !cur_cls_ && !cur_fn_ && compat() && visible.contains(nm)) {
+                    o += I + "if (" + visible_now(comb) + ") {\n";
+                    startup_guard.end = I + "}\n";
+                    startup_guard.o = &o;
+                }
                 if (trace_task(s, o, I, ctx_owner)) return;
                 if (nm=="$random" || nm=="$urandom") {
                     o+=I+"(void)("+system_random(s)+");\n";
@@ -18967,12 +19139,14 @@ protected:
                         } else if (!lv.slice && !cur_cls_ && !comb &&
                                    source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
                             force_links_[lv.sig->id][source->id] = {lv.sig, source};
+                            force_sources_.insert(source->id);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(source->id) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
                         } else if (!lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
                             force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
+                            note_force_sources(rhs);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
                         } else if (lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
@@ -18980,6 +19154,7 @@ protected:
                             if (!eid) eid = next_force_expr_id_++;
                             if (!force_slice_exprs_.contains(eid)) {
                                 force_slice_exprs_[eid] = {lv.sig, lv.lo, lv.w, rhs, cur_scope_};
+                                note_force_sources(rhs);
                                 force_slice_ids_by_sig_[lv.sig->id].push_back(eid);
                             }
                             const std::string sm = "((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")";
@@ -19040,10 +19215,9 @@ protected:
                         o += I + "  }\n" + I + "}\n";
                         return;
                     }
-                    SW rs = self(rhs);
-                    const uint32_t W = std::max(rs.w, lv.w);
+                    const bool real_target = !lv.concat && !lv.slice && lv.sig && lv.sig->vkind == 1;
                     in_force_ = true;
-                    emit_store(lv, fit(gen(rhs, W, rs.s), W, rs.s, lv.w), false, false, o, in);
+                    emit_store(lv, real_target ? real_store_expr(lv.sig->is_shortreal, gen_real(rhs)) : force_value(rhs, lv.w), false, false, o, in);
                     in_force_ = false;
                 }
                 bool settle_needed = false;
@@ -19687,8 +19861,39 @@ protected:
     int sva_const(Node* n, int dflt) {
         if (!n) return dflt;
         if (n->object_type() == OT::Constant && n->get_field_string("VpiValue") == "STRING:$") return 100000;
-        ConstVal cv = parse_const(n);
-        return cv.ok ? static_cast<int>(cv.v()) : dflt;
+        if (const auto value = sva_const_value(n); value && *value >= INT_MIN && *value <= INT_MAX) return static_cast<int>(*value);
+        // Falling back to the default would check a different property.
+        unsupported(n, "SVA delay or repetition bound is not a constant");
+        sva_ctx_->ok = false;
+        return dflt;
+    }
+    std::optional<int64_t> sva_const_value(Node* n, int depth = 0) {
+        if (!n || depth > 64) return std::nullopt;
+        if (n->object_type() == OT::RefObj)
+            if (Node* param = resolve_ref(n).param) n = param;
+        if (n->object_type() != OT::Operation) {
+            const ConstVal cv = parse_const(n);
+            if (!cv.ok || cv.w > 64) return std::nullopt;
+            return cv.sgn && cv.w < 64 && cv.w > 0 ? static_cast<int64_t>(cv.v() << (64 - cv.w)) >> (64 - cv.w) : static_cast<int64_t>(cv.v());
+        }
+        std::vector<int64_t> v;
+        for (Node* operand : lst(n, "Operands")) {
+            const auto value = sva_const_value(operand, depth + 1);
+            if (!value || *value > INT_MAX || *value < INT_MIN) return std::nullopt;
+            v.push_back(*value);
+        }
+        const int64_t op = n->get_field_int("VpiOpType");
+        if (v.size() == 1 && op == V::VpiMinusOp) return -v[0];
+        if (v.size() == 1 && op == V::VpiPlusOp) return v[0];
+        if (v.size() != 2) return std::nullopt;
+        switch (op) {
+            case V::VpiAddOp: return v[0] + v[1];
+            case V::VpiSubOp: return v[0] - v[1];
+            case V::VpiMultOp: return v[0] * v[1];
+            case V::VpiDivOp: return v[1] ? std::optional(v[0] / v[1]) : std::nullopt;
+            case V::VpiModOp: return v[1] ? std::optional(v[0] % v[1]) : std::nullopt;
+            default: return std::nullopt;
+        }
     }
     static bool expr_has_future_gclk(Node* n, int depth = 0) {
         if (!n || depth > 64) return false;
@@ -19776,7 +19981,7 @@ protected:
             }
             if ((t == V::VpiNexttimeOp || t == V::VpiSNexttimeOp) && !ops.empty()) {
                 int k = 1;
-                if (ops.size() >= 2) k = sva_const(ref1(ops[1], "Left_expr"), sva_const(ops[1], 1));
+                if (ops.size() >= 2) k = sva_const(ops[1]->object_type() == OT::Range ? ref1(ops[1], "Left_expr") : ops[1], 1);
                 if (k >= 0) {
                     sva_seq(ops[0], steps, pmin + k, pmax + k);
                     return;
@@ -21682,9 +21887,7 @@ protected:
                 });
                 break;
             case IK::Comb:
-                it.code += "    {\n";
-                gen_stmt(it.body, it.code, 3, true);
-                it.code += "    }\n";
+                gen_comb_item(it);
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
@@ -24475,7 +24678,10 @@ protected:
         }
         const int qual = get_stmt_qual(s);
         const std::string cv = tmp();
-        if (is_real_case)
+        const bool is_str_case = is_string_case(s, c);
+        if (is_str_case)
+            o += I + "{\n" + I + "  const std::string " + cv + " = " + str_arg(c) + ";\n";
+        else if (is_real_case)
             o += I + "{\n" + I + "  const double " + cv + " = " + gen_real(c) + ";\n";
         else
             o += I + "{\n" + I + "  const auto " + cv + " = " + gen(c, W, Sg) + ";\n";
@@ -24492,6 +24698,10 @@ protected:
             std::string cond;
             for (Node* e : es) {
                 if (!cond.empty()) cond += " || ";
+                if (is_str_case) {
+                    cond += "(" + cv + " == " + str_arg(e) + ")";
+                    continue;
+                }
                 if (is_real_case) {
                     if (inside && e->object_type() == OT::Range)
                         cond += "((" + cv + " >= " + gen_real(ref1(e, "Left_expr")) + ") && (" + cv + " <= " + gen_real(ref1(e, "Right_expr")) + "))";
@@ -24553,29 +24763,14 @@ protected:
                               : sfull ? "synthesis full_case"
                               : spar ? "synthesis parallel_case"
                               : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
-            const char* stop_s = opts_.stop_fail ? "true" : "false";
             auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                 const std::string D = ind_s(d);
                 const std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
-                dst += D + "if (" + en + ") {\n";
-                if (compat()) {
-                    if (multi && !is_real_case && W <= 64) {
-                        dst += D + "  " + owner + "_ctx->qualifierCaseMultiViolation(\"" + qkind + "\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                    } else if (!is_real_case && W <= 64) {
-                        dst += D + "  " + owner + "_ctx->qualifierCaseNoneViolation(\"" + qkind + "\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) +
-                               "\", " + std::to_string(W) + "u, static_cast<uint64_t>(" + cv + "), " + stop_s + ");\n";
-                    } else {
-                        dst += D + "  " + owner + "_ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
-                               cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
-                    }
-                }
-                if (opts_.stop_fail) {
-                    dst += D + "  " + owner + "_record_task(true, true);\n";
-                    dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
-                }
+                const uint32_t width = is_str_case ? 0 : W;
+                const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
+                dst += D + "if (" + en + ") {\n" + D + "  " +
+                       qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, false) + "\n";
+                if (opts_.stop_fail) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
                 dst += D + "}\n";
             };
             if (qual == 2 && !spar) {
@@ -27936,12 +28131,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (it->is_static) o += it->code;
         if (cov_active_) o += "    _vcov_on = 1;\n";
         o += "  }\n";
+        std::string apply_live_forces;
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             o += "  void eval_comb" + K + "() {\n" + cov_probe_code();
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
-            std::string live_forces_code;
+            std::string live_forces_code, live_exprs_code;
             if (!force_links_.empty()) {
                 for (int target : force_order_) {
                     const auto& links = force_links_.at(target);
@@ -27963,10 +28159,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const auto tid = std::to_string(target);
                     for (const auto& [eid, fe] : emap) {
                         cur_scope_ = fe.rscope;
-                        SW rs = self(fe.rhs);
-                        const uint32_t W = std::max(fe.target->w, rs.w);
-                        const std::string val = fit(gen(fe.rhs, W, rs.s), W, false, fe.target->w);
-                        live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
+                        const std::string val = force_value(fe.rhs, fe.target->w);
+                        live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
                              " = " + val + "; " + fe.target->cpp + " = static_cast<" +
                              stype(fe.target->w) + ">(fv" + tid + "); }\n";
                     }
@@ -27975,11 +28169,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     cur_scope_ = fse.rscope;
                     const auto tid = std::to_string(fse.target->id);
                     const auto es = std::to_string(eid);
-                    SW rs = self(fse.rhs);
-                    const uint32_t W = std::max(fse.w, rs.w);
-                    const std::string val = fit(gen(fse.rhs, W, rs.s), W, false, fse.w);
+                    const std::string val = force_value(fse.rhs, fse.w);
                     const std::string sm = "((" + lit(maskv(fse.w)) + " << (" + fse.lo + ")) & " + lit(maskv(fse.target->w)) + ")";
-                    live_forces_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
+                    live_exprs_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
                          "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << (" + fse.lo + ")) & _fm; fv" + tid +
                          " = (fv" + tid + " & ~_fm) | _sv; " + fse.target->cpp + " = static_cast<" +
                          stype(fse.target->w) + ">((static_cast<uint64_t>(" + fse.target->cpp + ") & ~_fm) | _sv); }\n";
@@ -27987,6 +28179,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 cur_scope_ = saved_sc;
                 cur_cls_ = saved_cls;
                 cur_rw_ = saved_rw;
+            }
+            // An expression can feed a link and a link can feed an expression.
+            live_forces_code = live_exprs_code + live_forces_code + (live_forces_code.empty() ? "" : live_exprs_code);
+            if (k == 0 && !force_sources_.empty()) {
+                apply_live_forces = "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
+                live_forces_code = "    _apply_live_forces();\n";
             }
             if (!live_forces_code.empty()) o += live_forces_code;
             if (cyclic_) {
@@ -28035,6 +28233,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  }\n";
             }
         }
+        o += apply_live_forces + sense_members() + qual_members();
         if (any_force_) {
             o += "  void _force_settle() {\n    init_static();\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
@@ -28141,6 +28340,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
                 o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
         }
+        if (!qual_reports_.empty()) o += "    _qual_report();\n";
         // A finish during startup leaves no later evaluation to drain the step.
         if (drains_finish()) o += "    if (_finishing) eval_p0();\n";
         o += "    }\n    } catch (const ModelExit&) {}\n";
@@ -28332,11 +28532,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    }\n  }\n";
         }
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
-        const std::string react = evtick + (sva_actions_.empty() ? "" :
+        const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick + (sva_actions_.empty() ? "" :
             (sva_observe_.empty() ? std::string() : " _sva_observe();") +
             " if (!_finished && _sva_pending) _sva_react();");
-        const std::string finish_sva = (!sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
+        const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
             ? ("    if (_finished && !_aborted" + std::string(drains_finish() ? " && !_drained" : "") + ") { try { " +
+               std::string(qual_reports_.empty() ? "" : "_qual_report(); ") +
                std::string(sva_tick_ev_.empty() ? "" : "_sva_tick_ev(); ") +
                std::string(sva_observe_.empty() ? "" : "_sva_observe(); ") +
                std::string(sva_actions_.empty() ? "" : "if (_sva_pending) _sva_react(); ") +

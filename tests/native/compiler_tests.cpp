@@ -2380,7 +2380,8 @@ void wave236_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && contains(r.header_source, "bool _init_done = false;") &&
               contains(r.header_source, "_init_done = true;") &&
-              contains(r.header_source, "_init_done &&"),
+              contains(r.header_source, "() {\n    if (!_init_done) return false;") &&
+              contains(r.header_source, "if ((_vis && "),
               "W236-3: always_comb unique case guards qualifierViolation with _init_done");
     });
 
