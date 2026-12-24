@@ -15743,6 +15743,21 @@ protected:
                     o += ind + "} else {\n";
                     self_load(self_load, arms[2], ind + "  ");
                     o += ind + "}\n";
+                } else if (Fn* rf = resolve_any_fn_call(src); rf && rf->fixed_result) {
+                    const Arr* result = rf->fixed_result;
+                    if (result->depth != dsub->sub_depth || result->ew != da->ew || result->esgn != da->esgn ||
+                        result->elem_is_str != da->elem_is_str || result->elem_is_real != da->elem_is_real ||
+                        result->elem_cls != da->elem_cls) {
+                        unsupported(src, "incompatible fixed sub-array function result");
+                        return;
+                    }
+                    const std::pair<int64_t, int64_t> single{result->left, result->right};
+                    const auto bounds = !result->fixed_bounds.empty()
+                        ? std::span<const std::pair<int64_t, int64_t>>(result->fixed_bounds)
+                        : std::span<const std::pair<int64_t, int64_t>>(&single, 1);
+                    o += ind + "const auto _src = " + gen_self(src, self(src)) + ";\n";
+                    for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
+                        o += ind + "_tmp[" + std::to_string(ord) + "] = _src[" + std::to_string(map_fixed_ordinal_to_slot(bounds, ord)) + "];\n";
                 } else {
                     unsupported(src, "unsupported fixed sub-array store RHS");
                 }
