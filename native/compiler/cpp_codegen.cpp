@@ -482,6 +482,13 @@ protected:
             if (a && a->name() == nm) return true;
         return false;
     }
+    // A for loop that declares its index has a scope of its own, which %m names.
+    template <class Generate> void gen_loop_body(Node* loop, const Generate& generate) {
+        Node* const saved = cur_scope_;
+        if (has_attr(loop, "vfe.unnamed_block.1")) cur_scope_ = loop;
+        generate(ref1(loop, "VpiStmt"));
+        cur_scope_ = saved;
+    }
     static std::string attr_val(const Node* n, const char* nm) {
         if (!n) return {};
         for (Node* a : lst(n, "Attributes"))
@@ -981,9 +988,11 @@ protected:
     int next_grp_ = 0;
     std::string init_code_;
     struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; Node* node = nullptr; };
-    struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; };
+    struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; bool real = false; };
     std::vector<ParamMeta> param_meta_;
     std::vector<ScopeMeta> scope_meta_;
+    bool in_dead_branch_ = false; // Collecting a branch that can never run.
+    std::unordered_map<const Node*, int> scope_index_; // Module or generate scope to scope_meta_.
     int cur_scope_idx_ = -1;
 
     struct CoroDynScope {
@@ -1081,7 +1090,7 @@ protected:
         s->sgn = sgn;
         s->local = local;
         s->node = n;
-        s->trace_off = (n != nullptr && has_attr(n, "vfe.tracing_off.1"));
+        s->trace_off = in_dead_branch_ || (n != nullptr && has_attr(n, "vfe.tracing_off.1"));
         if (w > 64) any_wide_ = true;
         Sig* p = s.get();
         sigs_.push_back(std::move(s));
@@ -2187,8 +2196,21 @@ protected:
         if (!local && s->init) init_exprs_.push_back(v);
     }
 
+    // Waveforms show the variables of a procedural block in a scope of its own.
+    // VPI reports every listed scope as a module, so its hierarchy stays flat.
+    void open_block_scope(Node* block) {
+        std::string name = tail_name(block->name());
+        if (name.empty()) name = attr_val(block, "vfe.unnamed_block.1");
+        if (name.empty() || name.starts_with('$') || cur_scope_idx_ < 0) return;
+        const auto parent = scope_meta_[static_cast<size_t>(cur_scope_idx_)];
+        scope_meta_.push_back({name, name, cur_scope_idx_, false, parent.timeunit, parent.timeprec});
+        cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
+    }
+
     void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn, Node* startup_root=nullptr) {
         if (!st) return;
+        struct Restore { int& index; int saved; ~Restore() { index = saved; } } restore{cur_scope_idx_, cur_scope_idx_};
+        if (opts_.emit_trace && !opts_.emit_vpi && !opts_.vpi_objects && !local && !lst(st, "Variables").empty()) open_block_scope(st);
         switch (st->object_type()) {
             case OT::ForkStmt:
             case OT::NamedFork:
@@ -2218,10 +2240,21 @@ protected:
                 collect_block_vars(ref1(st, "VpiStmt"), st, local, fn, startup_root);
                 break;
             case OT::IfStmt:
-            case OT::IfElse:
+            case OT::IfElse: {
+                // Variables of a branch that a constant condition rules out are not traced.
+                Node* const condition = ref1(st, "VpiCondition");
+                const auto constant = condition && condition->object_type() == OT::Constant ? parse_const(condition) : ConstVal{};
+                const auto is_zero = [](uint64_t word) { return word == 0; };
+                const bool known = constant.ok && !constant.fill && std::ranges::all_of(constant.b4, is_zero);
+                const bool taken = known && !std::ranges::all_of(constant.words, is_zero);
+                const bool saved = in_dead_branch_;
+                in_dead_branch_ = saved || (known && !taken);
                 collect_block_vars(ref1(st, "VpiStmt"), scope, local, fn, startup_root);
+                in_dead_branch_ = saved || taken;
                 collect_block_vars(ref1(st, "VpiElseStmt"), scope, local, fn, startup_root);
+                in_dead_branch_ = saved;
                 break;
+            }
             case OT::CaseStmt:
                 for (Node* ci : lst(st, "Case_items")) collect_block_vars(ref1(ci, "Stmt"), scope, local, fn, startup_root);
                 break;
@@ -2689,8 +2722,37 @@ protected:
                 if (!l || l->name().empty()) continue;
                 ConstVal cv = parse_const(l);
                 if (cv.ok && !cv.fill && cv.w >= 1 && cv.w <= 64)
-                    param_meta_.push_back({pkg_idx, tail_name(l->name()), cv.v(), cv.w, cv.sgn});
+                    param_meta_.push_back({pkg_idx, tail_name(l->name()), cv.v(), cv.w, cv.sgn, l->get_field_string("VpiValue").starts_with("REAL:")});
             }
+        }
+    }
+
+    // IEEE 1800-2023 4.7 leaves the start order of initial processes open. Run those of one
+    // module instance in source order, including the ones inside its generate blocks.
+    void order_initials() {
+        using Position = std::vector<int64_t>;
+        std::unordered_map<const Node*, std::vector<std::pair<Position, size_t>>> groups;
+        for (size_t i = 0; i < items_.size(); ++i) {
+            const Item& item = *items_[i];
+            if (item.k != IK::Initial || item.is_event_init || !item.body) continue;
+            Position position{item.body->line_no};
+            const Node* scope = item.lscope;
+            for (; scope && scope->object_type() == OT::GenScope; scope = scope->parent ? scope->parent->parent : nullptr) {
+                const Node* const array = scope->parent;
+                if (!array || array->object_type() != OT::GenScopeArray) break;
+                const auto blocks = lst(array, "Gen_scopes");
+                position.insert(position.begin(), {static_cast<int64_t>(array->line_no), std::ranges::find(blocks, scope) - blocks.begin()});
+            }
+            if (scope && scope->object_type() == OT::ModuleInst) groups[scope].emplace_back(std::move(position), i);
+        }
+        for (auto& [scope, found] : groups) {
+            if (found.size() < 2) continue;
+            std::vector<size_t> slots;
+            for (const auto& entry : found) slots.push_back(entry.second);
+            std::ranges::stable_sort(found, {}, &std::pair<Position, size_t>::first);
+            std::vector<std::unique_ptr<Item>> ordered;
+            for (const auto& entry : found) ordered.push_back(std::move(items_[entry.second]));
+            for (size_t i = 0; i < slots.size(); ++i) items_[slots[i]] = std::move(ordered[i]);
         }
     }
 
@@ -2725,6 +2787,7 @@ protected:
             if (!opts_.timescale_override) read_node_timescale(scope, stu, stp);
             scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp, scope});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
+            scope_index_[scope] = cur_scope_idx_;
         }
         if (parent_scope && (scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) && !scope->def_name().empty()) {
             ifaces_by_def_[tail_name(scope->def_name())].push_back(scope);
@@ -2855,7 +2918,7 @@ protected:
             if (!l || l->name().empty()) continue;
             if (auto& slot = scope_names_[scope][tail_name(l->name())]; !slot.found()) slot.param = l;
             ConstVal cv = parse_const(l);
-            if (cv.ok && !cv.fill && cv.w >= 1 && cv.w <= 64) param_meta_.push_back({cur_scope_idx_, tail_name(l->name()), cv.v(), cv.w, cv.sgn});
+            if (cv.ok && !cv.fill && cv.w >= 1 && cv.w <= 64) param_meta_.push_back({cur_scope_idx_, tail_name(l->name()), cv.v(), cv.w, cv.sgn, l->get_field_string("VpiValue").starts_with("REAL:")});
         }
         for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope, false);
         for (Node* asr : lst(scope, "Assertions"))
@@ -7866,6 +7929,17 @@ protected:
         return FixedMember{a,access.expr,std::move(reversed)};
     }
 
+    // Runtime description of what the flat element list of `a` stands for.
+    static std::string array_shape(const Arr& a) {
+        std::string o;
+        if (a.elem_is_real) o += "    rt.arrs.back().kind = 1;\n";
+        if (a.fixed_bounds.size() < 2) return o;
+        o += "    rt.arrs.back().bounds = {";
+        for (size_t d = 0; d < a.fixed_bounds.size(); ++d)
+            o += std::string(d ? ", {" : "{") + std::to_string(a.fixed_bounds[d].first) + ", " + std::to_string(a.fixed_bounds[d].second) + "}";
+        return o + "};\n";
+    }
+
     static int64_t map_fixed_ordinal_to_slot(std::span<const std::pair<int64_t, int64_t>> bounds, int64_t ord) {
         if (bounds.empty()) return ord;
         std::vector<int64_t> strides(bounds.size(), 1);
@@ -9713,9 +9787,10 @@ protected:
         }
         // Read-only methods on a computed string, such as `item.name().len()`.
         // The local copy must not hide a write to an array element.
-        if (is_computed_str(pfx) && mname != "putc" && !mname.ends_with("toa")) {
+        Node* const text = constant_str(pfx);
+        if ((is_computed_str(pfx) || text) && mname != "putc" && !mname.ends_with("toa")) {
             std::string res_m = emit_str_method_on("_text");
-            if (!res_m.empty()) return "([&] { std::string _text = " + gen_str_expr(pfx) + "; return " + res_m + "; }())";
+            if (!res_m.empty()) return "([&] { std::string _text = " + gen_str_expr(text ? text : pfx) + "; return " + res_m + "; }())";
         }
         unsupported(n, "unresolved method " + mname);
         return "0ULL";
@@ -10497,6 +10572,16 @@ protected:
     }
 
     // A string that is a call result or an array element, not a named variable.
+    // The literal behind a string constant or parameter, or null.
+    Node* constant_str(Node* n) {
+        if (n && n->object_type() == OT::RefObj) {
+            Node* param = resolve_ref(n).param;
+            const auto rhs = param_rhs_.find(param);
+            n = rhs != param_rhs_.end() ? rhs->second : param;
+        }
+        return n && n->object_type() == OT::Constant && n->get_field_string("VpiValue").starts_with("STRING:") ? n : nullptr;
+    }
+
     bool is_computed_str(Node* n) {
         return n && (n->object_type() == OT::MethodFuncCall || n->object_type() == OT::FuncCall ||
                      n->object_type() == OT::SysFuncCall || n->object_type() == OT::BitSelect) && is_str_expr(n);
@@ -10628,6 +10713,10 @@ protected:
                 if (bname.empty() || bname == "$vfe$randsequence") continue;
                 scope_blocks.push_back(bname);
                 suffix = "." + bname + suffix;
+                continue;
+            }
+            else if (type == OT::Begin || type == OT::ForkStmt || type == OT::ForStmt) {
+                if (const auto unnamed = attr_val(p, "vfe.unnamed_block.1"); !unnamed.empty()) suffix = "." + unnamed + suffix;
                 continue;
             }
             else if (type != OT::Function && type != OT::Task && type != OT::ClassDefn && type != OT::GenScope) continue;
@@ -11748,7 +11837,7 @@ protected:
                     else if (ch == '\r') esc += "\\r";
                     else esc += ch;
                 }
-                return "vsim_rt::fmt_unescape(\"" + esc + "\")";
+                return "std::string(\"" + esc + "\")";
             }
         }
         if (n->object_type() == OT::RefObj) {
@@ -18577,7 +18666,7 @@ protected:
                 }
                 loop_labels_.push_back(label);
                 o += I + "    {\n";
-                gen_stmt(ref1(s, "VpiStmt"), o, in + 3, comb);
+                gen_loop_body(s, [&](Node* body) { gen_stmt(body, o, in + 3, comb); });
                 o += I + "    }\n";
                 loop_labels_.pop_back();
                 o += I + "    " + label + ":;\n";
@@ -19028,9 +19117,9 @@ protected:
                     if (compat() && args.size() > first) o += gen_print(args, first, true, 'd', I);
                     if (nm != "$error") {
                         // Verilator-style location report so a failing check is identifiable (`%Error: file:line: Verilog $stop`)
-                        std::string loc = s->file.empty() ? std::string("<unknown>") : s->file;
+                        const std::string loc = shown_path(s->file);
                         std::string esc;
-                        for (char ch : loc) { if (ch == '%') esc += "%%"; else if (ch == '\\') esc += '/'; else esc += ch; }
+                        for (char ch : loc) { if (ch == '%') esc += "%%"; else esc += ch; }
                         const std::string suffix = (nm == "$stop") ? "\\nAborting..." : "";
                         o += I + "vsim_rt::sv_print(true, 'd', {vsim_rt::FmtArg::str(\"%%" + std::string(nm == "$fatal" ? "Fatal" : "Error") + ": " + cstr(esc) + ":" +
                              std::to_string(s->line_no) + ": Verilog " + nm + suffix + "\")}, " + ctx_t + ");\n";
@@ -19658,7 +19747,7 @@ protected:
         if (s->name() == "$dumpfile" && args.size() == 1 && args[0] && args[0]->object_type() == OT::Constant) {
             const auto path = args[0]->get_field_string("VpiValue");
             if (path.starts_with("STRING:") && path.size() > 7) {
-                out += indent + owner + "_ctx->requestDumpFile(vsim_rt::fmt_unescape(\"" + clit(path.substr(7)) + "\"));\n";
+                out += indent + owner + "_ctx->requestDumpFile(\"" + clit(path.substr(7)) + "\");\n";
                 return true;
             }
         }
@@ -19673,8 +19762,20 @@ protected:
                 out += indent + owner + "_ctx->requestDumpVars();\n";
                 return true;
             }
+            // One instance or generate block below the current scope.
+            if (full && args[1] && vpi()) {
+                const Node* child = nullptr;
+                for (const Node* p = cur_scope_; p && !child; p = p->parent)
+                    if (const auto children = child_scopes_.find(p); children != child_scopes_.end())
+                        if (const auto it = children->second.find(std::string(args[1]->name())); it != children->second.end()) child = it->second;
+                if (const auto index = scope_index_.find(child); child && index != scope_index_.end()) {
+                    out += indent + "vsim_rt::Runtime::instance().dump_roots.insert(" + std::to_string(index->second) + ");\n";
+                    out += indent + owner + "_ctx->requestDumpVars();\n";
+                    return true;
+                }
+            }
         }
-        unsupported(s, "VCD tracing supports a literal $dumpfile and full-design $dumpvars");
+        unsupported(s, "VCD tracing supports a literal $dumpfile and $dumpvars of the full design or of one direct child scope");
         return true;
     }
 
@@ -19994,10 +20095,22 @@ protected:
         return false;
     }
 
+    // Source path for run-time messages. Windows paths use forward slashes so that logs
+    // match across hosts. Elsewhere a backslash is an ordinary character.
+    static std::string shown_path(const std::string& file) {
+        if (file.empty()) return "<unknown>";
+#ifdef _WIN32
+        std::string path = file;
+        std::ranges::replace(path, '\\', '/');
+        return path;
+#else
+        return file;
+#endif
+    }
+
     std::string sva_default_fail_code(Node* a, int kind, const std::string& ind, const std::string& owner = "",
                                       bool unwind = false) {
-        std::string ffull = a->file.empty() ? std::string("<unknown>") : a->file;
-        for (char& ch : ffull) if (ch == '\\') ch = '/';
+        const std::string ffull = shown_path(a->file);
         const size_t slash = ffull.find_last_of('/');
         const std::string fleaf = slash == std::string::npos ? ffull : ffull.substr(slash + 1);
         const char* akw = (kind == 1) ? "assume" : "assert";
@@ -23013,7 +23126,10 @@ protected:
             }
             append(nullptr, false);
         } else if (persistent_startup_block(it.body)) {
+            auto* const saved = cur_scope_;
+            cur_scope_ = it.body;
             for (Node* stmt : lst(it.body, "Stmts")) dispatch(stmt);
+            cur_scope_ = saved;
         } else dispatch(it.body);
         release();
     }
@@ -25384,7 +25500,7 @@ protected:
                 }
                 loop_labels_.push_back(label);
                 o += I + "    {\n";
-                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 3);
+                gen_loop_body(s, [&](Node* body) { gen_coro_stmt(body, o, in + 3); });
                 o += I + "    }\n";
                 loop_labels_.pop_back();
                 o += I + "    " + label + ":;\n";
@@ -28447,7 +28563,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto& a : arrs_)
             if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
         if (deferred_start()) {
-            if (registry()) o += "    _register_vpi();\n";
+            if (registry()) o += "    _register_vpi(nm);\n";
             if (opts_.vpi_objects) o += "    _register_vpi_objects(nm);\n";
             o += "  }\n  bool _started = false;\n  void _startup() {\n    _started = true;\n" + bind_owner;
         }
@@ -28511,7 +28627,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (uses_post_) o += "    if (_finished && !_aborted) vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
         if (use_coro_) o += "    if (_finished) _coro_clear();\n";
         if (mt) o += "    if (!_finished) start_workers();\n";
-        if (registry() && !deferred_start()) o += "    _register_vpi();\n";
+        if (registry() && !deferred_start()) o += "    _register_vpi(nm);\n";
         o += "  }\n";
         if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
         o += "  void init_var_values() {\n" + init_code_ + "  }\n";
@@ -28836,8 +28952,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (!registry()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
-        o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
-        o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
+        o += "  void _register_vpi(const char* nm) {\n    auto& rt = vsim_rt::Runtime::instance();\n";
+        o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n    rt.model_name = nm ? nm : \"\";\n";
         for (const ScopeMeta& sm : scope_meta_)
             o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
@@ -28866,9 +28982,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
                  "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
+            o += array_shape(*a);
         }
-        for (const ParamMeta& pm : param_meta_)
+        for (const ParamMeta& pm : param_meta_) {
             o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
+            if (pm.real) o += "    rt.sigs.back().kind = 1;\n";
+        }
         o += "  }\n";
         return o;
     }
@@ -29203,6 +29322,7 @@ EmitResult Gen::run() {
     walk_scope(top, nullptr);
     for (size_t ti = 1; ti < tops.size(); ++ti)
         if (tops[ti]) walk_scope(tops[ti], nullptr, true);
+    order_initials();
     finalize_package_scopes(designs[0]);
     for (Node* pifc : lst(designs[0], "AllInterfaces")) {
         if (!pifc) continue;

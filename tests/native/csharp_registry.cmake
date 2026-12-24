@@ -86,7 +86,7 @@ set(registered_probes
   forcelive settledchecks cycledelays
   localarrays recordvalues displaytext vifmember
   recordindex rowslices observedclock recordtext recordrows
-  mixedwrites modelstats objectnba
+  mixedwrites modelstats wavescope objectnba
 )
 
 function(check_probe_list variable)
