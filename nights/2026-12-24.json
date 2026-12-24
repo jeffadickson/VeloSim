@@ -1,16 +1,16 @@
 {
  "date": "2026-12-24",
- "started": "2026-12-24T09:37:26",
- "finished": true,
+ "started": "2026-12-24T10:34:52",
+ "finished": false,
  "machine": {
   "name": "Optiplex7090",
   "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
   "cores": 12,
-  "load": 2.98
+  "load": 1.24
  },
  "commits": {
-  "VeloSim": "93b22341ea",
-  "velosim-frontend": "be200c2797",
+  "VeloSim": "4320751d89",
+  "velosim-frontend": "1cc966a1d3",
   "RailwayForge": "13cd00e334",
   "rtlmeter": "17db338a93",
   "picorv32": "ef203c2b0a"
@@ -23,45 +23,201 @@
  "designs": {
   "FIR-direct": {
    "program": "64 taps, 1 channel",
-   "started": "09:39",
-   "load": 4.19,
+   "started": "10:36",
+   "load": 2.95,
    "build": {
     "velosim": {
-     "elaborate": 2.1,
-     "generate": 0.1,
-     "compile": 20.3
+     "elaborate": 2.3,
+     "generate": 0.0,
+     "compile": 33.1
+    },
+    "verilator": {
+     "verilate": 0.3,
+     "compile": 36.9
     }
    },
-   "failure": "compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'"
+   "check": {
+    "cycles": 20001
+   },
+   "speed": {
+    "velosim": {
+     "rate": 2457712.59705507,
+     "slowest": 2028367.942699417,
+     "fastest": 2601321.4713074244,
+     "cycles": 2500000,
+     "seconds": 1.017,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1232185.671181278,
+     "slowest": 1099649.9210606313,
+     "fastest": 1330798.193307262,
+     "cycles": 1682085,
+     "seconds": 1.365,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "hot": {
+    "samples": 249,
+    "functions": {
+     "seq1": 45.0,
+     "eval_p0": 22.5,
+     "commit0": 12.4,
+     "_settle_part0": 10.4,
+     "seq0": 4.8,
+     "construct_at<vsim_rt::Nba, vsim_rt::Nba>": 2.4,
+     "_osc_tick": 1.2,
+     "int exercise<Vt>": 1.2
+    },
+    "lines": {
+     "for (const Nba& w : q_a19_line) a19_line[w.idx] = static_cast<uint16_t>((static_cast<uint64_t>(a19_line[w.idx]) & ~w.mask) | w.val);": 16.5,
+     "template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo": 8.4,
+     "s20_sum = static_cast<uint64_t>(((static_cast<uint64_t>(s20_sum) + (((static_cast<uint64_t>(vsim_sext(vsim_ard(a19_line, vsim_sext(static_cast<uint64_t>(s22_i),": 5.6,
+     "if (!(static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s24_i), 32) < vsim_sext(0x40ULL, 32)) != 0)) break;": 3.6,
+     "s24_i = static_cast<uint32_t>(((static_cast<uint64_t>(s24_i) + 0x1ULL) & 0xffffffffULL));": 3.6,
+     "}": 2.8,
+     "if (!(t0 || t1 || t2)) break;": 1.2,
+     "const bool t2 = (!c1 && prev_e0_1);": 1.2,
+     "N0 = R0;": 1.2,
+     "if (now >= ~0ULL - 5ULL) { _osc_error(); return; }": 0.8
+    }
+   }
   },
   "RV32I": {
    "program": "Fibonacci loop",
-   "started": "09:39",
-   "load": 4.19,
+   "started": "10:37",
+   "load": 2.72,
    "build": {
     "velosim": {
-     "elaborate": 1.8,
+     "elaborate": 1.7,
      "generate": 0.0,
-     "compile": 30.3
+     "compile": 37.3
+    },
+    "verilator": {
+     "verilate": 0.3,
+     "compile": 42.3
     }
    },
-   "failure": "compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'"
+   "check": {
+    "cycles": 70034
+   },
+   "speed": {
+    "velosim": {
+     "rate": 621610.3073344608,
+     "slowest": 489353.5215802913,
+     "fastest": 773190.9331047988,
+     "cycles": 712739,
+     "seconds": 1.147,
+     "start": 0.003,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1792845.9708655358,
+     "slowest": 1230559.0134263833,
+     "fastest": 1888699.683151741,
+     "cycles": 2500000,
+     "seconds": 1.394,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "hot": {
+    "samples": 252,
+    "functions": {
+     "_coro_settle": 10.7,
+     "vsim_rt::VCoroHandle::resume": 9.5,
+     "eval_p0": 8.7,
+     "library (library)": 6.7,
+     "vsim_rt::VProc::process_owner": 5.2,
+     "malloc (library)": 4.8,
+     "vsim_rt::VProcActiveGuard::VProcActiveGuard": 3.2,
+     "_settle": 3.2,
+     "_settle_part0": 2.8,
+     "vsim_rt::VDelaySched::check_dyn_triggers": 2.8
+    },
+    "lines": {
+     "if (_t.any != _seen_any || _t.running == vsim_rt::TOUCH_ANY) _moved |= 0x4000000000000000ULL;": 3.6,
+     "if (_t.clock != _seen_clock || _t.running == vsim_rt::TOUCH_CLOCK) _moved |= 0x2000000000000000ULL;": 2.4,
+     "if (!_finishing && _coro_sched.resume_deferred()) _s = true;": 1.6,
+     "uint64_t _moved = _changed;": 1.6,
+     "if (_finished) return;": 1.2,
+     "s42_is_op_imm = static_cast<uint8_t>(static_cast<uint64_t>(static_cast<uint64_t>(s29_opcode) == 0x13ULL));": 1.2,
+     "uint64_t _coro_now() const { return _ctx ? _ctx->time() : 0ULL; }": 1.2,
+     "s62_take_branch = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>(s46_is_branch) != 0) && (((static_cast<uint64_t>(static_cast<uint64_t>(s33_f": 0.8,
+     "const uint8_t _cur_e0 = static_cast<uint8_t>((static_cast<uint64_t>(static_cast<uint64_t>(s0_clk)) & 1ULL));": 0.8,
+     "if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {": 0.8
+    }
+   }
   },
   "PicoRV32": {
    "program": "Dhrystone",
-   "started": "09:39",
-   "load": 4.19,
+   "started": "10:37",
+   "load": 2.34,
    "build": {
     "velosim": {
-     "elaborate": 4.8,
-     "generate": 0.4,
-     "compile": 54.5
+     "elaborate": 3.1,
+     "generate": 0.3,
+     "compile": 42.0
+    },
+    "verilator": {
+     "verilate": 0.6,
+     "compile": 37.5
     }
    },
-   "failure": "compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'"
+   "check": {
+    "cycles": 201246
+   },
+   "speed": {
+    "velosim": {
+     "rate": 488170.77249610046,
+     "slowest": 340795.4086698454,
+     "fastest": 504176.85214240424,
+     "cycles": 780856,
+     "seconds": 1.6,
+     "start": 0.004,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1037502.5998866245,
+     "slowest": 811275.4770532125,
+     "fastest": 1138701.609699601,
+     "cycles": 2035190,
+     "seconds": 1.962,
+     "start": 0.005,
+     "too_short": false
+    }
+   },
+   "hot": {
+    "samples": 301,
+    "functions": {
+     "library (library)": 10.3,
+     "eval_p0": 9.6,
+     "_settle_part0": 9.6,
+     "_coro_settle": 9.3,
+     "vsim_rt::VCoroHandle::resume": 6.0,
+     "malloc (library)": 5.3,
+     "vsim_rt::VProc::process_owner": 3.7,
+     "seq6": 3.0,
+     "vsim_rt::VProcActiveGuard::~VProcActiveGuard": 2.7,
+     "_coro_per_0": 2.7
+    },
+    "lines": {
+     "}": 2.3,
+     "if (_t.clock != _seen_clock || _t.running == vsim_rt::TOUCH_CLOCK) _moved |= 0x2000000000000000ULL;": 2.0,
+     "if (_t.any != _seen_any || _t.running == vsim_rt::TOUCH_ANY) _moved |= 0x4000000000000000ULL;": 2.0,
+     "if (!_did_snap) break;": 1.7,
+     "s238_instr_trap = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>((0x1ULL != 0) || (0x1ULL != 0)) != 0) && (static_cast<uint64_t>(!((static_ca": 1.7,
+     "void eval_p0() {": 1.3,
+     "if (_finished) _coro_clear();": 1.0,
+     "const uint8_t _cur_e0 = static_cast<uint8_t>((static_cast<uint64_t>(static_cast<uint64_t>(s0_clk)) & 1ULL));": 1.0,
+     "if (_finished) return;": 1.0,
+     "if (!(t0 || t1 || t2)) break;": 0.7
+    }
+   }
   }
  },
  "not_run": [],
- "notes": [],
- "ended": "2026-12-24T09:39:26"
+ "notes": []
 }
