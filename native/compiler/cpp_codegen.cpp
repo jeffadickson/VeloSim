@@ -973,6 +973,7 @@ protected:
     bool coro_has_wait_ = false;
     bool in_coro_periodic_ = false;
     bool coro_has_nba_ = false;
+    bool object_nba_ = false; // some nonblocking store waits in _nba_objs
     int coro_helper_id_ = 0;
     std::unordered_set<const Fn*> coro_fns_;
     std::unordered_set<const Node*> disabled_targets_;
@@ -5834,6 +5835,10 @@ protected:
         bool sgn = false;
         bool is_packed_slice = false;
         uint32_t slice_lo = 0, slice_w = 1;
+        // The storage neither moves nor disappears while the model, or the
+        // object named by `owner`, is alive.
+        bool stable = false;
+        std::string owner;
     };
 
     Fn* resolve_any_fn_call(Node* call) {
@@ -5847,6 +5852,11 @@ protected:
             }
         }
         return nullptr;
+    }
+
+    // A fixed array that is a member of the model, not of a block or an object.
+    static bool model_array(const Arr* a) {
+        return a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0;
     }
 
     MixedRecAccess resolve_mixed_record_hier(Node* hp, std::span<Node* const> trailing_indices = {}) {
@@ -5870,17 +5880,18 @@ protected:
             Node* idx = ref1(elems[0], "VpiIndex");
             if (!idx) return ma;
             std::string ix = array_key(b.arr, idx);
-            if (b.arr->akind == 0) ix = "static_cast<size_t>((" + ix + ") - (" + std::to_string(b.arr->lo) + "LL))";
-            else if (b.arr->akind == 1 || b.arr->akind == 2) ix = "static_cast<size_t>(" + ix + ")";
+            if (b.arr->akind == 0) ix = "(" + ix + ") - (" + std::to_string(b.arr->lo) + "LL)";
             start_i = 1;
             ma.root_sig = nullptr;
-            ma.expr = acc_arr(b.arr) + "[" + ix + "]";
+            ma.stable = model_array(b.arr);
+            ma.expr = b.arr->akind == 3 ? acc_arr(b.arr) + "[" + ix + "]" : "vsim_at(" + acc_arr(b.arr) + ", " + ix + ")";
             cur_ts = b.arr->elem_mixed_rec;
         } else {
             Ref root = hierarchy_root(elems, start_i);
             if (root.sig && root.sig->mixed_record) {
                 ma.root_sig = root.sig;
                 ma.expr = (cur_cls_ && !root.sig->local) ? ("_g_top->" + root.sig->cpp) : root.sig->cpp;
+                ma.stable = !root.sig->local;
                 cur_ts = root.sig->mixed_record;
             } else if (cur_fn_ && cur_fn_->ret && cur_fn_->ret->mixed_record &&
                        elems[0]->object_type() == OT::RefObj &&
@@ -5899,9 +5910,12 @@ protected:
                 for (size_t ci = cr.next; ci < elems.size(); ++ci) {
                     Sig* f = c->find_field(elems[ci]->name());
                     if (!f) return ma;
+                    const std::string owner = acc;
                     if (f->static_prop) acc = rd_raw(f);
                     else acc = (ci == 1 && is_super ? c->cpp + "::" : checked_instance(hp, acc) + "->") + f->cpp;
                     if (f->mixed_record) {
+                        ma.stable = true;
+                        if (!f->static_prop) ma.owner = ci == 1 && is_super ? "this->weak_from_this().lock()" : owner;
                         ma.root_sig = f->static_prop ? f : nullptr;
                         ma.expr = acc;
                         cur_ts = f->mixed_record;
@@ -5964,7 +5978,8 @@ protected:
                         return ma;
                     }
                     if (elem_idxs.size() != 1) return {};
-                    ma.expr += "[static_cast<size_t>(" + as_i64(elem_idxs[0]) + ")]";
+                    ma.expr = "vsim_at(" + ma.expr + ", " + as_i64(elem_idxs[0]) + ")";
+                    ma.stable = false;
                     cur_ts = found->elem_ts;
                 } else if (!found->arr_dims.empty()) {
                     if (elem_idxs.size() != found->arr_dims.size()) {
@@ -5974,9 +5989,9 @@ protected:
                         const auto [dl, dr] = found->arr_dims[di];
                         const std::string ix = as_i64(elem_idxs[di]);
                         if (dl <= dr) {
-                            ma.expr += "[static_cast<size_t>((" + ix + ") - (" + std::to_string(dl) + "LL))]";
+                            ma.expr = "vsim_at(" + ma.expr + ", (" + ix + ") - (" + std::to_string(dl) + "LL))";
                         } else {
-                            ma.expr += "[static_cast<size_t>((" + std::to_string(dl) + "LL) - (" + ix + "))]";
+                            ma.expr = "vsim_at(" + ma.expr + ", (" + std::to_string(dl) + "LL) - (" + ix + "))";
                         }
                     }
                     cur_ts = found->elem_ts;
@@ -15365,6 +15380,158 @@ protected:
         return false;
     }
 
+    // Nonblocking stores that the packed and memory queues cannot hold: strings,
+    // handles, events, records with such members, class properties and whole arrays
+    // of these. The destination and the value are both taken now, and commit0 does
+    // the write. Returns false when the destination is not one of these.
+    bool schedule_object_store(Node* lhs, Node* rhs, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        if (!lhs || !rhs || comb || opts_.four_state) return false;
+        const auto kind = lhs->object_type();
+        if (kind != OT::RefObj && kind != OT::HierPath && kind != OT::BitSelect) return false;
+        const std::string I = ind_s(in);
+        const std::string put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const auto finish = [&] {
+            object_nba_ = true;
+            cur_scope_ = lscope;
+            return true;
+        };
+        cur_scope_ = lscope;
+
+        if (Arr* a = kind == OT::RefObj ? resolve_arr_expr(lhs) : nullptr) {
+            if (a->function_local || a->block_array || a->cpp.rfind("f_", 0) == 0 || a->constant_storage) return false;
+            const bool words = a->akind == 0 && !a->elem_is_str && !a->elem_is_real && !a->elem_cls && !a->elem_is_event &&
+                !a->elem_mixed_rec && a->elem_vif_def.empty();
+            if (words) {
+                const auto rk = rhs->object_type();
+                if (rk == OT::Operation || resolve_fixed_subarray(rhs) || unpacked_arr_slice(rhs) || resolve_arr_expr(rhs)) return false;
+            }
+            // Build the new contents in place, then put the old ones back until the NBA region.
+            const std::string dst = acc_arr(a);
+            o += I + "{ auto _old = " + dst + ";\n";
+            gen_assign(lhs, rhs, true, comb, o, in + 1, lscope, rscope);
+            cur_scope_ = lscope;
+            if (words) {
+                a->nba = true;
+                const std::string q = std::string(cur_cls_ ? "_g_top->" : "") + "q_" + a->cpp;
+                o += I + "  for (size_t _k = 0; _k < " + std::to_string(a->depth) + "u; ++_k) " + q +
+                     ".push_back({static_cast<uint32_t>(_k), " +
+                     (a->ew > 64 ? dst + "[_k]" : lit(maskv(a->ew)) + ", static_cast<uint64_t>(" + dst + "[_k])") + "});\n";
+                o += I + "  " + dst + " = std::move(_old); }\n";
+                return true;
+            }
+            o += I + "  auto _nv = std::move(" + dst + "); " + dst + " = std::move(_old);\n";
+            o += I + "  " + put + "[_nd = &" + dst + ", _nv = std::move(_nv)]() mutable { *_nd = std::move(_nv); }); }\n";
+            return finish();
+        }
+
+        std::string ptr, owner;
+        bool slice = false;
+        uint32_t slice_lo = 0, slice_w = 0;
+        bool event = false;
+        MixedRecMember value;
+        const auto from_sig = [&](Sig* s) {
+            value.is_str = s->vkind == 2;
+            value.cls = s->vkind == 3 ? s->cls : nullptr;
+            value.is_real = s->vkind == 1;
+            value.is_shortreal = s->is_shortreal;
+            value.nested_rec = s->mixed_record;
+            value.w = s->w;
+            event = s->vkind == 5;
+            return s->mixed_record || (s->vkind == 3 && s->cls) || s->vkind == 2 || s->vkind == 5;
+        };
+        if (kind == OT::RefObj) {
+            Ref r = resolve_ref(lhs);
+            if (!r.sig || r.arr) return false;
+            const bool object = from_sig(r.sig);
+            if (r.sig->local) {
+                if (!cur_cls_ || r.sig->is_scalar_ref || cur_cls_->find_field(lhs->name()) != r.sig ||
+                    (!object && r.sig->vkind > 1)) return false;
+                owner = "this->weak_from_this().lock()";
+            } else if (!object) {
+                return false;
+            } else {
+                note_write(r.sig->id);
+            }
+            ptr = "&" + std::string(cur_cls_ && !r.sig->local ? "_g_top->" : "") + r.sig->cpp;
+        } else if (Ref b = kind == OT::BitSelect ? base_of(lhs) : Ref{}; b.arr && !b.expr) {
+            Arr* a = b.arr;
+            if (!model_array(a) || !a->axes.empty() || a->constant_storage) return false;
+            if (!a->elem_is_str && !a->elem_cls && !a->elem_is_event && !a->elem_mixed_rec) return false;
+            note_write(a->id);
+            value.is_str = a->elem_is_str;
+            value.cls = a->elem_cls;
+            value.nested_rec = a->elem_mixed_rec;
+            event = a->elem_is_event;
+            ptr = "&vsim_at(" + acc_arr(a) + ", (" + array_key(a, ref1(lhs, "VpiIndex")) + ") - (" + std::to_string(a->lo) + "LL))";
+        } else if (MixedRecAccess ma = resolve_mixed_rec_access(lhs); ma.ok) {
+            if (!ma.stable) return false;
+            if (ma.root_sig && !ma.root_sig->local) note_write(ma.root_sig->id);
+            if (ma.seq_akind != 0) value = ma.seq_mf;
+            value.is_str = ma.is_str;
+            value.cls = ma.cls;
+            value.is_real = ma.is_real;
+            value.is_shortreal = ma.is_shortreal;
+            value.nested_rec = ma.nested_rec;
+            value.w = ma.w;
+            slice = ma.is_packed_slice;
+            slice_lo = ma.slice_lo;
+            slice_w = ma.slice_w;
+            owner = ma.owner;
+            ptr = "&" + ma.expr;
+        } else if (kind == OT::HierPath) {
+            auto elems = path_elems(lhs);
+            size_t next = 0;
+            if (Ref r = hierarchy_root(elems, next); r.sig && !r.sig->local && !r.arr && next == elems.size()) {
+                if (!from_sig(r.sig)) return false;
+                note_write(r.sig->id);
+                ptr = "&" + std::string(cur_cls_ ? "_g_top->" : "") + r.sig->cpp;
+            } else {
+                ClsAccess ca = resolve_cls_hier(lhs);
+                if (!ca.ok || !ca.field_sig || ca.field_sig->static_prop || ca.is_container_query || ca.zero_method) return false;
+                if (!from_sig(ca.field_sig) && ca.field_sig->vkind > 1) return false;
+                if (!ca.field_receiver.ends_with("->")) return false;
+                slice = ca.is_slice;
+                slice_lo = ca.slice_lo;
+                slice_w = ca.slice_w;
+                owner = ca.field_receiver.substr(0, ca.field_receiver.size() - 2);
+                ptr = "&_nk->" + ca.field_sig->cpp;
+            }
+        } else {
+            return false;
+        }
+
+        o += I + "{\n";
+        if (!owner.empty()) o += I + "  auto _nk = " + owner + ";\n";
+        o += I + "  auto* _nd = " + ptr + ";\n";
+        if (slice) {
+            cur_scope_ = rscope;
+            const SW rs = self(rhs);
+            const uint32_t W = std::max({rs.w, slice_w, 1u});
+            const std::string low = "(*_nd)";
+            o += I + "  const auto _nv = " + fit(gen(rhs, W, rs.s), W, false, slice_w) + ";\n";
+            const std::string wide = low + ".put_bits(" + std::to_string(slice_lo) + ", " + std::to_string(slice_w) + ", " +
+                (slice_w > 64 ? "_nv.low64()" : "_nv") + ")";
+            const std::string mask = lit(slice_lo < 64 ? maskv(slice_w) << slice_lo : 0);
+            o += I + "  const auto _store = [_nd, _nv] { *_nd = " +
+                 (value.w > 64 ? wide : "static_cast<std::remove_cvref_t<decltype(*_nd)>>((static_cast<uint64_t>(*_nd) & ~" + mask +
+                     ") | ((static_cast<uint64_t>(_nv) << " + std::to_string(slice_lo) + ") & " + mask + "))") + "; };\n";
+        } else {
+            o += I + "  std::remove_cvref_t<decltype(*_nd)> _nv{};\n";
+            if (event) {
+                cur_scope_ = rscope;
+                o += I + "  _nv = " + gen_event_expr(rhs) + ";\n";
+            } else {
+                emit_mixed_record_member_store("_nv", value, rhs, rscope, o, I + "  ");
+            }
+            o += I + "  auto _store = [_nd, _nv = std::move(_nv)]() mutable { *_nd = std::move(_nv); };\n";
+        }
+        // A constructor has no owner to hold yet, so its store happens at once.
+        if (owner.empty()) o += I + "  " + put + "std::move(_store));\n";
+        else o += I + "  if (_nk) " + put + "[_nk, _store]() mutable { _store(); }); else { auto _now = _store; _now(); }\n";
+        o += I + "}\n";
+        return finish();
+    }
+
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
@@ -15377,6 +15544,10 @@ protected:
                     cur_scope_ = lscope;
                 }
             }
+        }
+        if (!blocking && schedule_object_store(lhs, rhs, comb, o, in, lscope, rscope)) {
+            cur_scope_ = save;
+            return;
         }
         if (Arr* a = queue_slice(lhs)) {
             if (!blocking) unsupported(lhs, "nonblocking queue slice store");
@@ -26288,7 +26459,8 @@ protected:
             for (size_t i = 0; i < N; ++i) items_[i]->part = 0;
             res_.stats.partitions = 1;
         };
-        if (opts_.threads <= 1 || active.empty()) {
+        // The queue of scheduled object stores belongs to the whole model.
+        if (opts_.threads <= 1 || active.empty() || object_nba_) {
             single();
             return;
         }
@@ -26874,7 +27046,24 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                  "  }\n";
         }
         o += "  using Nba = vsim_rt::Nba;\n";
+        if (object_nba_)
+            o += "  std::vector<std::function<void()>> _nba_objs;\n"
+                 "  void _nba_put(std::function<void()> store) { _nba_objs.push_back(std::move(store)); }\n"
+                 "  void _nba_flush() {\n"
+                 "    if (_nba_objs.empty()) return;\n"
+                 "    auto stores = std::move(_nba_objs);\n"
+                 "    _nba_objs.clear();\n"
+                 "    for (auto& store : stores) store();\n"
+                 "  }\n";
         o += "  static inline int64_t vsim_sext(uint64_t v, unsigned w) { return vsim_rt::vsim_sext_c(v, w); }\n";
+        // An index outside the array reads the default value, and a store there is dropped.
+        o += "  template<class A> static decltype(auto) vsim_at(A&& a, int64_t i) {\n"
+             "    using E = std::remove_cvref_t<decltype(a[0])>;\n"
+             "    thread_local E none;\n"
+             "    if (i >= 0 && static_cast<uint64_t>(i) < a.size()) return (a[static_cast<size_t>(i)]);\n"
+             "    none = E{};\n"
+             "    return static_cast<decltype((a[0]))>(none);\n"
+             "  }\n";
         o += "  static inline uint64_t vsim_shl(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a << s); }\n";
         o += "  static inline uint64_t vsim_shr(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a >> s); }\n";
         o += "  static inline uint64_t vsim_slice_shr(uint64_t b, int64_t l) { return l < 0 ? ((-l >= 64) ? 0ULL : (b << static_cast<unsigned>(-l))) : vsim_shr(b, static_cast<uint64_t>(l)); }\n";
@@ -27779,6 +27968,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
             for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
+            if (object_nba_ && k == 0) o += "    _nba_flush();\n";
             if (timed_masks_) {
                 for (Sig* s : P.nba_sigs) {
                     const auto mask = "_pending" + std::to_string(s->id);

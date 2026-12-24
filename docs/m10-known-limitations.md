@@ -1548,7 +1548,13 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - `VL_DEBUG`, `--public` parameters, `-fno-assemble` and `--fslice-element-limit` remain rejected.
 
 ### Mixed blocking and nonblocking writes
-In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. Two cases remain: `string` variables take a nonblocking assignment immediately, and the four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+
+Strings, class handles, events, class properties, records with such members, and whole dynamic arrays also wait for the NBA region in the two-state backends. The value and the destination are taken when the statement runs. These still take effect immediately:
+- a bit or part select of a class property inside its own method, and an element of an array property
+- an element of a queue, dynamic or associative array, which IEEE 1800-2023 6.21 does not allow as a nonblocking target
+- a property assigned in a constructor
+- all of the above in the four-state backend
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
