@@ -205,6 +205,9 @@
                 reader.rw.reads.insert(it.rw.reads.begin(), it.rw.reads.end());
                 inner[driver.reader] = std::max(inner[driver.reader], nesting);
                 size[driver.reader] += size[n];
+                // Later steps weigh items by their text, so put the value there now as well.
+                const auto [at, length] = place_of_read(reader.code, driver.wire, ids);
+                reader.code.replace(at, length, only_assignment(it.code, uses.at(driver.wire).wire->cpp));
                 it.code.clear();
                 it.rw = RW{};
                 folds_.emplace(driver.wire, Fold{&it, &reader});
@@ -228,6 +231,15 @@
                 if (before.find(loop) != std::string_view::npos) value = false;
         });
         return value;
+    }
+
+    // Where the text of an item names a wire: position and length.
+    static std::pair<size_t, size_t> place_of_read(std::string_view code, int wire, const std::unordered_map<std::string_view, int>& ids) {
+        std::pair<size_t, size_t> place{0, 0};
+        each_name(code, [&](std::string_view name, size_t at) {
+            if (const auto id = ids.find(name); id != ids.end() && id->second == wire) place = {at, name.size()};
+        });
+        return place;
     }
 
     // The driver of a folded wire, or nothing if `s` is not read in the place it was folded into.
