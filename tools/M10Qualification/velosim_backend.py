@@ -113,6 +113,14 @@ def pinned_environment(text):
     return words if placed else None
 
 
+# Run goldens that record a stop caused by a bug in Verilator itself. The design
+# checks its own result, so these drivers pass only if every check in it holds
+# and it reaches its finish message. A stop as in the golden is a failure.
+VERILATOR_BUG_GOLDENS = {
+    "t_tri_struct_packed": "issue 4925: a value driven through an inout struct member is lost",
+}
+
+
 def golden_aborts(path):
     """Report whether an upstream golden ends in Verilator's fatal-stop banner."""
     try:
@@ -544,10 +552,12 @@ def install(namespace):
             if has_exe and not has_main:
                 rejected_opts.append("--exe")
                 model_main_ok = False
-            if has_main and not has_exe:
+            # Upstream's CMake flow links the generated main without --exe.
+            cmake = csharp and bool(p.get("verilator_make_cmake"))
+            if has_main and not has_exe and not cmake:
                 rejected_opts.append("--main")
                 model_main_ok = False
-            exe_main = has_exe and has_main
+            exe_main = has_main and (has_exe or cmake)
             # --binary or --exe --main without a harness requests a model-driven clock.
             # Never substitute this path for external mains, PLI, or unsupported flags.
             model_main = (("--binary" in options) or exe_main) and model_main_ok and not rejected_opts
@@ -820,12 +830,17 @@ def install(namespace):
                 graph = out / "source.uhdm"
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t"),
-                        "-y", managed("t"), "+libext+.v"]
+                        "-y", managed("t"), "+libext+.v",
+                        # Verilator documents shortreal as an alias of real, and its tests rely on it.
+                        "--shortreal-as-real"]
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
                 if dpi_sources:
                     # The C half is compiled with -DVERILATOR. Both halves must take the same branch.
                     args.extend(["-D", "VERILATOR", "-D", "verilator"])
+                if "--timing" in options:
+                    # Verilator defines this for an explicit --timing. It says only that delays run, as they do here.
+                    args.extend(["-D", "VERILATOR_TIMING"])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 rest = [*extra_frontend_flags, *flags[2:]]
                 idx = 0
@@ -1146,6 +1161,10 @@ def install(namespace):
             # from the golden: the exact log and exit status 1 are both required.
             expected_stop = ("VELOSIM_CSHARP_CLI" in os.environ and not fails
                              and golden_aborts(p.get("expect_filename")))
+            bug = VERILATOR_BUG_GOLDENS.get(self.name) if expected_stop else None
+            if bug:
+                expected_stop = False
+                p.update(expect_filename=None, check_finished=True)
             fails = fails or expected_stop
             check = p.get("check_finished", False)
             self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
@@ -1154,6 +1173,8 @@ def install(namespace):
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
             if expected_stop:
                 self.events[-1]["expected_stop"] = "golden"
+            if bug:
+                self.events[-1]["verilator_bug_golden"] = bug
 
         def passes(self, *args, **kwargs):
             # Some drivers run their failing check only when test.vlt_all is
@@ -1161,6 +1182,7 @@ def install(namespace):
             golden = getattr(self, "golden_filename", None)
             if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
                     and not any(event["checks"].get("expect_filename") == golden
+                                or event.get("verilator_bug_golden")
                                 for event in self.events)):
                 self.error("VSIM_ORACLE: expected fatal stop was never simulated")
                 return

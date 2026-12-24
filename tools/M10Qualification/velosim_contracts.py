@@ -193,6 +193,27 @@ class Contracts(unittest.TestCase):
             t.golden_filename = str(clean)
             t.passes()
 
+    def test_verilator_bug_golden(self):
+        """A golden that records a Verilator bug asks for the correct result instead."""
+        t = self.test
+        t.name = "t_tri_struct_packed"
+        stop = self.root / "stop.out"
+        stop.write_text("%Error: t/x.v:1: Verilog $stop\nAborting...\n")
+        t.golden_filename = str(stop)
+        t.compile()
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            t.rc = 1
+            with self.assertRaises(RuntimeError):
+                t.execute(expect_filename=str(stop))
+            t.rc = 0
+            t.execute(expect_filename=str(stop))
+            event = t.events[-1]
+            self.assertIn("4925", event["verilator_bug_golden"])
+            self.assertFalse(event["checks"]["fails"])
+            self.assertTrue(event["checks"]["check_finished"])
+            self.assertIsNone(event["checks"]["expect_filename"])
+            t.passes()
+
     def test_standalone_manifest_mismatch(self):
         with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"), patch.object(
                 backend, "digest", return_value="bad"):
@@ -665,7 +686,7 @@ class Contracts(unittest.TestCase):
     def test_self_driven_without_external_main(self):
         self.test.compile(make_main=False, verilator_flags2=["--binary"])
         self.assertIn("-DVS_SELF_DRIVEN=1", self.test.events[-1]["argv"])
-        for opts in ([], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
+        for opts in ([], ["--main"], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
             with self.assertRaises(RuntimeError):
                 self.test.compile(make_main=False, verilator_flags2=opts)
 
