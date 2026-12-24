@@ -4504,7 +4504,8 @@ protected:
     }
 
     bool get_packed_range(const Ref& b, int64_t& lr, int64_t& rr) {
-        if (b.sig && b.sig->has_range && b.sig->w > 1) {
+        // A one-bit range counts too unless it is [0:0]: `logic [1:1] q` has only a bit 1.
+        if (b.sig && b.sig->has_range && (b.sig->w > 1 || b.sig->right_range != 0)) {
             lr = b.sig->left_range;
             rr = b.sig->right_range;
             return true;
@@ -4538,7 +4539,7 @@ protected:
             if (!l.ok || !r.ok || l.fill || r.fill) return false;
             const int64_t lv = const_s64(l), rv = const_s64(r);
             const int64_t rw = std::llabs(lv - rv) + 1;
-            if (rw <= 1) return false;
+            if (rw <= 1 && rv == 0) return false;
             if (node->object_type() == OT::PartSelect) {
                 int64_t ps_w = node->get_field_int("VpiSize");
                 if (ps_w <= 0) {
@@ -4567,7 +4568,7 @@ protected:
                         }
                     }
                     if (hs.sig && hs.leaf_ts == unwrap_ts(ref1(hs.sig->node, "Typespec")) &&
-                        hs.sig->has_range && hs.sig->w > 1 &&
+                        hs.sig->has_range &&
                         hs.sig->packed_ranges.size() <= 1 &&
                         std::llabs(static_cast<int64_t>(hs.sig->left_range) - static_cast<int64_t>(hs.sig->right_range)) + 1 == static_cast<int64_t>(hs.w)) {
                         lr = hs.sig->left_range;
@@ -4577,7 +4578,7 @@ protected:
                 }
                 if (ClsAccess ca = resolve_cls_hier(b.expr); ca.ok && !ca.is_slice && ca.field_sig &&
                     !ca.field_sig->mixed_record && ca.field_sig->vkind == 0 && ca.field_sig->has_range &&
-                    ca.field_sig->w > 1 && ca.field_sig->packed_ranges.size() <= 1 &&
+                    ca.field_sig->packed_ranges.size() <= 1 &&
                     std::llabs(static_cast<int64_t>(ca.field_sig->left_range) - static_cast<int64_t>(ca.field_sig->right_range)) + 1 == static_cast<int64_t>(ca.field_sig->w)) {
                     lr = ca.field_sig->left_range;
                     rr = ca.field_sig->right_range;
@@ -4585,14 +4586,14 @@ protected:
                 }
             } else if (b.expr->object_type() == OT::FuncCall || b.expr->object_type() == OT::MethodFuncCall) {
                 if (Fn* rf = resolve_any_fn_call(b.expr); rf && rf->ret && !rf->ret_akind &&
-                    rf->ret->has_range && rf->ret->w > 1) {
+                    rf->ret->has_range) {
                     lr = rf->ret->left_range;
                     rr = rf->ret->right_range;
                     return true;
                 }
             } else if (b.expr->object_type() == OT::BitSelect) {
                 Ref ab = base_of(b.expr);
-                if (ab.arr && ab.arr->ew > 1 && ab.arr->ets &&
+                if (ab.arr && ab.arr->ets &&
                     is_scalar_vec_ts(ab.arr->ets) && lst(ab.arr->ets, "Ranges").size() == 1) {
                     if (extract_node_range(ab.arr->ets)) {
                         if (std::llabs(lr - rr) + 1 == static_cast<int64_t>(ab.arr->ew)) return true;
@@ -4609,17 +4610,17 @@ protected:
     }
     bool range_remap(const Ref& b) {
         int64_t lr = 0, rr = 0;
-        return get_packed_range(b, lr, rr) && (lr < rr || (lr > rr && rr != 0));
+        return get_packed_range(b, lr, rr) && (lr < rr || (lr >= rr && rr != 0));
     }
     std::string map_idx(const Ref& b, const std::string& ix) {
         int64_t lr = 0, rr = 0;
-        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr > rr && rr != 0))) return ix;
+        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr >= rr && rr != 0))) return ix;
         if (lr < rr) return "(static_cast<int64_t>(" + std::to_string(rr) + ") - (" + ix + "))";
         return "((" + ix + ") - static_cast<int64_t>(" + std::to_string(rr) + "))";
     }
     int64_t map_part_lo(const Ref& b, int64_t l, int64_t r) {
         int64_t lr = 0, rr = 0;
-        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr > rr && rr != 0))) return std::min(l, r);
+        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr >= rr && rr != 0))) return std::min(l, r);
         if (lr < rr) return rr - std::max(l, r);
         return std::min(l, r) - rr;
     }
@@ -13305,7 +13306,7 @@ protected:
                 if (get_packed_range(b, lr, rr) && lr < rr) {
                     lo = neg ? ("(static_cast<int64_t>(" + std::to_string(rr) + ") - (" + bx + "))")
                              : ("(static_cast<int64_t>(" + std::to_string(rr) + ") - ((" + bx + ") + " + std::to_string(sw.w - 1) + "))");
-                } else if (get_packed_range(b, lr, rr) && lr > rr && rr != 0) {
+                } else if (get_packed_range(b, lr, rr) && lr >= rr && rr != 0) {
                     std::string r0 = "static_cast<int64_t>(" + std::to_string(rr) + ")";
                     lo = neg ? ("((" + bx + " - " + std::to_string(sw.w - 1) + ") - " + r0 + ")") : ("((" + bx + ") - " + r0 + ")");
                 } else {
@@ -14885,7 +14886,7 @@ protected:
                 if (get_packed_range(b, lr, rr) && lr < rr) {
                     lo = neg ? ("(static_cast<int64_t>(" + std::to_string(rr) + ") - (" + bx + "))")
                              : ("(static_cast<int64_t>(" + std::to_string(rr) + ") - ((" + bx + ") + " + std::to_string(w.v() - 1) + "))");
-                } else if (get_packed_range(b, lr, rr) && lr > rr && rr != 0) {
+                } else if (get_packed_range(b, lr, rr) && lr >= rr && rr != 0) {
                     std::string r0 = "static_cast<int64_t>(" + std::to_string(rr) + ")";
                     lo = neg ? ("((" + bx + " - " + std::to_string(w.v() - 1) + ") - " + r0 + ")") : ("((" + bx + ") - " + r0 + ")");
                 } else {
@@ -28158,9 +28159,9 @@ protected:
             if (id >= 0 && (fn == fn_by_node_.end() || fn->second->rwset.reads.count(id) || fn->second->rwset.writes.count(id))) return true;
         }
         // `a += b` shares the target with its value, so an operand may belong to the assignment instead.
-        if (n->object_type() == OT::Operation &&
-            std::ranges::any_of(lst(const_cast<Node*>(n), "Operands"),
-                                [&](const Node* operand) { return mentions(operand, variable, id, depth + 1); })) return true;
+        if (n->object_type() == OT::Operation)
+            return std::ranges::any_of(lst(const_cast<Node*>(n), "Operands"),
+                                       [&](const Node* operand) { return mentions(operand, variable, id, depth + 1); });
         // Follow only what this node holds; a reference to a declaration or another scope is not part of it.
         const auto uses = [&](const Node* child) {
             return child == variable || (child && child->parent == n && mentions(child, variable, id, depth + 1));
@@ -28182,7 +28183,7 @@ protected:
         std::vector<bool> parts;       // empty when only an assignment of the whole variable counts
         bool all = false;
         std::unordered_map<const Node*, int64_t> loop_values;
-        int steps = 4096;              // limits the work on loops
+        int steps = 20000;             // limits the statements looked at, counting every round of a loop
     };
 
     Assigned follow_assignments(Node* variable, int id) {
@@ -28341,7 +28342,7 @@ protected:
         for (;;) {
             known.loop_values[variable] = *value;
             const auto more = loop_value(ref1(loop, "VpiCondition"), known);
-            if (!more || --known.steps < 0) return false;
+            if (!more) return false;
             if (!*more) break;
             if (!assigns_before_reading(ref1(loop, "VpiStmt"), known, depth + 1)) {
                 reads = true;
@@ -28372,7 +28373,7 @@ protected:
     // the previous run of the block is never seen. Statements not listed here count as reads.
     bool assigns_before_reading(Node* s, Assigned& known, unsigned depth = 0) {
         if (!s || known.all) return true;
-        if (depth > 64) return false;
+        if (depth > 64 || --known.steps < 0) return false;
         const auto uses = [&](const Node* n) { return mentions(n, known.variable, known.id); };
         // Keeps only what both paths have assigned.
         const auto both = [](Assigned& a, const Assigned& b) {

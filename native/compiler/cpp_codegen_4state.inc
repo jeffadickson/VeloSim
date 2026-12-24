@@ -327,7 +327,7 @@ private:
 
     std::string map_idx4(const Ref& b, const std::string& ix) {
         int64_t lr = 0, rr = 0;
-        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr > rr && rr != 0))) return ix;
+        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr >= rr && rr != 0))) return ix;
         if (lr < rr) return "vsim_rt::lv_idx_sub_from(" + std::to_string(rr) + "LL, " + ix + ")";
         return "vsim_rt::lv_idx_add(" + ix + ", " + std::to_string(-rr) + "LL)";
     }
@@ -339,7 +339,7 @@ private:
             std::string hi = (!neg && wm1 != 0) ? ("vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(wm1) + "LL)") : bx;
             return "vsim_rt::lv_idx_sub_from(" + std::to_string(rr) + "LL, " + hi + ")";
         }
-        if (get_packed_range(b, lr, rr) && lr > rr && rr != 0) {
+        if (get_packed_range(b, lr, rr) && lr >= rr && rr != 0) {
             const int64_t off = neg ? (-wm1 - rr) : -rr;
             return off == 0 ? bx : ("vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(off) + "LL)");
         }
