@@ -100,9 +100,11 @@ class Contracts(unittest.TestCase):
                    VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
         t = self.test
         safe = self.root / "safe.vlt"
-        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n")
+        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n"
+                        "split_var -module \"l*\" -var \"v\"\n")
         accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
-                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", str(safe)]
+                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", "--expand-limit 5",
+                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic", str(safe)]
         with patch.dict(backend.os.environ, env):
             for group in ("verilator_flags2", "v_flags2"):
                 for option in accepted:
@@ -127,7 +129,7 @@ class Contracts(unittest.TestCase):
                 path.write_text(text)
                 unsafe.append(str(path))
             for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
-                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1",
+                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1", "-LDFLAGS -lother",
                            "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
                 for group in ("verilator_flags2", "v_flags2"):
                     with self.subTest(group=group, option=option), self.assertRaises(RuntimeError):

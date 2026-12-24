@@ -1535,6 +1535,16 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
+- `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
+- `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
+- `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
+- `t_param_avec`: an array assigned between `[0:7]` and `[7:0]` pairs elements left to right (7.6); Verilator pairs equal indices there.
+- `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it.
+- `t_interface_virtual_controlflow` and `t_interface_virtual_sched_act`: `always @(x)` does not run at time 0 without an event (9.4.2). Verilator prints one extra line there.
+- `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
+- `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
+- `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
+- `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
