@@ -198,6 +198,27 @@ public class EvidenceTests
         Assert.That(phase.DurationMs, Is.LessThan(10000));
     }
 
+    [Test] public async Task EndlessOutputIsStoppedAtTheLimit()
+    {
+        var phase = OperatingSystem.IsWindows()
+            ? await Processes.Run("endless", "cmd.exe", ["/c", "for /l %i in (0,0,1) do @echo y"], root, 60, maxCharactersPerStream: 100_000)
+            : await Processes.Run("endless", "/bin/sh", ["-c", "while :; do echo y; done"], root, 60, maxCharactersPerStream: 100_000);
+        Assert.That(phase.Timeout, Is.True);
+        Assert.That(phase.DurationMs, Is.LessThan(30000));
+        Assert.That(File.ReadAllText(Path.Combine(root, phase.Stdout)), Is.EqualTo("OUTPUT_LIMIT_EXCEEDED\n"));
+        Assert.That(File.ReadAllText(Path.Combine(root, phase.Stderr)), Is.Empty);
+    }
+
+    [TestCase(10_000, false)]
+    [TestCase(9_999, true)]
+    public async Task OutputUpToTheLimitIsKeptWhole(int limit, bool stopped)
+    {
+        if (OperatingSystem.IsWindows()) Assert.Ignore("Needs /bin/sh.");
+        var phase = await Processes.Run("limit", "/bin/sh", ["-c", "head -c 10000 /dev/zero | tr '\\0' y"], root, 30, maxCharactersPerStream: limit);
+        Assert.That(phase.Timeout, Is.EqualTo(stopped));
+        Assert.That(File.ReadAllText(Path.Combine(root, phase.Stdout)), Is.EqualTo(stopped ? "OUTPUT_LIMIT_EXCEEDED\n" : new string('y', 10_000)));
+    }
+
     [Test] public async Task ProcessStreamsAndExitCaptured()
     {
         // The test host is an independently launched audit-owned .NET child.

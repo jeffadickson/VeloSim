@@ -2162,6 +2162,21 @@ struct VBitStream {
         }
         return v;
     }
+    // The whole stream as one unsigned number.
+    FmtArg number() const {
+        std::vector<uint64_t> words(std::max<size_t>((bits.size() + 63) / 64, 1));
+        size_t pos = 0;
+        const auto w = static_cast<uint32_t>(bits.size());
+        pop_words(words.data(), w, pos);
+        return w <= 64 ? FmtArg::u64(words[0], std::max(w, 1u), false) : FmtArg::wide_own(words.data(), w, false);
+    }
+    // The shorter stream is extended with zeros on the left, like any unsigned operand.
+    bool same_number(const VBitStream& other) const {
+        const auto& longer = bits.size() >= other.bits.size() ? bits : other.bits;
+        const auto& shorter = bits.size() >= other.bits.size() ? other.bits : bits;
+        const auto split = longer.end() - static_cast<std::ptrdiff_t>(shorter.size());
+        return std::none_of(longer.begin(), split, [](uint8_t b) { return b != 0; }) && std::equal(shorter.begin(), shorter.end(), split);
+    }
     void pop_words(uint64_t* words, uint32_t w, size_t& pos) const {
         const uint32_t nw = (w + 63u) >> 6;
         std::fill_n(words, nw, 0ULL);

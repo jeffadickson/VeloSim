@@ -75,7 +75,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal bitlimit coupled
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce badforce procassign badprocstmt namedfork_sync baddisable
+  forcerelease sliceforce settlereads changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
   rowargs dpimarshal remotepacked exportsettle eventvalue embeddedc
@@ -85,7 +85,7 @@ set(registered_probes
   objectprint hiermembers eventorder portnets svaforms
   forcelive settledchecks cycledelays attempts assertcontrol disableiff combeffects
   localarrays recordvalues displaytext vifmember
-  recordindex rowslices observedclock recordtext recordrows sampledclock
+  recordindex rowslices observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
 )
