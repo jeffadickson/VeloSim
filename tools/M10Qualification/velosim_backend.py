@@ -11,6 +11,11 @@ import subprocess
 import time
 import traceback
 
+try:
+    import velosim_vpi
+except ImportError:  # A run directory without the module still runs every driver that needs no VPI.
+    velosim_vpi = None
+
 
 def require_gate_dependencies():
     """Check the Z3 and jq probes used by the pinned gate before scheduling."""
@@ -224,6 +229,7 @@ def install(namespace):
             self.limit_golden = None
             self.trace_format = "vcd-c"
             self.binary = None
+            self.vpi_linked = False  # The driver's VPI application is part of the binary.
             self.phase = "driver"
             try:
                 super()._read()
@@ -286,10 +292,14 @@ def install(namespace):
             self.standalone_rejection = None
             p = {**vars(self), **kwargs}
             self.binary = None
+            self.vpi_linked = False
             self.refused = False
             # Only the dedicated scalar C# export accepts the complete keyed
             # pair. Refuse ambiguous channels before creating any outputs.
             csharp = "VELOSIM_CSHARP_CLI" in os.environ
+            if csharp and velosim_vpi and velosim_vpi.wanted(p):
+                velosim_vpi.compile(self, p)
+                return
             projection = None
             for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
                           "driver_verilator_flags", "v_flags", "v_flags2", "v_other_filenames"):
@@ -1137,7 +1147,7 @@ def install(namespace):
             if self.refused:
                 return
             placement = pinned_environment(p.get("run_env"))
-            if not self.binary or p.get("use_libvpi") or placement is None or p.get("executable"):
+            if not self.binary or (p.get("use_libvpi") and not self.vpi_linked) or placement is None or p.get("executable"):
                 self.unsupported("custom execution environment or missing binary")
             flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
             fails = p.get("fails", False)

@@ -42,7 +42,7 @@ set(registered_probes
   queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous
   badprevious contractclass badcontractclass widecycle largecycle reductions badfold
   dispatch baddispatch family childcycle structvalue distguard badgate
-  disttables badtable tailseq publicflat equalchoice badchoice queuegrowth
+  disttables badtable tailseq publicflat vpiobjects timeprint equalchoice badchoice queuegrowth
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork

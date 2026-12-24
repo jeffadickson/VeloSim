@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
+#include <cinttypes>
 #include <cstring>
 #include <cerrno>
 #include <deque>
@@ -376,6 +377,10 @@ public:
         std::fflush(stdout);
     }
     void fatalOnError(bool) {}
+    // Whether a VPI call that fails ends the simulation (velosim_vpi_objects.hpp). Off, the application has to check.
+    void fatalOnVpiError(bool enabled) { fatal_vpi_ = enabled; }
+    bool fatalOnVpiError() const { return fatal_vpi_; }
+    void scopesDump() const;
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
     bool assertOn() const { return assertions_; }
@@ -399,6 +404,7 @@ private:
     std::string dump_path_ = "dump.vcd";
     bool error_ = false;
     bool halt_cast_ = false;
+    bool fatal_vpi_ = true;
     bool assertions_ = true;
     uint64_t assert_kill_seq_ = 0;
     int errors_ = 0;
@@ -431,6 +437,10 @@ struct Verilated {
     static void mkdir(const char*) {}
     static void runFlushCallbacks() {}
     static void runExitCallbacks() {}
+    static void fatalOnVpiError(bool v) { defaultContextp()->fatalOnVpiError(v); }
+    static bool fatalOnVpiError() { return defaultContextp()->fatalOnVpiError(); }
+    static uint64_t time() { return defaultContextp()->time(); }
+    static VerilatedContext* threadContextp() { return defaultContextp(); }
     static void scopesDump(); // Lists the DPI scopes on stdout.
     static void internalsDump() { scopesDump(); }
 };
@@ -635,21 +645,26 @@ struct SvDesignTime { int unit = -9, prec = -12; };
 inline SvDesignTime& sv_design_time() { static SvDesignTime d; return d; }
 struct SvTimeFmt { int tick_exp = -12; bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
 inline SvTimeFmt& sv_timefmt() { static SvTimeFmt t; return t; }
-inline std::string sv_fmt_time(uint64_t now, int width) {
-    auto& T = sv_timefmt();
-    // The model may own a context distinct from the default context.
-    const int shift = -T.units + T.prec + T.tick_exp;
-    uint64_t v = now;
-    if (shift < 0) { for (int i = 0; i < -shift; ++i) v /= 10; } else { for (int i = 0; i < shift; ++i) v *= 10; }
-    uint64_t fp = 1; for (int i = 0; i < T.prec; ++i) fp *= 10;
-    auto dec = [](uint64_t x) { std::string s; if (!x) s = "0"; while (x) { s.insert(s.begin(), static_cast<char>('0' + static_cast<int>(x % 10))); x /= 10; } return s; };
-    std::string r = dec(v / fp);
-    if (T.prec) { std::string f = dec(v % fp); r += "." + std::string(static_cast<size_t>(T.prec) - f.size(), '0') + f; }
+inline std::string sv_time_field(std::string r, int width) {
+    const auto& T = sv_timefmt();
     r += T.suffix;
     const int mw = width >= 0 ? width : T.minw;
     if (static_cast<int>(r.size()) < mw) r.insert(0, static_cast<size_t>(mw) - r.size(), ' ');
     return r;
 }
+// Formats a decimal number of ticks. Text has no size limit, and a scaled time can need more than 64 bits.
+inline std::string sv_fmt_time(std::string ticks, int width) {
+    const auto& T = sv_timefmt();
+    // The model may own a context distinct from the default context.
+    const int shift = -T.units + T.prec + T.tick_exp;
+    if (shift < 0) ticks.resize(ticks.size() - std::min(ticks.size(), static_cast<size_t>(-shift)));
+    else if (ticks != "0") ticks.append(static_cast<size_t>(shift), '0');
+    const size_t prec = static_cast<size_t>(std::max(T.prec, 0));
+    if (ticks.size() <= prec) ticks.insert(0, prec + 1 - ticks.size(), '0');
+    if (prec) ticks.insert(ticks.size() - prec, 1, '.');
+    return sv_time_field(std::move(ticks), width);
+}
+inline std::string sv_fmt_time(uint64_t ticks, int width) { return sv_fmt_time(std::to_string(ticks), width); }
 // %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
 inline std::string fmt_real(double dv, char sp, int width, int prec) {
     if (std::isnan(dv) || std::isinf(dv)) {
@@ -665,6 +680,22 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
     char buf[512];
     std::snprintf(buf, sizeof buf, spec.c_str(), dv);
     return buf;
+}
+// %t with a real argument, which keeps its fraction when $timeformat shows one. `scale` is the number of ticks per unit.
+inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int width) {
+    if (!std::isfinite(units)) return fmt_real(units, 'f', width, 0);
+    const auto& T = sv_timefmt();
+    const int exponent = T.tick_exp - T.units;
+    // Powers of ten are combined first, so that the value is rounded only once.
+    const double ticks = static_cast<double>(scale);
+    const double shown = !T.set ? std::round(units * ticks) : exponent < 0 ? units * ticks / std::pow(10.0, -exponent) : units * (ticks * std::pow(10.0, exponent));
+    char buf[512];
+    std::snprintf(buf, sizeof buf, "%.*f", T.set ? std::clamp(T.prec, 0, 100) : 0, shown);
+    if (T.set) return sv_time_field(buf, minw ? 0 : (width > 0 ? width : -1));
+    std::string r = buf;
+    const size_t columns = minw ? 0 : static_cast<size_t>(width > 0 ? width : 20);
+    if (r.size() < columns) r.insert(0, columns - r.size(), ' ');
+    return r;
 }
 // X/Z values use the owning buffer for both planes. The first half is
 // the data plane and the second half is the unknown mask. Indexing the
@@ -792,6 +823,11 @@ inline std::string sequence_pattern(const std::string& value, uint32_t) {
 }
 // Recurse on actual container storage, preserving empty and singleton
 // boundaries. The generator supplies the packed width of integral leaves.
+// The operand of %f, %e or %g. An integral one is converted, as in an assignment to a real variable.
+inline double fmt_real_operand(const FmtArg& a) {
+    if (a.real_value || (a.k != FmtArg::U && a.k != FmtArg::W)) return std::bit_cast<double>(a.u);
+    return std::strtod(fmt_digits(a, 'd', true, 0).c_str(), nullptr);
+}
 template<class T>
 std::string sequence_pattern(const T& value, uint32_t width) {
     if constexpr (requires { value.begin(); }) {
@@ -937,8 +973,15 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     break;
                 }
                 case 't': {
+                    if (a.real_value) { out += fmt_real_time(std::bit_cast<double>(a.u), scale, minw, width); break; }
                     const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
-                    if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
+                    const int field = minw ? 0 : (width > 0 ? width : -1);
+                    if (a.k != FmtArg::S && scale && ticks / scale != a.low_word()) {
+                        // Past 64 bits. A scale is a power of ten, so scaling appends zeros.
+                        std::string digits = std::to_string(a.low_word());
+                        for (uint64_t s = scale; s >= 10; s /= 10) digits += '0';
+                        out += sv_timefmt().set ? sv_fmt_time(std::move(digits), field) : digits;
+                    } else if (sv_timefmt().set) out += sv_fmt_time(ticks, field);
                     else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', minw, width);
                     break;
                 }
@@ -947,7 +990,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     append_string_field(out, a, minw && width == 0, width, left);
                     break;
                 case 'f': case 'g': case 'e': {
-                    out += fmt_real(std::bit_cast<double>(a.u), sp, width, prec);
+                    out += fmt_real(fmt_real_operand(a), sp, width, prec);
                     break;
                 }
                 default: out += "%"; out += f[c]; break;
@@ -1944,7 +1987,14 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             if (sp == 't') {
                 // Like a numeric conversion, %t consumes its own argument.
                 // Only an explicit time format needs conversion into ticks.
-                if (a.k==FmtArg::S || a.k==FmtArg::R || a.real_value) {
+                if (a.real_value) {
+                    uint64_t ticks = scale ? scale : 1;
+                    if (!sv_timefmt().set) ticks = 1; // as for an integral argument below
+                    else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
+                    out += fmt_real_time(std::bit_cast<double>(a.u), ticks, zpad, minw);
+                    continue;
+                }
+                if (a.k==FmtArg::S || a.k==FmtArg::R) {
                     std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
                     std::exit(1);
                 }
@@ -1976,7 +2026,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
                 else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
-                out += fmt_real(std::bit_cast<double>(a.u), sp, minw, prec);
+                out += fmt_real(fmt_real_operand(a), sp, minw, prec);
             } else {
                 out += std::format("{}", a.u);
             }
@@ -3867,6 +3917,9 @@ inline bool sv_udp_match_2state(uint8_t bit, char sym) {
 // ---------------------------------------------------------------------------------------------------------------
 // VPI C API
 // ---------------------------------------------------------------------------------------------------------------
+#ifdef VELOSIM_VPI_OBJECTS
+#include "velosim_vpi_objects.hpp"
+#else
 extern "C" {
 
 inline VS_VPI_EXPORT vpiHandle vpi_handle_by_name(PLI_BYTE8* name, vpiHandle scope) {
@@ -4244,10 +4297,13 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get_vlog_info(p_vpi_vlog_info info) {
     info->argc = rt.ctx ? rt.ctx->argc() : 0; info->argv = rt.ctx ? rt.ctx->argv() : nullptr;
     return 1;
 }
+} // extern "C"
+#endif // VELOSIM_VPI_OBJECTS
 
 // ---------------------------------------------------------------------------------------------------------------
 // Fast direct C ABI: no handles, no strings, no allocation. Signal ids are stable for the model's lifetime.
 // ---------------------------------------------------------------------------------------------------------------
+extern "C" {
 inline VS_VPI_EXPORT uint32_t velosim_fast_abi_version(void) { return 1u; }
 inline VS_VPI_EXPORT uint32_t velosim_fast_signal_count(void) { return static_cast<uint32_t>(vsim_rt::Runtime::instance().sigs.size()); }
 inline VS_VPI_EXPORT int32_t velosim_fast_find(const char* name) {
@@ -4451,6 +4507,7 @@ struct SvScopeGuard {
 
 } // namespace vsim_rt
 
+inline void VerilatedContext::scopesDump() const { Verilated::scopesDump(); }
 inline void Verilated::scopesDump() {
     std::printf("DPI scopes:\n");
     for (const auto& sc : vsim_rt::DpiRuntime::instance().scopes) std::printf("  %s\n", sc.name.c_str());
@@ -5237,12 +5294,14 @@ inline void vsim_rt::DpiRuntime::keep_exports() {
 
 inline void vsim_rt::Runtime::keep_exports() {
     static const void* const keep[] = {
+#ifndef VELOSIM_VPI_OBJECTS
         reinterpret_cast<const void*>(&vpi_handle_by_name), reinterpret_cast<const void*>(&vpi_handle_by_index), reinterpret_cast<const void*>(&vpi_handle),
         reinterpret_cast<const void*>(&vpi_iterate), reinterpret_cast<const void*>(&vpi_scan), reinterpret_cast<const void*>(&vpi_free_object),
         reinterpret_cast<const void*>(&vpi_compare_objects), reinterpret_cast<const void*>(&vpi_get), reinterpret_cast<const void*>(&vpi_get_str),
         reinterpret_cast<const void*>(&vpi_get_value), reinterpret_cast<const void*>(&vpi_put_value), reinterpret_cast<const void*>(&vpi_get_time),
         reinterpret_cast<const void*>(&vpi_register_cb), reinterpret_cast<const void*>(&vpi_remove_cb), reinterpret_cast<const void*>(&vpi_chk_error),
         reinterpret_cast<const void*>(&vpi_control), reinterpret_cast<const void*>(&vpi_printf), reinterpret_cast<const void*>(&vpi_get_vlog_info),
+#endif
         reinterpret_cast<const void*>(&velosim_fast_abi_version), reinterpret_cast<const void*>(&velosim_fast_signal_count),
         reinterpret_cast<const void*>(&velosim_fast_find), reinterpret_cast<const void*>(&velosim_fast_info), reinterpret_cast<const void*>(&velosim_fast_read_u64),
         reinterpret_cast<const void*>(&velosim_fast_write_u64), reinterpret_cast<const void*>(&velosim_fast_read_batch_u32),
@@ -5253,6 +5312,7 @@ inline void vsim_rt::Runtime::keep_exports() {
     (void)sink;
 }
 
+#ifndef VELOSIM_VPI_OBJECTS
 // ---------------------------------------------------------------------------------------------------------------
 // VerilatedVpi: callback dispatch used by Verilator-style simulation loops
 // ---------------------------------------------------------------------------------------------------------------
@@ -5345,6 +5405,7 @@ private:
         rt.cbs.swap(keep);
     }
 };
+#endif // VELOSIM_VPI_OBJECTS
 
 // ---------------------------------------------------------------------------------------------------------------
 // VCD tracing (VerilatedVcdC / VerilatedFstC are the same writer; FST output is written as VCD)
