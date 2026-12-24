@@ -83,7 +83,7 @@ set(registered_probes
   splitblocks
   splitkeeps
   splitbus
-  directregs outlinedregs
+  directregs outlinedregs paddedregs viflogic
   forceskip
   quietclock
   countedloops
@@ -109,6 +109,7 @@ set(registered_probes
   recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
+  constvectors vectorpatterns ifacerecords onebitvector startupwaits
   libstrings libclasses libarrays librandom libresults libforks softbases
 )
 

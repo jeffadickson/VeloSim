@@ -7,6 +7,9 @@
 // Included by velosim_verilated.hpp when VELOSIM_VPI_OBJECTS is defined; it replaces the flat VPI implementation there.
 // Every translation unit of one program must agree on that macro.
 #pragma once
+// Also by name: velosim_build precompiles a copy of this file.
+#ifndef VELOSIM_VPI_OBJECTS_HPP
+#define VELOSIM_VPI_OBJECTS_HPP
 
 #include <charconv>
 #include <cstdarg>
@@ -1594,3 +1597,5 @@ inline const VerilatedScope* Verilated::scopeFind(const char* name) {
 }
 inline const VerilatedScopeNameMap* VerilatedContext::scopeNameMap() { return Verilated::scopeNameMap(); }
 inline const VerilatedScope* VerilatedContext::scopeFind(const char* name) const { return Verilated::scopeFind(name); }
+
+#endif // VELOSIM_VPI_OBJECTS_HPP

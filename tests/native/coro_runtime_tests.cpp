@@ -583,7 +583,7 @@ void test_call_after_keeps_turn() {
         log.clear();
         assert(h.sched.resume_timed(h.now));
         assert((log == std::vector<int>{1, 2, 3}));
-        assert(g_touches.clock >= before.clock + 2 && g_touches.running == before.running);
+        assert(static_cast<uint32_t>(g_touches.count) >= static_cast<uint32_t>(before.count) + 2 && g_touches.running == before.running);
         assert(!h.sched.has_timed_at(h.now));
     }
     // A clock counts as pending even when every process is gone.

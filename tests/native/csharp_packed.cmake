@@ -2044,7 +2044,7 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A register was stored too early ${rc} ${out} ${err}")
     endif()
     file(READ "${dir}/Vt.h" model)
-    if(NOT model MATCHES "struct DirectRegs0" OR NOT model MATCHES "_held")
+    if(NOT model MATCHES "DirectRegs0 {" OR NOT model MATCHES "_held")
       message(FATAL_ERROR "No register was stored directly")
     endif()
   elseif(probe STREQUAL "settleskip")
@@ -2123,6 +2123,14 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "VIFMEMBER_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Virtual interface or chandle member mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "viflogic")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "VIF_LOGIC 0" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A commit undid what logic drives in an interface ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "paddedregs")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PADDED_REGS 0" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A commit overwrote other registers ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "outlinedregs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "OUTLINED_REGS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Register in an outlined process mismatch ${rc} ${out} ${err}")
@@ -2199,6 +2207,74 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
 RECORDTEXT_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Structure text or array member mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constvectors")
+    set(expected [=[
+556aa556aa
+0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000155aa955aa8 556aa556aa 0000000000000000000000000000000000000001400000000000000000000000000000000000000140000000000000000000000000000000000000014000000000000000000000000000000000000001555aa955aa9
+1 1 5 5 01000 01000 01000 10001 11 11 01010
+1 1 5 5 01000 01000 01000 10001 11 11 01010
+3 2 0000001000 1110 1 1 1 1 1 1 1 1 00002000
+3 2 0000001000 1110 1 1 1 1 1 1 1 1 00002000
+1 1 1
+000000001001010011000000101000 111 1010 11 11
+000000001001010011000000101000 111 1010 11 11
+1110 11
+2345 8765
+CONSTVECTORS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong constant vector result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "vectorpatterns")
+    set(expected [=[
+11111111 11111111 11111111 111111111110000000010011 11111110 111111111110 11111111 ffffffff 11111111 11111111 11111111 01010101 00000000
+00010001 00010010 00010010 00011111
+1001 0001 1001 0001
+1111111100010001 1111111111110010 11111111111111111000000000110100
+0101 1010 1111 1111111111111111
+00010001 1111 1000 1111
+1111 1111 1111 1111 11111111
+111100000000 111111110000000000001111 00100100 000000011100
+sub_g3 11111111 00010001
+00 00 3 4
+80 87 1 7 9
+03 04 04 ff
+VECTORPATTERNS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong vector pattern result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "ifacerecords")
+    set(expected [=[
+2d5 11 4 11 fffffffffff | 8844822611408 8844822611408
+4 3 2 05060708 | 4 3 | 06 07 2
+8844822611408 8844822611408 8844822611408 8844822611408
+448d020202020 3 08 308
+448d020202020 3 08 308
+448d020202020 3 08 308
+IFACERECORDS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong interface structure result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "onebitvector")
+    set(expected [=[
+1 1 1 5 110 11 1
+t_m1          1                   1
+         1|                   1|1
+1 1 1 1 1
+ONEBITVECTOR_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong one-bit vector result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "startupwaits")
+    set(expected [=[
+0 0
+0 0
+1 1
+60 locked
+106 2
+STARTUPWAITS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong startup wait result ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
