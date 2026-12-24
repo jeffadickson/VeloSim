@@ -305,5 +305,20 @@ std::string cov_constructor() const {
     if (!cov_active_) return {};
     std::string o = "    _vcov = _ctx->coveragep()->add(_vcov_points, " + std::to_string(cov_.points.size()) + ");\n";
     for (const int point : cov_.startup) o += "    ++_vcov[" + std::to_string(point) + "];\n";
+    if (deferred_start()) o += cov_traced_counters();
+    return o;
+}
+
+/// Shows the counters of --trace-coverage as variables of the instance they belong to. Needs `_vcov`.
+std::string cov_traced_counters() const {
+    std::string o;
+    if (!cov_active_ || !registry()) return o;
+    for (size_t i = 0; i < cov_.points.size(); ++i) {
+        const auto& p = cov_.points[i];
+        const auto scope = scope_index_.find(p.scope);
+        if (p.trace.empty() || scope == scope_index_.end()) continue;
+        o += "    vsim_rt::Runtime::instance().add_sig(" + std::to_string(scope->second) + ", \"" + cstr(p.trace) + "\"" +
+             ", _vcov + " + std::to_string(i) + ", 32, 0, false, 31, 0, true);\n";
+    }
     return o;
 }
