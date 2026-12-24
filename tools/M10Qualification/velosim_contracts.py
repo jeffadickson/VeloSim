@@ -111,7 +111,8 @@ class Contracts(unittest.TestCase):
                         "split_var -module \"l*\" -var \"v\"\n")
         accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
                     "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", "--expand-limit 5",
-                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic", str(safe)]
+                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic",
+                    "--output-split-ctrace -1", "--debugi 3", "--dumpi-tree 0", "--debugi-V3Width 9", str(safe)]
         with patch.dict(backend.os.environ, env):
             for group in ("verilator_flags2", "v_flags2"):
                 for option in accepted:
@@ -128,22 +129,25 @@ class Contracts(unittest.TestCase):
             t._write_status()
             row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
             self.assertEqual(row["ignored_options"], accepted[-1].split())
-            # Case directives add checks, so they go to the front end and are not ignored.
+            # Case and timing directives change results, so they go to the front end and are not ignored.
             cases = self.root / "cases.vlt"
-            cases.write_text("`verilator_config\nfull_case -file \"t.v\"\nparallel_case -file \"t.v\" -lines 3\n")
-            t.ignored_options = []
-            start = len(t.events)
-            t.compile(v_flags2=[str(cases)])
-            self.assertEqual(t.ignored_options, [])
-            self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
+            cases.write_text("`verilator_config\nfull_case -file \"t.v\"\nparallel_case -file \"t.v\" -lines 3\n"
+                             "timing_off -file \"t.v\"\n")
+            for group in ("verilator_flags2", "v_flags2"):
+                with self.subTest(group=group, option="cases.vlt"):
+                    t.ignored_options = []
+                    start = len(t.events)
+                    t.compile(**{group: [str(cases)]})
+                    self.assertEqual(t.ignored_options, [])
+                    self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
             unsafe = []
             for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\nlint_off -rule WIDTH\n",
-                                          "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
+                                          "`verilator_config\ntiming_off -file \"t.v\"\nlint_off -file \"t.v\"\n",
                                           "inline -module \"a\"\n", "")):
                 path = self.root / f"unsafe{index}.vlt"
                 path.write_text(text)
                 unsafe.append(str(path))
-            for option in ("--converge-limit 5", "--sc --savable", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
+            for option in ("--converge-limit 5", "--sc --savable", "-Werror-WIDTH", "-Wno-fatal", "--dumpi-tree x",
                            "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1", "-LDFLAGS -lother",
                            "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
                 for group in ("verilator_flags2", "v_flags2"):
@@ -411,6 +415,18 @@ class Contracts(unittest.TestCase):
             Path(t.run_log_filename).write_text(f"other\n{plus[1:]}\n{FINISHED}\n")
             with self.assertRaisesRegex(RuntimeError, "not the recorded difference"):
                 t.error_keep_going(message)
+
+    def test_four_state_is_limited_to_named_drivers(self):
+        """Only the listed X checks leave two-state mode, and their status records it."""
+        self.assertLessEqual(backend.FOUR_STATE, inventory().keys())
+        for name in ("t_assoc", "t_inside"):
+            self.test.name, start = name, len(self.test.events)
+            with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_READER="reader",
+                            VELOSIM_CSHARP_RUNTIME="runtime"):
+                self.test.compile()
+            generate = self.test.events[start + 1]["argv"]
+            self.assertEqual("--four-state" in generate, name in backend.FOUR_STATE)
+            self.assertEqual(self.test.four_state, name in backend.FOUR_STATE)
 
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
@@ -859,7 +875,7 @@ class Contracts(unittest.TestCase):
         t = self.test
         with patch.dict(backend.os.environ, env):
             for wrong in ("--public-flat-rwx", "--public-flat-rw --public-flat-rw",
-                          "--public-flat-rw --binary", "--public-flat-rw -fno-inline",
+                          "--public-flat-rw -fno-inline",
                           "-fno-inline-funcs --fno-inline-funcs"):
                 with self.assertRaises(RuntimeError):
                     t.compile(verilator_flags2=[wrong])

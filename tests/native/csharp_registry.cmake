@@ -78,15 +78,15 @@ set(registered_probes
   forcerelease sliceforce badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
-  rowargs dpimarshal
+  rowargs dpimarshal remotepacked exportsettle eventvalue embeddedc
   wave227_2state wave227_4state uniqueif_fail wave230_2state wave230_4state
   streamfit textcalls ifacehandles ifacesched genclass statictask classevents
-  pulls consolidated insidebounds_4state unique0_fail unique0_fail_4state
+  pulls consolidated insidebounds_4state xvalues_4state unique0_fail unique0_fail_4state
   objectprint hiermembers eventorder portnets svaforms
-  forcelive settledchecks cycledelays
+  forcelive settledchecks cycledelays attempts assertcontrol disableiff combeffects
   localarrays recordvalues displaytext vifmember
   recordindex rowslices observedclock recordtext recordrows
-  mixedwrites modelstats objectnba
+  mixedwrites modelstats wavescope objectnba
 )
 
 function(check_probe_list variable)
