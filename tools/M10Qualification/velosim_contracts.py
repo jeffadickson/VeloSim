@@ -1504,6 +1504,15 @@ class Reachability(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(variants())
 
+    def test_missing_wavediff(self):
+        message = "VCD miscompares a.vcd b.out"
+        with patch.dict(os.environ, WAVEDIFF="no-such-wavediff"):
+            with self.assertRaisesRegex(RuntimeError, "VSIM_TOOL: no-such-wavediff isn't installed"):
+                self.test.error(message)
+        with patch.dict(os.environ, WAVEDIFF="sh"):
+            with self.assertRaisesRegex(RuntimeError, "^VCD miscompares"):
+                self.test.error(message)
+
     def test_replay(self):
         from velosim_reach import observe
         with tempfile.TemporaryDirectory() as tmp:
