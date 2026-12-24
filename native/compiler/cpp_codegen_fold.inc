@@ -191,6 +191,8 @@
             if (it.rw.writes.size() != 1 || it.implicit_list || (reader.implicit_list && it.rw.reads.empty())) continue;
             if (it.grp >= 0 && it.grp == reader.grp) continue; // Order within one block matters.
             const std::string_view value = only_assignment(it.code, u.wire->cpp);
+            // An assignment to a part keeps the other bits, which then have to be stored.
+            if (names(std::string(value), u.wire->cpp)) continue;
             int nesting = 0;
             if (value.empty() || !pure_value(value, nesting) || !read_once_as_value(reader.code, id, ids)) continue;
             drivers[u.writer] = {id, u.reader};
