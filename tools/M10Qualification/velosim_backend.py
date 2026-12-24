@@ -1527,7 +1527,7 @@ def install(namespace):
             # Keep compiler scratch files inside this invocation's fresh build.
             native = (900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
-                      "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs, *coverage_defs,
+                      "-fslp-vectorize", *(velosim_vpi.cpu_flags() if velosim_vpi else []), "-pthread", "-I" + str(out), *runtime, *dpi_defs, *coverage_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
                       *([f"-DVS_RUNTIME_TIMEOUT={runtime_timeout}"] if runtime_timeout else []),

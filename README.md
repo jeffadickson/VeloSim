@@ -1,5 +1,7 @@
 # VeloSim
 
+[CPU instructions for models](docs/model-cpu-setting.md) covers the `--cpu` setting.
+
 [WaveForge event tracing](docs/waveforge.md) covers source-linked notes,
 assertion outcomes, transactions and latency, coverage bins, state changes
 and checkpoints in the native simulator.
