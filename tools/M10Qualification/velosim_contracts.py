@@ -1192,9 +1192,14 @@ class SystemCRequests(unittest.TestCase):
         self.assertEqual(made.reader, ["--pins-bv", "2", "--timescale", "10ps/1ps"])
         self.assertEqual((made.trace, made.vpi, made.stats, made.exe), (False, True, True, False))
 
+    def test_coverage(self):
+        made = self.request("--sc --coverage-line")
+        self.assertEqual((made.coverage, made.reader), (True, ["--coverage-line"]))
+        self.assertFalse(self.request("--sc").coverage)
+
     def test_refusals(self):
         from velosim_vpi import Refused
-        for flags in ("--sc --binary", "--sc --prefix A", "--sc --pins-bv", "--sc --coverage-line", "--sc --savable",
+        for flags in ("--sc --binary", "--sc --prefix A", "--sc --pins-bv", "--sc --coverage-expr", "--sc --savable",
                       "--sc --pins-inout-enables", "--sc -Wno-fatal"):
             with self.subTest(flags), self.assertRaises(Refused):
                 self.request(flags)
