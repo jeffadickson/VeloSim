@@ -1566,7 +1566,8 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Verilator evaluates an operand with side effects, such as `$dist_uniform(seed, ...)`, again for its expression points. VeloSim evaluates it once (`t_cover_sys_line_expr`).
 - State machines whose reset is a direct active-low signal are reported too. Verilator leaves them out.
 - `t_cover_line_expr_cc` expects `randomize()` to fail. `t_cover_fsm_sel_assign` depends on the order of two processes that race.
-- Trace counters for covered lines (`--trace-coverage`) are not written.
+- `t_cover_line_cc`, `t_cover_line_cc_vlt` and `t_cover_line_trace` run a task through inline C++ (`$c`), which is out of scope. `t_cover_line_trace` also needs trace counters for covered lines (`--trace-coverage`), which are not written.
+- `t_fsm_register_wrapper_noinline` expects a reset that an `initial` block raises at time 0 to clock the register once more, but only in modules that Verilator did not inline. The same design inlined expects no such event, and VeloSim gives that result for both.
 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.

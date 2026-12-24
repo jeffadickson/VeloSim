@@ -12805,7 +12805,18 @@ protected:
                     if (fnm == "$itor" && !args.empty()) {
                         return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))";
                     }
-                    if (fnm == "$sampled" && !args.empty()) { SW a = self(args[0]); return gen(args[0], a.w, a.s); }
+                    if (fnm == "$sampled" && !args.empty()) {
+                        const SW a = self(args[0]);
+                        if (sva_holds_samples_ && a.w <= 64) {
+                            sva_holds_samples_ = false;
+                            const std::string value = gen(args[0], a.w, a.s), name = "_svasample" + std::to_string(next_name_++);
+                            sva_holds_samples_ = true;
+                            sva_decl_ += "  uint64_t " + name + " = 0;\n";
+                            sva_refresh_ += "    " + name + " = static_cast<uint64_t>(" + value + ");\n";
+                            return name;
+                        }
+                        return gen(args[0], a.w, a.s);
+                    }
                     if (fnm == "$shortrealtobits" && !args.empty())
                         return "static_cast<uint64_t>(vsim_rt::sv_shortreal_to_bits(" + gen_real(args[0]) + "))";
                     if (fnm == "$bitstoshortreal" && !args.empty()) {
@@ -19605,6 +19616,10 @@ protected:
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_final_;
+    // A clocking event on a variable that the design writes is seen at the start of the next evaluation.
+    // The values sampled for it are those of the start of this one, so they are kept until then.
+    std::string sva_refresh_;
+    bool sva_holds_samples_ = false; // $sampled reads a kept value.
 
     static bool stmt_has_concurrent_sva(Node* s) {
         if (!s) return false;
@@ -20098,6 +20113,7 @@ protected:
                 std::string iff;
                 std::string prev_ty;
                 bool wide = false;
+                bool written = false; // A variable of the design, not an input of the model.
             };
             std::vector<SvaClkTerm> clk_terms;
             auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
@@ -20201,8 +20217,10 @@ protected:
                     const bool wide = w > 64;
                     if (wide) any_wide_ = true;
                     std::string cexpr = gen(cn, w, false);
+                    const Ref written = cn->object_type() == OT::RefObj ? resolve_ref(cn) : Ref{};
                     cur_scope_ = sv;
-                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), wide ? ty(w) : "uint64_t", wide});
+                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), wide ? ty(w) : "uint64_t", wide,
+                                         written.sig && !written.sig->top_port});
                 };
             if (ev) {
                 Node* cond = ref1(ev, "VpiCondition");
@@ -20228,8 +20246,10 @@ protected:
                 }
                 clk_iff = clk_terms[0].iff;
             }
+            const bool holds_samples = !use_coro_ && clk_terms.size() == 1 && clk_terms[0].written && prop_local_vars.empty();
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
+                sva_holds_samples_ = holds_samples;
                 std::string dc_all;
                 for (Node* dn : dc_nodes) {
                     SW sw = self(dn);
@@ -20237,6 +20257,7 @@ protected:
                     dc_all = dc_all.empty() ? part : (dc_all + " || " + part);
                 }
                 dis = "[this]() -> bool { return " + dc_all + "; }";
+                sva_holds_samples_ = false;
             }
             auto bool_raw = [&](Node* cond_expr) -> std::string {
                 SW sw = self(cond_expr);
@@ -20432,7 +20453,16 @@ protected:
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     sva_decl_ += "  uint64_t _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
-                for (auto& l : cx.leaves) sva_init_ += "      P.leaf.push_back(" + l + ");\n";
+                for (size_t k = 0; k < cx.leaves.size(); ++k) {
+                    std::string leaf = cx.leaves[k];
+                    if (holds_samples) {
+                        const std::string kept = "_svaleaf" + I + "_" + std::to_string(k);
+                        sva_decl_ += "  bool " + kept + " = false;\n";
+                        sva_refresh_ += "    " + kept + " = (" + leaf + ")({});\n";
+                        leaf = "[this](const std::vector<uint64_t>&) -> bool { return " + kept + "; }";
+                    }
+                    sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
+                }
                 for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + li + ");\n";
                 for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + mf + ");\n";
                 auto steps = [&](const char* nm, const std::vector<SvaStep>& v) {
@@ -20458,7 +20488,15 @@ protected:
                     sva_init_ += std::string("      P.aborts.push_back({") + (ab.accept ? "true" : "false") + ", " +
                                  (ab.sync ? "true" : "false") + ", [this]() -> bool { return " + ab.cond + "; }});\n";
                 }
-                if (!br.guard.empty()) sva_init_ += "      P.enabled = [this]() -> bool { return " + br.guard + "; };\n";
+                if (!br.guard.empty()) {
+                    std::string guard = br.guard;
+                    if (holds_samples) {
+                        guard = "_svaguard" + I;
+                        sva_decl_ += "  bool " + guard + " = false;\n";
+                        sva_refresh_ += "    " + guard + " = " + br.guard + ";\n";
+                    }
+                    sva_init_ += "      P.enabled = [this]() -> bool { return " + guard + "; };\n";
+                }
                 sva_init_ += "      P.last_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
                 auto emit_term_init = [&](const SvaClkTerm& ct, const std::string& ts) {
                     if (ct.kind == 5) sva_init_ += "      _svaev" + ts + " = (" + ct.expr + ").gen();\n";
@@ -20513,9 +20551,16 @@ protected:
                 }
                 tick_dst += "      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && _ctx->assertOn()) {\n        const bool f = " + tick_call + ";\n";
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
+                const auto hist_now = [&](size_t k) {
+                    if (!holds_samples) return cx.hist[k].expr;
+                    const std::string kept = "_svahist" + I + "_" + std::to_string(k);
+                    sva_decl_ += "  uint64_t " + kept + " = 0;\n";
+                    sva_refresh_ += "    " + kept + " = " + cx.hist[k].expr + ";\n";
+                    return kept;
+                };
                 for (size_t k = 0; k < cx.hist.size(); ++k) {
                     const std::string h = "_svh" + I + "_" + std::to_string(k);
-                    tick_dst += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + cx.hist[k].expr + ";\n";
+                    tick_dst += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + hist_now(k) + ";\n";
                 }
                 tick_dst += "        (void)f;\n";
                 std::string pass_code, fail_code;
@@ -27848,7 +27893,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (mt) o += "    eval_epi();\n";
             o += "  }\n";
         }
-        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
+        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + sva_refresh_ + "  }\n";
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_ev_ + "  }\n";
         if (!sva_observe_.empty()) o += "  void _sva_observe() {\n" + sva_observe_ + "  }\n";
         o += "\n";
@@ -28080,7 +28125,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "    _init_done = true;\n";
         if (cov_active_) o += "    _vcov_static = 1;\n";
         o += "    init_static();\n";
-        o += sva_init_;
+        o += sva_init_ + sva_refresh_;
         if (cov_active_) o += "    _vcov_hold = false;\n    _vcov_cause = " + lit(~uint64_t{0}) + ";\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         // The first evaluation takes in every input, changed or not.
