@@ -1881,6 +1881,22 @@ foreach(probe IN LISTS selected_probes)
 PORTS 4" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A port showed a value too early, or a stored string woke nothing ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "forceskip")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "forced 20 40
+held 20 40 07
+released 0a 14
+follows 0f 1e
+followed 1d 3a 1c
+register f0 a5
+free fe ab 0020 19
+part 21 42 1f
+TOTAL 877ff379" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A force, a release or a C function did not wake the logic ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "Recalculates only logic whose inputs changed")
+      message(FATAL_ERROR "A force or an imported function turned the skipping of unchanged logic off")
+    endif()
   elseif(probe STREQUAL "directregs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DIRECT f2a48595" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A register was stored too early ${rc} ${out} ${err}")

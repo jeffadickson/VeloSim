@@ -75,6 +75,7 @@ set(registered_probes
   portrace
   onlychanged
   directregs
+  forceskip
   sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
