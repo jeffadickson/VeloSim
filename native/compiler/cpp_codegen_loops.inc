@@ -478,7 +478,7 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
     }
 
     void plan_copies() {
-        // plan_settle has ruled out forces, host access, threads and C code.
+        // plan_settle has ruled out host access, threads and C code that writes signals.
         if (!skips_settle_ || use_coro_ || opts_.savable || opts_.emit_trace) return;
         std::unordered_map<int, Arr*> candidates;
         for (const auto& a : arrs_) {

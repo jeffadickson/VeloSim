@@ -725,6 +725,7 @@ void qualification_boundaries() {
 void wave231_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         o.enable_coroutines = true;
         o.require_executable_timing = true;
@@ -812,7 +813,7 @@ void wave231_regressions() {
         opts.time_precision_exponent = 0;
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok(), "#1step emission succeeds");
-        CHECK(contains(r.header_source, "_coro_sched.delay(") && contains(r.header_source, "1ULL, _proc)"),
+        CHECK(contains(r.header_source, "_coro_sched.delay(") && contains(r.header_source, "1ULL, _proc.get())"),
               "#1step emits 1-tick delay");
     });
 
@@ -1234,6 +1235,7 @@ void wave231_regressions() {
 void wave232_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions opts;
+        opts.keep_unread = true; // These look at the generated text
         opts.verilator_compat = true;
         opts.enable_coroutines = true;
         opts.allow_delays = true;
@@ -1679,6 +1681,7 @@ void wave232_regressions() {
 void wave233_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions opts;
+        opts.keep_unread = true; // These look at the generated text
         opts.verilator_compat = true;
         opts.enable_coroutines = true;
         opts.allow_delays = true;
@@ -2036,6 +2039,7 @@ void wave233_regressions() {
 void wave234_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions opts;
+        opts.keep_unread = true; // These look at the generated text
         opts.verilator_compat = true;
         opts.enable_coroutines = true;
         opts.allow_delays = true;
@@ -2259,6 +2263,7 @@ void wave235_regressions() {
 void wave236_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions opts;
+        opts.keep_unread = true; // These look at the generated text
         opts.verilator_compat = true;
         opts.enable_coroutines = false;
         opts.require_executable_timing = false;
@@ -2488,6 +2493,7 @@ void wave236_regressions() {
 static void wave237_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -2898,6 +2904,7 @@ static void wave237_regressions() {
 static void wave238_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -3380,6 +3387,7 @@ static void wave238_regressions() {
 static void wave239_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -3908,6 +3916,7 @@ static void wave239_regressions() {
 static void wave240_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -4058,6 +4067,7 @@ static void wave240_regressions() {
 static void wave241_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -4325,6 +4335,7 @@ static void wave241_regressions() {
 static void wave242_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -4485,6 +4496,7 @@ static void wave242_regressions() {
 static void wave243_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -4847,6 +4859,7 @@ static void wave243_regressions() {
 static void wave244_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -5330,6 +5343,7 @@ static void wave244_regressions() {
 static void wave245_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         return o;
     };
@@ -5517,6 +5531,7 @@ static void wave245_regressions() {
 static void wave246_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -5790,6 +5805,7 @@ static void wave246_regressions() {
 static void wave247_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -6190,6 +6206,7 @@ static void wave247_regressions() {
 static void wave248_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -6409,6 +6426,7 @@ static void wave248_regressions() {
 static void wave249_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -6604,6 +6622,7 @@ static void wave249_regressions() {
 static void wave250_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         return o;
@@ -6745,6 +6764,7 @@ static void wave250_regressions() {
 void wave251_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.enable_coroutines = true;
@@ -6956,6 +6976,7 @@ void wave251_regressions() {
 void wave252_regressions() {
     auto mk_opts = [](bool allow_delays = true, bool req_exec = true) {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.allow_delays = allow_delays;
@@ -7118,6 +7139,7 @@ void wave252_regressions() {
 void wave253_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.threads = 1;
@@ -7256,6 +7278,7 @@ void wave253_regressions() {
 void wave254_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.threads = 1;
@@ -7337,6 +7360,7 @@ void wave254_regressions() {
 void wave255_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.threads = 1;
@@ -7489,6 +7513,7 @@ void wave255_regressions() {
 void wave256_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.threads = 1;
@@ -7696,6 +7721,7 @@ void wave256_regressions() {
 void wave257_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -7880,6 +7906,7 @@ void wave257_regressions() {
 void wave258_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -7978,6 +8005,7 @@ void wave258_regressions() {
 void wave259_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -8071,6 +8099,7 @@ void wave259_regressions() {
 void wave260_regressions() {
     auto mk_opts = []() {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.class_name = "Vt";
         o.verilator_compat = true;
         o.assertions = true;
@@ -8149,6 +8178,7 @@ void wave260_regressions() {
 static void wave261_regressions() {
     auto mk_opts = [] {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         return o;
     };
@@ -8266,6 +8296,7 @@ static void wave261_regressions() {
 static void wave262_regressions() {
     auto mk_opts = [] {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         return o;
     };
@@ -8343,6 +8374,7 @@ static void wave262_regressions() {
 static void wave263_regressions() {
     auto mk_opts = [] {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         return o;
     };
@@ -8396,6 +8428,7 @@ static void wave263_regressions() {
 static void wave264_regressions() {
     auto mk_opts = [] {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         o.assertions = true;
         return o;
@@ -8498,6 +8531,7 @@ static void wave264_regressions() {
 static void wave265_regressions() {
     auto mk_opts = [] {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         o.dpi_header_filename = "Vt__Dpi.h";
         return o;
@@ -8602,6 +8636,7 @@ static void wave265_regressions() {
 static void wave266_regressions() {
     auto mk_opts = [] {
         velosim::compiler::EmitOptions o;
+        o.keep_unread = true; // These look at the generated text
         o.verilator_compat = true;
         o.dpi_header_filename = "Vt__Dpi.h";
         return o;
