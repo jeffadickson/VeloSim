@@ -1616,10 +1616,10 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_assert_unique_case`: `unique`, `unique0` and `priority` violations are reported once per time step, after the logic settles (12.4.2.1), so its lines come out in a different order than Verilator's.
 - `t_force_release`: a released variable keeps the forced value until its next assignment (10.6.2). Verilator restores the old value, and prints the same `%Error` that the driver's empty `stop` macro hides.
 - `t_assign_dff`: at cycle 5 two processes on the same clock edge race, one writing and one reading. Both orders are legal (4.7).
-- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in the drivers where there are any:
+- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in these drivers, with one exception:
   - `t_prop_followed_by` (28, Verilator 29), `t_property_accept_reject_on` (14, Verilator 28), `t_sequence_sexpr_throughout` (`count_fail5` 36, Verilator 25).
   - `t_assert_nonconsec_rep`: an antecedent such as `a[=2]` can match many times, but the attempt fails once (29, 32 and 29, as in Questa). Verilator has 34, 27 and 25.
-  - `t_sequence_within`: every count equals Questa's. Verilator's differ in seven of ten.
+  - `t_sequence_within`: nine of ten counts equal Questa's. `count_p3` is 19 (Questa 20, Verilator 25), because `disable iff` is read before the nonblocking updates (see below). Verilator differs from Questa in seven. The driver itself reports `NO_FINISH`: `VERILATOR` is not defined, so its `wrap` module becomes the top and the host has no `clk` to drive.
   - `t_property_until_implication`: 8 failures by an independent evaluation of the sampled values, Verilator 7.
   - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
 
