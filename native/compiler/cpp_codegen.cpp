@@ -18924,6 +18924,7 @@ protected:
         std::string body;
         generate(body);
         cur_rw_ = outer;
+        use_sources(own); // Combinational logic may write what a copy shares
         if (intersects(own.reads, settle_outputs_))
             for (size_t k = 0; k < parts_.size(); ++k) o += ind_s(in) + "eval_comb" + std::to_string(k) + "();\n";
         o += body;
