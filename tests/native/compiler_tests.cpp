@@ -8525,7 +8525,7 @@ static void wave265_regressions() {
         des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "extern \"C\"") && contains(r.header_source, "SvScopeGuard") &&
-              contains(r.header_source, "_register_dpi_scopes();") && contains(r.dpi_header_source, "c_imp("),
+              contains(r.header_source, "_register_dpi_scopes(nm);") && contains(r.dpi_header_source, "c_imp("),
               "W265-2: DPI import emits extern C, SvScopeGuard, early scope registration, and Dpi.h");
     });
     // W265-3: DPI export emits global extern "C" trampoline and dpi_header_source entry.
