@@ -280,6 +280,7 @@ struct ConstVal {
 struct LV {
     Sig* sig = nullptr;
     Arr* arr = nullptr;
+    std::string arr_place; // Where an array of another object is
     std::string idx;
     Node* idx_node = nullptr;
     Node* element = nullptr; // Selector of a fixed array's element while `idx` is its plain value
@@ -291,6 +292,10 @@ struct LV {
     std::string mixed_lval;
     Sig* mixed_root = nullptr;
     uint32_t mixed_field_w = 0;
+    std::string owner; // The object that holds `mixed_lval`
+    bool moves = false; // `mixed_lval` is in a sequence that can move or drop it before a later store
+    Node* target = nullptr;
+    Node* record = nullptr; // `mixed_lval` is a structure stored field by field that is assigned as bits
 };
 
 enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
@@ -4340,13 +4345,22 @@ protected:
         items_.push_back(std::move(it));
     }
 
+    // A function that calls itself. Inside it, its name is also the variable that holds the result.
+    Fn* enclosing_function(const Node* call) const {
+        for (const Node* p = call->parent; p; p = p->parent)
+            if (p->object_type() == OT::Function && p->name() == call->name())
+                if (const auto found = fn_by_node_.find(p); found != fn_by_node_.end()) return found->second;
+        return nullptr;
+    }
+
     // The function or task of a call. Tasks and void functions may be known by name only.
     Node* called_subroutine(Node* call) {
         if (call->object_type() != OT::FuncCall && call->object_type() != OT::TaskCall) return nullptr;
         for (const char* field : {"Function", "Task"})
             if (Node* callee = ref1(call, field)) return callee;
         const Ref found = lookup_name(call->name(), call);
-        return found.fn ? found.fn->node : nullptr;
+        const Fn* fn = found.fn ? found.fn : enclosing_function(call);
+        return fn ? fn->node : nullptr;
     }
 
     // What calling a subroutine again does, besides computing the same value again.
@@ -4725,6 +4739,15 @@ protected:
         if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
         if (cur_cls_ && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
+    }
+
+    static constexpr const char* kSelf = "this->weak_from_this().lock()";
+
+    // The object that holds an array property, as acc_arr names it.
+    std::string array_owner(const Arr* a) const {
+        const std::string place = acc_arr(a), member = "->" + a->cpp;
+        if (place.ends_with(member)) return place.substr(0, place.size() - member.size());
+        return cur_cls_ && place == a->cpp ? kSelf : "";
     }
 
     Ref resolve_ref(Node* r) { return resolve_actual(r->get_field_ref("Actual_group"), r->name(), r); }
@@ -5450,7 +5473,7 @@ protected:
         if (va.is_slice) {
             const uint32_t FW = va.all_sigs[0]->w;
             if (FW > 64) {
-                out += pad + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " + std::to_string(va.w) + ", " + (va.w > 64 ? "(" + v + ").low64()" : v) + ");" + (pad.empty() ? " " : "\n");
+                out += pad + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, v) + ";" + (pad.empty() ? " " : "\n");
             } else {
                 const uint64_t m = maskv(va.w) << va.lo;
                 out += pad + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));" + (pad.empty() ? " " : "\n");
@@ -6317,7 +6340,7 @@ protected:
         bool is_shortreal = false;
         int seq_akind = 0;
         MixedRecMember seq_mf;
-        bool whole_array = false; // A fixed array member without all of its indices. ok stays false.
+        bool whole_array = false; // A fixed array member, or a row of one. ok stays false.
         Node* nested_rec = nullptr;
         uint32_t w = 1;
         bool sgn = false;
@@ -6377,6 +6400,10 @@ protected:
             start_i = 1;
             ma.root_sig = nullptr;
             ma.stable = model_array(b.arr);
+            if (b.arr->akind == 0 && b.arr->cpp.starts_with("f_")) {
+                ma.owner = array_owner(b.arr);
+                ma.stable = !ma.owner.empty();
+            }
             if (b.arr->akind == 3) {
                 ma.expr = use == ElementUse::read ? "vsim_rt::record_entry(" + acc_arr(b.arr) + ", " + ix + ")"
                                                   : acc_arr(b.arr) + "[" + subscript(ix) + "]";
@@ -6390,7 +6417,9 @@ protected:
             if (root.sig && root.sig->mixed_record) {
                 ma.root_sig = root.sig;
                 ma.expr = (cur_cls_ && !root.sig->local) ? ("_g_top->" + root.sig->cpp) : root.sig->cpp;
-                ma.stable = !root.sig->local;
+                const bool property = root.sig->local && cur_cls_ && root.sig->node && cur_cls_->find_field(root.sig->node->name()) == root.sig;
+                ma.stable = property || !root.sig->local;
+                if (property) ma.owner = kSelf;
                 cur_ts = root.sig->mixed_record;
             } else if (cur_fn_ && cur_fn_->ret && cur_fn_->ret->mixed_record &&
                        elems[0]->object_type() == OT::RefObj &&
@@ -6506,17 +6535,19 @@ protected:
                     ma.stable = false;
                     cur_ts = found->elem_ts;
                 } else if (!found->arr_dims.empty()) {
-                    if (elem_idxs.size() != found->arr_dims.size()) {
-                        if (!elem_idxs.empty() || i + 1 != elems.size()) return {};
-                        ma.whole_array = true;
-                        ma.seq_mf = *found;
-                        return ma;
-                    }
-                    for (size_t di = 0; di < found->arr_dims.size(); ++di) {
+                    const bool whole = elem_idxs.size() < found->arr_dims.size();
+                    if (elem_idxs.size() > found->arr_dims.size() || (whole && i + 1 != elems.size())) return {};
+                    for (size_t di = 0; di < elem_idxs.size(); ++di) {
                         const auto [dl, dr] = found->arr_dims[di];
                         const std::string ix = as_i64(elem_idxs[di]);
                         ma.expr = record_element_ref(ma.expr, dl <= dr ? "(" + ix + ") - (" + std::to_string(dl) + "LL)"
                                                                        : "(" + std::to_string(dl) + "LL) - (" + ix + ")", false);
+                    }
+                    if (whole) {
+                        ma.whole_array = true;
+                        ma.seq_mf = *found;
+                        ma.seq_mf.arr_dims.erase(ma.seq_mf.arr_dims.begin(), ma.seq_mf.arr_dims.begin() + static_cast<std::ptrdiff_t>(elem_idxs.size()));
+                        return ma;
                     }
                     cur_ts = found->elem_ts;
                 } else {
@@ -6619,9 +6650,9 @@ protected:
         return ma;
     }
 
-    // A whole fixed array inside a record, such as s.names.
+    // A whole fixed array inside a record, such as s.names, or a row of one.
     std::optional<MixedRecAccess> record_array_member(Node* n) {
-        if (!n || n->object_type() != OT::HierPath) return {};
+        if (!n || (n->object_type() != OT::HierPath && n->object_type() != OT::BitSelect)) return {};
         if (auto member = resolve_mixed_rec_access(n); member.whole_array) return member;
         return {};
     }
@@ -6931,6 +6962,11 @@ protected:
                 emit_mixed_record_stream_unpack(lhs_cpp, ts, "_bs", "_pos", o, I + "  ");
             }
             o += I + "}\n";
+            cur_scope_ = saved_sc;
+            return;
+        }
+        if (std::string value = record_from_word(rhs, ts); !value.empty()) {
+            o += I + lhs_cpp + " = " + value + ";\n";
             cur_scope_ = saved_sc;
             return;
         }
@@ -8492,6 +8528,46 @@ protected:
         return slot;
     }
 
+    // The value of a wide word after `width` of its bits, from `low` on, are replaced.
+    static std::string with_bits(const std::string& word, uint32_t low, uint32_t width, const std::string& value) {
+        return word + (width > 64 ? ".put_wide(" + std::to_string(low) + ", " + value + ")"
+                                  : ".put_bits(" + std::to_string(low) + ", " + std::to_string(width) + ", " + value + ")");
+    }
+
+    // A fixed array of plain bits as one word. The leftmost element has the highest bits.
+    std::string fixed_array_bits(const Arr* a, const std::string& access) {
+        const uint32_t tot = static_cast<uint32_t>(static_cast<uint64_t>(a->depth) * a->ew);
+        const std::pair<int64_t, int64_t> single{a->left, a->right};
+        const auto bounds = !a->fixed_bounds.empty()
+            ? std::span<const std::pair<int64_t, int64_t>>(a->fixed_bounds)
+            : std::span<const std::pair<int64_t, int64_t>>(&single, 1);
+        std::string packed;
+        if (tot <= 64) {
+            const uint64_t emask = maskv(a->ew);
+            packed = "(";
+            for (int64_t k = 0; k < a->depth; ++k) {
+                const int64_t slot = map_fixed_ordinal_to_slot(bounds, k);
+                const uint32_t shift = static_cast<uint32_t>((a->depth - 1 - k) * a->ew);
+                std::string part = "(static_cast<uint64_t>(" + access + "[" + std::to_string(slot) + "]) & " + lit(emask) + ")";
+                if (shift) part = "(" + part + " << " + std::to_string(shift) + "u)";
+                if (k) packed += " | ";
+                packed += part;
+            }
+            return packed + ")";
+        }
+        any_wide_ = true;
+        packed = "[&]() { " + ty(tot) + " _p{}; ";
+        for (int64_t k = 0; k < a->depth; ++k) {
+            const int64_t slot = map_fixed_ordinal_to_slot(bounds, k);
+            const uint32_t shift = static_cast<uint32_t>((a->depth - 1 - k) * a->ew);
+            const std::string elem = access + "[" + std::to_string(slot) + "]";
+            std::string piece = fit(a->ew > 64 ? elem : ("static_cast<uint64_t>(" + elem + ")"), a->ew, false, tot);
+            if (shift) piece = "(" + piece + ").shl(" + std::to_string(shift) + "ULL)";
+            packed += "_p = _p | " + piece + "; ";
+        }
+        return packed + "return _p; }()";
+    }
+
     bool flatten_fixed_pattern(Node* pat, std::span<const std::pair<int64_t, int64_t>> bounds,
                                size_t dim_idx, std::vector<Node*>& out) {
         if (!pat) return false;
@@ -9268,6 +9344,48 @@ protected:
                ", " + base + ", {" + dims + "}).ref()";
     }
 
+    // A fixed array member of a structure keeps every dimension in declaration order, each as an
+    // array of its own. An array variable has one flat array in the order of its indices.
+    std::optional<std::string> record_array_argument(Node* arg, Arr* dst, std::span<const std::pair<int64_t, int64_t>> formal, int dir) {
+        std::string place;
+        std::vector<std::pair<int64_t, int64_t>> actual;
+        bool same = false;
+        if (const auto member = record_array_member(arg)) {
+            MixedRecMember plain = member->seq_mf;
+            Arr element = *dst;
+            const bool records = plain.nested_rec && dst->elem_mixed_rec && same_mixed_record(plain.nested_rec, dst->elem_mixed_rec);
+            if (records) { plain.nested_rec = nullptr; element.elem_mixed_rec = nullptr; element.ew = plain.w; }
+            same = same_element(plain, &element);
+            place = member->expr;
+            actual = plain.arr_dims;
+            if (member->root_sig && !member->root_sig->local && cur_rw_) {
+                cur_rw_->reads.insert(member->root_sig->id);
+                if (dir != 1) cur_rw_->writes.insert(member->root_sig->id);
+            }
+        } else if (Arr* a = arg && arg->object_type() == OT::RefObj ? resolve_ref(arg).arr : nullptr; a && a->row && !dst->row) {
+            place = acc_arr(a);
+            for (; a && !a->akind; a = a->row) {
+                actual.emplace_back(a->left, a->right);
+                if (!a->row) same = arr_elem_cpp_type(a) == arr_elem_cpp_type(dst) && a->ew == dst->ew;
+            }
+        } else {
+            return {};
+        }
+        same = same && actual.size() == formal.size();
+        std::string axes;
+        for (size_t d = 0; same && d < formal.size(); ++d) {
+            same = std::llabs(actual[d].first - actual[d].second) == std::llabs(formal[d].first - formal[d].second);
+            axes += (d ? ", {" : "{") + std::to_string(std::llabs(formal[d].first - formal[d].second) + 1) +
+                    (formal[d].first > formal[d].second ? ", true}" : ", false}");
+        }
+        if (!same) {
+            unsupported(arg, "incompatible fixed array argument");
+            return local_storage(dst) + "{}";
+        }
+        return "vsim_rt::record_array_arg<" + local_storage(dst) + ", " + std::to_string(formal.size()) + ", " +
+               (dir != 1 ? "true" : "false") + ">(" + place + ", {" + axes + "}).ref()";
+    }
+
     std::string gen_arr_arg(Node* /*call*/, Sig* param, int dir, Node* supplied) {
         Arr* dst = param ? param->parr : nullptr;
         if (!dst) return {};
@@ -9282,6 +9400,7 @@ protected:
                            return std::llabs(x.first - x.second) == std::llabs(y.first - y.second);
                        });
             };
+            if (auto text = record_array_argument(arg, dst, formal, dir)) return *text;
             if (const auto sub = resolve_fixed_subarray(arg)) {
                 const Arr* a = sub->arr;
                 if (!extents_match(sub->rem_bounds) || a->ew != dst->ew || a->elem_is_str != dst->elem_is_str ||
@@ -9311,8 +9430,14 @@ protected:
                     cur_rw_->reads.insert(ra->id);
                     cur_rw_->writes.insert(ra->id);
                 }
+                if (!ra->akind && !dst->akind && local_storage(ra) != local_storage(dst)) {
+                    unsupported(supplied, "incompatible fixed array argument");
+                    return local_storage(dst) + "{}";
+                }
             }
-            return arr_expr_cpp(supplied);
+            std::string text = arr_expr_cpp(supplied);
+            if (text.empty()) unsupported(supplied, "unsupported array argument");
+            return text;
         }
         Node* arg = supplied ? supplied : ref1(param->node, "Expr");
         if (!arg) return local_storage(dst) + "{}";
@@ -9327,6 +9452,10 @@ protected:
         };
         if (Arr* ra = resolve_arr_expr(arg)) {
             if (cur_rw_) cur_rw_->reads.insert(ra->id);
+            if (!ra->akind && !dst->akind && ra->depth != dst->depth) {
+                unsupported(arg, "incompatible fixed array argument");
+                return local_storage(dst) + "{}";
+            }
             if (dst->akind != 0 || !dst->fixed_axes.empty() || !dst->axes.empty() ||
                 (ra->akind == 0 && ra->fixed_axes.empty() && ra->depth == dst->depth &&
                  (ra->left <= ra->right) == (dst->left <= dst->right) && ra->ew == dst->ew &&
@@ -10370,6 +10499,8 @@ protected:
                     }
                 }
                 Ref r = resolve_ref(n);
+                if (r.sig && r.sig->mixed_record)
+                    if (const uint32_t bits = record_bits(r.sig->mixed_record)) return {bits, false};
                 if (r.sig) return {r.sig->w, r.sig->sgn};
                 if (r.param) {
                     ConstVal cv = parse_const(r.param);
@@ -10384,6 +10515,7 @@ protected:
                 if (VifAccess va = resolve_vif_member(n); va.ok) return {va.w, va.sgn};
                 if (MixedRecAccess ma = resolve_mixed_record_hier(n); ma.ok) {
                     if (ma.is_packed_slice) return {ma.slice_w, ma.sgn};
+                    if (const uint32_t bits = ma.nested_rec ? record_bits(ma.nested_rec) : 0) return {bits, false};
                     return {ma.w, ma.sgn};
                 }
                 Resolved rp = resolve_path(n);
@@ -10393,6 +10525,7 @@ protected:
             case OT::BitSelect: {
                 if (text_of_character(n)) return {8, false};
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
+                    if (const uint32_t bits = ma.nested_rec && !ma.is_packed_slice ? record_bits(ma.nested_rec) : 0) return {bits, false};
                     return {ma.is_packed_slice ? ma.slice_w : ma.w, ma.sgn};
                 }
                 Ref b = base_of(n);
@@ -12923,6 +13056,7 @@ protected:
         if (f && cur_cls_ && f->parent && f->parent->object_type() == OT::ClassDefn && !call->name().contains("::"))
             if (Fn* method = cur_cls_->find_method(call->name())) return method;
         Ref r = resolve_actual(f, call->name(), call);
+        if (!r.fn) r.fn = enclosing_function(call);
         if (!r.fn) {
             std::string nm = call->name();
             if (auto pos = nm.rfind("::"); pos != std::string::npos) {
@@ -13245,6 +13379,7 @@ protected:
                         sva_ctx_->hist.push_back({1, "static_cast<uint64_t>(" + rd(r.sig) + ")"});
                         return "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k) + "[0]";
                     }
+                    if (r.sig->mixed_record && record_bits(r.sig->mixed_record)) return record_word(r.sig->mixed_record, rd_raw(r.sig));
                     return rd(r.sig);
                 }
                 if (r.param) {
@@ -13281,6 +13416,7 @@ protected:
                         return zeroc(sw.w);
                     }
                     if (ma.nested_rec) {
+                        if (record_bits(ma.nested_rec)) return record_word(ma.nested_rec, ma.expr);
                         unsupported(n, "mixed record used as packed scalar value");
                         return zeroc(sw.w);
                     }
@@ -13323,8 +13459,16 @@ protected:
                     if (ma.cls) return "(static_cast<bool>(" + ma.expr + ") ? 1ULL : 0ULL)";
                     if (ma.is_str) return compat() ? ("vsim_rt::sv_str_to_u64(" + ma.expr + ")") : "0ULL";
                     if (ma.is_packed_slice) return slice_read(ma.expr, ma.w, std::to_string(ma.slice_lo), ma.slice_w);
+                    if (ma.nested_rec) {
+                        if (record_bits(ma.nested_rec)) return record_word(ma.nested_rec, ma.expr);
+                        unsupported(n, "mixed record used as packed scalar value");
+                        return zeroc(sw.w);
+                    }
                     if (ma.w > 64) return ma.expr;
                     return "static_cast<uint64_t>(" + ma.expr + ")";
+                } else if (ma.whole_array) {
+                    unsupported(n, "array used as a packed value");
+                    return zeroc(sw.w);
                 }
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
@@ -14699,6 +14843,15 @@ protected:
                     }
                     Node* const record = mixed_record_type(op(0)) ? mixed_record_type(op(0)) : mixed_record_type(op(1));
                     if (record) {
+                        // One of the two may be stored as plain bits.
+                        if (lt || rt) {
+                            const std::string other = record_from_word(op(lt ? 1 : 0), lt ? lt : rt);
+                            if (!other.empty()) {
+                                for (Sig* side : {ls, rs}) if (side && !side->local && cur_rw_) cur_rw_->reads.insert(side->id);
+                                const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                                return "static_cast<uint64_t>((" + (lt ? le : other) + ") " + (neq ? "!=" : "==") + " (" + (lt ? other : re) + "))";
+                            }
+                        }
                         const auto matches = [&](Node* e) {
                             Node* const type = mixed_record_type(e);
                             return type ? same_mixed_record(type, record)
@@ -14897,24 +15050,7 @@ protected:
     }
 
     // ---------------- lvalues ----------------
-    // An array member of another object needs that object in front of its name, which the
-    // destination of a part-select has no room for.
-    bool foreign_array(Node* n, const Arr* a) {
-        while (n && (n->object_type() == OT::BitSelect || n->object_type() == OT::PartSelect || n->object_type() == OT::IndexedPartSelect))
-            n = ref1(n, "Actual_group");
-        if (!a || !n || n->object_type() != OT::HierPath) return false;
-        const auto access = resolve_cls_hier(n);
-        return access.ok && access.field_arr == a && !a->static_prop && access.expr != a->cpp;
-    }
-
     LV parse_lv(Node* n) {
-        LV lv = parse_lv_once(n);
-        if ((n->object_type() == OT::PartSelect || n->object_type() == OT::IndexedPartSelect) && foreign_array(n, lv.arr))
-            unsupported(n, "part-select of an array element in another object");
-        return lv;
-    }
-
-    LV parse_lv_once(Node* n) {
         LV lv;
         if (!n) {
             err("missing assignment target");
@@ -14940,6 +15076,13 @@ protected:
                         unsupported(n, "rebinding virtual interface input");
                         return lv;
                     }
+                    if (const uint32_t bits = r.sig->mixed_record ? record_bits(r.sig->mixed_record) : 0) {
+                        lv.record = r.sig->mixed_record;
+                        lv.mixed_lval = (cur_cls_ && !r.sig->local ? "_g_top->" : "") + r.sig->cpp;
+                        lv.mixed_root = r.sig;
+                        lv.mixed_field_w = lv.w = bits;
+                        return lv;
+                    }
                     lv.sig = r.sig;
                     lv.w = r.sig->w;
                     return lv;
@@ -14948,11 +15091,15 @@ protected:
                 return lv;
             }
             case OT::HierPath: {
-                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && (!ma.nested_rec || record_bits(ma.nested_rec))) {
+                    lv.record = ma.is_packed_slice ? nullptr : ma.nested_rec;
                     lv.mixed_lval = ma.expr;
                     lv.mixed_root = ma.root_sig;
-                    lv.mixed_field_w = ma.w;
-                    lv.w = ma.is_packed_slice ? ma.slice_w : ma.w;
+                    lv.owner = ma.owner;
+                    lv.moves = !ma.stable;
+                    lv.target = n;
+                    lv.mixed_field_w = lv.record ? record_bits(lv.record) : ma.w;
+                    lv.w = ma.is_packed_slice ? ma.slice_w : lv.mixed_field_w;
                     lv.slice = ma.is_packed_slice;
                     lv.lo = ma.is_packed_slice ? std::to_string(ma.slice_lo) : "";
                     return lv;
@@ -14971,6 +15118,7 @@ protected:
                 if ((rp.kind == RK::ClsField || rp.kind == RK::ClsSlice) &&
                     rp.ca.field_sig && !rp.ca.field_sig->mixed_record && rp.ca.field_sig->vkind == 0) {
                     lv.mixed_lval = rp.ca.expr;
+                    if (const auto& at = rp.ca.field_receiver; at.ends_with("->")) lv.owner = at.substr(0, at.size() - 2);
                     lv.mixed_root = nullptr;
                     lv.mixed_field_w = rp.ca.field_sig->w;
                     if (rp.kind == RK::ClsSlice) {
@@ -14991,11 +15139,15 @@ protected:
                 return lv;
             }
             case OT::BitSelect: {
-                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && (!ma.nested_rec || record_bits(ma.nested_rec))) {
+                    lv.record = ma.is_packed_slice ? nullptr : ma.nested_rec;
                     lv.mixed_lval = ma.expr;
                     lv.mixed_root = ma.root_sig;
-                    lv.mixed_field_w = ma.w;
-                    lv.w = ma.is_packed_slice ? ma.slice_w : ma.w;
+                    lv.owner = ma.owner;
+                    lv.moves = !ma.stable;
+                    lv.target = n;
+                    lv.mixed_field_w = lv.record ? record_bits(lv.record) : ma.w;
+                    lv.w = ma.is_packed_slice ? ma.slice_w : lv.mixed_field_w;
                     lv.slice = ma.is_packed_slice;
                     lv.lo = ma.is_packed_slice ? std::to_string(ma.slice_lo) : "";
                     return lv;
@@ -15014,7 +15166,10 @@ protected:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     lv.arr = b.arr;
-                    lv.idx = arr_index_i64(b.arr, idx, n);
+                    // The index and the value can name arrays of other objects.
+                    if (b.arr == ov_arr_) lv.arr_place = ov_expr_;
+                    if (b.arr->akind == 3) lv.idx_node = idx;
+                    else lv.idx = arr_index_i64(b.arr, idx, n);
                     lv.element = idx;
                     lv.w = b.arr->ew;
                     return lv;
@@ -15150,9 +15305,21 @@ protected:
             return;
         }
         if (!lv.mixed_lval.empty()) {
-            (void)nba;
+            if (nba) {
+                if (lv.moves) unsupported(lv.target, "nonblocking store to part of a sequence's element");
+                else schedule_field_store(lv, val, comb, o, in);
+                return;
+            }
             if (lv.mixed_root && !lv.mixed_root->local) note_write(lv.mixed_root->id);
             const uint32_t fw = lv.mixed_field_w ? lv.mixed_field_w : lv.w;
+            if (lv.record) {
+                const std::string value = tmp();
+                o += I + "{ const auto " + value + " = " + record_value(lv.record, val) + "; ";
+                if (track_ && comb && lv.mixed_root && !lv.mixed_root->local)
+                    o += "if (!(" + lv.mixed_lval + " == " + value + ")) { " + lv.mixed_lval + " = " + value + "; " + chg_ + " = true; } }\n";
+                else o += lv.mixed_lval + " = " + value + "; }\n";
+                return;
+            }
             const bool fwide = fw > 64;
             const std::string T = stype(fw);
             const bool tr = track_ && comb && lv.mixed_root && !lv.mixed_root->local;
@@ -15218,6 +15385,15 @@ protected:
         }
         if (lv.sig) {
             Sig* s = lv.sig;
+            if (nba && s->local && !s->vkind && cur_cls_ && s->node && cur_cls_->find_field(s->node->name()) == s) {
+                LV field = lv;
+                field.sig = nullptr;
+                field.mixed_lval = s->cpp;
+                field.mixed_field_w = s->w;
+                field.owner = kSelf;
+                schedule_field_store(field, val, comb, o, in);
+                return;
+            }
             if (s->is_scalar_ref) {
                 const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
                 if (!lv.slice) {
@@ -15365,14 +15541,71 @@ protected:
         }
     }
 
+    // The same for a field, or bits of one, that is stored through its place.
+    void schedule_field_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in), put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string owner = lv.owner == "this" ? kSelf : lv.owner;
+        LV later = lv;
+        later.mixed_lval = "(*_nd)";
+        if (lv.slice) later.lo = "_nl";
+        o += I + "{\n";
+        if (!owner.empty()) o += I + "  auto _nk = " + owner + ";\n";
+        o += I + "  auto* _nd = &" + (!owner.empty() && lv.mixed_lval.starts_with(owner) ? "_nk" + lv.mixed_lval.substr(owner.size()) : lv.mixed_lval) + ";\n";
+        if (lv.slice) o += I + "  const int64_t _nl = " + lv.lo + ";\n";
+        o += I + "  const auto _nv = " + val + ";\n";
+        o += I + "  auto _store = [=" + (cur_cls_ ? "" : ", this") + "]() mutable {\n";
+        emit_raw_store(later, "_nv", false, comb, o, in + 2);
+        o += I + "  };\n";
+        if (!owner.empty()) o += I + "  if (_nk) " + put + "[_nk, _store]() mutable { _store(); }); else { auto _now = _store; _now(); }\n";
+        else o += I + "  " + put + "_store);\n";
+        o += I + "}\n";
+        object_nba_ = true;
+    }
+
+    // A nonblocking store to an element of an object's array. The object, the element and
+    // the value are taken now, and the store happens with the other nonblocking ones.
+    void schedule_member_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in), place = acc_arr(lv.arr), member = "->" + lv.arr->cpp;
+        const std::string put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string owner = array_owner(lv.arr);
+        LV later = lv;
+        later.element = nullptr;
+        later.arr_place = "(*_na)";
+        later.idx = "_ni";
+        if (lv.slice) later.lo = "_nl";
+        o += I + "{\n";
+        if (!owner.empty()) o += I + "  auto _nk = " + owner + ";\n";
+        o += I + "  auto* _na = &" + (place.ends_with(member) ? "_nk" + member : place) + ";\n";
+        o += I + "  const int64_t _ni = " + lv.idx + ";\n";
+        if (lv.slice) o += I + "  const int64_t _nl = " + lv.lo + ";\n";
+        o += I + "  const auto _nv = " + val + ";\n";
+        o += I + "  const auto _store = [=" + (cur_cls_ ? "" : ", this") + "] {\n";
+        emit_array_store(later, "_nv", false, comb, o, in + 2);
+        o += I + "  };\n";
+        // A constructor has no owner to hold yet, so its store happens at once.
+        if (owner.empty()) o += I + "  " + put + "_store);\n";
+        else o += I + "  if (_nk) " + put + "[_nk, _store] { _store(); }); else _store();\n";
+        o += I + "}\n";
+        object_nba_ = true;
+    }
+
     void emit_array_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.arr) {
             Arr* a = lv.arr;
             if (cur_rw_) note_element(cur_rw_->writes, a, lv.idx);
+            const auto locate = [&] {
+                if (!lv.arr_place.empty()) { ov_arr_ = a; ov_expr_ = lv.arr_place; }
+            };
+            locate();
+            if (nba && a->akind == 0 && (a->cpp.starts_with("f_") || a->cpp.find("::") != std::string::npos)) {
+                schedule_member_store(lv, val, comb, o, in);
+                return;
+            }
             const std::string T = stype(a->ew);
             if (a->akind == 3) {
                 const std::string kexpr = lv.idx_node ? array_key(a, lv.idx_node) : lv.idx;
+                locate();
                 const std::string ktmp = tmp(), staged = tmp();
                 o += I + "{ const auto " + ktmp + " = " + kexpr + ";\n";
                 o += I + "  const auto " + staged + " = " + val + ";\n";
@@ -16584,7 +16817,7 @@ protected:
         if (!la->elem_is_str && !la->elem_cls && !la->elem_mixed_rec && la->depth >= 1 &&
             rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall &&
             rhs->object_type() != OT::MethodFuncCall && rhs->object_type() != OT::HierPath &&
-            !resolve_arr_expr(rhs)) {
+            !resolve_arr_expr(rhs) && word_part(rhs).bounds.empty()) {
             SW rs = self(rhs);
             uint32_t W = std::max(la->ew, rs.w);
             std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
@@ -16730,8 +16963,7 @@ protected:
             const uint32_t W = std::max({rs.w, slice_w, 1u});
             const std::string low = "(*_nd)";
             o += I + "  const auto _nv = " + fit(gen(rhs, W, rs.s), W, false, slice_w) + ";\n";
-            const std::string wide = low + ".put_bits(" + std::to_string(slice_lo) + ", " + std::to_string(slice_w) + ", " +
-                (slice_w > 64 ? "_nv.low64()" : "_nv") + ")";
+            const std::string wide = with_bits(low, slice_lo, slice_w, "_nv");
             const std::string mask = lit(slice_lo < 64 ? maskv(slice_w) << slice_lo : 0);
             o += I + "  const auto _store = [_nd, _nv] { *_nd = " +
                  (value.w > 64 ? wide : "static_cast<std::remove_cvref_t<decltype(*_nd)>>((static_cast<uint64_t>(*_nd) & ~" + mask +
@@ -16869,7 +17101,7 @@ protected:
                     const uint32_t W = std::max({rs.w, va.w, 1u});
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, va.w);
                     if (FW > 64) {
-                        o += I + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " + std::to_string(va.w) + ", " + (va.w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                        o += I + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, v) + ";\n";
                     } else {
                         const uint64_t m = maskv(va.w) << va.lo;
                         o += I + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));\n";
@@ -17283,8 +17515,7 @@ protected:
                     const uint32_t W = std::max({rs.w, ma.slice_w, 1u});
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, ma.slice_w);
                     if (ma.w > 64) {
-                        o += I + ma.expr + " = (" + ma.expr + ").put_bits(" + std::to_string(ma.slice_lo) + ", " +
-                             std::to_string(ma.slice_w) + ", " + (ma.slice_w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                        o += I + ma.expr + " = " + with_bits("(" + ma.expr + ")", ma.slice_lo, ma.slice_w, v) + ";\n";
                     } else {
                         const uint64_t m = maskv(ma.slice_w) << ma.slice_lo;
                         o += I + ma.expr + " = static_cast<" + stype(ma.w) + ">((static_cast<uint64_t>(" + ma.expr + ") & ~" +
@@ -17309,7 +17540,7 @@ protected:
                 const uint32_t W = std::max({rs.w, ca.slice_w, 1u});
                 if (FW > 64) {
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, ca.slice_w);
-                    o += I + ca.expr + " = (" + ca.expr + ").put_bits(" + std::to_string(ca.slice_lo) + ", " + std::to_string(ca.slice_w) + ", " + (ca.slice_w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                    o += I + ca.expr + " = " + with_bits("(" + ca.expr + ")", ca.slice_lo, ca.slice_w, v) + ";\n";
                 } else {
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, ca.slice_w);
                     const uint64_t m = maskv(ca.slice_w) << ca.slice_lo;
@@ -17755,7 +17986,8 @@ protected:
                 }
                 // `a = '{default: v}` is lowered to the bare scalar: broadcast it to every element
                 if (rhs && !la->elem_is_str && !la->elem_cls && la->elem_vif_def.empty() && la->depth > 1 && rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall &&
-                    !resolve_arr_expr(rhs) && rhs->object_type() != OT::HierPath && rhs->object_type() != OT::MethodFuncCall) {
+                    !resolve_arr_expr(rhs) && rhs->object_type() != OT::HierPath && rhs->object_type() != OT::MethodFuncCall &&
+                    word_part(rhs).bounds.empty()) {
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
@@ -18146,37 +18378,7 @@ protected:
                 static_cast<uint64_t>(src->depth) * src->ew <= kMaxWidth) {
                 if (cur_rw_) cur_rw_->reads.insert(src->id);
                 const uint32_t tot = static_cast<uint32_t>(static_cast<uint64_t>(src->depth) * src->ew);
-                std::pair<int64_t, int64_t> single_b{src->left, src->right};
-                const auto eff_b = !src->fixed_bounds.empty()
-                    ? std::span<const std::pair<int64_t, int64_t>>(src->fixed_bounds)
-                    : std::span<const std::pair<int64_t, int64_t>>(&single_b, 1);
-                const std::string sac = acc_arr(src);
-                std::string packed;
-                if (tot <= 64) {
-                    const uint64_t emask = maskv(src->ew);
-                    packed = "(";
-                    for (int64_t k = 0; k < src->depth; ++k) {
-                        const int64_t slot = map_fixed_ordinal_to_slot(eff_b, k);
-                        const uint32_t shift = static_cast<uint32_t>((src->depth - 1 - k) * src->ew);
-                        std::string part = "(static_cast<uint64_t>(" + sac + "[" + std::to_string(slot) + "]) & " + lit(emask) + ")";
-                        if (shift) part = "(" + part + " << " + std::to_string(shift) + "u)";
-                        if (k) packed += " | ";
-                        packed += part;
-                    }
-                    packed += ")";
-                } else {
-                    any_wide_ = true;
-                    packed = "[&]() { " + ty(tot) + " _p{}; ";
-                    for (int64_t k = 0; k < src->depth; ++k) {
-                        const int64_t slot = map_fixed_ordinal_to_slot(eff_b, k);
-                        const uint32_t shift = static_cast<uint32_t>((src->depth - 1 - k) * src->ew);
-                        const std::string elem = sac + "[" + std::to_string(slot) + "]";
-                        std::string piece = fit(src->ew > 64 ? elem : ("static_cast<uint64_t>(" + elem + ")"), src->ew, false, tot);
-                        if (shift) piece = "(" + piece + ").shl(" + std::to_string(shift) + "ULL)";
-                        packed += "_p = _p | " + piece + "; ";
-                    }
-                    packed += "return _p; }()";
-                }
+                std::string packed = fixed_array_bits(src, acc_arr(src));
                 if (lv.w > 64) any_wide_ = true;
                 packed = fit(packed, tot, false, lv.w);
                 cur_scope_ = lscope;
@@ -19131,7 +19333,7 @@ protected:
 
     void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
-        with_places(s, o, [&] { gen_stmt_once(s, o, in, comb); });
+        with_places(s, o, comb, [&] { gen_stmt_once(s, o, in, comb); });
     }
 
     void gen_stmt_once(Node* s, std::string& o, int in, bool comb) {
@@ -23480,7 +23682,13 @@ protected:
                 const Sig* held = host_held(it.lhs, it.lscope);
                 if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
                 cov_statement(it.continuous, it.code, 2, [&] {
-                    gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                    if (Node* a = it.continuous; a && it.lscope == it.rscope && ref1(a, "Lhs") == it.lhs && ref1(a, "Rhs") == it.rhs) {
+                        with_places(a, it.code, true, [&] {
+                            it.rhs = ref1(a, "Rhs");
+                            gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                        });
+                    }
+                    else gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 });
                 if (held) it.code = "    {\n" + it.code + "      vsim_rt::host_hold(" + held->cpp + ", _keep, " + host_driven(held) + ");\n    }\n";
                 break;
@@ -26519,7 +26727,7 @@ protected:
 
     void gen_plain_coro_stmt(Node* s, std::string& o, int in) {
         if (!s) return;
-        with_places(s, o, [&] { gen_coro_stmt_once(s, o, in); });
+        with_places(s, o, false, [&] { gen_coro_stmt_once(s, o, in); });
     }
 
     void gen_coro_stmt_once(Node* s, std::string& o, int in) {
@@ -27538,8 +27746,7 @@ protected:
                             if (va.is_slice) {
                                 const uint32_t FW = va.all_sigs[0]->w;
                                 if (FW > 64) {
-                                    dst_out += pad + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " +
-                                               std::to_string(va.w) + ", " + (va.w > 64 ? "(" + vname + ").low64()" : vname) + ");\n";
+                                    dst_out += pad + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, vname) + ";\n";
                                 } else {
                                     const uint64_t m = maskv(va.w) << va.lo;
                                     dst_out += pad + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" +

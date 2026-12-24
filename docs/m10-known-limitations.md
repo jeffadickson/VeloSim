@@ -1741,7 +1741,8 @@ A covergroup of a module, interface, program, package or class counts its bins (
 - A value-change process such as `always @(x)` runs once at time zero, as in Verilator. IEEE 1800-2023 9.4.2 requires a change first. This reverses the earlier divergence recorded for `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`, which now pass. `t_timing_intra_assign` depends on it.
 - A function may start a class task that consumes time. The task runs up to its first wait and continues as its own process. Tasks with output or reference arguments are rejected.
 - With `--no-timing`, a mailbox or semaphore is accepted only when nothing in the design can wait on it.
-- A fixed array inside a structure can't be passed whole to a function (`f(s.v)`). That is refused.
+- An element of a packed array, or of an array inside a structure, can't be selected through a virtual interface (`vif.w[1]`, `vif.k.y[3]`). That is refused.
+- A nonblocking store to part of an element of a queue or dynamic array of structures with strings or handles (`q[1].v[3:0] <= x`) is refused.
 
 ### Deferred verification
 All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.
